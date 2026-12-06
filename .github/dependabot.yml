@@ -8,7 +8,8 @@ updates:
     groups:
       development-tooling:
         applies-to: version-updates
-        patterns: ["eslint", "@eslint/*", "typescript-eslint", "prettier", "turbo"]
+        patterns:
+          ["eslint", "@eslint/*", "typescript-eslint", "prettier", "turbo"]
         update-types: [minor, patch]
       tests:
         applies-to: version-updates
