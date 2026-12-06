@@ -1,0 +1,12 @@
+docs/specifications/**
+BACKLOG.md
+CAHIER_DES_CHARGES_ARRPILOT.md
+LIRE_MOI.md
+pnpm-lock.yaml
+**/dist/**
+**/coverage/**
+**/.turbo/**
+**/playwright-report/**
+**/test-results/**
+
+.cache/
