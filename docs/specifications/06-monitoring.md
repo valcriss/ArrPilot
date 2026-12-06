@@ -1,0 +1,40 @@
+# 06 — Surveillance des contenus et règles temporaires
+
+<a id="mon-001"></a>
+
+**MON-001 — États et portée.** Surveillance film, collection, série, saison, épisode, futures saisons/films et groupes, selon capacités. Distinguer drapeau configuré et surveillance effective (ex. épisode suivi mais série globalement désactivée). L'interface et MCP indiquent les deux et expliquent pourquoi la surveillance effective est inactive. Ne pas réactiver implicitement d'autres contenus.
+
+<a id="mon-002"></a>
+
+**MON-002 — Modes.** Tous, manquants uniquement, existants pour améliorations, futurs, pilote, saison courante, N récentes, personnalisée, hors spéciaux, aucune ; les modes réellement disponibles dépendent du type de média et de l'adaptateur. Différencier action additive et remplacement ; afficher le périmètre concret avant un changement important. Ne pas lancer une recherche immédiate sauf demande distincte. La modification n'interrompt pas les téléchargements en cours ni ne supprime les fichiers. Ne pas désactiver automatiquement les médias complets : la surveillance peut servir aux améliorations.
+
+<a id="mon-003"></a>
+
+**MON-003 — Groupes.** Maximum initial 100 contenus par modification groupée, configurable. Prévisualisation du nombre d'éléments par instance, exclusions, surveillance avant/après, futures et effets ; demander confirmation conversationnelle si nécessaire. Revalider droits et état, signaler les conflits ; exécution indépendante par contenu, résultats détaillés.
+
+<a id="mon-004"></a>
+
+**MON-004 — Automatisations persistantes.** Autoriser activation, pause ou restauration d'une surveillance à une date, pendant une durée, jusqu'à complétude ou jusqu'à qualité cible. Enregistrer créateur, instance, référence, état initial, conditions, échéance, action finale, historique, statut et résultat. Vérification des échéances toutes les minutes, conditions toutes les 15 minutes par défaut, configurables. Utiliser le planificateur commun SQLite, verrou par règle et reprise après redémarrage. Pas de script arbitraire ni de recherche additionnelle implicite.
+
+<a id="mon-005"></a>
+
+**MON-005 — Sécurité des règles.** Une règle ne possède pas de droits supplémentaires à son créateur ; vérifier compte, accès et scope d'autorisation applicable à chaque exécution. Suspendre si droit révoqué, instance supprimée/désactivée, profil/configuration invalide ou modification externe conflictuelle ; ne pas écraser une décision plus récente. Respecter maintenances, quotas, reprises progressives, historique et audit. Les règles sont explicitement créées/modifiées/annulées ; une recommandation ne crée jamais une règle sans accord.
+
+<a id="mon-006"></a>
+
+**MON-006 — Historique et annulation.** Auditer avant/après, acteur, canal, date, instance et résultat. Permettre l'annulation d'un changement de surveillance dans une fenêtre initiale de 30 jours si le contexte n'a pas changé, avec choix explicite et nouveaux contrôles. Une annulation ne peut pas annuler un téléchargement déjà initié. Ne jamais prétendre qu'un changement externe est réversible s'il ne peut être vérifié.
+
+<a id="mon-007"></a>
+
+**MON-007 — Tableau de bord.** Présenter contenus suivis et non suivis, surveillance effective, règles en cours/terminées/suspendues et recommandations (séries incomplètes, futures saisons non suivies, etc.). Recommandations consultatives, filtrées par permission et préférences.
+
+<a id="mon-008"></a>
+
+**MON-008 — Surface MCP.** `get_monitoring_status`, `get_monitoring_summary`, `prepare_monitoring_change`, `set_movie_monitoring`, `set_series_monitoring`, `set_season_monitoring`, `set_episode_monitoring`, `set_future_monitoring`, `bulk_set_monitoring`, `create_monitoring_rule`, `list_monitoring_rules`, `update_monitoring_rule`, `cancel_monitoring_rule`, `get_monitoring_history`, `undo_monitoring_change`, `get_monitoring_recommendations`. Regrouper sans perdre les fonctions ni les distinctions d'effets.
+
+## Validation de chapitre
+
+- **AC-06-01** — Vérifier effective/configurée avec série désactivée, additif/exclusif et absence de recherche implicite.
+- **AC-06-02** — Horloge simulée : règle temporaire, condition complétude/qualité, arrêt/redémarrage, règle suspendue après conflit ou révocation.
+- **AC-06-03** — Annulation valide, refus après conflit ou expiration, aucun effet sur fichiers ou téléchargements.
+- **AC-06-04** — Groupe avec plusieurs instances et droits distincts, résultat partiel et audit.
