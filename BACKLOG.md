@@ -4,6 +4,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P0-01 — Initialiser le monorepo et les conventions
 
+**Issue :** [#1](https://github.com/valcriss/ArrPilot/issues/1)
+
 **Dépendances :** Aucune
 
 **Périmètre et critères :** pnpm/Turbo, TypeScript strict, ESLint, Prettier, règles d'import, ADR initiaux. Vérifier installation reproductible et build.
@@ -15,6 +17,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P0-02 — Préparer les documents de référence et instructions agents
+
+**Issue :** [#2](https://github.com/valcriss/ArrPilot/issues/2)
 
 **Dépendances :** Aucune
 
@@ -28,6 +32,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P0-03 — Configurer la CI initiale et les protections du dépôt
 
+**Issue :** [#3](https://github.com/valcriss/ArrPilot/issues/3)
+
 **Dépendances :** P0-01
 
 **Périmètre et critères :** CI gate bloquant, Dependabot, protections et auto-merge selon droits, scans et règles de contribution. Aucun tag.
@@ -39,6 +45,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P0-04 — Mettre en place le socle de tests
+
+**Issue :** [#4](https://github.com/valcriss/ArrPilot/issues/4)
 
 **Dépendances :** P0-01
 
@@ -52,6 +60,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P0-05 — Organiser le backlog et la traçabilité GitHub
 
+**Issue :** [#5](https://github.com/valcriss/ArrPilot/issues/5)
+
 **Dépendances :** P0-02
 
 **Périmètre et critères :** Milestones, labels, Project si disponible, templates, dépendances et matrice. Ne pas déclarer les exigences implémentées.
@@ -63,6 +73,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P0-06 — Confirmer les détails incomplets des chapitres 10 à 13
+
+**Issue :** [#6](https://github.com/valcriss/ArrPilot/issues/6)
 
 **Dépendances :** P0-02
 
@@ -76,6 +88,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P1-01 — Créer le design system et Storybook
 
+**Issue :** [#7](https://github.com/valcriss/ArrPilot/issues/7)
+
 **Dépendances :** P0-01 P0-02
 
 **Périmètre et critères :** Identité visuelle, composants, tokens, thèmes clair/sombre, FR/EN, accessibilité et références visuelles. Pas de généralisation avant validation.
@@ -87,6 +101,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P1-02 — Prototyper la navigation et les écrans principaux
+
+**Issue :** [#8](https://github.com/valcriss/ArrPilot/issues/8)
 
 **Dépendances :** P1-01
 
@@ -100,6 +116,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P1-03 — Prototyper les interfaces interactives MCP
 
+**Issue :** [#9](https://github.com/valcriss/ArrPilot/issues/9)
+
 **Dépendances :** P1-01
 
 **Périmètre et critères :** Composants de sélection de médias et résultats ; fallback textuel, pas de secrets. Validation visuelle avant connexion réelle en P4.
@@ -111,6 +129,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P2-01 — Construire Fastify, contrats REST et configuration
+
+**Issue :** [#10](https://github.com/valcriss/ArrPilot/issues/10)
 
 **Dépendances :** P0-01 P0-04
 
@@ -124,6 +144,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P2-02 — Implémenter SQLite, Prisma, migrations et sauvegarde préalable
 
+**Issue :** [#11](https://github.com/valcriss/ArrPilot/issues/11)
+
 **Dépendances :** P2-01
 
 **Périmètre et critères :** WAL, transactions et repositories ; migrations versionnées, backup cohérent préalable et restore testé ; pas de duplication permanente de bibliothèque.
@@ -135,6 +157,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P2-03 — Implémenter comptes, rôles, sessions et récupération
+
+**Issue :** [#12](https://github.com/valcriss/ArrPilot/issues/12)
 
 **Dépendances :** P2-02
 
@@ -148,6 +172,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P2-04 — Sécuriser secrets, HTTP et limites
 
+**Issue :** [#13](https://github.com/valcriss/ArrPilot/issues/13)
+
 **Dépendances :** P2-01 P2-03
 
 **Périmètre et critères :** AES-GCM, clé externe, contrôles SSRF/DNS/redirections, CSP/CSRF, rate limiting, redaction et tests négatifs.
@@ -159,6 +185,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P2-05 — Construire cache, HTTP résilient et idempotence
+
+**Issue :** [#14](https://github.com/valcriss/ArrPilot/issues/14)
 
 **Dépendances :** P2-01 P2-02
 
@@ -172,6 +200,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P2-06 — Construire le scheduler et le bus durable
 
+**Issue :** [#15](https://github.com/valcriss/ArrPilot/issues/15)
+
 **Dépendances :** P2-02
 
 **Périmètre et critères :** Jobs persistants, verrous, outbox, consommateurs idempotents, reprise contrôlée, horloge simulée et quotas.
@@ -183,6 +213,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P2-07 — Implémenter audit, observabilité et sécurité administrative
+
+**Issue :** [#16](https://github.com/valcriss/ArrPilot/issues/16)
 
 **Dépendances :** P2-03 P2-04
 
@@ -196,6 +228,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P2-08 — Démarrer l'application Docker et l'administration sécurisée
 
+**Issue :** [#17](https://github.com/valcriss/ArrPilot/issues/17)
+
 **Dépendances :** P2-02 P2-03 P2-04 P1-02
 
 **Périmètre et critères :** Image non root, startup/shutdown, health, CLI minimale et écran d'administration ; validation du bootstrap sécurisé.
@@ -207,6 +241,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P2-09 — Préparer préproduction et publication versionnée
+
+**Issue :** [#18](https://github.com/valcriss/ArrPilot/issues/18)
 
 **Dépendances :** P2-08 P0-03
 
@@ -220,6 +256,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P3-01 — Créer le SDK Arr et le registre de capacités
 
+**Issue :** [#19](https://github.com/valcriss/ArrPilot/issues/19)
+
 **Dépendances :** P2-05
 
 **Périmètre et critères :** Contrats spécialisés, manifeste, modèles normalisés, isolation par instance et capacités effectives ; pas de plugins dynamiques.
@@ -231,6 +269,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P3-02 — Implémenter l'adaptateur Sonarr
+
+**Issue :** [#22](https://github.com/valcriss/ArrPilot/issues/22)
 
 **Dépendances :** P3-01
 
@@ -244,6 +284,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P3-03 — Implémenter l'adaptateur Radarr
 
+**Issue :** [#23](https://github.com/valcriss/ArrPilot/issues/23)
+
 **Dépendances :** P3-01
 
 **Périmètre et critères :** API versionnée, films/collections, profils/formats/dossiers, compatibilité et tests sur instance isolée.
@@ -255,6 +297,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P3-04 — Administrer les instances et les préférences
+
+**Issue :** [#24](https://github.com/valcriss/ArrPilot/issues/24)
 
 **Dépendances :** P3-02 P3-03 P2-03
 
@@ -268,6 +312,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P3-05 — Tester la conformité et les versions Arr
 
+**Issue :** [#25](https://github.com/valcriss/ArrPilot/issues/25)
+
 **Dépendances :** P3-02 P3-03
 
 **Périmètre et critères :** Suites communes, OpenAPI versionnée, mocks et vraies instances isolées, workflow hebdomadaire et rapport de compatibilité.
@@ -279,6 +325,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P4-01 — Mettre en œuvre OAuth pour le MCP distant
+
+**Issue :** [#26](https://github.com/valcriss/ArrPilot/issues/26)
 
 **Dépendances :** P2-03 P2-04 P3-04
 
@@ -292,6 +340,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P4-02 — Exposer les outils MCP et contrats communs
 
+**Issue :** [#27](https://github.com/valcriss/ArrPilot/issues/27)
+
 **Dépendances :** P4-01
 
 **Périmètre et critères :** SDK officiel, Streamable HTTP, premiers outils de lecture, résultats structurés et paginés, ressources/prompts et suivi des opérations longues.
@@ -303,6 +353,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P4-03 — Valider Claude et ChatGPT en conditions réelles
+
+**Issue :** [#28](https://github.com/valcriss/ArrPilot/issues/28)
 
 **Dépendances :** P4-02 P1-03
 
@@ -316,6 +368,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P5-01 — Rechercher et ajouter les films
 
+**Issue :** [#29](https://github.com/valcriss/ArrPilot/issues/29)
+
 **Dépendances :** P4-03
 
 **Périmètre et critères :** Recherche Radarr, sélection conversationnelle, profils, collections et lots, distinction surveillance/recherche immédiate, idempotence, réponses et tests MCP/web.
@@ -327,6 +381,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P5-02 — Rechercher et ajouter séries, saisons et épisodes
+
+**Issue :** [#30](https://github.com/valcriss/ArrPilot/issues/30)
 
 **Dépendances :** P4-03
 
@@ -340,6 +396,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P5-03 — Modifier et auditer la surveillance
 
+**Issue :** [#31](https://github.com/valcriss/ArrPilot/issues/31)
+
 **Dépendances :** P5-01 P5-02
 
 **Périmètre et critères :** États configurés/effectifs, ajout vs remplacement, batch, preview, historique et undo sans conflits, pas de recherche implicite.
@@ -351,6 +409,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P5-04 — Rechercher et comparer les releases sans téléchargement
+
+**Issue :** [#32](https://github.com/valcriss/ArrPilot/issues/32)
 
 **Dépendances :** P5-01 P5-02
 
@@ -364,6 +424,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P5-05 — Exécuter une sélection explicite de release compatible
 
+**Issue :** [#33](https://github.com/valcriss/ArrPilot/issues/33)
+
 **Dépendances :** P5-04
 
 **Périmètre et critères :** Référence sécurisée utilisateur/instance, revalidation, rejet bloqué, idempotence et états réels ; seulement contenus autorisés, pas d'accès direct indexeurs/clients.
@@ -375,6 +437,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P6-01 — Construire la médiathèque unifiée et ses filtres
+
+**Issue :** [#34](https://github.com/valcriss/ArrPilot/issues/34)
 
 **Dépendances :** P5-01 P5-02
 
@@ -388,6 +452,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P6-02 — Calculer statistiques, stockage et historique de croissance
 
+**Issue :** [#35](https://github.com/valcriss/ArrPilot/issues/35)
+
 **Dépendances :** P6-01
 
 **Périmètre et critères :** Agrégats quotidiens, stockage partagé signalé, aucune fausse donnée historique, statistiques par qualité/genre et export.
@@ -399,6 +465,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P6-03 — Ajouter préférences, listes et visionnage
+
+**Issue :** [#36](https://github.com/valcriss/ArrPilot/issues/36)
 
 **Dépendances :** P6-01
 
@@ -412,6 +480,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P6-04 — Unifier le calendrier et les abonnements iCal
 
+**Issue :** [#37](https://github.com/valcriss/ArrPilot/issues/37)
+
 **Dépendances :** P6-01
 
 **Périmètre et critères :** Dates réelles/estimées, événements et changements, fuseaux horaires, abonnement privé révocable, filtres, droits et tests DST.
@@ -423,6 +493,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P6-05 — Notifier les nouvelles sorties et disponibilités
+
+**Issue :** [#38](https://github.com/valcriss/ArrPilot/issues/38)
 
 **Dépendances :** P6-04 P2-06
 
@@ -436,6 +508,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P7-01 — Analyser les contenus manquants
 
+**Issue :** [#39](https://github.com/valcriss/ArrPilot/issues/39)
+
 **Dépendances :** P6-01 P0-06
 
 **Périmètre et critères :** Éligibilité Arr, dates, complétude, absent vs en cours, versions multi-instances, filtres et données inconnues.
@@ -447,6 +521,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P7-02 — Gérer priorités, recherches ciblées et statistiques des manquants
+
+**Issue :** [#40](https://github.com/valcriss/ArrPilot/issues/40)
 
 **Dépendances :** P7-01 P5-04
 
@@ -460,6 +536,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P7-03 — Analyser la conformité des qualités et formats
 
+**Issue :** [#41](https://github.com/valcriss/ArrPilot/issues/41)
+
 **Dépendances :** P6-01 P5-04 P0-06
 
 **Périmètre et critères :** Profil natif, cutoff, score formats, comparaison fichiers/releases, tableau de bord et valeurs inconnues ; aucun contournement des profils.
@@ -471,6 +549,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P7-04 — Gérer les objectifs de qualité
+
+**Issue :** [#42](https://github.com/valcriss/ArrPilot/issues/42)
 
 **Dépendances :** P7-03
 
@@ -484,6 +564,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P8-01 — Agréger file d'attente et états de téléchargement
 
+**Issue :** [#43](https://github.com/valcriss/ArrPilot/issues/43)
+
 **Dépendances :** P5-05 P0-06
 
 **Périmètre et critères :** États observés, progression/estimation avec provenance, blocages, SSE et déduplication, distinction importé/disponible.
@@ -495,6 +577,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P8-02 — Historique, statistiques et actions de téléchargement
+
+**Issue :** [#44](https://github.com/valcriss/ArrPilot/issues/44)
 
 **Dépendances :** P8-01
 
@@ -508,6 +592,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P8-03 — Recevoir les webhooks Arr facultatifs
 
+**Issue :** [#45](https://github.com/valcriss/ArrPilot/issues/45)
+
 **Dépendances :** P3-04 P2-06
 
 **Périmètre et critères :** Secret par instance, validation, déduplication et réconciliation API ; polling reste fonctionnel sans webhook, aucun effet d'écriture implicite.
@@ -519,6 +605,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P9-01 — Automatiser la surveillance temporaire et conditionnelle
+
+**Issue :** [#46](https://github.com/valcriss/ArrPilot/issues/46)
 
 **Dépendances :** P5-03 P2-06
 
@@ -532,6 +620,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P9-02 — Planifier les recherches manquants et améliorations
 
+**Issue :** [#47](https://github.com/valcriss/ArrPilot/issues/47)
+
 **Dépendances :** P7-02 P7-04 P9-01
 
 **Périmètre et critères :** Opt-in, cooldown et quotas, arrêt sur disponibilité/queue, profils natifs, pas de retry ambigu ni de téléchargement non autorisé.
@@ -543,6 +633,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P9-03 — Implémenter le moteur de diagnostic
+
+**Issue :** [#48](https://github.com/valcriss/ArrPilot/issues/48)
 
 **Dépendances :** P7-03 P8-02 P0-06
 
@@ -556,6 +648,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P9-04 — Gérer les incidents et rapports
 
+**Issue :** [#49](https://github.com/valcriss/ArrPilot/issues/49)
+
 **Dépendances :** P9-03
 
 **Périmètre et critères :** Corrélation, gravité, cycle de vie, historique, exports filtrés et déduplication ; diagnostic partiel explicite.
@@ -567,6 +661,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P9-05 — Finaliser notifications SMTP, webhooks et digests
+
+**Issue :** [#50](https://github.com/valcriss/ArrPilot/issues/50)
 
 **Dépendances :** P6-05 P9-04
 
@@ -580,6 +676,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P10-01 — Superviser ArrPilot et les services Arr
 
+**Issue :** [#51](https://github.com/valcriss/ArrPilot/issues/51)
+
 **Dépendances :** P3-04 P9-04
 
 **Périmètre et critères :** Santé, versions, maintenance, état dégradé, rétention et MCP ; panne isolée et métriques factuelles.
@@ -591,6 +689,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P10-02 — Finaliser sauvegardes, restauration et CLI
+
+**Issue :** [#52](https://github.com/valcriss/ArrPilot/issues/52)
 
 **Dépendances :** P2-02 P2-08
 
@@ -604,6 +704,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P10-03 — Fournir Docker Compose et .env.example de production
 
+**Issue :** [#53](https://github.com/valcriss/ArrPilot/issues/53)
+
 **Dépendances :** P2-09 P10-02
 
 **Périmètre et critères :** GHCR ghcr.io/valcriss/arrpilot, sans build, secrets _FILE, ports/volumes/UID, Traefik/Nginx/Caddy, installation et rollback testés.
@@ -615,6 +717,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P10-04 — Finaliser pipeline GHCR multi-architecture
+
+**Issue :** [#54](https://github.com/valcriss/ArrPilot/issues/54)
 
 **Dépendances :** P10-03 P0-03
 
@@ -628,6 +732,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P10-05 — Intégrer supervision externe et métriques
 
+**Issue :** [#55](https://github.com/valcriss/ArrPilot/issues/55)
+
 **Dépendances :** P10-01
 
 **Périmètre et critères :** Endpoints protégés, métriques sans secrets, dashboard Grafana, Uptime Kuma, documentation et tests ; aucun service externe imposé.
@@ -639,6 +745,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P11-01 — Finaliser documentation bilingue et site
+
+**Issue :** [#56](https://github.com/valcriss/ArrPilot/issues/56)
 
 **Dépendances :** P10-03 P9-05
 
@@ -652,6 +760,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 
 ## P11-02 — Valider performance, accessibilité et compatibilité finale
 
+**Issue :** [#57](https://github.com/valcriss/ArrPilot/issues/57)
+
 **Dépendances :** P10-04 P11-01
 
 **Périmètre et critères :** Benchmarks reproductibles, Playwright multi-navigateurs, tests natifs AMD64/ARM64, accessibilité et tests conversationnels réels.
@@ -663,6 +773,8 @@ Les tâches suivantes sont des lots initiaux, non des fonctionnalités déjà im
 - [ ] Documentation, traçabilité et CI validées.
 
 ## P11-03 — Valider la V1 et préparer la release 1.0.0
+
+**Issue :** [#58](https://github.com/valcriss/ArrPilot/issues/58)
 
 **Dépendances :** P11-02 P10-05 P9-05
 
