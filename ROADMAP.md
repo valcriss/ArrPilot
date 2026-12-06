@@ -8,4 +8,4 @@ See the [canonical roadmap](docs/specifications/22-documentation-and-roadmap.md#
 4. P5–P9: content workflows, library and calendar, missing/quality views, downloads/history, automation and diagnostics.
 5. P10–P11: operations, backup/restore, complete compatibility, distribution and release candidate.
 
-Track verified requirements, not code volume. The provisional details in chapters 10–13 must be clarified before implementing the affected behavior. No release is scheduled or implied by a merged PR.
+Track verified requirements, not code volume. The [recovered decisions for chapters 10–13](docs/specifications/recovered-decisions-10-13.md) supplement the consolidated requirements. Verify external capabilities before implementing the affected behavior. No release is scheduled or implied by a merged PR.
