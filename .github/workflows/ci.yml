@@ -32,6 +32,9 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:coverage
       - run: pnpm build
+      - run: pnpm --filter @arrpilot/web build:storybook
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: "1"
 
   browser:
     name: Chromium smoke
