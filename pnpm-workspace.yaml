@@ -3,3 +3,8 @@ packages:
   - packages/*
 allowBuilds:
   esbuild: false
+  prisma: false
+  "@prisma/engines": false
+overrides:
+  # Temporary: remove when the pinned Prisma config no longer needs GHSA-7589-6fvf-x4pw's fix.
+  "@prisma/config@7.10.1>effect": 3.22.1

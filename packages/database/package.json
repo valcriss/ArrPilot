@@ -1,0 +1,12 @@
+{
+  "name": "@arrpilot/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:migrations": "node --test test/migrations.test.mjs"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1"
+  }
+}
