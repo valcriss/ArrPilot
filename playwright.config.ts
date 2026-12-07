@@ -28,10 +28,17 @@ export default defineConfig({
     },
     { name: "chromium-mobile", use: { ...devices["Pixel 7"] } },
   ],
-  webServer: {
-    command: "pnpm --filter @arrpilot/server start",
-    env: { PORT: "31437" },
-    url: `${origin}/health/live`,
-    reuseExistingServer: false,
-  },
+  webServer: [
+    {
+      command: "pnpm --filter @arrpilot/server start",
+      env: { PORT: "31437" },
+      url: `${origin}/health/live`,
+      reuseExistingServer: false,
+    },
+    {
+      command: "pnpm --filter @arrpilot/web preview --port 31438 --strictPort",
+      url: "http://127.0.0.1:31438",
+      reuseExistingServer: false,
+    },
+  ],
 });

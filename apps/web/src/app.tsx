@@ -1,0 +1,447 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  instanceLabel,
+  matches,
+  readDemo,
+  type Media,
+  type Scenario,
+} from "./demo";
+
+import {
+  copyFor,
+  readLocale,
+  saveLocale,
+  type Copy,
+  type Message,
+} from "./i18n";
+
+const pages = {
+  overview: ["overview", "overviewNote"],
+  movies: ["movies", "moviesNote"],
+  series: ["series", "seriesNote"],
+  queue: ["queue", "queueNote"],
+  instances: ["instances", "instancesNote"],
+  mcp: ["mcp", "mcpNote"],
+} as const;
+type Page = keyof typeof pages;
+const scenarioLabels: Record<Scenario, Message> = {
+  normal: "normal",
+  partial: "partial",
+  empty: "empty",
+};
+const navIcons: Record<Page, string> = {
+  overview: "M3 3h7v7H3z m11 0h7v7h-7z M3 14h7v7H3z m11 0h7v7h-7z",
+  movies: "M3 5h18v14H3z M7 5v14m10-14v14M3 9h4m10 0h4M3 15h4m10 0h4",
+  series: "M3 6h18v13H3z m5-4 4 4 4-4",
+  queue: "M5 5h14M5 12h14M5 19h8m3-2 2 2 3-3",
+  instances: "M4 3h16v7H4z M4 14h16v7H4z M8 6.5h.01M8 17.5h.01",
+  mcp: "m9 15 6-6m-7 11 3-3m2-10 3-3m-9 12-2-2a3 3 0 0 1 0-4l4-4a3 3 0 0 1 4 0m-2 12a3 3 0 0 0 4 0l4-4a3 3 0 0 0 0-4l-2-2",
+};
+
+function Tag({ children, tone = "" }: { children: ReactNode; tone?: string }) {
+  return <span className={`tag ${tone}`}>{children}</span>;
+}
+function Panel({
+  title,
+  note,
+  children,
+  action,
+}: {
+  title: string;
+  note: string;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>{title}</h2>
+          <p className="sub">{note}</p>
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
+  if (rows.length === 0)
+    return (
+      <p className="empty" role="status">
+        {empty}
+      </p>
+    );
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th scope="col"> {t("content")} </th>
+          <th scope="col" className="wide">
+            {" "}
+            {t("instance")}{" "}
+          </th>
+          <th scope="col"> {t("status")} </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.id}>
+            <td>
+              <strong>{row.title}</strong>
+              <small>{t(row.description)}</small>
+            </td>
+            <td className="wide">{t(instanceLabel(row.instance))}</td>
+            <td>
+              <Tag tone={row.tone}>{t(row.status)}</Tag>
+              {row.progress !== undefined && (
+                <progress
+                  className="progress"
+                  max={100}
+                  value={row.progress}
+                  aria-label={t("progress", { value: row.progress })}
+                />
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function McpPanel({ t }: { t: Copy }) {
+  const [picked, setPicked] = useState<(typeof matches)[number]>();
+  return (
+    <>
+      <Panel title={t("mcpClients")} note={t("noConnection")}>
+        {["Claude", "ChatGPT"].map((client) => (
+          <div className="line" key={client}>
+            <strong>{client}</strong>
+            <Tag> {t("notConnected")} </Tag>
+          </div>
+        ))}
+        <p className="notice"> {t("oauthNote")} </p>
+      </Panel>
+      <Panel title={t("mcpSelection")} note={t("mcpSelectionNote")}>
+        <div className="selection">
+          <fieldset>
+            <legend> {t("chooseMatch")} </legend>
+            {matches.map((match) => (
+              <label className="line" key={match.id}>
+                <input
+                  type="radio"
+                  name="match"
+                  checked={picked?.id === match.id}
+                  onChange={() => setPicked(match)}
+                />{" "}
+                {match.title} ({match.year})
+              </label>
+            ))}
+          </fieldset>
+          <output>
+            {picked
+              ? t("selected", { title: picked.title, year: picked.year })
+              : t("notSelected")}
+          </output>
+          <details>
+            <summary> {t("structured")} </summary>
+            <pre>
+              {JSON.stringify(
+                {
+                  structuredContent: {
+                    status: "ok",
+                    requestId: "demo-01",
+                    data: { matches },
+                    warnings: [],
+                    partial: false,
+                    sideEffects: [],
+                    metadata: { source: "fixture" },
+                  },
+                },
+                null,
+                2,
+              )}
+            </pre>
+          </details>
+        </div>
+      </Panel>
+    </>
+  );
+}
+
+export function App() {
+  const [locale, setLocale] = useState(readLocale);
+  const t = copyFor(locale);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    saveLocale(locale);
+  }, [locale]);
+  const [page, setPage] = useState<Page>("overview");
+  const [dark, setDark] = useState(false);
+  const [scenario, setScenario] = useState<Scenario>("normal");
+  const [instance, setInstance] = useState("all");
+  const [query, setQuery] = useState("");
+  const content = useRef<HTMLElement>(null);
+  const cataloguePage = page === "movies" || page === "series";
+  const view = readDemo(scenario, cataloguePage ? "all" : instance);
+  const scopedInstances = view.instances.filter(
+    ({ id }) => instance === "all" || instance === id,
+  );
+  const queueEmpty =
+    scenario === "empty"
+      ? t("queueNoSetup")
+      : view.unavailable
+        ? t("queueUnavailable")
+        : t("queueEmpty");
+
+  function go(next: Page) {
+    setPage(next);
+    setQuery("");
+    content.current?.focus();
+  }
+  function nav(caption: string, links: Page[]) {
+    return (
+      <nav aria-label={caption}>
+        <h2>{caption}</h2>
+        {links.map((key) => (
+          <button
+            type="button"
+            className="nav"
+            key={key}
+            aria-current={page === key ? "page" : undefined}
+            onClick={() => go(key)}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d={navIcons[key]} />
+            </svg>
+            {t(pages[key][0])}
+          </button>
+        ))}
+      </nav>
+    );
+  }
+
+  const instancePanel = (
+    <Panel title={t("instanceHealth")} note={t("fixtureData")}>
+      {scopedInstances.length ? (
+        scopedInstances.map((item) => (
+          <div className="line" key={item.id}>
+            <p>
+              <strong>{t(item.label)}</strong>
+              <br />
+              <small>{t(item.description)}</small>
+            </p>
+            <Tag tone={item.tone}>{t(item.status)}</Tag>
+          </div>
+        ))
+      ) : (
+        <p className="empty" role="status">
+          {" "}
+          {t("instanceEmpty")}{" "}
+        </p>
+      )}
+    </Panel>
+  );
+  const queueRows = <Rows t={t} rows={view.queue} empty={queueEmpty} />;
+  const catalogue = cataloguePage ? view.catalogue(page, query) : [];
+
+  return (
+    <div className="shell" data-theme={dark ? "dark" : "light"}>
+      <a className="skip" href="#content">
+        {" "}
+        {t("skip")}{" "}
+      </a>
+      <aside>
+        <div className="brand">
+          <div className="mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path d="m15.5 8.5-2 5-5 2 2-5z" />
+            </svg>
+          </div>
+          <div>
+            <strong>ArrPilot</strong>
+            <small>Sonarr · Radarr</small>
+          </div>
+        </div>
+        {nav(t("mediaLibrary"), ["overview", "movies", "series", "queue"])}
+        {nav(t("admin"), ["instances", "mcp"])}
+        <div className="aside-foot"> {t("footer")} </div>
+      </aside>
+      <div className="wrap">
+        <header className="top">
+          <div className="crumb">
+            ArrPilot / <strong>{t(pages[page][0])}</strong>
+          </div>
+          <div className="controls">
+            <select
+              aria-label={t("language")}
+              value={locale}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (value === "fr" || value === "en") setLocale(value);
+              }}
+            >
+              <option value="fr">FR</option>
+              <option value="en">EN</option>
+            </select>
+            <button
+              type="button"
+              className="button"
+              aria-pressed={dark}
+              onClick={() => setDark(!dark)}
+            >
+              {dark ? t("light") : t("dark")}
+            </button>
+          </div>
+        </header>
+        <main id="content" ref={content} tabIndex={-1}>
+          <div className="intro">
+            <div>
+              <p className="eyebrow"> {t("mediaConsole")} </p>
+              <h1>{t(pages[page][0])}</h1>
+              <p className="sub">{t(pages[page][1])}</p>
+            </div>
+            {scenario !== "empty" && !cataloguePage && page !== "mcp" && (
+              <label htmlFor="instance">
+                {" "}
+                {t("instance")}{" "}
+                <select
+                  id="instance"
+                  value={instance}
+                  onChange={(event) => setInstance(event.target.value)}
+                >
+                  <option value="all"> {t("all")} </option>
+                  {view.instances.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {t(item.label)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <p className="demo">
+            <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
+          </p>
+          <div className="scenarios">
+            <label htmlFor="scenario"> {t("scenario")} </label>
+            <select
+              id="scenario"
+              value={scenario}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (
+                  value === "normal" ||
+                  value === "partial" ||
+                  value === "empty"
+                ) {
+                  setScenario(value);
+                  setInstance("all");
+                }
+              }}
+            >
+              {Object.entries(scenarioLabels).map(([id, label]) => (
+                <option value={id} key={id}>
+                  {t(label)}
+                </option>
+              ))}
+            </select>
+          </div>
+          {view.partial && page !== "mcp" && (
+            <p className="notice" role="status">
+              <strong> {t("partialTitle")} </strong> {t("partialNote")}{" "}
+            </p>
+          )}
+          {page === "overview" && (
+            <>
+              {scenario === "normal" && instance === "all" && (
+                <div className="metrics" aria-label={t("metrics")}>
+                  {[
+                    [t("trackedMovies"), 248],
+                    [t("trackedSeries"), 62],
+                    [t("transferring"), 1],
+                    [t("attention"), 1],
+                  ].map(([label, count]) => (
+                    <div className="metric" key={label}>
+                      <small>{label}</small>
+                      <b>{count}</b>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="columns">
+                <div>
+                  <Panel
+                    title={t("recent")}
+                    note={t("recentNote")}
+                    action={
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => go("queue")}
+                      >
+                        {" "}
+                        {t("viewQueue")}{" "}
+                      </button>
+                    }
+                  >
+                    {queueRows}
+                  </Panel>
+                </div>
+                <div>
+                  {instancePanel}
+                  {scenario === "normal" &&
+                    scopedInstances.some(({ tone }) => tone === "warn") && (
+                      <Panel title={t("attention")} note={t("oneAlert")}>
+                        <div className="notice">
+                          <strong> {t("storageTitle")} </strong>
+                          <p> {t("storageNote")} </p>
+                        </div>
+                      </Panel>
+                    )}
+                </div>
+              </div>
+            </>
+          )}
+          {page === "queue" && (
+            <Panel title={t("imports")} note={t("noDownloads")}>
+              {queueRows}
+            </Panel>
+          )}
+          {page === "instances" && instancePanel}
+          {page === "mcp" && <McpPanel t={t} />}
+          {cataloguePage && (
+            <>
+              <div className="search">
+                <label>
+                  {" "}
+                  {t("filter")}{" "}
+                  <input
+                    type="search"
+                    autoComplete="off"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </label>
+              </div>
+              <Panel
+                title={t("demoCatalogue")}
+                note={t("result", { count: catalogue.length })}
+              >
+                <Rows
+                  t={t}
+                  rows={catalogue}
+                  empty={
+                    scenario === "empty" ? t("instanceEmpty") : t("noMatch")
+                  }
+                />
+              </Panel>
+            </>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
