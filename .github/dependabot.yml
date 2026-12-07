@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 8
+    ignore:
+      # Keep Node declarations on the runtime major pinned in .node-version.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       development-tooling:
         applies-to: version-updates
