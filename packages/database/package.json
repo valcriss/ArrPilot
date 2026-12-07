@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/startup-check.d.mts",
+      "import": "./src/startup-check.mjs"
+    }
+  },
   "scripts": {
     "test:migrations": "node --test --test-concurrency=1 test/migrations.test.mjs test/snapshots.test.mjs test/maintenance-lock.test.mjs test/schema-check.test.mjs"
   },

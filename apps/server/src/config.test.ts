@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readServerConfig } from "./config.js";
 
@@ -34,6 +35,26 @@ describe("server startup settings", () => {
       ).toThrow(/^ARRPILOT_PORT must be an integer from 1 to 65535$/);
     },
   );
+
+  it("accepts an explicitly configured absolute database file", () => {
+    const file = resolve("fixture directory", "installation.sqlite");
+    expect(
+      readServerConfig({ ARRPILOT_DATABASE_FILE: file }).databaseFile,
+    ).toBe(file);
+  });
+
+  it.each([
+    "",
+    "fixture.sqlite",
+    "file:///fixture.sqlite",
+    " relative",
+    "//fixture.invalid/data.sqlite",
+    resolve("test") + "\0",
+  ])("rejects an invalid database path without exposing its value", (value) => {
+    expect(() => readServerConfig({ ARRPILOT_DATABASE_FILE: value })).toThrow(
+      /^ARRPILOT_DATABASE_FILE must be an absolute local path$/,
+    );
+  });
 
   it("rejects malformed legacy PORT if the ArrPilot setting is unset", () => {
     expect(() => readServerConfig({ PORT: "fixture-invalid" })).toThrow(
