@@ -9,7 +9,7 @@ const tagLength = 32;
 const profile = "m=" + memory + ",t=" + passes + ",p=" + parallelism;
 const prefix = "$argon2id$v=19$" + profile + "$";
 
-function validPassword(password) {
+export function isSupportedPassword(password) {
   if (
     typeof password !== "string" ||
     password.length < 12 ||
@@ -69,7 +69,7 @@ async function derive(password, salt) {
 
 /** Hash for storage only; never log the input or resulting credential. */
 export async function hashPassword(password) {
-  if (!validPassword(password)) throw new Error("INVALID_PASSWORD");
+  if (!isSupportedPassword(password)) throw new Error("INVALID_PASSWORD");
   const salt = randomBytes(saltLength);
   const digest = await derive(password, salt);
   try {
@@ -81,7 +81,7 @@ export async function hashPassword(password) {
 
 /** Compare against the supported profile only; never trust costs from storage. */
 export async function verifyPassword(password, encoded) {
-  if (!validPassword(password)) return false;
+  if (!isSupportedPassword(password)) return false;
   const parsed = parseHash(encoded);
   if (!parsed) return false;
 

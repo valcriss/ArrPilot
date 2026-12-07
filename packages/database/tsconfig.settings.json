@@ -9,6 +9,7 @@
   "include": [
     "src/settings-repository.ts",
     "src/settings-transaction.ts",
-    "src/startup-check.mjs"
+    "src/startup-check.mjs",
+    "src/first-admin.ts"
   ]
 }
