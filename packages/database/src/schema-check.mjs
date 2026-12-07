@@ -125,6 +125,23 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id, email_normalized, is_active, role_key, created_at FROM user_accounts LIMIT 0",
     );
+    requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",
+    );
+    const bootstrap = db
+      .prepare("SELECT count(*) AS count, min(id) AS id FROM bootstrap_state")
+      .get();
+    requireSchema(
+      bootstrap?.count === 1 && bootstrap.id === 1,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const bootstrapGuards = db
+      .prepare(
+        "SELECT count(*) AS count FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'bootstrap_state' AND name IN ('bootstrap_state_no_insert', 'bootstrap_state_no_delete', 'bootstrap_state_guard_update')",
+      )
+      .get();
+    requireSchema(bootstrapGuards?.count === 3, "DATABASE_SCHEMA_LAYOUT");
   } catch (error) {
     if (error instanceof DatabaseSchemaError) throw error;
     if (error?.code === "ENOENT" || error?.code === "EACCES") {

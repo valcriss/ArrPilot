@@ -77,6 +77,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
         [
           "20261207114500_installation_settings",
           "20261207164000_accounts_roles",
+          "20261207184500_bootstrap_state",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

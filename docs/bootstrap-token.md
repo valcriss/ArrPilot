@@ -16,3 +16,12 @@ puis à imposer l'expiration et la consommation dans la même transaction que
 la création du premier administrateur. Un bootstrap terminé doit rester fermé,
 même si le compte initial change. Aucune CLI, route ou écriture en base n'est
 ajoutée ici ; aucun compte ni jeton d'installation n'est créé par cette mise à jour.
+
+La migration SQLite ajoute un singleton sans compte ni empreinte préremplie.
+Elle distingue l'état initial, le jeton en attente et l'initialisation terminée ;
+les dates sont des entiers en millisecondes depuis l'époque Unix. Une fois
+l'initialisation enregistrée, le singleton ne peut plus être modifié, supprimé
+ni remplacé par les écritures SQL ordinaires. Elle ne contient aucune logique
+de création de compte : le futur service devra vérifier le jeton et inscrire
+la clôture avec le premier administrateur dans une transaction unique. Aucun
+état n'est lu par une route publique dans ce lot.
