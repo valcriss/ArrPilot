@@ -41,6 +41,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@arrpilot/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       fastify:
         specifier: 5.12.8
         version: 5.12.8

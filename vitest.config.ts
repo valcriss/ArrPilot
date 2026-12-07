@@ -1,6 +1,15 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // Unit tests can run before compilation; the process smoke uses dist.
+      "@arrpilot/core": fileURLToPath(
+        new URL("./packages/core/src/index.ts", import.meta.url),
+      ),
+    },
+  },
   test: {
     include: [
       "apps/**/*.test.ts",
