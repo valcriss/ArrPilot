@@ -1,0 +1,11 @@
+datasource db {
+  provider = "sqlite"
+}
+
+model InstallationSettings {
+  id       Int    @id
+  locale   String
+  timeZone String
+
+  @@map("installation_settings")
+}

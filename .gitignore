@@ -13,3 +13,9 @@ test-results/
 *.db-wal
 
 .cache/
+
+# Local SQLite files and sidecars (not project data).
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
