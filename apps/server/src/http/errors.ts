@@ -1,19 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
-const publicErrors = {
-  INVALID_REQUEST: 400,
-  NOT_FOUND: 404,
-  PAYLOAD_TOO_LARGE: 413,
-  URI_TOO_LONG: 414,
-  UNSUPPORTED_MEDIA_TYPE: 415,
-  INTERNAL_ERROR: 500,
-} as const;
-
-type ErrorCode = keyof typeof publicErrors;
+import { responseErrors, type ErrorCode } from "./contracts.js";
 
 function sendError(reply: FastifyReply, code: ErrorCode, requestId: string) {
   return reply
-    .code(publicErrors[code])
+    .code(responseErrors[code])
     .header("Cache-Control", "no-store")
     .header("X-Request-Id", requestId)
     .send({ error: { code, requestId } });

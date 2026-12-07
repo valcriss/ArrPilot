@@ -32,6 +32,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:coverage
       - run: pnpm build
+      - name: Smoke-test offline OpenAPI export
+        run: |
+          pnpm --filter @arrpilot/server exec node dist/print-openapi.js > "$RUNNER_TEMP/arrpilot-openapi.json"
+          node --input-type=module -e 'import { readFileSync } from "node:fs"; const spec = JSON.parse(readFileSync(process.argv[1])); if (spec.openapi !== "3.1.0" || !spec.paths["/api/v1/"].get) process.exit(1);' "$RUNNER_TEMP/arrpilot-openapi.json"
       - run: pnpm --filter @arrpilot/web build:storybook
         env:
           STORYBOOK_DISABLE_TELEMETRY: "1"
