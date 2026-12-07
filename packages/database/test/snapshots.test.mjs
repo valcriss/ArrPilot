@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -13,6 +14,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { URL } from "node:url";
+import { withDatabaseMaintenance } from "../src/maintenance-lock.mjs";
 import {
   migrateWithVerifiedSnapshot,
   restoreSnapshotToNewFile,
@@ -20,7 +22,9 @@ import {
 import { applyMigrations } from "./prisma-fixture.mjs";
 
 async function sandbox(testContext) {
-  const dir = await mkdtemp(join(tmpdir(), "arrpilot-snapshot-test-"));
+  const dir = await realpath(
+    await mkdtemp(join(tmpdir(), "arrpilot-snapshot-test-")),
+  );
   testContext.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -89,14 +93,15 @@ test("snapshots an existing WAL database before real Prisma migration, then rest
     const result = await migrateWithVerifiedSnapshot({
       database: source,
       snapshot,
-      migrate() {
+      migrate(lockedDatabase) {
+        assert.equal(lockedDatabase, source);
         assert.deepEqual(readFixture(snapshot), {
           note: "before",
           migrated: false,
         });
         writer.close();
         writerClosed = true;
-        applyMigrations(source, config);
+        applyMigrations(lockedDatabase, config);
       },
     });
     assert.equal(result, snapshot);
@@ -177,4 +182,34 @@ test("keeps the verified snapshot if the migration callback fails", async (t) =>
     /Fixture migration failed/,
   );
   assert.deepEqual(readFixture(snapshot), { note: "before", migrated: false });
+});
+
+test("holds the same maintenance lock during the entire migration callback", async (t) => {
+  const dir = await sandbox(t);
+  const source = join(dir, "source.db");
+  const snapshot = join(dir, "before.db");
+  openFixture(source).close();
+  await migrateWithVerifiedSnapshot({
+    database: source,
+    snapshot,
+    async migrate(lockedDatabase) {
+      await assert.rejects(restoreSnapshotToNewFile(snapshot, lockedDatabase), {
+        code: "DATABASE_MAINTENANCE_LOCKED",
+      });
+      await assert.rejects(
+        withDatabaseMaintenance(lockedDatabase, assert.fail),
+        {
+          code: "DATABASE_MAINTENANCE_LOCKED",
+        },
+      );
+      assert.deepEqual(readFixture(snapshot), {
+        note: "before",
+        migrated: false,
+      });
+    },
+  });
+  assert.equal(
+    await withDatabaseMaintenance(source, async () => "available"),
+    "available",
+  );
 });

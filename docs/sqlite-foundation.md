@@ -69,8 +69,32 @@ verifies the earlier data and schema in a separate restored file.
 
 **Limites / Limits:** outil interne testé sur des fichiers temporaires.
 Pas de bascule de base, de vérification des clés ou de compatibilité, de
-verrou de démarrage, ni de qualification après coupure de courant. Le
+verrou global avec le serveur, ni de qualification après coupure de courant. Le
 système de fichiers doit accepter les liens physiques. / Internal tool
 tested on temporary files only. No live switch, key or compatibility check,
-startup lock, or power-loss qualification. The filesystem must support hard
+shared server startup lock, or power-loss qualification. The filesystem must support hard
 links.
+
+## Verrou de maintenance / Maintenance lock
+
+Un répertoire adjacent `<base>.arrpilot-maintenance.lock` empêche deux
+opérations ArrPilot coopératives d’utiliser la même base. La migration le
+garde de la vérification de la sauvegarde jusqu’au retour du migrateur ;
+la restauration verrouille son fichier de destination. Les chemins
+symboliques vers une même base sont résolus avant la prise du verrou.
+En cas de concurrence, l’opération échoue sans attente. Une interruption
+peut laisser le verrou : il n’expire pas. Ne le retirer qu’hors ligne,
+après avoir confirmé l’arrêt de tous les processus et contrôlé l’état de
+la base et de la sauvegarde.
+
+An adjacent directory acts as a cooperative lock per database path.
+Migration holds it through snapshot verification and the migration
+callback; restore locks its destination. Symbolic aliases resolve to the
+same database. There is no waiting or automatic expiry. After an abrupt
+exit, only clear it offline after confirming all processes have stopped
+and checking the database and backup.
+
+Ce verrou ne protège pas contre un outil SQLite externe, plusieurs chemins
+liés par lien physique ou un système de fichiers réseau, et n’est pas encore
+pris par le serveur. / This does not lock external SQLite tools, hard-linked
+database aliases or network filesystems. It is not yet acquired by the server.
