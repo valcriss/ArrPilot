@@ -75,3 +75,46 @@ test("shows partial observations without misrepresenting an unavailable instance
     page.getByText("Données partielles.", { exact: true }),
   ).toHaveCount(0);
 });
+
+test("switches the interface to English without changing fictional titles", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  const mobile = testInfo.project.name === "chromium-mobile";
+  if (!mobile) await page.setViewportSize({ width: 1920, height: 1080 });
+  await expect(
+    page.getByRole("heading", { name: "Vue d’ensemble" }),
+  ).toBeVisible();
+  if (mobile) {
+    await page.screenshot({
+      path: testInfo.outputPath("arrpilot-preview.png"),
+      fullPage: true,
+    });
+  }
+  await page.getByLabel("Langue", { exact: true }).selectOption("en");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(
+    page.getByText("Le Signal d’Ambre", { exact: true }),
+  ).toBeVisible();
+  if (!mobile) {
+    await page.screenshot({
+      path: testInfo.outputPath("arrpilot-preview.png"),
+      fullPage: true,
+    });
+  }
+  await page.getByLabel("Demo scenario").selectOption("partial");
+  await expect(page.getByText("Partial data.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Movies", exact: true }).click();
+  await page.getByRole("searchbox").fill("ambre");
+  await expect(page.getByText("1 result", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.getByLabel("Language", { exact: true }).selectOption("fr");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+});

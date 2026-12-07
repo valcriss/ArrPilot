@@ -7,8 +7,8 @@ describe("fictional observations", () => {
     expect(view.queue.map(({ id }) => id)).toEqual(["latitude"]);
     expect(view.catalogue("movies", "")).toEqual([]);
     expect(view.catalogue("series", "   zero ")).toHaveLength(1);
-    expect(instanceLabel("series")).toContain("Sonarr");
-    expect(instanceLabel("absent")).toBe("Instance inconnue");
+    expect(instanceLabel("series")).toBe("sonarr");
+    expect(instanceLabel("absent")).toBe("unknownInstance");
   });
 
   it("distinguishes an unreachable instance from a genuinely empty dashboard", () => {
@@ -17,7 +17,7 @@ describe("fictional observations", () => {
     expect(partial.queue).toHaveLength(2);
     expect(
       partial.instances.find((instance) => instance.id === "uhd")?.status,
-    ).toBe("Inaccessible");
+    ).toBe("offline");
     expect(readDemo("partial", "uhd").unavailable).toBe(true);
     expect(readDemo("partial", "hd").partial).toBe(false);
     expect(readDemo("empty").instances).toEqual([]);

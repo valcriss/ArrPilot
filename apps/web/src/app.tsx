@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   instanceLabel,
   matches,
@@ -7,31 +7,27 @@ import {
   type Scenario,
 } from "./demo";
 
+import {
+  copyFor,
+  readLocale,
+  saveLocale,
+  type Copy,
+  type Message,
+} from "./i18n";
+
 const pages = {
-  overview: [
-    "Vue d’ensemble",
-    "Retrouve les transferts, l’état des instances et les points à surveiller.",
-  ],
-  movies: ["Films", "Consulte les films du catalogue fictif."],
-  series: ["Séries", "Consulte les séries et leurs saisons fictives."],
-  queue: [
-    "File d’attente",
-    "Suis séparément le transfert, l’importation et la disponibilité.",
-  ],
-  instances: [
-    "Instances",
-    "Consulte les connexions simulées, sans URL ni clé réelle.",
-  ],
-  mcp: [
-    "Connexion MCP",
-    "Aperçu de la connexion à Claude et ChatGPT, sans autorisation ni réseau.",
-  ],
+  overview: ["overview", "overviewNote"],
+  movies: ["movies", "moviesNote"],
+  series: ["series", "seriesNote"],
+  queue: ["queue", "queueNote"],
+  instances: ["instances", "instancesNote"],
+  mcp: ["mcp", "mcpNote"],
 } as const;
 type Page = keyof typeof pages;
-const scenarioLabels: Record<Scenario, string> = {
-  normal: "Normal",
-  partial: "Panne partielle",
-  empty: "Sans instance",
+const scenarioLabels: Record<Scenario, Message> = {
+  normal: "normal",
+  partial: "partial",
+  empty: "empty",
 };
 const navIcons: Record<Page, string> = {
   overview: "M3 3h7v7H3z m11 0h7v7h-7z M3 14h7v7H3z m11 0h7v7h-7z",
@@ -69,7 +65,7 @@ function Panel({
     </section>
   );
 }
-function Rows({ rows, empty }: { rows: Media[]; empty: string }) {
+function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
   if (rows.length === 0)
     return (
       <p className="empty" role="status">
@@ -80,11 +76,12 @@ function Rows({ rows, empty }: { rows: Media[]; empty: string }) {
     <table>
       <thead>
         <tr>
-          <th scope="col">Contenu</th>
+          <th scope="col"> {t("content")} </th>
           <th scope="col" className="wide">
-            Instance
+            {" "}
+            {t("instance")}{" "}
           </th>
-          <th scope="col">État</th>
+          <th scope="col"> {t("status")} </th>
         </tr>
       </thead>
       <tbody>
@@ -92,17 +89,17 @@ function Rows({ rows, empty }: { rows: Media[]; empty: string }) {
           <tr key={row.id}>
             <td>
               <strong>{row.title}</strong>
-              <small>{row.description}</small>
+              <small>{t(row.description)}</small>
             </td>
-            <td className="wide">{instanceLabel(row.instance)}</td>
+            <td className="wide">{t(instanceLabel(row.instance))}</td>
             <td>
-              <Tag tone={row.tone}>{row.status}</Tag>
+              <Tag tone={row.tone}>{t(row.status)}</Tag>
               {row.progress !== undefined && (
                 <progress
                   className="progress"
                   max={100}
                   value={row.progress}
-                  aria-label={`Progression : ${row.progress} %`}
+                  aria-label={t("progress", { value: row.progress })}
                 />
               )}
             </td>
@@ -113,29 +110,23 @@ function Rows({ rows, empty }: { rows: Media[]; empty: string }) {
   );
 }
 
-function McpPanel() {
+function McpPanel({ t }: { t: Copy }) {
   const [picked, setPicked] = useState<(typeof matches)[number]>();
   return (
     <>
-      <Panel title="Clients compatibles prévus" note="Aucune connexion réelle">
+      <Panel title={t("mcpClients")} note={t("noConnection")}>
         {["Claude", "ChatGPT"].map((client) => (
           <div className="line" key={client}>
             <strong>{client}</strong>
-            <Tag>Non connecté</Tag>
+            <Tag> {t("notConnected")} </Tag>
           </div>
         ))}
-        <p className="notice">
-          Dans l’application finale, OAuth ne transmettra pas les clés des
-          instances Arr aux clients IA.
-        </p>
+        <p className="notice"> {t("oauthNote")} </p>
       </Panel>
-      <Panel
-        title="Sélection MCP simulée"
-        note="Deux correspondances fictives pour « Le Signal d’Ambre »."
-      >
+      <Panel title={t("mcpSelection")} note={t("mcpSelectionNote")}>
         <div className="selection">
           <fieldset>
-            <legend>Choisir la bonne correspondance</legend>
+            <legend> {t("chooseMatch")} </legend>
             {matches.map((match) => (
               <label className="line" key={match.id}>
                 <input
@@ -150,11 +141,11 @@ function McpPanel() {
           </fieldset>
           <output>
             {picked
-              ? `Sélection locale : ${picked.title} (${picked.year}). Aucune action déclenchée.`
-              : "Aucune sélection. Aucun ajout ni transfert."}
+              ? t("selected", { title: picked.title, year: picked.year })
+              : t("notSelected")}
           </output>
           <details>
-            <summary>Voir le résultat structuré simulé</summary>
+            <summary> {t("structured")} </summary>
             <pre>
               {JSON.stringify(
                 {
@@ -180,6 +171,12 @@ function McpPanel() {
 }
 
 export function App() {
+  const [locale, setLocale] = useState(readLocale);
+  const t = copyFor(locale);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    saveLocale(locale);
+  }, [locale]);
   const [page, setPage] = useState<Page>("overview");
   const [dark, setDark] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("normal");
@@ -193,10 +190,10 @@ export function App() {
   );
   const queueEmpty =
     scenario === "empty"
-      ? "La file sera disponible après la configuration d’une instance."
+      ? t("queueNoSetup")
       : view.unavailable
-        ? "La file de cette instance ne peut pas être consultée."
-        : "Aucune activité pour cette instance.";
+        ? t("queueUnavailable")
+        : t("queueEmpty");
 
   function go(next: Page) {
     setPage(next);
@@ -218,7 +215,7 @@ export function App() {
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d={navIcons[key]} />
             </svg>
-            {pages[key][0]}
+            {t(pages[key][0])}
           </button>
         ))}
       </nav>
@@ -226,32 +223,34 @@ export function App() {
   }
 
   const instancePanel = (
-    <Panel title="État des instances" note="Données de démonstration">
+    <Panel title={t("instanceHealth")} note={t("fixtureData")}>
       {scopedInstances.length ? (
         scopedInstances.map((item) => (
           <div className="line" key={item.id}>
             <p>
-              <strong>{item.label}</strong>
+              <strong>{t(item.label)}</strong>
               <br />
-              <small>{item.description}</small>
+              <small>{t(item.description)}</small>
             </p>
-            <Tag tone={item.tone}>{item.status}</Tag>
+            <Tag tone={item.tone}>{t(item.status)}</Tag>
           </div>
         ))
       ) : (
         <p className="empty" role="status">
-          Aucune instance configurée dans ce scénario.
+          {" "}
+          {t("instanceEmpty")}{" "}
         </p>
       )}
     </Panel>
   );
-  const queueRows = <Rows rows={view.queue} empty={queueEmpty} />;
+  const queueRows = <Rows t={t} rows={view.queue} empty={queueEmpty} />;
   const catalogue = cataloguePage ? view.catalogue(page, query) : [];
 
   return (
     <div className="shell" data-theme={dark ? "dark" : "light"}>
       <a className="skip" href="#content">
-        Aller au contenu
+        {" "}
+        {t("skip")}{" "}
       </a>
       <aside>
         <div className="brand">
@@ -266,47 +265,57 @@ export function App() {
             <small>Sonarr · Radarr</small>
           </div>
         </div>
-        {nav("Médiathèque", ["overview", "movies", "series", "queue"])}
-        {nav("Administration", ["instances", "mcp"])}
-        <div className="aside-foot">
-          Maquette P1 · Toutes les données sont fictives.
-        </div>
+        {nav(t("mediaLibrary"), ["overview", "movies", "series", "queue"])}
+        {nav(t("admin"), ["instances", "mcp"])}
+        <div className="aside-foot"> {t("footer")} </div>
       </aside>
       <div className="wrap">
         <header className="top">
           <div className="crumb">
-            ArrPilot / <strong>{pages[page][0]}</strong>
+            ArrPilot / <strong>{t(pages[page][0])}</strong>
           </div>
           <div className="controls">
+            <select
+              aria-label={t("language")}
+              value={locale}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (value === "fr" || value === "en") setLocale(value);
+              }}
+            >
+              <option value="fr">FR</option>
+              <option value="en">EN</option>
+            </select>
             <button
               type="button"
               className="button"
               aria-pressed={dark}
               onClick={() => setDark(!dark)}
             >
-              {dark ? "Thème clair" : "Thème sombre"}
+              {dark ? t("light") : t("dark")}
             </button>
           </div>
         </header>
         <main id="content" ref={content} tabIndex={-1}>
           <div className="intro">
             <div>
-              <p className="eyebrow">Console média</p>
-              <h1>{pages[page][0]}</h1>
-              <p className="sub">{pages[page][1]}</p>
+              <p className="eyebrow"> {t("mediaConsole")} </p>
+              <h1>{t(pages[page][0])}</h1>
+              <p className="sub">{t(pages[page][1])}</p>
             </div>
             {scenario !== "empty" && !cataloguePage && page !== "mcp" && (
               <label htmlFor="instance">
-                Instance{" "}
+                {" "}
+                {t("instance")}{" "}
                 <select
                   id="instance"
                   value={instance}
                   onChange={(event) => setInstance(event.target.value)}
                 >
-                  <option value="all">Toutes</option>
+                  <option value="all"> {t("all")} </option>
                   {view.instances.map((item) => (
                     <option value={item.id} key={item.id}>
-                      {item.label}
+                      {t(item.label)}
                     </option>
                   ))}
                 </select>
@@ -314,11 +323,10 @@ export function App() {
             )}
           </div>
           <p className="demo">
-            <strong>Interface de démonstration.</strong> Exemples fictifs,
-            aucune connexion à Sonarr, Radarr ou MCP.
+            <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
           </p>
           <div className="scenarios">
-            <label htmlFor="scenario">Scénario de démonstration</label>
+            <label htmlFor="scenario"> {t("scenario")} </label>
             <select
               id="scenario"
               value={scenario}
@@ -336,27 +344,25 @@ export function App() {
             >
               {Object.entries(scenarioLabels).map(([id, label]) => (
                 <option value={id} key={id}>
-                  {label}
+                  {t(label)}
                 </option>
               ))}
             </select>
           </div>
           {view.partial && page !== "mcp" && (
             <p className="notice" role="status">
-              <strong>Données partielles.</strong> Radarr · Films 4K est
-              inaccessible. Seules les données des instances joignables sont
-              affichées. Dernière observation 4K : 09 h 42 (simulée).
+              <strong> {t("partialTitle")} </strong> {t("partialNote")}{" "}
             </p>
           )}
           {page === "overview" && (
             <>
               {scenario === "normal" && instance === "all" && (
-                <div className="metrics" aria-label="Indicateurs fictifs">
+                <div className="metrics" aria-label={t("metrics")}>
                   {[
-                    ["Films suivis", 248],
-                    ["Séries suivies", 62],
-                    ["En transfert", 1],
-                    ["À surveiller", 1],
+                    [t("trackedMovies"), 248],
+                    [t("trackedSeries"), 62],
+                    [t("transferring"), 1],
+                    [t("attention"), 1],
                   ].map(([label, count]) => (
                     <div className="metric" key={label}>
                       <small>{label}</small>
@@ -368,15 +374,16 @@ export function App() {
               <div className="columns">
                 <div>
                   <Panel
-                    title="Activité récente"
-                    note="Transferts et importations simulés"
+                    title={t("recent")}
+                    note={t("recentNote")}
                     action={
                       <button
                         type="button"
                         className="link"
                         onClick={() => go("queue")}
                       >
-                        Voir la file →
+                        {" "}
+                        {t("viewQueue")}{" "}
                       </button>
                     }
                   >
@@ -387,16 +394,10 @@ export function App() {
                   {instancePanel}
                   {scenario === "normal" &&
                     scopedInstances.some(({ tone }) => tone === "warn") && (
-                      <Panel
-                        title="À surveiller"
-                        note="Un point dans cet exemple"
-                      >
+                      <Panel title={t("attention")} note={t("oneAlert")}>
                         <div className="notice">
-                          <strong>Stockage 4K presque plein</strong>
-                          <p>
-                            Le seuil est simulé. ArrPilot ne modifie ni les
-                            volumes ni les fichiers.
-                          </p>
+                          <strong> {t("storageTitle")} </strong>
+                          <p> {t("storageNote")} </p>
                         </div>
                       </Panel>
                     )}
@@ -405,20 +406,18 @@ export function App() {
             </>
           )}
           {page === "queue" && (
-            <Panel
-              title="Transferts et importations"
-              note="Aucune action de téléchargement dans cette démonstration"
-            >
+            <Panel title={t("imports")} note={t("noDownloads")}>
               {queueRows}
             </Panel>
           )}
           {page === "instances" && instancePanel}
-          {page === "mcp" && <McpPanel />}
+          {page === "mcp" && <McpPanel t={t} />}
           {cataloguePage && (
             <>
               <div className="search">
                 <label>
-                  Filtrer les titres{" "}
+                  {" "}
+                  {t("filter")}{" "}
                   <input
                     type="search"
                     autoComplete="off"
@@ -428,15 +427,14 @@ export function App() {
                 </label>
               </div>
               <Panel
-                title="Catalogue fictif"
-                note={`${catalogue.length} résultat(s)`}
+                title={t("demoCatalogue")}
+                note={t("result", { count: catalogue.length })}
               >
                 <Rows
+                  t={t}
                   rows={catalogue}
                   empty={
-                    scenario === "empty"
-                      ? "Aucune instance configurée dans ce scénario."
-                      : "Aucun titre ne correspond au filtre."
+                    scenario === "empty" ? t("instanceEmpty") : t("noMatch")
                   }
                 />
               </Panel>

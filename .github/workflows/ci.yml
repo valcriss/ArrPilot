@@ -60,6 +60,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: success()
+        with:
+          name: arrpilot-web-previews
+          path: "test-results/**/arrpilot-preview.png"
+          if-no-files-found: error
+          retention-days: 7
+
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest

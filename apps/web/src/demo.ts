@@ -1,12 +1,14 @@
+import type { Message } from "./i18n";
+
 export type Scenario = "normal" | "partial" | "empty";
 export type Tone = "ok" | "warn" | "";
 export type Category = "movies" | "series";
 export type Media = {
   id: string;
   title: string;
-  description: string;
+  description: Message;
   instance: string;
-  status: string;
+  status: Message;
   tone: Tone;
   progress?: number;
 };
@@ -14,23 +16,23 @@ export type Media = {
 const instances = [
   {
     id: "hd",
-    label: "Radarr · Films HD",
-    status: "Opérationnel",
-    description: "Bibliothèque de démonstration · profil 1080p",
+    label: "radarrHD",
+    status: "operational",
+    description: "profileHD",
     tone: "ok",
   },
   {
     id: "uhd",
-    label: "Radarr · Films 4K",
-    status: "À surveiller",
-    description: "Espace simulé : 8 % disponibles",
+    label: "radarrUHD",
+    status: "attention",
+    description: "freeSpace",
     tone: "warn",
   },
   {
     id: "series",
-    label: "Sonarr · Séries",
-    status: "Opérationnel",
-    description: "Bibliothèque de démonstration · profil 1080p",
+    label: "sonarr",
+    status: "operational",
+    description: "profileHD",
     tone: "ok",
   },
 ] as const;
@@ -39,26 +41,26 @@ const queue: Media[] = [
   {
     id: "signal",
     title: "Le Signal d’Ambre",
-    description: "2025 · Science-fiction",
+    description: "signalDesc",
     instance: "hd",
-    status: "Transfert",
+    status: "transfer",
     tone: "",
     progress: 64,
   },
   {
     id: "latitude",
     title: "Latitude Zéro",
-    description: "S02E04 · La balise",
+    description: "latitudeDesc",
     instance: "series",
-    status: "Import en attente",
+    status: "importPending",
     tone: "warn",
   },
   {
     id: "ville",
     title: "La Ville sous verre",
-    description: "2024 · Polar",
+    description: "glassDesc",
     instance: "uhd",
-    status: "Disponible",
+    status: "available",
     tone: "ok",
   },
 ];
@@ -70,9 +72,9 @@ const catalogue: Record<Category, Media[]> = {
       {
         id: "quai",
         title: "Le Dernier Quai",
-        description: "2022 · Drame",
+        description: "quaiDesc",
         instance: "hd",
-        status: "Disponible",
+        status: "available",
         tone: "ok",
       },
     ]),
@@ -82,17 +84,17 @@ const catalogue: Record<Category, Media[]> = {
       {
         id: "jardins",
         title: "Les Jardins du Nord",
-        description: "2024 · 1 saison",
+        description: "jardinsDesc",
         instance: "series",
-        status: "Disponible",
+        status: "available",
         tone: "ok",
       },
       {
         id: "brume",
         title: "Après la brume",
-        description: "2021 · 3 saisons",
+        description: "brumeDesc",
         instance: "series",
-        status: "Disponible",
+        status: "available",
         tone: "ok",
       },
     ]),
@@ -111,8 +113,8 @@ function normalize(value: string) {
     .toLocaleLowerCase("fr");
 }
 
-export function instanceLabel(id: string) {
-  return instances.find((item) => item.id === id)?.label ?? "Instance inconnue";
+export function instanceLabel(id: string): Message {
+  return instances.find((item) => item.id === id)?.label ?? "unknownInstance";
 }
 
 export function readDemo(scenario: Scenario, instance = "all") {
@@ -128,8 +130,8 @@ export function readDemo(scenario: Scenario, instance = "all") {
             isOffline(item.id)
               ? {
                   ...item,
-                  status: "Inaccessible",
-                  description: "Dernière observation simulée : 09 h 42.",
+                  status: "offline" as const,
+                  description: "lastSeen" as const,
                 }
               : item,
           ),
