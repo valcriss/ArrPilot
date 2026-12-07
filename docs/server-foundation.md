@@ -9,6 +9,7 @@ espaces, signe ou exposant ; une valeur invalide arrête le démarrage sans
 afficher la valeur reçue. Le bind Docker et le proxy de confiance ne sont
 pas configurables dans ce lot.
 
+- `GET /api/v1/` renvoie `200 {"service":"arrpilot","apiVersion":"v1"}`.
 - `GET /health/live` renvoie `200 {"status":"ok"}`.
 - `GET /health/ready` renvoie toujours `503 {"status":"not_ready"}` tant que
   les prérequis réels ne sont pas branchés.
@@ -20,9 +21,9 @@ pas configurables dans ce lot.
   technique ou contenu de requête n’est renvoyé. Les requêtes rejetées
   avant d’atteindre Fastify ne relèvent pas de ce contrat.
 
-Aucune route métier, documentation OpenAPI, base de données ou
-authentification n’est introduite par cette PR. L’identifiant de requête
-prépare la corrélation ; ce n’est ni une identité ni une permission.
+La route de version n’indique pas si les dépendances sont prêtes. Aucune
+route métier, base de données ou authentification n’est branchée.
+L’identifiant de requête n’est ni une identité ni une permission.
 
 ## English
 
@@ -39,5 +40,23 @@ supplied by the caller. Route errors expose only a stable code and request ID;
 the codes and statuses are listed above. Requests rejected before reaching
 Fastify are outside this contract.
 
-This slice adds no business routes, OpenAPI documentation, persistence or
-authentication. The request ID is for correlation, not identity or permission.
+`GET /api/v1/` identifies the service and REST version, not readiness. There
+are no business routes, persistence or authentication. The request ID is
+for correlation, not identity or permission.
+
+## Export OpenAPI / OpenAPI export
+
+Le document OpenAPI 3.1 provient des mêmes contrats Zod que les réponses
+du serveur. Il décrit la version REST et les deux sondes, avec exemples,
+statuts et identifiant de requête. Aucun endpoint HTTP ne sert cet export
+ou une interface Swagger.
+
+The OpenAPI 3.1 document is generated from the same Zod contracts as the
+server responses. It covers the API version and both probes, including
+examples, statuses and request IDs. Neither the export nor Swagger is
+served over HTTP.
+
+```sh
+pnpm --filter @arrpilot/server build
+pnpm --filter @arrpilot/server exec node dist/print-openapi.js > arrpilot-openapi.json
+```

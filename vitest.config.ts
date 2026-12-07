@@ -9,8 +9,8 @@ export default defineConfig({
     ],
     coverage: {
       provider: "v8",
-      // The process entry point is exercised by the Playwright smoke tests.
-      exclude: ["apps/server/src/main.ts"],
+      // Entry points are checked through the process smoke and OpenAPI export.
+      exclude: ["apps/server/src/main.ts", "apps/server/src/print-openapi.ts"],
       include: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"],
       reporter: ["text", "lcov"],
       thresholds: { lines: 85, branches: 80 },

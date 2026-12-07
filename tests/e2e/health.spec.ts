@@ -7,6 +7,10 @@ test("a started process is alive but cannot claim deployment readiness", async (
   expect(live?.status()).toBe(200);
   expect(await live?.json()).toEqual({ status: "ok" });
 
+  const api = await page.goto("/api/v1/");
+  expect(api?.status()).toBe(200);
+  expect(await api?.json()).toEqual({ service: "arrpilot", apiVersion: "v1" });
+
   const ready = await page.goto("/health/ready");
   expect(ready?.status()).toBe(503);
   expect(await ready?.json()).toEqual({ status: "not_ready" });
