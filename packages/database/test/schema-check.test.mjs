@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { assertDatabaseSchema } from "../src/schema-check.mjs";
+import { applyMigrations } from "./prisma-fixture.mjs";
+
+test("checks a Prisma database without changing the database or creating files in rollback mode", async () => {
+  const fixture = await mkdtemp(join(tmpdir(), "arrpilot-schema-"));
+  const file = join(fixture, "fixture.db");
+  try {
+    applyMigrations(file);
+    const before = await readFile(file);
+    const files = await readdir(fixture);
+    assertDatabaseSchema(file);
+    assert.deepEqual(await readFile(file), before);
+    assert.deepEqual(await readdir(fixture), files);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("rejects unavailable, corrupted and incompatible databases", async (t) => {
+  const fixture = await mkdtemp(join(tmpdir(), "arrpilot-schema-"));
+  const baseline = join(fixture, "baseline.db");
+  const file = join(fixture, "fixture.db");
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+
+  function rejects(code) {
+    assert.throws(() => assertDatabaseSchema(file), { code, message: code });
+  }
+
+  await t.test("missing file: nothing is created", async () => {
+    rejects("DATABASE_SCHEMA_FILE_UNAVAILABLE");
+    assert.deepEqual(await readdir(fixture), []);
+  });
+
+  await t.test("invalid SQLite file: nothing is replaced", async () => {
+    await writeFile(file, "not a database");
+    rejects("DATABASE_SCHEMA_UNREADABLE");
+    assert.equal(await readFile(file, "utf8"), "not a database");
+    await rm(file);
+  });
+
+  await t.test("missing migration ledger", () => {
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE unrelated (id INTEGER)");
+    db.close();
+    rejects("DATABASE_SCHEMA_LEDGER_MISSING");
+  });
+
+  applyMigrations(baseline);
+  const bytes = await readFile(baseline);
+
+  for (const [label, sql, code] of [
+    [
+      "unknown migration",
+      "UPDATE _prisma_migrations SET migration_name = 'unknown'",
+      "DATABASE_SCHEMA_MIGRATION_UNKNOWN",
+    ],
+    [
+      "unfinished migration",
+      "UPDATE _prisma_migrations SET finished_at = NULL",
+      "DATABASE_SCHEMA_MIGRATION_UNFINISHED",
+    ],
+    [
+      "rolled back migration",
+      "UPDATE _prisma_migrations SET rolled_back_at = '2026-12-07'",
+      "DATABASE_SCHEMA_MIGRATION_UNFINISHED",
+    ],
+    [
+      "checksum differs",
+      "UPDATE _prisma_migrations SET checksum = 'changed'",
+      "DATABASE_SCHEMA_MIGRATION_CHECKSUM",
+    ],
+    [
+      "duplicate migration",
+      "INSERT INTO _prisma_migrations SELECT 'duplicate', checksum, finished_at, migration_name, logs, rolled_back_at, started_at, applied_steps_count FROM _prisma_migrations",
+      "DATABASE_SCHEMA_MIGRATION_DUPLICATE",
+    ],
+    [
+      "absent baseline",
+      "DELETE FROM _prisma_migrations",
+      "DATABASE_SCHEMA_MIGRATION_MISSING",
+    ],
+    [
+      "missing settings table",
+      "DROP TABLE installation_settings",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing settings column",
+      "ALTER TABLE installation_settings DROP COLUMN locale",
+      "DATABASE_SCHEMA_UNREADABLE",
+    ],
+  ]) {
+    await t.test(label, async () => {
+      await writeFile(file, bytes);
+      const db = new DatabaseSync(file);
+      try {
+        db.exec(sql);
+      } finally {
+        db.close();
+      }
+      const before = await readFile(file);
+      rejects(code);
+      assert.deepEqual(await readFile(file), before);
+    });
+  }
+
+  await t.test(
+    "WAL reads see committed changes, not only the main file",
+    async () => {
+      await writeFile(file, bytes);
+      const writer = new DatabaseSync(file);
+      try {
+        assert.equal(
+          writer.prepare("PRAGMA journal_mode = WAL").get().journal_mode,
+          "wal",
+        );
+        writer.exec("PRAGMA wal_autocheckpoint = 0");
+        assertDatabaseSchema(file);
+        writer.exec("UPDATE _prisma_migrations SET checksum = 'changed'");
+        assert.ok((await readFile(file + "-wal")).length > 32);
+        rejects("DATABASE_SCHEMA_MIGRATION_CHECKSUM");
+      } finally {
+        writer.close();
+      }
+    },
+  );
+});

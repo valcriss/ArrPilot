@@ -98,3 +98,28 @@ Ce verrou ne protège pas contre un outil SQLite externe, plusieurs chemins
 liés par lien physique ou un système de fichiers réseau, et n’est pas encore
 pris par le serveur. / This does not lock external SQLite tools, hard-linked
 database aliases or network filesystems. It is not yet acquired by the server.
+
+## Contrôle du schéma / Schema check
+
+Le contrôle interne ouvre en lecture seule un fichier existant, vérifie
+l’intégrité SQLite et exige un historique Prisma complet correspondant
+aux migrations livrées (nom et empreinte), ainsi que la table et les
+colonnes attendues pour les réglages. Il refuse un historique inconnu,
+abandonné ou incomplet, et n’applique ni réparation ni migration.
+Il ne s’agit pas d’une comparaison exhaustive des contraintes SQL.
+Les tests utilisent une vraie base Prisma temporaire, y compris en WAL.
+
+The internal check opens an existing file read-only, verifies SQLite
+integrity, requires a complete Prisma ledger matching the shipped
+migrations (name and checksum), and checks the expected settings table
+and columns. It rejects unknown, rolled-back, or incomplete history and
+does not repair or migrate. It is not a full SQL constraint comparison.
+Tests use a real temporary Prisma database, including WAL mode.
+
+Ce contrôle ponctuel n’est pas branché au serveur : il ne coordonne pas
+encore son cycle de vie avec le verrou de maintenance et ne modifie pas
+la disponibilité. SQLite peut gérer ses fichiers auxiliaires WAL même
+avec une connexion ouverte en lecture seule. / This point-in-time check
+is not wired to the server: it does not yet coordinate its lifecycle
+with the maintenance lock or change readiness. SQLite may maintain its
+WAL sidecars even when the connection is opened read-only.
