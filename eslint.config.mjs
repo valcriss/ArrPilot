@@ -10,6 +10,7 @@ export default ts.config(
       "**/playwright-report/**",
       "**/.turbo/**",
       "**/.cache/**",
+      "packages/database/src/generated/**",
     ],
   },
   js.configs.recommended,

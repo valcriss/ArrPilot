@@ -32,6 +32,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:coverage
       - run: pnpm --filter @arrpilot/database test:migrations
+      - run: pnpm --filter @arrpilot/database test:settings
       - run: pnpm build
       - run: pnpm --filter @arrpilot/server test:startup
       - name: Smoke-test offline OpenAPI export

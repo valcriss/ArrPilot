@@ -2,9 +2,11 @@ packages:
   - apps/*
   - packages/*
 allowBuilds:
+  "better-sqlite3@12.11.1": true
   esbuild: false
   prisma: false
   "@prisma/engines": false
 overrides:
+  "@prisma/adapter-better-sqlite3@7.10.1>better-sqlite3": 12.11.1
   # Temporary: remove when the pinned Prisma config no longer needs GHSA-7589-6fvf-x4pw's fix.
   "@prisma/config@7.10.1>effect": 3.22.1

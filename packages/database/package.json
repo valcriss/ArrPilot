@@ -10,9 +10,15 @@
     }
   },
   "scripts": {
+    "generate:settings": "prisma generate --config prisma.generate.config.ts",
+    "test:settings": "pnpm generate:settings && tsc -p tsconfig.settings.json && node --experimental-test-coverage --test-coverage-include=dist/settings-repository.js --test-coverage-lines=85 --test test/settings-repository.test.mjs",
     "test:migrations": "node --test --test-concurrency=1 test/migrations.test.mjs test/snapshots.test.mjs test/maintenance-lock.test.mjs test/schema-check.test.mjs"
   },
   "devDependencies": {
     "prisma": "7.10.1"
+  },
+  "dependencies": {
+    "@prisma/client": "7.10.1",
+    "@prisma/adapter-better-sqlite3": "7.10.1"
   }
 }
