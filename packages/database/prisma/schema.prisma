@@ -36,3 +36,12 @@ model UserAccount {
   @@index([roleKey, isActive])
   @@map("user_accounts")
 }
+
+model BootstrapState {
+  id            Int     @id
+  tokenDigest   String? @map("token_digest")
+  expiresAtMs   BigInt? @map("expires_at_ms")
+  completedAtMs BigInt? @map("completed_at_ms")
+
+  @@map("bootstrap_state")
+}
