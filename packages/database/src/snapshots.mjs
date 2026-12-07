@@ -1,6 +1,7 @@
 import { chmod, link, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
+import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
 
 function verifyIntegrity(file) {
   const db = new DatabaseSync(file, { readOnly: true });
@@ -16,7 +17,7 @@ function verifyIntegrity(file) {
 }
 
 // Only maintenance code in a private local directory may call this.
-// The caller owns the startup/migration lock and stops unrelated writers.
+// The caller stops any unrelated SQLite writers before migrating.
 async function copyVerified(source, destination) {
   const finalPath = resolve(destination);
   const stage = await mkdtemp(join(dirname(finalPath), ".arrpilot-snapshot-"));
@@ -46,14 +47,18 @@ export async function migrateWithVerifiedSnapshot({
   snapshot,
   migrate,
 }) {
-  const verifiedSnapshot = await copyVerified(database, snapshot);
-  // A failed migration leaves the snapshot in place. Do not repair or
-  // automatically replace the live database here.
-  await migrate();
-  return verifiedSnapshot;
+  return withDatabaseMaintenance(database, async (lockedDatabase) => {
+    const verifiedSnapshot = await copyVerified(lockedDatabase, snapshot);
+    // A failed migration leaves the snapshot in place. Do not repair or
+    // automatically replace the live database here.
+    await migrate(lockedDatabase);
+    return verifiedSnapshot;
+  });
 }
 
 export async function restoreSnapshotToNewFile(snapshot, destination) {
-  verifyIntegrity(resolve(snapshot));
-  return copyVerified(snapshot, destination);
+  return withDatabaseMaintenance(destination, async (lockedDestination) => {
+    verifyIntegrity(resolve(snapshot));
+    return copyVerified(snapshot, lockedDestination);
+  });
 }
