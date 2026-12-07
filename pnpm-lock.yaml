@@ -51,6 +51,9 @@ importers:
       '@arrpilot/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@arrpilot/security':
+        specifier: workspace:*
+        version: link:../../packages/security
       fastify:
         specifier: 5.12.8
         version: 5.12.8

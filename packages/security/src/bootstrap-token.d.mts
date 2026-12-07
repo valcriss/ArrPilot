@@ -3,6 +3,8 @@ export function createBootstrapToken(): Readonly<{
   digest: string;
 }>;
 
+export function isCanonicalBootstrapToken(token: unknown): token is string;
+
 export function matchesBootstrapToken(
   token: unknown,
   persistedDigest: unknown,
