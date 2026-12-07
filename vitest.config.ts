@@ -24,6 +24,7 @@ export default defineConfig({
         "apps/server/src/print-openapi.ts",
         // The Prisma reader has isolated Node integration coverage with its own floor.
         "packages/database/src/settings-repository.ts",
+        "packages/database/src/settings-transaction.ts",
         "packages/database/src/generated/**",
       ],
       include: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"],

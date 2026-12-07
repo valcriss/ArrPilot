@@ -7,6 +7,17 @@ function walError(code) {
   return Object.assign(new Error(code), { code });
 }
 
+/** Does not fall back to older SQLite versions even if individually patched. */
+export function isSupportedWalEngine(version) {
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) {
+    return false;
+  }
+  const [major, minor, patch] = version.split(".").map(Number);
+  return (
+    major > 3 || (major === 3 && (minor > 51 || (minor === 51 && patch >= 3)))
+  );
+}
+
 /** Explicit offline maintenance step, never called during server startup. */
 export async function enableDatabaseWal(databasePath) {
   return withDatabaseMaintenance(databasePath, (canonical) => {
@@ -21,13 +32,7 @@ export async function enableDatabaseWal(databasePath) {
       const { version } = db
         .prepare("SELECT sqlite_version() AS version")
         .get();
-      const [major, minor, patch] = version.split(".").map(Number);
-      // The pinned runtime is newer; fail closed if a different runtime
-      // uses a SQLite version older than the upstream WAL fix.
-      if (!(
-        major > 3 ||
-        (major === 3 && (minor > 51 || (minor === 51 && patch >= 3)))
-      )) {
+      if (!isSupportedWalEngine(version)) {
         throw walError("DATABASE_WAL_ENGINE_UNSUPPORTED");
       }
       const before = db.prepare("PRAGMA journal_mode").get().journal_mode;

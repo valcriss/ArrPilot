@@ -196,3 +196,22 @@ Utiliser un système de fichiers local privé et traiter les fichiers
 the switch must be SQLite 3.51.3 or later. Use a private local filesystem
 and treat the `-wal` and `-shm` sidecars as part of the database.
 [SQLite WAL](https://sqlite.org/wal.html) · [SQLite URI filenames](https://sqlite.org/uri.html).
+
+## Transactions Prisma hors ligne / Offline Prisma transactions
+
+Le module interne des réglages peut exécuter une transaction courte
+sur une base locale existante. Il vérifie d’abord le schéma sous verrou,
+puis exige que WAL soit déjà activé et que le moteur du pilote Prisma
+soit compatible. Le test vérifie que les modifications intermédiaires
+ne sont pas visibles depuis une autre connexion, qu’un succès valide
+l’ensemble et qu’une violation de contrainte annule tout. Il n’existe
+ni route d’écriture, ni initialisation ou migration automatique.
+
+The internal settings module can run a short transaction against an
+existing local database. It verifies the schema under the maintenance
+lock, then requires WAL to be enabled and the Prisma driver's SQLite
+engine to be supported. The test checks that another connection cannot
+see interim writes, that success commits the full change, and that a
+constraint violation rolls it all back. There is no write endpoint or
+automatic setup or migration.
+[Prisma Client transaction options](https://www.prisma.io/docs/orm/v7/reference/prisma-client-reference).

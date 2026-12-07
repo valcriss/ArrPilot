@@ -44,6 +44,12 @@ export async function acquireDatabaseMaintenance(file) {
   };
 }
 
+/**
+ * @template T
+ * @param {string} file
+ * @param {(database: string) => T | Promise<T>} operation
+ * @returns {Promise<T>}
+ */
 export async function withDatabaseMaintenance(file, operation) {
   const lease = await acquireDatabaseMaintenance(file);
   try {
