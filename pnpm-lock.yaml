@@ -110,6 +110,8 @@ importers:
         specifier: 7.10.1
         version: 7.10.1(@types/node@24.0.0)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(better-sqlite3@12.11.1)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
 
+  packages/security: {}
+
   packages/ui:
     devDependencies:
       '@types/react':
