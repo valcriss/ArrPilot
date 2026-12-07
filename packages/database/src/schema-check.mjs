@@ -125,6 +125,13 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id, email_normalized, is_active, role_key, created_at FROM user_accounts LIMIT 0",
     );
+    requireSchema(
+      table.get("account_password_credentials"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT user_id, password_hash, updated_at_ms FROM account_password_credentials LIMIT 0",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

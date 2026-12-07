@@ -25,3 +25,10 @@ ni remplacé par les écritures SQL ordinaires. Elle ne contient aucune logique
 de création de compte : le futur service devra vérifier le jeton et inscrire
 la clôture avec le premier administrateur dans une transaction unique. Aucun
 état n'est lu par une route publique dans ce lot.
+
+Le futur service de création du compte s'appuiera sur
+`account_password_credentials`, une table séparée liée à un compte et vide
+à la migration. Elle accepte une enveloppe Argon2id bornée, pas de mot de
+passe en clair ; le module de sécurité reste responsable de la validation
+exacte du profil et de la vérification. La migration ne crée aucun compte et
+n'ajoute pas de nouvel accès HTTP, CLI ou MCP.
