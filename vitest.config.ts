@@ -29,6 +29,7 @@ export default defineConfig({
         "packages/database/src/settings-transaction.ts",
         "packages/database/src/offline-transaction.ts",
         "packages/database/src/first-admin.ts",
+        "packages/database/src/issue-bootstrap-token.ts",
         "packages/database/src/generated/**",
       ],
       include: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"],
