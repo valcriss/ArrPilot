@@ -96,7 +96,7 @@ and checking the database and backup.
 
 Ce verrou ne protège pas contre un outil SQLite externe, plusieurs chemins
 liés par lien physique ou un système de fichiers réseau. / This does not lock external SQLite tools, hard-linked
-database aliases or network filesystems. It does not cover the full server lifecycle.
+database aliases or network filesystems. A server with a verified database holds this lock until it closes.
 
 ## Contrôle du schéma / Schema check
 
@@ -121,15 +121,19 @@ des requêtes, sous le même verrou que la maintenance. Sans ce réglage,
 aucun accès à la base. En cas d’échec, le journal indique seulement un
 code et les sondes restent publiques sans détail : vie à 200,
 disponibilité à 503. Un contrôle réussi ne suffit pas à rendre le
-serveur disponible. Le verrou est libéré après ce contrôle et n’assure
-pas une exclusion pendant toute la durée de vie du serveur. SQLite
-peut gérer les fichiers auxiliaires WAL même en lecture seule.
+serveur disponible. Si le contrôle réussit, le serveur conserve le
+verrou jusqu’à sa fermeture, y compris si l’ouverture du port échoue.
+Une base non conforme ne reste pas verrouillée par le serveur de
+diagnostic. SQLite peut gérer les fichiers auxiliaires WAL même en
+lecture seule.
 
 When `ARRPILOT_DATABASE_FILE` specifies an existing file as an absolute
 local path, the server verifies its schema once under the maintenance
 lock before handling requests. If unset, no database is opened.
 Failure logs only a fixed code; probes still report liveness (200)
 and not-ready (503) without database details. A successful check alone
-does not make the server ready. The lock is released after the check
-and does not exclude maintenance over the server's full lifetime.
-SQLite may maintain WAL sidecars even when opened read-only.
+does not make the server ready. When verification succeeds, the server
+holds the lock until it shuts down, including cleanup if opening the
+listening port fails. The diagnostic server does not hold a lock on
+an incompatible database. SQLite may maintain WAL sidecars even when
+opened read-only.

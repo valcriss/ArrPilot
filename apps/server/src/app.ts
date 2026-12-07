@@ -23,10 +23,19 @@ export function buildApp(
 
   const { databaseFile, onDatabaseCheck } = options;
   if (databaseFile !== undefined) {
+    let releaseDatabase: (() => Promise<void>) | undefined;
+    app.addHook("onClose", async () => {
+      await releaseDatabase?.();
+    });
     app.addHook("onReady", async () => {
-      const { checkStartupDatabase } = await import("@arrpilot/database");
-      const result = await checkStartupDatabase(databaseFile);
-      onDatabaseCheck?.(result);
+      const { acquireStartupDatabase } = await import("@arrpilot/database");
+      const result = await acquireStartupDatabase(databaseFile);
+      if (result.status === "verified") {
+        releaseDatabase = result.release;
+        onDatabaseCheck?.({ status: "verified" });
+      } else {
+        onDatabaseCheck?.(result);
+      }
     });
   }
 

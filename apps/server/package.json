@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
+    "test:startup": "node --test test/startup-lease.test.mjs",
     "dev": "pnpm --filter @arrpilot/core build && pnpm build && node dist/main.js",
     "start": "node dist/main.js",
     "openapi": "node dist/print-openapi.js"

@@ -1,15 +1,15 @@
-import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
+import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 
 /**
- * Verify the schema while excluding cooperative maintenance operations.
- * Releases this startup-only lock before returning. Does not migrate or keep
- * a runtime database connection open.
+ * Verify the schema under the same lease used by maintenance. On success
+ * transfer ownership to the server until it closes. No database connection
+ * survives verification, and no migration is performed.
  */
-export async function checkStartupDatabase(databasePath) {
+export async function acquireStartupDatabase(databasePath) {
+  let lease;
   try {
-    await withDatabaseMaintenance(databasePath, assertDatabaseSchema);
-    return { status: "verified" };
+    lease = await acquireDatabaseMaintenance(databasePath);
   } catch (error) {
     return {
       status: "blocked",
@@ -18,5 +18,16 @@ export async function checkStartupDatabase(databasePath) {
           ? "DATABASE_MAINTENANCE_LOCKED"
           : "DATABASE_SCHEMA_UNVERIFIED",
     };
+  }
+  try {
+    assertDatabaseSchema(lease.database);
+    return { status: "verified", release: lease.release };
+  } catch {
+    try {
+      await lease.release();
+    } catch {
+      return { status: "blocked", code: "DATABASE_LOCK_RELEASE_FAILED" };
+    }
+    return { status: "blocked", code: "DATABASE_SCHEMA_UNVERIFIED" };
   }
 }

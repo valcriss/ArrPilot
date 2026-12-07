@@ -16,7 +16,7 @@ async function canonicalDatabasePath(file) {
  * Cooperative process lock on a database path in a private local directory.
  * Only an explicit offline recovery procedure may clear a stale lock.
  */
-export async function withDatabaseMaintenance(file, operation) {
+export async function acquireDatabaseMaintenance(file) {
   const database = await canonicalDatabasePath(file);
   const marker = `${database}.arrpilot-maintenance.lock`;
 
@@ -33,10 +33,22 @@ export async function withDatabaseMaintenance(file, operation) {
     );
   }
 
+  let releasing;
+  return {
+    database,
+    release() {
+      // Only remove this acquisition once, including concurrent callers.
+      // Never recursively remove content or retry after a stale release.
+      return (releasing ??= rmdir(marker));
+    },
+  };
+}
+
+export async function withDatabaseMaintenance(file, operation) {
+  const lease = await acquireDatabaseMaintenance(file);
   try {
-    return await operation(database);
+    return await operation(lease.database);
   } finally {
-    // Do not remove content placed there by anyone else; fail closed instead.
-    await rmdir(marker);
+    await lease.release();
   }
 }
