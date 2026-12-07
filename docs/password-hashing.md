@@ -1,0 +1,34 @@
+# Hachage des mots de passe / Password hashing
+
+## Français
+
+Le module interne utilise Argon2id asynchrone de Node.js, sans nouvelle
+dépendance native. Le profil de départ est versionné : sel aléatoire de
+16 octets, empreinte de 32 octets, mémoire de 64 Mio, 3 passes et une
+voie parallèle. La vérification ne lance aucun calcul si le format ou les
+paramètres ne correspondent pas au profil accepté ; elle compare ensuite
+les empreintes de même taille en temps constant.
+
+Les phrases de passe de 12 à 128 caractères Unicode sont acceptées sans
+règle de composition, suppression des espaces ni normalisation. Rien
+n’est stocké ou exposé pour l’instant, et aucun compte n’est créé.
+Avant l’authentification publique, il reste à mesurer le coût sur
+ARM64 et petit serveur, limiter la concurrence et les tentatives,
+et éviter de révéler si un compte existe.
+
+## English
+
+The internal module uses Node.js asynchronous Argon2id, with no new
+native dependency. The versioned starting profile has a random
+16-byte salt, a 32-byte digest, 64 MiB of memory, 3 passes, and one lane.
+Verification accepts only the supported format and cost before deriving
+anything, then compares equal-size digests in constant time.
+
+Passphrases are 12–128 Unicode characters, with no composition rules,
+trimming, or normalization. Nothing is stored or exposed yet, and no
+account is created. Before public login, measure cost on ARM64 and small
+servers, bound concurrency and attempts, and prevent account enumeration.
+
+[Node.js crypto](https://nodejs.org/download/release/latest-v24.x/docs/api/crypto.html#cryptoargon2algorithm-parameters-callback)
+· [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html)
+· [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
