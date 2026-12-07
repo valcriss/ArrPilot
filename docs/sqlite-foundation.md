@@ -215,3 +215,29 @@ see interim writes, that success commits the full change, and that a
 constraint violation rolls it all back. There is no write endpoint or
 automatic setup or migration.
 [Prisma Client transaction options](https://www.prisma.io/docs/orm/v7/reference/prisma-client-reference).
+
+## Comptes et rôles / Accounts and roles
+
+Une migration additive introduit les comptes et les trois définitions de
+rôle intégrées (administrateur, utilisateur, observateur). Aucun compte
+n’est créé au déploiement, et aucun mot de passe, jeton ou autre secret
+n’est stocké par cette migration. Chaque compte futur devra avoir un état
+explicite, un email normalisé unique et une référence valide à un rôle.
+La normalisation complète de l’email, la gestion des permissions, le
+bootstrap protégé et la protection du dernier administrateur relèvent des
+lots d’authentification suivants. Il n’existe pas de route d’inscription.
+
+An additive migration adds account storage and the three built-in role
+definitions (administrator, user, observer). It creates no users and stores
+no passwords or other secrets. Future accounts require an explicit state,
+unique normalized email, and a valid role reference. Full email
+normalization, authorization, protected bootstrap, and last-admin
+protection belong to later authentication slices. There is no signup route.
+
+Les tests appliquent la migration à une base vierge et à une copie
+initialisée avec la première migration. Ils vérifient la conservation
+des réglages dans la base mise à niveau et dans la sauvegarde préalable.
+Les rôles ne sont pas des autorisations à ce stade. / Tests deploy to a
+fresh database and upgrade a copy initialized with the first migration.
+They verify that settings are preserved in both the upgraded database
+and its pre-migration snapshot. Roles do not grant permissions yet.

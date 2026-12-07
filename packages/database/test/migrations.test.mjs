@@ -69,10 +69,16 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
     try {
       const ledger = rerun
         .prepare(
-          "SELECT count(*) AS count FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL",
+          "SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name",
         )
-        .get();
-      assert.equal(ledger.count, 1);
+        .all();
+      assert.deepEqual(
+        ledger.map((row) => row.migration_name),
+        [
+          "20261207114500_installation_settings",
+          "20261207164000_accounts_roles",
+        ],
+      );
       assert.deepEqual(readSettings(rerun), {
         locale: "en",
         timeZone: "Europe/Paris",

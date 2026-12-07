@@ -112,6 +112,19 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id, locale, timeZone FROM installation_settings LIMIT 0",
     );
+    requireSchema(
+      table.get("roles") && table.get("user_accounts"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    const roleCount = db
+      .prepare(
+        "SELECT count(*) AS count FROM roles WHERE is_builtin = 1 AND key IN ('administrator', 'user', 'observer')",
+      )
+      .get();
+    requireSchema(roleCount?.count === 3, "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT id, email_normalized, is_active, role_key, created_at FROM user_accounts LIMIT 0",
+    );
   } catch (error) {
     if (error instanceof DatabaseSchemaError) throw error;
     if (error?.code === "ENOENT" || error?.code === "EACCES") {

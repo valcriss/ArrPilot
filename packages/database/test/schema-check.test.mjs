@@ -77,7 +77,7 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
     ],
     [
       "duplicate migration",
-      "INSERT INTO _prisma_migrations SELECT 'duplicate', checksum, finished_at, migration_name, logs, rolled_back_at, started_at, applied_steps_count FROM _prisma_migrations",
+      "INSERT INTO _prisma_migrations SELECT 'duplicate', checksum, finished_at, migration_name, logs, rolled_back_at, started_at, applied_steps_count FROM _prisma_migrations ORDER BY migration_name LIMIT 1",
       "DATABASE_SCHEMA_MIGRATION_DUPLICATE",
     ],
     [
@@ -88,6 +88,16 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
     [
       "missing settings table",
       "DROP TABLE installation_settings",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing accounts table",
+      "DROP TABLE user_accounts",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing built-in role",
+      "DELETE FROM roles WHERE key = 'observer'",
       "DATABASE_SCHEMA_LAYOUT",
     ],
     [
