@@ -44,3 +44,33 @@ L’override temporaire d’`effect` ne cible que la dépendance de
 The temporary `effect` override only applies to the dependency of
 `@prisma/config@7.10.1`. Reassess it when updating Prisma.
 [Advisory / avis de sécurité](https://github.com/advisories/GHSA-7589-6fvf-x4pw).
+
+## Sauvegarde avant migration / Pre-migration snapshot
+
+Le prototype crée un snapshot natif dans un répertoire temporaire privé
+sur le même volume que la destination, contrôle son intégrité, puis publie
+le fichier par lien physique sans écraser un fichier existant. La migration
+n’est appelée qu’après ces vérifications. Si elle échoue, le snapshot reste
+disponible. La restauration écrit uniquement vers un nouveau fichier et
+rejette les sources endommagées.
+
+Le test fait une mise à niveau Prisma sur une base déjà initialisée au
+moyen d’une deuxième migration **fictive**, ajoutée seulement au scénario de
+test. Le fichier restauré conserve les données et le schéma antérieurs,
+tandis que la source reste dans son état post-migration.
+
+The prototype stages a native snapshot in a private directory on the
+destination filesystem, checks SQLite integrity, then publishes via a hard
+link that cannot replace an existing file. Migration runs only after these
+steps. A failed migration leaves the snapshot in place. Restoration rejects
+a damaged snapshot and writes only to a new file. The upgrade test applies
+a second, fixture-only Prisma migration to an initialized database and
+verifies the earlier data and schema in a separate restored file.
+
+**Limites / Limits:** outil interne testé sur des fichiers temporaires.
+Pas de bascule de base, de vérification des clés ou de compatibilité, de
+verrou de démarrage, ni de qualification après coupure de courant. Le
+système de fichiers doit accepter les liens physiques. / Internal tool
+tested on temporary files only. No live switch, key or compatibility check,
+startup lock, or power-loss qualification. The filesystem must support hard
+links.

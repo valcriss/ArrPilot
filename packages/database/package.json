@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:migrations": "node --test test/migrations.test.mjs"
+    "test:migrations": "node --test --test-concurrency=1 test/migrations.test.mjs test/snapshots.test.mjs"
   },
   "devDependencies": {
     "prisma": "7.10.1"
