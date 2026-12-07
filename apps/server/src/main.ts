@@ -1,16 +1,7 @@
 import { buildApp } from "./app.js";
+import { readServerConfig } from "./config.js";
 
-const rawPort = process.env.PORT ?? "3000";
-const port = Number(rawPort);
-if (
-  !/^\d+$/.test(rawPort) ||
-  !Number.isInteger(port) ||
-  port < 1 ||
-  port > 65_535
-) {
-  throw new Error("PORT must be an integer from 1 to 65535");
-}
-
+const config = readServerConfig(process.env);
 const app = buildApp();
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
@@ -19,4 +10,4 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     });
   });
 }
-await app.listen({ host: "127.0.0.1", port });
+await app.listen(config);

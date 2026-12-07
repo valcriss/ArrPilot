@@ -33,3 +33,95 @@ describe("foundation HTTP routes", () => {
     }
   });
 });
+
+describe("public HTTP error contract", () => {
+  it("assigns an independent request ID without trusting incoming headers", async () => {
+    const app = server();
+    const headers = {
+      "x-request-id": "caller-controlled",
+      "x-forwarded-for": "192.0.2.1",
+    };
+    const first = await app.inject({
+      url: "/api/v1/unknown?query=fixture-sensitive-string",
+      headers,
+    });
+    const second = await app.inject({ url: "/api/v1/unknown", headers });
+    const requestId = first.headers["x-request-id"];
+    expect(requestId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(second.headers["x-request-id"]).not.toBe(requestId);
+    expect(first.headers["cache-control"]).toBe("no-store");
+    expect(first.json()).toEqual({ error: { code: "NOT_FOUND", requestId } });
+  });
+
+  it("returns parser and size errors without exposing submitted data", async () => {
+    const app = server();
+    app.post("/fixture", { bodyLimit: 64 }, async () => ({ status: "ok" }));
+    const fixtures = [
+      {
+        type: "application/json",
+        payload: "{fixture-sensitive-string",
+        status: 400,
+        code: "INVALID_REQUEST",
+      },
+      {
+        type: "application/json",
+        payload: JSON.stringify({ fixture: "x".repeat(90) }),
+        status: 413,
+        code: "PAYLOAD_TOO_LARGE",
+      },
+      {
+        type: "application/fictional",
+        payload: "fixture-sensitive-string",
+        status: 415,
+        code: "UNSUPPORTED_MEDIA_TYPE",
+      },
+    ];
+    for (const { type, payload, status, code } of fixtures) {
+      const result = await app.inject({
+        method: "POST",
+        url: "/fixture",
+        headers: { "content-type": type },
+        payload,
+      });
+      expect(result.statusCode).toBe(status);
+      expect(result.json()).toEqual({
+        error: { code, requestId: result.headers["x-request-id"] },
+      });
+    }
+  });
+
+  it("normalizes router input errors before route hooks run", async () => {
+    const app = server();
+    app.get("/fixture/:id", async () => ({ status: "ok" }));
+    const malformed = await app.inject("/fixture/%ZZ");
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json()).toEqual({
+      error: {
+        code: "INVALID_REQUEST",
+        requestId: malformed.headers["x-request-id"],
+      },
+    });
+    const long = await app.inject("/fixture/" + "x".repeat(150));
+    expect(long.statusCode).toBe(414);
+    expect(long.json()).toEqual({
+      error: { code: "URI_TOO_LONG", requestId: long.headers["x-request-id"] },
+    });
+  });
+
+  it("maps internal failures to a safe response while leaving probes independent", async () => {
+    const app = server();
+    app.get("/fixture", async () => {
+      throw new Error("fixture-private-value");
+    });
+    const result = await app.inject("/fixture");
+    expect(result.statusCode).toBe(500);
+    expect(result.json()).toEqual({
+      error: {
+        code: "INTERNAL_ERROR",
+        requestId: result.headers["x-request-id"],
+      },
+    });
+    expect(result.body).not.toContain("fixture-private-value");
+    expect((await app.inject("/health/ready")).statusCode).toBe(503);
+  });
+});

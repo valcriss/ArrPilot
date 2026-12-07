@@ -31,7 +31,7 @@ export default defineConfig({
   webServer: [
     {
       command: "pnpm --filter @arrpilot/server start",
-      env: { PORT: "31437" },
+      env: { ARRPILOT_PORT: "31437" },
       url: `${origin}/health/live`,
       reuseExistingServer: false,
     },
