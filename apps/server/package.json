@@ -14,6 +14,7 @@
   "dependencies": {
     "@arrpilot/core": "workspace:*",
     "@arrpilot/database": "workspace:*",
+    "@arrpilot/security": "workspace:*",
     "fastify": "5.12.8",
     "zod": "4.6.7"
   }

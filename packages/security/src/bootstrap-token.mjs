@@ -18,11 +18,27 @@ export function createBootstrapToken() {
   });
 }
 
-export function matchesBootstrapToken(token, persistedDigest) {
+function decodeBootstrapToken(token) {
   if (
     typeof token !== "string" ||
     token.length !== 43 ||
-    !tokenPattern.test(token) ||
+    !tokenPattern.test(token)
+  ) {
+    return null;
+  }
+
+  const bytes = Buffer.from(token, "base64url");
+  return bytes.length === tokenBytes && bytes.toString("base64url") === token
+    ? bytes
+    : null;
+}
+
+export function isCanonicalBootstrapToken(token) {
+  return decodeBootstrapToken(token) !== null;
+}
+
+export function matchesBootstrapToken(token, persistedDigest) {
+  if (
     typeof persistedDigest !== "string" ||
     persistedDigest.length !== 64 ||
     !digestPattern.test(persistedDigest)
@@ -30,10 +46,9 @@ export function matchesBootstrapToken(token, persistedDigest) {
     return false;
   }
 
-  const bytes = Buffer.from(token, "base64url");
-  if (bytes.length !== tokenBytes || bytes.toString("base64url") !== token) {
-    return false;
-  }
-
-  return timingSafeEqual(digest(bytes), Buffer.from(persistedDigest, "hex"));
+  const bytes = decodeBootstrapToken(token);
+  return (
+    bytes !== null &&
+    timingSafeEqual(digest(bytes), Buffer.from(persistedDigest, "hex"))
+  );
 }
