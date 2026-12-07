@@ -45,6 +45,8 @@ importers:
         specifier: 5.12.8
         version: 5.12.8
 
+  packages/core: {}
+
 packages:
 
   '@babel/helper-string-parser@7.29.17':

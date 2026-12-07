@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "turbo run build",
-    "typecheck": "turbo run typecheck",
+    "typecheck": "turbo run typecheck && tsc -p tsconfig.tests.json",
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "test": "vitest run",
