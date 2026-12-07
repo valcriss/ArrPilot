@@ -1,19 +1,4 @@
-:root {
-  --surface: #fff;
-  --bg: #f4f6fa;
-  --ink: #172033;
-  --muted: #4e5e75;
-  --line: #dce3ed;
-  --blue: #184ec6;
-  --tint: #eaf1ff;
-  --green: #17623a;
-  --green-bg: #e9f7ef;
-  --amber: #854416;
-  --amber-bg: #fff2df;
-  --side: #101a2d;
-  --side-line: #2a3952;
-  color-scheme: light;
-}
+@import "@arrpilot/ui/styles.css";
 
 * {
   box-sizing: border-box;
@@ -39,7 +24,7 @@ button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 a:focus-visible {
-  outline: 2px solid #6396fd;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
 svg {
@@ -160,7 +145,6 @@ nav + nav {
   gap: 8px;
   align-items: center;
 }
-.button,
 select,
 input {
   border: 1px solid var(--line);
@@ -169,13 +153,6 @@ input {
   padding: 7px 10px;
   border-radius: 6px;
   min-height: 38px;
-}
-.button:hover {
-  border-color: var(--blue);
-}
-.button[aria-pressed="true"] {
-  color: var(--blue);
-  background: var(--tint);
 }
 main {
   width: 100%;
@@ -254,25 +231,6 @@ h2 {
   grid-template-columns: minmax(0, 1.65fr) minmax(235px, 1fr);
   gap: 16px;
 }
-.panel {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  margin-bottom: 16px;
-  min-width: 0;
-}
-.panel-head {
-  padding: 14px 16px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid var(--line);
-}
-.panel-head .sub {
-  font-size: 12px;
-  margin: 3px 0 0;
-}
 .link {
   border: 0;
   background: none;
@@ -309,33 +267,6 @@ td small {
 }
 td strong {
   font-weight: 680;
-}
-.tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: var(--tint);
-  color: var(--blue);
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.tag:before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.tag.ok {
-  background: var(--green-bg);
-  color: var(--green);
-}
-.tag.warn {
-  background: var(--amber-bg);
-  color: var(--amber);
 }
 .line {
   padding: 10px 15px;
@@ -534,9 +465,6 @@ select {
   .metric {
     padding: 8px 13px;
   }
-  .panel-head {
-    padding: 11px;
-  }
   .line {
     padding: 8px 10px;
   }
@@ -554,7 +482,6 @@ select {
   .sub {
     font-size: 13px;
   }
-  .button,
   select,
   input {
     min-height: 44px;
@@ -562,18 +489,6 @@ select {
 }
 
 .shell[data-theme="dark"] {
-  --surface: #19253a;
-  --bg: #111a2b;
-  --ink: #f4f7ff;
-  --muted: #a9b8ce;
-  --line: #34445e;
-  --blue: #9fc4ff;
-  --tint: #243a60;
-  --green: #a4e3b6;
-  --green-bg: #1e4033;
-  --amber: #ffd097;
-  --amber-bg: #4a3428;
-  color-scheme: dark;
   background: var(--bg);
   color: var(--ink);
 }

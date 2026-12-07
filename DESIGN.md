@@ -1,6 +1,6 @@
 # Design direction
 
-The [interface specification](docs/specifications/16-web-interface.md) is authoritative. This is a direction for the fixture prototype, not an approved visual identity.
+The [interface specification](docs/specifications/16-web-interface.md) is authoritative. The [approved fixture reference](docs/prototypes/README.md) records the first visual decisions. The shared primitives live in [packages/ui](packages/ui/README.md).
 
 Prefer compact admin navigation, readable tables and quiet slate surfaces; make covers prominent in the library, not in operational screens. Use semantic state colors with text or icons, modest radii and local assets. A screen should work with keyboard, zoom, light/dark themes and French or English labels.
 

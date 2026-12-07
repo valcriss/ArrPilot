@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Panel, StatusBadge } from "@arrpilot/ui";
+import { useEffect, useRef, useState } from "react";
 import {
   instanceLabel,
   matches,
@@ -38,33 +39,6 @@ const navIcons: Record<Page, string> = {
   mcp: "m9 15 6-6m-7 11 3-3m2-10 3-3m-9 12-2-2a3 3 0 0 1 0-4l4-4a3 3 0 0 1 4 0m-2 12a3 3 0 0 0 4 0l4-4a3 3 0 0 0 0-4l-2-2",
 };
 
-function Tag({ children, tone = "" }: { children: ReactNode; tone?: string }) {
-  return <span className={`tag ${tone}`}>{children}</span>;
-}
-function Panel({
-  title,
-  note,
-  children,
-  action,
-}: {
-  title: string;
-  note: string;
-  children: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <h2>{title}</h2>
-          <p className="sub">{note}</p>
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
   if (rows.length === 0)
     return (
@@ -93,7 +67,7 @@ function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
             </td>
             <td className="wide">{t(instanceLabel(row.instance))}</td>
             <td>
-              <Tag tone={row.tone}>{t(row.status)}</Tag>
+              <StatusBadge tone={row.tone}>{t(row.status)}</StatusBadge>
               {row.progress !== undefined && (
                 <progress
                   className="progress"
@@ -118,7 +92,7 @@ function McpPanel({ t }: { t: Copy }) {
         {["Claude", "ChatGPT"].map((client) => (
           <div className="line" key={client}>
             <strong>{client}</strong>
-            <Tag> {t("notConnected")} </Tag>
+            <StatusBadge>{t("notConnected")}</StatusBadge>
           </div>
         ))}
         <p className="notice"> {t("oauthNote")} </p>
@@ -232,7 +206,7 @@ export function App() {
               <br />
               <small>{t(item.description)}</small>
             </p>
-            <Tag tone={item.tone}>{t(item.status)}</Tag>
+            <StatusBadge tone={item.tone}>{t(item.status)}</StatusBadge>
           </div>
         ))
       ) : (
@@ -286,14 +260,9 @@ export function App() {
               <option value="fr">FR</option>
               <option value="en">EN</option>
             </select>
-            <button
-              type="button"
-              className="button"
-              aria-pressed={dark}
-              onClick={() => setDark(!dark)}
-            >
+            <Button aria-pressed={dark} onClick={() => setDark(!dark)}>
               {dark ? t("light") : t("dark")}
-            </button>
+            </Button>
           </div>
         </header>
         <main id="content" ref={content} tabIndex={-1}>

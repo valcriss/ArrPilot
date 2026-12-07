@@ -1,0 +1,127 @@
+:where(:root, .arr-ui-surface) {
+  --surface: #fff;
+  --bg: #f4f6fa;
+  --ink: #172033;
+  --muted: #4e5e75;
+  --line: #dce3ed;
+  --blue: #184ec6;
+  --tint: #eaf1ff;
+  --green: #17623a;
+  --green-bg: #e9f7ef;
+  --amber: #854416;
+  --amber-bg: #fff2df;
+  --side: #101a2d;
+  --side-line: #2a3952;
+  --focus-ring: #6396fd;
+  color-scheme: light;
+}
+
+:where([data-theme="dark"]) {
+  --surface: #19253a;
+  --bg: #111a2b;
+  --ink: #f4f7ff;
+  --muted: #a9b8ce;
+  --line: #34445e;
+  --blue: #9fc4ff;
+  --tint: #243a60;
+  --green: #a4e3b6;
+  --green-bg: #1e4033;
+  --amber: #ffd097;
+  --amber-bg: #4a3428;
+  color-scheme: dark;
+}
+
+.arr-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--tint);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.arr-status:before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.arr-status[data-tone="ok"] {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.arr-status[data-tone="warn"] {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+.arr-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.arr-panel-head {
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.arr-panel-head h2 {
+  font-size: 17px;
+  line-height: 1.25;
+  margin: 0;
+}
+.arr-panel-head p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 3px 0 0;
+}
+.arr-ui-surface {
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  padding: 16px;
+  min-width: 0;
+}
+.arr-button {
+  font: inherit;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--surface);
+  padding: 7px 10px;
+  border-radius: 6px;
+  min-height: 38px;
+  cursor: pointer;
+}
+.arr-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.arr-button:hover:not(:disabled) {
+  border-color: var(--blue);
+}
+.arr-button[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--tint);
+}
+.arr-button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+@media (max-width: 630px) {
+  .arr-button {
+    min-height: 44px;
+  }
+  .arr-panel-head {
+    padding: 11px;
+  }
+}
