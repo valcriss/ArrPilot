@@ -2,10 +2,27 @@
 
 Open-source, self-hosted MCP server and web interface for Sonarr and Radarr. Planned official clients: Claude and ChatGPT.
 
-**Status: specification and planning — not yet implemented.**
+**Development status:** foundation only. The local Fastify service exposes liveness, not application readiness. No Arr connection, authentication, MCP endpoint or production release is available yet.
 
+- [Lire en français](LIRE_MOI.md)
 - [Functional and technical specifications](docs/specifications/index.md)
 - [Development backlog](BACKLOG.md)
 - [GitHub issues](https://github.com/valcriss/ArrPilot/issues)
 
-Planned distribution: public GHCR images for AMD64 and ARM64, Docker Compose, SQLite. No production release is available yet.
+## Developer quick start
+
+Install the Node.js version in `.node-version` and the pnpm version pinned in `package.json`.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test:coverage
+pnpm build
+pnpm exec playwright install chromium
+pnpm test:e2e
+pnpm dev
+```
+
+With the local server running, `http://127.0.0.1:3000/health/live` returns 200. `/health/ready` intentionally returns 503 until startup dependencies are implemented. The checks do not require real media servers or secrets.
