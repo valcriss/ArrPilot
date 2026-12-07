@@ -6,12 +6,13 @@
   "exports": {
     ".": {
       "types": "./src/startup-check.d.mts",
-      "import": "./src/startup-check.mjs"
+      "import": "./dist/startup-check.mjs"
     }
   },
   "scripts": {
+    "build": "pnpm generate:settings && tsc -p tsconfig.settings.json",
     "generate:settings": "prisma generate --config prisma.generate.config.ts",
-    "test:settings": "pnpm generate:settings && tsc -p tsconfig.settings.json && node --experimental-test-coverage --test-coverage-include=dist/settings-repository.js --test-coverage-lines=85 --test test/settings-repository.test.mjs",
+    "test:settings": "pnpm build && node --experimental-test-coverage --test-coverage-include=dist/settings-repository.js --test-coverage-lines=85 --test test/settings-repository.test.mjs",
     "test:migrations": "node --test --test-concurrency=1 test/migrations.test.mjs test/snapshots.test.mjs test/maintenance-lock.test.mjs test/schema-check.test.mjs"
   },
   "devDependencies": {

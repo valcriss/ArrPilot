@@ -19,15 +19,27 @@ export async function acquireStartupDatabase(databasePath) {
           : "DATABASE_SCHEMA_UNVERIFIED",
     };
   }
-  try {
-    assertDatabaseSchema(lease.database);
-    return { status: "verified", release: lease.release };
-  } catch {
+  async function block(code) {
     try {
       await lease.release();
     } catch {
       return { status: "blocked", code: "DATABASE_LOCK_RELEASE_FAILED" };
     }
-    return { status: "blocked", code: "DATABASE_SCHEMA_UNVERIFIED" };
+    return { status: "blocked", code };
+  }
+
+  try {
+    assertDatabaseSchema(lease.database);
+  } catch {
+    return block("DATABASE_SCHEMA_UNVERIFIED");
+  }
+
+  try {
+    const { readSettingsFromVerifiedDatabase } =
+      await import("./settings-repository.js");
+    const settings = await readSettingsFromVerifiedDatabase(lease.database);
+    return { status: "verified", settings, release: lease.release };
+  } catch {
+    return block("DATABASE_SETTINGS_UNAVAILABLE");
   }
 }
