@@ -5,12 +5,14 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import process from "node:process";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 import { withDatabaseMaintenance } from "../../../packages/database/src/maintenance-lock.mjs";
 import { applyMigrations } from "../../../packages/database/test/prisma-fixture.mjs";
+import { buildApp } from "../dist/app.js";
 
 const loopback = "127.0.0.1";
 const entrypoint = fileURLToPath(new URL("../dist/main.js", import.meta.url));
@@ -146,3 +148,52 @@ test(
     assert.ok(!(await readdir(dir)).includes(marker));
   },
 );
+
+test("the compiled app loads settings under its lease without publishing them", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-server-settings-"));
+  const file = join(dir, "fixture.sqlite");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  applyMigrations(file);
+
+  const writer = new DatabaseSync(file);
+  try {
+    writer
+      .prepare("INSERT INTO installation_settings VALUES (1, ?, ?)")
+      .run("fr", "Pacific/Tahiti");
+  } finally {
+    writer.close();
+  }
+
+  const checks = [];
+  const app = buildApp({
+    databaseFile: file,
+    onDatabaseCheck: (result) => checks.push(result),
+  });
+  try {
+    await app.ready();
+    const settings = { locale: "fr", timeZone: "Pacific/Tahiti" };
+    assert.deepEqual(checks, [{ status: "verified", settings }]);
+    assert.deepEqual(
+      app.getDecorator("arrpilotInstallation").settings,
+      settings,
+    );
+    assert.ok(
+      Object.isFrozen(app.getDecorator("arrpilotInstallation").settings),
+    );
+    await assert.rejects(
+      withDatabaseMaintenance(file, () => {}),
+      {
+        code: "DATABASE_MAINTENANCE_LOCKED",
+      },
+    );
+    for (const route of ["/health/live", "/health/ready", "/api/v1/"]) {
+      const result = await app.inject(route);
+      assert.ok(!result.body.includes("Pacific/Tahiti"));
+      assert.ok(!result.body.includes("locale"));
+    }
+    assert.equal((await app.inject("/health/ready")).statusCode, 503);
+  } finally {
+    await app.close();
+  }
+  assert.deepEqual(await readdir(dir), ["fixture.sqlite"]);
+});

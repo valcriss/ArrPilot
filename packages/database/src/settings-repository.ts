@@ -8,29 +8,39 @@ type InstallationSettings = Readonly<{
   timeZone: string;
 }>;
 
-/**
- * Internal one-shot offline reader. It owns the maintenance lease and cannot
- * be used concurrently by the server that already owns it.
- */
+/** Used only by callers that hold a lease and already verified the schema. */
+export async function readSettingsFromVerifiedDatabase(
+  canonical: string,
+): Promise<InstallationSettings | null> {
+  const client = new PrismaClient({
+    adapter: new PrismaBetterSqlite3({
+      url: canonical,
+      readonly: true,
+      fileMustExist: true,
+      timeout: 2_000,
+    }),
+  });
+  try {
+    const row = await client.installationSettings.findUnique({
+      where: { id: 1 },
+      select: { locale: true, timeZone: true },
+    });
+    if (row === null) return null;
+    if (typeof row.locale !== "string" || typeof row.timeZone !== "string") {
+      throw new Error("Invalid installation settings");
+    }
+    return Object.freeze(row);
+  } finally {
+    await client.$disconnect();
+  }
+}
+
+/** Internal offline reader. It cannot be used while a server holds the lease. */
 export async function readInstallationSettings(
   databaseFile: string,
 ): Promise<InstallationSettings | null> {
   return withDatabaseMaintenance(databaseFile, async (canonical: string) => {
     assertDatabaseSchema(canonical);
-    const client = new PrismaClient({
-      adapter: new PrismaBetterSqlite3({
-        url: canonical,
-        readonly: true,
-        fileMustExist: true,
-      }),
-    });
-    try {
-      return await client.installationSettings.findUnique({
-        where: { id: 1 },
-        select: { locale: true, timeZone: true },
-      });
-    } finally {
-      await client.$disconnect();
-    }
+    return readSettingsFromVerifiedDatabase(canonical);
   });
 }

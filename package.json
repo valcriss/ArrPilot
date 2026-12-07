@@ -12,8 +12,8 @@
     "typecheck": "turbo run typecheck && tsc -p tsconfig.tests.json",
     "lint": "eslint .",
     "format:check": "prettier --check .",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test": "turbo run build --filter=@arrpilot/database && vitest run",
+    "test:coverage": "turbo run build --filter=@arrpilot/database && vitest run --coverage",
     "test:e2e": "playwright test",
     "dev": "pnpm --filter @arrpilot/server dev"
   },

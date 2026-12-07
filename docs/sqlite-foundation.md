@@ -144,15 +144,20 @@ Le lecteur interne génère le client Prisma 7.10.1 sans URL de base.
 Sous le verrou de maintenance, il vérifie le schéma, puis ouvre la base
 existante avec le pilote SQLite local en lecture seule. Il ne lit que
 la langue et le fuseau horaire, retourne `null` si la ligne n’existe pas,
-puis ferme la connexion. Il ne crée ni fichier ni données et n’est pas
-accessible via le serveur ou une route HTTP.
+puis ferme la connexion. Au démarrage, le serveur réutilise son propre
+verrou et garde la valeur en mémoire pour son usage interne. Une lecture
+en échec libère le verrou et laisse le serveur en mode diagnostic ;
+une ligne absente laisse les réglages non initialisés. Rien n’est écrit
+ni exposé par une route HTTP.
 
 The internal reader generates Prisma Client 7.10.1 without a database
 URL. It verifies the schema under the maintenance lock, then opens the
 existing file with the local SQLite driver in read-only mode. It reads
 only locale and time zone, returns `null` for an absent settings row,
-and closes the connection. It does not create database files or rows
-and is not wired into the server or an HTTP route.
+and closes the connection. At startup, the server reuses its own lease
+and retains the value internally. If the read fails it releases the
+lock and remains in diagnostic mode; a missing row leaves settings
+uninitialized. No database rows are written and no HTTP route exposes it.
 
 Le client et l’adaptateur Prisma sont épinglés ensemble. pnpm autorise
 uniquement le script de construction de `better-sqlite3@12.11.1` pour ce

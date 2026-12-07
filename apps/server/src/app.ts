@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { StartupDatabaseCheck } from "@arrpilot/database";
+import type {
+  InstallationSettings,
+  StartupDatabaseCheck,
+} from "@arrpilot/database";
 import Fastify from "fastify";
 import { registerHttpContext } from "./http/context.js";
 import { handleHttpError, registerHttpErrors } from "./http/errors.js";
@@ -21,18 +24,29 @@ export function buildApp(
     frameworkErrors: handleHttpError,
   });
 
+  // Internal snapshot; no public route serializes it.
+  const installation: { settings: InstallationSettings | null } = {
+    settings: null,
+  };
+  app.decorate("arrpilotInstallation", installation);
+
   const { databaseFile, onDatabaseCheck } = options;
   if (databaseFile !== undefined) {
-    let releaseDatabase: (() => Promise<void>) | undefined;
+    const loadDatabase = async () => {
+      const { acquireStartupDatabase } = await import("@arrpilot/database");
+      return acquireStartupDatabase(databaseFile);
+    };
+    let startup: ReturnType<typeof loadDatabase> | undefined;
     app.addHook("onClose", async () => {
-      await releaseDatabase?.();
+      // If startup failed or timed out, don't abandon a lease obtained later.
+      const result = await startup?.catch(() => undefined);
+      if (result?.status === "verified") await result.release();
     });
     app.addHook("onReady", async () => {
-      const { acquireStartupDatabase } = await import("@arrpilot/database");
-      const result = await acquireStartupDatabase(databaseFile);
+      const result = await (startup = loadDatabase());
       if (result.status === "verified") {
-        releaseDatabase = result.release;
-        onDatabaseCheck?.({ status: "verified" });
+        installation.settings = result.settings;
+        onDatabaseCheck?.({ status: "verified", settings: result.settings });
       } else {
         onDatabaseCheck?.(result);
       }
