@@ -1,0 +1,59 @@
+import { chmod, link, mkdtemp, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { backup, DatabaseSync } from "node:sqlite";
+
+function verifyIntegrity(file) {
+  const db = new DatabaseSync(file, { readOnly: true });
+
+  try {
+    const rows = db.prepare("PRAGMA integrity_check").all();
+    if (rows.length !== 1 || rows[0].integrity_check !== "ok") {
+      throw new Error("SQLite integrity check failed");
+    }
+  } finally {
+    db.close();
+  }
+}
+
+// Only maintenance code in a private local directory may call this.
+// The caller owns the startup/migration lock and stops unrelated writers.
+async function copyVerified(source, destination) {
+  const finalPath = resolve(destination);
+  const stage = await mkdtemp(join(dirname(finalPath), ".arrpilot-snapshot-"));
+  const stagedFile = join(stage, "snapshot.db");
+
+  try {
+    const db = new DatabaseSync(resolve(source), { readOnly: true });
+    try {
+      await backup(db, stagedFile);
+    } finally {
+      db.close();
+    }
+
+    await chmod(stagedFile, 0o600);
+    verifyIntegrity(stagedFile);
+    // Publish only the validated result. link() fails if any entry already
+    // exists, instead of replacing it like rename() can do.
+    await link(stagedFile, finalPath);
+    return finalPath;
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
+export async function migrateWithVerifiedSnapshot({
+  database,
+  snapshot,
+  migrate,
+}) {
+  const verifiedSnapshot = await copyVerified(database, snapshot);
+  // A failed migration leaves the snapshot in place. Do not repair or
+  // automatically replace the live database here.
+  await migrate();
+  return verifiedSnapshot;
+}
+
+export async function restoreSnapshotToNewFile(snapshot, destination) {
+  verifyIntegrity(resolve(snapshot));
+  return copyVerified(snapshot, destination);
+}

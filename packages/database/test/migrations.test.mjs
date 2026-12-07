@@ -1,30 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import process from "node:process";
 import { backup, DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL, URL } from "node:url";
-
-const prisma = createRequire(import.meta.url).resolve("prisma/build/index.js");
-const packageRoot = fileURLToPath(new URL("../", import.meta.url));
-
-function applyMigrations(databaseFile) {
-  execFileSync(process.execPath, [prisma, "migrate", "deploy"], {
-    cwd: packageRoot,
-    env: {
-      ...process.env,
-      ARRPILOT_MIGRATION_DATABASE_URL: pathToFileURL(databaseFile).href,
-      CHECKPOINT_DISABLE: "1",
-      PRISMA_HIDE_UPDATE_MESSAGE: "1",
-    },
-    stdio: "pipe",
-    timeout: 90_000,
-  });
-}
+import { applyMigrations } from "./prisma-fixture.mjs";
 
 function readSettings(db) {
   const row = db
