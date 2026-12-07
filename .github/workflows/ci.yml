@@ -67,7 +67,9 @@ jobs:
         if: success()
         with:
           name: arrpilot-web-previews
-          path: "test-results/**/arrpilot-preview.png"
+          path: |
+            test-results/**/arrpilot-preview.png
+            test-results/**/mcp-selection.png
           if-no-files-found: error
           retention-days: 7
 
