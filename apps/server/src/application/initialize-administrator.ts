@@ -5,7 +5,7 @@ import {
 } from "@arrpilot/security";
 import { normalizeAccountEmail } from "./account-email.js";
 
-type BootstrapInput = Readonly<{
+export type BootstrapInput = Readonly<{
   email: unknown;
   password: unknown;
   token: unknown;

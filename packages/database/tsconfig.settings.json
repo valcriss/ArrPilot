@@ -10,6 +10,7 @@
     "src/settings-repository.ts",
     "src/settings-transaction.ts",
     "src/startup-check.mjs",
-    "src/first-admin.ts"
+    "src/first-admin.ts",
+    "src/index.mjs"
   ]
 }
