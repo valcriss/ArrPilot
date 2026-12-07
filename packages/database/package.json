@@ -12,7 +12,7 @@
   "scripts": {
     "build": "pnpm generate:settings && tsc -p tsconfig.settings.json",
     "generate:settings": "prisma generate --config prisma.generate.config.ts",
-    "test:settings": "pnpm build && node --experimental-test-coverage --test-coverage-include=dist/settings-repository.js --test-coverage-lines=85 --test test/settings-repository.test.mjs",
+    "test:settings": "pnpm build && node --experimental-test-coverage --test-coverage-include=dist/settings-repository.js --test-coverage-include=dist/settings-transaction.js --test-coverage-lines=85 --test test/settings-repository.test.mjs test/settings-transaction.test.mjs",
     "test:migrations": "node --test --test-concurrency=1 test/migrations.test.mjs test/snapshots.test.mjs test/maintenance-lock.test.mjs test/schema-check.test.mjs test/wal-maintenance.test.mjs"
   },
   "devDependencies": {

@@ -6,5 +6,9 @@
     "outDir": "dist",
     "allowJs": true
   },
-  "include": ["src/settings-repository.ts", "src/startup-check.mjs"]
+  "include": [
+    "src/settings-repository.ts",
+    "src/settings-transaction.ts",
+    "src/startup-check.mjs"
+  ]
 }
