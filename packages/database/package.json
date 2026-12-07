@@ -5,8 +5,8 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./src/startup-check.d.mts",
-      "import": "./dist/startup-check.mjs"
+      "types": "./src/index.d.mts",
+      "import": "./dist/index.mjs"
     }
   },
   "scripts": {
