@@ -44,6 +44,15 @@ export async function acquireStartupDatabase(databasePath) {
       status: "verified",
       settings,
       release: scope.release,
+      hasPendingBootstrapProof: (token) =>
+        scope.run(async () => {
+          const { hasPendingBootstrapProofUnderStartupLease } =
+            await import("./first-admin.js");
+          return hasPendingBootstrapProofUnderStartupLease(
+            lease.database,
+            token,
+          );
+        }),
       commitFirstAdministrator: (input) =>
         scope.run(async () => {
           const { commitFirstAdministratorUnderStartupLease } =

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { hashPassword } from "@arrpilot/security";
+import { createBootstrapToken, hashPassword } from "@arrpilot/security";
 import { acquireStartupDatabase } from "../dist/index.mjs";
 import { issueOfflineBootstrapToken } from "../dist/issue-bootstrap-token.js";
 import { createStartupLeaseScope } from "../dist/startup-lease-scope.mjs";
@@ -80,6 +80,10 @@ test("expiry stays fail-closed and shutdown drains a registered SQLite transacti
   assert.equal(firstStartup.status, "verified");
   try {
     assert.equal(
+      await firstStartup.hasPendingBootstrapProof(expired.token),
+      false,
+    );
+    assert.equal(
       await firstStartup.commitFirstAdministrator({
         ...input,
         token: expired.token,
@@ -134,4 +138,29 @@ test("shutdown drains failures before releasing the real lock", async (t) => {
   }
   const available = await acquireDatabaseMaintenance(file);
   await available.release();
+});
+
+test("admission checks only pending proof, never consume it, and reject after closure", async (t) => {
+  const { file, input } = await fixture(t);
+  const proof = await issueOfflineBootstrapToken(file);
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  try {
+    assert.equal(await lease.hasPendingBootstrapProof(null), false);
+    assert.equal(
+      await lease.hasPendingBootstrapProof(createBootstrapToken().token),
+      false,
+    );
+    assert.equal(await lease.hasPendingBootstrapProof(proof.token), true);
+    assert.equal(await lease.hasPendingBootstrapProof(proof.token), true);
+    assert.ok(
+      await lease.commitFirstAdministrator({ ...input, token: proof.token }),
+    );
+    assert.equal(await lease.hasPendingBootstrapProof(proof.token), false);
+  } finally {
+    await lease.release();
+  }
+  await assert.rejects(lease.hasPendingBootstrapProof(proof.token), {
+    code: "DATABASE_STARTUP_LEASE_CLOSED",
+  });
 });

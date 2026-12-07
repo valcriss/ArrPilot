@@ -36,17 +36,30 @@ export async function commitFirstAdministratorUnderStartupLease(
   );
 }
 
-async function commitFirstAdministratorInTransaction(
+/** Read-only admission check. The write must always validate again. */
+export async function hasPendingBootstrapProofUnderStartupLease(
+  canonical: string,
+  token: unknown,
+): Promise<boolean> {
+  return runTransactionUnderVerifiedLease(
+    canonical,
+    "DATABASE_BOOTSTRAP_PROOF_CHECK_FAILED",
+    async (tx) => (await readPendingProof(tx, token, Date.now)) !== null,
+  );
+}
+
+async function readPendingProof(
   tx: Prisma.TransactionClient,
-  input: FirstAdminInput,
+  token: unknown,
   now: () => number,
-): Promise<{ id: string } | null> {
+) {
   const state = await tx.bootstrapState.findUnique({ where: { id: 1 } });
   if (
     state === null ||
     state.completedAtMs !== null ||
+    state.tokenDigest === null ||
     state.expiresAtMs === null ||
-    !matchesBootstrapToken(input.token, state.tokenDigest)
+    !matchesBootstrapToken(token, state.tokenDigest)
   ) {
     return null;
   }
@@ -63,11 +76,24 @@ async function commitFirstAdministratorInTransaction(
     return null;
   }
 
+  return { tokenDigest: state.tokenDigest, at };
+}
+
+async function commitFirstAdministratorInTransaction(
+  tx: Prisma.TransactionClient,
+  input: FirstAdminInput,
+  now: () => number,
+): Promise<{ id: string } | null> {
+  const proof = await readPendingProof(tx, input.token, now);
+  if (proof === null) {
+    return null;
+  }
+  const { tokenDigest, at } = proof;
   const claimed = await tx.bootstrapState.updateMany({
     where: {
       id: 1,
       completedAtMs: null,
-      tokenDigest: state.tokenDigest,
+      tokenDigest,
       expiresAtMs: { gt: at },
     },
     data: { tokenDigest: null, expiresAtMs: null, completedAtMs: at },
@@ -82,7 +108,7 @@ async function commitFirstAdministratorInTransaction(
       emailNormalized: input.emailNormalized,
       roleKey: "administrator",
       isActive: true,
-      createdAt: new Date(nowMs),
+      createdAt: new Date(Number(at)),
     },
   });
   await tx.accountPasswordCredential.create({
