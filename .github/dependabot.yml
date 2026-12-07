@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 8
+    groups:
+      development-tooling:
+        applies-to: version-updates
+        patterns:
+          ["eslint", "@eslint/*", "typescript-eslint", "prettier", "turbo"]
+        update-types: [minor, patch]
+      tests:
+        applies-to: version-updates
+        patterns: ["vitest", "@vitest/*", "@playwright/*"]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 4
+    groups:
+      action-updates:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]

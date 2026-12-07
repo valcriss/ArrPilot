@@ -1,0 +1,1139 @@
+<!doctype html>
+<html lang="fr" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>ArrPilot · Prototype de navigation</title>
+    <style>
+      :root {
+        --surface: #fff;
+        --bg: #f4f6fa;
+        --ink: #172033;
+        --muted: #4e5e75;
+        --line: #dce3ed;
+        --blue: #184ec6;
+        --tint: #eaf1ff;
+        --green: #17623a;
+        --green-bg: #e9f7ef;
+        --amber: #854416;
+        --amber-bg: #fff2df;
+        --side: #101a2d;
+        --side-line: #2a3952;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --surface: #19253a;
+        --bg: #111a2b;
+        --ink: #f4f7ff;
+        --muted: #a9b8ce;
+        --line: #34445e;
+        --blue: #9fc4ff;
+        --tint: #243a60;
+        --green: #a4e3b6;
+        --green-bg: #1e4033;
+        --amber: #ffd097;
+        --amber-bg: #4a3428;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      a:focus-visible {
+        outline: 2px solid #6396fd;
+        outline-offset: 3px;
+      }
+      svg {
+        height: 20px;
+        width: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      .shell {
+        min-height: 100vh;
+        display: grid;
+        grid-template-columns: 224px minmax(0, 1fr);
+      }
+      aside {
+        background: var(--side);
+        color: #eaf1ff;
+        padding: 27px 15px;
+        display: flex;
+        flex-direction: column;
+        gap: 26px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 0 10px;
+      }
+      .brand strong {
+        font-size: 21px;
+        letter-spacing: -0.03em;
+      }
+      .brand small {
+        display: block;
+        color: #aab8cf;
+        font-size: 12px;
+      }
+      .mark {
+        width: 37px;
+        height: 37px;
+        background: #d9e7ff;
+        color: #184ec6;
+        display: grid;
+        place-items: center;
+        border-radius: 8px;
+      }
+      .mark svg {
+        width: 25px;
+        height: 25px;
+      }
+      nav h2 {
+        color: #a6b8d5;
+        font-size: 10px;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+        margin: 0 10px 8px;
+      }
+      nav + nav {
+        margin-top: -7px;
+      }
+      .nav {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: #dbe6fa;
+        background: none;
+        border: 0;
+        text-align: left;
+        border-radius: 6px;
+        padding: 8px 10px;
+        white-space: nowrap;
+        min-height: 40px;
+      }
+      .nav:hover,
+      .nav[aria-current="page"] {
+        background: #263c60;
+        color: #fff;
+      }
+      .nav[aria-current="page"] {
+        box-shadow: inset 3px 0 #83b3ff;
+      }
+      .nav svg {
+        width: 17px;
+        height: 17px;
+      }
+      .aside-foot {
+        margin-top: auto;
+        border-top: 1px solid var(--side-line);
+        padding: 13px 10px 0;
+        color: #aab8cf;
+        font-size: 12px;
+      }
+      .wrap {
+        min-width: 0;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        border-bottom: 1px solid var(--line);
+        padding: 13px clamp(16px, 3vw, 44px);
+        background: var(--surface);
+      }
+      .crumb {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .crumb strong {
+        color: var(--ink);
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .button,
+      select,
+      input {
+        border: 1px solid var(--line);
+        color: var(--ink);
+        background: var(--surface);
+        padding: 7px 10px;
+        border-radius: 6px;
+        min-height: 38px;
+      }
+      .button:hover {
+        border-color: var(--blue);
+      }
+      .button[aria-pressed="true"] {
+        color: var(--blue);
+        background: var(--tint);
+      }
+      main {
+        width: 100%;
+        padding: 28px clamp(16px, 3vw, 44px) 40px;
+      }
+      .eyebrow {
+        font-size: 11px;
+        color: var(--blue);
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        font-weight: 750;
+        margin: 0 0 6px;
+      }
+      h1 {
+        font-size: clamp(25px, 3vw, 36px);
+        line-height: 1.1;
+        letter-spacing: -0.035em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 17px;
+        line-height: 1.25;
+        margin: 0;
+      }
+      .sub {
+        color: var(--muted);
+        margin: 8px 0 0;
+      }
+      .intro {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 17px;
+        margin-bottom: 20px;
+      }
+      .demo {
+        background: var(--tint);
+        border-left: 3px solid var(--blue);
+        padding: 8px 12px;
+        color: var(--ink);
+        font-size: 13px;
+        margin: 0 0 18px;
+      }
+      .demo strong {
+        color: var(--blue);
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        margin: 0 0 20px;
+      }
+      .metric {
+        padding: 13px 16px;
+      }
+      .metric + .metric {
+        border-left: 1px solid var(--line);
+      }
+      .metric small {
+        display: block;
+        color: var(--muted);
+      }
+      .metric b {
+        font-size: 25px;
+        letter-spacing: -0.04em;
+      }
+      .metric .unit {
+        font-size: 13px;
+        margin-left: 4px;
+        color: var(--muted);
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: minmax(0, 1.65fr) minmax(235px, 1fr);
+        gap: 16px;
+      }
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        margin-bottom: 16px;
+        min-width: 0;
+      }
+      .panel-head {
+        padding: 14px 16px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .panel-head .sub {
+        font-size: 12px;
+        margin: 3px 0 0;
+      }
+      .link {
+        border: 0;
+        background: none;
+        color: var(--blue);
+        padding: 4px 0;
+        font-weight: 650;
+        font-size: 13px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 13px;
+      }
+      th,
+      td {
+        padding: 10px 14px;
+        vertical-align: middle;
+      }
+      thead {
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      tbody tr + tr {
+        border-top: 1px solid var(--line);
+      }
+      td small {
+        display: block;
+        color: var(--muted);
+        margin: 2px 0 0;
+      }
+      td strong {
+        font-weight: 680;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 8px;
+        border-radius: 4px;
+        background: var(--tint);
+        color: var(--blue);
+        font-size: 11px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .tag:before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .tag.ok {
+        background: var(--green-bg);
+        color: var(--green);
+      }
+      .tag.warn {
+        background: var(--amber-bg);
+        color: var(--amber);
+      }
+      .line {
+        padding: 10px 15px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 7px;
+        min-width: 0;
+      }
+      .line + .line {
+        border-top: 1px solid var(--line);
+      }
+      .line p {
+        margin: 0;
+      }
+      .line small {
+        color: var(--muted);
+      }
+      .notice {
+        padding: 12px 15px;
+      }
+      .notice p {
+        margin: 6px 0;
+        color: var(--muted);
+      }
+      .progress {
+        width: 70px;
+        height: 4px;
+        display: block;
+        margin-top: 5px;
+        border: 0;
+        border-radius: 99px;
+        background: var(--line);
+        accent-color: var(--blue);
+      }
+      .search {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      .search input {
+        width: min(360px, 100%);
+      }
+      .empty {
+        text-align: center;
+        color: var(--muted);
+        padding: 25px;
+      }
+      .progress::-webkit-progress-bar {
+        background: var(--line);
+        border-radius: 99px;
+      }
+      .progress::-webkit-progress-value {
+        background: var(--blue);
+        border-radius: 99px;
+      }
+      .progress::-moz-progress-bar {
+        background: var(--blue);
+        border-radius: 99px;
+      }
+      .scenarios {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+        align-items: center;
+        margin-bottom: 16px;
+      }
+      .scenarios label {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .notice[role="status"] {
+        background: var(--amber-bg);
+        color: var(--amber);
+        border-radius: 6px;
+        margin-bottom: 16px;
+      }
+      .selection fieldset {
+        margin: 0;
+        border: 0;
+        padding: 0;
+        min-width: 0;
+      }
+      .selection legend {
+        margin: 13px 15px 4px;
+        font-weight: 650;
+      }
+      .selection .line {
+        justify-content: flex-start;
+      }
+      .selection input {
+        min-height: 0;
+        accent-color: var(--blue);
+      }
+      .selection output {
+        display: block;
+        color: var(--muted);
+        padding: 10px 15px;
+      }
+      .selection pre {
+        margin: 0;
+        padding: 8px 15px 15px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .selection summary {
+        cursor: pointer;
+        padding: 8px 15px;
+      }
+      .skip {
+        position: absolute;
+        left: 8px;
+        top: -60px;
+        z-index: 2;
+        background: #fff;
+        color: #172033;
+        padding: 8px;
+      }
+      .skip:focus {
+        top: 8px;
+      }
+      button,
+      input,
+      select {
+        touch-action: manipulation;
+      }
+      @media (max-width: 900px) {
+        .shell {
+          grid-template-columns: 176px minmax(0, 1fr);
+        }
+        .columns {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (max-width: 630px) {
+        .shell {
+          display: block;
+        }
+        aside {
+          padding: 12px 15px;
+          gap: 11px;
+        }
+        .brand {
+          padding: 0;
+        }
+        .aside-foot,
+        nav h2,
+        .crumb {
+          display: none;
+        }
+        nav,
+        .nav {
+          display: flex;
+        }
+        nav {
+          gap: 4px;
+          flex-wrap: wrap;
+        }
+        nav + nav {
+          margin-top: -8px;
+        }
+        .nav {
+          width: auto;
+          padding: 5px 8px;
+          min-height: 44px;
+          font-size: 13px;
+        }
+        .top {
+          justify-content: end;
+          padding-block: 8px;
+        }
+        main {
+          padding-top: 17px;
+        }
+        .intro {
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 10px;
+          margin-bottom: 14px;
+        }
+        .metrics {
+          grid-template-columns: 1fr 1fr;
+        }
+        .metric + .metric {
+          border-left: 0;
+        }
+        .metric:nth-child(even) {
+          border-left: 1px solid var(--line);
+        }
+        .metric:nth-child(n + 3) {
+          border-top: 1px solid var(--line);
+        }
+        .metric {
+          padding: 8px 13px;
+        }
+        .panel-head {
+          padding: 11px;
+        }
+        .line {
+          padding: 8px 10px;
+        }
+        th,
+        td {
+          padding: 8px 6px;
+        }
+        th:first-child,
+        td:first-child {
+          padding-left: 10px;
+        }
+        .wide {
+          display: none;
+        }
+        .sub {
+          font-size: 13px;
+        }
+        .button,
+        select,
+        input {
+          min-height: 44px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#content">Aller au contenu</a>
+    <div class="shell">
+      <aside>
+        <div class="brand">
+          <div class="mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path d="m15.5 8.5-2 5-5 2 2-5z" />
+            </svg>
+          </div>
+          <div><strong>ArrPilot</strong><small>Sonarr · Radarr</small></div>
+        </div>
+        <nav id="workspace" aria-label="Médiathèque"></nav>
+        <nav id="admin" aria-label="Administration"></nav>
+        <div class="aside-foot">
+          Maquette P1 · Toutes les données sont fictives.
+        </div>
+      </aside>
+      <div class="wrap">
+        <header class="top">
+          <div class="crumb">
+            ArrPilot / <strong id="breadcrumb">Vue d’ensemble</strong>
+          </div>
+          <div class="controls">
+            <button
+              type="button"
+              class="button"
+              id="theme"
+              aria-pressed="false"
+            >
+              Thème sombre
+            </button>
+          </div>
+        </header>
+        <main id="content" tabindex="-1"></main>
+      </div>
+    </div>
+    <script>
+      const icons = {
+        overview:
+          '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+        movies:
+          '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14m10-14v14M3 9h4m10 0h4M3 15h4m10 0h4"/>',
+        series:
+          '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="m8 2 4 4 4-4"/>',
+        queue: '<path d="M5 5h14M5 12h14M5 19h8m3-2 2 2 3-3"/>',
+        instances:
+          '<rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01"/>',
+        mcp: '<path d="m9 15 6-6m-7 11 3-3m2-10 3-3m-9 12-2-2a3 3 0 0 1 0-4l4-4a3 3 0 0 1 4 0m-2 12a3 3 0 0 0 4 0l4-4a3 3 0 0 0 0-4l-2-2"/>',
+      };
+      const titles = {
+        overview: "Vue d’ensemble",
+        movies: "Films",
+        series: "Séries",
+        queue: "File d’attente",
+        instances: "Instances",
+        mcp: "Connexion MCP",
+      };
+      const instances = [
+        {
+          name: "Radarr · Films HD",
+          tag: "Opérationnel",
+          ok: true,
+          detail: "Bibliothèque de démonstration · profil 1080p",
+        },
+        {
+          name: "Radarr · Films 4K",
+          tag: "À surveiller",
+          ok: false,
+          detail: "Espace simulé : 8 % disponibles",
+        },
+        {
+          name: "Sonarr · Séries",
+          tag: "Opérationnel",
+          ok: true,
+          detail: "Bibliothèque de démonstration · profil 1080p",
+        },
+      ];
+      const queue = [
+        {
+          name: "Le Signal d’Ambre",
+          part: "Film · 2025",
+          instance: "Radarr · Films HD",
+          state: "Transfert",
+          tone: "",
+          percent: 64,
+        },
+        {
+          name: "Latitude Zéro",
+          part: "S02E04 · La balise",
+          instance: "Sonarr · Séries",
+          state: "Import en attente",
+          tone: "warn",
+        },
+        {
+          name: "La Ville sous verre",
+          part: "Film · 2024",
+          instance: "Radarr · Films 4K",
+          state: "Disponible",
+          tone: "ok",
+        },
+      ];
+      const catalogue = {
+        movies: [
+          [
+            "Le Signal d’Ambre",
+            "2025 · Science-fiction",
+            "Radarr · Films HD",
+            "Transfert",
+          ],
+          [
+            "La Ville sous verre",
+            "2024 · Polar",
+            "Radarr · Films 4K",
+            "Disponible",
+          ],
+          [
+            "Le Dernier Quai",
+            "2022 · Drame",
+            "Radarr · Films HD",
+            "Disponible",
+          ],
+        ],
+        series: [
+          [
+            "Latitude Zéro",
+            "2025 · 2 saisons",
+            "Sonarr · Séries",
+            "Import en attente",
+          ],
+          [
+            "Les Jardins du Nord",
+            "2024 · 1 saison",
+            "Sonarr · Séries",
+            "Disponible",
+          ],
+          [
+            "Après la brume",
+            "2021 · 3 saisons",
+            "Sonarr · Séries",
+            "Disponible",
+          ],
+        ],
+      };
+      const state = {
+        route: "overview",
+        instance: "all",
+        scenario: "normal",
+        match: null,
+      };
+      const $ = (id) => document.getElementById(id);
+      const esc = (value) =>
+        String(value).replace(
+          /[&<>"']/g,
+          (char) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[char],
+        );
+      const tag = (value, tone = "") =>
+        '<span class="tag ' + tone + '">' + esc(value) + "</span>";
+      const svg = (key) =>
+        '<svg aria-hidden="true" viewBox="0 0 24 24">' + icons[key] + "</svg>";
+      function nav(keys, label) {
+        return (
+          "<h2>" +
+          label +
+          "</h2>" +
+          keys
+            .map(
+              (k) =>
+                '<button class="nav" data-route="' +
+                k +
+                '" ' +
+                (state.route === k ? 'aria-current="page"' : "") +
+                ">" +
+                svg(k) +
+                esc(titles[k]) +
+                "</button>",
+            )
+            .join("")
+        );
+      }
+      const filtered = (items) =>
+        items.filter(
+          (x) =>
+            state.instance === "all" ||
+            (x.instance ?? x.name) === state.instance,
+        );
+      function table(rows) {
+        if (!rows.length)
+          return '<p class="empty" role="status">Aucune activité pour cette instance.</p>';
+        return (
+          '<table><thead><tr><th scope="col">Contenu</th><th scope="col" class="wide">Instance</th><th scope="col">État</th></tr></thead><tbody>' +
+          rows
+            .map(
+              (r) =>
+                "<tr><td><strong>" +
+                esc(r.name) +
+                "</strong><small>" +
+                esc(r.part) +
+                '</small></td><td class="wide">' +
+                esc(r.instance) +
+                "</td><td>" +
+                tag(r.state, r.tone) +
+                (r.percent
+                  ? '<progress class="progress" max="100" value="' +
+                    r.percent +
+                    '" aria-label="Progression : ' +
+                    r.percent +
+                    ' %"></progress>'
+                  : "") +
+                "</td></tr>",
+            )
+            .join("") +
+          "</tbody></table>"
+        );
+      }
+      function panel(title, subtitle, body, link = "") {
+        return (
+          '<section class="panel"><div class="panel-head"><div><h2>' +
+          title +
+          '</h2><p class="sub">' +
+          subtitle +
+          "</p></div>" +
+          link +
+          "</div>" +
+          body +
+          "</section>"
+        );
+      }
+      const offline = "Radarr · Films 4K";
+      const isOffline = (name) =>
+        state.scenario === "partial" && name === offline;
+      const observedInstances = () =>
+        state.scenario === "empty"
+          ? []
+          : instances.map((x) =>
+              isOffline(x.name)
+                ? {
+                    ...x,
+                    tag: "Inaccessible",
+                    ok: false,
+                    detail:
+                      "Dernière observation simulée : 09 h 42. Aucune donnée actuelle.",
+                  }
+                : x,
+            );
+      const observedQueue = () =>
+        state.scenario === "empty"
+          ? []
+          : queue.filter((x) => !isOffline(x.instance));
+      function instanceRows() {
+        if (!observedInstances().length)
+          return '<p role="status" class="empty">Aucune instance configurée dans ce scénario.</p>';
+        return filtered(observedInstances())
+          .map(
+            (x) =>
+              '<div class="line"><p><strong>' +
+              esc(x.name) +
+              "</strong><br><small>" +
+              esc(x.detail) +
+              "</small></p>" +
+              tag(x.tag, x.ok ? "ok" : "warn") +
+              "</div>",
+          )
+          .join("");
+      }
+      function stats() {
+        return (
+          '<div class="metrics" aria-label="Indicateurs fictifs">' +
+          [
+            ["Films suivis", "248"],
+            ["Séries suivies", "62"],
+            ["En transfert", "1"],
+            ["À surveiller", "1"],
+          ]
+            .map(
+              ([l, v]) =>
+                '<div class="metric"><small>' +
+                l +
+                "</small><b>" +
+                v +
+                "</b></div>",
+            )
+            .join("") +
+          "</div>"
+        );
+      }
+      function queueTable() {
+        if (state.scenario === "empty")
+          return '<p class="empty">La file sera disponible après la configuration d’une instance.</p>';
+        if (isOffline(state.instance))
+          return '<p class="empty">La file de cette instance ne peut pas être consultée.</p>';
+        return table(filtered(observedQueue()));
+      }
+      function render() {
+        $("workspace").innerHTML = nav(
+          ["overview", "movies", "series", "queue"],
+          "Médiathèque",
+        );
+        $("admin").innerHTML = nav(["instances", "mcp"], "Administration");
+        $("breadcrumb").textContent = titles[state.route];
+        const scenario =
+          '<div class="scenarios"><label>Scénario de démonstration <select id="scenario">' +
+          Object.entries({
+            normal: "Normal",
+            partial: "Panne partielle",
+            empty: "Sans instance",
+          })
+            .map(
+              ([v, l]) =>
+                '<option value="' +
+                v +
+                '" ' +
+                (v === state.scenario ? "selected" : "") +
+                ">" +
+                l +
+                "</option>",
+            )
+            .join("") +
+          "</select></label></div>";
+        const warning =
+          state.scenario !== "partial" ||
+          state.route === "mcp" ||
+          (state.instance !== "all" &&
+            !isOffline(state.instance) &&
+            ["overview", "queue", "instances"].includes(state.route))
+            ? ""
+            : '<p class="notice" role="status"><strong>Données partielles.</strong> Radarr · Films 4K est inaccessible. Seules les données des instances joignables sont affichées. Dernière observation 4K : 09 h 42 (simulée).</p>';
+        const descriptions = {
+          overview:
+            "Retrouve les transferts, l’état des instances et les points à surveiller.",
+          movies: "Consulte les films de ce catalogue fictif.",
+          series: "Consulte les séries et leurs saisons fictives.",
+          queue:
+            "Suis séparément le transfert, l’importation et la disponibilité.",
+          instances:
+            "Consulte les connexions simulées, sans URL ni clé réelle.",
+          mcp: "Aperçu de la connexion à Claude et ChatGPT, sans autorisation ni réseau.",
+        };
+        const filter =
+          state.scenario !== "empty" &&
+          ["overview", "queue", "instances"].includes(state.route)
+            ? '<label>Instance <select id="instance"><option value="all">Toutes</option>' +
+              instances
+                .map(
+                  (x) =>
+                    "<option " +
+                    (state.instance === x.name ? "selected" : "") +
+                    ">" +
+                    esc(x.name) +
+                    "</option>",
+                )
+                .join("") +
+              "</select></label>"
+            : "";
+        let body = "";
+        if (state.route === "overview") {
+          body =
+            (state.instance === "all" && state.scenario === "normal"
+              ? stats()
+              : "") +
+            '<div class="columns"><div>' +
+            panel(
+              "Activité récente",
+              "Transferts et importations simulés",
+              queueTable(),
+              '<button class="link" data-route="queue">Voir la file →</button>',
+            ) +
+            "</div><div>" +
+            panel(
+              "État des instances",
+              "Données de démonstration",
+              instanceRows(),
+            ) +
+            (state.scenario === "normal" &&
+            filtered(instances).some((x) => !x.ok)
+              ? panel(
+                  "À surveiller",
+                  "Un point dans cet exemple",
+                  '<div class="notice"><strong>Stockage 4K presque plein</strong><p>Le seuil est simulé. ArrPilot ne modifie ni les volumes ni les fichiers.</p></div>',
+                )
+              : "") +
+            "</div></div>";
+        }
+        if (state.route === "queue")
+          body = panel(
+            "Transferts et importations",
+            "Aucune action de téléchargement dans ce prototype",
+            queueTable(),
+          );
+        if (state.route === "instances")
+          body = panel(
+            "Services configurés",
+            "Sonarr et Radarr · exemple",
+            instanceRows(),
+          );
+        if (state.route === "mcp")
+          body = panel(
+            "Clients compatibles prévus",
+            "Aucune connexion réelle",
+            '<div class="line"><strong>Claude</strong>' +
+              tag("Non connecté") +
+              '</div><div class="line"><strong>ChatGPT</strong>' +
+              tag("Non connecté") +
+              '</div><div class="notice"><p>Dans l’application finale, la connexion utilisera OAuth. Le client IA ne recevra jamais les clés des instances Arr.</p></div>',
+          );
+        if (state.route === "mcp") body += matchPanel();
+        if (catalogue[state.route])
+          body =
+            '<div class="search"><label>Filtrer les titres <input type="search" id="catalog-search" autocomplete="off"></label></div><div id="catalog-results">' +
+            catalogTable("") +
+            "</div>";
+        $("content").innerHTML =
+          '<div class="intro"><div><p class="eyebrow">Console média</p><h1>' +
+          titles[state.route] +
+          '</h1><p class="sub">' +
+          descriptions[state.route] +
+          "</p></div>" +
+          filter +
+          '</div><p class="demo"><strong>Prototype interactif.</strong> Exemples fictifs, aucune connexion à Sonarr, Radarr ou MCP.</p>' +
+          scenario +
+          warning +
+          body;
+      }
+      function catalogTable(query) {
+        const rows = (
+          state.scenario === "empty" ? [] : (catalogue[state.route] ?? [])
+        )
+          .filter((r) => !isOffline(r[2]))
+          .filter((r) =>
+            r[0]
+              .toLocaleLowerCase("fr")
+              .includes(query.toLocaleLowerCase("fr")),
+          )
+          .map(([name, part, instance, status]) => ({
+            name,
+            part,
+            instance,
+            state: status,
+            tone:
+              status === "Disponible"
+                ? "ok"
+                : status === "Import en attente"
+                  ? "warn"
+                  : "",
+          }));
+        return panel(
+          "Catalogue fictif",
+          rows.length + " résultat(s)",
+          rows.length
+            ? table(rows)
+            : '<p class="empty" role="status">Aucun titre ne correspond au filtre.</p>',
+        );
+      }
+      const matches = [
+        { id: "demo-ambre-2025", title: "Le Signal d’Ambre", year: 2025 },
+        { id: "demo-ambre-1989", title: "Le Signal d’Ambre", year: 1989 },
+      ];
+      function matchPanel() {
+        const envelope = {
+          status: "ok",
+          requestId: "demo-01",
+          data: { matches },
+          warnings: [],
+          partial: false,
+          sideEffects: [],
+          metadata: { source: "fixture" },
+        };
+        return panel(
+          "Sélection MCP simulée",
+          "Deux correspondances fictives pour « Le Signal d’Ambre ».",
+          '<form class="selection"><fieldset><legend>Choisir la bonne correspondance</legend>' +
+            matches
+              .map(
+                (m) =>
+                  '<label class="line"><input type="radio" name="match" value="' +
+                  m.id +
+                  '" ' +
+                  (state.match === m.id ? "checked" : "") +
+                  "> " +
+                  esc(m.title) +
+                  " (" +
+                  m.year +
+                  ")</label>",
+              )
+              .join("") +
+            '</fieldset><output id="match-feedback" aria-live="polite">' +
+            matchFeedback() +
+            "</output><details><summary>Voir le résultat structuré simulé</summary><pre>" +
+            esc(JSON.stringify({ structuredContent: envelope }, null, 2)) +
+            "</pre></details></form>",
+        );
+      }
+      function matchFeedback() {
+        const match = matches.find((m) => m.id === state.match);
+        return match
+          ? "Sélection locale : " +
+              esc(match.title) +
+              " (" +
+              match.year +
+              "). Aucune action déclenchée."
+          : "Aucune sélection. Aucun ajout ni transfert.";
+      }
+      function go(k) {
+        if (!(k in titles)) return;
+        state.route = k;
+        render();
+        $("content").focus();
+      }
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-route]");
+        if (b) go(b.dataset.route);
+      });
+      document.addEventListener("submit", (e) => {
+        if (e.target.matches(".selection")) e.preventDefault();
+      });
+      document.addEventListener("change", (e) => {
+        if (e.target.id === "scenario") {
+          state.scenario = e.target.value;
+          state.instance = "all";
+          render();
+          $("scenario").focus();
+        }
+        if (e.target.name === "match") {
+          state.match = e.target.value;
+          $("match-feedback").innerHTML = matchFeedback();
+        }
+        if (e.target.id === "instance") {
+          state.instance = e.target.value;
+          render();
+          $("instance").focus();
+        }
+      });
+      document.addEventListener("input", (e) => {
+        if (e.target.id === "catalog-search")
+          $("catalog-results").innerHTML = catalogTable(e.target.value.trim());
+      });
+      $("theme").addEventListener("click", () => {
+        const enabled = document.documentElement.dataset.theme !== "dark";
+        document.documentElement.dataset.theme = enabled ? "dark" : "light";
+        $("theme").textContent = enabled ? "Thème clair" : "Thème sombre";
+        $("theme").setAttribute("aria-pressed", String(enabled));
+      });
+      render();
+    </script>
+  </body>
+</html>
