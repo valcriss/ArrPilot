@@ -24,6 +24,8 @@ export default defineConfig({
         "apps/server/src/print-openapi.ts",
         // Compiled SQLite composition is exercised by the Node startup suite.
         "apps/server/src/infrastructure/offline-bootstrap.ts",
+        "apps/server/src/cli/local-admin.ts",
+        "apps/server/src/local-admin.ts",
         // Prisma repositories have isolated Node integration coverage with its own floor.
         "packages/database/src/settings-repository.ts",
         "packages/database/src/settings-transaction.ts",

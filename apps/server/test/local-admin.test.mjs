@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { acquireStartupDatabase } from "@arrpilot/database";
+import {
+  isCanonicalBootstrapToken,
+  matchesBootstrapToken,
+} from "@arrpilot/security";
+import { enableDatabaseWal } from "../../../packages/database/src/wal-maintenance.mjs";
+import { applyMigrations } from "../../../packages/database/test/prisma-fixture.mjs";
+import { runLocalAdmin } from "../dist/cli/local-admin.js";
+
+function consoleCapture(isTerminal = true) {
+  const out = [];
+  const err = [];
+  return {
+    out,
+    err,
+    io: {
+      isTerminal,
+      stdout: (line) => out.push(line),
+      stderr: (line) => err.push(line),
+    },
+  };
+}
+
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-bootstrap-cli-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "fixture.db");
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const withDb = (work) => {
+    const db = new DatabaseSync(file);
+    try {
+      return work(db);
+    } finally {
+      db.close();
+    }
+  };
+  return {
+    file,
+    env: { ARRPILOT_DATABASE_FILE: file },
+    withDb,
+    digest: () =>
+      withDb(
+        (db) =>
+          db.prepare("SELECT token_digest AS digest FROM bootstrap_state").get()
+            .digest,
+      ),
+  };
+}
+
+test("help and invalid arguments never print supplied values; path validation fails closed", async () => {
+  const c = consoleCapture();
+  assert.equal(await runLocalAdmin(["--help"], {}, c.io), 0);
+  assert.match(c.out.join(""), /^Usage:/);
+  c.out.length = 0;
+  assert.equal(
+    await runLocalAdmin(["bootstrap-token", "fixture-extra"], {}, c.io),
+    2,
+  );
+  assert.equal(await runLocalAdmin(["bootstrap-token"], {}, c.io), 2);
+  assert.equal(
+    await runLocalAdmin(
+      ["bootstrap-token"],
+      { ARRPILOT_DATABASE_FILE: "fixture-private-relative" },
+      c.io,
+    ),
+    2,
+  );
+  assert.equal(c.out.length, 0);
+  assert.doesNotMatch(c.err.join(""), /fixture-extra|fixture-private-relative/);
+});
+
+test("compiled CLI refuses piped stdout without changing the pending proof", async (t) => {
+  const { env, digest } = await fixture(t);
+  const entry = fileURLToPath(
+    new URL("../dist/local-admin.js", import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [entry, "bootstrap-token"], {
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    timeout: 10_000,
+  });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /interactive terminal/);
+  assert.equal(digest(), null);
+});
+
+test("a private terminal receives a token once; lock or completed bootstrap emits none", async (t) => {
+  const { env, file, digest, withDb } = await fixture(t);
+  const redirect = consoleCapture(false);
+  assert.equal(await runLocalAdmin(["bootstrap-token"], env, redirect.io), 2);
+  assert.equal(digest(), null);
+
+  const locked = consoleCapture();
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  try {
+    assert.equal(await runLocalAdmin(["bootstrap-token"], env, locked.io), 1);
+    assert.equal(locked.out.length, 0);
+    assert.match(locked.err.join(""), /Stop the server/);
+  } finally {
+    await lease.release();
+  }
+
+  const c = consoleCapture();
+  assert.equal(await runLocalAdmin(["bootstrap-token"], env, c.io), 0);
+  assert.equal(c.out.length, 1);
+  assert.equal(c.err.length, 0);
+  const token = c.out[0].trim();
+  assert.ok(isCanonicalBootstrapToken(token), "expected a canonical proof");
+  assert.ok(
+    matchesBootstrapToken(token, digest()),
+    "displayed proof must match its stored digest",
+  );
+
+  withDb((db) => {
+    db.prepare(
+      "UPDATE bootstrap_state SET token_digest = NULL, expires_at_ms = NULL, completed_at_ms = ? WHERE id = 1",
+    ).run(Date.now());
+  });
+  const closed = consoleCapture();
+  assert.equal(await runLocalAdmin(["bootstrap-token"], env, closed.io), 1);
+  assert.equal(closed.out.length, 0);
+  assert.match(closed.err.join(""), /not available/);
+});
+
+test("database and output failures are sanitized and use a nonzero exit code", async (t) => {
+  const { file, env, digest } = await fixture(t);
+  const invalid = consoleCapture();
+  assert.equal(
+    await runLocalAdmin(
+      ["bootstrap-token"],
+      { ARRPILOT_DATABASE_FILE: file + ".missing" },
+      invalid.io,
+    ),
+    1,
+  );
+  assert.equal(invalid.out.length, 0);
+  assert.doesNotMatch(invalid.err.join(""), /fixture\.db/);
+  const badOutput = consoleCapture();
+  assert.equal(
+    await runLocalAdmin(["bootstrap-token"], env, {
+      ...badOutput.io,
+      stdout: () => {
+        throw new Error("Untrusted fixture output error");
+      },
+    }),
+    1,
+  );
+  assert.match(badOutput.err.join(""), /Token output failed/);
+  assert.equal(typeof digest(), "string");
+});

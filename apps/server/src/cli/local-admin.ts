@@ -1,0 +1,69 @@
+import { issueOfflineBootstrapToken } from "@arrpilot/database";
+import { readDatabaseFile } from "../config.js";
+
+type Console = Readonly<{
+  isTerminal: boolean;
+  stdout: (message: string) => void;
+  stderr: (message: string) => void;
+}>;
+
+const usage = "Usage: node apps/server/dist/local-admin.js bootstrap-token\n";
+
+export async function runLocalAdmin(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  io: Console,
+): Promise<number> {
+  if (argv.length === 1 && argv[0] === "--help") {
+    io.stdout(usage);
+    return 0;
+  }
+  if (argv.length !== 1 || argv[0] !== "bootstrap-token") {
+    // Don't echo arguments: someone may have accidentally pasted a credential.
+    io.stderr(usage);
+    return 2;
+  }
+  if (!io.isTerminal) {
+    io.stderr("Token output requires an interactive terminal.\n");
+    return 2;
+  }
+
+  let databaseFile: string | undefined;
+  try {
+    databaseFile = readDatabaseFile(env);
+  } catch {
+    // Reuse the server's validation, without disclosing paths or values.
+  }
+  if (databaseFile === undefined) {
+    io.stderr("Set ARRPILOT_DATABASE_FILE to an absolute local path.\n");
+    return 2;
+  }
+
+  let result: Awaited<ReturnType<typeof issueOfflineBootstrapToken>>;
+  try {
+    result = await issueOfflineBootstrapToken(databaseFile);
+  } catch (error) {
+    io.stderr(
+      error instanceof Error &&
+        "code" in error &&
+        error.code === "DATABASE_MAINTENANCE_LOCKED"
+        ? "Stop the server and finish other database operations first.\n"
+        : "Unable to issue a bootstrap token. Verify the local database.\n",
+    );
+    return 1;
+  }
+  if (result === null) {
+    io.stderr("Bootstrap is not available for this installation.\n");
+    return 1;
+  }
+
+  try {
+    io.stdout(result.token + "\n");
+  } catch {
+    io.stderr(
+      "Token output failed. Run the command again in a private terminal.\n",
+    );
+    return 1;
+  }
+  return 0;
+}

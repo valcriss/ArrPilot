@@ -5,3 +5,10 @@ export async function commitOfflineFirstAdministrator(databaseFile, input) {
   const { commitFirstAdministrator } = await import("./first-admin.js");
   return commitFirstAdministrator(databaseFile, input);
 }
+
+/** Load token issuance only for a trusted offline operation. */
+export async function issueOfflineBootstrapToken(databaseFile) {
+  const { issueOfflineBootstrapToken: issue } =
+    await import("./issue-bootstrap-token.js");
+  return issue(databaseFile);
+}
