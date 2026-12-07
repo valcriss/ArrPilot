@@ -1,12 +1,6 @@
 import { Button, Panel, StatusBadge } from "@arrpilot/ui";
 import { useEffect, useRef, useState } from "react";
-import {
-  instanceLabel,
-  matches,
-  readDemo,
-  type Media,
-  type Scenario,
-} from "./demo";
+import { instanceLabel, readDemo, type Media, type Scenario } from "./demo";
 
 import {
   copyFor,
@@ -15,6 +9,8 @@ import {
   type Copy,
   type Message,
 } from "./i18n";
+
+import { McpSelectionPanel } from "./mcp-selection-panel";
 
 const pages = {
   overview: ["overview", "overviewNote"],
@@ -85,7 +81,6 @@ function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
 }
 
 function McpPanel({ t }: { t: Copy }) {
-  const [picked, setPicked] = useState<(typeof matches)[number]>();
   return (
     <>
       <Panel title={t("mcpClients")} note={t("noConnection")}>
@@ -97,49 +92,7 @@ function McpPanel({ t }: { t: Copy }) {
         ))}
         <p className="notice"> {t("oauthNote")} </p>
       </Panel>
-      <Panel title={t("mcpSelection")} note={t("mcpSelectionNote")}>
-        <div className="selection">
-          <fieldset>
-            <legend> {t("chooseMatch")} </legend>
-            {matches.map((match) => (
-              <label className="line" key={match.id}>
-                <input
-                  type="radio"
-                  name="match"
-                  checked={picked?.id === match.id}
-                  onChange={() => setPicked(match)}
-                />{" "}
-                {match.title} ({match.year})
-              </label>
-            ))}
-          </fieldset>
-          <output>
-            {picked
-              ? t("selected", { title: picked.title, year: picked.year })
-              : t("notSelected")}
-          </output>
-          <details>
-            <summary> {t("structured")} </summary>
-            <pre>
-              {JSON.stringify(
-                {
-                  structuredContent: {
-                    status: "ok",
-                    requestId: "demo-01",
-                    data: { matches },
-                    warnings: [],
-                    partial: false,
-                    sideEffects: [],
-                    metadata: { source: "fixture" },
-                  },
-                },
-                null,
-                2,
-              )}
-            </pre>
-          </details>
-        </div>
-      </Panel>
+      <McpSelectionPanel t={t} />
     </>
   );
 }

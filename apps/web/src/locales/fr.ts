@@ -28,9 +28,21 @@ export default {
   mcpSelection: "Sélection MCP simulée",
   mcpSelectionNote: "Deux correspondances fictives pour « Le Signal d’Ambre ».",
   chooseMatch: "Choisir la bonne correspondance",
-  selected:
-    "Sélection locale : {{title}} ({{year}}). Aucune action déclenchée.",
   notSelected: "Aucune sélection. Aucun ajout ni transfert.",
+  mcpScenario: "Scénario de sélection",
+  mcpTwoMatches: "Deux résultats homonymes",
+  mcpExpiredScenario: "Recherche expirée",
+  mcpRefresh: "Relancer la recherche fictive",
+  mcpAmbiguous:
+    "Deux titres identiques : vérifie l’année, l’instance et la source avant de choisir.",
+  mcpPartial:
+    "Résultats partiels : Radarr · Films 4K est inaccessible. Vérifie le résultat disponible avant de choisir.",
+  mcpExpired:
+    "Recherche expirée. Relance la recherche pour obtenir des résultats à jour.",
+  mcpPicked: "Sélection locale : {{title}}. Aucune action déclenchée.",
+  mcpText: "Voir la version texte",
+  mcpSourceUhd: "Catalogue fictif 4K",
+  mcpSourceHd: "Archives fictives HD",
   structured: "Voir le résultat structuré simulé",
   queueNoSetup:
     "La file sera disponible après la configuration d’une instance.",

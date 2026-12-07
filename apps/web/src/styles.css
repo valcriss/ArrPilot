@@ -492,3 +492,23 @@ select {
   background: var(--bg);
   color: var(--ink);
 }
+
+.selection-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+  padding: 12px 15px 0;
+}
+.selection-controls label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.selection-controls select {
+  max-width: 100%;
+}
+.selection-message {
+  margin: 0;
+  padding: 12px 15px 0;
+}

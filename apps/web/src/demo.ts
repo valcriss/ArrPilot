@@ -100,11 +100,6 @@ const catalogue: Record<Category, Media[]> = {
     ]),
 };
 
-export const matches = [
-  { id: "demo-ambre-2025", title: "Le Signal d’Ambre", year: 2025 },
-  { id: "demo-ambre-1989", title: "Le Signal d’Ambre", year: 1989 },
-] as const;
-
 function normalize(value: string) {
   return value
     .trim()

@@ -12,9 +12,9 @@ describe("preview locale", () => {
     expect(fr("result", { count: 2 })).toBe("2 résultats");
     expect(en("result", { count: 1 })).toBe("1 result");
     expect(en("result", { count: 0 })).toBe("0 results");
-    expect(
-      en("selected", { title: "Le Signal d’Ambre", year: 1989 }),
-    ).toContain("Le Signal d’Ambre (1989)");
+    expect(en("mcpPicked", { title: "Le Signal d’Ambre (1989)" })).toContain(
+      "Le Signal d’Ambre (1989)",
+    );
   });
 
   it("stores the selected language and defaults to French for unknown values", () => {
