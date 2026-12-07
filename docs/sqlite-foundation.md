@@ -137,3 +137,32 @@ holds the lock until it shuts down, including cleanup if opening the
 listening port fails. The diagnostic server does not hold a lock on
 an incompatible database. SQLite may maintain WAL sidecars even when
 opened read-only.
+
+## Lecture interne via Prisma / Internal Prisma reader
+
+Le lecteur interne génère le client Prisma 7.10.1 sans URL de base.
+Sous le verrou de maintenance, il vérifie le schéma, puis ouvre la base
+existante avec le pilote SQLite local en lecture seule. Il ne lit que
+la langue et le fuseau horaire, retourne `null` si la ligne n’existe pas,
+puis ferme la connexion. Il ne crée ni fichier ni données et n’est pas
+accessible via le serveur ou une route HTTP.
+
+The internal reader generates Prisma Client 7.10.1 without a database
+URL. It verifies the schema under the maintenance lock, then opens the
+existing file with the local SQLite driver in read-only mode. It reads
+only locale and time zone, returns `null` for an absent settings row,
+and closes the connection. It does not create database files or rows
+and is not wired into the server or an HTTP route.
+
+Le client et l’adaptateur Prisma sont épinglés ensemble. pnpm autorise
+uniquement le script de construction de `better-sqlite3@12.11.1` pour ce
+pilote natif ; une autre version nécessite de réexaminer cette exception.
+Les scripts d’installation bloqués le restent. / The Prisma client and
+adapter versions match. The native driver's install exception is pinned to
+`better-sqlite3@12.11.1`; reassess it before changing the version.
+Previously blocked install scripts stay blocked.
+[Prisma SQLite v7](https://www.prisma.io/docs/orm/v7/core-concepts/supported-databases/sqlite).
+
+```sh
+pnpm --filter @arrpilot/database test:settings
+```

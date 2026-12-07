@@ -19,7 +19,13 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       // Entry points are checked through the process smoke and OpenAPI export.
-      exclude: ["apps/server/src/main.ts", "apps/server/src/print-openapi.ts"],
+      exclude: [
+        "apps/server/src/main.ts",
+        "apps/server/src/print-openapi.ts",
+        // The Prisma reader has isolated Node integration coverage with its own floor.
+        "packages/database/src/settings-repository.ts",
+        "packages/database/src/generated/**",
+      ],
       include: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"],
       reporter: ["text", "lcov"],
       thresholds: { lines: 85, branches: 80 },
