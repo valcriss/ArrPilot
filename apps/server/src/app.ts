@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
+import { registerHttpContext } from "./http/context.js";
 import { handleHttpError, registerHttpErrors } from "./http/errors.js";
 import { httpContracts } from "./http/contracts.js";
 import { registerHealthRoutes } from "./http/health.js";
@@ -14,9 +15,7 @@ export function buildApp() {
     frameworkErrors: handleHttpError,
   });
 
-  app.addHook("onRequest", async (request, reply) => {
-    void reply.header("X-Request-Id", request.id);
-  });
+  registerHttpContext(app);
   registerHttpErrors(app);
   registerHealthRoutes(app);
   registerStaticJson(app, httpContracts.apiInfo);

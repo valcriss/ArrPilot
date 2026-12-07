@@ -57,6 +57,22 @@ examples, statuses and request IDs. Neither the export nor Swagger is
 served over HTTP.
 
 ```sh
-pnpm --filter @arrpilot/server build
+pnpm --filter @arrpilot/server... build
 pnpm --filter @arrpilot/server exec node dist/print-openapi.js > arrpilot-openapi.json
 ```
+
+## Contexte d’exécution / Execution context
+
+Les requêtes web partent d’un contexte anonyme : la source est fixée côté
+serveur et l’identifiant de corrélation démarre avec l’identifiant de la
+requête. Les en-têtes ne décident ni de l’acteur, ni de la délégation, ni
+des droits. Le socle partagé dans `@arrpilot/core` ne dépend pas de Fastify.
+Il décrit les futurs acteurs utilisateur et système sans les créer pour les
+requêtes anonymes. Aucune authentification ni autorisation n’est ajoutée.
+
+Web requests start with an anonymous context. The source is set by the
+server; the correlation ID starts with the request ID. Request headers
+cannot assert an actor, delegation or permissions. The shared type in
+`@arrpilot/core` is independent of Fastify. It describes future user and
+system actors without creating them for anonymous requests. It adds no
+authentication or authorization.
