@@ -26,3 +26,19 @@ pnpm dev
 ```
 
 With the local server running, `http://127.0.0.1:3000/health/live` returns 200. `/health/ready` intentionally returns 503 until startup dependencies are implemented. The checks do not require real media servers or secrets.
+
+## Local bootstrap development command
+
+On a migrated local **development** database with WAL enabled, stop the server
+and set `ARRPILOT_DATABASE_FILE` to that database's absolute path. From the
+repository root after `pnpm build`, use a private, interactive terminal:
+
+```sh
+node apps/server/dist/local-admin.js bootstrap-token
+```
+
+The token is displayed once, expires after 15 minutes, and replaces any previous
+pending token. Only its digest and expiration are stored. Do not pipe or
+redirect the command, use a recorded or shared terminal, or paste its output
+into logs, shell arguments or chat. This is a development command only; there
+is not yet a web bootstrap wizard or a production CLI package.

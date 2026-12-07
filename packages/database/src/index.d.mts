@@ -12,3 +12,7 @@ export function commitOfflineFirstAdministrator(
     passwordHash: string;
   }>,
 ): Promise<{ id: string } | null>;
+
+export function issueOfflineBootstrapToken(
+  databaseFile: string,
+): Promise<Readonly<{ token: string; expiresAtMs: number }> | null>;

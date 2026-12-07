@@ -19,6 +19,17 @@ export function readServerConfig(
     // Report the invalid setting, never its raw value or surrounding environment.
     throw new Error(`${name} must be an integer from 1 to 65535`);
   }
+  const databaseFile = readDatabaseFile(env);
+  return {
+    host: "127.0.0.1",
+    port: parsed.data,
+    ...(databaseFile === undefined ? {} : { databaseFile }),
+  } as const;
+}
+
+export function readDatabaseFile(
+  env: Readonly<Record<string, string | undefined>>,
+) {
   const databaseFile = env.ARRPILOT_DATABASE_FILE;
   if (
     databaseFile !== undefined &&
@@ -31,9 +42,5 @@ export function readServerConfig(
   ) {
     throw new Error("ARRPILOT_DATABASE_FILE must be an absolute local path");
   }
-  return {
-    host: "127.0.0.1",
-    port: parsed.data,
-    ...(databaseFile === undefined ? {} : { databaseFile }),
-  } as const;
+  return databaseFile;
 }

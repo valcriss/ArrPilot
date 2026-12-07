@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test:startup": "node --experimental-test-coverage --test-coverage-include=dist/infrastructure/offline-bootstrap.js --test-coverage-lines=100 --test test/startup-lease.test.mjs test/offline-bootstrap.test.mjs",
+    "test:startup": "node --experimental-test-coverage --test-coverage-include=dist/infrastructure/offline-bootstrap.js --test-coverage-include=dist/cli/local-admin.js --test-coverage-lines=100 --test test/startup-lease.test.mjs test/offline-bootstrap.test.mjs test/local-admin.test.mjs",
     "dev": "pnpm exec turbo run build --filter=@arrpilot/server... && node dist/main.js",
     "start": "node dist/main.js",
     "openapi": "node dist/print-openapi.js"
