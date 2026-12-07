@@ -171,3 +171,28 @@ Previously blocked install scripts stay blocked.
 ```sh
 pnpm --filter @arrpilot/database test:settings
 ```
+
+## Activation WAL hors ligne / Offline WAL activation
+
+Une opération interne peut activer WAL sur une base SQLite locale déjà
+migrée. Elle vérifie d’abord le schéma sous le verrou de maintenance,
+ouvre le fichier existant sans autoriser sa création et vérifie le mode
+renvoyé par SQLite. Le mode persiste après fermeture ; le réappliquer
+ne change pas les données. Un verrou serveur ou une connexion SQLite
+qui empêche le changement produit un refus plutôt qu’une attente.
+L’opération n’est appelée ni par le serveur ni par une commande publique.
+
+An internal operation can enable WAL for an existing, migrated local
+SQLite database. It verifies the schema under the maintenance lock,
+opens the existing file without permitting creation, and checks the
+mode that SQLite returns. The mode persists after closing; reapplying
+it does not change application data. A server lease or SQLite contention
+that prevents the switch fails without waiting. Server startup and public
+commands do not call this operation.
+
+Le moteur utilisé pour ce changement doit être SQLite 3.51.3 ou ultérieur.
+Utiliser un système de fichiers local privé et traiter les fichiers
+`-wal` et `-shm` comme des fichiers de la base. / The engine that performs
+the switch must be SQLite 3.51.3 or later. Use a private local filesystem
+and treat the `-wal` and `-shm` sidecars as part of the database.
+[SQLite WAL](https://sqlite.org/wal.html) · [SQLite URI filenames](https://sqlite.org/uri.html).
