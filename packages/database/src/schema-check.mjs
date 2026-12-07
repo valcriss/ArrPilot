@@ -1,0 +1,125 @@
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { URL } from "node:url";
+
+const migrationRoot = new URL("../prisma/migrations/", import.meta.url);
+
+class DatabaseSchemaError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "DatabaseSchemaError";
+    this.code = code;
+  }
+}
+
+function requireSchema(condition, code) {
+  if (!condition) throw new DatabaseSchemaError(code);
+}
+
+function sha256(sql) {
+  return createHash("sha256").update(sql).digest("hex");
+}
+
+function expectedMigrations() {
+  const entries = readdirSync(migrationRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .sort((a, b) => (a.name < b.name ? -1 : a.name === b.name ? 0 : 1));
+  requireSchema(entries.length > 0, "DATABASE_SCHEMA_MANIFEST_INVALID");
+
+  return new Map(
+    entries.map(({ name }) => {
+      requireSchema(
+        /^\d{14}_[a-z0-9_]+$/.test(name),
+        "DATABASE_SCHEMA_MANIFEST_INVALID",
+      );
+      const sql = readFileSync(new URL(name + "/migration.sql", migrationRoot));
+      // Git checkouts on different platforms can differ only in line endings.
+      const lf = sql.toString("utf8").replaceAll("\r\n", "\n");
+      return [
+        name,
+        new Set([sha256(sql), sha256(lf), sha256(lf.replaceAll("\n", "\r\n"))]),
+      ];
+    }),
+  );
+}
+
+/**
+ * Check an existing ArrPilot database; never open it for SQL writes or migrate.
+ * This is a point-in-time check, not a lifecycle or maintenance lock.
+ * SQLite can maintain WAL sidecars even on a read-only connection.
+ */
+export function assertDatabaseSchema(databasePath) {
+  let manifest;
+  try {
+    manifest = expectedMigrations();
+  } catch {
+    throw new DatabaseSchemaError("DATABASE_SCHEMA_MANIFEST_INVALID");
+  }
+
+  let db;
+  try {
+    requireSchema(
+      statSync(databasePath).isFile(),
+      "DATABASE_SCHEMA_FILE_UNAVAILABLE",
+    );
+    db = new DatabaseSync(databasePath, {
+      readOnly: true,
+      allowExtension: false,
+      allowBareNamedParameters: false,
+    });
+    db.exec("PRAGMA trusted_schema = OFF; BEGIN");
+    const integrity = db.prepare("PRAGMA integrity_check(1)").get();
+    requireSchema(
+      integrity?.integrity_check === "ok",
+      "DATABASE_SCHEMA_INTEGRITY_FAILED",
+    );
+    const table = db.prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table'",
+    );
+    requireSchema(
+      table.get("_prisma_migrations"),
+      "DATABASE_SCHEMA_LEDGER_MISSING",
+    );
+
+    const completed = new Set();
+    for (const migration of db
+      .prepare(
+        "SELECT migration_name, checksum, finished_at, rolled_back_at FROM _prisma_migrations",
+      )
+      .iterate()) {
+      const expected = manifest.get(migration.migration_name);
+      requireSchema(expected, "DATABASE_SCHEMA_MIGRATION_UNKNOWN");
+      requireSchema(
+        migration.finished_at !== null && migration.rolled_back_at === null,
+        "DATABASE_SCHEMA_MIGRATION_UNFINISHED",
+      );
+      requireSchema(
+        expected.has(migration.checksum),
+        "DATABASE_SCHEMA_MIGRATION_CHECKSUM",
+      );
+      requireSchema(
+        !completed.has(migration.migration_name),
+        "DATABASE_SCHEMA_MIGRATION_DUPLICATE",
+      );
+      completed.add(migration.migration_name);
+    }
+    requireSchema(
+      completed.size === manifest.size,
+      "DATABASE_SCHEMA_MIGRATION_MISSING",
+    );
+    requireSchema(table.get("installation_settings"), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT id, locale, timeZone FROM installation_settings LIMIT 0",
+    );
+  } catch (error) {
+    if (error instanceof DatabaseSchemaError) throw error;
+    if (error?.code === "ENOENT" || error?.code === "EACCES") {
+      throw new DatabaseSchemaError("DATABASE_SCHEMA_FILE_UNAVAILABLE");
+    }
+    // Never propagate driver details, filesystem paths, or database content.
+    throw new DatabaseSchemaError("DATABASE_SCHEMA_UNREADABLE");
+  } finally {
+    db?.close();
+  }
+}
