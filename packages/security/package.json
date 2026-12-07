@@ -10,9 +10,13 @@
     ".": {
       "types": "./src/password-hash.d.mts",
       "import": "./src/password-hash.mjs"
+    },
+    "./bootstrap-token": {
+      "types": "./src/bootstrap-token.d.mts",
+      "import": "./src/bootstrap-token.mjs"
     }
   },
   "scripts": {
-    "test": "node --experimental-test-coverage --test-coverage-include=src/password-hash.mjs --test-coverage-lines=85 --test test/password-hash.test.mjs"
+    "test": "node --experimental-test-coverage --test-coverage-include=src/password-hash.mjs --test-coverage-include=src/bootstrap-token.mjs --test-coverage-lines=85 --test test/*.test.mjs"
   }
 }
