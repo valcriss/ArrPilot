@@ -16,3 +16,23 @@ model InstallationSettings {
 
   @@map("installation_settings")
 }
+
+model Role {
+  key       String        @id
+  isBuiltin Boolean       @map("is_builtin")
+  users     UserAccount[]
+
+  @@map("roles")
+}
+
+model UserAccount {
+  id              String   @id
+  emailNormalized String   @unique @map("email_normalized")
+  isActive        Boolean  @map("is_active")
+  roleKey         String   @map("role_key")
+  createdAt       DateTime @map("created_at")
+  role            Role     @relation(fields: [roleKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([roleKey, isActive])
+  @@map("user_accounts")
+}

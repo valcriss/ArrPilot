@@ -59,7 +59,7 @@ async function makeUpgradeConfig(directory) {
   await cp(new URL("../prisma/", import.meta.url), prismaDir, {
     recursive: true,
   });
-  const next = join(prismaDir, "migrations", "20261207120000_fixture_upgrade");
+  const next = join(prismaDir, "migrations", "20990101000000_fixture_upgrade");
   await mkdir(next);
   await writeFile(
     join(next, "migration.sql"),
