@@ -11,6 +11,7 @@
     "src/settings-transaction.ts",
     "src/startup-check.mjs",
     "src/first-admin.ts",
-    "src/index.mjs"
+    "src/index.mjs",
+    "src/issue-bootstrap-token.ts"
   ]
 }
