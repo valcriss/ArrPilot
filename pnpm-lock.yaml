@@ -99,6 +99,9 @@ importers:
 
   packages/database:
     dependencies:
+      '@arrpilot/security':
+        specifier: workspace:*
+        version: link:../security
       '@prisma/adapter-better-sqlite3':
         specifier: 7.10.1
         version: 7.10.1

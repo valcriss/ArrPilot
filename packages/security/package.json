@@ -8,8 +8,8 @@
   },
   "exports": {
     ".": {
-      "types": "./src/password-hash.d.mts",
-      "import": "./src/password-hash.mjs"
+      "types": "./src/index.d.mts",
+      "import": "./src/index.mjs"
     },
     "./bootstrap-token": {
       "types": "./src/bootstrap-token.d.mts",
