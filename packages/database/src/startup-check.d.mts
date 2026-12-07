@@ -3,6 +3,12 @@ export type InstallationSettings = Readonly<{
   timeZone: string;
 }>;
 
+export type FirstAdminInput = Readonly<{
+  token: string;
+  emailNormalized: string;
+  passwordHash: string;
+}>;
+
 type VerifiedDatabase = {
   readonly status: "verified";
   readonly settings: InstallationSettings | null;
@@ -19,9 +25,12 @@ type BlockedDatabase = {
 
 export type StartupDatabaseCheck = VerifiedDatabase | BlockedDatabase;
 
-export function acquireStartupDatabase(
-  databasePath: string,
-): Promise<
-  | (VerifiedDatabase & { readonly release: () => Promise<void> })
+export function acquireStartupDatabase(databasePath: string): Promise<
+  | (VerifiedDatabase & {
+      readonly release: () => Promise<void>;
+      readonly commitFirstAdministrator: (
+        input: FirstAdminInput,
+      ) => Promise<{ id: string } | null>;
+    })
   | BlockedDatabase
 >;

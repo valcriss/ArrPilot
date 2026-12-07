@@ -1,5 +1,6 @@
 import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
+import { createStartupLeaseScope } from "./startup-lease-scope.mjs";
 
 /**
  * Verify the schema under the same lease used by maintenance. On success
@@ -38,7 +39,21 @@ export async function acquireStartupDatabase(databasePath) {
     const { readSettingsFromVerifiedDatabase } =
       await import("./settings-repository.js");
     const settings = await readSettingsFromVerifiedDatabase(lease.database);
-    return { status: "verified", settings, release: lease.release };
+    const scope = createStartupLeaseScope(lease.release);
+    return {
+      status: "verified",
+      settings,
+      release: scope.release,
+      commitFirstAdministrator: (input) =>
+        scope.run(async () => {
+          const { commitFirstAdministratorUnderStartupLease } =
+            await import("./first-admin.js");
+          return commitFirstAdministratorUnderStartupLease(
+            lease.database,
+            input,
+          );
+        }),
+    };
   } catch {
     return block("DATABASE_SETTINGS_UNAVAILABLE");
   }
