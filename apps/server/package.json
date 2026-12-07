@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@arrpilot/core": "workspace:*",
+    "@arrpilot/database": "workspace:*",
     "fastify": "5.12.8",
     "zod": "4.6.7"
   }

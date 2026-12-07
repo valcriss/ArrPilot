@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.js";
 
 const servers: ReturnType<typeof buildApp>[] = [];
@@ -24,6 +27,29 @@ describe("foundation HTTP routes", () => {
     expect(ready.statusCode).toBe(503);
     expect(ready.headers["cache-control"]).toBe("no-store");
     expect(ready.json()).toEqual({ status: "not_ready" });
+  });
+
+  it("checks a configured database once, stays live, and never creates a missing database", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "arrpilot-startup-"));
+    const onDatabaseCheck = vi.fn();
+    const app = buildApp({
+      databaseFile: join(dir, "fixture.sqlite"),
+      onDatabaseCheck,
+    });
+    try {
+      expect((await app.inject("/health/live")).statusCode).toBe(200);
+      const ready = await app.inject("/health/ready");
+      expect(ready.statusCode).toBe(503);
+      expect(ready.json()).toEqual({ status: "not_ready" });
+      expect(onDatabaseCheck).toHaveBeenCalledExactlyOnceWith({
+        status: "blocked",
+        code: "DATABASE_SCHEMA_UNVERIFIED",
+      });
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await app.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("does not expose MCP, admin or internal diagnostics yet", async () => {

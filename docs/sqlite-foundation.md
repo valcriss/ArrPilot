@@ -4,7 +4,7 @@
 
 La première migration crée les réglages non sensibles de l’installation,
 sans compte, secret, configuration Arr ou contenu média. Son exécution
-n’est pas branchée au démarrage du serveur. L’état de disponibilité ne
+n’est pas lancée par le serveur. L’état de disponibilité ne
 change pas et aucune base en service ne doit être utilisée pour tester ce lot.
 
 Le test crée une base temporaire, exécute la migration Prisma versionnée
@@ -16,8 +16,8 @@ pas la procédure de sauvegarde ou de restauration de production.
 ## English
 
 The baseline migration creates non-sensitive installation settings, without
-users, secrets, Arr configuration or media content. It is not wired into
-server startup or readiness. Do not exercise this slice against a live database.
+users, secrets, Arr configuration or media content. The server does not run it at
+startup or use it to mark readiness. Do not exercise this slice against a live database.
 
 The test creates a temporary database, deploys the versioned Prisma migration
 and runs it again to check that data is preserved. It also checks that a
@@ -32,12 +32,12 @@ La CLI Prisma est épinglée à une version stable de la branche 7 ; les scripts
 d’installation de Prisma et de son paquet moteur restent désactivés.
 La CLI peut récupérer le moteur par le mécanisme officiel à la première
 exécution. `node:sqlite` sert uniquement aux vérifications de ce lot et
-n’est pas branché au serveur.
+au contrôle du schéma.
 
 The Prisma CLI is pinned to a stable version of the 7.x series. Prisma and
 engine install scripts stay disabled. On its first run the CLI may retrieve
 its engine through the official mechanism. `node:sqlite` is used only by the
-checks in this slice, not by the server.
+schema checks and tests.
 
 L’override temporaire d’`effect` ne cible que la dépendance de
 `@prisma/config@7.10.1` et doit être réévalué à la mise à jour de Prisma.
@@ -95,9 +95,8 @@ exit, only clear it offline after confirming all processes have stopped
 and checking the database and backup.
 
 Ce verrou ne protège pas contre un outil SQLite externe, plusieurs chemins
-liés par lien physique ou un système de fichiers réseau, et n’est pas encore
-pris par le serveur. / This does not lock external SQLite tools, hard-linked
-database aliases or network filesystems. It is not yet acquired by the server.
+liés par lien physique ou un système de fichiers réseau. / This does not lock external SQLite tools, hard-linked
+database aliases or network filesystems. It does not cover the full server lifecycle.
 
 ## Contrôle du schéma / Schema check
 
@@ -116,10 +115,21 @@ and columns. It rejects unknown, rolled-back, or incomplete history and
 does not repair or migrate. It is not a full SQL constraint comparison.
 Tests use a real temporary Prisma database, including WAL mode.
 
-Ce contrôle ponctuel n’est pas branché au serveur : il ne coordonne pas
-encore son cycle de vie avec le verrou de maintenance et ne modifie pas
-la disponibilité. SQLite peut gérer ses fichiers auxiliaires WAL même
-avec une connexion ouverte en lecture seule. / This point-in-time check
-is not wired to the server: it does not yet coordinate its lifecycle
-with the maintenance lock or change readiness. SQLite may maintain its
-WAL sidecars even when the connection is opened read-only.
+Lorsque `ARRPILOT_DATABASE_FILE` désigne un fichier existant par chemin
+local absolu, le serveur vérifie son schéma une fois, avant de servir
+des requêtes, sous le même verrou que la maintenance. Sans ce réglage,
+aucun accès à la base. En cas d’échec, le journal indique seulement un
+code et les sondes restent publiques sans détail : vie à 200,
+disponibilité à 503. Un contrôle réussi ne suffit pas à rendre le
+serveur disponible. Le verrou est libéré après ce contrôle et n’assure
+pas une exclusion pendant toute la durée de vie du serveur. SQLite
+peut gérer les fichiers auxiliaires WAL même en lecture seule.
+
+When `ARRPILOT_DATABASE_FILE` specifies an existing file as an absolute
+local path, the server verifies its schema once under the maintenance
+lock before handling requests. If unset, no database is opened.
+Failure logs only a fixed code; probes still report liveness (200)
+and not-ready (503) without database details. A successful check alone
+does not make the server ready. The lock is released after the check
+and does not exclude maintenance over the server's full lifetime.
+SQLite may maintain WAL sidecars even when opened read-only.

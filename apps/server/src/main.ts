@@ -2,7 +2,16 @@ import { buildApp } from "./app.js";
 import { readServerConfig } from "./config.js";
 
 const config = readServerConfig(process.env);
-const app = buildApp();
+const app = buildApp({
+  ...(config.databaseFile === undefined
+    ? {}
+    : { databaseFile: config.databaseFile }),
+  onDatabaseCheck(result) {
+    if (result.status === "blocked") {
+      console.warn("ArrPilot startup database check:", result.code);
+    }
+  },
+});
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     void app.close().catch(() => {
@@ -10,4 +19,4 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     });
   });
 }
-await app.listen(config);
+await app.listen({ host: config.host, port: config.port });
