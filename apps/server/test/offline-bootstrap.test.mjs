@@ -8,6 +8,7 @@ import { acquireStartupDatabase } from "@arrpilot/database";
 import { createBootstrapToken, verifyPassword } from "@arrpilot/security";
 import { enableDatabaseWal } from "../../../packages/database/src/wal-maintenance.mjs";
 import { applyMigrations } from "../../../packages/database/test/prisma-fixture.mjs";
+import { buildApp } from "../dist/app.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 
 async function fixture(t) {
@@ -113,4 +114,54 @@ test("offline bootstrap cannot write through a running server lease", async (t) 
     (await initializeOfflineAdministrator(file, input)).kind,
     "created",
   );
+});
+
+test("the running app bootstraps privately with its existing database lease", async (t) => {
+  const { file, input, withDb } = await fixture(t);
+  const checks = [];
+  const app = buildApp({
+    databaseFile: file,
+    onDatabaseCheck: (result) => checks.push(result),
+  });
+  const installation = app.getDecorator("arrpilotInstallation");
+  assert.equal(installation.initializeAdministrator, null);
+  let initialize;
+  try {
+    await app.ready();
+    assert.deepEqual(checks, [{ status: "verified", settings: null }]);
+    initialize = installation.initializeAdministrator;
+    assert.equal(typeof initialize, "function");
+    assert.deepEqual(
+      await initialize({ ...input, token: createBootstrapToken().token }),
+      { kind: "rejected" },
+    );
+    const started = initialize(input);
+    assert.deepEqual(await initialize(input), { kind: "unavailable" });
+    const result = await started;
+    assert.equal(result.kind, "created");
+    const persisted = withDb((db) =>
+      db
+        .prepare(
+          `
+        SELECT a.role_key AS role, c.password_hash AS hash
+        FROM user_accounts a JOIN account_password_credentials c ON c.user_id = a.id
+        WHERE a.id = ?
+      `,
+        )
+        .get(result.id),
+    );
+    assert.equal(persisted.role, "administrator");
+    assert.equal(await verifyPassword(input.password, persisted.hash), true);
+    assert.deepEqual(await initialize(input), { kind: "rejected" });
+    assert.equal((await app.inject("/health/ready")).statusCode, 503);
+    assert.equal(
+      (await app.inject({ method: "POST", url: "/api/v1/bootstrap" }))
+        .statusCode,
+      404,
+    );
+  } finally {
+    await app.close();
+  }
+  assert.equal(installation.initializeAdministrator, null);
+  assert.deepEqual(await initialize(input), { kind: "unavailable" });
 });
