@@ -33,6 +33,7 @@ jobs:
       - run: pnpm test:coverage
       - run: pnpm --filter @arrpilot/database test:migrations
       - run: pnpm build
+      - run: pnpm --filter @arrpilot/server test:startup
       - name: Smoke-test offline OpenAPI export
         run: |
           pnpm --filter @arrpilot/server exec node dist/print-openapi.js > "$RUNNER_TEMP/arrpilot-openapi.json"

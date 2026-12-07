@@ -1,11 +1,17 @@
-export type StartupDatabaseCheck =
-  | { readonly status: "verified" }
-  | {
-      readonly status: "blocked";
-      readonly code:
-        "DATABASE_MAINTENANCE_LOCKED" | "DATABASE_SCHEMA_UNVERIFIED";
-    };
+type BlockedDatabase = {
+  readonly status: "blocked";
+  readonly code:
+    | "DATABASE_MAINTENANCE_LOCKED"
+    | "DATABASE_SCHEMA_UNVERIFIED"
+    | "DATABASE_LOCK_RELEASE_FAILED";
+};
 
-export function checkStartupDatabase(
+export type StartupDatabaseCheck =
+  { readonly status: "verified" } | BlockedDatabase;
+
+export function acquireStartupDatabase(
   databasePath: string,
-): Promise<StartupDatabaseCheck>;
+): Promise<
+  | { readonly status: "verified"; readonly release: () => Promise<void> }
+  | BlockedDatabase
+>;

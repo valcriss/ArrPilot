@@ -12,11 +12,24 @@ const app = buildApp({
     }
   },
 });
+let closing: Promise<void> | undefined;
+function close() {
+  return (closing ??= app.close().catch(() => {
+    console.error("ArrPilot shutdown failed");
+    process.exitCode = 1;
+  }));
+}
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
-    void app.close().catch(() => {
-      process.exitCode = 1;
-    });
+    void close();
   });
 }
-await app.listen({ host: config.host, port: config.port });
+
+try {
+  await app.listen({ host: config.host, port: config.port });
+} catch {
+  console.error("ArrPilot startup failed");
+  process.exitCode = 1;
+  await close();
+}

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { withDatabaseMaintenance } from "../src/maintenance-lock.mjs";
-import { checkStartupDatabase } from "../src/startup-check.mjs";
+import { acquireStartupDatabase } from "../src/startup-check.mjs";
 import { assertDatabaseSchema } from "../src/schema-check.mjs";
 import { applyMigrations } from "./prisma-fixture.mjs";
 
@@ -17,12 +17,31 @@ test("checks a Prisma database without changing the database or creating files i
     const before = await readFile(file);
     const files = await readdir(fixture);
     assertDatabaseSchema(file);
-    assert.deepEqual(await checkStartupDatabase(file), { status: "verified" });
+    const active = await acquireStartupDatabase(file);
+    assert.equal(active.status, "verified");
+    try {
+      await assert.rejects(
+        withDatabaseMaintenance(file, () => {}),
+        {
+          code: "DATABASE_MAINTENANCE_LOCKED",
+        },
+      );
+    } finally {
+      await active.release();
+    }
     await withDatabaseMaintenance(file, async () => {
-      assert.deepEqual(await checkStartupDatabase(file), {
+      assert.deepEqual(await acquireStartupDatabase(file), {
         status: "blocked",
         code: "DATABASE_MAINTENANCE_LOCKED",
       });
+      // Releasing an old lease must not remove a newer holder's lock.
+      await active.release();
+      await assert.rejects(
+        withDatabaseMaintenance(file, () => {}),
+        {
+          code: "DATABASE_MAINTENANCE_LOCKED",
+        },
+      );
     });
     assert.deepEqual(await readFile(file), before);
     assert.deepEqual(await readdir(fixture), files);
