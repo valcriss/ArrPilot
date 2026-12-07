@@ -33,6 +33,26 @@ model UserAccount {
   createdAt       DateTime @map("created_at")
   role            Role     @relation(fields: [roleKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
 
+  passwordCredential AccountPasswordCredential?
+
   @@index([roleKey, isActive])
   @@map("user_accounts")
+}
+
+model BootstrapState {
+  id            Int     @id
+  tokenDigest   String? @map("token_digest")
+  expiresAtMs   BigInt? @map("expires_at_ms")
+  completedAtMs BigInt? @map("completed_at_ms")
+
+  @@map("bootstrap_state")
+}
+
+model AccountPasswordCredential {
+  userId       String      @id @map("user_id")
+  passwordHash String      @map("password_hash")
+  updatedAtMs  BigInt      @map("updated_at_ms")
+  user         UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@map("account_password_credentials")
 }

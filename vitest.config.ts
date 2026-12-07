@@ -22,9 +22,11 @@ export default defineConfig({
       exclude: [
         "apps/server/src/main.ts",
         "apps/server/src/print-openapi.ts",
-        // The Prisma reader has isolated Node integration coverage with its own floor.
+        // Prisma repositories have isolated Node integration coverage with its own floor.
         "packages/database/src/settings-repository.ts",
         "packages/database/src/settings-transaction.ts",
+        "packages/database/src/offline-transaction.ts",
+        "packages/database/src/first-admin.ts",
         "packages/database/src/generated/**",
       ],
       include: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"],
