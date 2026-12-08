@@ -61,6 +61,10 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ceremony: object,
         proof: AdminEnrollmentPasswordProof,
       ) => Promise<{ userId: string } | null>;
+      readonly discardAdminEnrollmentPasswordProof: (
+        ceremony: object,
+        proof: AdminEnrollmentPasswordProof,
+      ) => Promise<void>;
       /** Persists only an encrypted pending factor for the live local proof. */
       readonly stageAdminTotpFactor: (
         ceremony: object,

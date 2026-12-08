@@ -103,6 +103,10 @@ export async function acquireStartupDatabase(databasePath) {
         getEnrollmentProofs()
           .then((proofs) => proofs.recheck(ceremony, proof))
           .catch(() => null),
+      discardAdminEnrollmentPasswordProof: (ceremony, proof) =>
+        getEnrollmentProofs()
+          .then((proofs) => proofs.discard(ceremony, proof))
+          .catch(() => undefined),
       stageAdminTotpFactor: (ceremony, proof, input, openEnvelope) =>
         getEnrollmentProofs()
           .then((proofs) =>
