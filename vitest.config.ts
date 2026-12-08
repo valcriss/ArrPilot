@@ -39,6 +39,7 @@ export default defineConfig({
         "packages/database/src/issue-bootstrap-token.ts",
         // The compiled TOTP repository has a dedicated real SQLite coverage gate.
         "packages/database/src/web-totp-factor.ts",
+        "packages/database/src/web-password-factor.ts",
         "packages/database/src/generated/**",
       ],
       include: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"],

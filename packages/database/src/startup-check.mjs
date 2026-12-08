@@ -40,6 +40,12 @@ export async function acquireStartupDatabase(databasePath) {
       await import("./settings-repository.js");
     const settings = await readSettingsFromVerifiedDatabase(lease.database);
     const scope = createStartupLeaseScope(lease.release);
+    let enrollmentProofs;
+    const getEnrollmentProofs = () =>
+      (enrollmentProofs ??= import("./web-password-factor.js").then(
+        ({ createAdminEnrollmentProofs }) =>
+          createAdminEnrollmentProofs(lease.database, scope.run),
+      ));
     return {
       status: "verified",
       settings,
@@ -89,6 +95,14 @@ export async function acquireStartupDatabase(databasePath) {
           return null;
         }
       },
+      issueAdminEnrollmentPasswordProof: (ceremony, email, password) =>
+        getEnrollmentProofs()
+          .then((proofs) => proofs.issue(ceremony, email, password))
+          .catch(() => null),
+      recheckAdminEnrollmentPasswordProof: (ceremony, proof) =>
+        getEnrollmentProofs()
+          .then((proofs) => proofs.recheck(ceremony, proof))
+          .catch(() => null),
       consumeWebTotpFactor: async (
         userId,
         code,
