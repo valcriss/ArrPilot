@@ -4,6 +4,7 @@ import { acquireStartupDatabase } from "@arrpilot/database";
 import {
   checkWebPasswordUnderStartupLease,
   createAdminEnrollmentProofs,
+  createWebLoginPasswordProofs,
 } from "../../../packages/database/dist/web-password-factor.js";
 import { createGuardedWebPasswordCheck } from "../dist/application/guarded-web-password.js";
 import { verifyWebPasswordFactor } from "../dist/application/verify-web-password-factor.js";
@@ -411,6 +412,166 @@ test("failed or stale local authentication never produces a usable proof", async
     assert.ok(proof);
     now -= 1;
     assert.equal(await proofs.recheck(ceremony, proof), null);
+  } finally {
+    await lease.release();
+  }
+});
+
+test("web password proof is internal, single-issue, and distinct from local enrollment", async (t) => {
+  const { file, input, withDb } = await fixture(t);
+  const admin = await initializeOfflineAdministrator(file, input);
+  assert.equal(admin.kind, "created");
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  const email = "fixture.admin@xn--exmple-cua.invalid";
+  const attempt = {};
+  try {
+    const pending = lease.issueWebLoginPasswordProof(
+      attempt,
+      email,
+      input.password,
+    );
+    assert.equal(
+      await lease.issueWebLoginPasswordProof(attempt, email, input.password),
+      null,
+    );
+    const proof = await pending;
+    assert.ok(proof);
+    assert.equal(Object.getPrototypeOf(proof), null);
+    assert.deepEqual(Object.keys(proof), []);
+    assert.deepEqual(await lease.recheckWebLoginPasswordProof(attempt, proof), {
+      userId: admin.id,
+      roleKey: "administrator",
+    });
+    assert.equal(await lease.recheckWebLoginPasswordProof({}, proof), null);
+    assert.equal(
+      await lease.recheckAdminEnrollmentPasswordProof(attempt, proof),
+      null,
+    );
+    const enrollment = await lease.issueAdminEnrollmentPasswordProof(
+      attempt,
+      email,
+      input.password,
+    );
+    assert.ok(enrollment);
+    assert.equal(
+      await lease.recheckWebLoginPasswordProof(attempt, enrollment),
+      null,
+    );
+    await lease.cancelWebLoginPasswordProof(attempt);
+    assert.equal(
+      await lease.recheckWebLoginPasswordProof(attempt, proof),
+      null,
+    );
+    assert.equal(
+      await lease.issueWebLoginPasswordProof(attempt, email, input.password),
+      null,
+    );
+    assert.equal(
+      withDb(
+        (db) => db.prepare("SELECT count(*) AS n FROM web_sessions").get().n,
+      ),
+      0,
+    );
+  } finally {
+    await lease.release();
+  }
+});
+
+test("web password proof expires at two minutes and does not survive account changes", async (t) => {
+  const { file, input, withDb } = await fixture(t);
+  assert.equal(
+    (await initializeOfflineAdministrator(file, input)).kind,
+    "created",
+  );
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  const email = "fixture.admin@xn--exmple-cua.invalid";
+  let now = 0;
+  const registry = createWebLoginPasswordProofs(
+    file,
+    (read) => read(),
+    () => now,
+  );
+  try {
+    const expiring = {};
+    const expiringProof = await registry.issue(expiring, email, input.password);
+    assert.ok(expiringProof);
+    now = 119_999;
+    assert.ok(await registry.recheck(expiring, expiringProof));
+    now = 120_000;
+    assert.equal(await registry.recheck(expiring, expiringProof), null);
+    for (const [change, restore] of [
+      [
+        "UPDATE user_accounts SET role_key = 'observer'",
+        "UPDATE user_accounts SET role_key = 'administrator'",
+      ],
+      [
+        "UPDATE user_accounts SET is_active = 0",
+        "UPDATE user_accounts SET is_active = 1",
+      ],
+      [
+        "UPDATE account_password_credentials SET updated_at_ms = updated_at_ms + 1",
+        null,
+      ],
+    ]) {
+      const attempt = {};
+      const proof = await registry.issue(attempt, email, input.password);
+      assert.ok(proof);
+      withDb((db) => db.exec(change));
+      assert.equal(await registry.recheck(attempt, proof), null);
+      if (restore) withDb((db) => db.exec(restore));
+      assert.equal(await registry.recheck(attempt, proof), null);
+    }
+    const last = {};
+    const proof = await lease.issueWebLoginPasswordProof(
+      last,
+      email,
+      input.password,
+    );
+    assert.ok(proof);
+    await lease.release();
+    assert.equal(await lease.recheckWebLoginPasswordProof(last, proof), null);
+  } finally {
+    await lease.release();
+  }
+});
+
+test("cancelled or expired web verification cannot issue a proof after SQLite work", async (t) => {
+  const { file, input } = await fixture(t);
+  assert.equal(
+    (await initializeOfflineAdministrator(file, input)).kind,
+    "created",
+  );
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  const email = "fixture.admin@xn--exmple-cua.invalid";
+  try {
+    const attempt = {};
+    let clock = 0;
+    let reads = 0;
+    const registry = createWebLoginPasswordProofs(
+      file,
+      async (read) => {
+        reads += 1;
+        if (reads === 3) clock = 120_000;
+        return read();
+      },
+      () => clock,
+    );
+    assert.equal(await registry.issue(attempt, email, input.password), null);
+    assert.equal(reads, 3);
+    const cancelled = {};
+    const result = registry.issue(cancelled, email, input.password);
+    registry.cancel(cancelled);
+    assert.equal(await result, null);
+    assert.equal(await registry.issue(null, email, input.password), null);
+    const invalidClock = createWebLoginPasswordProofs(
+      file,
+      (read) => read(),
+      () => -1,
+    );
+    assert.equal(await invalidClock.issue({}, email, input.password), null);
   } finally {
     await lease.release();
   }

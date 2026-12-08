@@ -46,6 +46,12 @@ export async function acquireStartupDatabase(databasePath) {
         ({ createAdminEnrollmentProofs }) =>
           createAdminEnrollmentProofs(lease.database, scope.run),
       ));
+    let loginProofs;
+    const getLoginProofs = () =>
+      (loginProofs ??= import("./web-password-factor.js").then(
+        ({ createWebLoginPasswordProofs }) =>
+          createWebLoginPasswordProofs(lease.database, scope.run),
+      ));
     return {
       status: "verified",
       settings,
@@ -95,6 +101,18 @@ export async function acquireStartupDatabase(databasePath) {
           return null;
         }
       },
+      issueWebLoginPasswordProof: (attempt, email, password) =>
+        getLoginProofs()
+          .then((proofs) => proofs.issue(attempt, email, password))
+          .catch(() => null),
+      recheckWebLoginPasswordProof: (attempt, proof) =>
+        getLoginProofs()
+          .then((proofs) => proofs.recheck(attempt, proof))
+          .catch(() => null),
+      cancelWebLoginPasswordProof: (attempt) =>
+        getLoginProofs()
+          .then((proofs) => proofs.cancel(attempt))
+          .catch(() => undefined),
       issueAdminEnrollmentPasswordProof: (ceremony, email, password) =>
         getEnrollmentProofs()
           .then((proofs) => proofs.issue(ceremony, email, password))

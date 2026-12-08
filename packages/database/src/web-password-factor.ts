@@ -293,3 +293,126 @@ export function createAdminEnrollmentProofs(
     },
   };
 }
+
+declare const webLoginProofBrand: unique symbol;
+export type WebLoginPasswordProof = Readonly<{ [webLoginProofBrand]: true }>;
+const webLoginProofTtlMs = 120_000;
+
+/**
+ * An internal, short-lived handle for one web sign-in attempt. It only
+ * represents the password factor, not MFA or authority to create a session.
+ * The caller must enforce login throttling before verification; no HTTP entry
+ * point calls this registry. Any future write must check the same snapshot
+ * within the write transaction rather than relying on a read-only recheck.
+ */
+export function createWebLoginPasswordProofs(
+  canonical: string,
+  readScoped: ReadScoped,
+  now = () => performance.now(),
+) {
+  type Attempt = { cancelled: boolean };
+  type Entry = {
+    attempt: object;
+    startedAt: number;
+    owner: ReturnType<typeof passwordOwner>;
+    credential: CredentialSnapshot;
+    roleKey: string;
+  };
+  const attempts = new WeakMap<object, Attempt>();
+  const entries = new WeakMap<WebLoginPasswordProof, Entry>();
+
+  function active(attempt: object, startedAt: number): boolean {
+    const age = now() - startedAt;
+    return (
+      attempts.get(attempt)?.cancelled === false &&
+      Number.isFinite(age) &&
+      age >= 0 &&
+      age < webLoginProofTtlMs
+    );
+  }
+
+  return {
+    async issue(
+      attempt: object,
+      normalizedEmail: string | null,
+      password: unknown,
+    ): Promise<WebLoginPasswordProof | null> {
+      if (
+        typeof attempt !== "object" ||
+        attempt === null ||
+        attempts.has(attempt)
+      )
+        return null;
+      const startedAt = now();
+      if (!Number.isFinite(startedAt) || startedAt < 0) return null;
+      attempts.set(attempt, { cancelled: false });
+      const owner =
+        typeof normalizedEmail === "string" && normalizedEmail.length <= 254
+          ? passwordOwner(normalizedEmail, false)
+          : null;
+      const credential = await verifiedPasswordSnapshot(
+        canonical,
+        readScoped,
+        owner,
+        password,
+      );
+      if (credential === null || owner === null || !active(attempt, startedAt))
+        return null;
+      const account = await readScoped(() =>
+        readOnly(canonical, (db) =>
+          db.accountPasswordCredential.findFirst({
+            where: { ...credential, user: owner },
+            select: { user: { select: { roleKey: true } } },
+          }),
+        ),
+      );
+      if (account === null || !active(attempt, startedAt)) return null;
+      const proof = Object.freeze(Object.create(null)) as WebLoginPasswordProof;
+      entries.set(proof, {
+        attempt,
+        startedAt,
+        owner,
+        credential,
+        roleKey: account.user.roleKey,
+      });
+      return proof;
+    },
+
+    async recheck(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+    ): Promise<{ userId: string; roleKey: string } | null> {
+      const entry = entries.get(proof);
+      if (entry === undefined || entry.attempt !== attempt) return null;
+      const live = () =>
+        entries.get(proof) === entry && active(attempt, entry.startedAt);
+      if (!live()) {
+        entries.delete(proof);
+        return null;
+      }
+      return readScoped(async () => {
+        if (!live()) return null;
+        const result = await readOnly(canonical, (db) =>
+          db.accountPasswordCredential.findFirst({
+            where: {
+              ...entry.credential,
+              user: { is: { ...entry.owner.is, roleKey: entry.roleKey } },
+            },
+            select: { userId: true },
+          }),
+        );
+        if (result === null || !live()) {
+          entries.delete(proof);
+          return null;
+        }
+        return { userId: result.userId, roleKey: entry.roleKey };
+      });
+    },
+
+    cancel(attempt: object): void {
+      if (typeof attempt === "object" && attempt !== null) {
+        attempts.set(attempt, { cancelled: true });
+      }
+    },
+  };
+}
