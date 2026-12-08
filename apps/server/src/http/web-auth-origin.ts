@@ -1,4 +1,5 @@
 import { canonicalIp } from "../network/canonical-ip.js";
+import { createTrustedProxyPeers } from "../network/trusted-proxy-peers.js";
 
 type Options = Readonly<{
   origin: string;
@@ -127,25 +128,9 @@ export function createTrustedProxyWebAuthOriginPolicy(
   }>,
 ): (request: RequestEnvelope) => string | null {
   const origin = parseOrigin(options.origin, false);
-  const peers = new Set<string>();
-  if (
-    !Array.isArray(options.proxyAddresses) ||
-    options.proxyAddresses.length < 1 ||
-    options.proxyAddresses.length > 32
-  ) {
-    throw new Error("Invalid web authentication proxy addresses");
-  }
-  for (const address of options.proxyAddresses) {
-    const canonical = specificIp(address);
-    if (canonical === null || peers.has(canonical)) {
-      throw new Error("Invalid web authentication proxy addresses");
-    }
-    peers.add(canonical);
-  }
-
+  const trustsPeer = createTrustedProxyPeers(options.proxyAddresses);
   return (request) => {
-    const peer = specificIp(request.socket.remoteAddress);
-    if (peer === null || !peers.has(peer)) return null;
+    if (!trustsPeer(request.socket.remoteAddress)) return null;
     return readMutationHeaders(origin, request, true)?.clientIp ?? null;
   };
 }

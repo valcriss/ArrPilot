@@ -16,7 +16,7 @@ const allows = createTrustedProxyWebAuthOriginPolicy({
   proxyAddresses: ["10.0.0.2", "2001:db8::1"],
 });
 
-test("proxy config requires a bounded nonempty set of distinct exact IPs", () => {
+test("proxy config requires a bounded nonempty set of distinct IPs or CIDRs", () => {
   for (const proxyAddresses of [
     [],
     ["*"],
@@ -24,7 +24,7 @@ test("proxy config requires a bounded nonempty set of distinct exact IPs", () =>
     ["::"],
     ["::ffff:0.0.0.0"],
     ["0.0.0.0/0"],
-    ["10.0.0.0/24"],
+    ["10.0.0.2/24"],
     ["proxy.example.test"],
     ["fe80::a%eth0"],
     ["10.0.0.2", "::ffff:a00:2"],
@@ -105,7 +105,7 @@ test("a trusted peer must still send unambiguous HTTPS, client IP and browser au
 });
 
 test("a real local request yields a client IP only with the configured proxy peer", async () => {
-  const policies = ["192.0.2.1", "127.0.0.1"].map((ip) =>
+  const policies = ["192.0.2.0/24", "127.0.0.0/30"].map((ip) =>
     createTrustedProxyWebAuthOriginPolicy({ origin, proxyAddresses: [ip] }),
   );
   const observed: Array<string | null> = [];
