@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.js";
+import { readLocalBootstrapJson } from "./local-bootstrap-json.js";
 import { startLocalBootstrapTransport } from "./local-bootstrap-transport.js";
 
 const host = "127.0.0.1" as const;
@@ -9,6 +10,7 @@ function send(
   port: number,
   headers: Readonly<Record<string, string>>,
   method = "POST",
+  body?: string,
 ) {
   return new Promise<{ status: number | undefined; cache: string | undefined }>(
     (resolve, reject) => {
@@ -29,7 +31,7 @@ function send(
         probe.destroy(new Error("Fixture timed out")),
       );
       probe.once("error", reject);
-      probe.end();
+      probe.end(body);
     },
   );
 }
@@ -107,4 +109,55 @@ describe("isolated local setup transport", () => {
       await Promise.all([closed, app.close()]);
     }
   });
+});
+
+it("hands only a bounded JSON fixture to a setup handler over the local transport", async () => {
+  const execute = vi.fn();
+  const local = await startLocalBootstrapTransport(
+    { host, port: 0 },
+    async (request, response) => {
+      const result = await readLocalBootstrapJson(request.rawHeaders, request);
+      if (result.kind === "ok") execute(result.value);
+      response.writeHead(result.kind === "ok" ? 204 : 400).end();
+    },
+  );
+  if (!local) throw new Error("Expected an explicit fixture listener");
+  const input = {
+    email: "fixture@example.invalid",
+    password: "A fictitious passphrase",
+    token: "fixture-local-token",
+  };
+  const body = JSON.stringify(input);
+  const headers = {
+    Origin: `http://${host}:${local.port}`,
+    "Content-Length": String(Buffer.byteLength(body)),
+  };
+  try {
+    expect(
+      await send(
+        local.port,
+        { ...headers, "Content-Type": "text/plain" },
+        "POST",
+        body,
+      ),
+    ).toEqual({
+      status: 400,
+      cache: "no-store",
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(
+      await send(
+        local.port,
+        { ...headers, "Content-Type": "application/json" },
+        "POST",
+        body,
+      ),
+    ).toEqual({
+      status: 204,
+      cache: "no-store",
+    });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(input);
+  } finally {
+    await local.close();
+  }
 });
