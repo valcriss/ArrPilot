@@ -3,8 +3,11 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { acquireStartupDatabase } from "@arrpilot/database";
-import { createSecretEnvelope } from "@arrpilot/security";
-import { createAdminEnrollmentProofs } from "../../../packages/database/dist/web-password-factor.js";
+import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
+import {
+  createAdminEnrollmentProofs,
+  createWebLoginPasswordProofs,
+} from "../../../packages/database/dist/web-password-factor.js";
 import {
   confirmPendingAdminTotpUnderStartupLease,
   consumeWebTotpUnderStartupLease,
@@ -759,4 +762,161 @@ test("the attempt budget is shared and the staged envelope cannot be exchanged",
     false,
   );
   assert.equal(pendingRow(withDb).confirmed_at_ms, null);
+});
+
+const loginEmail = "fixture.admin@xn--exmple-cua.invalid";
+const sessionCount = (withDb) =>
+  withDb((db) => db.prepare("SELECT count(*) AS n FROM web_sessions").get().n);
+
+test("only the correct live password proof and fresh OTP create a default session", async (t) => {
+  const { lease, vault, withDb, admin, input, step } = await enrolledFixture(t);
+  const a = {},
+    b = {};
+  const code = fixtureCodeAt(Date.now());
+  const [proof, another] = await Promise.all(
+    [a, b].map((attempt) =>
+      lease.issueWebLoginPasswordProof(attempt, loginEmail, input.password),
+    ),
+  );
+  assert.ok(proof && another);
+  assert.equal(
+    await lease.completeWebLoginTotp(b, proof, code, vault.open),
+    null,
+  );
+  const local = await lease.issueAdminEnrollmentPasswordProof(
+    a,
+    loginEmail,
+    input.password,
+  );
+  assert.equal(
+    await lease.completeWebLoginTotp(a, local, code, vault.open),
+    null,
+  );
+  assert.equal(step(), 1);
+  assert.equal(sessionCount(withDb), 0);
+  const results = await Promise.all([
+    lease.completeWebLoginTotp(a, proof, code, vault.open),
+    lease.completeWebLoginTotp(a, proof, code, vault.open),
+    lease.completeWebLoginTotp(b, another, code, vault.open),
+  ]);
+  const successful = results.filter(Boolean);
+  assert.equal(successful.length, 1);
+  assert.equal(sessionCount(withDb), 1);
+  const digest = readWebSessionDigest(successful[0].token);
+  assert.ok(digest);
+  const session = await lease.readWebSession(digest);
+  assert.equal(session.userId, admin.id);
+  assert.equal(session.absoluteExpiresAtMs - session.createdAtMs, 86_400_000n);
+  assert.equal(session.createdAtMs, session.lastActivityAtMs);
+  assert.equal(session.revokedAtMs, null);
+  assert.equal(
+    await lease.completeWebLoginTotp(a, proof, code, vault.open),
+    null,
+  );
+  assert.equal(
+    await lease.completeWebLoginTotp(b, another, code, vault.open),
+    null,
+  );
+});
+
+test("insertion failure rolls back the consumed step; the same code can succeed once", async (t) => {
+  const { file, vault, withDb, input, step } = await enrolledFixture(t);
+  const registry = createWebLoginPasswordProofs(
+    file,
+    (op) => op(),
+    () => 1,
+    now,
+  );
+  const attempt = {};
+  const proof = await registry.issue(attempt, loginEmail, input.password);
+  assert.ok(proof);
+  withDb((db) =>
+    db.exec(`CREATE TRIGGER fixture_fail_session BEFORE INSERT ON web_sessions
+  BEGIN SELECT RAISE(ABORT, 'fixture session failure'); END`),
+  );
+  assert.equal(
+    await registry.completeTotp(attempt, proof, "359152", vault.open),
+    null,
+  );
+  assert.equal(step(), 1);
+  assert.equal(sessionCount(withDb), 0);
+  withDb((db) => db.exec("DROP TRIGGER fixture_fail_session"));
+  const result = await registry.completeTotp(
+    attempt,
+    proof,
+    "359152",
+    vault.open,
+  );
+  assert.ok(result?.token);
+  assert.equal(step(), 2);
+  assert.equal(sessionCount(withDb), 1);
+});
+
+test("failed, expired, cancelled or stale login proofs never consume a TOTP step", async (t) => {
+  const { file, vault, withDb, input, step } = await enrolledFixture(t);
+  let mono = 1;
+  let wall = 60_000;
+  const registry = createWebLoginPasswordProofs(
+    file,
+    (op) => op(),
+    () => mono,
+    () => wall,
+  );
+  const issue = async () => {
+    const attempt = {};
+    const proof = await registry.issue(attempt, loginEmail, input.password);
+    assert.ok(proof);
+    return [attempt, proof];
+  };
+  const incorrect = await issue();
+  assert.equal(
+    await registry.completeTotp(...incorrect, "not-a-code", vault.open),
+    null,
+  );
+  for (let i = 0; i < 4; i += 1)
+    assert.equal(
+      await registry.completeTotp(...incorrect, "000000", vault.open),
+      null,
+    );
+  assert.equal(
+    await registry.completeTotp(...incorrect, "359152", vault.open),
+    null,
+  );
+  const expired = await issue();
+  mono += 120_000;
+  assert.equal(
+    await registry.completeTotp(...expired, "359152", vault.open),
+    null,
+  );
+  const cancelled = await issue();
+  assert.equal(
+    await registry.completeTotp(...cancelled, "359152", (...args) => {
+      registry.cancel(cancelled[0]);
+      return vault.open(...args);
+    }),
+    null,
+  );
+  const unavailable = await issue();
+  assert.equal(
+    await registry.completeTotp(...unavailable, "359152", () => null),
+    null,
+  );
+  wall = 29_999;
+  assert.equal(
+    await registry.completeTotp(...unavailable, "359152", vault.open),
+    null,
+  );
+  wall = 60_000;
+  const stale = await issue();
+  withDb((db) =>
+    db.exec(
+      "UPDATE account_password_credentials SET updated_at_ms = updated_at_ms + 1",
+    ),
+  );
+  assert.equal(
+    await registry.completeTotp(...stale, "359152", vault.open),
+    null,
+  );
+  assert.equal(step(), 1);
+  assert.equal(sessionCount(withDb), 0);
 });

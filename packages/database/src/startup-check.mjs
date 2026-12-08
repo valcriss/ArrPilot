@@ -109,6 +109,12 @@ export async function acquireStartupDatabase(databasePath) {
         getLoginProofs()
           .then((proofs) => proofs.recheck(attempt, proof))
           .catch(() => null),
+      completeWebLoginTotp: (attempt, proof, code, openEnvelope) =>
+        getLoginProofs()
+          .then((proofs) =>
+            proofs.completeTotp(attempt, proof, code, openEnvelope),
+          )
+          .catch(() => null),
       cancelWebLoginPasswordProof: (attempt) =>
         getLoginProofs()
           .then((proofs) => proofs.cancel(attempt))

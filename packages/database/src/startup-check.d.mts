@@ -63,6 +63,16 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         attempt: object,
         proof: WebLoginPasswordProof,
       ) => Promise<{ userId: string; roleKey: string } | null>;
+      /** Atomically consumes an accepted TOTP step and creates one default session. */
+      readonly completeWebLoginTotp: (
+        attempt: object,
+        proof: WebLoginPasswordProof,
+        code: unknown,
+        openEnvelope: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<{ token: string } | null>;
       readonly cancelWebLoginPasswordProof: (attempt: object) => Promise<void>;
       /** Private lease-scoped proof, never an HTTP credential. */
       readonly issueAdminEnrollmentPasswordProof: (
