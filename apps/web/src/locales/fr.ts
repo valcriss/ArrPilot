@@ -1,4 +1,13 @@
 export default {
+  radarrFixtureTitle: "Films Radarr de démonstration",
+  radarrFixtureIntro: "Consulte les films de test en lecture seule.",
+  radarrFixtureLoading: "Chargement des films de test…",
+  radarrFixtureError: "Les films de test ne sont pas disponibles.",
+  radarrFixtureFile: "Fichier",
+  radarrFixtureMonitored: "Suivi",
+  radarrFixtureUnmonitored: "Non suivi",
+  radarrFixtureAvailable: "Disponible",
+  radarrFixtureMissing: "Absent",
   sonarrFixtureTitle: "Séries Sonarr de démonstration",
   sonarrFixtureIntro: "Consulte les séries de test en lecture seule.",
   sonarrFixtureNote: "Données fictives, identiques à celles de l’outil MCP.",

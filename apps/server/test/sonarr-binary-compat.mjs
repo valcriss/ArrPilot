@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 
 async function requireIsolation() {
@@ -28,7 +29,7 @@ async function requireIsolation() {
     /^\S+\s+00000000\s/m,
     "Default route is not allowed",
   );
-  assert.ok(process.getuid() > 0, "Sonarr must not run as root");
+  assert.ok(process.getuid() > 0, "Media server must not run as root");
 }
 
 async function unusedPort() {
@@ -80,12 +81,12 @@ async function waitForStatus(child, origin, key, version) {
     await response.body?.cancel();
     await delay(250);
   } while (Date.now() < deadline);
-  throw new Error("Pinned Sonarr did not become ready in isolation");
+  throw new Error("Pinned media server did not become ready in isolation");
 }
 
-async function run(binary, version) {
+async function run(kind, binary, version) {
   await requireIsolation();
-  const data = await mkdtemp(join(tmpdir(), "arrpilot-sonarr-compat-"));
+  const data = await mkdtemp(join(tmpdir(), "arrpilot-arr-compat-"));
   const key = randomBytes(16).toString("hex");
   let child;
   try {
@@ -114,27 +115,32 @@ async function run(binary, version) {
     await once(child, "spawn");
     const origin = "http://127.0.0.1:" + port;
     await waitForStatus(child, origin, key, version);
-    const denied = await globalThis.fetch(origin + "/compat/api/v3/series", {
+    const path = kind === "sonarr" ? "series" : "movie";
+    const denied = await globalThis.fetch(origin + "/compat/api/v3/" + path, {
       redirect: "manual",
       signal: globalThis.AbortSignal.timeout(1000),
     });
     assert.ok(
       [302, 401, 403].includes(denied.status),
-      "Unauthenticated series read must be denied",
+      "Unauthenticated media read must be denied",
     );
     await denied.body?.cancel();
-    const read = createLocalSonarrSeriesReader({
+    const createReader =
+      kind === "sonarr"
+        ? createLocalSonarrSeriesReader
+        : createLocalRadarrMoviesReader;
+    const read = createReader({
       port,
       key,
       basePath: "/compat",
     });
     assert.deepEqual(
       await read(),
-      { series: [] },
+      kind === "sonarr" ? { series: [] } : { movies: [] },
       "Fresh isolated library must be empty",
     );
     process.stdout.write(
-      "Read-only compatibility verified with Sonarr " + version + "\n",
+      "Read-only compatibility verified with " + kind + " " + version + "\n",
     );
   } finally {
     try {
@@ -145,7 +151,12 @@ async function run(binary, version) {
   }
 }
 
-const [binary, version] = process.argv.slice(2);
-if (!binary || !version || !/^\d+\.\d+\.\d+\.\d+$/.test(version))
+const [binary, version, kind = "sonarr"] = process.argv.slice(2);
+if (
+  !binary ||
+  !version ||
+  !/^\d+\.\d+\.\d+\.\d+$/.test(version) ||
+  (kind !== "sonarr" && kind !== "radarr")
+)
   throw new Error("Pass the explicit local binary path and pinned version");
-await run(binary, version);
+await run(kind, binary, version);

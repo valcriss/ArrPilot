@@ -1,11 +1,12 @@
 import { Panel, StatusBadge } from "@arrpilot/ui";
-import type { DemoSeries } from "@arrpilot/core";
+import type { DemoMovie, DemoSeries } from "@arrpilot/core";
 import { useEffect, useState } from "react";
-import { fetchDemoSeries } from "./demo-series-client";
+import { fetchDemoMovies, fetchDemoSeries } from "./demo-series-client";
 import type { Copy } from "./i18n";
 
 type State =
-  { kind: "loading" | "error" } | { kind: "ready"; series: DemoSeries[] };
+  | { kind: "loading" | "error" }
+  | { kind: "ready"; media: (DemoSeries | DemoMovie)[] };
 
 function normalize(value: string) {
   return value
@@ -15,37 +16,49 @@ function normalize(value: string) {
     .toLowerCase();
 }
 
-export function DemoSeriesPanel({ t, query }: { t: Copy; query: string }) {
+export function DemoCataloguePanel({
+  t,
+  query,
+  kind,
+}: {
+  t: Copy;
+  query: string;
+  kind: "series" | "movies";
+}) {
+  const movies = kind === "movies";
   const [state, setState] = useState<State>({ kind: "loading" });
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchDemoSeries(controller.signal).then(
-      (series) => {
-        if (!controller.signal.aborted) setState({ kind: "ready", series });
+    void (movies ? fetchDemoMovies : fetchDemoSeries)(controller.signal).then(
+      (media) => {
+        if (!controller.signal.aborted) setState({ kind: "ready", media });
       },
       () => {
         if (!controller.signal.aborted) setState({ kind: "error" });
       },
     );
     return () => controller.abort();
-  }, []);
+  }, [movies]);
 
   const rows =
     state.kind === "ready"
-      ? state.series.filter(({ title }) =>
+      ? state.media.filter(({ title }) =>
           normalize(title).includes(normalize(query)),
         )
       : [];
   return (
-    <Panel title={t("sonarrFixtureTitle")} note={t("sonarrFixtureNote")}>
+    <Panel
+      title={t(movies ? "radarrFixtureTitle" : "sonarrFixtureTitle")}
+      note={t("sonarrFixtureNote")}
+    >
       {state.kind === "loading" ? (
         <p className="empty" role="status">
-          {t("sonarrFixtureLoading")}
+          {t(movies ? "radarrFixtureLoading" : "sonarrFixtureLoading")}
         </p>
       ) : state.kind === "error" ? (
         <p className="empty" role="alert">
-          {t("sonarrFixtureError")}
+          {t(movies ? "radarrFixtureError" : "sonarrFixtureError")}
         </p>
       ) : rows.length === 0 ? (
         <p className="empty" role="status">
@@ -57,24 +70,38 @@ export function DemoSeriesPanel({ t, query }: { t: Copy; query: string }) {
             <tr>
               <th scope="col">{t("content")}</th>
               <th scope="col">{t("status")}</th>
+              {movies && <th scope="col">{t("radarrFixtureFile")}</th>}
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ id, title, year, monitored }) => (
-              <tr key={id}>
+            {rows.map((row) => (
+              <tr key={row.id}>
                 <td>
-                  <strong>{title}</strong>
-                  <small>{year}</small>
+                  <strong>{row.title}</strong>
+                  <small>{row.year}</small>
                 </td>
                 <td>
-                  <StatusBadge tone={monitored ? "ok" : ""}>
+                  <StatusBadge tone={row.monitored ? "ok" : ""}>
                     {t(
-                      monitored
-                        ? "sonarrFixtureMonitored"
-                        : "sonarrFixtureUnmonitored",
+                      movies
+                        ? row.monitored
+                          ? "radarrFixtureMonitored"
+                          : "radarrFixtureUnmonitored"
+                        : row.monitored
+                          ? "sonarrFixtureMonitored"
+                          : "sonarrFixtureUnmonitored",
                     )}
                   </StatusBadge>
                 </td>
+                {movies && "hasFile" in row && (
+                  <td>
+                    {t(
+                      row.hasFile
+                        ? "radarrFixtureAvailable"
+                        : "radarrFixtureMissing",
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

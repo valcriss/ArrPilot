@@ -11,3 +11,9 @@ export {
   type DemoSeries,
   type DemoSeriesResult,
 } from "./demo-series.js";
+export {
+  demoMoviesPath,
+  readDemoMoviesResult,
+  type DemoMovie,
+  type DemoMoviesResult,
+} from "./demo-movies.js";

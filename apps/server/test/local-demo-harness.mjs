@@ -15,7 +15,10 @@ import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { fixture } from "./bootstrap-fixture.mjs";
-import { readDemoSeriesFromLocalHttp } from "./sonarr-http-fixture.mjs";
+import {
+  readDemoMoviesFromLocalHttp,
+  readDemoSeriesFromLocalHttp,
+} from "./arr-http-fixtures.mjs";
 
 const seed = Buffer.from("12345678901234567890", "ascii"); // RFC 4226 public test vector only
 
@@ -48,7 +51,7 @@ async function assetsForFixture() {
   return {
     html: index.replace(
       '<div id="root"></div>',
-      '<div id="root" data-sonarr-fixture></div>',
+      '<div id="root" data-sonarr-fixture data-radarr-fixture></div>',
     ),
     assets,
   };
@@ -160,8 +163,12 @@ async function serveFixture() {
 
   try {
     const page = await assetsForFixture();
-    const snapshot = await readDemoSeriesFromLocalHttp();
-    const readSeries = () => snapshot;
+    const [series, movies] = await Promise.all([
+      readDemoSeriesFromLocalHttp(),
+      readDemoMoviesFromLocalHttp(),
+    ]);
+    const readSeries = () => series;
+    const readMovies = () => movies;
     const { file, input, withDb } = await fixture({
       after: (dispose) => cleanup.push(dispose),
     });
@@ -198,7 +205,7 @@ async function serveFixture() {
       throw new Error("Demo database unavailable");
     release = lease.release;
     login = createPrivateWebLogin(lease, vault.open);
-    mcp = createDemoSeriesMcpHandler(readSeries);
+    mcp = createDemoSeriesMcpHandler(readSeries, readMovies);
     const listening = once(server, "listening");
     server.listen(0, "127.0.0.1");
     await listening;
@@ -209,6 +216,7 @@ async function serveFixture() {
       login,
       page,
       readSeries,
+      readMovies,
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });

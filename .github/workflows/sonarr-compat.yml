@@ -1,9 +1,12 @@
-name: Sonarr compatibility
+name: Arr compatibility
 on:
   pull_request:
     paths:
       - ".github/workflows/sonarr-compat.yml"
       - "apps/server/src/infrastructure/local-sonarr-series-reader.ts"
+      - "apps/server/src/infrastructure/local-arr-read-fixture.ts"
+      - "apps/server/src/infrastructure/local-radarr-movies-reader.ts"
+      - "packages/core/src/demo-movies.ts"
       - "apps/server/test/sonarr-binary-compat.mjs"
       - "packages/core/src/demo-series.ts"
   workflow_dispatch:
@@ -17,7 +20,21 @@ env:
 
 jobs:
   isolated:
-    name: Sonarr isolated read
+    name: ${{ matrix.name }} isolated read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Sonarr
+            kind: sonarr
+            version: 4.0.20.3014
+            url: https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-x64.tar.gz
+            sha256: 1fc48544b5a3401b2fc3df8d0642c1e6a73a28e41a351169edd9cd8f54770db5
+          - name: Radarr
+            kind: radarr
+            version: 7.0.3.10918
+            url: https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-x64.tar.gz
+            sha256: 1737e72150ea991c8f224fcf529c419b7e6c567ba672cbf27a61f11c9a51fe8e
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -31,24 +48,31 @@ jobs:
       - run: npm install --global "$(node -p "require('./package.json').packageManager")"
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec turbo run build --filter=@arrpilot/server...
-      - name: Fetch and verify the pinned official Sonarr binary
+      - name: Fetch and verify the pinned official binary
+        env:
+          ARR_URL: ${{ matrix.url }}
+          ARR_SHA256: ${{ matrix.sha256 }}
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          archive=sonarr-4.0.20.3014.tar.gz
+          archive=arr-compat.tar.gz
           curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --max-time 120 \
-            https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-x64.tar.gz \
+            "$ARR_URL" \
             -o "$archive"
-          echo "1fc48544b5a3401b2fc3df8d0642c1e6a73a28e41a351169edd9cd8f54770db5  $archive" | sha256sum --check
-          mkdir sonarr-compat
-          tar --extract --gzip --file "$archive" --directory sonarr-compat --no-same-owner --no-same-permissions
+          echo "$ARR_SHA256  $archive" | sha256sum --check
+          mkdir arr-compat
+          tar --extract --gzip --file "$archive" --directory arr-compat --no-same-owner --no-same-permissions
       - name: Read through the adapter with no network beyond loopback
+        env:
+          ARR_BINARY: ${{ matrix.name }}
+          ARR_KIND: ${{ matrix.kind }}
+          ARR_VERSION: ${{ matrix.version }}
         run: |
           set -euo pipefail
           sudo unshare --net -- /bin/bash -euc '
             ip link set lo up
             test "$(ip -o link show | wc -l)" -eq 1
             exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
-              env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "$3" "$4" "$5" 4.0.20.3014
+              env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "$3" "$4" "$5" "$6" "$7"
           ' bash "$(id -u)" "$(id -g)" "$(command -v node)" \
-          "$PWD/apps/server/test/sonarr-binary-compat.mjs" "$RUNNER_TEMP/sonarr-compat/Sonarr/Sonarr"
+          "$PWD/apps/server/test/sonarr-binary-compat.mjs" "$RUNNER_TEMP/arr-compat/$ARR_BINARY/$ARR_BINARY" "$ARR_VERSION" "$ARR_KIND"

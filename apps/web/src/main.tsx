@@ -7,6 +7,9 @@ const root = document.querySelector("#root");
 if (!root) throw new Error("ArrPilot root missing");
 createRoot(root).render(
   <StrictMode>
-    <App sonarrFixture={root.hasAttribute("data-sonarr-fixture")} />
+    <App
+      sonarrFixture={root.hasAttribute("data-sonarr-fixture")}
+      radarrFixture={root.hasAttribute("data-radarr-fixture")}
+    />
   </StrictMode>,
 );
