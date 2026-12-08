@@ -110,6 +110,29 @@ export async function acquireStartupDatabase(databasePath) {
           return false;
         }
       },
+      confirmPendingAdminTotpFactor: async (
+        userId,
+        factorId,
+        code,
+        openEnvelope,
+        now = Date.now,
+      ) => {
+        try {
+          const { confirmPendingAdminTotpUnderStartupLease } =
+            await import("./web-totp-factor.js");
+          return await confirmPendingAdminTotpUnderStartupLease(
+            lease.database,
+            scope.run,
+            userId,
+            factorId,
+            code,
+            openEnvelope,
+            now,
+          );
+        } catch {
+          return false;
+        }
+      },
       commitFirstAdministrator: (input) =>
         scope.run(async () => {
           const { commitFirstAdministratorUnderStartupLease } =

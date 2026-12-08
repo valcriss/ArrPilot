@@ -30,6 +30,23 @@ async function withExistingDatabase<T>(
   }
 }
 
+const confirmationLifetimeMs = 5n * 60_000n;
+
+function validIdentifier(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    !/[^A-Za-z0-9_-]/u.test(value)
+  );
+}
+
+function validCode(value: unknown): value is string {
+  return (
+    typeof value === "string" && value.length === 6 && !/[^0-9]/u.test(value)
+  );
+}
+
 /** Internal second-factor check only. Success requires consuming the matched
  * step while the same active account and confirmed factor still exist. */
 export async function consumeWebTotpUnderStartupLease(
@@ -40,17 +57,7 @@ export async function consumeWebTotpUnderStartupLease(
   openEnvelope: OpenEnvelope,
   now: () => number,
 ): Promise<boolean> {
-  if (
-    typeof userId !== "string" ||
-    userId.length < 1 ||
-    userId.length > 128 ||
-    /[^A-Za-z0-9_-]/u.test(userId) ||
-    typeof code !== "string" ||
-    code.length !== 6 ||
-    /[^0-9]/u.test(code)
-  ) {
-    return false;
-  }
+  if (!validIdentifier(userId) || !validCode(code)) return false;
 
   const owner = { is: { id: userId, isActive: true } };
   const snapshot = await runScoped(() =>
@@ -99,6 +106,85 @@ export async function consumeWebTotpUnderStartupLease(
           data: { lastAcceptedStep: candidate },
         });
         return updated.count === 1;
+      }),
+    );
+  } finally {
+    seed.fill(0);
+  }
+}
+
+/**
+ * Private persistence step only, not an authorization check. The future local
+ * ceremony must supply both IDs from server-held recent password proof and
+ * its pending enrollment, never from untrusted input.
+ */
+export async function confirmPendingAdminTotpUnderStartupLease(
+  canonical: string,
+  runScoped: RunScoped,
+  userId: string,
+  factorId: string,
+  code: unknown,
+  openEnvelope: OpenEnvelope,
+  now: () => number,
+): Promise<boolean> {
+  if (
+    !validIdentifier(userId) ||
+    !validIdentifier(factorId) ||
+    !validCode(code)
+  ) {
+    return false;
+  }
+
+  const pending = {
+    id: factorId,
+    userId,
+    user: {
+      is: {
+        id: userId,
+        isActive: true,
+        roleKey: "administrator",
+        role: { is: { isBuiltin: true } },
+      },
+    },
+    confirmedAtMs: null,
+    lastAcceptedStep: null,
+  };
+  const snapshot = await runScoped(() =>
+    withExistingDatabase(canonical, true, (db) =>
+      db.totpFactor.findFirst({
+        where: pending,
+        select: { secretEnvelope: true, createdAtMs: true },
+      }),
+    ),
+  );
+  if (snapshot === null) return false;
+
+  const { secretEnvelope, createdAtMs } = snapshot;
+  const seed = openEnvelope(secretEnvelope, {
+    purpose: "totp",
+    ownerId: userId,
+    recordId: factorId,
+  });
+  if (seed === null) return false;
+
+  try {
+    return await runScoped(() =>
+      withExistingDatabase(canonical, false, async (db) => {
+        const clockMs = now();
+        if (!Number.isSafeInteger(clockMs) || clockMs < 0) return false;
+        const confirmedAtMs = BigInt(clockMs);
+        const age = confirmedAtMs - createdAtMs;
+        if (age < 0n || age >= confirmationLifetimeMs) return false;
+
+        const step = matchTotpStep(seed, code, clockMs, null);
+        // A step from before factor creation cannot prove this enrollment.
+        if (step === null || step < createdAtMs / 30_000n) return false;
+
+        const result = await db.totpFactor.updateMany({
+          where: { ...pending, secretEnvelope, createdAtMs },
+          data: { confirmedAtMs, lastAcceptedStep: step },
+        });
+        return result.count === 1;
       }),
     );
   } finally {

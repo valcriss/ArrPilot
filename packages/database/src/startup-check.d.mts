@@ -57,6 +57,17 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         now?: () => number,
       ) => Promise<boolean>;
+      /** Internal persistence only; authorization belongs to the ceremony. */
+      readonly confirmPendingAdminTotpFactor: (
+        userId: string,
+        factorId: string,
+        code: unknown,
+        openEnvelope: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        now?: () => number,
+      ) => Promise<boolean>;
       readonly hasPendingBootstrapProof: (token: unknown) => Promise<boolean>;
       readonly commitFirstAdministrator: (
         input: FirstAdminInput,
