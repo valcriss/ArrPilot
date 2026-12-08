@@ -1,0 +1,54 @@
+name: Sonarr compatibility
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/sonarr-compat.yml"
+      - "apps/server/src/infrastructure/local-sonarr-series-reader.ts"
+      - "apps/server/test/sonarr-binary-compat.mjs"
+      - "packages/core/src/demo-series.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  isolated:
+    name: Sonarr isolated read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm install --global "$(node -p "require('./package.json').packageManager")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec turbo run build --filter=@arrpilot/server...
+      - name: Fetch and verify the pinned official Sonarr binary
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          archive=sonarr-4.0.20.3014.tar.gz
+          curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --max-time 120 \
+            https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-x64.tar.gz \
+            -o "$archive"
+          echo "1fc48544b5a3401b2fc3df8d0642c1e6a73a28e41a351169edd9cd8f54770db5  $archive" | sha256sum --check
+          mkdir sonarr-compat
+          tar --extract --gzip --file "$archive" --directory sonarr-compat --no-same-owner --no-same-permissions
+      - name: Read through the adapter with no network beyond loopback
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "$3" "$4" "$5" 4.0.20.3014
+          ' bash "$(id -u)" "$(id -g)" "$(command -v node)" \
+          "$PWD/apps/server/test/sonarr-binary-compat.mjs" "$RUNNER_TEMP/sonarr-compat/Sonarr/Sonarr"
