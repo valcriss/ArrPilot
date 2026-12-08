@@ -241,3 +241,22 @@ Les rôles ne sont pas des autorisations à ce stade. / Tests deploy to a
 fresh database and upgrade a copy initialized with the first migration.
 They verify that settings are preserved in both the upgraded database
 and its pre-migration snapshot. Roles do not grant permissions yet.
+
+## Sessions web / Web sessions
+
+Une migration additive prépare le stockage privé des sessions web
+([AUTH-005](specifications/02-users-and-authentication.md#auth-005)). Une ligne
+référence un compte et sépare l’identifiant de gestion de l’empreinte unique
+de 32 octets du futur secret. Elle conserve création, dernière activité,
+échéance absolue (au plus 30 jours) et révocation. Elle ne contient pas le
+secret brut et ne crée aucune session. Les contrôles d’inactivité de 24 h,
+d’état du compte et de révocation seront appliqués à chaque lecture par le
+service, avec les règles de connexion, MFA et cookies. Cette migration
+n’autorise aucune connexion, ne pose aucun cookie et ne change pas le MCP.
+
+An additive migration prepares private web session storage. A row is tied to
+one account and separates its management ID from the unique 32-byte digest
+of the future credential. It tracks creation, activity, an absolute expiry
+no more than 30 days out, and revocation. No raw session credential or new
+session is stored by the migration. Checking inactivity, account state and
+revocation on each lookup, plus sign-in, MFA and cookies, are future work.
