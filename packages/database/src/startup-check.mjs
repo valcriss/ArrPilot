@@ -89,6 +89,27 @@ export async function acquireStartupDatabase(databasePath) {
           return null;
         }
       },
+      consumeWebTotpFactor: async (
+        userId,
+        code,
+        openEnvelope,
+        now = Date.now,
+      ) => {
+        try {
+          const { consumeWebTotpUnderStartupLease } =
+            await import("./web-totp-factor.js");
+          return await consumeWebTotpUnderStartupLease(
+            lease.database,
+            scope.run,
+            userId,
+            code,
+            openEnvelope,
+            now,
+          );
+        } catch {
+          return false;
+        }
+      },
       commitFirstAdministrator: (input) =>
         scope.run(async () => {
           const { commitFirstAdministratorUnderStartupLease } =

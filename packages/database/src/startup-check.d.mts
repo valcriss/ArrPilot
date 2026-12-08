@@ -1,3 +1,6 @@
+import type { Buffer } from "node:buffer";
+import type { SecretEnvelopeContext } from "@arrpilot/security";
+
 export type InstallationSettings = Readonly<{
   locale: string;
   timeZone: string;
@@ -45,6 +48,15 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         normalizedEmail: string | null,
         password: unknown,
       ) => Promise<{ userId: string } | null>;
+      readonly consumeWebTotpFactor: (
+        userId: string,
+        code: unknown,
+        openEnvelope: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        now?: () => number,
+      ) => Promise<boolean>;
       readonly hasPendingBootstrapProof: (token: unknown) => Promise<boolean>;
       readonly commitFirstAdministrator: (
         input: FirstAdminInput,
