@@ -6,12 +6,13 @@ export const localEnrollmentAdmissionLifetimeMs = 5 * 60_000;
 const maxAttempts = 5;
 const codeBytes = 32;
 const codeLength = 43;
-const domain = "arrpilot:local-enrollment-admission:v1:";
+const terminalDomain = "arrpilot:local-enrollment-admission:v1:";
+const continuationDomain = "arrpilot:local-enrollment-continuation:v1:";
 
 declare const admissionBrand: unique symbol;
 type Admission = Readonly<{ [admissionBrand]: true }>;
 
-function digest(bytes: Buffer): Buffer {
+function digest(bytes: Buffer, domain: string): Buffer {
   return createHash("sha256").update(domain, "utf8").update(bytes).digest();
 }
 
@@ -31,6 +32,23 @@ function decodeCode(value: unknown): Buffer | null {
   return bytes;
 }
 
+function matchesCode(
+  value: unknown,
+  verifier: Buffer,
+  domain: string,
+): boolean {
+  const bytes = decodeCode(value);
+  if (bytes === null) return false;
+  let received: Buffer | undefined;
+  try {
+    received = digest(bytes, domain);
+    return timingSafeEqual(received, verifier);
+  } finally {
+    bytes.fill(0);
+    received?.fill(0);
+  }
+}
+
 /**
  * Private host admission state. Only the local interactive terminal may
  * display the code. A future listener must first validate loopback, Host and
@@ -42,7 +60,8 @@ function decodeCode(value: unknown): Buffer | null {
 export function createLocalEnrollmentAdmission(now = () => performance.now()) {
   const startedAt = now();
   let unshown: Buffer | null = randomBytes(codeBytes);
-  let verifier: Buffer | null = digest(unshown);
+  let verifier: Buffer | null = digest(unshown, terminalDomain);
+  let continuationVerifier: Buffer | null = null;
   let admission: Admission | null = null;
   let attempts = 0;
   let closed = false;
@@ -58,6 +77,8 @@ export function createLocalEnrollmentAdmission(now = () => performance.now()) {
     unshown?.fill(0);
     unshown = null;
     clearVerifier();
+    continuationVerifier?.fill(0);
+    continuationVerifier = null;
   }
 
   function active(): boolean {
@@ -91,21 +112,9 @@ export function createLocalEnrollmentAdmission(now = () => performance.now()) {
   function claim(value: unknown): Admission | null {
     if (!active() || unshown !== null || verifier === null) return null;
     attempts += 1;
-    const bytes = decodeCode(value);
-    if (bytes === null) {
+    if (!matchesCode(value, verifier, terminalDomain)) {
       if (attempts >= maxAttempts) close();
       return null;
-    }
-    let expected: Buffer | undefined;
-    try {
-      expected = digest(bytes);
-      if (!timingSafeEqual(expected, verifier)) {
-        if (attempts >= maxAttempts) close();
-        return null;
-      }
-    } finally {
-      bytes.fill(0);
-      expected?.fill(0);
     }
     clearVerifier();
     admission = Object.freeze(Object.create(null)) as Admission;
@@ -116,5 +125,41 @@ export function createLocalEnrollmentAdmission(now = () => performance.now()) {
     return active() && admission !== null && value === admission;
   }
 
-  return Object.freeze({ takeTerminalCode, claim, authorizes, close });
+  // The terminal code is spent. The caller may hand a separate secret only
+  // to the admitted page as a no-store response and never in a URL or cookie.
+  function issueContinuation(value: unknown): string | null {
+    if (!authorizes(value) || continuationVerifier !== null) return null;
+    const bytes = randomBytes(codeBytes);
+    try {
+      continuationVerifier = digest(bytes, continuationDomain);
+      return bytes.toString("base64url");
+    } finally {
+      bytes.fill(0);
+    }
+  }
+
+  function resume(value: unknown): Admission | null {
+    if (!active() || continuationVerifier === null) return null;
+    return matchesCode(value, continuationVerifier, continuationDomain)
+      ? admission
+      : null;
+  }
+
+  // This is a trusted caller action after the protected operation succeeds,
+  // not a public request. A foreign handle cannot invalidate a live one.
+  function finish(value: unknown): boolean {
+    if (!authorizes(value) || continuationVerifier === null) return false;
+    close();
+    return true;
+  }
+
+  return Object.freeze({
+    takeTerminalCode,
+    claim,
+    authorizes,
+    issueContinuation,
+    resume,
+    finish,
+    close,
+  });
 }
