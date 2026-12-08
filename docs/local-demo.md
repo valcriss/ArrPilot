@@ -14,16 +14,21 @@ connecte-toi, puis génère le code de test dans un second terminal :
 node apps/server/test/local-demo-harness.mjs --code
 ```
 
-La page affiche les séries récupérées au démarrage depuis un petit serveur
-HTTP de test sur 127.0.0.1 qui imite [l’API Sonarr](https://sonarr.tv/docs/api/).
-L’onglet Films présente de la même façon les films fictifs lus depuis un
-serveur qui imite [l’API Radarr](https://radarr.video/docs/api/). Les deux
-serveurs de test sont arrêtés après lecture. Aucune vraie instance n’est
-nécessaire ni contactée. La démo ne rafraîchit pas encore les séries en
-continu. Pour retrouver les mêmes données
-avec un client MCP local, indique l’URL `mcpUrl` et le jeton Bearer
-`fixtureMcpToken` fournis par le premier terminal. Les outils `list_library_series` et
-`list_library_movies` ne font que lire les instantanés.
+La démo lit au démarrage des séries et films fictifs sur des serveurs HTTP
+locaux qui imitent [Sonarr](https://sonarr.tv/docs/api/) et
+[Radarr](https://radarr.video/docs/api/). Chaque ligne indique sa source.
+Deux Sonarr de test utilisent le même identifiant numérique pour deux titres
+différents : les deux lignes restent visibles. Un troisième Sonarr répond
+volontairement en erreur. Il est signalé comme indisponible, sans bloquer
+l’affichage des séries des autres sources. Les serveurs sont arrêtés après
+lecture. Aucune vraie instance n’est nécessaire ni contactée et l’instantané
+n’est pas rafraîchi en continu.
+
+Pour obtenir le même instantané dans un client MCP local, indique l’URL
+`mcpUrl` et le jeton Bearer `fixtureMcpToken` fournis par le premier terminal.
+`list_demo_library_sources` renvoie les catalogues regroupés par source avec
+leur état. Les outils `list_library_series` et `list_library_movies` restent
+disponibles pour les sources principales. Aucun de ces outils ne modifie de données.
 
 La démo démarre sur une adresse 127.0.0.1 et un port éphémère. Le démarrage
 normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MCP

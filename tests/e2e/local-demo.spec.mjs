@@ -22,6 +22,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(ready.done).toBe(false);
     const demo = JSON.parse(ready.value);
     const path = demo.url + "/api/v1/demo/series";
+    const libraryPath = demo.url + "/api/v1/demo/library";
+    expect((await request.get(libraryPath)).status()).toBe(401);
     const moviesPath = demo.url + "/api/v1/demo/movies";
     expect((await request.get(path)).status()).toBe(401);
     expect((await request.get(moviesPath)).status()).toBe(401);
@@ -43,7 +45,26 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await totp.fill(code);
     await page.getByRole("button", { name: "Continuer" }).click();
     await expect(page).toHaveURL(demo.url + "/");
-    await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
+    await expect(page.getByRole("table").getByRole("row")).toHaveCount(5);
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Sources indisponibles : sonarr-offline" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("row").filter({ hasText: "Les Archives de l’Est" }),
+    ).toContainText("sonarr-east");
+    await expect(
+      page.getByRole("row").filter({ hasText: "Latitude Zéro" }),
+    ).toContainText("sonarr-main");
+    const libraryResponse = await page.request.get(libraryPath);
+    expect(libraryResponse.status()).toBe(200);
+    const webLibrary = await libraryResponse.json();
+    expect(webLibrary.sources).toContainEqual({
+      id: "sonarr-offline",
+      kind: "sonarr",
+      status: "unavailable",
+    });
     const webResponse = await page.request.get(path);
     expect(webResponse.status()).toBe(200);
     const web = await webResponse.json();
@@ -83,6 +104,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(tools.result.tools.map((tool) => tool.name)).toEqual([
       "list_library_series",
       "list_library_movies",
+      "list_demo_library_sources",
     ]);
     const data = await mcp(
       "tools/call",
@@ -108,6 +130,13 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       4,
     );
     expect(movieData.result.structuredContent).toEqual(webMovies);
+    const mixed = await mcp(
+      "tools/call",
+      { name: "list_demo_library_sources", arguments: {} },
+      5,
+    );
+    expect(mixed.result.structuredContent).toEqual(webLibrary);
+    await expect(page.getByText("sonarr-offline")).toHaveCount(0);
 
     expect((await request.get(path)).status()).toBe(401);
     const cookies = await page.context().cookies();
