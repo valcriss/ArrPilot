@@ -199,10 +199,45 @@ test("unconfirmed, damaged, disabled and closed factors do not produce a success
   assert.equal(step(), 1);
 });
 
+function liveCredential(withDb) {
+  return withDb((db) => {
+    const row = db
+      .prepare(
+        "SELECT password_hash AS hash, updated_at_ms AS version FROM account_password_credentials",
+      )
+      .get();
+    return {
+      email: enrollmentEmail,
+      hash: row.hash,
+      updatedAtMs: BigInt(row.version),
+    };
+  });
+}
+
+function materialForFixture(withDb, ownerId, id = factorId) {
+  return {
+    ownerId,
+    factorId: id,
+    secretEnvelope: pendingRow(withDb).secret_envelope,
+  };
+}
+
 test("confirming a pending admin factor also consumes its first code", async (t) => {
-  const { lease, vault, withDb, admin, step } = await enrolledFixture(t, false);
+  const { file, lease, vault, withDb, admin, step } = await enrolledFixture(
+    t,
+    false,
+  );
   const confirm = (id, code) =>
-    lease.confirmPendingAdminTotpFactor(admin.id, id, code, vault.open, now);
+    confirmPendingAdminTotpUnderStartupLease(
+      file,
+      (op) => op(),
+      materialForFixture(withDb, admin.id, id),
+      code,
+      vault.open,
+      liveCredential(withDb),
+      () => true,
+      now,
+    );
 
   assert.equal(await confirm("wrong-factor", "359152"), false);
   assert.equal(await confirm(factorId, "000000"), false);
@@ -239,13 +274,16 @@ function fixtureCodeAt(ms) {
 }
 
 test("confirmation expires at five minutes and rejects a rolled-back clock", async (t) => {
-  const { lease, vault, withDb, admin, step } = await enrolledFixture(t, false);
+  const { file, vault, withDb, admin, step } = await enrolledFixture(t, false);
   const confirmAt = (ms, code = fixtureCodeAt(ms)) =>
-    lease.confirmPendingAdminTotpFactor(
-      admin.id,
-      factorId,
+    confirmPendingAdminTotpUnderStartupLease(
+      file,
+      (op) => op(),
+      materialForFixture(withDb, admin.id),
       code,
       vault.open,
+      liveCredential(withDb),
+      () => true,
       () => ms,
     );
   assert.equal(await confirmAt(999), false);
@@ -264,7 +302,7 @@ test("confirmation expires at five minutes and rejects a rolled-back clock", asy
 });
 
 test("changes after reading an enrollment prevent its confirmation", async (t) => {
-  const { lease, vault, withDb, admin, context, step } = await enrolledFixture(
+  const { file, vault, withDb, admin, context, step } = await enrolledFixture(
     t,
     false,
   );
@@ -289,15 +327,18 @@ test("changes after reading an enrollment prevent its confirmation", async (t) =
     );
     let recovered;
     assert.equal(
-      await lease.confirmPendingAdminTotpFactor(
-        admin.id,
-        factorId,
+      await confirmPendingAdminTotpUnderStartupLease(
+        file,
+        (op) => op(),
+        materialForFixture(withDb, admin.id),
         "359152",
         (envelope, aad) => {
           recovered = vault.open(envelope, aad);
           change();
           return recovered;
         },
+        liveCredential(withDb),
+        () => true,
         now,
       ),
       false,
@@ -305,21 +346,10 @@ test("changes after reading an enrollment prevent its confirmation", async (t) =
     assert.ok(recovered?.every((byte) => byte === 0));
     assert.equal(step(), null);
   }
-  await lease.release();
-  assert.equal(
-    await lease.confirmPendingAdminTotpFactor(
-      admin.id,
-      factorId,
-      "359152",
-      vault.open,
-      now,
-    ),
-    false,
-  );
 });
 
 test("two confirmations of the same snapshot do not replace each other", async (t) => {
-  const { file, vault, admin, step } = await enrolledFixture(t, false);
+  const { file, vault, admin, withDb, step } = await enrolledFixture(t, false);
   const gate = Promise.withResolvers();
   let snapshots = 0;
   let writes = 0;
@@ -337,10 +367,11 @@ test("two confirmations of the same snapshot do not replace each other", async (
         ++writes;
         return op();
       },
-      admin.id,
-      factorId,
+      materialForFixture(withDb, admin.id),
       "359152",
       vault.open,
+      liveCredential(withDb),
+      () => true,
       now,
     );
   };
@@ -564,4 +595,168 @@ test("staging revalidates the live credential in the same statement as the inser
     await registry.stageTotp(ceremony, proof, material, vault.open),
     true,
   );
+});
+
+test("the private lease API confirms only the factor staged by its live local proof", async (t) => {
+  const { lease, vault, withDb, admin, input } = await enrolledFixture(
+    t,
+    false,
+  );
+  withDb((db) => db.exec("DELETE FROM totp_factors"));
+  const ceremony = Object.freeze({});
+  const proof = await lease.issueAdminEnrollmentPasswordProof(
+    ceremony,
+    enrollmentEmail,
+    input.password,
+  );
+  assert.ok(proof);
+  const factor = materialFor(vault, admin.id, "pending-confirm");
+  const confirm = (code) =>
+    lease.confirmPendingAdminTotpFactor(ceremony, proof, code, vault.open);
+  assert.equal(await confirm(fixtureCodeAt(Date.now())), false);
+  assert.equal(
+    await lease.stageAdminTotpFactor(ceremony, proof, factor, vault.open),
+    true,
+  );
+  const checkAnother = await lease.issueAdminEnrollmentPasswordProof(
+    ceremony,
+    enrollmentEmail,
+    input.password,
+  );
+  assert.ok(checkAnother);
+  const code = fixtureCodeAt(Date.now());
+  assert.equal(
+    await lease.confirmPendingAdminTotpFactor(
+      ceremony,
+      checkAnother,
+      code,
+      vault.open,
+    ),
+    false,
+  );
+  assert.equal(
+    await lease.confirmPendingAdminTotpFactor({}, proof, code, vault.open),
+    false,
+  );
+  assert.deepEqual((await Promise.all([confirm(code), confirm(code)])).sort(), [
+    false,
+    true,
+  ]);
+  assert.equal(
+    await lease.recheckAdminEnrollmentPasswordProof(ceremony, proof),
+    null,
+  );
+  assert.equal(
+    await lease.consumeWebTotpFactor(admin.id, code, vault.open),
+    false,
+  );
+  assert.ok(pendingRow(withDb).confirmed_at_ms !== null);
+  await lease.release();
+  assert.equal(await confirm(code), false);
+});
+
+test("confirmation rechecks exact password version and the two-minute proof after reading", async (t) => {
+  const { file, vault, withDb, admin, input } = await enrolledFixture(t, false);
+  const ceremony = Object.freeze({});
+  let monotonic = 1;
+  const wall = 60_000;
+  const registry = createAdminEnrollmentProofs(
+    file,
+    (read) => read(),
+    () => monotonic,
+    () => wall,
+  );
+  const factor = materialFor(vault, admin.id, "pending-confirm");
+  for (const change of [
+    () =>
+      withDb((db) =>
+        db.exec(
+          "UPDATE account_password_credentials SET updated_at_ms = updated_at_ms + 1",
+        ),
+      ),
+    () => {
+      monotonic += 120_000;
+    },
+  ]) {
+    withDb((db) => db.exec("DELETE FROM totp_factors"));
+    const proof = await registry.issue(
+      ceremony,
+      enrollmentEmail,
+      input.password,
+    );
+    assert.ok(proof);
+    assert.equal(
+      await registry.stageTotp(ceremony, proof, factor, vault.open),
+      true,
+    );
+    let recovered;
+    assert.equal(
+      await registry.confirmTotp(ceremony, proof, "359152", (envelope, ctx) => {
+        recovered = vault.open(envelope, ctx);
+        change();
+        return recovered;
+      }),
+      false,
+    );
+    assert.equal(pendingRow(withDb).confirmed_at_ms, null);
+    assert.ok(recovered?.every((byte) => byte === 0));
+  }
+  assert.equal(
+    withDb(
+      (db) => db.prepare("SELECT count(*) AS n FROM web_sessions").get().n,
+    ),
+    0,
+  );
+});
+
+test("the attempt budget is shared and the staged envelope cannot be exchanged", async (t) => {
+  const { file, vault, withDb, admin, input } = await enrolledFixture(t, false);
+  withDb((db) => db.exec("DELETE FROM totp_factors"));
+  const ceremony = Object.freeze({});
+  const registry = createAdminEnrollmentProofs(
+    file,
+    (read) => read(),
+    () => 1,
+    now,
+  );
+  const proof = await registry.issue(ceremony, enrollmentEmail, input.password);
+  assert.ok(proof);
+  const pending = materialFor(vault, admin.id, "pending-confirm");
+  assert.equal(
+    await registry.stageTotp(ceremony, proof, pending, vault.open),
+    true,
+  );
+  const replaced = materialFor(vault, admin.id, pending.factorId);
+  let opens = 0;
+  const open = (envelope, ctx) => {
+    opens += 1;
+    return vault.open(envelope, ctx);
+  };
+  withDb((db) =>
+    db
+      .prepare("UPDATE totp_factors SET secret_envelope = ?")
+      .run(replaced.secretEnvelope),
+  );
+  assert.equal(
+    await registry.confirmTotp(ceremony, proof, "359152", open),
+    false,
+  );
+  assert.equal(opens, 0);
+  withDb((db) =>
+    db
+      .prepare("UPDATE totp_factors SET secret_envelope = ?")
+      .run(pending.secretEnvelope),
+  );
+  const failures = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      registry.confirmTotp(ceremony, proof, "000000", open),
+    ),
+  );
+  assert.deepEqual(failures, Array(5).fill(false));
+  assert.equal(opens, 4, "the rejected replacement also consumed an attempt");
+  assert.equal(
+    await registry.confirmTotp(ceremony, proof, "359152", open),
+    false,
+  );
+  assert.equal(pendingRow(withDb).confirmed_at_ms, null);
 });

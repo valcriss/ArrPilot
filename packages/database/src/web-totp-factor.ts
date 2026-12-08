@@ -123,20 +123,25 @@ export async function consumeWebTotpUnderStartupLease(
   }
 }
 
-/**
- * Private persistence step only, not an authorization check. The future local
- * ceremony must supply both IDs from server-held recent password proof and
- * its pending enrollment, never from untrusted input.
- */
+type LiveAdminCredential = Readonly<{
+  email: string;
+  hash: string;
+  updatedAtMs: bigint;
+}>;
+
+/** Private confirmation primitive. Only the lease registry may supply the staged
+ * material and credential bound to the admitted local ceremony. */
 export async function confirmPendingAdminTotpUnderStartupLease(
   canonical: string,
   runScoped: RunScoped,
-  userId: string,
-  factorId: string,
+  material: PendingTotpMaterial,
   code: unknown,
   openEnvelope: OpenEnvelope,
+  credential: LiveAdminCredential,
+  mayWrite: () => boolean,
   now: () => number,
 ): Promise<boolean> {
+  const { ownerId: userId, factorId, secretEnvelope } = material;
   if (
     !validIdentifier(userId) ||
     !validIdentifier(factorId) ||
@@ -148,28 +153,38 @@ export async function confirmPendingAdminTotpUnderStartupLease(
   const pending = {
     id: factorId,
     userId,
+    secretEnvelope,
     user: {
       is: {
         id: userId,
         isActive: true,
+        emailNormalized: credential.email,
         roleKey: "administrator",
         role: { is: { isBuiltin: true } },
+        passwordCredential: {
+          is: {
+            passwordHash: credential.hash,
+            updatedAtMs: credential.updatedAtMs,
+          },
+        },
       },
     },
     confirmedAtMs: null,
     lastAcceptedStep: null,
   };
   const snapshot = await runScoped(() =>
-    withExistingDatabase(canonical, true, (db) =>
-      db.totpFactor.findFirst({
-        where: pending,
-        select: { secretEnvelope: true, createdAtMs: true },
-      }),
-    ),
+    mayWrite()
+      ? withExistingDatabase(canonical, true, (db) =>
+          db.totpFactor.findFirst({
+            where: pending,
+            select: { createdAtMs: true },
+          }),
+        )
+      : Promise.resolve(null),
   );
   if (snapshot === null) return false;
 
-  const { secretEnvelope, createdAtMs } = snapshot;
+  const { createdAtMs } = snapshot;
   const seed = openEnvelope(secretEnvelope, {
     purpose: "totp",
     ownerId: userId,
@@ -188,10 +203,11 @@ export async function confirmPendingAdminTotpUnderStartupLease(
 
         const step = matchTotpStep(seed, code, clockMs, null);
         // A step from before factor creation cannot prove this enrollment.
-        if (step === null || step < createdAtMs / 30_000n) return false;
+        if (step === null || step < createdAtMs / 30_000n || !mayWrite())
+          return false;
 
         const result = await db.totpFactor.updateMany({
-          where: { ...pending, secretEnvelope, createdAtMs },
+          where: { ...pending, createdAtMs },
           data: { confirmedAtMs, lastAcceptedStep: step },
         });
         return result.count === 1;
@@ -211,7 +227,7 @@ export async function insertPendingAdminTotp(
   canonical: string,
   material: PendingTotpMaterial,
   openEnvelope: OpenEnvelope,
-  credential: { email: string; hash: string; updatedAtMs: bigint },
+  credential: LiveAdminCredential,
   mayWrite: () => boolean,
   wallNow: () => number,
 ): Promise<boolean> {

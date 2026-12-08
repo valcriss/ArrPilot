@@ -10,6 +10,7 @@ import { PrismaClient } from "./generated/prisma/client.js";
 
 import {
   insertPendingAdminTotp,
+  confirmPendingAdminTotpUnderStartupLease,
   type PendingTotpMaterial,
 } from "./web-totp-factor.js";
 
@@ -35,6 +36,7 @@ async function readOnly<T>(
 }
 
 const adminProofTtlMs = 120_000;
+const maxEnrollmentCodeAttempts = 5;
 
 declare const proofBrand: unique symbol;
 export type AdminEnrollmentPasswordProof = Readonly<{
@@ -140,7 +142,8 @@ export function createAdminEnrollmentProofs(
       owner: ReturnType<typeof passwordOwner>;
       credential: CredentialSnapshot;
       startedAt: number;
-      stagedFactorId?: string;
+      staged?: PendingTotpMaterial;
+      confirmationAttempts?: number;
     }
   >();
   const fresh = (startedAt: number) => {
@@ -192,7 +195,7 @@ export function createAdminEnrollmentProofs(
       if (ownerId !== entry.credential.userId) return false;
       const canStage = () =>
         entries.get(proof) === entry &&
-        entry.stagedFactorId === undefined &&
+        entry.staged === undefined &&
         fresh(entry.startedAt);
       return readScoped(async () => {
         if (!canStage()) return false;
@@ -208,9 +211,52 @@ export function createAdminEnrollmentProofs(
           canStage,
           wallNow,
         );
-        if (saved) entry.stagedFactorId = factorId;
+        if (saved) entry.staged = { ownerId, factorId, secretEnvelope };
         return saved;
       });
+    },
+
+    async confirmTotp(
+      ceremony: object,
+      proof: AdminEnrollmentPasswordProof,
+      code: unknown,
+      openEnvelope: (
+        envelope: string,
+        context: SecretEnvelopeContext,
+      ) => Buffer | null,
+    ): Promise<boolean> {
+      const entry = entries.get(proof);
+      if (
+        entry === undefined ||
+        entry.ceremony !== ceremony ||
+        entry.staged === undefined ||
+        !fresh(entry.startedAt)
+      )
+        return false;
+      const attempts = entry.confirmationAttempts ?? 0;
+      if (attempts >= maxEnrollmentCodeAttempts) return false;
+      // Reserve synchronously before any read. Concurrent calls share this budget.
+      entry.confirmationAttempts = attempts + 1;
+      const staged = entry.staged;
+      const saved = await confirmPendingAdminTotpUnderStartupLease(
+        canonical,
+        readScoped,
+        staged,
+        code,
+        openEnvelope,
+        {
+          email: entry.owner.is.emailNormalized,
+          hash: entry.credential.passwordHash,
+          updatedAtMs: entry.credential.updatedAtMs,
+        },
+        () =>
+          entries.get(proof) === entry &&
+          entry.staged === staged &&
+          fresh(entry.startedAt),
+        wallNow,
+      );
+      if (saved) entries.delete(proof);
+      return saved;
     },
 
     async recheck(
