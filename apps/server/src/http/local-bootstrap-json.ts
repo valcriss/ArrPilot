@@ -10,11 +10,11 @@ const fields = z.strictObject({
   token: z.string(),
 });
 
-type ReadResult =
-  | { kind: "ok"; value: z.infer<typeof fields> }
+type ReadResult<T> =
+  | { kind: "ok"; value: T }
   | { kind: "invalid" | "too_large" | "unsupported_media" };
 
-function readMetadata(rawHeaders: readonly string[]) {
+function readMetadata(rawHeaders: readonly string[], maximumBytes: number) {
   let size: string | undefined;
   let contentType: string | undefined;
   if (rawHeaders.length % 2 !== 0) return { kind: "invalid" } as const;
@@ -39,7 +39,7 @@ function readMetadata(rawHeaders: readonly string[]) {
     return { kind: "invalid" } as const;
   }
   const bytes = Number(size);
-  if (bytes > maxBytes) return { kind: "too_large" } as const;
+  if (bytes > maximumBytes) return { kind: "too_large" } as const;
   if (!contentType || !mediaType.test(contentType)) {
     return { kind: "unsupported_media" } as const;
   }
@@ -51,11 +51,13 @@ function readMetadata(rawHeaders: readonly string[]) {
  * Run only after local socket admission. Never log inputs, decoder errors
  * or parsed fields. Account and token validation remain in the application.
  */
-export async function readLocalBootstrapJson(
+export async function readBoundedLocalJson<T>(
   rawHeaders: readonly string[],
   body: AsyncIterable<unknown>,
-): Promise<ReadResult> {
-  const metadata = readMetadata(rawHeaders);
+  maximumBytes: number,
+  schema: z.ZodType<T>,
+): Promise<ReadResult<T>> {
+  const metadata = readMetadata(rawHeaders, maximumBytes);
   if (metadata.kind !== "ok") return { kind: metadata.kind };
 
   const bytes = Buffer.alloc(metadata.bytes);
@@ -64,7 +66,7 @@ export async function readLocalBootstrapJson(
     for await (const chunk of body) {
       if (!Buffer.isBuffer(chunk)) return { kind: "invalid" };
       const end = offset + chunk.length;
-      if (end > maxBytes) return { kind: "too_large" };
+      if (end > maximumBytes) return { kind: "too_large" };
       if (end > metadata.bytes) return { kind: "invalid" };
       chunk.copy(bytes, offset);
       offset = end;
@@ -72,7 +74,7 @@ export async function readLocalBootstrapJson(
     if (offset !== metadata.bytes) return { kind: "invalid" };
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const parsed: unknown = JSON.parse(decoder.decode(bytes));
-    const validated = fields.safeParse(parsed);
+    const validated = schema.safeParse(parsed);
     return validated.success
       ? { kind: "ok", value: validated.data }
       : { kind: "invalid" };
@@ -81,4 +83,11 @@ export async function readLocalBootstrapJson(
   } finally {
     bytes.fill(0);
   }
+}
+
+export function readLocalBootstrapJson(
+  rawHeaders: readonly string[],
+  body: AsyncIterable<unknown>,
+) {
+  return readBoundedLocalJson(rawHeaders, body, maxBytes, fields);
 }
