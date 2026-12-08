@@ -126,3 +126,54 @@ describe("private host admission for local enrollment", () => {
     expect(other.claim(otherCode)).toBeNull();
   });
 });
+
+describe("continuation of an admitted local page", () => {
+  it("issues a different credential once for the exact reservation and retires it at completion", () => {
+    const manager = createLocalEnrollmentAdmission();
+    const terminal = codeFor(manager);
+    expect(manager.issueContinuation({})).toBeNull();
+    expect(manager.resume(terminal)).toBeNull();
+
+    const reservation = manager.claim(terminal);
+    expect(reservation).not.toBeNull();
+    expect(manager.finish(reservation)).toBe(false);
+    expect(manager.issueContinuation({})).toBeNull();
+    const issued = manager.issueContinuation(reservation);
+    expect(issued).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(issued).not.toBe(terminal);
+    expect(manager.issueContinuation(reservation)).toBeNull();
+    expect(manager.resume(terminal)).toBeNull();
+    expect(manager.resume("not a continuation")).toBeNull();
+    expect(manager.resume(issued)).toBe(reservation);
+
+    const other = createLocalEnrollmentAdmission();
+    const otherReservation = other.claim(codeFor(other));
+    expect(other.issueContinuation(otherReservation)).not.toBeNull();
+    expect(other.resume(issued)).toBeNull();
+    expect(manager.finish(otherReservation)).toBe(false);
+    expect(manager.finish(reservation)).toBe(true);
+    expect(manager.resume(issued)).toBeNull();
+    expect(manager.authorizes(reservation)).toBe(false);
+  });
+
+  it("cannot extend the listener deadline or outlive explicit closure", () => {
+    let now = 0;
+    const manager = createLocalEnrollmentAdmission(() => now);
+    const terminal = codeFor(manager);
+    now = 299_998;
+    const reservation = manager.claim(terminal);
+    const issued = manager.issueContinuation(reservation);
+    expect(issued).not.toBeNull();
+    now = 299_999;
+    expect(manager.resume(issued)).toBe(reservation);
+    now = 300_000;
+    expect(manager.resume(issued)).toBeNull();
+    expect(manager.issueContinuation(reservation)).toBeNull();
+
+    const other = createLocalEnrollmentAdmission();
+    const otherReservation = other.claim(codeFor(other));
+    const otherIssued = other.issueContinuation(otherReservation);
+    other.close();
+    expect(other.resume(otherIssued)).toBeNull();
+  });
+});
