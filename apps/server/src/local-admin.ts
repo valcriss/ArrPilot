@@ -5,7 +5,9 @@ import { runLocalAdmin } from "./cli/local-admin.js";
 const args = process.argv.slice(2);
 const stopping = new AbortController();
 const requestStop = () => stopping.abort();
-const serving = args.length === 1 && args[0] === "bootstrap-serve";
+const serving =
+  args.length === 1 &&
+  (args[0] === "bootstrap-serve" || args[0] === "totp-serve");
 if (serving) {
   // Keep the handlers installed until the DB lease has actually been released.
   process.on("SIGINT", requestStop);

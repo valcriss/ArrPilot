@@ -199,7 +199,7 @@ test("errors are neutral and a bounded listener closes automatically", async () 
   const short = await startLocalEnrollmentAdmissionTransport(() => {}, 25);
   try {
     assert.ok(short.takeTerminalCode());
-    await setTimeout(100);
+    await short.done;
     assert.equal(short.authorizes({}), false);
     await assert.rejects(post(loopback(short), { code: "fixture" }));
   } finally {

@@ -1,5 +1,6 @@
 import { issueOfflineBootstrapToken } from "@arrpilot/database";
 import { readDatabaseFile } from "../config.js";
+import { runLocalTotpServe } from "./local-totp-serve.js";
 import { runLocalBootstrapServe } from "./local-bootstrap-serve.js";
 
 type Console = Readonly<{
@@ -10,7 +11,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <bootstrap-token|bootstrap-serve>\n";
+  "Usage: node apps/server/dist/local-admin.js <bootstrap-token|bootstrap-serve|totp-serve>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -25,7 +26,9 @@ export async function runLocalAdmin(
   const command = argv[0];
   if (
     argv.length !== 1 ||
-    (command !== "bootstrap-token" && command !== "bootstrap-serve")
+    (command !== "bootstrap-token" &&
+      command !== "bootstrap-serve" &&
+      command !== "totp-serve")
   ) {
     // Don't echo arguments: someone may have accidentally pasted a credential.
     io.stderr(usage);
@@ -33,7 +36,7 @@ export async function runLocalAdmin(
   }
   if (
     !io.isTerminal ||
-    (command === "bootstrap-serve" && !io.isInputTerminal)
+    (command !== "bootstrap-token" && !io.isInputTerminal)
   ) {
     io.stderr("This command requires an interactive terminal.\n");
     return 2;
@@ -53,6 +56,9 @@ export async function runLocalAdmin(
   if (command === "bootstrap-serve") {
     return runLocalBootstrapServe(databaseFile, io, signal);
   }
+
+  if (command === "totp-serve")
+    return runLocalTotpServe(databaseFile, env, io, signal);
 
   let result: Awaited<ReturnType<typeof issueOfflineBootstrapToken>>;
   try {

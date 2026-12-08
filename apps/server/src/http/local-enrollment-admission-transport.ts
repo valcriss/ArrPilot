@@ -108,19 +108,37 @@ export async function startLocalEnrollmentAdmissionTransport(
     );
     // The supplied bind options always select the private transport.
     if (transport === null) throw new Error("Local enrollment unavailable");
-    let closing: Promise<void> | undefined;
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const done = new Promise<void>((complete, fail) => {
+      resolve = complete;
+      reject = fail;
+    });
+    // Expiration and successful confirmation can close without a caller.
+    void done.catch(() => undefined);
+    let closing = false;
     close = () => {
       clearTimeout(timer);
       admission.close();
-      closing ??= Promise.all([ceremony?.close(), transport.close()]).then(
-        () => undefined,
-      );
-      return closing;
+      if (!closing) {
+        closing = true;
+        void Promise.allSettled([ceremony?.close(), transport.close()]).then(
+          (results) => {
+            if (results.some((result) => result.status === "rejected")) {
+              reject(new Error("Local enrollment shutdown failed"));
+            } else {
+              resolve();
+            }
+          },
+        );
+      }
+      return done;
     };
     const timer = setTimeout(stop, expiresInMs);
     timer.unref();
     return Object.freeze({
       port: transport.port,
+      done,
       takeTerminalCode: admission.takeTerminalCode,
       authorizes: admission.authorizes,
       resume: admission.resume,
