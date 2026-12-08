@@ -59,6 +59,22 @@ export async function acquireStartupDatabase(databasePath) {
             token,
           );
         }),
+      readWebSession: (digest) => {
+        if (!(digest instanceof Uint8Array) || digest.byteLength !== 32) {
+          return Promise.resolve(null);
+        }
+        // Capture the exact digest before queuing work; caller mutation must
+        // not retarget a lookup. The resolver always supplies a fresh digest.
+        const key = new Uint8Array(digest);
+        return scope
+          .run(async () => {
+            const { readWebSessionUnderStartupLease } =
+              await import("./web-session-reader.js");
+            return readWebSessionUnderStartupLease(lease.database, key);
+          })
+          .catch(() => null)
+          .finally(() => key.fill(0));
+      },
       commitFirstAdministrator: (input) =>
         scope.run(async () => {
           const { commitFirstAdministratorUnderStartupLease } =
