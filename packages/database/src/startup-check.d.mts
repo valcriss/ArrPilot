@@ -80,16 +80,15 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         now?: () => number,
       ) => Promise<boolean>;
-      /** Internal persistence only; authorization belongs to the ceremony. */
+      /** Confirms only the exact pending factor staged by the same live local proof. */
       readonly confirmPendingAdminTotpFactor: (
-        userId: string,
-        factorId: string,
+        ceremony: object,
+        proof: AdminEnrollmentPasswordProof,
         code: unknown,
         openEnvelope: (
           envelope: string,
           context: SecretEnvelopeContext,
         ) => Buffer | null,
-        now?: () => number,
       ) => Promise<boolean>;
       readonly hasPendingBootstrapProof: (token: unknown) => Promise<boolean>;
       readonly commitFirstAdministrator: (
