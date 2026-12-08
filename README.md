@@ -49,8 +49,9 @@ interactive terminal while the token is still active:
 node apps/server/dist/local-admin.js bootstrap-serve
 ```
 
-This prints only the temporary loopback origin. It refuses redirection and
-does not start the main server. It stops on Ctrl+C, at the existing token's
+Open the temporary loopback origin printed in the terminal. The local
+first-account screen asks for the token, email and a new password. The
+command refuses redirection and does not start the main server. It stops on Ctrl+C, at the existing token's
 expiry, or once the administrator is created. Do not proxy or publish this
-listener. The command does not yet serve a web wizard and is not a production
-CLI package.
+listener. The setup screen only creates the first account; sign-in and the
+rest of the onboarding are not available through this command.

@@ -14,13 +14,14 @@ type RequestEnvelope = Readonly<{
 }>;
 
 /**
- * For a credential POST on a dedicated, unproxied bootstrap listener only.
+ * For the page GET or credential POST on a dedicated, unproxied listener only.
  * Call with the actual listener address and the raw Node request, never
  * Fastify's proxy-derived ip, hostname, protocol, or normalized headers.
  * This is not authorization: the one-time token is still required.
  */
 export function createLocalBootstrapAdmission(
   listener?: LocalListener,
+  requestMethod: "GET" | "POST" = "POST",
 ): (request: RequestEnvelope) => boolean {
   if (listener === undefined) return () => false;
   const { host, port } = listener;
@@ -39,7 +40,7 @@ export function createLocalBootstrapAdmission(
 
   return ({ method, socket, rawHeaders }: RequestEnvelope) => {
     if (
-      method !== "POST" ||
+      method !== requestMethod ||
       socket.localAddress !== host ||
       socket.localPort !== port ||
       socket.remoteAddress !== host ||
@@ -63,7 +64,12 @@ export function createLocalBootstrapAdmission(
         if (seenOrigin || value !== expectedOrigin) return false;
         seenOrigin = true;
       } else if (field === "sec-fetch-site") {
-        if (seenFetchSite || value !== "same-origin") return false;
+        if (
+          seenFetchSite ||
+          (value !== "same-origin" &&
+            !(requestMethod === "GET" && value === "none"))
+        )
+          return false;
         seenFetchSite = true;
       } else if (
         field === "forwarded" ||
@@ -74,6 +80,7 @@ export function createLocalBootstrapAdmission(
         return false;
       }
     }
-    return seenHost && seenOrigin;
+    // A direct browser navigation does not carry Origin. A mutation must.
+    return seenHost && (requestMethod === "GET" || seenOrigin);
   };
 }

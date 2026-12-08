@@ -17,13 +17,14 @@ function reject(response: ServerResponse, status: number) {
 }
 
 /**
- * Internal transport, separate from the main server. No CLI, configuration
- * variable or route starts it yet. The future handler must bound and validate
- * the payload before acting, and preserve the response's privacy headers.
+ * Internal transport, separate from the main server. Only a read-only page
+ * can bypass the mutation quota, and only with independently verified direct
+ * loopback navigation. The POST handler still bounds and validates inputs.
  */
 export async function startLocalBootstrapTransport(
   options: Options | undefined,
   onAdmitted: RequestListener,
+  servePage?: RequestListener,
 ) {
   if (options === undefined) return null;
   const { host, port } = options;
@@ -32,6 +33,7 @@ export async function startLocalBootstrapTransport(
   createLocalBootstrapAdmission({ host, port: port === 0 ? 1 : port });
 
   let admits = createLocalBootstrapAdmission();
+  let admitsPage = createLocalBootstrapAdmission(undefined, "GET");
   const takeAttempt = createLocalBootstrapThrottle();
   const server = createServer({
     maxHeaderSize: 8 * 1024,
@@ -50,16 +52,17 @@ export async function startLocalBootstrapTransport(
   };
   server.on("request", (request, response) => {
     privateResponse(response);
-    if (
-      !admits({
-        method: request.method,
-        socket: request.socket,
-        rawHeaders: request.rawHeaders,
-      })
-    ) {
-      reject(response, 403);
+    const envelope = {
+      method: request.method,
+      socket: request.socket,
+      rawHeaders: request.rawHeaders,
+    };
+    if (request.method === "GET" && servePage) {
+      if (!admitsPage(envelope)) return reject(response, 403);
+      servePage(request, response);
       return;
     }
+    if (!admits(envelope)) return reject(response, 403);
     const budget = takeAttempt();
     if (budget.kind === "limited") {
       response.setHeader("Retry-After", String(budget.retryAfterSeconds));
@@ -88,6 +91,11 @@ export async function startLocalBootstrapTransport(
     throw new Error("Bootstrap listener did not bind the requested loopback");
   }
   admits = createLocalBootstrapAdmission({ host, port: address.port });
+
+  admitsPage = createLocalBootstrapAdmission(
+    { host, port: address.port },
+    "GET",
+  );
 
   let closing: Promise<void> | undefined;
   return {

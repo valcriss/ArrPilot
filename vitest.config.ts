@@ -28,6 +28,7 @@ export default defineConfig({
         "apps/server/src/local-admin.ts",
         // The compiled local listener and session have an independent socket/SQLite coverage gate.
         "apps/server/src/http/local-bootstrap-endpoint.ts",
+        "apps/server/src/http/local-bootstrap-page.ts",
         "apps/server/src/infrastructure/local-bootstrap-session.ts",
         // Prisma repositories have isolated Node integration coverage with its own floor.
         "packages/database/src/settings-repository.ts",

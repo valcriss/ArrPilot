@@ -98,3 +98,36 @@ describe("admission for a local bootstrap mutation", () => {
     expect(admits({ ...direct, rawHeaders: values })).toBe(false);
   });
 });
+
+describe("direct navigation to the local setup page", () => {
+  const page = createLocalBootstrapAdmission({ host, port }, "GET");
+  const visit = { ...direct, method: "GET", rawHeaders: ["Host", authority] };
+
+  it("allows address-bar and same-origin browsing without an Origin header", () => {
+    expect(page(visit)).toBe(true);
+    for (const value of ["none", "same-origin"]) {
+      expect(
+        page({
+          ...visit,
+          rawHeaders: [...visit.rawHeaders, "Sec-Fetch-Site", value],
+        }),
+      ).toBe(true);
+    }
+    expect(admits(visit)).toBe(false);
+    expect(page(direct)).toBe(false);
+    expect(
+      admits({ ...direct, rawHeaders: [...headers, "Sec-Fetch-Site", "none"] }),
+    ).toBe(false);
+  });
+
+  it.each([
+    ["Host", "localhost:48105"],
+    ["Host", authority, "Host", authority],
+    ["Host", authority, "Origin", "http://localhost:48105"],
+    ["Host", authority, "Sec-Fetch-Site", "cross-site"],
+    ["Host", authority, "Sec-Fetch-Site", "same-site"],
+    ["Host", authority, "Forwarded", "proto=http"],
+  ])("rejects ambiguous or cross-site navigation", (...rawHeaders) => {
+    expect(page({ ...visit, rawHeaders })).toBe(false);
+  });
+});
