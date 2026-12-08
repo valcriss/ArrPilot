@@ -1,0 +1,148 @@
+import { expect, test, vi } from "vitest";
+import { createPrivateWebLogin } from "./private-web-login.js";
+
+type Store = Parameters<typeof createPrivateWebLogin>[0];
+const proof = Object.freeze({}) as NonNullable<
+  Awaited<ReturnType<Store["issueWebLoginPasswordProof"]>>
+>;
+const input = {
+  peerIp: "192.0.2.10",
+  email: "  ADMIN@Example.test  ",
+  password: "A fictitious passphrase",
+};
+const valid = { token: "fixture-not-a-credential" };
+function fixture() {
+  const store = {
+    issueWebLoginPasswordProof: vi.fn<Store["issueWebLoginPasswordProof"]>(
+      async () => proof,
+    ),
+    completeWebLoginTotp: vi.fn<Store["completeWebLoginTotp"]>(
+      async () => valid,
+    ),
+    cancelWebLoginPasswordProof: vi.fn<Store["cancelWebLoginPasswordProof"]>(
+      async () => {},
+    ),
+  };
+  return store;
+}
+
+test("only a password proof can advance and the session is returned once", async () => {
+  const store = fixture();
+  const open = () => null;
+  const service = createPrivateWebLogin(store, open, { now: () => 1 });
+  expect(
+    await service.begin({ ...input, peerIp: "not-an-address" }),
+  ).toBeNull();
+  expect(await service.begin({ ...input, password: "short" })).toBeNull();
+  expect(store.issueWebLoginPasswordProof).not.toHaveBeenCalled();
+  const attempt = (await service.begin(input))!;
+  expect(Object.keys(attempt)).toEqual([]);
+  expect(store.issueWebLoginPasswordProof).toHaveBeenCalledWith(
+    attempt,
+    "admin@example.test",
+    input.password,
+  );
+  expect(
+    await service.complete(input.peerIp, { ...attempt }, "123456"),
+  ).toBeNull();
+  expect(store.completeWebLoginTotp).not.toHaveBeenCalled();
+  const completed = await Promise.all([
+    service.complete(input.peerIp, attempt, "123456"),
+    service.complete(input.peerIp, attempt, "123456"),
+  ]);
+  expect(completed.filter(Boolean)).toEqual([valid]);
+  expect(store.completeWebLoginTotp).toHaveBeenCalledExactlyOnceWith(
+    attempt,
+    proof,
+    "123456",
+    open,
+  );
+  expect(store.cancelWebLoginPasswordProof).toHaveBeenCalledWith(attempt);
+  expect(await service.complete(input.peerIp, attempt, "123456")).toBeNull();
+  await service.close();
+  expect(await service.begin(input)).toBeNull();
+});
+
+test("shared budgets throttle credentials and TOTP separately before storage", async () => {
+  const store = fixture();
+  const service = createPrivateWebLogin(store, () => null, {
+    maxFailures: 1,
+    now: () => 1,
+  });
+  store.issueWebLoginPasswordProof.mockResolvedValueOnce(null);
+  expect(await service.begin(input)).toBeNull();
+  expect(await service.begin({ ...input, peerIp: "192.0.2.11" })).toBeNull();
+  expect(
+    await service.begin({ ...input, email: "other@example.test" }),
+  ).toBeNull();
+  expect(store.issueWebLoginPasswordProof).toHaveBeenCalledTimes(1);
+  const fromOther = {
+    ...input,
+    peerIp: "192.0.2.15",
+    email: "other@example.test",
+  };
+  const a = (await service.begin(fromOther))!;
+  const b = (await service.begin(fromOther))!;
+  store.completeWebLoginTotp.mockResolvedValueOnce(null);
+  expect(await service.complete(fromOther.peerIp, a, "123456")).toBeNull();
+  expect(await service.complete("192.0.2.16", b, "567890")).toBeNull();
+  expect(store.completeWebLoginTotp).toHaveBeenCalledTimes(1);
+  await service.close();
+});
+
+test("expired and explicitly cancelled challenges stop before storage", async () => {
+  let now = 0;
+  const store = fixture();
+  const service = createPrivateWebLogin(store, () => null, { now: () => now });
+  const a = (await service.begin(input))!;
+  now = 1;
+  const b = (await service.begin(input))!;
+  await service.cancel(b);
+  expect(await service.complete(input.peerIp, b, "123456")).toBeNull();
+  now = 120_000;
+  expect(await service.complete(input.peerIp, a, "123456")).toBeNull();
+  expect(store.cancelWebLoginPasswordProof.mock.calls).toEqual([[b], [a]]);
+  expect(store.completeWebLoginTotp).not.toHaveBeenCalled();
+  now = Number.NaN;
+  expect(await service.begin(input)).toBeNull();
+  expect(await service.complete(input.peerIp, a, "123456")).toBeNull();
+});
+
+test("pending verification is bounded and revoked on shutdown", async () => {
+  const store = fixture();
+  let resolve!: (p: typeof proof) => void;
+  store.issueWebLoginPasswordProof.mockImplementationOnce(
+    () =>
+      new Promise((ok) => {
+        resolve = ok;
+      }),
+  );
+  const service = createPrivateWebLogin(store, () => null, {
+    maxParallel: 1,
+    now: () => 1,
+  });
+  const a = service.begin(input);
+  const b = service.begin({ ...input, peerIp: "192.0.2.11" });
+  expect(await b).toBeNull();
+  expect(store.issueWebLoginPasswordProof).toHaveBeenCalledTimes(1);
+  await service.close();
+  resolve(proof);
+  expect(await a).toBeNull();
+  expect(store.cancelWebLoginPasswordProof).toHaveBeenCalledTimes(1);
+});
+
+test("at most 256 incomplete challenges can occupy the service", async () => {
+  let now = 0;
+  const store = fixture();
+  const service = createPrivateWebLogin(store, () => null, { now: () => now });
+  for (let i = 0; i < 256; i += 1)
+    expect(await service.begin(input)).not.toBeNull();
+  expect(await service.begin(input)).toBeNull();
+  expect(store.issueWebLoginPasswordProof).toHaveBeenCalledTimes(256);
+  now = 120_000;
+  expect(
+    await service.begin({ ...input, peerIp: "192.0.2.12" }),
+  ).not.toBeNull();
+  expect(store.cancelWebLoginPasswordProof).toHaveBeenCalledTimes(256);
+  await service.close();
+});
