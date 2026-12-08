@@ -14,7 +14,11 @@ connecte-toi, puis génère le code de test dans un second terminal :
 node apps/server/test/local-demo-harness.mjs --code
 ```
 
-La page affiche les séries Sonarr fictives. Pour retrouver les mêmes données
+La page affiche les séries récupérées au démarrage depuis un petit serveur
+HTTP de test sur 127.0.0.1 qui imite [l’API Sonarr](https://sonarr.tv/docs/api/).
+Le serveur de test est arrêté après lecture. Aucune vraie instance Sonarr
+n’est nécessaire ni contactée. La démo ne rafraîchit pas encore les séries en
+continu. Pour retrouver les mêmes données
 avec un client MCP local, indique l’URL `mcpUrl` et le jeton Bearer
 `fixtureMcpToken` fournis par le premier terminal. L’unique outil disponible,
 `list_library_series`, ne fait qu’une lecture.
