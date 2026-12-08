@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope } from "@arrpilot/security";
+import { createAdminEnrollmentProofs } from "../../../packages/database/dist/web-password-factor.js";
 import {
   confirmPendingAdminTotpUnderStartupLease,
   consumeWebTotpUnderStartupLease,
@@ -61,6 +62,7 @@ async function enrolledFixture(t, confirmed = true) {
     vault,
     lease,
     admin,
+    input,
     context,
     step: () =>
       withDb(
@@ -348,4 +350,218 @@ test("two confirmations of the same snapshot do not replace each other", async (
   ]);
   assert.equal(writes, 2);
   assert.equal(step(), 2);
+});
+
+const enrollmentEmail = "fixture.admin@xn--exmple-cua.invalid";
+const pendingRow = (withDb) =>
+  withDb((db) => db.prepare("SELECT * FROM totp_factors").get());
+
+function materialFor(vault, ownerId, id, key = seed) {
+  return {
+    ownerId,
+    factorId: id,
+    secretEnvelope: vault.seal(key, {
+      purpose: "totp",
+      ownerId,
+      recordId: id,
+    }),
+  };
+}
+
+test("only an exact local password proof stages a factor once", async (t) => {
+  const { lease, vault, withDb, admin, input } = await enrolledFixture(
+    t,
+    false,
+  );
+  withDb((db) => db.exec("DELETE FROM totp_factors"));
+  const ceremony = Object.freeze({});
+  const proof = await lease.issueAdminEnrollmentPasswordProof(
+    ceremony,
+    enrollmentEmail,
+    input.password,
+  );
+  assert.ok(proof);
+  const a = materialFor(vault, admin.id, "first-pending");
+  const b = materialFor(vault, admin.id, "second-pending");
+  const stage = (material) =>
+    lease.stageAdminTotpFactor(ceremony, proof, material, vault.open);
+  assert.equal(
+    await lease.stageAdminTotpFactor({}, proof, a, vault.open),
+    false,
+  );
+  assert.equal(
+    await lease.stageAdminTotpFactor(ceremony, {}, a, vault.open),
+    false,
+  );
+  assert.equal(await stage(null), false);
+  assert.equal(await stage({ ...a, ownerId: "another-admin" }), false);
+  assert.equal(await stage({ ...a, factorId: "other-id" }), false);
+  assert.equal(await stage({ ...a, factorId: ".." }), false);
+  assert.equal(await stage({ ...a, secretEnvelope: "unsealed" }), false);
+  assert.equal(await stage({ ...a, secretEnvelope: "x".repeat(257) }), false);
+  assert.equal(
+    await stage(materialFor(vault, admin.id, "wrong-length", Buffer.alloc(19))),
+    false,
+  );
+  assert.equal(pendingRow(withDb), undefined);
+
+  let opened;
+  const results = await Promise.all([
+    lease.stageAdminTotpFactor(ceremony, proof, a, (envelope, ctx) => {
+      opened = vault.open(envelope, ctx);
+      return opened;
+    }),
+    stage(b),
+  ]);
+  assert.deepEqual(results, [true, false]);
+  const row = pendingRow(withDb);
+  assert.equal(row.id, a.factorId);
+  assert.equal(row.secret_envelope, a.secretEnvelope);
+  assert.equal(row.confirmed_at_ms, null);
+  assert.equal(row.last_accepted_step, null);
+  assert.ok(opened?.every((byte) => byte === 0));
+  assert.equal(
+    withDb(
+      (db) => db.prepare("SELECT count(*) AS n FROM web_sessions").get().n,
+    ),
+    0,
+  );
+  const independent = await lease.issueAdminEnrollmentPasswordProof(
+    ceremony,
+    enrollmentEmail,
+    input.password,
+  );
+  assert.ok(independent);
+  assert.equal(
+    await lease.stageAdminTotpFactor(ceremony, independent, b, vault.open),
+    false,
+  );
+  assert.equal(pendingRow(withDb).id, a.factorId);
+  withDb((db) => db.exec("DELETE FROM totp_factors"));
+  assert.equal(await stage(b), false);
+  await lease.release();
+  assert.equal(await stage(b), false);
+});
+
+test("only an expired pending factor can be replaced, at the exact five minute boundary", async (t) => {
+  const { file, vault, withDb, admin, input } = await enrolledFixture(t, false);
+  let wall = 300_999;
+  const registry = createAdminEnrollmentProofs(
+    file,
+    (op) => op(),
+    () => 1,
+    () => wall,
+  );
+  const ceremony = Object.freeze({});
+  const proof = await registry.issue(ceremony, enrollmentEmail, input.password);
+  assert.ok(proof);
+  const next = materialFor(vault, admin.id, "replacement");
+  assert.equal(
+    await registry.stageTotp(ceremony, proof, next, vault.open),
+    false,
+  );
+  assert.equal(pendingRow(withDb).id, factorId);
+
+  wall = 301_000;
+  assert.equal(
+    await registry.stageTotp(
+      ceremony,
+      proof,
+      materialFor(vault, admin.id, factorId),
+      vault.open,
+    ),
+    false,
+  );
+  assert.equal(
+    await registry.stageTotp(ceremony, proof, next, vault.open),
+    true,
+  );
+  assert.equal(pendingRow(withDb).created_at_ms, wall);
+  assert.equal(pendingRow(withDb).id, next.factorId);
+
+  withDb((db) =>
+    db.exec(
+      "UPDATE totp_factors SET confirmed_at_ms = 301000, last_accepted_step = 10",
+    ),
+  );
+  const other = await registry.issue(ceremony, enrollmentEmail, input.password);
+  assert.ok(other);
+  wall = 900_000;
+  assert.equal(
+    await registry.stageTotp(
+      ceremony,
+      other,
+      materialFor(vault, admin.id, "third"),
+      vault.open,
+    ),
+    false,
+  );
+  assert.equal(pendingRow(withDb).id, next.factorId);
+  assert.equal(pendingRow(withDb).confirmed_at_ms, 301000);
+});
+
+test("staging revalidates the live credential in the same statement as the insert", async (t) => {
+  const { file, vault, withDb, admin, input } = await enrolledFixture(t, false);
+  withDb((db) => db.exec("DELETE FROM totp_factors"));
+  let clock = 1;
+  let wall = 60_000;
+  const ceremony = Object.freeze({});
+  const registry = createAdminEnrollmentProofs(
+    file,
+    (op) => op(),
+    () => clock,
+    () => wall,
+  );
+  const material = materialFor(vault, admin.id, "pending");
+  const changes = [
+    () =>
+      withDb((db) =>
+        db.exec(
+          "UPDATE account_password_credentials SET updated_at_ms = updated_at_ms + 1",
+        ),
+      ),
+    () =>
+      withDb((db) => db.exec("UPDATE user_accounts SET role_key = 'observer'")),
+    () => withDb((db) => db.exec("UPDATE user_accounts SET is_active = 0")),
+    () => {
+      clock += 120_000;
+    },
+    () => {
+      wall = 0;
+    },
+  ];
+  for (const change of changes) {
+    withDb((db) =>
+      db.exec(
+        "UPDATE user_accounts SET role_key = 'administrator', is_active = 1",
+      ),
+    );
+    const proof = await registry.issue(
+      ceremony,
+      enrollmentEmail,
+      input.password,
+    );
+    assert.ok(proof);
+    assert.equal(
+      await registry.stageTotp(
+        ceremony,
+        proof,
+        material,
+        (envelope, context) => {
+          const clear = vault.open(envelope, context);
+          change();
+          return clear;
+        },
+      ),
+      false,
+    );
+    assert.equal(pendingRow(withDb), undefined);
+  }
+  wall = 60_000;
+  const proof = await registry.issue(ceremony, enrollmentEmail, input.password);
+  assert.ok(proof);
+  assert.equal(
+    await registry.stageTotp(ceremony, proof, material, vault.open),
+    true,
+  );
 });

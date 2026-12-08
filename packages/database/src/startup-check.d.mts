@@ -1,6 +1,7 @@
 import type { Buffer } from "node:buffer";
 import type { SecretEnvelopeContext } from "@arrpilot/security";
 import type { AdminEnrollmentPasswordProof } from "./web-password-factor.js";
+import type { PendingTotpMaterial } from "./web-totp-factor.js";
 
 export type InstallationSettings = Readonly<{
   locale: string;
@@ -60,6 +61,16 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ceremony: object,
         proof: AdminEnrollmentPasswordProof,
       ) => Promise<{ userId: string } | null>;
+      /** Persists only an encrypted pending factor for the live local proof. */
+      readonly stageAdminTotpFactor: (
+        ceremony: object,
+        proof: AdminEnrollmentPasswordProof,
+        input: PendingTotpMaterial,
+        openEnvelope: (
+          envelope: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<boolean>;
       readonly consumeWebTotpFactor: (
         userId: string,
         code: unknown,
