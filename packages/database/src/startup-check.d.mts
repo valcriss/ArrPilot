@@ -1,5 +1,6 @@
 import type { Buffer } from "node:buffer";
 import type { SecretEnvelopeContext } from "@arrpilot/security";
+import type { AdminEnrollmentPasswordProof } from "./web-password-factor.js";
 
 export type InstallationSettings = Readonly<{
   locale: string;
@@ -47,6 +48,17 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly checkWebPasswordFactor: (
         normalizedEmail: string | null,
         password: unknown,
+      ) => Promise<{ userId: string } | null>;
+      /** Private lease-scoped proof, never an HTTP credential. */
+      readonly issueAdminEnrollmentPasswordProof: (
+        ceremony: object,
+        normalizedEmail: string | null,
+        password: unknown,
+      ) => Promise<AdminEnrollmentPasswordProof | null>;
+      /** Read-only; a write must revalidate inside its own operation. */
+      readonly recheckAdminEnrollmentPasswordProof: (
+        ceremony: object,
+        proof: AdminEnrollmentPasswordProof,
       ) => Promise<{ userId: string } | null>;
       readonly consumeWebTotpFactor: (
         userId: string,

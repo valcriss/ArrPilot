@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acquireStartupDatabase } from "@arrpilot/database";
-import { checkWebPasswordUnderStartupLease } from "../../../packages/database/dist/web-password-factor.js";
+import {
+  checkWebPasswordUnderStartupLease,
+  createAdminEnrollmentProofs,
+} from "../../../packages/database/dist/web-password-factor.js";
 import { createGuardedWebPasswordCheck } from "../dist/application/guarded-web-password.js";
 import { verifyWebPasswordFactor } from "../dist/application/verify-web-password-factor.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
@@ -163,4 +166,252 @@ test("the guarded password factor stops before SQLite verification and reopens a
     await lease.release();
   }
   assert.equal(await verify(first), null);
+});
+
+const enrollmentEmail = "fixture.admin@xn--exmple-cua.invalid";
+
+test("the local proof is opaque and bound to the exact ceremony and lease", async (t) => {
+  const { file, input, withDb } = await fixture(t);
+  const admin = await initializeOfflineAdministrator(file, input);
+  assert.equal(admin.kind, "created");
+  const ceremony = Object.freeze({});
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  let proof;
+  try {
+    assert.equal(
+      await lease.issueAdminEnrollmentPasswordProof(
+        ceremony,
+        enrollmentEmail,
+        "Wrong fixture passphrase",
+      ),
+      null,
+    );
+    assert.equal(
+      await lease.issueAdminEnrollmentPasswordProof(
+        true,
+        enrollmentEmail,
+        input.password,
+      ),
+      null,
+    );
+    proof = await lease.issueAdminEnrollmentPasswordProof(
+      ceremony,
+      enrollmentEmail,
+      input.password,
+    );
+    assert.ok(proof);
+    assert.equal(JSON.stringify(proof), "{}");
+    assert.equal(
+      await lease.recheckAdminEnrollmentPasswordProof({}, proof),
+      null,
+    );
+    assert.equal(
+      await lease.recheckAdminEnrollmentPasswordProof(
+        ceremony,
+        JSON.parse(JSON.stringify(proof)),
+      ),
+      null,
+    );
+    assert.deepEqual(
+      await lease.recheckAdminEnrollmentPasswordProof(ceremony, proof),
+      { userId: admin.id },
+    );
+    assert.equal(
+      withDb(
+        (db) => db.prepare("SELECT count(*) AS n FROM web_sessions").get().n,
+      ),
+      0,
+    );
+    assert.equal(
+      withDb(
+        (db) => db.prepare("SELECT count(*) AS n FROM totp_factors").get().n,
+      ),
+      0,
+    );
+    withDb((db) => db.exec("UPDATE user_accounts SET role_key = 'observer'"));
+    assert.equal(
+      await lease.issueAdminEnrollmentPasswordProof(
+        ceremony,
+        enrollmentEmail,
+        input.password,
+      ),
+      null,
+    );
+    assert.equal(
+      await lease.recheckAdminEnrollmentPasswordProof(ceremony, proof),
+      null,
+    );
+    withDb((db) =>
+      db.exec("UPDATE user_accounts SET role_key = 'administrator'"),
+    );
+    proof = await lease.issueAdminEnrollmentPasswordProof(
+      ceremony,
+      enrollmentEmail,
+      input.password,
+    );
+    assert.ok(proof);
+  } finally {
+    await lease.release();
+  }
+  assert.equal(
+    await lease.recheckAdminEnrollmentPasswordProof(ceremony, proof),
+    null,
+  );
+  const second = await acquireStartupDatabase(file);
+  assert.equal(second.status, "verified");
+  try {
+    assert.equal(
+      await second.recheckAdminEnrollmentPasswordProof(ceremony, proof),
+      null,
+    );
+  } finally {
+    await second.release();
+  }
+});
+
+test("a local proof expires at two minutes, including time queued for SQLite", async (t) => {
+  const { file, input } = await fixture(t);
+  const created = await initializeOfflineAdministrator(file, input);
+  assert.equal(created.kind, "created");
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  try {
+    let now = 10;
+    const early = Object.freeze({});
+    const proofs = createAdminEnrollmentProofs(
+      file,
+      (read) => read(),
+      () => now,
+    );
+    const proof = await proofs.issue(early, enrollmentEmail, input.password);
+    assert.ok(proof);
+    now = 120_009;
+    assert.deepEqual(await proofs.recheck(early, proof), {
+      userId: created.id,
+    });
+    now = 120_010;
+    assert.equal(await proofs.recheck(early, proof), null);
+
+    let advanceOnRead = false;
+    const queued = createAdminEnrollmentProofs(
+      file,
+      (read) => {
+        if (advanceOnRead) now += 1;
+        return read();
+      },
+      () => now,
+    );
+    const next = Object.freeze({});
+    now = 10;
+    const later = await queued.issue(next, enrollmentEmail, input.password);
+    assert.ok(later);
+    now = 120_009;
+    advanceOnRead = true;
+    assert.equal(await queued.recheck(next, later), null);
+  } finally {
+    await lease.release();
+  }
+});
+
+test("credential changes or account deactivation invalidate a previous local proof", async (t) => {
+  const { file, input, withDb } = await fixture(t);
+  const admin = await initializeOfflineAdministrator(file, input);
+  assert.equal(admin.kind, "created");
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  const ceremony = Object.freeze({});
+  const issue = () =>
+    lease.issueAdminEnrollmentPasswordProof(
+      ceremony,
+      enrollmentEmail,
+      input.password,
+    );
+  try {
+    const beforeEpoch = await issue();
+    assert.ok(beforeEpoch);
+    withDb((db) =>
+      db.exec(
+        "UPDATE account_password_credentials SET updated_at_ms = updated_at_ms + 1",
+      ),
+    );
+    assert.equal(
+      await lease.recheckAdminEnrollmentPasswordProof(ceremony, beforeEpoch),
+      null,
+    );
+
+    const beforeDisable = await issue();
+    assert.ok(beforeDisable);
+    withDb((db) => db.exec("UPDATE user_accounts SET is_active = 0"));
+    assert.equal(
+      await lease.recheckAdminEnrollmentPasswordProof(ceremony, beforeDisable),
+      null,
+    );
+    assert.equal(await issue(), null);
+  } finally {
+    await lease.release();
+  }
+});
+
+test("failed or stale local authentication never produces a usable proof", async (t) => {
+  const { file, input } = await fixture(t);
+  const admin = await initializeOfflineAdministrator(file, input);
+  assert.equal(admin.kind, "created");
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  const ceremony = Object.freeze({});
+  const read = (op) => op();
+  try {
+    let now = Number.NaN;
+    const proofs = createAdminEnrollmentProofs(file, read, () => now);
+    assert.equal(
+      await proofs.issue(ceremony, enrollmentEmail, input.password),
+      null,
+    );
+    now = -1;
+    assert.equal(
+      await proofs.issue(ceremony, enrollmentEmail, input.password),
+      null,
+    );
+
+    now = 1;
+    assert.equal(
+      await proofs.issue(null, enrollmentEmail, input.password),
+      null,
+    );
+    assert.equal(await proofs.issue(ceremony, null, input.password), null);
+    assert.equal(
+      await proofs.issue(ceremony, "x".repeat(255), input.password),
+      null,
+    );
+    assert.equal(await proofs.issue(ceremony, enrollmentEmail, "short"), null);
+
+    const missingDb = createAdminEnrollmentProofs(file + ".missing", read);
+    assert.equal(
+      await missingDb.issue(ceremony, enrollmentEmail, input.password),
+      null,
+    );
+
+    let reads = 0;
+    const slow = createAdminEnrollmentProofs(
+      file,
+      (op) => {
+        if (++reads === 2) now += 120_000;
+        return op();
+      },
+      () => now,
+    );
+    assert.equal(
+      await slow.issue(ceremony, enrollmentEmail, input.password),
+      null,
+    );
+    assert.equal(reads, 2);
+
+    const proof = await proofs.issue(ceremony, enrollmentEmail, input.password);
+    assert.ok(proof);
+    now -= 1;
+    assert.equal(await proofs.recheck(ceremony, proof), null);
+  } finally {
+    await lease.release();
+  }
 });

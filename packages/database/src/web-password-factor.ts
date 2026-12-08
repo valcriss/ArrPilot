@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import {
   isSupportedPassword,
@@ -26,25 +27,51 @@ async function readOnly<T>(
   }
 }
 
-/** Internal password check. Both reads require the existing startup lease. */
-export async function checkWebPasswordUnderStartupLease(
+const adminProofTtlMs = 120_000;
+
+declare const proofBrand: unique symbol;
+export type AdminEnrollmentPasswordProof = Readonly<{
+  [proofBrand]: true;
+}>;
+
+function passwordOwner(normalizedEmail: string, adminOnly: boolean) {
+  return {
+    is: {
+      emailNormalized: normalizedEmail,
+      isActive: true,
+      ...(adminOnly
+        ? { roleKey: "administrator", role: { is: { isBuiltin: true } } }
+        : {}),
+    },
+  };
+}
+
+const selectCredential = {
+  userId: true,
+  passwordHash: true,
+  updatedAtMs: true,
+} as const;
+
+type CredentialSnapshot = {
+  userId: string;
+  passwordHash: string;
+  updatedAtMs: bigint;
+};
+
+async function verifiedPasswordSnapshot(
   canonical: string,
   readScoped: ReadScoped,
-  normalizedEmail: string | null,
+  owner: ReturnType<typeof passwordOwner> | null,
   password: unknown,
-): Promise<{ userId: string } | null> {
+): Promise<CredentialSnapshot | null> {
   if (!isSupportedPassword(password)) return null;
-  const owner =
-    normalizedEmail === null
-      ? null
-      : { is: { emailNormalized: normalizedEmail, isActive: true } };
   const snapshot = await readScoped(async () => {
     if (owner === null) return null;
     try {
       return await readOnly(canonical, (db) =>
         db.accountPasswordCredential.findFirst({
           where: { user: owner },
-          select: { userId: true, passwordHash: true, updatedAtMs: true },
+          select: selectCredential,
         }),
       );
     } catch {
@@ -60,14 +87,111 @@ export async function checkWebPasswordUnderStartupLease(
   );
   if (!verified || snapshot === null || owner === null) return null;
 
-  // Recheck the same active owner and credential after Argon2. A closed
-  // lease, changed password or disabled account cannot produce a result.
+  // Return only an exact snapshot of the credential that was verified.
   return readScoped(() =>
     readOnly(canonical, (db) =>
       db.accountPasswordCredential.findFirst({
         where: { ...snapshot, user: owner },
-        select: { userId: true },
+        select: selectCredential,
       }),
     ),
   );
+}
+
+/** Internal password check. Both reads require the existing startup lease. */
+export async function checkWebPasswordUnderStartupLease(
+  canonical: string,
+  readScoped: ReadScoped,
+  normalizedEmail: string | null,
+  password: unknown,
+): Promise<{ userId: string } | null> {
+  const snapshot = await verifiedPasswordSnapshot(
+    canonical,
+    readScoped,
+    normalizedEmail === null ? null : passwordOwner(normalizedEmail, false),
+    password,
+  );
+  return snapshot === null ? null : { userId: snapshot.userId };
+}
+
+/**
+ * Private proof registry instantiated once per startup lease. Ceremony object
+ * identity comes from a future local admission flow, never a request body.
+ * Read-only resolution is not an authorization for a later write: a mutation
+ * must require the same live credential in its own SQLite transaction.
+ */
+export function createAdminEnrollmentProofs(
+  canonical: string,
+  readScoped: ReadScoped,
+  now = () => performance.now(),
+) {
+  const entries = new WeakMap<
+    AdminEnrollmentPasswordProof,
+    {
+      ceremony: object;
+      owner: ReturnType<typeof passwordOwner>;
+      credential: CredentialSnapshot;
+      startedAt: number;
+    }
+  >();
+  const fresh = (startedAt: number) => {
+    const age = now() - startedAt;
+    return Number.isFinite(age) && age >= 0 && age < adminProofTtlMs;
+  };
+
+  return {
+    async issue(
+      ceremony: object,
+      normalizedEmail: string | null,
+      password: unknown,
+    ): Promise<AdminEnrollmentPasswordProof | null> {
+      if (typeof ceremony !== "object" || ceremony === null) return null;
+      const startedAt = now();
+      if (!Number.isFinite(startedAt) || startedAt < 0) return null;
+      const owner =
+        typeof normalizedEmail === "string" && normalizedEmail.length <= 254
+          ? passwordOwner(normalizedEmail, true)
+          : null;
+      const credential = await verifiedPasswordSnapshot(
+        canonical,
+        readScoped,
+        owner,
+        password,
+      );
+      if (credential === null || owner === null || !fresh(startedAt))
+        return null;
+      const proof = Object.freeze(
+        Object.create(null),
+      ) as AdminEnrollmentPasswordProof;
+      entries.set(proof, { ceremony, owner, credential, startedAt });
+      return proof;
+    },
+
+    async recheck(
+      ceremony: object,
+      proof: AdminEnrollmentPasswordProof,
+    ): Promise<{ userId: string } | null> {
+      const entry = entries.get(proof);
+      if (entry === undefined || entry.ceremony !== ceremony) return null;
+      if (!fresh(entry.startedAt)) {
+        entries.delete(proof);
+        return null;
+      }
+      return readScoped(async () => {
+        if (entries.get(proof) !== entry || !fresh(entry.startedAt))
+          return null;
+        const result = await readOnly(canonical, (db) =>
+          db.accountPasswordCredential.findFirst({
+            where: { ...entry.credential, user: entry.owner },
+            select: { userId: true },
+          }),
+        );
+        if (result === null || !fresh(entry.startedAt)) {
+          entries.delete(proof);
+          return null;
+        }
+        return result;
+      });
+    },
+  };
 }
