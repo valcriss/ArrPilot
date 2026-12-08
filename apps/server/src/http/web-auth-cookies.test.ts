@@ -1,0 +1,102 @@
+import { expect, test } from "vitest";
+import { createWebAuthCookies } from "./web-auth-cookies.js";
+
+const payload = "A".repeat(43);
+const session = "ws1_" + payload;
+const challenge = "wc1_" + payload;
+const prod = createWebAuthCookies();
+const dev = createWebAuthCookies("loopback-development");
+const cases = { session, challenge } as const;
+
+test("production cookies are host-only, HttpOnly, SameSite Lax and Secure", () => {
+  for (const kind of ["session", "challenge"] as const) {
+    expect(prod.set(kind, cases[kind], 30)).toBe(
+      "__Host-arrpilot-" +
+        kind +
+        "=" +
+        cases[kind] +
+        "; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=30",
+    );
+    expect(prod.expire(kind)).toBe(
+      "__Host-arrpilot-" +
+        kind +
+        "=; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=0",
+    );
+  }
+});
+
+test("loopback-only development uses distinct names and cannot consume production cookies", () => {
+  const serialized = dev.set("session", session, 30);
+  expect(serialized).toBe(
+    "arrpilot-dev-session=" +
+      session +
+      "; Path=/; HttpOnly; SameSite=Lax; Max-Age=30",
+  );
+  expect(
+    dev.read("session", ["Cookie", "arrpilot-dev-session=" + session]),
+  ).toBe(session);
+  expect(
+    prod.read("session", ["Cookie", "arrpilot-dev-session=" + session]),
+  ).toBeNull();
+  expect(
+    dev.read("session", ["Cookie", "__Host-arrpilot-session=" + session]),
+  ).toBeNull();
+  expect(() => createWebAuthCookies("custom" as "production")).toThrow(
+    /^Invalid web authentication cookie mode$/,
+  );
+});
+
+test("lifetime is bounded and token kinds are not interchangeable", () => {
+  expect(prod.set("challenge", challenge, 120)).toContain("Max-Age=120");
+  expect(prod.set("session", session, 86_400)).toContain("Max-Age=86400");
+  for (const [kind, token, lifetime] of [
+    ["challenge", session, 1],
+    ["session", challenge, 1],
+    ["session", session + "\r\nOther: fail", 60],
+    ["challenge", challenge.slice(0, -1) + "B", 60],
+    ["session", session.slice(0, -1) + "B", 60],
+    ["challenge", challenge, 121],
+    ["session", session, 86_401],
+    ["session", session, 0],
+    ["session", session, 0.1],
+    ["session", session, Infinity],
+  ] as const) {
+    expect(() => prod.set(kind, token, lifetime)).toThrow(
+      /^Invalid web authentication cookie$/,
+    );
+  }
+});
+
+test("reads only one canonical value from one raw Cookie header", () => {
+  const pair = "__Host-arrpilot-session=" + session;
+  const early = "__Host-arrpilot-challenge=" + challenge;
+  const raw = ["Accept", "*/*", "cOoKiE", "theme=dark; " + early + "; " + pair];
+  expect(prod.read("session", raw)).toBe(session);
+  expect(prod.read("challenge", raw)).toBe(challenge);
+  expect(prod.read("session", ["Cookie", early])).toBeNull();
+  for (const headers of [
+    ["Cookie", pair + "; " + pair],
+    ["Cookie", pair, "cookie", "x=1"],
+    ["Cookie", pair + ", x=1"],
+    ["Cookie", pair + " "],
+    ["Cookie", pair + "\n"],
+    ["Cookie", pair.replace("=", " =")],
+    ["Cookie", "__Host-arrpilot-session"],
+    ["Cookie", pair.replace("=", "=%")],
+    ["Cookie", pair.replace(session, challenge)],
+    ["Cookie", "x=" + "a".repeat(8192) + "; " + pair],
+    ["Cookie"],
+    [],
+  ])
+    expect(prod.read("session", headers)).toBeNull();
+});
+
+test("promotion clears the challenge and emits only the fresh session", () => {
+  expect(prod.promote(session, 310)).toEqual([
+    prod.expire("challenge"),
+    prod.set("session", session, 310),
+  ]);
+  expect(() => prod.promote(challenge, 310)).toThrow(
+    /^Invalid web authentication cookie$/,
+  );
+});
