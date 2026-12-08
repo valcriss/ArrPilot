@@ -1,6 +1,10 @@
 import type { Buffer } from "node:buffer";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
-import { matchTotpStep, type SecretEnvelopeContext } from "@arrpilot/security";
+import {
+  matchTotpStep,
+  totpSecretBytes,
+  type SecretEnvelopeContext,
+} from "@arrpilot/security";
 import { PrismaClient } from "./generated/prisma/client.js";
 
 type RunScoped = <T>(operation: () => Promise<T>) => Promise<T>;
@@ -31,6 +35,12 @@ async function withExistingDatabase<T>(
 }
 
 const confirmationLifetimeMs = 5n * 60_000n;
+
+export type PendingTotpMaterial = Readonly<{
+  ownerId: string;
+  factorId: string;
+  secretEnvelope: string;
+}>;
 
 function validIdentifier(value: unknown): value is string {
   return (
@@ -190,4 +200,64 @@ export async function confirmPendingAdminTotpUnderStartupLease(
   } finally {
     seed.fill(0);
   }
+}
+
+/**
+ * The password-proof registry is the only caller. The INSERT predicate
+ * atomically requires the credential observed by Argon2 and an active admin.
+ * A fresh enrollment may replace an expired pending factor, never a confirmed one.
+ */
+export async function insertPendingAdminTotp(
+  canonical: string,
+  material: PendingTotpMaterial,
+  openEnvelope: OpenEnvelope,
+  credential: { email: string; hash: string; updatedAtMs: bigint },
+  mayWrite: () => boolean,
+  wallNow: () => number,
+): Promise<boolean> {
+  const { ownerId, factorId, secretEnvelope } = material;
+  if (
+    !validIdentifier(ownerId) ||
+    !validIdentifier(factorId) ||
+    typeof secretEnvelope !== "string" ||
+    secretEnvelope.length < 67 ||
+    secretEnvelope.length > 256
+  )
+    return false;
+  const seed = openEnvelope(secretEnvelope, {
+    purpose: "totp",
+    ownerId,
+    recordId: factorId,
+  });
+  if (seed === null) return false;
+  const validSeed = seed.length === totpSecretBytes;
+  seed.fill(0);
+  if (!validSeed) return false;
+
+  return withExistingDatabase(canonical, false, async (db) => {
+    const clockMs = wallNow();
+    if (!Number.isSafeInteger(clockMs) || clockMs <= 0 || !mayWrite())
+      return false;
+    const created = BigInt(clockMs);
+    const expiredBeforeOrAt = created - confirmationLifetimeMs;
+    const count = await db.$executeRaw`
+      INSERT INTO totp_factors
+        (id, user_id, secret_envelope, created_at_ms, confirmed_at_ms, last_accepted_step)
+      SELECT ${factorId}, u.id, ${secretEnvelope}, ${created}, NULL, NULL
+        FROM user_accounts u
+        JOIN account_password_credentials c ON c.user_id = u.id
+        JOIN roles r ON r.key = u.role_key
+       WHERE u.id = ${ownerId}
+         AND u.email_normalized = ${credential.email}
+         AND u.is_active = 1 AND u.role_key = 'administrator' AND r.is_builtin = 1
+         AND c.password_hash = ${credential.hash} AND c.updated_at_ms = ${credential.updatedAtMs}
+      ON CONFLICT (user_id) DO UPDATE SET
+        id = excluded.id, secret_envelope = excluded.secret_envelope,
+        created_at_ms = excluded.created_at_ms
+      WHERE totp_factors.confirmed_at_ms IS NULL AND totp_factors.last_accepted_step IS NULL
+        AND totp_factors.created_at_ms <= ${expiredBeforeOrAt}
+        AND totp_factors.id <> excluded.id
+    `;
+    return count === 1;
+  });
 }

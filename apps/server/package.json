@@ -6,14 +6,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test:startup": "node --experimental-test-coverage --test-coverage-include=dist/infrastructure/offline-bootstrap.js --test-coverage-include=dist/cli/local-admin.js --test-coverage-lines=100 --test test/startup-lease.test.mjs test/offline-bootstrap.test.mjs test/local-admin.test.mjs && pnpm test:setup && pnpm test:sessions && pnpm test:password && pnpm test:totp",
+    "test:startup": "node --experimental-test-coverage --test-coverage-include=dist/infrastructure/offline-bootstrap.js --test-coverage-include=dist/cli/local-admin.js --test-coverage-lines=100 --test test/startup-lease.test.mjs test/offline-bootstrap.test.mjs test/local-admin.test.mjs && pnpm test:setup && pnpm test:sessions && pnpm test:auth-storage",
     "dev": "pnpm exec turbo run build --filter=@arrpilot/server... && node dist/main.js",
     "start": "node dist/main.js",
     "openapi": "node dist/print-openapi.js",
     "test:setup": "node --experimental-test-coverage --test-coverage-include=dist/infrastructure/local-bootstrap-session.js --test-coverage-include=dist/http/local-bootstrap-endpoint.js --test-coverage-include=dist/http/local-bootstrap-page.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/local-bootstrap-session.test.mjs",
     "test:sessions": "node --experimental-test-coverage --test-coverage-include=dist/application/resolve-web-session.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/web-session-lookup.test.mjs",
-    "test:password": "node --experimental-test-coverage --test-coverage-include=../../packages/database/dist/web-password-factor.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/web-password-check.test.mjs",
-    "test:totp": "node --experimental-test-coverage --test-coverage-include=../../packages/database/dist/web-totp-factor.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/web-totp-factor.test.mjs"
+    "test:auth-storage": "node --experimental-test-coverage --test-coverage-include=../../packages/database/dist/web-password-factor.js --test-coverage-include=../../packages/database/dist/web-totp-factor.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/web-password-check.test.mjs test/web-totp-factor.test.mjs"
   },
   "dependencies": {
     "@arrpilot/core": "workspace:*",

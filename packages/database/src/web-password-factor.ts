@@ -1,10 +1,17 @@
+import type { Buffer } from "node:buffer";
 import { performance } from "node:perf_hooks";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import {
   isSupportedPassword,
+  type SecretEnvelopeContext,
   verifyWebLoginPassword,
 } from "@arrpilot/security";
 import { PrismaClient } from "./generated/prisma/client.js";
+
+import {
+  insertPendingAdminTotp,
+  type PendingTotpMaterial,
+} from "./web-totp-factor.js";
 
 type ReadScoped = <T>(read: () => Promise<T>) => Promise<T>;
 
@@ -124,6 +131,7 @@ export function createAdminEnrollmentProofs(
   canonical: string,
   readScoped: ReadScoped,
   now = () => performance.now(),
+  wallNow = Date.now,
 ) {
   const entries = new WeakMap<
     AdminEnrollmentPasswordProof,
@@ -132,6 +140,7 @@ export function createAdminEnrollmentProofs(
       owner: ReturnType<typeof passwordOwner>;
       credential: CredentialSnapshot;
       startedAt: number;
+      stagedFactorId?: string;
     }
   >();
   const fresh = (startedAt: number) => {
@@ -165,6 +174,43 @@ export function createAdminEnrollmentProofs(
       ) as AdminEnrollmentPasswordProof;
       entries.set(proof, { ceremony, owner, credential, startedAt });
       return proof;
+    },
+
+    async stageTotp(
+      ceremony: object,
+      proof: AdminEnrollmentPasswordProof,
+      input: PendingTotpMaterial,
+      openEnvelope: (
+        envelope: string,
+        context: SecretEnvelopeContext,
+      ) => Buffer | null,
+    ): Promise<boolean> {
+      const entry = entries.get(proof);
+      if (entry === undefined || entry.ceremony !== ceremony || !input)
+        return false;
+      const { ownerId, factorId, secretEnvelope } = input;
+      if (ownerId !== entry.credential.userId) return false;
+      const canStage = () =>
+        entries.get(proof) === entry &&
+        entry.stagedFactorId === undefined &&
+        fresh(entry.startedAt);
+      return readScoped(async () => {
+        if (!canStage()) return false;
+        const saved = await insertPendingAdminTotp(
+          canonical,
+          { ownerId, factorId, secretEnvelope },
+          openEnvelope,
+          {
+            email: entry.owner.is.emailNormalized,
+            hash: entry.credential.passwordHash,
+            updatedAtMs: entry.credential.updatedAtMs,
+          },
+          canStage,
+          wallNow,
+        );
+        if (saved) entry.stagedFactorId = factorId;
+        return saved;
+      });
     },
 
     async recheck(
