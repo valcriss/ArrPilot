@@ -17,6 +17,7 @@ type Options = Parameters<typeof startLocalBootstrapTransport>[0];
 export function startLocalBootstrapEndpoint(
   options: Options,
   initialize: Initialize,
+  onCreatedAfterReply?: () => void,
 ) {
   return startLocalBootstrapTransport(options, async (request, response) => {
     const reply = (status: number) => {
@@ -40,6 +41,21 @@ export function startLocalBootstrapEndpoint(
       }
       if (response.destroyed) return;
       const outcome = await initialize(input.value);
+      if (outcome.kind === "created" && onCreatedAfterReply) {
+        if (response.destroyed) {
+          onCreatedAfterReply();
+          return;
+        }
+        // Stop even if the client disconnects after the write commits, but
+        // normally only after the response has been handed off to the socket.
+        const notify = () => {
+          response.off("finish", notify);
+          response.off("close", notify);
+          onCreatedAfterReply();
+        };
+        response.once("finish", notify);
+        response.once("close", notify);
+      }
       // A response must never include a credential, account ID, or diagnostic.
       reply(
         outcome.kind === "created"
