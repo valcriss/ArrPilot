@@ -83,8 +83,11 @@ Le module d’admission des futures mutations d’authentification distingue les
 connexions directes et un seul proxy HTTPS de confiance. Ce module n’ouvre
 aucune route et ne change pas l’écoute du serveur. En mode proxy, l’adresse IP
 réelle du pair TCP immédiat doit correspondre à l’une des adresses exactes
-déclarées (IPv4 ou IPv6). Les CIDR, la configuration Compose et les essais sur
-les reverse proxies restent à livrer.
+ou à l’un des réseaux CIDR déclarés (IPv4 ou IPv6). Déclarer l’adresse de
+réseau, sans bits hôte, et une plage minimale. Les adresses IPv4 rapportées
+par une socket IPv6 sont traitées comme IPv4 : déclarer leurs plages en IPv4.
+Les listes universelles sont refusées. La configuration Compose et les essais
+sur les reverse proxies restent à livrer.
 
 Le proxy de bord doit préserver le `Host` canonique, retirer les métadonnées de
 transfert reçues du client et écrire une seule valeur `X-Forwarded-Proto: https`
