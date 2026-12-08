@@ -10,8 +10,8 @@ paramètres ne correspondent pas au profil accepté ; elle compare ensuite
 les empreintes de même taille en temps constant.
 
 Les phrases de passe de 12 à 128 caractères Unicode sont acceptées sans
-règle de composition, suppression des espaces ni normalisation. Rien
-n’est stocké ou exposé pour l’instant, et aucun compte n’est créé.
+règle de composition, suppression des espaces ni normalisation. Ce module
+ne persiste lui-même rien et ne crée aucun compte.
 Avant l’authentification publique, il reste à mesurer le coût sur
 ARM64 et petit serveur, limiter la concurrence et les tentatives,
 et éviter de révéler si un compte existe.
@@ -25,10 +25,25 @@ Verification accepts only the supported format and cost before deriving
 anything, then compares equal-size digests in constant time.
 
 Passphrases are 12–128 Unicode characters, with no composition rules,
-trimming, or normalization. Nothing is stored or exposed yet, and no
-account is created. Before public login, measure cost on ARM64 and small
+trimming, or normalization. This module does not persist data or create an
+account itself. Before public login, measure cost on ARM64 and small
 servers, bound concurrency and attempts, and prevent account enumeration.
 
 [Node.js crypto](https://nodejs.org/download/release/latest-v24.x/docs/api/crypto.html#cryptoargon2algorithm-parameters-callback)
 · [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html)
 · [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+
+## Vérification de connexion / Login verification
+
+La vérification du mot de passe web est une opération interne distincte.
+Pour une phrase de passe admissible, un compte absent ou désactivé, une
+empreinte malformée ou une lecture indisponible passent par un calcul factice
+du même profil Argon2id. Son résultat ne valide jamais un compte. Cela réduit
+les écarts de travail cryptographique, sans garantir un temps de réponse
+identique. Il n’y a ni route, ni cookie, ni authentification complète à ce
+stade : les limites et le MFA doivent être appliqués avant de l’exposer.
+
+The private web password check runs the same bounded Argon2id work for a
+supported input when there is no usable account credential. A synthetic
+match never verifies an account. This is only a password factor, not a
+public sign-in flow, session, or authorization.
