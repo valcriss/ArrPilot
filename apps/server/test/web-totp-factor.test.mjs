@@ -772,12 +772,19 @@ test("only the correct live password proof and fresh OTP create a default sessio
   const { lease, vault, withDb, admin, input, step } = await enrolledFixture(t);
   const a = {},
     b = {};
-  const code = fixtureCodeAt(Date.now());
-  const [proof, another] = await Promise.all(
-    [a, b].map((attempt) =>
-      lease.issueWebLoginPasswordProof(attempt, loginEmail, input.password),
-    ),
+  // Startup deliberately refuses overlapping database reads. Prepare the
+  // two proofs serially, then compete for session creation using one code.
+  const proof = await lease.issueWebLoginPasswordProof(
+    a,
+    loginEmail,
+    input.password,
   );
+  const another = await lease.issueWebLoginPasswordProof(
+    b,
+    loginEmail,
+    input.password,
+  );
+  const code = fixtureCodeAt(Date.now());
   assert.ok(proof && another);
   assert.equal(
     await lease.completeWebLoginTotp(b, proof, code, vault.open),
