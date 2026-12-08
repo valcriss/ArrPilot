@@ -48,12 +48,15 @@ test("only the correct one-time code reserves the dedicated loopback listener", 
     assert.equal((await post(origin, { code: "wrong" })).status, 403);
     assert.equal(reserved.length, 0);
     const result = await post(origin, { code });
-    assert.deepEqual(result, {
-      status: 204,
-      cache: "no-store",
-      cookie: null,
-      body: "",
-    });
+    assert.equal(result.status, 200);
+    assert.equal(result.cache, "no-store");
+    assert.equal(result.cookie, null);
+    const response = JSON.parse(result.body);
+    assert.deepEqual(Object.keys(response), ["continuation"]);
+    assert.match(response.continuation, /^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(response.continuation, code);
+    assert.equal(listener.resume(code), null);
+    assert.equal(listener.resume(response.continuation), reserved[0]);
     assert.equal(reserved.length, 1);
     assert.equal(listener.authorizes(reserved[0]), true);
     assert.equal(listener.authorizes({}), false);
@@ -206,6 +209,49 @@ test("closing during a callback revokes the reservation and does not send succes
     await done.promise;
     assert.ok(admitted);
     assert.equal(listener.authorizes(admitted), false);
+  } finally {
+    await listener.close();
+  }
+});
+
+test("successful completion invalidates the continuation and the reservation", async () => {
+  let reservation;
+  const listener = await startLocalEnrollmentAdmissionTransport((value) => {
+    reservation = value;
+  });
+  const origin = loopback(listener);
+  try {
+    const code = listener.takeTerminalCode();
+    const { continuation } = JSON.parse((await post(origin, { code })).body);
+    assert.equal(listener.resume(continuation), reservation);
+    assert.equal(listener.finish({}), false);
+    assert.equal(listener.finish(reservation), true);
+    assert.equal(listener.resume(continuation), null);
+    assert.equal(listener.authorizes(reservation), false);
+    assert.equal((await post(origin, { code })).status, 403);
+  } finally {
+    await listener.close();
+  }
+});
+
+test("admission that expires before the callback returns does not disclose a continuation", async () => {
+  let now = 0;
+  let reservation;
+  const listener = await startLocalEnrollmentAdmissionTransport(
+    (admitted) => {
+      reservation = admitted;
+      now = 300_000;
+    },
+    undefined,
+    () => now,
+  );
+  try {
+    const code = listener.takeTerminalCode();
+    const response = await post(loopback(listener), { code });
+    assert.equal(response.status, 403);
+    assert.equal(response.body, "");
+    assert.ok(reservation);
+    assert.equal(listener.authorizes(reservation), false);
   } finally {
     await listener.close();
   }
