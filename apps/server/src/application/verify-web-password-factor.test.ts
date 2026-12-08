@@ -1,63 +1,44 @@
-import { hashPassword } from "@arrpilot/security";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { verifyWebPasswordFactor } from "./verify-web-password-factor.js";
 
-const password = "Fictitious password used only to test the dummy path";
+const password = "Fictitious password used only to test the private factor";
 const email = "  Fixture.Admin@Exämple.invalid ";
 const userId = "fixture-user";
-let passwordHash: string;
-beforeAll(async () => {
-  passwordHash = await hashPassword(password);
-});
 
 describe("the private web password factor", () => {
   it("uses the normalized email and returns only the account id and factor result", async () => {
-    const read = vi.fn(async () => ({ userId, isActive: true, passwordHash }));
-    expect(await verifyWebPasswordFactor({ email, password }, read)).toEqual({
+    const check = vi.fn(async () => ({ userId }));
+    expect(await verifyWebPasswordFactor({ email, password }, check)).toEqual({
       kind: "password_verified",
       userId,
     });
-    expect(read).toHaveBeenCalledExactlyOnceWith(
+    expect(check).toHaveBeenCalledExactlyOnceWith(
       "fixture.admin@xn--exmple-cua.invalid",
+      password,
     );
   });
 
-  it("rejects incorrect passwords, missing or disabled accounts, and corrupt credentials neutrally", async () => {
-    const read = vi.fn(async () => ({ userId, isActive: true, passwordHash }));
-    expect(
-      await verifyWebPasswordFactor({ email, password: password + "x" }, read),
-    ).toBeNull();
+  it("reports denial or repository failure neutrally", async () => {
     expect(
       await verifyWebPasswordFactor({ email, password }, async () => null),
     ).toBeNull();
     expect(
-      await verifyWebPasswordFactor({ email, password }, async () => ({
-        userId,
-        isActive: false,
-        passwordHash,
-      })),
-    ).toBeNull();
-    expect(
-      await verifyWebPasswordFactor({ email, password }, async () => ({
-        userId,
-        isActive: true,
-        passwordHash: "malformed",
-      })),
+      await verifyWebPasswordFactor({ email, password }, async () => {
+        throw new Error("Untrusted fixture detail");
+      }),
     ).toBeNull();
   });
 
-  it("runs a neutral fallback on repository failure and does not read on invalid input", async () => {
-    const read = vi.fn(async () => {
-      throw new Error("Untrusted fixture detail");
-    });
-    expect(await verifyWebPasswordFactor({ email, password }, read)).toBeNull();
-    read.mockClear();
+  it("passes no identity for invalid email and rejects inadmissible passwords", async () => {
+    const check = vi.fn(async () => ({ userId }));
     expect(
-      await verifyWebPasswordFactor({ email: "malformed", password }, read),
+      await verifyWebPasswordFactor({ email: "malformed", password }, check),
     ).toBeNull();
+    expect(check).toHaveBeenCalledExactlyOnceWith(null, password);
+    check.mockClear();
     expect(
-      await verifyWebPasswordFactor({ email, password: "short" }, read),
+      await verifyWebPasswordFactor({ email, password: "short" }, check),
     ).toBeNull();
-    expect(read).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
   });
 });

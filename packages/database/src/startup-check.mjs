@@ -75,6 +75,20 @@ export async function acquireStartupDatabase(databasePath) {
           .catch(() => null)
           .finally(() => key.fill(0));
       },
+      checkWebPasswordFactor: async (email, password) => {
+        try {
+          const { checkWebPasswordUnderStartupLease } =
+            await import("./web-password-factor.js");
+          return await checkWebPasswordUnderStartupLease(
+            lease.database,
+            scope.run,
+            email,
+            password,
+          );
+        } catch {
+          return null;
+        }
+      },
       commitFirstAdministrator: (input) =>
         scope.run(async () => {
           const { commitFirstAdministratorUnderStartupLease } =
