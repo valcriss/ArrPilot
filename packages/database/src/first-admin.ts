@@ -48,10 +48,34 @@ export async function hasPendingBootstrapProofUnderStartupLease(
   );
 }
 
-async function readPendingProof(
+/** For local startup only: the existing deadline, never a proof or account. */
+export async function readPendingBootstrapDeadlineUnderStartupLease(
+  canonical: string,
+): Promise<number | null> {
+  return runTransactionUnderVerifiedLease(
+    canonical,
+    "DATABASE_BOOTSTRAP_DEADLINE_CHECK_FAILED",
+    async (tx) => {
+      const state = await readPendingState(tx, Date.now, () => true);
+      return state === null ? null : Number(state.expiresAtMs);
+    },
+  );
+}
+
+function readPendingProof(
   tx: Prisma.TransactionClient,
   token: unknown,
   now: () => number,
+) {
+  return readPendingState(tx, now, (digest) =>
+    matchesBootstrapToken(token, digest),
+  );
+}
+
+async function readPendingState(
+  tx: Prisma.TransactionClient,
+  now: () => number,
+  acceptsDigest: (digest: string) => boolean,
 ) {
   const state = await tx.bootstrapState.findUnique({ where: { id: 1 } });
   if (
@@ -59,7 +83,8 @@ async function readPendingProof(
     state.completedAtMs !== null ||
     state.tokenDigest === null ||
     state.expiresAtMs === null ||
-    !matchesBootstrapToken(token, state.tokenDigest)
+    state.expiresAtMs > BigInt(Number.MAX_SAFE_INTEGER) ||
+    !acceptsDigest(state.tokenDigest)
   ) {
     return null;
   }
@@ -76,7 +101,7 @@ async function readPendingProof(
     return null;
   }
 
-  return { tokenDigest: state.tokenDigest, at };
+  return { tokenDigest: state.tokenDigest, expiresAtMs: state.expiresAtMs, at };
 }
 
 async function commitFirstAdministratorInTransaction(
