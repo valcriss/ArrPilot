@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { RequestListener } from "node:http";
 import type { localBootstrapPath } from "./local-bootstrap-endpoint.js";
 
-const css = `
+export const localSetupStyles = `
 :root{color-scheme:light dark;--surface:#fff;--bg:#f4f6fa;--ink:#172033;--muted:#4e5e75;--line:#dce3ed;--blue:#184ec6;--tint:#eaf1ff;--on-blue:#fff}
 @media(prefers-color-scheme:dark){:root{--surface:#19253a;--bg:#111a2b;--ink:#f4f7ff;--muted:#a9b8ce;--line:#34445e;--blue:#9fc4ff;--tint:#243a60;--on-blue:#101a2d}}
 *{box-sizing:border-box}
@@ -114,7 +114,7 @@ form.addEventListener("submit",async event=>{
     "frame-ancestors 'none'",
     "form-action 'none'",
     "connect-src 'self'",
-    "style-src " + hash(css),
+    "style-src " + hash(localSetupStyles),
     "script-src " + hash(script),
   ].join("; ");
   return (req, res) => {
@@ -137,7 +137,7 @@ form.addEventListener("submit",async event=>{
       "Cross-Origin-Resource-Policy": "same-origin",
     }).end(`<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${t.title} · ArrPilot</title>
-<style>${css}</style></head>
+<style>${localSetupStyles}</style></head>
 <body><header>ArrPilot</header><main><article><small>${t.badge}</small><h1>${t.title}</h1><p>${t.intro}</p>
 <noscript><p>${t.noscript}</p></noscript>
 <form method="post" autocomplete="off" data-mismatch="${t.mismatch}" data-rejected="${t.rejected}" data-limited="${t.limited}" data-offline="${t.offline}" data-done="${t.done}">

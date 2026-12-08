@@ -7,6 +7,7 @@ import {
 import type { createLocalTotpEnrollment } from "../application/local-totp-enrollment.js";
 import { readBoundedLocalJson } from "./local-bootstrap-json.js";
 import { startLocalBootstrapTransport } from "./local-bootstrap-transport.js";
+import { createLocalEnrollmentPage } from "./local-enrollment-page.js";
 import {
   createLocalEnrollmentRoutes,
   localEnrollmentBeginPath,
@@ -105,6 +106,12 @@ export async function startLocalEnrollmentAdmissionTransport(
           reply(503);
         }
       },
+      ceremony &&
+        createLocalEnrollmentPage({
+          admit: localEnrollmentAdmissionPath,
+          begin: localEnrollmentBeginPath,
+          confirm: localEnrollmentConfirmPath,
+        }),
     );
     // The supplied bind options always select the private transport.
     if (transport === null) throw new Error("Local enrollment unavailable");
