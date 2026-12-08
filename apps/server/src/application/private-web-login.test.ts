@@ -146,3 +146,68 @@ test("at most 256 incomplete challenges can occupy the service", async () => {
   expect(store.cancelWebLoginPasswordProof).toHaveBeenCalledTimes(256);
   await service.close();
 });
+
+test("binds browser tokens to distinct opaque proofs and returns a session once", async () => {
+  const store = fixture();
+  const open = () => null;
+  const service = createPrivateWebLogin(store, open, { now: () => 1 });
+  const a = (await service.beginBrowser(input))!;
+  const b = (await service.beginBrowser(input))!;
+  expect(a.remainingSeconds).toBe(120);
+  expect(a.token).toMatch(/^wc1_/);
+  expect(b.token).not.toBe(a.token);
+  const aProof = store.issueWebLoginPasswordProof.mock.calls[0]![0];
+  const bProof = store.issueWebLoginPasswordProof.mock.calls[1]![0];
+  expect(aProof).not.toBe(bProof);
+  expect(
+    await service.completeBrowser(
+      input.peerIp,
+      "ws1_" + a.token.slice(4),
+      "123456",
+    ),
+  ).toBeNull();
+  expect(
+    await service.completeBrowser(input.peerIp, b.token, "123456"),
+  ).toEqual(valid);
+  expect(store.completeWebLoginTotp).toHaveBeenLastCalledWith(
+    bProof,
+    proof,
+    "123456",
+    open,
+  );
+  expect(
+    await service.completeBrowser(input.peerIp, b.token, "123456"),
+  ).toBeNull();
+  expect(
+    await service.completeBrowser(input.peerIp, a.token, "123456"),
+  ).toEqual(valid);
+  expect(store.completeWebLoginTotp).toHaveBeenLastCalledWith(
+    aProof,
+    proof,
+    "123456",
+    open,
+  );
+  await service.close();
+});
+
+test("cancelled, expired and closed browser challenges cannot reach the second factor", async () => {
+  let now = 1;
+  const store = fixture();
+  const service = createPrivateWebLogin(store, () => null, { now: () => now });
+  const a = (await service.beginBrowser(input))!;
+  const b = (await service.beginBrowser(input))!;
+  await service.cancelBrowser(a.token);
+  expect(
+    await service.completeBrowser(input.peerIp, a.token, "123456"),
+  ).toBeNull();
+  now = 120_001;
+  expect(
+    await service.completeBrowser(input.peerIp, b.token, "123456"),
+  ).toBeNull();
+  const c = (await service.beginBrowser(input))!;
+  await service.close();
+  expect(
+    await service.completeBrowser(input.peerIp, c.token, "123456"),
+  ).toBeNull();
+  expect(store.completeWebLoginTotp).not.toHaveBeenCalled();
+});
