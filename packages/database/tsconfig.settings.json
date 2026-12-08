@@ -14,6 +14,7 @@
     "src/index.mjs",
     "src/issue-bootstrap-token.ts",
     "src/web-session-reader.ts",
-    "src/web-password-factor.ts"
+    "src/web-password-factor.ts",
+    "src/web-totp-factor.ts"
   ]
 }
