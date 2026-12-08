@@ -153,6 +153,33 @@ export function assertDatabaseSchema(databasePath) {
         sessionDigestColumn[0]?.name === "token_digest",
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(table.get("totp_factors"), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT id, user_id, secret_envelope, created_at_ms, confirmed_at_ms, last_accepted_step FROM totp_factors LIMIT 0",
+    );
+    const totpOwnerIndex = db
+      .prepare(
+        `SELECT name FROM pragma_index_list('totp_factors')
+       WHERE name = 'totp_factors_user_id_key' AND "unique" = 1 AND partial = 0`,
+      )
+      .get();
+    const totpOwnerColumn = db
+      .prepare("SELECT name FROM pragma_index_info('totp_factors_user_id_key')")
+      .all();
+    const totpForeignKey = db
+      .prepare(
+        `SELECT 1 FROM pragma_foreign_key_list('totp_factors')
+      WHERE "from" = 'user_id' AND "table" = 'user_accounts' AND "to" = 'id'
+      AND on_delete = 'CASCADE' AND on_update = 'RESTRICT'`,
+      )
+      .get();
+    requireSchema(
+      totpOwnerIndex &&
+        totpOwnerColumn.length === 1 &&
+        totpOwnerColumn[0]?.name === "user_id" &&
+        totpForeignKey,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",
