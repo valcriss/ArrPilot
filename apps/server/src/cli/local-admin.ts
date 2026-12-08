@@ -1,30 +1,41 @@
 import { issueOfflineBootstrapToken } from "@arrpilot/database";
 import { readDatabaseFile } from "../config.js";
+import { runLocalBootstrapServe } from "./local-bootstrap-serve.js";
 
 type Console = Readonly<{
   isTerminal: boolean;
+  isInputTerminal?: boolean;
   stdout: (message: string) => void;
   stderr: (message: string) => void;
 }>;
 
-const usage = "Usage: node apps/server/dist/local-admin.js bootstrap-token\n";
+const usage =
+  "Usage: node apps/server/dist/local-admin.js <bootstrap-token|bootstrap-serve>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
   io: Console,
+  signal?: AbortSignal,
 ): Promise<number> {
   if (argv.length === 1 && argv[0] === "--help") {
     io.stdout(usage);
     return 0;
   }
-  if (argv.length !== 1 || argv[0] !== "bootstrap-token") {
+  const command = argv[0];
+  if (
+    argv.length !== 1 ||
+    (command !== "bootstrap-token" && command !== "bootstrap-serve")
+  ) {
     // Don't echo arguments: someone may have accidentally pasted a credential.
     io.stderr(usage);
     return 2;
   }
-  if (!io.isTerminal) {
-    io.stderr("Token output requires an interactive terminal.\n");
+  if (
+    !io.isTerminal ||
+    (command === "bootstrap-serve" && !io.isInputTerminal)
+  ) {
+    io.stderr("This command requires an interactive terminal.\n");
     return 2;
   }
 
@@ -37,6 +48,10 @@ export async function runLocalAdmin(
   if (databaseFile === undefined) {
     io.stderr("Set ARRPILOT_DATABASE_FILE to an absolute local path.\n");
     return 2;
+  }
+
+  if (command === "bootstrap-serve") {
+    return runLocalBootstrapServe(databaseFile, io, signal);
   }
 
   let result: Awaited<ReturnType<typeof issueOfflineBootstrapToken>>;

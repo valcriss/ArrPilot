@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,7 @@ function consoleCapture(isTerminal = true) {
     err,
     io: {
       isTerminal,
+      isInputTerminal: isTerminal,
       stdout: (line) => out.push(line),
       stderr: (line) => err.push(line),
     },
@@ -84,14 +86,16 @@ test("compiled CLI refuses piped stdout without changing the pending proof", asy
   const entry = fileURLToPath(
     new URL("../dist/local-admin.js", import.meta.url),
   );
-  const result = spawnSync(process.execPath, [entry, "bootstrap-token"], {
-    encoding: "utf8",
-    env: { ...process.env, ...env },
-    timeout: 10_000,
-  });
-  assert.equal(result.status, 2);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /interactive terminal/);
+  for (const command of ["bootstrap-token", "bootstrap-serve"]) {
+    const result = spawnSync(process.execPath, [entry, command], {
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+      timeout: 10_000,
+    });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /interactive terminal/);
+  }
   assert.equal(digest(), null);
 });
 
@@ -160,3 +164,105 @@ test("database and output failures are sanitized and use a nonzero exit code", a
   assert.match(badOutput.err.join(""), /Token output failed/);
   assert.equal(typeof digest(), "string");
 });
+
+test("bootstrap-serve requires a private interactive input and an already issued token", async (t) => {
+  const { env, digest } = await fixture(t);
+  const c = consoleCapture();
+  assert.equal(
+    await runLocalAdmin(["bootstrap-serve", "fixture-extra-secret"], env, c.io),
+    2,
+  );
+  assert.equal(
+    await runLocalAdmin(["bootstrap-serve"], env, {
+      ...c.io,
+      isInputTerminal: false,
+    }),
+    2,
+  );
+  assert.equal(await runLocalAdmin(["bootstrap-serve"], env, c.io), 1);
+  assert.match(c.err.join(""), /No active first-run token/);
+  assert.doesNotMatch(c.err.join(""), /fixture-extra-secret|fixture\.db/);
+  assert.equal(c.out.length, 0);
+  assert.equal(digest(), null);
+});
+
+test("bootstrap-serve discards output errors and releases SQLite without rotating the token", async (t) => {
+  const { env, file, digest } = await fixture(t);
+  const issued = consoleCapture();
+  assert.equal(await runLocalAdmin(["bootstrap-token"], env, issued.io), 0);
+  const before = digest();
+  const c = consoleCapture();
+  assert.equal(
+    await runLocalAdmin(["bootstrap-serve"], env, {
+      ...c.io,
+      stdout: () => {
+        throw new Error("Fictitious output detail");
+      },
+    }),
+    1,
+  );
+  assert.deepEqual(c.err, [
+    "The local setup session could not be completed.\n",
+  ]);
+  assert.equal(digest(), before);
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  await lease.release();
+});
+
+test(
+  "compiled bootstrap-serve prints only loopback in a PTY and drains on SIGTERM",
+  { skip: process.platform !== "linux", timeout: 15_000 },
+  async (t) => {
+    const { env, file, digest } = await fixture(t);
+    const issued = consoleCapture();
+    assert.equal(await runLocalAdmin(["bootstrap-token"], env, issued.io), 0);
+    const before = digest();
+    const entry = fileURLToPath(
+      new URL("../dist/local-admin.js", import.meta.url),
+    );
+    // The test wrapper prints its own PID, then execs the CLI so the test
+    // can signal the CLI directly without relying on the wrapper to forward.
+    const child = spawn(
+      "script",
+      [
+        "-qefc",
+        'printf "%s\\n" "$$"; exec "$ARRPILOT_FIXTURE_NODE" "$ARRPILOT_FIXTURE_ENTRY" bootstrap-serve',
+        "/dev/null",
+      ],
+      {
+        env: {
+          ...process.env,
+          ...env,
+          ARRPILOT_FIXTURE_NODE: process.execPath,
+          ARRPILOT_FIXTURE_ENTRY: entry,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    const exited = once(child, "close");
+    t.after(() => {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGTERM");
+    });
+    let capture = "";
+    let seen = false;
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      capture += chunk;
+      const match = /^(\d+)\r?\nhttp:\/\/127\.0\.0\.1:(\d+)\r?\n/.exec(capture);
+      if (match && !seen) {
+        seen = true;
+        process.kill(Number(match[1]), "SIGTERM");
+      }
+    });
+    const [exitCode, signal] = await exited;
+    assert.equal(exitCode, 0);
+    assert.equal(signal, null);
+    assert.match(capture, /^\d+\r?\nhttp:\/\/127\.0\.0\.1:\d+\r?\n$/);
+    assert.equal(digest(), before);
+    const lease = await acquireStartupDatabase(file);
+    assert.equal(lease.status, "verified");
+    await lease.release();
+  },
+);

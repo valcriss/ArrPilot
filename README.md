@@ -40,5 +40,17 @@ node apps/server/dist/local-admin.js bootstrap-token
 The token is displayed once, expires after 15 minutes, and replaces any previous
 pending token. Only its digest and expiration are stored. Do not pipe or
 redirect the command, use a recorded or shared terminal, or paste its output
-into logs, shell arguments or chat. This is a development command only; there
-is not yet a web bootstrap wizard or a production CLI package.
+into logs, shell arguments or chat.
+
+For local integration development only, run the following separately in an
+interactive terminal while the token is still active:
+
+```sh
+node apps/server/dist/local-admin.js bootstrap-serve
+```
+
+This prints only the temporary loopback origin. It refuses redirection and
+does not start the main server. It stops on Ctrl+C, at the existing token's
+expiry, or once the administrator is created. Do not proxy or publish this
+listener. The command does not yet serve a web wizard and is not a production
+CLI package.
