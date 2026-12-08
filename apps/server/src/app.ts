@@ -4,6 +4,7 @@ import type {
   StartupDatabaseCheck,
 } from "@arrpilot/database";
 import Fastify from "fastify";
+import { createStartupAdministratorService } from "./application/initialize-administrator.js";
 import { registerHttpContext } from "./http/context.js";
 import { handleHttpError, registerHttpErrors } from "./http/errors.js";
 import { httpContracts } from "./http/contracts.js";
@@ -24,9 +25,14 @@ export function buildApp(
     frameworkErrors: handleHttpError,
   });
 
-  // Internal snapshot; no public route serializes it.
-  const installation: { settings: InstallationSettings | null } = {
+  // Internal only; no public route or startup observer receives this capability.
+  type BootstrapService = ReturnType<typeof createStartupAdministratorService>;
+  const installation: {
+    settings: InstallationSettings | null;
+    initializeAdministrator: BootstrapService["initialize"] | null;
+  } = {
     settings: null,
+    initializeAdministrator: null,
   };
   app.decorate("arrpilotInstallation", installation);
 
@@ -37,7 +43,12 @@ export function buildApp(
       return acquireStartupDatabase(databaseFile);
     };
     let startup: ReturnType<typeof loadDatabase> | undefined;
+    let bootstrap: BootstrapService | undefined;
+    let closing = false;
     app.addHook("onClose", async () => {
+      closing = true;
+      bootstrap?.stop();
+      installation.initializeAdministrator = null;
       // If startup failed or timed out, don't abandon a lease obtained later.
       const result = await startup?.catch(() => undefined);
       if (result?.status === "verified") await result.release();
@@ -46,6 +57,13 @@ export function buildApp(
       const result = await (startup = loadDatabase());
       if (result.status === "verified") {
         installation.settings = result.settings;
+        if (!closing) {
+          bootstrap = createStartupAdministratorService(
+            result.hasPendingBootstrapProof,
+            result.commitFirstAdministrator,
+          );
+          installation.initializeAdministrator = bootstrap.initialize;
+        }
         onDatabaseCheck?.({ status: "verified", settings: result.settings });
       } else {
         onDatabaseCheck?.(result);

@@ -19,6 +19,8 @@ type CommitAdministrator = (
   }>,
 ) => Promise<{ id: string } | null>;
 
+type CheckBootstrapProof = (token: string) => Promise<boolean>;
+
 type BootstrapResult =
   | { kind: "created"; id: string }
   | { kind: "rejected" }
@@ -27,11 +29,13 @@ type BootstrapResult =
 /**
  * Internal only. The supplied repository must check and consume the token
  * atomically. Format validation is not authorization or admission control for
- * HTTP. No database lock is acquired until Argon2id has finished.
+ * HTTP. Any preliminary proof check is read-only and does not replace the
+ * atomic check. The write transaction starts after Argon2id has finished.
  */
 export async function initializeAdministrator(
   { email, password, token }: BootstrapInput,
   commit: CommitAdministrator,
+  check?: CheckBootstrapProof,
 ): Promise<BootstrapResult> {
   const identity = normalizeAccountEmail(email);
   if (
@@ -43,6 +47,7 @@ export async function initializeAdministrator(
   }
 
   try {
+    if (check && !(await check(token))) return { kind: "rejected" };
     const passwordHash = await hashPassword(password);
     const account = await commit({
       emailNormalized: identity.key,
@@ -57,4 +62,39 @@ export async function initializeAdministrator(
     // to the caller. A future transport must not log inputs or hashes either.
     return { kind: "unavailable" };
   }
+}
+
+/** One active attempt per running installation. Not an HTTP admission policy. */
+export function createStartupAdministratorService(
+  check: CheckBootstrapProof,
+  commit: CommitAdministrator,
+) {
+  let active = false;
+  let stopped = false;
+
+  return {
+    async initialize(input: BootstrapInput): Promise<BootstrapResult> {
+      if (stopped || active) return { kind: "unavailable" };
+      active = true;
+      try {
+        return await initializeAdministrator(
+          input,
+          (prepared) => {
+            if (stopped) throw new Error("Bootstrap service stopped");
+            return commit(prepared);
+          },
+          async (token) => {
+            const valid = await check(token);
+            if (stopped) throw new Error("Bootstrap service stopped");
+            return valid;
+          },
+        );
+      } finally {
+        active = false;
+      }
+    },
+    stop() {
+      stopped = true;
+    },
+  };
 }
