@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { demoMoviesPath } from "@arrpilot/core";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
 import { readBoundedLocalJson } from "./local-bootstrap-json.js";
 import {
@@ -86,6 +87,7 @@ export function createLocalWebLoginRoutes(
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
     readSeries?: () => unknown;
+    readMovies?: () => unknown;
     page?: Readonly<{
       html: string;
       assets: ReadonlyMap<
@@ -95,7 +97,7 @@ export function createLocalWebLoginRoutes(
     }>;
   }>,
 ) {
-  const { port, login, resolveSession, readSeries, page } = options;
+  const { port, login, resolveSession, readSeries, readMovies, page } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid demo port");
   const authority = "127.0.0.1:" + port;
@@ -164,15 +166,19 @@ export function createLocalWebLoginRoutes(
       }
       if (
         request.method === "GET" &&
-        (request.url === status || request.url === localDemoSeriesPath)
+        (request.url === status ||
+          request.url === localDemoSeriesPath ||
+          request.url === demoMoviesPath)
       ) {
         const token = cookies.read("session", request.rawHeaders);
         if (token === null || (await resolveSession(token)) === null)
           return reply(response, 401);
-        if (request.url === localDemoSeriesPath) {
-          return readSeries === undefined
+        if (request.url !== status) {
+          const reader =
+            request.url === localDemoSeriesPath ? readSeries : readMovies;
+          return reader === undefined
             ? reply(response, 404)
-            : reply(response, 200, undefined, readSeries());
+            : reply(response, 200, undefined, reader());
         }
         return reply(response, 204);
       }

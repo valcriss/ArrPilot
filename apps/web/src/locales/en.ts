@@ -1,4 +1,13 @@
 export default {
+  radarrFixtureTitle: "Radarr demo movies",
+  radarrFixtureIntro: "Browse the read-only test movies.",
+  radarrFixtureLoading: "Loading test movies…",
+  radarrFixtureError: "The test movies are not available.",
+  radarrFixtureFile: "File",
+  radarrFixtureMonitored: "Monitored",
+  radarrFixtureUnmonitored: "Not monitored",
+  radarrFixtureAvailable: "Available",
+  radarrFixtureMissing: "Missing",
   sonarrFixtureTitle: "Sonarr demo series",
   sonarrFixtureIntro: "Browse the read-only test series.",
   sonarrFixtureNote: "Synthetic data, shared with the MCP tool.",

@@ -22,7 +22,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(ready.done).toBe(false);
     const demo = JSON.parse(ready.value);
     const path = demo.url + "/api/v1/demo/series";
+    const moviesPath = demo.url + "/api/v1/demo/movies";
     expect((await request.get(path)).status()).toBe(401);
+    expect((await request.get(moviesPath)).status()).toBe(401);
     expect((await request.post(demo.mcpUrl, { data: {} })).status()).toBe(401);
 
     await page.goto(demo.url);
@@ -80,6 +82,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const tools = await mcp("tools/list", {}, 2);
     expect(tools.result.tools.map((tool) => tool.name)).toEqual([
       "list_library_series",
+      "list_library_movies",
     ]);
     const data = await mcp(
       "tools/call",
@@ -87,6 +90,25 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       3,
     );
     expect(data.result.structuredContent).toEqual(web);
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Films Radarr de démonstration" }),
+    ).toBeVisible();
+    await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
+    const moviesResponse = await page.request.get(moviesPath);
+    expect(moviesResponse.status()).toBe(200);
+    const webMovies = await moviesResponse.json();
+    for (const movie of webMovies.movies) {
+      const row = page.getByRole("row").filter({ hasText: movie.title });
+      await expect(row).toContainText(movie.hasFile ? "Disponible" : "Absent");
+    }
+    const movieData = await mcp(
+      "tools/call",
+      { name: "list_library_movies", arguments: {} },
+      4,
+    );
+    expect(movieData.result.structuredContent).toEqual(webMovies);
+
     expect((await request.get(path)).status()).toBe(401);
     const cookies = await page.context().cookies();
     expect(cookies.map((cookie) => cookie.name)).toEqual([

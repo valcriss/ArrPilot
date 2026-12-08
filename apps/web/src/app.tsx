@@ -10,7 +10,7 @@ import {
   type Message,
 } from "./i18n";
 
-import { DemoSeriesPanel } from "./demo-series-panel";
+import { DemoCataloguePanel } from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
 
 const pages = {
@@ -98,7 +98,13 @@ function McpPanel({ t }: { t: Copy }) {
   );
 }
 
-export function App({ sonarrFixture = false }: { sonarrFixture?: boolean }) {
+export function App({
+  sonarrFixture = false,
+  radarrFixture = false,
+}: {
+  sonarrFixture?: boolean;
+  radarrFixture?: boolean;
+}) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
   useEffect(() => {
@@ -112,6 +118,7 @@ export function App({ sonarrFixture = false }: { sonarrFixture?: boolean }) {
   const [query, setQuery] = useState("");
   const content = useRef<HTMLElement>(null);
   const fixtureSeriesPage = sonarrFixture && page === "series";
+  const fixtureMoviesPage = radarrFixture && page === "movies";
   const cataloguePage = page === "movies" || page === "series";
   const view = readDemo(scenario, cataloguePage ? "all" : instance);
   const scopedInstances = view.instances.filter(
@@ -227,7 +234,13 @@ export function App({ sonarrFixture = false }: { sonarrFixture?: boolean }) {
               <p className="eyebrow"> {t("mediaConsole")} </p>
               <h1>{t(pages[page][0])}</h1>
               <p className="sub">
-                {t(fixtureSeriesPage ? "sonarrFixtureIntro" : pages[page][1])}
+                {t(
+                  fixtureSeriesPage
+                    ? "sonarrFixtureIntro"
+                    : fixtureMoviesPage
+                      ? "radarrFixtureIntro"
+                      : pages[page][1],
+                )}
               </p>
             </div>
             {scenario !== "empty" && !cataloguePage && page !== "mcp" && (
@@ -355,8 +368,13 @@ export function App({ sonarrFixture = false }: { sonarrFixture?: boolean }) {
                   />
                 </label>
               </div>
-              {fixtureSeriesPage ? (
-                <DemoSeriesPanel t={t} query={query} />
+              {fixtureSeriesPage || fixtureMoviesPage ? (
+                <DemoCataloguePanel
+                  key={page}
+                  kind={fixtureMoviesPage ? "movies" : "series"}
+                  t={t}
+                  query={query}
+                />
               ) : (
                 <Panel
                   title={t("demoCatalogue")}

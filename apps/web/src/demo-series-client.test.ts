@@ -30,7 +30,7 @@ test("do not display arbitrary data for missing session or malformed response", 
   );
   const signal = new AbortController().signal;
   await expect(fetchDemoSeries(signal)).rejects.toThrow(
-    /^Unable to load demo series$/,
+    /^Unable to load demo catalogue$/,
   );
   await expect(fetchDemoSeries(signal)).rejects.toThrow(
     /^Invalid demo series response$/,
