@@ -21,6 +21,7 @@ type Admission = NonNullable<
 export async function startLocalEnrollmentAdmissionTransport(
   onReserved: (reservation: Admission) => void | Promise<void>,
   expiresInMs = localEnrollmentAdmissionLifetimeMs,
+  monotonicNow?: () => number,
 ) {
   if (
     !Number.isSafeInteger(expiresInMs) ||
@@ -29,7 +30,7 @@ export async function startLocalEnrollmentAdmissionTransport(
   ) {
     throw new RangeError("Invalid local enrollment lifetime");
   }
-  const admission = createLocalEnrollmentAdmission();
+  const admission = createLocalEnrollmentAdmission(monotonicNow);
   try {
     const transport = await startLocalBootstrapTransport(
       { host: "127.0.0.1", port: 0 },
@@ -67,8 +68,21 @@ export async function startLocalEnrollmentAdmissionTransport(
             reply(403);
             return;
           }
+          response.once("close", () => {
+            if (!response.writableFinished) admission.close();
+          });
           await onReserved(reservation);
-          reply(admission.authorizes(reservation) ? 204 : 403);
+          const continuation = admission.issueContinuation(reservation);
+          if (continuation === null) {
+            reply(403);
+            return;
+          }
+          response
+            .writeHead(200, {
+              "Content-Type": "application/json; charset=utf-8",
+              "X-Content-Type-Options": "nosniff",
+            })
+            .end(JSON.stringify({ continuation }));
         } catch {
           admission.close();
           reply(503);
@@ -90,6 +104,8 @@ export async function startLocalEnrollmentAdmissionTransport(
       port: transport.port,
       takeTerminalCode: admission.takeTerminalCode,
       authorizes: admission.authorizes,
+      resume: admission.resume,
+      finish: admission.finish,
       close,
     });
   } catch (error) {
