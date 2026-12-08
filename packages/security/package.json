@@ -17,6 +17,6 @@
     }
   },
   "scripts": {
-    "test": "node --experimental-test-coverage --test-coverage-include=src/password-hash.mjs --test-coverage-include=src/bootstrap-token.mjs --test-coverage-include=src/web-session-token.mjs --test-coverage-lines=85 --test test/*.test.mjs"
+    "test": "node --experimental-test-coverage --test-coverage-include=src/password-hash.mjs --test-coverage-include=src/bootstrap-token.mjs --test-coverage-include=src/web-session-token.mjs --test-coverage-include=src/secret-envelope.mjs --test-coverage-lines=85 --test test/*.test.mjs"
   }
 }
