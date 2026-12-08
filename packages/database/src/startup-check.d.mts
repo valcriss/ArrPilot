@@ -41,6 +41,10 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly readWebSession: (
         digest: unknown,
       ) => Promise<WebSessionSnapshot | null>;
+      readonly checkWebPasswordFactor: (
+        normalizedEmail: string | null,
+        password: unknown,
+      ) => Promise<{ userId: string } | null>;
       readonly hasPendingBootstrapProof: (token: unknown) => Promise<boolean>;
       readonly commitFirstAdministrator: (
         input: FirstAdminInput,

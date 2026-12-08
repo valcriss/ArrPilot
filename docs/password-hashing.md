@@ -47,3 +47,10 @@ The private web password check runs the same bounded Argon2id work for a
 supported input when there is no usable account credential. A synthetic
 match never verifies an account. This is only a password factor, not a
 public sign-in flow, session, or authorization.
+
+En SQLite, l’empreinte reste dans le module privé. Le serveur lit le compte
+actif avec le verrou de démarrage, libère le créneau de lecture pendant
+Argon2id, puis revérifie le même compte et la même empreinte sous ce verrou
+avant de confirmer le facteur. Les lectures échouent à la fermeture ou si
+le compte a changé. Aucun résultat de cette vérification ne crée de session
+ni ne donne accès à l’application.
