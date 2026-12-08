@@ -76,3 +76,20 @@ cannot assert an actor, delegation or permissions. The shared type in
 `@arrpilot/core` is independent of Fastify. It describes future user and
 system actors without creating them for anonymous requests. It adds no
 authentication or authorization.
+
+### Contrôle interne de l’origine Web derrière un proxy
+
+Le module d’admission des futures mutations d’authentification distingue les
+connexions directes et un seul proxy HTTPS de confiance. Ce module n’ouvre
+aucune route et ne change pas l’écoute du serveur. En mode proxy, l’adresse IP
+réelle du pair TCP immédiat doit correspondre à l’une des adresses exactes
+déclarées (IPv4 ou IPv6). Les CIDR, la configuration Compose et les essais sur
+les reverse proxies restent à livrer.
+
+Le proxy de bord doit préserver le `Host` canonique, retirer les métadonnées de
+transfert reçues du client et écrire une seule valeur `X-Forwarded-Proto: https`
+et un seul `X-Forwarded-For` contenant uniquement l’adresse IP du client qu’il a
+observée. Ne pas ajouter le client à une chaîne apportée par la requête.
+`Forwarded`, `Via`, `X-Real-IP` et les autres `X-Forwarded-*` ne sont pas
+acceptés pour ces mutations. L’origine du navigateur est vérifiée séparément.
+La future configuration devra empêcher tout autre accès au port d’amont.
