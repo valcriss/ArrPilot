@@ -1,4 +1,11 @@
 export default {
+  sonarrFixtureTitle: "Sonarr demo series",
+  sonarrFixtureIntro: "Browse the read-only test series.",
+  sonarrFixtureNote: "Synthetic data, shared with the MCP tool.",
+  sonarrFixtureLoading: "Loading test series…",
+  sonarrFixtureError: "The test series are not available.",
+  sonarrFixtureMonitored: "Monitored",
+  sonarrFixtureUnmonitored: "Not monitored",
   overview: "Overview",
   overviewNote: "See transfers, instance health and alerts at a glance.",
   movies: "Movies",

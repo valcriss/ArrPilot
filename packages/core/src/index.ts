@@ -5,3 +5,9 @@ export {
   type ExecutionContext,
   type InteractiveSource,
 } from "./execution-context.js";
+export {
+  demoSeriesPath,
+  readDemoSeriesResult,
+  type DemoSeries,
+  type DemoSeriesResult,
+} from "./demo-series.js";

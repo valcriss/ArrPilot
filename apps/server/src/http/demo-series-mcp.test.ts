@@ -1,0 +1,89 @@
+import { expect, test } from "vitest";
+import { buildApp } from "../app.js";
+import { readDemoSeries } from "../application/demo-series.js";
+import { createDemoSeriesMcpHandler } from "./demo-series-mcp.js";
+
+test("the hosted MCP protocol lists and reads the same fixed series as the Web service", async () => {
+  const handler = createDemoSeriesMcpHandler();
+  const version = "2025-11-25";
+  async function call(method: string, params?: unknown) {
+    const response = await handler.fetch(
+      new Request("http://127.0.0.1:31437/mcp", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": version,
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const body = await response.text();
+      const data = body.split("\n").find((line) => line.startsWith("data: "));
+      if (!data) throw new Error("Missing MCP event data");
+      return JSON.parse(data.slice(6)) as unknown;
+    }
+    return response.json();
+  }
+  try {
+    expect(
+      await call("initialize", {
+        protocolVersion: version,
+        capabilities: {},
+        clientInfo: { name: "fixture-test", version: "1.0.0" },
+      }),
+    ).toMatchObject({
+      result: { protocolVersion: version, capabilities: { tools: {} } },
+    });
+    const listing = await call("tools/list");
+    expect(listing).toMatchObject({
+      result: {
+        tools: [
+          {
+            name: "list_library_series",
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+        ],
+      },
+    });
+    const args = { name: "list_library_series", arguments: {} };
+    const result = await call("tools/call", args);
+    expect(result).toMatchObject({
+      result: {
+        structuredContent: readDemoSeries(),
+        content: [{ type: "text", text: JSON.stringify(readDemoSeries()) }],
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("tvdbId");
+    expect(
+      await call("tools/call", { ...args, arguments: { monitored: true } }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(
+      await call("tools/call", { ...args, name: "change_series" }),
+    ).not.toHaveProperty("result.structuredContent");
+  } finally {
+    await handler.close();
+  }
+});
+
+test("the default app does not mount either of the demo transports", async () => {
+  const server = buildApp();
+  try {
+    expect(
+      (await server.inject({ method: "GET", url: "/api/v1/demo/series" }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (await server.inject({ method: "POST", url: "/mcp", payload: {} }))
+        .statusCode,
+    ).toBe(404);
+  } finally {
+    await server.close();
+  }
+});

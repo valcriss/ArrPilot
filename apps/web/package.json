@@ -12,18 +12,19 @@
     "build:storybook": "storybook build --output-dir ../../packages/ui/dist/storybook"
   },
   "dependencies": {
+    "@arrpilot/core": "workspace:*",
+    "@arrpilot/ui": "workspace:*",
     "i18next": "27.2.11",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "@arrpilot/ui": "workspace:*"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@storybook/addon-a11y": "11.0.2",
+    "@storybook/react-vite": "11.0.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "storybook": "11.0.2",
     "typescript": "6.0.3",
-    "vite": "8.4.1",
-    "@storybook/react-vite": "11.0.2",
-    "@storybook/addon-a11y": "11.0.2",
-    "storybook": "11.0.2"
+    "vite": "8.4.1"
   }
 }

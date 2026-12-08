@@ -1,4 +1,11 @@
 export default {
+  sonarrFixtureTitle: "Séries Sonarr de démonstration",
+  sonarrFixtureIntro: "Consulte les séries de test en lecture seule.",
+  sonarrFixtureNote: "Données fictives, identiques à celles de l’outil MCP.",
+  sonarrFixtureLoading: "Chargement des séries de test…",
+  sonarrFixtureError: "Les séries de test ne sont pas disponibles.",
+  sonarrFixtureMonitored: "Suivie",
+  sonarrFixtureUnmonitored: "Non suivie",
   overview: "Vue d’ensemble",
   overviewNote:
     "Retrouve les transferts, l’état des instances et les points à surveiller.",
