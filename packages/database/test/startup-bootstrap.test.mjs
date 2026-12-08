@@ -79,6 +79,7 @@ test("expiry stays fail-closed and shutdown drains a registered SQLite transacti
   const firstStartup = await acquireStartupDatabase(file);
   assert.equal(firstStartup.status, "verified");
   try {
+    assert.equal(await firstStartup.readPendingBootstrapDeadline(), null);
     assert.equal(
       await firstStartup.hasPendingBootstrapProof(expired.token),
       false,
@@ -146,6 +147,12 @@ test("admission checks only pending proof, never consume it, and reject after cl
   const lease = await acquireStartupDatabase(file);
   assert.equal(lease.status, "verified");
   try {
+    const deadline = lease.readPendingBootstrapDeadline();
+    await assert.rejects(lease.readPendingBootstrapDeadline(), {
+      code: "DATABASE_STARTUP_OPERATION_BUSY",
+    });
+    assert.equal(await deadline, proof.expiresAtMs);
+    assert.equal(await lease.readPendingBootstrapDeadline(), proof.expiresAtMs);
     assert.equal(await lease.hasPendingBootstrapProof(null), false);
     assert.equal(
       await lease.hasPendingBootstrapProof(createBootstrapToken().token),
@@ -157,10 +164,65 @@ test("admission checks only pending proof, never consume it, and reject after cl
       await lease.commitFirstAdministrator({ ...input, token: proof.token }),
     );
     assert.equal(await lease.hasPendingBootstrapProof(proof.token), false);
+    assert.equal(await lease.readPendingBootstrapDeadline(), null);
   } finally {
     await lease.release();
   }
   await assert.rejects(lease.hasPendingBootstrapProof(proof.token), {
     code: "DATABASE_STARTUP_LEASE_CLOSED",
   });
+});
+
+test("local startup does not see a deadline without a token or with a pre-existing account", async (t) => {
+  const { file } = await fixture(t);
+  const empty = await acquireStartupDatabase(file);
+  assert.equal(empty.status, "verified");
+  try {
+    assert.equal(await empty.readPendingBootstrapDeadline(), null);
+  } finally {
+    await empty.release();
+  }
+  await assert.rejects(empty.readPendingBootstrapDeadline(), {
+    code: "DATABASE_STARTUP_LEASE_CLOSED",
+  });
+
+  assert.ok(await issueOfflineBootstrapToken(file));
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare(
+      `
+      INSERT INTO user_accounts (id, email_normalized, is_active, role_key, created_at)
+      VALUES ('fixture-existing', 'existing@example.invalid', 1, 'user', CURRENT_TIMESTAMP)
+    `,
+    ).run();
+  } finally {
+    db.close();
+  }
+  const occupied = await acquireStartupDatabase(file);
+  assert.equal(occupied.status, "verified");
+  try {
+    assert.equal(await occupied.readPendingBootstrapDeadline(), null);
+  } finally {
+    await occupied.release();
+  }
+});
+
+test("an unrepresentable expiration does not open a local setup window", async (t) => {
+  const { file } = await fixture(t);
+  assert.ok(await issueOfflineBootstrapToken(file));
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("UPDATE bootstrap_state SET expires_at_ms = ? WHERE id = 1").run(
+      BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+    );
+  } finally {
+    db.close();
+  }
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  try {
+    assert.equal(await lease.readPendingBootstrapDeadline(), null);
+  } finally {
+    await lease.release();
+  }
 });

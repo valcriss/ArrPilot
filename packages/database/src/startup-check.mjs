@@ -44,6 +44,12 @@ export async function acquireStartupDatabase(databasePath) {
       status: "verified",
       settings,
       release: scope.release,
+      readPendingBootstrapDeadline: () =>
+        scope.run(async () => {
+          const { readPendingBootstrapDeadlineUnderStartupLease } =
+            await import("./first-admin.js");
+          return readPendingBootstrapDeadlineUnderStartupLease(lease.database);
+        }),
       hasPendingBootstrapProof: (token) =>
         scope.run(async () => {
           const { hasPendingBootstrapProofUnderStartupLease } =

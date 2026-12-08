@@ -28,6 +28,7 @@ export type StartupDatabaseCheck = VerifiedDatabase | BlockedDatabase;
 export function acquireStartupDatabase(databasePath: string): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
+      readonly readPendingBootstrapDeadline: () => Promise<number | null>;
       readonly hasPendingBootstrapProof: (token: unknown) => Promise<boolean>;
       readonly commitFirstAdministrator: (
         input: FirstAdminInput,
