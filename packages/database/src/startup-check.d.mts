@@ -9,6 +9,15 @@ export type FirstAdminInput = Readonly<{
   passwordHash: string;
 }>;
 
+export type WebSessionSnapshot = Readonly<{
+  userId: string;
+  accountActive: true;
+  createdAtMs: bigint;
+  lastActivityAtMs: bigint;
+  absoluteExpiresAtMs: bigint;
+  revokedAtMs: null;
+}>;
+
 type VerifiedDatabase = {
   readonly status: "verified";
   readonly settings: InstallationSettings | null;
@@ -29,6 +38,9 @@ export function acquireStartupDatabase(databasePath: string): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
       readonly readPendingBootstrapDeadline: () => Promise<number | null>;
+      readonly readWebSession: (
+        digest: unknown,
+      ) => Promise<WebSessionSnapshot | null>;
       readonly hasPendingBootstrapProof: (token: unknown) => Promise<boolean>;
       readonly commitFirstAdministrator: (
         input: FirstAdminInput,

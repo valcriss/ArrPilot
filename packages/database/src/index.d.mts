@@ -5,6 +5,7 @@ export {
   type InstallationSettings,
   type FirstAdminInput,
   type StartupDatabaseCheck,
+  type WebSessionSnapshot,
 } from "./startup-check.mjs";
 
 export function commitOfflineFirstAdministrator(

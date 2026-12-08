@@ -268,3 +268,9 @@ expirée ne sont recevables. Ces fonctions internes n’émettent ni ne
 renouvellent de session réelle. / The credential uses its own format and
 SHA-256 context. Internal lifetime checks reject inactive accounts and
 revoked or expired sessions, and do not issue or renew a real session.
+
+La lecture privée exige le verrou du serveur et ouvre SQLite en lecture
+seule. Elle recherche l’empreinte et vérifie que le compte est actif et la
+session non révoquée dans une seule lecture. Le service interne applique ses
+échéances après la requête ; un résultat valide ne contient que l’identifiant
+du compte et n’accorde aucun droit ni ne prolonge la session.

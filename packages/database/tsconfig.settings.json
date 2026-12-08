@@ -12,6 +12,7 @@
     "src/startup-check.mjs",
     "src/first-admin.ts",
     "src/index.mjs",
-    "src/issue-bootstrap-token.ts"
+    "src/issue-bootstrap-token.ts",
+    "src/web-session-reader.ts"
   ]
 }
