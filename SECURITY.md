@@ -19,6 +19,8 @@ endpoint reachable through a container's public application listener.
 Before reading credentials, setup POSTs must match the dedicated listener's
 socket and exact Host and Origin. Duplicate or unsolicited forwarding metadata
 are refused. This check is not authentication: the one-time token and atomic
-creation still apply. Request size and admission limits, confidential
-responses, and tests over the actual network boundary are required before
-mounting the endpoint.
+creation still apply. The setup transport has its own budget of five admitted requests in a rolling
+30-second window before reading a body. This protects local setup work, not
+login or the regular application, and is not a substitute for the token.
+The credential endpoint must retain bounded JSON reads, confidential responses,
+and tests over the actual network boundary before it is activated.

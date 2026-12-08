@@ -12,28 +12,33 @@ function send(
   method = "POST",
   body?: string,
 ) {
-  return new Promise<{ status: number | undefined; cache: string | undefined }>(
-    (resolve, reject) => {
-      const probe = request(
-        { host, port, method, path: "/fixture", headers, agent: false },
-        (response) => {
-          response.resume();
-          response.once("end", () =>
-            resolve({
-              status: response.statusCode,
-              cache: response.headers["cache-control"],
-            }),
-          );
-          response.once("error", reject);
-        },
-      );
-      probe.setTimeout(2_000, () =>
-        probe.destroy(new Error("Fixture timed out")),
-      );
-      probe.once("error", reject);
-      probe.end(body);
-    },
-  );
+  return new Promise<{
+    status: number | undefined;
+    cache: string | undefined;
+    retryAfter?: string;
+  }>((resolve, reject) => {
+    const probe = request(
+      { host, port, method, path: "/fixture", headers, agent: false },
+      (response) => {
+        response.resume();
+        response.once("end", () =>
+          resolve({
+            status: response.statusCode,
+            cache: response.headers["cache-control"],
+            ...(response.headers["retry-after"] === undefined
+              ? {}
+              : { retryAfter: response.headers["retry-after"] }),
+          }),
+        );
+        response.once("error", reject);
+      },
+    );
+    probe.setTimeout(2_000, () =>
+      probe.destroy(new Error("Fixture timed out")),
+    );
+    probe.once("error", reject);
+    probe.end(body);
+  });
 }
 
 describe("isolated local setup transport", () => {
@@ -157,6 +162,32 @@ it("hands only a bounded JSON fixture to a setup handler over the local transpor
       cache: "no-store",
     });
     expect(execute).toHaveBeenCalledExactlyOnceWith(input);
+  } finally {
+    await local.close();
+  }
+});
+
+it("limits admitted attempts before handing the stream to the setup handler", async () => {
+  const handler = vi.fn<Parameters<typeof startLocalBootstrapTransport>[1]>(
+    (_request, response) => response.writeHead(204).end(),
+  );
+  const local = await startLocalBootstrapTransport({ host, port: 0 }, handler);
+  if (!local) throw new Error("Expected an explicit fixture listener");
+  const origin = `http://${host}:${local.port}`;
+  try {
+    for (let i = 0; i < 6; i++) {
+      expect(
+        (await send(local.port, { Origin: "http://localhost" })).status,
+      ).toBe(403);
+    }
+    for (let i = 0; i < 5; i++) {
+      expect((await send(local.port, { Origin: origin })).status).toBe(204);
+    }
+    const sixth = await send(local.port, { Origin: origin });
+    expect(sixth).toMatchObject({ status: 429, cache: "no-store" });
+    expect(Number(sixth.retryAfter)).toBeGreaterThan(0);
+    expect(Number(sixth.retryAfter)).toBeLessThanOrEqual(30);
+    expect(handler).toHaveBeenCalledTimes(5);
   } finally {
     await local.close();
   }

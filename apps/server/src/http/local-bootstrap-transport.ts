@@ -5,6 +5,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { createLocalBootstrapAdmission } from "./local-bootstrap-admission.js";
+import { createLocalBootstrapThrottle } from "./local-bootstrap-throttle.js";
 
 type Options = Readonly<{
   host: "127.0.0.1" | "::1";
@@ -31,6 +32,7 @@ export async function startLocalBootstrapTransport(
   createLocalBootstrapAdmission({ host, port: port === 0 ? 1 : port });
 
   let admits = createLocalBootstrapAdmission();
+  const takeAttempt = createLocalBootstrapThrottle();
   const server = createServer({
     maxHeaderSize: 8 * 1024,
     headersTimeout: 5_000,
@@ -56,6 +58,12 @@ export async function startLocalBootstrapTransport(
       })
     ) {
       reject(response, 403);
+      return;
+    }
+    const budget = takeAttempt();
+    if (budget.kind === "limited") {
+      response.setHeader("Retry-After", String(budget.retryAfterSeconds));
+      reject(response, 429);
       return;
     }
     onAdmitted(request, response);
