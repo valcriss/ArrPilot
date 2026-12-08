@@ -1,6 +1,9 @@
 import type { Buffer } from "node:buffer";
 import type { SecretEnvelopeContext } from "@arrpilot/security";
-import type { AdminEnrollmentPasswordProof } from "./web-password-factor.js";
+import type {
+  AdminEnrollmentPasswordProof,
+  WebLoginPasswordProof,
+} from "./web-password-factor.js";
 import type { PendingTotpMaterial } from "./web-totp-factor.js";
 
 export type InstallationSettings = Readonly<{
@@ -50,6 +53,17 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         normalizedEmail: string | null,
         password: unknown,
       ) => Promise<{ userId: string } | null>;
+      /** Password factor only; not a session or authorization to mutate. */
+      readonly issueWebLoginPasswordProof: (
+        attempt: object,
+        normalizedEmail: string | null,
+        password: unknown,
+      ) => Promise<WebLoginPasswordProof | null>;
+      readonly recheckWebLoginPasswordProof: (
+        attempt: object,
+        proof: WebLoginPasswordProof,
+      ) => Promise<{ userId: string; roleKey: string } | null>;
+      readonly cancelWebLoginPasswordProof: (attempt: object) => Promise<void>;
       /** Private lease-scoped proof, never an HTTP credential. */
       readonly issueAdminEnrollmentPasswordProof: (
         ceremony: object,
