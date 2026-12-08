@@ -1,0 +1,110 @@
+import { request } from "node:http";
+import { describe, expect, it, vi } from "vitest";
+import { buildApp } from "../app.js";
+import { startLocalBootstrapTransport } from "./local-bootstrap-transport.js";
+
+const host = "127.0.0.1" as const;
+
+function send(
+  port: number,
+  headers: Readonly<Record<string, string>>,
+  method = "POST",
+) {
+  return new Promise<{ status: number | undefined; cache: string | undefined }>(
+    (resolve, reject) => {
+      const probe = request(
+        { host, port, method, path: "/fixture", headers, agent: false },
+        (response) => {
+          response.resume();
+          response.once("end", () =>
+            resolve({
+              status: response.statusCode,
+              cache: response.headers["cache-control"],
+            }),
+          );
+          response.once("error", reject);
+        },
+      );
+      probe.setTimeout(2_000, () =>
+        probe.destroy(new Error("Fixture timed out")),
+      );
+      probe.once("error", reject);
+      probe.end();
+    },
+  );
+}
+
+describe("isolated local setup transport", () => {
+  it("allocates nothing without explicit options and refuses a non-loopback address", async () => {
+    const handler = vi.fn();
+    expect(await startLocalBootstrapTransport(undefined, handler)).toBeNull();
+    await expect(
+      startLocalBootstrapTransport(
+        {
+          host: "0.0.0.0" as typeof host,
+          port: 0,
+        },
+        handler,
+      ),
+    ).rejects.toThrow(/concrete loopback address/);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("gates the actual socket and wire headers without mounting anything on the main server", async () => {
+    const app = buildApp();
+    const handler = vi.fn<Parameters<typeof startLocalBootstrapTransport>[1]>(
+      (_request, response) => response.writeHead(204).end(),
+    );
+    const local = await startLocalBootstrapTransport(
+      { host, port: 0 },
+      handler,
+    );
+    if (!local) throw new Error("Expected an explicit fixture listener");
+
+    try {
+      await app.listen({ host, port: 0 });
+      const main = app.server.address();
+      if (typeof main !== "object" || main === null) {
+        throw new Error("Expected a TCP fixture listener");
+      }
+      expect(main.port).not.toBe(local.port);
+      const origin = `http://${host}:${local.port}`;
+      expect(await send(main.port, { Origin: origin })).toMatchObject({
+        status: 404,
+      });
+      expect(await send(local.port, { Origin: "http://localhost" })).toEqual({
+        status: 403,
+        cache: "no-store",
+      });
+      expect(
+        await send(local.port, { Origin: origin, Forwarded: "proto=http" }),
+      ).toEqual({
+        status: 403,
+        cache: "no-store",
+      });
+      expect(await send(local.port, { Origin: origin }, "GET")).toEqual({
+        status: 403,
+        cache: "no-store",
+      });
+      expect(
+        await send(local.port, { Origin: origin, Expect: "100-continue" }),
+      ).toEqual({
+        status: 417,
+        cache: "no-store",
+      });
+      expect(handler).not.toHaveBeenCalled();
+      expect(await send(local.port, { Origin: origin })).toEqual({
+        status: 204,
+        cache: "no-store",
+      });
+      expect(handler).toHaveBeenCalledOnce();
+      await expect(
+        startLocalBootstrapTransport({ host, port: local.port }, handler),
+      ).rejects.toMatchObject({ code: "EADDRINUSE" });
+    } finally {
+      const closed = local.close();
+      expect(local.close()).toBe(closed);
+      await Promise.all([closed, app.close()]);
+    }
+  });
+});
