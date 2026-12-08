@@ -78,6 +78,7 @@ jobs:
           path: |
             test-results/**/arrpilot-preview.png
             test-results/**/mcp-selection.png
+            test-results/**/arrpilot-local-setup.png
           if-no-files-found: error
           retention-days: 7
 

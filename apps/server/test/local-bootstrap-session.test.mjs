@@ -292,3 +292,50 @@ test("temporary setup delivers the success response, stops, and cannot restart a
     await session.close();
   }
 });
+
+test("only the exact local navigation serves the uncached installation document", async (t) => {
+  const { file } = await fixture(t);
+  const session = await startLocalBootstrapSession(file, temporaryListener);
+  assert.equal(session.kind, "listening");
+  try {
+    const origin = temporaryOrigin(session);
+    const fr = await globalThis.fetch(origin, {
+      headers: { "Accept-Language": "fr-FR" },
+    });
+    assert.equal(fr.status, 200);
+    assert.equal(fr.headers.get("cache-control"), "no-store");
+    assert.equal(fr.headers.get("content-language"), "fr");
+    assert.match(
+      fr.headers.get("content-security-policy"),
+      /frame-ancestors 'none'; form-action 'none'/,
+    );
+    assert.match(await fr.text(), /Créer le premier administrateur/);
+    const en = await globalThis.fetch(origin, {
+      headers: { "Accept-Language": "en-US" },
+    });
+    assert.equal(en.headers.get("content-language"), "en");
+    assert.match(await en.text(), /Create the first administrator/);
+    assert.equal(
+      (await globalThis.fetch(origin + "/?unexpected=1")).status,
+      404,
+    );
+    assert.equal(
+      (
+        await globalThis.fetch(origin, {
+          headers: { "X-Forwarded-Host": "local.invalid" },
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await globalThis.fetch(origin, {
+          headers: { Origin: "http://unrelated.invalid" },
+        })
+      ).status,
+      403,
+    );
+  } finally {
+    await session.close();
+  }
+});
