@@ -13,6 +13,7 @@ import {
   consumeWebTotpUnderStartupLease,
 } from "../../../packages/database/dist/web-totp-factor.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
+import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
 import { fixture } from "./bootstrap-fixture.mjs";
 
 const factorId = "fixture-factor";
@@ -926,4 +927,36 @@ test("failed, expired, cancelled or stale login proofs never consume a TOTP step
   );
   assert.equal(step(), 1);
   assert.equal(sessionCount(withDb), 0);
+});
+
+test("the private web login service verifies both factors on the real startup lease", async (t) => {
+  const { lease, vault, withDb, input, admin } = await enrolledFixture(t);
+  const service = createPrivateWebLogin(lease, vault.open);
+  const credentials = { ...input, peerIp: "192.0.2.10" };
+  try {
+    assert.equal(
+      await service.begin({
+        ...credentials,
+        password: "Incorrect fixture password",
+      }),
+      null,
+    );
+    const challenge = await service.begin(credentials);
+    assert.ok(challenge);
+    assert.equal(sessionCount(withDb), 0);
+    const code = fixtureCodeAt(Date.now());
+    const session = await service.complete(credentials.peerIp, challenge, code);
+    assert.ok(session?.token);
+    assert.equal(
+      (await lease.readWebSession(readWebSessionDigest(session.token))).userId,
+      admin.id,
+    );
+    assert.equal(
+      await service.complete(credentials.peerIp, challenge, code),
+      null,
+    );
+    assert.equal(sessionCount(withDb), 1);
+  } finally {
+    await service.close();
+  }
 });
