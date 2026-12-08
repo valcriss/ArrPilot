@@ -16,7 +16,7 @@ const seriesResultSchema = z.strictObject({
 });
 
 /** Unmounted. Hosts must apply their own transport and authorization policy. */
-export function createDemoSeriesMcpHandler() {
+export function createDemoSeriesMcpHandler(readSeries = readDemoSeries) {
   return createMcpHandler(() => {
     const server = new McpServer({
       name: "arrpilot-sonarr-fixture",
@@ -26,7 +26,7 @@ export function createDemoSeriesMcpHandler() {
       "list_library_series",
       {
         description:
-          "List series in the fixed Sonarr demo fixture. Returns synthetic titles, years and monitoring status. Does not connect to Sonarr or change anything.",
+          "List series in the fixed Sonarr demo fixture. Returns synthetic titles, years and monitoring status. Does not connect to a real Sonarr instance or change anything.",
         inputSchema: z.strictObject({}),
         outputSchema: seriesResultSchema,
         annotations: {
@@ -37,7 +37,7 @@ export function createDemoSeriesMcpHandler() {
         },
       },
       () => {
-        const snapshot = readDemoSeries();
+        const snapshot = readSeries();
         return {
           content: [
             {
