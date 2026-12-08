@@ -34,6 +34,7 @@ model UserAccount {
   role            Role     @relation(fields: [roleKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
 
   passwordCredential AccountPasswordCredential?
+  webSessions        WebSession[]
 
   @@index([roleKey, isActive])
   @@map("user_accounts")
@@ -55,4 +56,19 @@ model AccountPasswordCredential {
   user         UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@map("account_password_credentials")
+}
+
+model WebSession {
+  id                  String      @id
+  userId              String      @map("user_id")
+  tokenDigest         Bytes       @unique @map("token_digest")
+  createdAtMs         BigInt      @map("created_at_ms")
+  lastActivityAtMs    BigInt      @map("last_activity_at_ms")
+  absoluteExpiresAtMs BigInt      @map("absolute_expires_at_ms")
+  revokedAtMs         BigInt?     @map("revoked_at_ms")
+  user                UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([userId, revokedAtMs])
+  @@index([absoluteExpiresAtMs])
+  @@map("web_sessions")
 }

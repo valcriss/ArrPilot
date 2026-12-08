@@ -132,6 +132,27 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT user_id, password_hash, updated_at_ms FROM account_password_credentials LIMIT 0",
     );
+    requireSchema(table.get("web_sessions"), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT id, user_id, token_digest, created_at_ms, last_activity_at_ms, absolute_expires_at_ms, revoked_at_ms FROM web_sessions LIMIT 0",
+    );
+    const sessionDigestIndex = db
+      .prepare(
+        `SELECT name FROM pragma_index_list('web_sessions')
+       WHERE name = 'web_sessions_token_digest_key' AND "unique" = 1 AND partial = 0`,
+      )
+      .get();
+    const sessionDigestColumn = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('web_sessions_token_digest_key')",
+      )
+      .all();
+    requireSchema(
+      sessionDigestIndex &&
+        sessionDigestColumn.length === 1 &&
+        sessionDigestColumn[0]?.name === "token_digest",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",
