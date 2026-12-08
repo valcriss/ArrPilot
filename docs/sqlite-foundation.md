@@ -260,3 +260,11 @@ of the future credential. It tracks creation, activity, an absolute expiry
 no more than 30 days out, and revocation. No raw session credential or new
 session is stored by the migration. Checking inactivity, account state and
 revocation on each lookup, plus sign-in, MFA and cookies, are future work.
+
+Le futur identifiant secret a son propre préfixe et son propre contexte
+SHA-256, distincts du bootstrap. Le serveur compare les dates de la session
+à une valeur d’horloge explicite : ni compte désactivé ni session révoquée ou
+expirée ne sont recevables. Ces fonctions internes n’émettent ni ne
+renouvellent de session réelle. / The credential uses its own format and
+SHA-256 context. Internal lifetime checks reject inactive accounts and
+revoked or expired sessions, and do not issue or renew a real session.

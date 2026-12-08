@@ -8,3 +8,7 @@ export {
   isCanonicalBootstrapToken,
   matchesBootstrapToken,
 } from "./bootstrap-token.mjs";
+export {
+  createWebSessionToken,
+  readWebSessionDigest,
+} from "./web-session-token.mjs";
