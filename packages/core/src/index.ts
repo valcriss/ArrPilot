@@ -17,3 +17,11 @@ export {
   type DemoMovie,
   type DemoMoviesResult,
 } from "./demo-movies.js";
+export {
+  demoLibraryPath,
+  demoSourceIdPattern,
+  maxDemoSources,
+  readDemoLibraryResult,
+  type DemoLibraryResult,
+  type DemoSourceResult,
+} from "./demo-library.js";

@@ -38,7 +38,7 @@ export function createLocalArrReadFixture<T>(
   kind: "Sonarr" | "Radarr",
   project: (value: unknown) => T | null,
   { port, key, basePath = "", timeoutMs = 2500 }: LocalArrOptions,
-): () => Promise<T> {
+): (signal?: AbortSignal) => Promise<T> {
   if (
     !Number.isSafeInteger(port) ||
     port < 1 ||
@@ -59,14 +59,16 @@ export function createLocalArrReadFixture<T>(
     port +
     basePath +
     (kind === "Sonarr" ? "/api/v3/series" : "/api/v3/movie");
-  return async () => {
+  return async (signal) => {
     let response: Response | undefined;
     try {
+      const timeout = AbortSignal.timeout(timeoutMs);
       response = await fetch(endpoint, {
         method: "GET",
         headers: { Accept: "application/json", "X-Api-Key": key },
         redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal:
+          signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
       });
       if (
         response.status !== 200 ||

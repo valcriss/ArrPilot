@@ -1,12 +1,19 @@
 import { Panel, StatusBadge } from "@arrpilot/ui";
 import type { DemoMovie, DemoSeries } from "@arrpilot/core";
 import { useEffect, useState } from "react";
-import { fetchDemoMovies, fetchDemoSeries } from "./demo-series-client";
+import {
+  fetchDemoLibrary,
+  fetchDemoMovies,
+  fetchDemoSeries,
+} from "./demo-series-client";
 import type { Copy } from "./i18n";
 
+type Row = (DemoSeries | DemoMovie) & { source?: string };
+
 type State =
-  | { kind: "loading" | "error" }
-  | { kind: "ready"; media: (DemoSeries | DemoMovie)[] };
+  | { kind: "loading" }
+  | { kind: "error" }
+  | { kind: "ready"; media: Row[]; unavailable: string[] };
 
 function normalize(value: string) {
   return value
@@ -20,26 +27,51 @@ export function DemoCataloguePanel({
   t,
   query,
   kind,
+  multisource = false,
 }: {
   t: Copy;
   query: string;
   kind: "series" | "movies";
+  multisource?: boolean;
 }) {
   const movies = kind === "movies";
   const [state, setState] = useState<State>({ kind: "loading" });
 
   useEffect(() => {
     const controller = new AbortController();
-    void (movies ? fetchDemoMovies : fetchDemoSeries)(controller.signal).then(
-      (media) => {
-        if (!controller.signal.aborted) setState({ kind: "ready", media });
-      },
-      () => {
-        if (!controller.signal.aborted) setState({ kind: "error" });
-      },
-    );
+    const gone = () => {
+      if (!controller.signal.aborted) setState({ kind: "error" });
+    };
+    if (multisource) {
+      void fetchDemoLibrary(controller.signal).then((sources) => {
+        if (controller.signal.aborted) return;
+        const media: Row[] = [];
+        const unavailable: string[] = [];
+        for (const source of sources) {
+          if (source.kind !== (movies ? "radarr" : "sonarr")) continue;
+          if (source.status === "unavailable") {
+            unavailable.push(source.id);
+            continue;
+          }
+          const entries =
+            source.kind === "sonarr"
+              ? source.library.series
+              : source.library.movies;
+          for (const row of entries) media.push({ ...row, source: source.id });
+        }
+        setState({ kind: "ready", media, unavailable });
+      }, gone);
+    } else {
+      void (movies ? fetchDemoMovies : fetchDemoSeries)(controller.signal).then(
+        (media) => {
+          if (!controller.signal.aborted)
+            setState({ kind: "ready", media, unavailable: [] });
+        },
+        gone,
+      );
+    }
     return () => controller.abort();
-  }, [movies]);
+  }, [movies, multisource]);
 
   const rows =
     state.kind === "ready"
@@ -52,6 +84,11 @@ export function DemoCataloguePanel({
       title={t(movies ? "radarrFixtureTitle" : "sonarrFixtureTitle")}
       note={t("sonarrFixtureNote")}
     >
+      {state.kind === "ready" && state.unavailable.length > 0 && (
+        <p role="status">
+          {t("demoUnavailableSources")} {state.unavailable.join(", ")}
+        </p>
+      )}
       {state.kind === "loading" ? (
         <p className="empty" role="status">
           {t(movies ? "radarrFixtureLoading" : "sonarrFixtureLoading")}
@@ -62,7 +99,9 @@ export function DemoCataloguePanel({
         </p>
       ) : rows.length === 0 ? (
         <p className="empty" role="status">
-          {t("noMatch")}
+          {t(
+            state.unavailable.length > 0 ? "demoNoAvailableResults" : "noMatch",
+          )}
         </p>
       ) : (
         <table>
@@ -75,10 +114,11 @@ export function DemoCataloguePanel({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id}>
+              <tr key={row.source ? row.source + ":" + row.id : row.id}>
                 <td>
                   <strong>{row.title}</strong>
                   <small>{row.year}</small>
+                  {row.source && <small>{row.source}</small>}
                 </td>
                 <td>
                   <StatusBadge tone={row.monitored ? "ok" : ""}>

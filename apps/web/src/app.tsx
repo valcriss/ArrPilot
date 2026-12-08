@@ -101,9 +101,11 @@ function McpPanel({ t }: { t: Copy }) {
 export function App({
   sonarrFixture = false,
   radarrFixture = false,
+  libraryFixture = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
+  libraryFixture?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
@@ -371,6 +373,7 @@ export function App({
               {fixtureSeriesPage || fixtureMoviesPage ? (
                 <DemoCataloguePanel
                   key={page}
+                  multisource={libraryFixture}
                   kind={fixtureMoviesPage ? "movies" : "series"}
                   t={t}
                   query={query}

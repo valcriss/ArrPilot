@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { demoMoviesPath } from "@arrpilot/core";
+import { demoLibraryPath, demoMoviesPath } from "@arrpilot/core";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
 import { readBoundedLocalJson } from "./local-bootstrap-json.js";
 import {
@@ -88,6 +88,7 @@ export function createLocalWebLoginRoutes(
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
     readSeries?: () => unknown;
     readMovies?: () => unknown;
+    readLibrary?: () => unknown;
     page?: Readonly<{
       html: string;
       assets: ReadonlyMap<
@@ -97,7 +98,15 @@ export function createLocalWebLoginRoutes(
     }>;
   }>,
 ) {
-  const { port, login, resolveSession, readSeries, readMovies, page } = options;
+  const {
+    port,
+    login,
+    resolveSession,
+    readSeries,
+    readMovies,
+    readLibrary,
+    page,
+  } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid demo port");
   const authority = "127.0.0.1:" + port;
@@ -168,14 +177,19 @@ export function createLocalWebLoginRoutes(
         request.method === "GET" &&
         (request.url === status ||
           request.url === localDemoSeriesPath ||
-          request.url === demoMoviesPath)
+          request.url === demoMoviesPath ||
+          request.url === demoLibraryPath)
       ) {
         const token = cookies.read("session", request.rawHeaders);
         if (token === null || (await resolveSession(token)) === null)
           return reply(response, 401);
         if (request.url !== status) {
           const reader =
-            request.url === localDemoSeriesPath ? readSeries : readMovies;
+            request.url === localDemoSeriesPath
+              ? readSeries
+              : request.url === demoMoviesPath
+                ? readMovies
+                : readLibrary;
           return reader === undefined
             ? reply(response, 404)
             : reply(response, 200, undefined, reader());

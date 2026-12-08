@@ -10,6 +10,8 @@ export default {
   radarrFixtureMissing: "Missing",
   sonarrFixtureTitle: "Sonarr demo series",
   sonarrFixtureIntro: "Browse the read-only test series.",
+  demoUnavailableSources: "Unavailable sources:",
+  demoNoAvailableResults: "No results from available sources.",
   sonarrFixtureNote: "Synthetic data, shared with the MCP tool.",
   sonarrFixtureLoading: "Loading test series…",
   sonarrFixtureError: "The test series are not available.",

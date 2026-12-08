@@ -1,6 +1,11 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
-import type { DemoMoviesResult } from "@arrpilot/core";
+import {
+  demoSourceIdPattern,
+  maxDemoSources,
+  type DemoLibraryResult,
+  type DemoMoviesResult,
+} from "@arrpilot/core";
 import { readDemoSeries } from "../application/demo-series.js";
 
 const mediaRow = z.strictObject({
@@ -16,10 +21,38 @@ const moviesResultSchema = z.strictObject({
   movies: z.array(mediaRow.extend({ hasFile: z.boolean() })).max(20),
 });
 
+const sourceId = z.string().regex(demoSourceIdPattern);
+const libraryResultSchema = z.strictObject({
+  sources: z
+    .array(
+      z.union([
+        z.strictObject({
+          id: sourceId,
+          kind: z.enum(["sonarr", "radarr"]),
+          status: z.literal("unavailable"),
+        }),
+        z.strictObject({
+          id: sourceId,
+          kind: z.literal("sonarr"),
+          status: z.literal("available"),
+          library: seriesResultSchema,
+        }),
+        z.strictObject({
+          id: sourceId,
+          kind: z.literal("radarr"),
+          status: z.literal("available"),
+          library: moviesResultSchema,
+        }),
+      ]),
+    )
+    .max(maxDemoSources),
+});
+
 /** Unmounted. Hosts must apply their own transport and authorization policy. */
 export function createDemoSeriesMcpHandler(
   readSeries = readDemoSeries,
   readMovies?: () => DemoMoviesResult,
+  readLibrary?: () => DemoLibraryResult,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -70,6 +103,30 @@ export function createDemoSeriesMcpHandler(
         },
         () => {
           const snapshot = readMovies();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    if (readLibrary !== undefined) {
+      server.registerTool(
+        "list_demo_library_sources",
+        {
+          description:
+            "Read synthetic films and series grouped by local fixture. An unavailable source is not an empty library. No real instance or writes.",
+          inputSchema: z.strictObject({}),
+          outputSchema: libraryResultSchema,
+          annotations: {
+            title: "List demo library sources",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        () => {
+          const snapshot = readLibrary();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,

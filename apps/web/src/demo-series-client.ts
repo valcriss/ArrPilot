@@ -1,6 +1,8 @@
 import {
+  demoLibraryPath,
   demoMoviesPath,
   demoSeriesPath,
+  readDemoLibraryResult,
   readDemoMoviesResult,
   readDemoSeriesResult,
 } from "@arrpilot/core";
@@ -35,4 +37,12 @@ export async function fetchDemoMovies(signal: AbortSignal) {
   );
   if (result === null) throw new Error("Invalid demo movies response");
   return result.movies;
+}
+
+export async function fetchDemoLibrary(signal: AbortSignal) {
+  const result = readDemoLibraryResult(
+    await readDemoCatalogue(demoLibraryPath, signal),
+  );
+  if (result === null) throw new Error("Invalid demo library response");
+  return result.sources;
 }
