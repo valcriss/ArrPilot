@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
@@ -14,6 +16,8 @@ import {
 } from "../../../packages/database/dist/web-totp-factor.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
+import { resolveWebSession } from "../dist/application/resolve-web-session.js";
+import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { fixture } from "./bootstrap-fixture.mjs";
 
 const factorId = "fixture-factor";
@@ -958,5 +962,90 @@ test("the private web login service verifies both factors on the real startup le
     assert.equal(sessionCount(withDb), 1);
   } finally {
     await service.close();
+  }
+});
+
+test("the opt-in local login gates fixture data until password and TOTP complete", async (t) => {
+  const { lease, vault, withDb, input } = await enrolledFixture(t);
+  const service = createPrivateWebLogin(lease, vault.open);
+  let routes;
+  let seriesReads = 0;
+  const server = createServer(
+    (request, response) => void routes(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const { port } = server.address();
+    const origin = "http://127.0.0.1:" + port;
+    const payload = { series: [{ id: 1, title: "Test series" }] };
+    routes = createLocalWebLoginRoutes({
+      port,
+      login: service,
+      resolveSession: (token) => resolveWebSession(token, lease.readWebSession),
+      readSeries: () => (seriesReads++, payload),
+    });
+    const path = "/api/v1/demo/";
+    const get = (resource, cookie) =>
+      globalThis.fetch(origin + path + resource, {
+        headers: cookie ? { Cookie: cookie } : {},
+      });
+    const call = (step, body, cookie, requestOrigin = origin) =>
+      globalThis.fetch(origin + path + "login/" + step, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: requestOrigin,
+          ...(cookie === undefined ? {} : { Cookie: cookie }),
+        },
+        body: JSON.stringify(body),
+      });
+    const dataForPassword = { email: loginEmail, password: input.password };
+    const cookieValue = (response) =>
+      response.headers.getSetCookie().at(-1).split(";")[0];
+    assert.equal((await get("series")).status, 401);
+    assert.equal(
+      (
+        await call(
+          "password",
+          dataForPassword,
+          undefined,
+          "http://fixture.invalid",
+        )
+      ).status,
+      403,
+    );
+    const started = await call("password", dataForPassword);
+    assert.equal(started.status, 204);
+    assert.equal(await started.text(), "");
+    assert.equal(started.headers.get("cache-control"), "no-store");
+    const challenge = cookieValue(started);
+    assert.match(challenge, /^arrpilot-dev-challenge=wc1_/);
+    assert.equal((await get("series", challenge)).status, 401);
+    assert.equal(seriesReads, 0);
+    assert.equal(sessionCount(withDb), 0);
+    const code = fixtureCodeAt(Date.now());
+    const promoted = await call("totp", { code }, challenge);
+    assert.equal(promoted.status, 204);
+    assert.equal(await promoted.text(), "");
+    assert.match(
+      promoted.headers.getSetCookie()[0],
+      /^arrpilot-dev-challenge=;.*Max-Age=0$/,
+    );
+    const session = cookieValue(promoted);
+    assert.match(session, /^arrpilot-dev-session=ws1_/);
+    assert.equal((await get("session", session)).status, 204);
+    const result = await get("series", session);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), payload);
+    assert.equal(seriesReads, 1);
+    assert.equal((await call("totp", { code }, challenge)).status, 401);
+    assert.equal(sessionCount(withDb), 1);
+  } finally {
+    await service.close();
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
   }
 });

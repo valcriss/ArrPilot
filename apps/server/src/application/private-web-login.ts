@@ -3,6 +3,10 @@ import type { acquireStartupDatabase } from "@arrpilot/database";
 import { isSupportedPassword } from "@arrpilot/security";
 import { normalizeAccountEmail } from "./account-email.js";
 import { createLoginAttemptGuard } from "./login-attempt-guard.js";
+import {
+  createWebLoginChallengeToken,
+  webLoginChallengeKey,
+} from "./web-login-challenge-token.js";
 
 type Store = Pick<
   Extract<
@@ -25,6 +29,7 @@ type Entry = {
   identity: string | null;
   deadline: number;
   proof?: Proof;
+  browserKey?: string;
   checking: boolean;
 };
 
@@ -45,6 +50,7 @@ export function createPrivateWebLogin(
   const passwordGuard = createLoginAttemptGuard(options);
   const totpGuard = createLoginAttemptGuard(options);
   const pending = new Map<LoginChallenge, Entry>();
+  const browserIndex = new Map<string, LoginChallenge>();
   let highWater = 0;
   let closed = false;
 
@@ -57,7 +63,9 @@ export function createPrivateWebLogin(
   }
 
   async function cancel(challenge: LoginChallenge) {
-    if (!pending.delete(challenge)) return;
+    const entry = pending.get(challenge);
+    if (!entry || !pending.delete(challenge)) return;
+    if (entry.browserKey !== undefined) browserIndex.delete(entry.browserKey);
     try {
       await store.cancelWebLoginPasswordProof(challenge);
     } catch {
@@ -151,10 +159,60 @@ export function createPrivateWebLogin(
     }
   }
 
+  async function beginBrowser(input: Parameters<typeof begin>[0]) {
+    const challenge = await begin(input);
+    if (!challenge) return null;
+    const entry = pending.get(challenge);
+    if (entry === undefined) return null;
+    try {
+      const remainingSeconds = Math.floor((entry.deadline - time()) / 1_000);
+      if (remainingSeconds > 0) {
+        const token = createWebLoginChallengeToken();
+        const key = webLoginChallengeKey(token);
+        if (key !== null && !browserIndex.has(key)) {
+          entry.browserKey = key;
+          browserIndex.set(key, challenge);
+          return { token, remainingSeconds };
+        }
+      }
+    } catch {
+      // The unbound proof is consumed below rather than exposed.
+    }
+    await cancel(challenge);
+    return null;
+  }
+
+  function browserChallenge(token: unknown): LoginChallenge | undefined {
+    const key = webLoginChallengeKey(token);
+    return key === null ? undefined : browserIndex.get(key);
+  }
+
+  async function completeBrowser(
+    peerIp: string,
+    token: unknown,
+    code: unknown,
+  ) {
+    const challenge = browserChallenge(token);
+    return challenge === undefined ? null : complete(peerIp, challenge, code);
+  }
+
+  async function cancelBrowser(token: unknown) {
+    const challenge = browserChallenge(token);
+    if (challenge !== undefined) await cancel(challenge);
+  }
+
   async function close() {
     closed = true;
     await Promise.all([...pending.keys()].map(cancel));
   }
 
-  return Object.freeze({ begin, complete, cancel, close });
+  return Object.freeze({
+    begin,
+    complete,
+    cancel,
+    beginBrowser,
+    completeBrowser,
+    cancelBrowser,
+    close,
+  });
 }

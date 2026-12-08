@@ -1,4 +1,5 @@
 import { readWebSessionDigest } from "@arrpilot/security";
+import { isWebLoginChallengeToken } from "../application/web-login-challenge-token.js";
 
 type Mode = "production" | "loopback-development";
 type Kind = "challenge" | "session";
@@ -6,12 +7,7 @@ const maxAgeByKind = { challenge: 120, session: 86_400 } as const;
 
 function validToken(kind: Kind, token: unknown): token is string {
   if (typeof token !== "string") return false;
-  if (kind === "challenge") {
-    return (
-      token.length === 47 &&
-      /^wc1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(token)
-    );
-  }
+  if (kind === "challenge") return isWebLoginChallengeToken(token);
   const digest = readWebSessionDigest(token);
   if (digest === null) return false;
   digest.fill(0);
