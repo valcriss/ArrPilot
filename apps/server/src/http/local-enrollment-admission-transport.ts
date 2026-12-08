@@ -4,8 +4,15 @@ import {
   createLocalEnrollmentAdmission,
   localEnrollmentAdmissionLifetimeMs,
 } from "../application/local-enrollment-admission.js";
+import type { createLocalTotpEnrollment } from "../application/local-totp-enrollment.js";
 import { readBoundedLocalJson } from "./local-bootstrap-json.js";
 import { startLocalBootstrapTransport } from "./local-bootstrap-transport.js";
+import {
+  createLocalEnrollmentRoutes,
+  localEnrollmentBeginPath,
+  localEnrollmentConfirmPath,
+  writeLocalEnrollmentJson,
+} from "./local-enrollment-routes.js";
 
 export const localEnrollmentAdmissionPath = "/api/v1/local-enrollment/admit";
 const bodyFields = z.strictObject({ code: z.string() });
@@ -22,6 +29,7 @@ export async function startLocalEnrollmentAdmissionTransport(
   onReserved: (reservation: Admission) => void | Promise<void>,
   expiresInMs = localEnrollmentAdmissionLifetimeMs,
   monotonicNow?: () => number,
+  ceremony?: ReturnType<typeof createLocalTotpEnrollment>,
 ) {
   if (
     !Number.isSafeInteger(expiresInMs) ||
@@ -31,15 +39,29 @@ export async function startLocalEnrollmentAdmissionTransport(
     throw new RangeError("Invalid local enrollment lifetime");
   }
   const admission = createLocalEnrollmentAdmission(monotonicNow);
+  let close: () => Promise<void>;
+  const stop = () => {
+    void close().catch(() => undefined);
+  };
+  const routes =
+    ceremony && createLocalEnrollmentRoutes(ceremony, admission, stop);
   try {
     const transport = await startLocalBootstrapTransport(
       { host: "127.0.0.1", port: 0 },
       async (request, response) => {
+        response.setHeader("Referrer-Policy", "no-referrer");
+        if (
+          routes &&
+          (request.url === localEnrollmentBeginPath ||
+            request.url === localEnrollmentConfirmPath)
+        ) {
+          await routes(request, response);
+          return;
+        }
         if (request.url !== localEnrollmentAdmissionPath) {
           response.writeHead(404).end();
           return;
         }
-        response.setHeader("Referrer-Policy", "no-referrer");
         const reply = (status: number) => {
           if (!response.destroyed && !response.headersSent) {
             response.writeHead(status).end();
@@ -77,12 +99,7 @@ export async function startLocalEnrollmentAdmissionTransport(
             reply(403);
             return;
           }
-          response
-            .writeHead(200, {
-              "Content-Type": "application/json; charset=utf-8",
-              "X-Content-Type-Options": "nosniff",
-            })
-            .end(JSON.stringify({ continuation }));
+          writeLocalEnrollmentJson(response, { continuation });
         } catch {
           admission.close();
           reply(503);
@@ -91,14 +108,16 @@ export async function startLocalEnrollmentAdmissionTransport(
     );
     // The supplied bind options always select the private transport.
     if (transport === null) throw new Error("Local enrollment unavailable");
-    const close = () => {
+    let closing: Promise<void> | undefined;
+    close = () => {
       clearTimeout(timer);
       admission.close();
-      return transport.close();
+      closing ??= Promise.all([ceremony?.close(), transport.close()]).then(
+        () => undefined,
+      );
+      return closing;
     };
-    const timer = setTimeout(() => {
-      void close().catch(() => undefined);
-    }, expiresInMs);
+    const timer = setTimeout(stop, expiresInMs);
     timer.unref();
     return Object.freeze({
       port: transport.port,
@@ -110,6 +129,7 @@ export async function startLocalEnrollmentAdmissionTransport(
     });
   } catch (error) {
     admission.close();
+    await ceremony?.close();
     throw error;
   }
 }
