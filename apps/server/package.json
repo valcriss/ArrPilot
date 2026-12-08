@@ -19,6 +19,7 @@
     "@arrpilot/core": "workspace:*",
     "@arrpilot/database": "workspace:*",
     "@arrpilot/security": "workspace:*",
+    "@modelcontextprotocol/server": "2.4.0",
     "fastify": "5.12.8",
     "zod": "4.6.7"
   }

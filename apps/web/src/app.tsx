@@ -10,6 +10,7 @@ import {
   type Message,
 } from "./i18n";
 
+import { DemoSeriesPanel } from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
 
 const pages = {
@@ -97,19 +98,20 @@ function McpPanel({ t }: { t: Copy }) {
   );
 }
 
-export function App() {
+export function App({ sonarrFixture = false }: { sonarrFixture?: boolean }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
   useEffect(() => {
     document.documentElement.lang = locale;
     saveLocale(locale);
   }, [locale]);
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = useState<Page>(sonarrFixture ? "series" : "overview");
   const [dark, setDark] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("normal");
   const [instance, setInstance] = useState("all");
   const [query, setQuery] = useState("");
   const content = useRef<HTMLElement>(null);
+  const fixtureSeriesPage = sonarrFixture && page === "series";
   const cataloguePage = page === "movies" || page === "series";
   const view = readDemo(scenario, cataloguePage ? "all" : instance);
   const scopedInstances = view.instances.filter(
@@ -171,7 +173,8 @@ export function App() {
     </Panel>
   );
   const queueRows = <Rows t={t} rows={view.queue} empty={queueEmpty} />;
-  const catalogue = cataloguePage ? view.catalogue(page, query) : [];
+  const catalogue =
+    cataloguePage && !fixtureSeriesPage ? view.catalogue(page, query) : [];
 
   return (
     <div className="shell" data-theme={dark ? "dark" : "light"}>
@@ -223,7 +226,9 @@ export function App() {
             <div>
               <p className="eyebrow"> {t("mediaConsole")} </p>
               <h1>{t(pages[page][0])}</h1>
-              <p className="sub">{t(pages[page][1])}</p>
+              <p className="sub">
+                {t(fixtureSeriesPage ? "sonarrFixtureIntro" : pages[page][1])}
+              </p>
             </div>
             {scenario !== "empty" && !cataloguePage && page !== "mcp" && (
               <label htmlFor="instance">
@@ -247,31 +252,33 @@ export function App() {
           <p className="demo">
             <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
           </p>
-          <div className="scenarios">
-            <label htmlFor="scenario"> {t("scenario")} </label>
-            <select
-              id="scenario"
-              value={scenario}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (
-                  value === "normal" ||
-                  value === "partial" ||
-                  value === "empty"
-                ) {
-                  setScenario(value);
-                  setInstance("all");
-                }
-              }}
-            >
-              {Object.entries(scenarioLabels).map(([id, label]) => (
-                <option value={id} key={id}>
-                  {t(label)}
-                </option>
-              ))}
-            </select>
-          </div>
-          {view.partial && page !== "mcp" && (
+          {!fixtureSeriesPage && (
+            <div className="scenarios">
+              <label htmlFor="scenario"> {t("scenario")} </label>
+              <select
+                id="scenario"
+                value={scenario}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (
+                    value === "normal" ||
+                    value === "partial" ||
+                    value === "empty"
+                  ) {
+                    setScenario(value);
+                    setInstance("all");
+                  }
+                }}
+              >
+                {Object.entries(scenarioLabels).map(([id, label]) => (
+                  <option value={id} key={id}>
+                    {t(label)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {!fixtureSeriesPage && view.partial && page !== "mcp" && (
             <p className="notice" role="status">
               <strong> {t("partialTitle")} </strong> {t("partialNote")}{" "}
             </p>
@@ -348,18 +355,22 @@ export function App() {
                   />
                 </label>
               </div>
-              <Panel
-                title={t("demoCatalogue")}
-                note={t("result", { count: catalogue.length })}
-              >
-                <Rows
-                  t={t}
-                  rows={catalogue}
-                  empty={
-                    scenario === "empty" ? t("instanceEmpty") : t("noMatch")
-                  }
-                />
-              </Panel>
+              {fixtureSeriesPage ? (
+                <DemoSeriesPanel t={t} query={query} />
+              ) : (
+                <Panel
+                  title={t("demoCatalogue")}
+                  note={t("result", { count: catalogue.length })}
+                >
+                  <Rows
+                    t={t}
+                    rows={catalogue}
+                    empty={
+                      scenario === "empty" ? t("instanceEmpty") : t("noMatch")
+                    }
+                  />
+                </Panel>
+              )}
             </>
           )}
         </main>

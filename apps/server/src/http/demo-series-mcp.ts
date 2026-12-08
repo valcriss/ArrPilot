@@ -1,0 +1,54 @@
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod/v4";
+import { readDemoSeries } from "../application/demo-series.js";
+
+const seriesResultSchema = z.strictObject({
+  series: z
+    .array(
+      z.strictObject({
+        id: z.int().positive(),
+        title: z.string().min(1).max(160),
+        year: z.int().min(1900).max(2200),
+        monitored: z.boolean(),
+      }),
+    )
+    .max(20),
+});
+
+/** Unmounted. Hosts must apply their own transport and authorization policy. */
+export function createDemoSeriesMcpHandler() {
+  return createMcpHandler(() => {
+    const server = new McpServer({
+      name: "arrpilot-sonarr-fixture",
+      version: "0.0.0",
+    });
+    server.registerTool(
+      "list_library_series",
+      {
+        description:
+          "List series in the fixed Sonarr demo fixture. Returns synthetic titles, years and monitoring status. Does not connect to Sonarr or change anything.",
+        inputSchema: z.strictObject({}),
+        outputSchema: seriesResultSchema,
+        annotations: {
+          title: "List Sonarr demo series",
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false,
+        },
+      },
+      () => {
+        const snapshot = readDemoSeries();
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(snapshot),
+            },
+          ],
+          structuredContent: snapshot,
+        };
+      },
+    );
+    return server;
+  });
+}
