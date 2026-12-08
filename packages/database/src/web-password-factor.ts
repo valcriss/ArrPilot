@@ -259,6 +259,12 @@ export function createAdminEnrollmentProofs(
       return saved;
     },
 
+    discard(ceremony: object, proof: AdminEnrollmentPasswordProof): void {
+      const entry = entries.get(proof);
+      if (entry !== undefined && entry.ceremony === ceremony)
+        entries.delete(proof);
+    },
+
     async recheck(
       ceremony: object,
       proof: AdminEnrollmentPasswordProof,
