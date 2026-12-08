@@ -10,6 +10,7 @@ import { PrismaClient } from "./generated/prisma/client.js";
 
 import {
   insertPendingAdminTotp,
+  createWebTotpSessionUnderStartupLease,
   confirmPendingAdminTotpUnderStartupLease,
   type PendingTotpMaterial,
 } from "./web-totp-factor.js";
@@ -297,6 +298,7 @@ export function createAdminEnrollmentProofs(
 declare const webLoginProofBrand: unique symbol;
 export type WebLoginPasswordProof = Readonly<{ [webLoginProofBrand]: true }>;
 const webLoginProofTtlMs = 120_000;
+const maxLoginTotpAttempts = 5;
 
 /**
  * An internal, short-lived handle for one web sign-in attempt. It only
@@ -309,6 +311,7 @@ export function createWebLoginPasswordProofs(
   canonical: string,
   readScoped: ReadScoped,
   now = () => performance.now(),
+  wallNow = Date.now,
 ) {
   type Attempt = { cancelled: boolean };
   type Entry = {
@@ -317,6 +320,8 @@ export function createWebLoginPasswordProofs(
     owner: ReturnType<typeof passwordOwner>;
     credential: CredentialSnapshot;
     roleKey: string;
+    totpAttempts?: number;
+    completing?: boolean;
   };
   const attempts = new WeakMap<object, Attempt>();
   const entries = new WeakMap<WebLoginPasswordProof, Entry>();
@@ -407,6 +412,49 @@ export function createWebLoginPasswordProofs(
         }
         return { userId: result.userId, roleKey: entry.roleKey };
       });
+    },
+
+    async completeTotp(
+      attempt: object,
+      proof: WebLoginPasswordProof,
+      code: unknown,
+      openEnvelope: (
+        envelope: string,
+        context: SecretEnvelopeContext,
+      ) => Buffer | null,
+    ): Promise<{ token: string } | null> {
+      const entry = entries.get(proof);
+      if (
+        entry === undefined ||
+        entry.attempt !== attempt ||
+        entry.completing ||
+        !active(attempt, entry.startedAt)
+      )
+        return null;
+      const used = entry.totpAttempts ?? 0;
+      if (used >= maxLoginTotpAttempts) return null;
+      entry.totpAttempts = used + 1;
+      entry.completing = true;
+      try {
+        const session = await createWebTotpSessionUnderStartupLease(
+          canonical,
+          readScoped,
+          {
+            ...entry.credential,
+            emailNormalized: entry.owner.is.emailNormalized,
+            roleKey: entry.roleKey,
+          },
+          code,
+          openEnvelope,
+          () =>
+            entries.get(proof) === entry && active(attempt, entry.startedAt),
+          wallNow,
+        );
+        if (session !== null) entries.delete(proof);
+        return session;
+      } finally {
+        entry.completing = false;
+      }
     },
 
     cancel(attempt: object): void {

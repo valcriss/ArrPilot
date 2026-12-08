@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { Buffer } from "node:buffer";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import {
+  createWebSessionToken,
   matchTotpStep,
   totpSecretBytes,
   type SecretEnvelopeContext,
@@ -276,4 +278,122 @@ export async function insertPendingAdminTotp(
     `;
     return count === 1;
   });
+}
+
+type LoginCredential = Readonly<{
+  userId: string;
+  emailNormalized: string;
+  roleKey: string;
+  passwordHash: string;
+  updatedAtMs: bigint;
+}>;
+
+const defaultSessionMs = 24 * 60 * 60 * 1_000;
+
+/** Only the proof registry supplies the credential and live-attempt guard.
+ * Persist a fresh digest and consume the verified TOTP step atomically. */
+export async function createWebTotpSessionUnderStartupLease(
+  canonical: string,
+  runScoped: RunScoped,
+  credential: LoginCredential,
+  code: unknown,
+  openEnvelope: OpenEnvelope,
+  isLive: () => boolean,
+  now: () => number,
+): Promise<{ token: string } | null> {
+  const { userId, emailNormalized, roleKey, passwordHash, updatedAtMs } =
+    credential;
+  if (!validIdentifier(userId) || !validCode(code)) return null;
+  try {
+    return await runScoped(() =>
+      withExistingDatabase(canonical, false, (db) =>
+        db.$transaction(async (tx) => {
+          if (!isLive()) return null;
+          const owner = {
+            is: {
+              id: userId,
+              isActive: true,
+              emailNormalized,
+              roleKey,
+              passwordCredential: { is: { passwordHash, updatedAtMs } },
+            },
+          };
+          const factor = await tx.totpFactor.findFirst({
+            where: { userId, confirmedAtMs: { not: null }, user: owner },
+            select: {
+              id: true,
+              secretEnvelope: true,
+              confirmedAtMs: true,
+              lastAcceptedStep: true,
+            },
+          });
+          if (
+            factor === null ||
+            factor.confirmedAtMs === null ||
+            factor.lastAcceptedStep === null ||
+            !isLive()
+          )
+            return null;
+          const seed = openEnvelope(factor.secretEnvelope, {
+            purpose: "totp",
+            ownerId: userId,
+            recordId: factor.id,
+          });
+          if (seed === null) return null;
+          let step: bigint | null;
+          let clock: number;
+          try {
+            clock = now();
+            if (
+              !Number.isSafeInteger(clock) ||
+              clock <= 0 ||
+              clock > Number.MAX_SAFE_INTEGER - defaultSessionMs ||
+              BigInt(clock) < factor.confirmedAtMs
+            )
+              return null;
+            step = matchTotpStep(seed, code, clock, factor.lastAcceptedStep);
+          } finally {
+            seed.fill(0);
+          }
+          if (step === null || !isLive()) return null;
+          const consumed = await tx.totpFactor.updateMany({
+            where: {
+              id: factor.id,
+              userId,
+              user: owner,
+              confirmedAtMs: factor.confirmedAtMs,
+              secretEnvelope: factor.secretEnvelope,
+              lastAcceptedStep: { equals: factor.lastAcceptedStep, lt: step },
+            },
+            data: { lastAcceptedStep: step },
+          });
+          if (consumed.count !== 1) return null;
+          // After the first write, any failure must reject the transaction.
+          if (!isLive()) throw new Error("Login attempt ended");
+          const { token, digest } = createWebSessionToken();
+          const persistedDigest = new Uint8Array(digest);
+          digest.fill(0);
+          try {
+            await tx.webSession.create({
+              data: {
+                id: randomUUID(),
+                userId,
+                tokenDigest: persistedDigest,
+                createdAtMs: BigInt(clock),
+                lastActivityAtMs: BigInt(clock),
+                absoluteExpiresAtMs: BigInt(clock + defaultSessionMs),
+              },
+            });
+            if (!isLive()) throw new Error("Login attempt ended");
+            return { token };
+          } finally {
+            persistedDigest.fill(0);
+          }
+        }),
+      ),
+    );
+  } catch {
+    // Infrastructure failures and rejected credentials have the same result.
+    return null;
+  }
 }
