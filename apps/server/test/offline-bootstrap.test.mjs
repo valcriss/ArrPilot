@@ -9,6 +9,10 @@ import { createBootstrapToken, verifyPassword } from "@arrpilot/security";
 import { enableDatabaseWal } from "../../../packages/database/src/wal-maintenance.mjs";
 import { applyMigrations } from "../../../packages/database/test/prisma-fixture.mjs";
 import { buildApp } from "../dist/app.js";
+import {
+  localBootstrapPath,
+  startLocalBootstrapEndpoint,
+} from "../dist/http/local-bootstrap-endpoint.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 
 async function fixture(t) {
@@ -164,4 +168,114 @@ test("the running app bootstraps privately with its existing database lease", as
   }
   assert.equal(installation.initializeAdministrator, null);
   assert.deepEqual(await initialize(input), { kind: "unavailable" });
+});
+
+async function postBootstrap(origin, input, overrides = {}) {
+  const {
+    path = localBootstrapPath,
+    requestOrigin = origin,
+    contentType = "application/json",
+  } = overrides;
+  const response = await globalThis.fetch(origin + path, {
+    method: "POST",
+    headers: {
+      "Content-Type": contentType,
+      Origin: requestOrigin,
+    },
+    body: JSON.stringify(input),
+    signal: globalThis.AbortSignal.timeout(3_000),
+  });
+  return {
+    status: response.status,
+    body: await response.text(),
+    cache: response.headers.get("cache-control"),
+  };
+}
+
+test("the dedicated local endpoint creates exactly one fictitious administrator", async (t) => {
+  const { file, input, withDb } = await fixture(t);
+  const host = "127.0.0.1";
+  const app = buildApp({ databaseFile: file });
+  let local;
+  try {
+    const primary = await app.listen({ host, port: 0 });
+    const initialize = app.getDecorator(
+      "arrpilotInstallation",
+    ).initializeAdministrator;
+    assert.equal(typeof initialize, "function");
+    assert.equal(
+      await startLocalBootstrapEndpoint(undefined, initialize),
+      null,
+    );
+    local = await startLocalBootstrapEndpoint({ host, port: 0 }, initialize);
+    assert.ok(local);
+    const origin = `http://${host}:${local.port}`;
+    const empty = (status) => ({ status, body: "", cache: "no-store" });
+
+    assert.equal((await postBootstrap(primary, input)).status, 404);
+    assert.deepEqual(
+      await postBootstrap(origin, input, { requestOrigin: "http://localhost" }),
+      empty(403),
+    );
+    assert.deepEqual(
+      await postBootstrap(origin, input, {
+        path: localBootstrapPath + "?fixture=1",
+      }),
+      empty(404),
+    );
+    assert.deepEqual(
+      await postBootstrap(origin, input, { contentType: "text/plain" }),
+      empty(415),
+    );
+    assert.deepEqual(
+      await postBootstrap(origin, {
+        ...input,
+        token: createBootstrapToken().token,
+      }),
+      empty(400),
+    );
+    assert.deepEqual(await postBootstrap(origin, input), empty(204));
+    assert.deepEqual(await postBootstrap(origin, input), empty(400));
+
+    const rows = withDb((db) =>
+      db
+        .prepare(
+          `
+      SELECT a.email_normalized AS email, a.role_key AS role, c.password_hash AS hash
+      FROM user_accounts a JOIN account_password_credentials c ON c.user_id = a.id
+    `,
+        )
+        .all(),
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].email, "fixture.admin@xn--exmple-cua.invalid");
+    assert.equal(rows[0].role, "administrator");
+    assert.equal(await verifyPassword(input.password, rows[0].hash), true);
+    assert.equal((await app.inject("/health/ready")).statusCode, 503);
+  } finally {
+    await local?.close();
+    await app.close();
+  }
+});
+
+test("local installations never return internal diagnostics", async () => {
+  const host = "127.0.0.1";
+  const local = await startLocalBootstrapEndpoint(
+    { host, port: 0 },
+    async () => {
+      throw new Error("Fictitious sensitive diagnostic");
+    },
+  );
+  assert.ok(local);
+  try {
+    const origin = `http://${host}:${local.port}`;
+    const result = await postBootstrap(origin, {
+      email: "fixture@example.invalid",
+      password: "A fictitious passphrase",
+      token: "fixture-local-token",
+    });
+    assert.deepEqual(result, { status: 503, body: "", cache: "no-store" });
+  } finally {
+    await local.close();
+  }
 });
