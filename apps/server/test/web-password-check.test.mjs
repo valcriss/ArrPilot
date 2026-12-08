@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { checkWebPasswordUnderStartupLease } from "../../../packages/database/dist/web-password-factor.js";
+import { createGuardedWebPasswordCheck } from "../dist/application/guarded-web-password.js";
 import { verifyWebPasswordFactor } from "../dist/application/verify-web-password-factor.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { fixture } from "./bootstrap-fixture.mjs";
@@ -110,4 +111,56 @@ test("an account disabled between password evaluation and confirmation cannot ve
   } finally {
     await lease.release();
   }
+});
+
+test("the guarded password factor stops before SQLite verification and reopens after its window", async (t) => {
+  const { file, input, withDb } = await fixture(t);
+  const created = await initializeOfflineAdministrator(file, input);
+  assert.equal(created.kind, "created");
+
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  let reads = 0;
+  let now = 0;
+  const verify = createGuardedWebPasswordCheck(
+    (email, password) => {
+      reads += 1;
+      return lease.checkWebPasswordFactor(email, password);
+    },
+    { now: () => now },
+  );
+  const first = { ...input, peerIp: "192.0.2.10" };
+  const incorrect = {
+    ...first,
+    password: "An explicitly wrong fixture passphrase",
+  };
+  try {
+    assert.equal(
+      await verify({ ...first, email: "unknown@example.invalid" }),
+      null,
+    );
+    for (let i = 0; i < 4; i += 1) assert.equal(await verify(incorrect), null);
+    assert.equal(reads, 5);
+
+    now = 899_999;
+    assert.equal(await verify(first), null);
+    assert.equal(await verify({ ...first, peerIp: "::ffff:192.0.2.10" }), null);
+    assert.equal(reads, 5, "blocked requests never call the credential store");
+
+    now = 900_000;
+    assert.deepEqual(await verify(first), {
+      kind: "password_verified",
+      userId: created.id,
+    });
+    assert.equal(reads, 6);
+    assert.equal(
+      withDb(
+        (db) => db.prepare("SELECT count(*) AS n FROM web_sessions").get().n,
+      ),
+      0,
+    );
+  } finally {
+    await lease.release();
+  }
+  assert.equal(await verify(first), null);
 });
