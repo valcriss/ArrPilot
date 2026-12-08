@@ -35,6 +35,7 @@ model UserAccount {
 
   passwordCredential AccountPasswordCredential?
   webSessions        WebSession[]
+  totpFactor         TotpFactor?
 
   @@index([roleKey, isActive])
   @@map("user_accounts")
@@ -71,4 +72,16 @@ model WebSession {
   @@index([userId, revokedAtMs])
   @@index([absoluteExpiresAtMs])
   @@map("web_sessions")
+}
+
+model TotpFactor {
+  id               String      @id
+  userId           String      @unique @map("user_id")
+  secretEnvelope   String      @map("secret_envelope")
+  createdAtMs      BigInt      @map("created_at_ms")
+  confirmedAtMs    BigInt?     @map("confirmed_at_ms")
+  lastAcceptedStep BigInt?     @map("last_accepted_step")
+  user             UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@map("totp_factors")
 }
