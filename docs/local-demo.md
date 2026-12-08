@@ -33,3 +33,14 @@ Test automatisé du même parcours sur Chromium ordinateur et mobile :
 ```sh
 pnpm test:e2e tests/e2e/local-demo.spec.mjs
 ```
+
+## Compatibilité avec Sonarr
+
+Le workflow séparé `Sonarr compatibility` démarre [Sonarr 4.0.20.3014](https://github.com/Sonarr/Sonarr/releases/tag/v4.0.20.3014)
+sur un runner jetable. Il vérifie l’empreinte SHA‑256 de la distribution
+officielle, puis isole le processus dans un espace réseau sans route externe
+et avec la seule interface loopback. Il utilise un répertoire neuf et une clé
+éphémère. Le test vérifie l’accès refusé sans clé et la lecture de la
+médiathèque vide avec l’adaptateur. La fixture HTTP de la démo couvre en plus
+les listes non vides et leur affichage. Ce contrôle ne valide pas les autres
+versions, l’usage en production, ni les qualifications multi-instances.
