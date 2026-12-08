@@ -9,6 +9,11 @@ import {
   startLocalEnrollmentAdmissionTransport,
 } from "../dist/http/local-enrollment-admission-transport.js";
 
+import {
+  localEnrollmentBeginPath,
+  localEnrollmentConfirmPath,
+} from "../dist/http/local-enrollment-routes.js";
+
 const signal = () => globalThis.AbortSignal.timeout(3_000);
 const loopback = (listener) => "http://127.0.0.1:" + listener.port;
 
@@ -153,7 +158,16 @@ test("the public application does not register enrollment admission", async () =
   const app = buildApp();
   try {
     const address = await app.listen({ host: "127.0.0.1", port: 0 });
-    assert.equal((await post(address, { code: "fixture" })).status, 404);
+    for (const url of [
+      localEnrollmentAdmissionPath,
+      localEnrollmentBeginPath,
+      localEnrollmentConfirmPath,
+    ]) {
+      assert.equal(
+        (await post(address, { code: "fixture" }, { url })).status,
+        404,
+      );
+    }
   } finally {
     await app.close();
   }
@@ -285,6 +299,120 @@ test("an abandoned admission response revokes the reservation before a continuat
     assert.equal(listener.authorizes(admission), false);
   } finally {
     finishCallback.resolve();
+    await listener.close();
+  }
+});
+
+test("begin validates input and cancels work when the admitted socket disconnects", async () => {
+  const started = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
+  const controller = new globalThis.AbortController();
+  const listener = await startLocalEnrollmentAdmissionTransport(
+    () => undefined,
+    undefined,
+    undefined,
+    {
+      async begin() {
+        started.resolve();
+        await stopped.promise;
+        return "synthetic-uri";
+      },
+      async confirm() {
+        assert.fail("no confirmation permitted");
+      },
+      async close() {
+        stopped.resolve();
+      },
+    },
+  );
+  try {
+    const origin = loopback(listener);
+    const { continuation } = JSON.parse(
+      (
+        await post(origin, {
+          code: listener.takeTerminalCode(),
+        })
+      ).body,
+    );
+    const body = {
+      continuation,
+      email: "fixture@example.invalid",
+      password: "fixture",
+    };
+    const url = localEnrollmentBeginPath;
+    assert.equal(
+      (await post(origin, { ...body, extra: true }, { url })).status,
+      400,
+    );
+    assert.equal(
+      (await post(origin, { ...body, password: "x".repeat(4096) }, { url }))
+        .status,
+      413,
+    );
+    assert.equal(
+      (await post(origin, body, { url, type: "text/plain" })).status,
+      415,
+    );
+    const result = post(origin, body, {
+      url,
+      requestSignal: controller.signal,
+    });
+    await started.promise;
+    controller.abort();
+    await assert.rejects(result);
+    await stopped.promise;
+    assert.equal(listener.resume(continuation), null);
+  } finally {
+    await listener.close();
+  }
+});
+
+test("rejection and unexpected errors never expose enrollment details", async () => {
+  const listener = await startLocalEnrollmentAdmissionTransport(
+    () => undefined,
+    undefined,
+    undefined,
+    {
+      async begin() {
+        return null;
+      },
+      async confirm(value) {
+        if (value === "000000") return false;
+        throw new Error("private diagnostic");
+      },
+      async close() {},
+    },
+  );
+  try {
+    const origin = loopback(listener);
+    const { continuation } = JSON.parse(
+      (
+        await post(origin, {
+          code: listener.takeTerminalCode(),
+        })
+      ).body,
+    );
+    const begin = await post(
+      origin,
+      { continuation, email: "fiction", password: "fiction" },
+      { url: localEnrollmentBeginPath },
+    );
+    assert.equal(begin.status, 403);
+    assert.equal(begin.body, "");
+    for (const [code, status] of [
+      ["000000", 403],
+      ["111111", 503],
+    ]) {
+      const result = await post(
+        origin,
+        { continuation, code },
+        { url: localEnrollmentConfirmPath },
+      );
+      assert.equal(result.status, status);
+      assert.equal(result.body, "");
+    }
+    assert.equal(listener.resume(continuation), null);
+  } finally {
     await listener.close();
   }
 });

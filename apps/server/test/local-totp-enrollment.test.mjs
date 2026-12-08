@@ -8,6 +8,14 @@ import { createSecretEnvelope } from "@arrpilot/security";
 import { createAdminEnrollmentProofs } from "../../../packages/database/dist/web-password-factor.js";
 import { createLocalTotpEnrollment } from "../dist/application/local-totp-enrollment.js";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
+import {
+  localEnrollmentAdmissionPath,
+  startLocalEnrollmentAdmissionTransport,
+} from "../dist/http/local-enrollment-admission-transport.js";
+import {
+  localEnrollmentBeginPath,
+  localEnrollmentConfirmPath,
+} from "../dist/http/local-enrollment-routes.js";
 import { fixture } from "./bootstrap-fixture.mjs";
 
 async function setup(t) {
@@ -300,6 +308,84 @@ test("confirmation errors close the ceremony without revealing diagnostics", asy
     assert.equal(called, 1);
     assert.equal(getFactor().confirmed_at_ms, null);
   } finally {
+    await lease.release();
+  }
+});
+
+test("the dedicated socket stages and confirms only an admitted administrator", async (t) => {
+  const { file, input, lease, vault, getFactor, sessionCount } = await setup(t);
+  const listener = await startLocalEnrollmentAdmissionTransport(
+    () => undefined,
+    undefined,
+    undefined,
+    createLocalTotpEnrollment(fixtureRegistry(file), vault),
+  );
+  try {
+    const origin = "http://127.0.0.1:" + listener.port;
+    const post = (url, body, suppliedOrigin = origin) =>
+      globalThis.fetch(origin + url, {
+        method: "POST",
+        headers: { Origin: suppliedOrigin, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: globalThis.AbortSignal.timeout(3_000),
+      });
+    const terminal = listener.takeTerminalCode();
+    const credentials = { email: input.email, password: input.password };
+    const denied = await post(localEnrollmentBeginPath, {
+      continuation: terminal,
+      ...credentials,
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(await denied.text(), "");
+    assert.equal(getFactor(), undefined);
+    const admitted = await post(localEnrollmentAdmissionPath, {
+      code: terminal,
+    });
+    assert.equal(admitted.status, 200);
+    const { continuation } = await admitted.json();
+    const foreign = await post(
+      localEnrollmentBeginPath,
+      { continuation, ...credentials },
+      "http://foreign.invalid",
+    );
+    assert.equal(foreign.status, 403);
+    assert.equal(getFactor(), undefined);
+    const begun = await post(localEnrollmentBeginPath, {
+      continuation,
+      ...credentials,
+    });
+    assert.equal(begun.status, 200);
+    assert.equal(begun.headers.get("cache-control"), "no-store");
+    assert.equal(begun.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(begun.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(begun.headers.get("set-cookie"), null);
+    const pending = getFactor();
+    assert.equal(pending.confirmed_at_ms, null);
+    const data = await begun.json();
+    assert.deepEqual(Object.keys(data), ["setupUri"]);
+    assert.ok(!data.setupUri.includes(pending.secret_envelope));
+    const code = firstCodeFromUri(data.setupUri);
+    const wrongProof = await post(localEnrollmentConfirmPath, {
+      continuation: terminal,
+      code,
+    });
+    assert.equal(wrongProof.status, 403);
+    assert.equal(getFactor().confirmed_at_ms, null);
+    const confirmed = await post(localEnrollmentConfirmPath, {
+      continuation,
+      code,
+    });
+    assert.equal(confirmed.status, 204);
+    assert.equal(confirmed.headers.get("set-cookie"), null);
+    assert.equal(getFactor().confirmed_at_ms, 1);
+    assert.equal(sessionCount(), 0);
+    assert.equal(listener.resume(continuation), null);
+    await listener.close();
+    await assert.rejects(
+      post(localEnrollmentConfirmPath, { continuation, code }),
+    );
+  } finally {
+    await listener.close();
     await lease.release();
   }
 });
