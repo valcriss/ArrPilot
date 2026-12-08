@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
-const lifetimeMs = 5 * 60_000;
+export const localEnrollmentAdmissionLifetimeMs = 5 * 60_000;
 const maxAttempts = 5;
 const codeBytes = 32;
 const codeLength = 43;
@@ -68,7 +68,7 @@ export function createLocalEnrollmentAdmission(now = () => performance.now()) {
       startedAt >= 0 &&
       Number.isFinite(age) &&
       age >= 0 &&
-      age < lifetimeMs
+      age < localEnrollmentAdmissionLifetimeMs
     ) {
       return true;
     }

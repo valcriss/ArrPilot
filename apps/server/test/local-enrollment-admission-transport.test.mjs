@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { request } from "node:http";
+import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { buildApp } from "../dist/app.js";
+import {
+  localEnrollmentAdmissionPath,
+  startLocalEnrollmentAdmissionTransport,
+} from "../dist/http/local-enrollment-admission-transport.js";
+
+const signal = () => globalThis.AbortSignal.timeout(3_000);
+const loopback = (listener) => "http://127.0.0.1:" + listener.port;
+
+async function post(
+  origin,
+  body,
+  {
+    url = localEnrollmentAdmissionPath,
+    headers = {},
+    type = "application/json",
+  } = {},
+) {
+  const response = await globalThis.fetch(origin + url, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": type, ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    signal: signal(),
+  });
+  return {
+    status: response.status,
+    cache: response.headers.get("cache-control"),
+    cookie: response.headers.get("set-cookie"),
+    body: await response.text(),
+  };
+}
+
+test("only the correct one-time code reserves the dedicated loopback listener", async () => {
+  const reserved = [];
+  const listener = await startLocalEnrollmentAdmissionTransport((claim) => {
+    reserved.push(claim);
+  });
+  try {
+    const origin = loopback(listener);
+    const code = listener.takeTerminalCode();
+    assert.ok(code);
+    assert.equal(listener.takeTerminalCode(), null);
+    assert.equal((await post(origin, { code: "wrong" })).status, 403);
+    assert.equal(reserved.length, 0);
+    const result = await post(origin, { code });
+    assert.deepEqual(result, {
+      status: 204,
+      cache: "no-store",
+      cookie: null,
+      body: "",
+    });
+    assert.equal(reserved.length, 1);
+    assert.equal(listener.authorizes(reserved[0]), true);
+    assert.equal(listener.authorizes({}), false);
+    assert.equal((await post(origin, { code })).status, 403);
+    assert.equal(reserved.length, 1);
+  } finally {
+    await listener.close();
+  }
+  assert.equal(listener.authorizes(reserved[0]), false);
+  await assert.rejects(post(loopback(listener), { code: "expired" }));
+});
+
+function wireStatus(origin, body, headers) {
+  const serialized = JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      origin + localEnrollmentAdmissionPath,
+      {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(serialized),
+          ...headers,
+        },
+        signal: signal(),
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      },
+    );
+    req.once("error", reject);
+    req.end(serialized);
+  });
+}
+
+test("origin, host, method and proxy controls run before admission", async () => {
+  const listener = await startLocalEnrollmentAdmissionTransport(() =>
+    assert.fail("not admitted"),
+  );
+  try {
+    const origin = loopback(listener);
+    const code = listener.takeTerminalCode();
+    for (const headers of [
+      { Origin: "http://example.invalid" },
+      { Host: "example.invalid" },
+      { "X-Forwarded-Host": "example.invalid" },
+    ]) {
+      assert.equal(await wireStatus(origin, { code }, headers), 403);
+    }
+    const get = await globalThis.fetch(origin + localEnrollmentAdmissionPath, {
+      signal: signal(),
+    });
+    assert.equal(get.status, 403);
+  } finally {
+    await listener.close();
+  }
+});
+
+test("only the exact JSON request path and bounded original body are accepted", async () => {
+  const listener = await startLocalEnrollmentAdmissionTransport(() =>
+    assert.fail("not admitted"),
+  );
+  try {
+    const origin = loopback(listener);
+    const code = listener.takeTerminalCode();
+    assert.equal(
+      (
+        await post(
+          origin,
+          { code },
+          { url: localEnrollmentAdmissionPath + "?x=1" },
+        )
+      ).status,
+      404,
+    );
+    assert.equal(
+      (await post(origin, { code }, { type: "text/plain" })).status,
+      415,
+    );
+    assert.equal((await post(origin, { code: "x".repeat(513) })).status, 413);
+    assert.equal((await post(origin, "{")).status, 400);
+    assert.equal((await post(origin, { code, unexpected: true })).status, 400);
+    const throttled = await post(origin, { code });
+    assert.equal(throttled.status, 429);
+  } finally {
+    await listener.close();
+  }
+});
+
+test("the public application does not register enrollment admission", async () => {
+  const app = buildApp();
+  try {
+    const address = await app.listen({ host: "127.0.0.1", port: 0 });
+    assert.equal((await post(address, { code: "fixture" })).status, 404);
+  } finally {
+    await app.close();
+  }
+});
+
+test("errors are neutral and a bounded listener closes automatically", async () => {
+  await assert.rejects(
+    startLocalEnrollmentAdmissionTransport(() => {}, 0),
+    RangeError,
+  );
+  let failedReservation;
+  const listener = await startLocalEnrollmentAdmissionTransport(
+    (reservation) => {
+      failedReservation = reservation;
+      throw new Error("private diagnostic");
+    },
+  );
+  try {
+    const result = await post(loopback(listener), {
+      code: listener.takeTerminalCode(),
+    });
+    assert.equal(result.status, 503);
+    assert.equal(result.body, "");
+    assert.ok(failedReservation);
+    assert.equal(listener.authorizes(failedReservation), false);
+  } finally {
+    await listener.close();
+  }
+  const short = await startLocalEnrollmentAdmissionTransport(() => {}, 25);
+  try {
+    assert.ok(short.takeTerminalCode());
+    await setTimeout(100);
+    assert.equal(short.authorizes({}), false);
+    await assert.rejects(post(loopback(short), { code: "fixture" }));
+  } finally {
+    await short.close();
+  }
+});
+
+test("closing during a callback revokes the reservation and does not send success", async () => {
+  const done = Promise.withResolvers();
+  let listener;
+  let admitted;
+  listener = await startLocalEnrollmentAdmissionTransport(
+    async (reservation) => {
+      admitted = reservation;
+      await listener.close();
+      done.resolve();
+    },
+  );
+  const code = listener.takeTerminalCode();
+  try {
+    await assert.rejects(post(loopback(listener), { code }));
+    await done.promise;
+    assert.ok(admitted);
+    assert.equal(listener.authorizes(admitted), false);
+  } finally {
+    await listener.close();
+  }
+});

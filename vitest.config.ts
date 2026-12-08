@@ -32,6 +32,7 @@ export default defineConfig({
         "apps/server/src/infrastructure/local-bootstrap-session.ts",
         "apps/server/src/application/resolve-web-session.ts",
         "apps/server/src/application/local-totp-enrollment.ts",
+        "apps/server/src/http/local-enrollment-admission-transport.ts",
         // Prisma repositories have isolated Node integration coverage with its own floor.
         "packages/database/src/settings-repository.ts",
         "packages/database/src/settings-transaction.ts",
