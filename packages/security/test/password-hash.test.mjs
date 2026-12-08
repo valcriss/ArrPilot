@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hashPassword, verifyPassword } from "../src/password-hash.mjs";
+import {
+  hashPassword,
+  verifyPassword,
+  verifyWebLoginPassword,
+} from "../src/password-hash.mjs";
 
 test("round-trips an Argon2id credential with a unique random salt", async () => {
   const password = "  une phrase fictive avec espaces  ";
@@ -57,4 +61,22 @@ test("rejects malformed or out-of-profile credentials without deriving a passwor
   for (const value of values) {
     assert.equal(await verifyPassword(password, value), false);
   }
+});
+
+test("web password verification compares the accepted profile without granting fallback matches", async () => {
+  const phrase = "Fictitious password used only to test the dummy path";
+  // This public envelope is intentionally not an account credential.
+  const fallback =
+    "$argon2id$v=19$m=65536,t=3,p=1$qHm7yN+uN+qc3kf1Nm4KPg$v7lC79NHhD8EVbXXcza4c78peoBWfC0/Hot51B0DbH0";
+  assert.equal(await verifyPassword(phrase, fallback), true);
+  assert.equal(await verifyWebLoginPassword(phrase, fallback), false);
+  const valid = await hashPassword(phrase);
+  assert.equal(await verifyWebLoginPassword(phrase, valid), true);
+  assert.equal(
+    await verifyWebLoginPassword("A different fictitious password", valid),
+    false,
+  );
+  assert.equal(await verifyWebLoginPassword(phrase, null), false);
+  assert.equal(await verifyWebLoginPassword(phrase, "invalid"), false);
+  assert.equal(await verifyWebLoginPassword("short", valid), false);
 });

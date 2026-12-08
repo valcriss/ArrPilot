@@ -8,6 +8,9 @@ const saltLength = 16;
 const tagLength = 32;
 const profile = "m=" + memory + ",t=" + passes + ",p=" + parallelism;
 const prefix = "$argon2id$v=19$" + profile + "$";
+// Public synthetic test value, never a stored account credential.
+const fallback =
+  "$argon2id$v=19$m=65536,t=3,p=1$qHm7yN+uN+qc3kf1Nm4KPg$v7lC79NHhD8EVbXXcza4c78peoBWfC0/Hot51B0DbH0";
 
 export function isSupportedPassword(password) {
   if (
@@ -85,11 +88,28 @@ export async function verifyPassword(password, encoded) {
   const parsed = parseHash(encoded);
   if (!parsed) return false;
 
-  const actual = await derive(password, parsed.salt);
+  return compareParsed(password, parsed);
+}
+
+/**
+ * Password factor only. For a supported candidate, use the same bounded
+ * Argon2id profile when there is no usable stored credential. A match with
+ * the synthetic value never verifies an account.
+ */
+export async function verifyWebLoginPassword(password, encoded) {
+  if (!isSupportedPassword(password)) return false;
+  const stored = encoded === fallback ? null : parseHash(encoded);
+  const equal = await compareParsed(password, stored ?? parseHash(fallback));
+  return stored !== null && equal;
+}
+
+async function compareParsed(password, parsed) {
+  let actual;
   try {
+    actual = await derive(password, parsed.salt);
     return timingSafeEqual(actual, parsed.digest);
   } finally {
-    actual.fill(0);
+    actual?.fill(0);
     parsed.digest.fill(0);
   }
 }

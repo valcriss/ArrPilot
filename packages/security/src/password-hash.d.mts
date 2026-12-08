@@ -6,3 +6,8 @@ export function verifyPassword(
   password: string,
   encoded: unknown,
 ): Promise<boolean>;
+
+export function verifyWebLoginPassword(
+  password: unknown,
+  encoded: unknown,
+): Promise<boolean>;

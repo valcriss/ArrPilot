@@ -2,6 +2,7 @@ export {
   hashPassword,
   isSupportedPassword,
   verifyPassword,
+  verifyWebLoginPassword,
 } from "./password-hash.mjs";
 export {
   createBootstrapToken,
