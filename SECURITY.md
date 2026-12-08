@@ -27,5 +27,7 @@ lease before binding. It never renews the token and closes no later than that
 expiry or 15 minutes after opening, whichever is earlier. It also stops after
 the first successful creation, after sending the response, or when explicitly
 closed. Shutdown stops new work and releases the lease after in-flight database
-operations have settled. The session is only started by integration tests
-today; there is no user-facing command or screen yet.
+operations have settled. Only integration tests and the explicit interactive
+`bootstrap-serve` development command start this session. The command prints
+only a loopback origin and takes no credentials from arguments. There is no
+production activation or web wizard yet.
