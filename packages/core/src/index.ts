@@ -64,6 +64,8 @@ export {
   summarizeDemoMissingFilms,
   readDemoMissingFilms,
   type DemoMissingFilms,
+  type DemoFilmReleaseEvidence,
+  isDay,
 } from "./demo-missing-films.js";
 export {
   demoMissingEpisodesPath,

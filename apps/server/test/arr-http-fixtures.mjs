@@ -131,6 +131,9 @@ export async function readDemoFixtureSnapshot({
               monitored: true,
               hasFile: false,
               tmdbId: 900031,
+              minimumAvailability: "released",
+              inCinemas: "2025-01-03",
+              digitalRelease: "2026-12-11",
             },
             {
               id: 72,
@@ -139,6 +142,9 @@ export async function readDemoFixtureSnapshot({
               monitored: true,
               hasFile: false,
               tmdbId: 900072,
+              minimumAvailability: "released",
+              inCinemas: "2026-06-22",
+              digitalRelease: "2026-02-30T00:00:00Z",
             },
             {
               id: 73,
@@ -147,6 +153,8 @@ export async function readDemoFixtureSnapshot({
               monitored: true,
               hasFile: false,
               tmdbId: 900073,
+              minimumAvailability: "inCinemas",
+              inCinemas: "2026-05-01",
             },
           ],
     ),

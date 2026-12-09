@@ -36,8 +36,28 @@ export function createDemoLibraryAccess({
     return grant === null ? null : libraryForScope(grant);
   }
 
+  async function observationFor(userId: string) {
+    const grant = await getScope(userId);
+    if (grant === null) return null;
+    // Both synchronous readers see the same committed demo snapshot.
+    const library = libraryForScope(grant);
+    const available = new Map(
+      library.sources
+        .filter(({ status }) => status === "available")
+        .map(({ id, kind }) => [id, kind]),
+    );
+    const copies =
+      available.size === 0
+        ? []
+        : readEvidence(new Set(available.keys())).filter(
+            ({ source, kind }) => available.get(source) === kind,
+          );
+    return { library, copies };
+  }
+
   return {
     libraryFor,
+    observationFor,
     async seriesFor(userId: string): Promise<DemoSeriesResult | null> {
       const row = (await libraryFor(userId))?.sources.find(
         ({ id }) => id === "sonarr-main",
@@ -55,19 +75,10 @@ export function createDemoLibraryAccess({
         : null;
     },
     async worksFor(userId: string) {
-      const grant = await getScope(userId);
-      if (grant === null) return null;
-      // Both readers are synchronous, from the same committed demo snapshot.
-      const library = libraryForScope(grant);
-      const scope = new Set(
-        library.sources
-          .filter(({ status }) => status === "available")
-          .map(({ id }) => id),
-      );
-      return summarizeDemoWorks(
-        scope.size === 0 ? [] : readEvidence(scope),
-        library.sources,
-      );
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : summarizeDemoWorks(observation.copies, observation.library.sources);
     },
   };
 }

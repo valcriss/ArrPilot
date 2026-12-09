@@ -66,13 +66,13 @@ export type DemoMissingFilms = {
   collections: Collection[];
   quality: DemoFilmQuality[];
 };
-type Evidence = {
+export type DemoFilmReleaseEvidence = {
   minimum: Minimum;
   theatricalOn?: string;
   digitalOn?: string;
   physicalOn?: string;
-  inProgress?: boolean;
 };
+type Evidence = Partial<DemoFilmReleaseEvidence> & { inProgress?: boolean };
 
 export function isDay(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(value))

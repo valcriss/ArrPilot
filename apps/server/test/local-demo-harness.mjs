@@ -279,31 +279,8 @@ async function serveFixture({ includeObserver }) {
       }
     }
     recordHealth(snapshot);
-    // Explicit, synthetic evidence only, keyed by instance and native movie ID.
-    const filmEvidence = new Map([
-      [
-        "radarr-main:32",
-        {
-          minimum: "released",
-          theatricalOn: "2026-10-10",
-          digitalOn: "2026-12-09",
-          physicalOn: "2026-12-09",
-        },
-      ],
-      [
-        "radarr-west:71",
-        {
-          minimum: "released",
-          theatricalOn: "2025-01-03",
-          digitalOn: "2026-12-11",
-        },
-      ],
-      ["radarr-west:72", { minimum: "released", theatricalOn: "2026-06-22" }],
-      [
-        "radarr-west:73",
-        { minimum: "theatrical", theatricalOn: "2026-05-01", inProgress: true },
-      ],
-    ]);
+    // Transfer status is a separate synthetic observation, not movie metadata.
+    const filmTransfersInProgress = new Set(["radarr-west:73"]);
     const coastalCollection = [
       { title: "L’Écho des dunes", main: 31, west: 71 },
       { title: "Un ciel de papier", main: 32, west: null },
@@ -328,16 +305,29 @@ async function serveFixture({ includeObserver }) {
       ["radarr-west:71", { target: 2160 }],
     ]);
     async function readMissingFilms(userId) {
-      const library = await access.libraryFor(userId);
-      return library === null
-        ? null
-        : summarizeDemoMissingFilms(
-            library,
-            "2026-12-09",
-            (source, id) => filmEvidence.get(source + ":" + id),
-            filmCollections,
-            (source, id) => filmQuality.get(source + ":" + id),
-          );
+      const observation = await access.observationFor(userId);
+      if (observation === null) return null;
+      const evidence = new Map(
+        observation.copies
+          .filter(({ kind }) => kind === "radarr")
+          .map(({ source, media, releaseEvidence }) => [
+            source + ":" + media.id,
+            releaseEvidence,
+          ]),
+      );
+      return summarizeDemoMissingFilms(
+        observation.library,
+        "2026-12-09",
+        (source, id) => {
+          const key = source + ":" + id;
+          const release = evidence.get(key);
+          return filmTransfersInProgress.has(key)
+            ? { ...release, inProgress: true }
+            : release;
+        },
+        filmCollections,
+        (source, id) => filmQuality.get(source + ":" + id),
+      );
     }
     const episode = (episode, options = {}) => ({
       episode,

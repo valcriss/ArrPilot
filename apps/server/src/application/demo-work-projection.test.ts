@@ -37,3 +37,54 @@ test("rejects malformed catalogues and preserves records with no external ID", (
     { media, source: "local", kind: "sonarr" },
   ]);
 });
+
+test("projected release evidence retains only known calendars and never changes the catalogue DTO", () => {
+  const film = { ...media, hasFile: false };
+  const observations = projectDemoRadarrWorks("local", [
+    {
+      ...film,
+      minimumAvailability: "released",
+      inCinemas: "2024-02-29",
+      digitalRelease: "2026-12-09T23:59:59.1234567Z",
+      physicalRelease: "2026-12-10T00:00:00+00:00",
+    },
+    {
+      ...film,
+      id: 22,
+      minimumAvailability: "inCinemas",
+      inCinemas: "2026-02-29T00:00:00Z",
+      digitalRelease: "2026-12-10T24:00:00Z",
+      physicalRelease: "2026-12-10T00:00:00",
+    },
+    {
+      ...film,
+      id: 23,
+      minimumAvailability: "announced",
+      inCinemas: "2026-04-04",
+    },
+    {
+      ...film,
+      id: 24,
+      minimumAvailability: "released",
+      physicalRelease: "2026-12-10T00:15:00+01:00",
+    },
+  ]);
+  expect(observations?.catalogue.movies).toEqual(
+    [21, 22, 23, 24].map((id) => ({ ...film, id })),
+  );
+  expect(
+    observations?.copies.map(
+      (copy) => copy.kind === "radarr" && copy.releaseEvidence,
+    ),
+  ).toEqual([
+    {
+      minimum: "released",
+      theatricalOn: "2024-02-29",
+      digitalOn: "2026-12-09",
+      physicalOn: "2026-12-10",
+    },
+    { minimum: "theatrical" },
+    undefined,
+    { minimum: "released" },
+  ]);
+});

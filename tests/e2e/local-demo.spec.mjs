@@ -362,6 +362,32 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await page.getByText("Ouvrir les films manquants").click();
     const listMissing = { name: "list_demo_missing_films", arguments: {} };
     const webMissing = await (await page.request.get(missingPath)).json();
+    for (const [source, id, eligibleOn, minimum, dateSources, state] of [
+      [
+        "radarr-main",
+        32,
+        "2026-12-09",
+        "released",
+        ["digital", "physical"],
+        "eligible",
+      ],
+      ["radarr-west", 71, "2026-12-11", "released", ["digital"], "upcoming"],
+      ["radarr-west", 72, null, "released", [], "unknown"],
+      [
+        "radarr-west",
+        73,
+        "2026-05-01",
+        "theatrical",
+        ["theatrical"],
+        "in-progress",
+      ],
+    ]) {
+      expect(
+        webMissing.rows.find(
+          (row) => row.source === source && row.film.id === id,
+        ),
+      ).toMatchObject({ eligibleOn, minimum, dateSources, state });
+    }
     expect(webMissing.quality).toEqual([
       expect.objectContaining({
         source: "radarr-main",
