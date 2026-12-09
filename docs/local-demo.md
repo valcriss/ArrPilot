@@ -171,6 +171,14 @@ la disparition d’un fichier. Les dates inconnues ou futures et les épisodes
 spéciaux n’ont pas d’âge calculé. Le MCP expose la même valeur dans
 `daysSinceKnownDate` (`null` lorsqu’elle n’est pas calculée).
 
+Le tableau indique le motif principal de la décision (date pas encore
+atteinte, transfert déjà en cours, non-surveillance ou date inconnue).
+Il présente aussi l’origine de la date retenue : cinéma, numérique,
+physique ou diffusion. Pour un film, seules les dates compatibles avec
+son seuil minimal sont comparées ; une égalité numérique et physique
+conserve les deux preuves. Une date d’éligibilité n’atteste pas qu’une
+version est disponible. L’outil MCP expose `reason` et `dateSources`.
+
 L’outil local `search_demo_missing_media` accepte `kind` (`film` ou
 `episode`), et facultativement `source`, `state`, `monitored`, `year`,
 `sort` (`date-asc` ou `date-desc`). Il montre tous les statuts par défaut :

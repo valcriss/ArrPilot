@@ -194,6 +194,20 @@ export default {
   demoMissingAgeUnavailable: "Non calculé",
   demoMissingAgeNote:
     "Le nombre de jours part de la date indiquée, pas de la date de disparition du fichier. Sur petit écran, fais défiler le tableau latéralement.",
+  demoReasonDateReached: "Seuil atteint, aucun fichier déclaré",
+  demoReasonFileInTransfer: "Le transfert ou l’import est déjà en cours",
+  demoReasonDateNotReached: "La date connue n’est pas encore atteinte",
+  demoReasonTitleNotMonitored: "Le titre n’est pas surveillé",
+  demoReasonEpisodeNotMonitored: "L’épisode n’est pas surveillé",
+  demoReasonSpecialEpisode: "Les spéciaux sont exclus du comptage",
+  demoReasonReleasePolicyUnknown: "Seuil de disponibilité non renseigné",
+  demoReasonReleaseDateUnknown:
+    "Aucune date connue pour le seuil de disponibilité",
+  demoReasonAirDateUnknown: "Aucune date de diffusion connue",
+  demoDateSourceTheatrical: "Cinéma",
+  demoDateSourceDigital: "Numérique",
+  demoDateSourcePhysical: "Physique",
+  demoDateSourceBroadcast: "Diffusion",
   demoFilmQuality: "Résolution des fichiers présents par source",
   demoFilmQualityNote:
     "Ces fichiers sont présents. Un écart de résolution ne compte pas comme un fichier manquant.",

@@ -56,6 +56,8 @@ export {
 export {
   demoMissingFilmsPath,
   demoMissingFilmStates,
+  demoFilmMinimums,
+  demoFilmDateSources,
   demoCollectionMemberStates,
   maxDemoCollectionMembers,
   maxDemoCollectionsPerSource,
@@ -74,6 +76,8 @@ export {
 } from "./demo-missing-episodes.js";
 export {
   filterDemoMissingRows,
+  demoMissingDateSources,
+  demoMissingDecisionReasons,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
   type DemoMissingSearchQuery,

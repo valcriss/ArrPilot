@@ -287,7 +287,7 @@ async function serveFixture({ includeObserver }) {
           minimum: "released",
           theatricalOn: "2026-10-10",
           digitalOn: "2026-12-09",
-          physicalOn: "2026-12-20",
+          physicalOn: "2026-12-09",
         },
       ],
       [

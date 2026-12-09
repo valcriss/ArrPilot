@@ -88,6 +88,8 @@ test("rejects malformed, unauthorized, stale or inconsistent missing-film projec
     film: base,
     state: "eligible",
     eligibleOn: asOf,
+    minimum: "released",
+    dateSources: ["digital"],
   };
   const projection = {
     asOf,
@@ -209,4 +211,59 @@ test("collection members are observations scoped to their Radarr source", () => 
   expect(
     readDemoMissingFilms({ ...report, collections: [collection, collection] }),
   ).toBeNull();
+});
+
+test("keeps all earliest matching date sources without crossing the configured threshold", () => {
+  const report = summarizeDemoMissingFilms({ sources }, asOf, (_, id) => {
+    if (id === 1)
+      return {
+        minimum: "released",
+        theatricalOn: asOf,
+        digitalOn: asOf,
+        physicalOn: asOf,
+      };
+    if (id === 2)
+      return {
+        minimum: "theatrical",
+        theatricalOn: asOf,
+        digitalOn: asOf,
+        physicalOn: asOf,
+      };
+    if (id === 3)
+      return {
+        minimum: "released",
+        theatricalOn: "2026-12-01",
+        digitalOn: "2026-12-12",
+        physicalOn: "2026-12-11",
+      };
+    return undefined;
+  });
+  expect(
+    report?.rows
+      .slice(0, 3)
+      .map(({ minimum, eligibleOn, dateSources }) => [
+        minimum,
+        eligibleOn,
+        dateSources,
+      ]),
+  ).toEqual([
+    ["released", asOf, ["digital", "physical"]],
+    ["theatrical", asOf, ["theatrical"]],
+    ["released", "2026-12-11", ["physical"]],
+  ]);
+  if (!report) throw new Error("Missing test report");
+  const [row] = report.rows;
+  expect(readDemoMissingFilms(report)).toEqual(report);
+  for (const change of [
+    { minimum: "other" },
+    { minimum: null },
+    { dateSources: "digital" },
+    { dateSources: [] },
+    { dateSources: ["theatrical"] },
+    { dateSources: ["digital", "digital"] },
+    { dateSources: ["physical", "digital"] },
+  ])
+    expect(
+      readDemoMissingFilms({ ...report, rows: [{ ...row, ...change }] }),
+    ).toBeNull();
 });
