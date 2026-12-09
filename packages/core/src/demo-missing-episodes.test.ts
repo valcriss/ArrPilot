@@ -93,6 +93,14 @@ test("episode projections reject inconsistent state, scopes and malformed rows",
     ],
     rows: [row],
     seasons: [],
+    seriesStates: [
+      {
+        source: "series",
+        series,
+        lifecycle: "unknown",
+        endedWithKnownGaps: false,
+      },
+    ],
   };
   expect(
     readDemoMissingEpisodes({
@@ -223,4 +231,58 @@ test("season completeness is bounded to known aired facts and separate per sourc
   expect(
     readDemoMissingEpisodes({ ...report, seasons: [season, season] }),
   ).toBeNull();
+});
+
+test("an ended series needs known aired gaps, independently per source", () => {
+  const available = sources[2];
+  if (!available || available.status !== "available")
+    throw new Error("Missing test source");
+  const report = summarizeDemoMissingEpisodes(
+    { sources: [...sources, { ...available, id: "mirror" }] },
+    asOf,
+    (source, id) => {
+      if (id === 2)
+        return [
+          { ...first, airedOn: "2026-12-10" },
+          { ...first, season: 0 },
+        ];
+      return [{ ...first, hasFile: source === "mirror" }];
+    },
+    (source, id) => (source === "mirror" && id === 2 ? "continuing" : "ended"),
+  );
+  expect(
+    report?.seriesStates.map((row) => [
+      row.source,
+      row.series.id,
+      row.lifecycle,
+      row.endedWithKnownGaps,
+    ]),
+  ).toEqual([
+    ["series", 1, "ended", true],
+    ["series", 2, "ended", false],
+    ["mirror", 1, "ended", false],
+    ["mirror", 2, "continuing", false],
+  ]);
+  if (!report) throw new Error("Expected a valid fixture report");
+  const [ended, noAired] = report.seriesStates;
+  expect(readDemoMissingEpisodes(report)).toEqual(report);
+  const variants = [
+    null,
+    {},
+    { ...ended, source: "offline" },
+    { ...ended, series: {} },
+    { ...ended, lifecycle: "guessed" },
+    { ...ended, endedWithKnownGaps: false },
+    { ...noAired, endedWithKnownGaps: true },
+    { ...ended, lifecycle: "continuing" },
+    { ...ended, series: { ...series, title: "Not the same copy" } },
+  ];
+  for (const row of variants)
+    expect(
+      readDemoMissingEpisodes({
+        ...report,
+        seriesStates: [row, ...report.seriesStates.slice(1)],
+      }),
+    ).toBeNull();
+  expect(readDemoMissingEpisodes({ ...report, seriesStates: [] })).toBeNull();
 });

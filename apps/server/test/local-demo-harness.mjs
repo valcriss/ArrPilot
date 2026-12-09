@@ -338,6 +338,12 @@ async function serveFixture({ includeObserver }) {
         ],
       ],
       ["sonarr-main:23", [episode(2)]],
+      ["sonarr-east:44", [episode(1)]],
+    ]);
+    const lifecycles = new Map([
+      ["sonarr-east:21", "continuing"],
+      ["sonarr-east:44", "ended"],
+      ["sonarr-main:23", "ended"],
     ]);
     async function readMissingEpisodes(userId) {
       const library = await access.libraryFor(userId);
@@ -347,6 +353,7 @@ async function serveFixture({ includeObserver }) {
             library,
             "2026-12-09",
             (source, id) => episodeEvidence.get(source + ":" + id) ?? [],
+            (source, id) => lifecycles.get(source + ":" + id),
           );
     }
     let refreshing = false;

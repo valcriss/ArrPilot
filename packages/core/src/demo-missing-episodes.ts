@@ -47,11 +47,20 @@ export type DemoSeasonCompleteness = {
   unknown: number;
   holes: number[];
 };
+export const demoSeriesLifecycles = ["ended", "continuing", "unknown"] as const;
+type Lifecycle = (typeof demoSeriesLifecycles)[number];
+type SeriesState = {
+  source: string;
+  series: DemoSeries;
+  lifecycle: Lifecycle;
+  endedWithKnownGaps: boolean;
+};
 export type DemoMissingEpisodes = {
   asOf: string;
   sources: DemoMissingFilms["sources"];
   rows: DemoMissingEpisode[];
   seasons: DemoSeasonCompleteness[];
+  seriesStates: SeriesState[];
 };
 
 function classify(
@@ -124,11 +133,14 @@ export function summarizeDemoMissingEpisodes(
   library: DemoLibraryResult,
   asOf: string,
   evidence: (source: string, id: number) => readonly EpisodeFacts[],
+  lifecycleFor: (source: string, id: number) => Lifecycle | undefined = () =>
+    undefined,
 ): DemoMissingEpisodes | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingEpisode[] = [];
   const sources: DemoMissingEpisodes["sources"] = [];
   const seasons: DemoSeasonCompleteness[] = [];
+  const seriesStates: SeriesState[] = [];
   for (const row of library.sources) {
     if (row.kind !== "sonarr") continue;
     const source = row.id;
@@ -166,13 +178,23 @@ export function summarizeDemoMissingEpisodes(
         };
         rows.push({ ...item, state: classify(item, asOf) });
       }
-      for (const [season, episodes] of [...groups].sort(([a], [b]) => a - b))
-        seasons.push(
+      const seriesSeasons = [...groups]
+        .sort(([a], [b]) => a - b)
+        .map(([season, episodes]) =>
           seasonCompleteness(source, series, season, episodes, asOf),
         );
+      seasons.push(...seriesSeasons);
+      const lifecycle = lifecycleFor(source, series.id) ?? "unknown";
+      seriesStates.push({
+        source,
+        series,
+        lifecycle,
+        endedWithKnownGaps:
+          lifecycle === "ended" && seriesSeasons.some(hasKnownGaps),
+      });
     }
   }
-  return { asOf, sources, rows, seasons };
+  return { asOf, sources, rows, seasons, seriesStates };
 }
 
 export function readDemoMissingEpisodes(
@@ -185,7 +207,8 @@ export function readDemoMissingEpisodes(
       "asOf" in value &&
       "sources" in value &&
       "rows" in value &&
-      "seasons" in value
+      "seasons" in value &&
+      "seriesStates" in value
     ) ||
     !isDay(value.asOf) ||
     !Array.isArray(value.sources) ||
@@ -193,7 +216,9 @@ export function readDemoMissingEpisodes(
     !Array.isArray(value.rows) ||
     value.rows.length > maxDemoSources * maxDemoEpisodesPerSource ||
     !Array.isArray(value.seasons) ||
-    value.seasons.length > maxDemoSources * maxDemoEpisodesPerSource
+    value.seasons.length > maxDemoSources * maxDemoEpisodesPerSource ||
+    !Array.isArray(value.seriesStates) ||
+    value.seriesStates.length > maxDemoSources * 20
   )
     return null;
   const sources: DemoMissingEpisodes["sources"] = [];
@@ -263,7 +288,73 @@ export function readDemoMissingEpisodes(
     rows.push({ ...item, state: expected });
   }
   const seasons = readSeasons(value.seasons, scope);
-  return seasons === null ? null : { asOf: value.asOf, sources, rows, seasons };
+  if (seasons === null) return null;
+  const seriesStates = readSeriesStates(value.seriesStates, scope, seasons);
+  return seriesStates === null
+    ? null
+    : { asOf: value.asOf, sources, rows, seasons, seriesStates };
+}
+
+function hasKnownGaps(row: DemoSeasonCompleteness): boolean {
+  return row.present < row.aired;
+}
+
+function readSeriesStates(
+  input: readonly unknown[],
+  scope: ReadonlyMap<string, number>,
+  seasons: DemoSeasonCompleteness[],
+): SeriesState[] | null {
+  const keys = new Map<string, DemoSeries>();
+  const knownGaps = new Set<string>();
+  for (const row of seasons)
+    if (hasKnownGaps(row)) knownGaps.add(row.source + ":" + row.series.id);
+  const counts = new Map<string, number>();
+  const result: SeriesState[] = [];
+  for (const row of input) {
+    if (
+      typeof row !== "object" ||
+      row === null ||
+      !(
+        "source" in row &&
+        "series" in row &&
+        "lifecycle" in row &&
+        "endedWithKnownGaps" in row
+      )
+    )
+      return null;
+    const { source, lifecycle, endedWithKnownGaps } = row;
+    if (
+      typeof source !== "string" ||
+      (scope.get(source) ?? -1) < 0 ||
+      (lifecycle !== "ended" &&
+        lifecycle !== "continuing" &&
+        lifecycle !== "unknown")
+    )
+      return null;
+    const series = readDemoSeriesResult({ series: [row.series] })?.series[0];
+    const count = counts.get(source) ?? 0;
+    if (!series || count >= 20) return null;
+    const key = source + ":" + series.id;
+    if (
+      keys.has(key) ||
+      endedWithKnownGaps !== (lifecycle === "ended" && knownGaps.has(key))
+    )
+      return null;
+    keys.set(key, series);
+    counts.set(source, count + 1);
+    result.push({ source, series, lifecycle, endedWithKnownGaps });
+  }
+  for (const { source, series } of seasons) {
+    const known = keys.get(source + ":" + series.id);
+    if (
+      !known ||
+      known.title !== series.title ||
+      known.year !== series.year ||
+      known.monitored !== series.monitored
+    )
+      return null;
+  }
+  return result;
 }
 
 function readSeasons(

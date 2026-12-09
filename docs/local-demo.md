@@ -134,6 +134,13 @@ un épisode diffusé déclaré sans fichier entre deux fichiers présents dans l
 même saison et la même instance : un numéro d’épisode non observé n’est pas
 un trou. Les mêmes compteurs figurent dans `seasons` dans le résultat MCP.
 
+Le statut de diffusion (terminée, en cours ou inconnu) est fourni explicitement
+par le scénario pour chaque copie de série. Une série terminée est signalée
+comme incomplète seulement si au moins un épisode diffusé connu n’a pas de
+fichier. L’absence de ce signal n’atteste pas que la série est complète.
+L’état et le signal sont disponibles dans `seriesStates` côté MCP. Une source
+inaccessible ne produit aucun état de série.
+
 ## Vérifier l’état des sources fictives
 
 L’écran **Instances** affiche le dernier cycle de contrôle et distingue une

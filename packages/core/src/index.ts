@@ -63,6 +63,7 @@ export {
 export {
   demoMissingEpisodesPath,
   demoMissingEpisodeStates,
+  demoSeriesLifecycles,
   maxDemoEpisodesPerSource,
   summarizeDemoMissingEpisodes,
   readDemoMissingEpisodes,
