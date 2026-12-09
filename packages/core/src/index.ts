@@ -47,6 +47,9 @@ export {
 } from "./demo-library-identity.js";
 export {
   demoHealthPath,
+  maxDemoHealthChanges,
+  type DemoHealthChange,
+  recordDemoHealthChange,
   readDemoHealth,
   type DemoHealthResult,
 } from "./demo-health.js";

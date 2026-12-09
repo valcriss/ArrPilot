@@ -107,8 +107,12 @@ ne voit que ses sources autorisées. L’outil MCP local
 `list_demo_source_health` fournit les mêmes observations sans rafraîchir la
 démo. L’administrateur peut cliquer **Rafraîchir les sources de démonstration**
 pour relancer la lecture des fixtures HTTP : le troisième Sonarr qui répondait
-en erreur redevient accessible avec une médiathèque vide. Aucun service réel,
-contrôle automatique ou historique n’est impliqué.
+en erreur redevient accessible avec une médiathèque vide. **Simuler la panne
+de démonstration** permet de refaire le parcours. L’écran et le MCP montrent
+les quatre dernières observations distinctes par source, en mémoire pour
+la durée de la démo : la première observation ne date pas le début d’une
+panne, et les vérifications répétées sans changement ne rajoutent pas de ligne.
+Il n’y a ni taux de disponibilité, ni contrôle automatique, ni service réel.
 
 ## Compatibilité avec Sonarr et Radarr
 

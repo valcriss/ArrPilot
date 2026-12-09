@@ -149,4 +149,7 @@ export default {
   demoHealthUnavailable: "Unreachable",
   demoHealthZero: "Empty library",
   demoHealthCount: "Observed titles: {{value}}",
+  demoHealthSimulateFailure: "Simulate the demo outage",
+  demoHealthChanges: "Recent observations and transitions",
+  demoHealthFirst: "First observation",
 };
