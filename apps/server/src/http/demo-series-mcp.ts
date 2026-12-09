@@ -226,7 +226,12 @@ const missingFilmsSchema = z.strictObject({
         source: sourceId,
         film: mediaRow.extend({ hasFile: z.literal(true) }),
         target: z.literal(demoFilmResolutions),
-        observed: z.literal(demoFilmResolutions).nullable(),
+        observed: z
+          .literal(demoFilmResolutions)
+          .nullable()
+          .describe(
+            "Resolution reported by the Radarr file catalogue; not measured. Null when unavailable or ambiguous.",
+          ),
         state: z.enum(demoFilmQualityStates),
       }),
     )

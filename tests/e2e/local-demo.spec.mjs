@@ -283,7 +283,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "L’Écho des dunes · radarr-main · En dessous de la cible",
     );
     await expect(qualityEvidence).toContainText(
-      "Cible : 2160p · Observée : 1080p",
+      "Cible : 2160p · Déclarée par Radarr : 1080p",
     );
     await expect(
       missingList.getByRole("row").filter({ hasText: "L’Écho des dunes" }),
@@ -407,6 +407,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         ),
       ).toMatchObject({ eligibleOn, minimum, dateSources, state });
     }
+    expect(JSON.stringify(webMissing)).not.toContain("private-movie-path");
     expect(webMissing.quality).toEqual([
       expect.objectContaining({
         source: "radarr-main",
@@ -1371,6 +1372,20 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toHaveCount(1);
     await expect(statusesAfterFailure).toContainText("Liste d’épisodes vide");
     const partialMissing = await (await page.request.get(missingPath)).json();
+    expect(partialMissing.quality).toEqual([
+      expect.objectContaining({
+        source: "radarr-main",
+        target: 2160,
+        observed: null,
+        state: "unknown",
+        film: expect.objectContaining({ id: 31, hasFile: true }),
+      }),
+    ]);
+    expect(
+      partialMissing.rows.some(
+        ({ source, film }) => source === "radarr-main" && film.id === 31,
+      ),
+    ).toBe(false);
     expect(partialMissing.collections.map(({ source }) => source)).toEqual([
       "radarr-main",
     ]);

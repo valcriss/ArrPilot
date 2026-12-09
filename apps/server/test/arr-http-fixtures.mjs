@@ -7,12 +7,14 @@ import { demoRadarrResponse } from "../dist/application/demo-radarr-fixture.js";
 import {
   createLocalArrHealthFixture,
   createLocalArrReadFixture,
+  createLocalRadarrMovieFileFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import {
   projectDemoSonarrWorks,
   projectDemoRadarrWorks,
 } from "../dist/application/demo-work-projection.js";
+import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { collectDemoLibraries } from "../dist/application/demo-library-sources.js";
 
@@ -238,7 +240,7 @@ export async function readDemoFixtureSnapshot({
       }),
     );
   }
-  let copies = sources.flatMap(({ id, status }) =>
+  const copies = sources.flatMap(({ id, status }) =>
     status === "available" ? (evidence.get(id) ?? []) : [],
   );
   // Episode failures do not erase a valid catalogue or imply a missing file.
@@ -277,16 +279,60 @@ export async function readDemoFixtureSnapshot({
       }),
     );
   }
-  copies = copies.map((copy) => {
-    const episodeEvidence = episodeObservations.get(copy);
-    return episodeEvidence === undefined ||
-      episodeCounts.get(copy.source) > maxDemoEpisodesPerSource
-      ? copy
-      : { ...copy, episodeEvidence };
-  });
+  const movieCopies = copies.filter(
+    (copy) => copy.kind === "radarr" && copy.media.hasFile,
+  );
+  const resolutions = new Map();
+  for (let cursor = 0; cursor < movieCopies.length; cursor += 2) {
+    await Promise.all(
+      movieCopies.slice(cursor, cursor + 2).map(async (copy) => {
+        const {
+          source,
+          media: { id },
+        } = copy;
+        const isExample = source === "radarr-main" && id === 31;
+        const fixturePayload = !isExample
+          ? []
+          : loseWest
+            ? null
+            : [
+                {
+                  id: 401,
+                  movieId: id,
+                  path: "/fixture/private-movie-path.example",
+                  quality: { quality: { resolution: 1080 } },
+                },
+              ];
+        const observed = await readLocalFixture(
+          "/" + source,
+          "/api/v3/moviefile?movieId=" + id,
+          fixturePayload,
+          (options) =>
+            createLocalRadarrMovieFileFixture(
+              id,
+              (value) => projectDemoRadarrFile(id, value),
+              { ...options, timeoutMs: 500 },
+            ),
+        ).catch(() => undefined);
+        if (observed !== undefined) resolutions.set(copy, observed.resolution);
+      }),
+    );
+  }
   return {
     sources,
-    copies,
+    copies: copies.map((copy) => {
+      if (copy.kind === "radarr") {
+        const declaredResolution = resolutions.get(copy);
+        return declaredResolution === undefined
+          ? copy
+          : { ...copy, declaredResolution };
+      }
+      const episodeEvidence = episodeObservations.get(copy);
+      return episodeEvidence === undefined ||
+        episodeCounts.get(copy.source) > maxDemoEpisodesPerSource
+        ? copy
+        : { ...copy, episodeEvidence };
+    }),
     diagnostics,
     checkedAt: new Date(clock()).toISOString(),
   };
