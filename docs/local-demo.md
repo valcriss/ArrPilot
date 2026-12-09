@@ -92,3 +92,9 @@ clé a été enregistrée. La valeur de la clé n’est jamais renvoyée. Utilis
 uniquement une adresse et une clé fictives : l’écran n’essaie pas de les
 joindre et ne permet pas l’activation. Les brouillons restent absents de la
 médiathèque et du MCP.
+
+La vérification de compatibilité interroge aussi le statut de la version
+officielle de Sonarr ou Radarr dans le réseau de test isolé. C’est le banc de
+test qui choisit la destination locale, pas une adresse saisie dans l’écran.
+Un statut joignable ne constitue pas encore une autorisation de connecter ou
+d’activer un brouillon.

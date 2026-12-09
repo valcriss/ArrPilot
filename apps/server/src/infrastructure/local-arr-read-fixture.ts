@@ -32,13 +32,11 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-/** Internal validation adapter: exact loopback peer, one hard-coded GET,
- * no default mount and never configurable by a browser or MCP client. */
-export function createLocalArrReadFixture<T>(
+/** Only configuration constructed by the isolated fixture runner, not user input. */
+export function requireLocalArrFixtureOptions(
   kind: "Sonarr" | "Radarr",
-  project: (value: unknown) => T | null,
   { port, key, basePath = "", timeoutMs = 2500 }: LocalArrOptions,
-): (signal?: AbortSignal) => Promise<T> {
+): Required<LocalArrOptions> {
   if (
     !Number.isSafeInteger(port) ||
     port < 1 ||
@@ -54,6 +52,20 @@ export function createLocalArrReadFixture<T>(
   ) {
     throw new Error("Invalid local " + kind + " fixture configuration");
   }
+  return { port, key, basePath, timeoutMs };
+}
+
+/** Internal validation adapter: exact loopback peer, one hard-coded GET,
+ * no default mount and never configurable by a browser or MCP client. */
+export function createLocalArrReadFixture<T>(
+  kind: "Sonarr" | "Radarr",
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  const { port, key, basePath, timeoutMs } = requireLocalArrFixtureOptions(
+    kind,
+    options,
+  );
   const endpoint =
     "http://127.0.0.1:" +
     port +

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { createLocalArrStatusFixture } from "../dist/infrastructure/local-arr-status-fixture.js";
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 
@@ -56,29 +57,15 @@ async function stopChild(child) {
   }
 }
 
-async function waitForStatus(child, origin, key, version) {
+async function waitForStatus(child, probe, version) {
   const deadline = Date.now() + 40_000;
   do {
     if (child.exitCode !== null || child.signalCode !== null) break;
-    let response;
-    try {
-      response = await globalThis.fetch(
-        origin + "/compat/api/v3/system/status",
-        {
-          headers: { "X-Api-Key": key },
-          redirect: "error",
-          signal: globalThis.AbortSignal.timeout(1000),
-        },
-      );
-    } catch {
-      await delay(250);
-      continue;
-    }
-    if (response.ok) {
-      assert.equal((await response.json()).version, version);
+    const result = await probe();
+    if (result.state === "reachable") {
+      assert.equal(result.version, version);
       return;
     }
-    await response.body?.cancel();
     await delay(250);
   } while (Date.now() < deadline);
   throw new Error("Pinned media server did not become ready in isolation");
@@ -114,7 +101,11 @@ async function run(kind, binary, version) {
     });
     await once(child, "spawn");
     const origin = "http://127.0.0.1:" + port;
-    await waitForStatus(child, origin, key, version);
+    const probe = createLocalArrStatusFixture(
+      kind === "sonarr" ? "Sonarr" : "Radarr",
+      { port, key, basePath: "/compat", timeoutMs: 1000 },
+    );
+    await waitForStatus(child, probe, version);
     const path = kind === "sonarr" ? "series" : "movie";
     const denied = await globalThis.fetch(origin + "/compat/api/v3/" + path, {
       redirect: "manual",
@@ -140,7 +131,11 @@ async function run(kind, binary, version) {
       "Fresh isolated library must be empty",
     );
     process.stdout.write(
-      "Read-only compatibility verified with " + kind + " " + version + "\n",
+      "Isolated status and read-only compatibility verified with " +
+        kind +
+        " " +
+        version +
+        "\n",
     );
   } finally {
     try {
