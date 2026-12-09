@@ -6,12 +6,19 @@ import {
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 import { readDemoSeriesResult, type DemoSeries } from "./demo-series.js";
 
+import type { DemoFilmReleaseEvidence } from "./demo-missing-films.js";
+
 type WorkKind = "sonarr" | "radarr";
 export type DemoWorkEvidence = { canonicalId?: number; imdbId?: string };
 export type DemoWorkCopy = DemoWorkEvidence &
   (
     | { kind: "sonarr"; source: string; media: DemoSeries }
-    | { kind: "radarr"; source: string; media: DemoMovie }
+    | {
+        kind: "radarr";
+        source: string;
+        media: DemoMovie;
+        releaseEvidence?: DemoFilmReleaseEvidence;
+      }
   );
 type DemoWorkIdentity = { service: "tvdb" | "tmdb"; id: number };
 export type DemoWorkGroup = {

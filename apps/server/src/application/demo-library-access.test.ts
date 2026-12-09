@@ -73,11 +73,16 @@ test("unprovisioned or empty grants do not access the fixture cache", async () =
   const { access, readSources, readEvidence } = fixture();
   expect(await access.libraryFor("unknown")).toBeNull();
   expect(await access.worksFor("unknown")).toBeNull();
+  expect(await access.observationFor("unknown")).toBeNull();
   expect(await access.libraryFor("none")).toEqual({ sources: [] });
   expect(await access.worksFor("none")).toEqual({
     sources: [],
     works: [],
     unresolved: [],
+  });
+  expect(await access.observationFor("none")).toEqual({
+    library: { sources: [] },
+    copies: [],
   });
   expect(readSources).not.toHaveBeenCalled();
   expect(readEvidence).not.toHaveBeenCalled();
@@ -114,4 +119,44 @@ test("reevaluates scope on every read even with the same account", async () => {
   expect(readSources).toHaveBeenCalledOnce();
   members.delete("limited");
   expect(await access.libraryFor("limited")).toBeNull();
+});
+
+test("release observations keep native IDs scoped to the matching live Radarr source", async () => {
+  const movie = { ...series, hasFile: false };
+  const source = (id: string): DemoSourceResult => ({
+    id,
+    kind: "radarr",
+    status: "available",
+    library: { movies: [movie] },
+  });
+  const main = source("radarr-main");
+  const hidden = source("radarr-hidden");
+  const offline: DemoSourceResult = {
+    id: "radarr-offline",
+    kind: "radarr",
+    status: "unavailable",
+  };
+  const copy = (id: string, digitalOn: string): DemoWorkCopy => ({
+    kind: "radarr",
+    source: id,
+    media: movie,
+    releaseEvidence: { minimum: "released", digitalOn },
+  });
+  const allowed = copy(main.id, "2026-12-10");
+  const access = createDemoLibraryAccess({
+    getScope: () => new Set([main.id, offline.id]),
+    readSources: () => [main, hidden, offline],
+    readEvidence: () => [
+      copy(hidden.id, "2026-12-01"),
+      copy(offline.id, "2026-12-02"),
+      allowed,
+    ],
+  });
+  expect(await access.observationFor("limited")).toEqual({
+    library: { sources: [main, offline] },
+    copies: [allowed],
+  });
+  expect(JSON.stringify(await access.worksFor("limited"))).not.toContain(
+    "releaseEvidence",
+  );
 });
