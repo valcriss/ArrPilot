@@ -186,6 +186,8 @@ export default {
   demoMissingAirDateUnknown: "Air date unknown",
   demoMissingFilters: "Missing media filters",
   demoMissingSourceFilter: "Source",
+  demoMissingSeriesFilter: "Series",
+  demoMissingSeasonFilter: "Season",
   demoMissingStateFilter: "Status",
   demoMissingGenreFilter: "Genre",
   demoMissingGenresUnknown: "Genre unknown",

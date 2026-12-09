@@ -42,6 +42,8 @@ export type DemoMissingSearchRow = {
 
 export type DemoMissingSearchQuery = {
   source?: string;
+  seriesId?: number;
+  season?: number;
   state?: DemoMissingSearchRow["state"];
   monitored?: boolean;
   year?: number;
@@ -139,10 +141,17 @@ export function filterDemoMissingRows(
   rows: readonly DemoMissingSearchRow[],
   query: DemoMissingSearchQuery,
 ): DemoMissingSearchRow[] {
-  const { source, state, monitored, year, genre, sort } = query;
+  const { source, seriesId, season, state, monitored, year, genre, sort } =
+    query;
+  // Native series IDs and season filters require a particular source.
+  if (source === undefined && (seriesId !== undefined || season !== undefined))
+    return [];
   const matches = rows.filter(
     (row) =>
       (source === undefined || row.source === source) &&
+      (seriesId === undefined ||
+        (row.season !== null && row.mediaId === seriesId)) &&
+      (season === undefined || row.season === season) &&
       (state === undefined || row.state === state) &&
       (monitored === undefined || row.monitored === monitored) &&
       (year === undefined || row.year === year) &&

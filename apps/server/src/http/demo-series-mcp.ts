@@ -617,16 +617,28 @@ export function createDemoSeriesMcpHandler(
         "search_demo_missing_media",
         {
           description:
-            "Filter missing synthetic films or episodes already visible to the account. No release discovery or real services. Defaults to all states; use eligible for the default Web view. Genre filters match normalized observed catalogue genres only. Date sort uses observed dates, unknown last.",
-          inputSchema: z.strictObject({
-            kind: z.enum(["film", "episode"]),
-            source: sourceId.optional(),
-            state: z.enum(demoMissingEpisodeStates).optional(),
-            monitored: z.boolean().optional(),
-            year: z.int().min(1900).max(2200).optional(),
-            genre: z.enum(demoGenres).optional(),
-            sort: z.enum(["date-asc", "date-desc"]).optional(),
-          }),
+            "Filter missing synthetic films or episodes already visible to the account. No release discovery or real services. Defaults to all states; use eligible for the default Web view. Series ID and season filters are for episodes and require a source. Season zero selects specials. Genre filters match normalized observed catalogue genres only. Date sort uses observed dates, unknown last.",
+          inputSchema: z
+            .strictObject({
+              kind: z.enum(["film", "episode"]),
+              source: sourceId.optional(),
+              seriesId: z.int().positive().optional(),
+              season: z.int().min(0).max(9999).optional(),
+              state: z.enum(demoMissingEpisodeStates).optional(),
+              monitored: z.boolean().optional(),
+              year: z.int().min(1900).max(2200).optional(),
+              genre: z.enum(demoGenres).optional(),
+              sort: z.enum(["date-asc", "date-desc"]).optional(),
+            })
+            .refine(
+              ({ kind, source, seriesId, season }) =>
+                (seriesId === undefined && season === undefined) ||
+                (kind === "episode" && source !== undefined),
+              {
+                message:
+                  "Series and season filters require an episode query with a source.",
+              },
+            ),
           outputSchema: missingSearchSchema,
           annotations: {
             title: "Filter known demo missing media",
@@ -635,7 +647,17 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ kind, source, state, monitored, year, genre, sort }) => {
+        async ({
+          kind,
+          source,
+          seriesId,
+          season,
+          state,
+          monitored,
+          year,
+          genre,
+          sort,
+        }) => {
           const report =
             kind === "film"
               ? await readMissingFilms()
@@ -652,6 +674,8 @@ export function createDemoSeriesMcpHandler(
             ),
             rows: filterDemoMissingRows(rows, {
               ...(source === undefined ? {} : { source }),
+              ...(seriesId === undefined ? {} : { seriesId }),
+              ...(season === undefined ? {} : { season }),
               ...(state === undefined ? {} : { state }),
               ...(monitored === undefined ? {} : { monitored }),
               ...(year === undefined ? {} : { year }),
