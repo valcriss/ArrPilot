@@ -133,6 +133,8 @@ function MissingResult({
 }) {
   const [all, setAll] = useState(false);
   const [source, setSource] = useState("");
+  const [seriesFilter, setSeriesFilter] = useState("");
+  const [seasonFilter, setSeasonFilter] = useState("");
   const [selectedState, setSelectedState] = useState("");
   const [year, setYear] = useState("");
   const [selectedGenre, setSelectedGenre] = useState("");
@@ -152,8 +154,33 @@ function MissingResult({
     ),
   ].sort();
   const genre = genres.find((value) => value === selectedGenre);
+  const episodeScope = view === "episodes" && source !== "";
+  const seriesOptions = episodeScope
+    ? (state.seriesStates ?? [])
+        .filter((row) => row.source === source)
+        .map(({ series }) => series)
+    : [];
+  const seriesId = seriesOptions.find(
+    ({ id }) => String(id) === seriesFilter,
+  )?.id;
+  const seasonOptions = episodeScope
+    ? [
+        ...new Set(
+          state.rows.flatMap((row) =>
+            row.source === source &&
+            row.season !== null &&
+            (seriesId === undefined || row.mediaId === seriesId)
+              ? [row.season]
+              : [],
+          ),
+        ),
+      ].sort((a, b) => a - b)
+    : [];
+  const season = seasonOptions.find((value) => String(value) === seasonFilter);
   const query: DemoMissingSearchQuery = {
     ...(source === "" ? {} : { source }),
+    ...(seriesId === undefined ? {} : { seriesId }),
+    ...(season === undefined ? {} : { season }),
     ...(year === "" ? {} : { year: Number(year) }),
     ...(genre === undefined ? {} : { genre }),
     ...(monitoring === "" ? {} : { monitored: monitoring === "true" }),
@@ -204,6 +231,8 @@ function MissingResult({
             onChange={(event) => {
               setSource(event.target.value);
               setSelectedGenre("");
+              setSeriesFilter("");
+              setSeasonFilter("");
             }}
           >
             <option value="">{t("demoMissingAny")}</option>
@@ -212,6 +241,43 @@ function MissingResult({
             ))}
           </select>
         </label>
+        {view === "episodes" && (
+          <>
+            <label>
+              {t("demoMissingSeriesFilter")}{" "}
+              <select
+                disabled={!episodeScope || seriesOptions.length === 0}
+                value={seriesId ?? ""}
+                onChange={(event) => {
+                  setSeriesFilter(event.target.value);
+                  setSeasonFilter("");
+                }}
+              >
+                <option value="">{t("demoMissingAny")}</option>
+                {seriesOptions.map(({ id, title }) => (
+                  <option value={id} key={id}>
+                    {title + " · #" + id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("demoMissingSeasonFilter")}{" "}
+              <select
+                disabled={!episodeScope || seasonOptions.length === 0}
+                value={season ?? ""}
+                onChange={(event) => setSeasonFilter(event.target.value)}
+              >
+                <option value="">{t("demoMissingAny")}</option>
+                {seasonOptions.map((value) => (
+                  <option value={value} key={value}>
+                    {value === 0 ? t("demoMissingSpecial") : value}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
         <label>
           {t("demoMissingStateFilter")}{" "}
           <select

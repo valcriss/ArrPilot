@@ -169,6 +169,14 @@ manquants éligibles. Une copie sans identité confirmée reste distincte ;
 une instance inaccessible ou non autorisée n’ajoute aucune copie. Le MCP
 `list_demo_missing_films` expose les mêmes groupes dans `works`.
 
+Dans les filtres des épisodes, choisir la source avant une série ou une
+saison. Deux instances peuvent réutiliser le même numéro de série sans
+désigner le même titre. Le changement de source efface les deux filtres ;
+le changement de série efface la saison. Pour le même filtre avec le MCP,
+utiliser `search_demo_missing_media` avec `kind: "episode"`,
+`source` et, au choix, `seriesId` et `season`. La saison 0 cible
+les spéciaux. Les synthèses restent indépendantes de la sélection.
+
 La démo Sonarr compare le même numéro de saison et d’épisode ordinaire
 uniquement dans les séries au même identifiant TVDB confirmé, avec une seule
 série par instance. Elle distingue fichier déclaré présent ou absent, épisode

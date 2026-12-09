@@ -1054,6 +1054,116 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       }),
     ).toContainText("sonarr-main · Fichier présent");
 
+    const webEpisodeFilters = page.getByRole("group", {
+      name: "Filtres des manquants",
+    });
+    const episodeSource = webEpisodeFilters.getByRole("combobox", {
+      name: "Source",
+      exact: true,
+    });
+    const episodeSeries = webEpisodeFilters.getByRole("combobox", {
+      name: "Série",
+      exact: true,
+    });
+    const episodeSeason = webEpisodeFilters.getByRole("combobox", {
+      name: "Saison",
+      exact: true,
+    });
+    const episodeTable = page.getByRole("table", {
+      name: "Épisodes manquants par source",
+    });
+    await expect(episodeSeries).toBeDisabled();
+    await expect(episodeSeason).toBeDisabled();
+    await episodeSource.selectOption("sonarr-east");
+    await expect(
+      episodeSeries.getByRole("option", {
+        name: "Les Archives de l’Est · #21",
+      }),
+    ).toHaveCount(1);
+    await episodeSeries.selectOption("21");
+    await episodeSeason.selectOption("2");
+    await expect(episodeTable.locator("tbody tr")).toHaveCount(1);
+    await expect(episodeTable).toContainText("Les Archives de l’Est · S02E01");
+    await expect(
+      page.getByText("Comparer les épisodes entre instances", { exact: true }),
+    ).toHaveCount(0);
+    const scopedEpisode = {
+      kind: "episode",
+      source: "sonarr-east",
+      seriesId: 21,
+      season: 2,
+    };
+    const filteredSeason = await mcp(
+      "tools/call",
+      searchMissing(scopedEpisode),
+      621,
+    );
+    expect(filteredSeason.result.structuredContent.rows).toMatchObject([
+      {
+        source: "sonarr-east",
+        mediaId: 21,
+        season: 2,
+        episode: 1,
+        title: "Les Archives de l’Est",
+      },
+    ]);
+    await episodeSeries.selectOption("44");
+    await expect(episodeSeason).toHaveValue("");
+    await episodeSeries.selectOption("21");
+    await episodeSeason.selectOption("0");
+    await expect(episodeTable).toContainText("Les Archives de l’Est · S00E01");
+    await episodeSource.selectOption("sonarr-main");
+    await expect(episodeSeries).toHaveValue("");
+    await expect(episodeSeason).toHaveValue("");
+    await expect(
+      episodeSeries.getByRole("option", { name: "Latitude Zéro · #21" }),
+    ).toHaveCount(1);
+    await expect(
+      episodeSeries.getByRole("option", {
+        name: "Les Archives de l’Est · #21",
+      }),
+    ).toHaveCount(0);
+    await episodeSeries.selectOption("21");
+    await expect(
+      page.getByText("Aucune copie dans cette sélection.", { exact: true }),
+    ).toBeVisible();
+    const reusedId = await mcp(
+      "tools/call",
+      searchMissing({ ...scopedEpisode, source: "sonarr-main" }),
+      622,
+    );
+    expect(reusedId.result.structuredContent.rows).toEqual([]);
+
+    const hiddenScoped = await mcp(
+      "tools/call",
+      searchMissing({ ...scopedEpisode, source: "sonarr-main" }),
+      623,
+      observer.mcpToken,
+    );
+    const unknownScoped = await mcp(
+      "tools/call",
+      searchMissing({ ...scopedEpisode, source: "unknown" }),
+      624,
+      observer.mcpToken,
+    );
+    expect(hiddenScoped.result).toEqual(unknownScoped.result);
+    for (const [index, invalid] of [
+      { kind: "episode", seriesId: 21 },
+      { kind: "episode", season: 0 },
+      { kind: "film", source: "radarr-main", seriesId: 31 },
+      { kind: "film", source: "radarr-main", season: 1 },
+    ].entries()) {
+      const response = await mcp(
+        "tools/call",
+        searchMissing(invalid),
+        625 + index,
+      );
+      expect(response.result?.structuredContent).toBeUndefined();
+      expect(
+        response.result?.isError === true || response.error !== undefined,
+      ).toBe(true);
+    }
+
     expect(adminEpisodes.sources).toContainEqual({
       id: "sonarr-offline",
       status: "unavailable",

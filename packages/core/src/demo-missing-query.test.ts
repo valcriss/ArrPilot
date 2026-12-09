@@ -64,6 +64,23 @@ test("projects effective episode monitoring and filters combined criteria", () =
     },
   ]);
   expect(filterDemoMissingRows(rows, { year: 2025 })).toEqual([]);
+  expect(filterDemoMissingRows(rows, { seriesId: 2 })).toEqual([]);
+  expect(filterDemoMissingRows(rows, { season: 2 })).toEqual([]);
+  expect(
+    filterDemoMissingRows(rows, { source: "east", seriesId: 2, season: 2 }),
+  ).toEqual([]);
+  expect(
+    filterDemoMissingRows(rows, { source: "main", seriesId: 2, season: 2 }),
+  ).toMatchObject([{ source: "main", mediaId: 2, season: 2, episode: 1 }]);
+  const special = { ...rows[0]!, season: 0 };
+  expect(
+    filterDemoMissingRows([...rows, special], {
+      source: "east",
+      seriesId: 2,
+      season: 0,
+    }),
+  ).toEqual([special]);
+
   expect(filterDemoMissingRows(rows, { genre: "western" })).toEqual([]);
   expect(
     filterDemoMissingRows(rows, { source: "main", genre: "mystery" }),
