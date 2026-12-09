@@ -20,6 +20,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   rows: Row[];
   seasons?: DemoMissingEpisodes["seasons"];
   seriesStates?: DemoMissingEpisodes["seriesStates"];
+  collections?: DemoMissingFilms["collections"];
 };
 
 function projectReport(view: View, payload: unknown): Report | null {
@@ -190,6 +191,13 @@ function MissingResult({
           ))}
         </ul>
       )}
+      {state.collections !== undefined && state.collections.length > 0 && (
+        <FilmCollections
+          collections={state.collections}
+          labels={labels}
+          t={t}
+        />
+      )}
       {state.seriesStates !== undefined && state.seriesStates.length > 0 && (
         <SeriesLifecycles rows={state.seriesStates} t={t} />
       )}
@@ -285,6 +293,61 @@ function SeriesLifecycles({
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+function FilmCollections({
+  collections,
+  labels,
+  t,
+}: {
+  collections: DemoMissingFilms["collections"];
+  labels: Record<Row["state"], string>;
+  t: Copy;
+}) {
+  const title = t("demoFilmCollections");
+  const memberLabels = {
+    ...labels,
+    eligible: t("demoCollectionMissing"),
+    present: t("demoCollectionPresent"),
+    unobserved: t("demoCollectionUnobserved"),
+    upcoming: t("demoCollectionNotYetEligible"),
+  };
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      <p>{t("demoCollectionPartial")}</p>
+      {collections.map((collection) => {
+        const heading = collection.title + " · " + collection.source;
+        const gaps = collection.members.filter(
+          (member) => member.state === "eligible",
+        ).length;
+        return (
+          <section
+            aria-label={heading}
+            key={collection.source + ":" + collection.id}
+          >
+            <h4>{heading}</h4>
+            <p>{t("demoCollectionGaps", { value: gaps })}</p>
+            <ul aria-label={heading}>
+              {collection.members.map((member) => (
+                <li
+                  key={
+                    member.movieId === null
+                      ? "title:" + member.title
+                      : "id:" + member.movieId
+                  }
+                >
+                  <strong>{member.title}</strong>
+                  {" · "}
+                  {memberLabels[member.state]}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </section>
   );
 }

@@ -3,6 +3,9 @@ import { z } from "zod/v4";
 import {
   demoSourceIdPattern,
   demoMissingFilmStates,
+  demoCollectionMemberStates,
+  maxDemoCollectionMembers,
+  maxDemoCollectionsPerSource,
   demoMissingEpisodeStates,
   demoSeriesLifecycles,
   maxDemoEpisodesPerSource,
@@ -180,6 +183,25 @@ const missingFilmsSchema = z.strictObject({
       }),
     )
     .max(maxDemoSources * 20),
+  collections: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        id: sourceId,
+        title: z.string().min(1).max(160),
+        members: z
+          .array(
+            z.strictObject({
+              title: z.string().min(1).max(160),
+              movieId: z.int().positive().nullable(),
+              state: z.enum(demoCollectionMemberStates),
+            }),
+          )
+          .min(1)
+          .max(maxDemoCollectionMembers),
+      }),
+    )
+    .max(maxDemoSources * maxDemoCollectionsPerSource),
 });
 const missingEpisodesSchema = z.strictObject({
   asOf: z.iso.date(),
@@ -429,7 +451,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_films",
         {
           description:
-            "Read synthetic films with no file declared and the observations determining eligibility, scoped to the current account. Does not search for releases, download, or access real instances.",
+            "Read synthetic films with no file declared and the observations determining eligibility, plus known film collection members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
           inputSchema: z.strictObject({}),
           outputSchema: missingFilmsSchema,
           annotations: {

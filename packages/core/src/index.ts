@@ -56,6 +56,9 @@ export {
 export {
   demoMissingFilmsPath,
   demoMissingFilmStates,
+  demoCollectionMemberStates,
+  maxDemoCollectionMembers,
+  maxDemoCollectionsPerSource,
   summarizeDemoMissingFilms,
   readDemoMissingFilms,
   type DemoMissingFilms,

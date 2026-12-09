@@ -255,6 +255,29 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ]) {
       await expect(missingList).toContainText(reason);
     }
+    const mainCollection = page.getByRole("list", {
+      name: "La Côte de papier · radarr-main",
+    });
+    const westCollection = page.getByRole("list", {
+      name: "La Côte de papier · radarr-west",
+    });
+    await expect(mainCollection).toContainText(
+      "L’Écho des dunes · Fichier présent",
+    );
+    await expect(mainCollection).toContainText(
+      "Un ciel de papier · Fichier manquant et éligible",
+    );
+    await expect(westCollection).toContainText(
+      "L’Écho des dunes · Pas encore éligible",
+    );
+    await expect(westCollection).toContainText(
+      "Un ciel de papier · Non observé dans cette source",
+    );
+    await expect(
+      page.getByText(
+        "Seuls les membres connus sont affichés. La liste peut être incomplète.",
+      ),
+    ).toBeVisible();
     await page.getByText("Ouvrir les films manquants").click();
     const listMissing = { name: "list_demo_missing_films", arguments: {} };
     const webMissing = await (await page.request.get(missingPath)).json();
@@ -885,6 +908,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       observerPage.getByText("Les Archives de l’Est", { exact: true }),
     ).toHaveCount(0);
     const observerMissing = await (await observed.get(missingPath)).json();
+    expect(observerMissing.collections.map(({ source }) => source)).toEqual([
+      "radarr-main",
+    ]);
     expect(observerMissing.sources.map(({ id }) => id)).toEqual([
       "radarr-main",
     ]);
@@ -1049,6 +1075,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(simulate).toBeEnabled();
     const duplicate = await (await page.request.get(healthPath)).json();
     const partialMissing = await (await page.request.get(missingPath)).json();
+    expect(partialMissing.collections.map(({ source }) => source)).toEqual([
+      "radarr-main",
+    ]);
     expect(partialMissing.sources).toContainEqual({
       id: "radarr-west",
       status: "unavailable",

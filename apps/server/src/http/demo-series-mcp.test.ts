@@ -93,6 +93,20 @@ test("missing films MCP reads only the current subject's fixture projection", as
     asOf: "2026-12-09",
     sources: [{ id: "movies", status: "available" as const }],
     rows: [],
+    collections: [
+      {
+        source: "movies",
+        id: "archive",
+        title: "Archive",
+        members: [
+          {
+            title: "Not in catalogue",
+            movieId: null,
+            state: "unobserved" as const,
+          },
+        ],
+      },
+    ],
   };
   let authorized = true;
   const handler = createDemoSeriesMcpHandler(
