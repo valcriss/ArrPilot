@@ -90,6 +90,7 @@ test("rejects malformed, unauthorized, stale or inconsistent missing-film projec
     eligibleOn: asOf,
     minimum: "released",
     dateSources: ["digital"],
+    genres: null,
   };
   const projection = {
     asOf,
@@ -258,6 +259,8 @@ test("keeps all earliest matching date sources without crossing the configured t
     { minimum: "other" },
     { minimum: null },
     { dateSources: "digital" },
+    { genres: ["Drama"] },
+    { genres: ["drama", "drama"] },
     { dateSources: [] },
     { dateSources: ["theatrical"] },
     { dateSources: ["digital", "digital"] },

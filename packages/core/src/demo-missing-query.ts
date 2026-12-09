@@ -1,3 +1,4 @@
+import type { DemoGenre } from "./demo-genres.js";
 import type { DemoMissingEpisodes } from "./demo-missing-episodes.js";
 import {
   demoFilmDateSources,
@@ -26,6 +27,7 @@ export type DemoMissingSearchRow = {
   source: string;
   mediaId: number;
   title: string;
+  genres: readonly DemoGenre[] | null;
   year: number;
   monitored: boolean;
   state: DemoMissingEpisodes["rows"][number]["state"];
@@ -42,6 +44,7 @@ export type DemoMissingSearchQuery = {
   state?: DemoMissingSearchRow["state"];
   monitored?: boolean;
   year?: number;
+  genre?: DemoGenre;
   sort?: "date-asc" | "date-desc";
 };
 
@@ -60,10 +63,11 @@ export function projectDemoMissingFilms(
   report: DemoMissingFilms,
 ): DemoMissingSearchRow[] {
   return report.rows.map(
-    ({ source, film, state, eligibleOn, minimum, dateSources }) => ({
+    ({ source, film, genres, state, eligibleOn, minimum, dateSources }) => ({
       source,
       mediaId: film.id,
       title: film.title,
+      genres,
       year: film.year,
       monitored: film.monitored,
       state,
@@ -88,10 +92,20 @@ export function projectDemoMissingEpisodes(
   report: DemoMissingEpisodes,
 ): DemoMissingSearchRow[] {
   return report.rows.map(
-    ({ source, series, season, episode, state, airedOn, monitored }) => ({
+    ({
+      source,
+      series,
+      genres,
+      season,
+      episode,
+      state,
+      airedOn,
+      monitored,
+    }) => ({
       source,
       mediaId: series.id,
       title: series.title,
+      genres,
       year: series.year,
       monitored: series.monitored && monitored,
       state,
@@ -123,13 +137,14 @@ export function filterDemoMissingRows(
   rows: readonly DemoMissingSearchRow[],
   query: DemoMissingSearchQuery,
 ): DemoMissingSearchRow[] {
-  const { source, state, monitored, year, sort } = query;
+  const { source, state, monitored, year, genre, sort } = query;
   const matches = rows.filter(
     (row) =>
       (source === undefined || row.source === source) &&
       (state === undefined || row.state === state) &&
       (monitored === undefined || row.monitored === monitored) &&
-      (year === undefined || row.year === year),
+      (year === undefined || row.year === year) &&
+      (genre === undefined || row.genres?.includes(genre) === true),
   );
   if (sort === undefined) return matches;
   const direction = sort === "date-asc" ? 1 : -1;

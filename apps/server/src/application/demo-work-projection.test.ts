@@ -88,3 +88,27 @@ test("projected release evidence retains only known calendars and never changes 
     { minimum: "released" },
   ]);
 });
+
+test("genres are recognized, unique and confined to authorized observations", () => {
+  const film = { ...media, hasFile: false };
+  const empty = { ...film, id: 22, genres: [] };
+  const bad = {
+    ...film,
+    id: 23,
+    genres: ["private catalogue value", {}, "x".repeat(80)],
+  };
+  const excessive = { ...film, id: 24, genres: Array(33).fill("Drama") };
+  const known = {
+    ...film,
+    genres: [" Sci-Fi ", "Science Fiction", "Drama", "Drama", "unmapped"],
+  };
+  for (const project of [projectDemoRadarrWorks, projectDemoSonarrWorks])
+    expect(
+      project("local", [known, empty, bad, excessive])?.copies.map(
+        ({ genres }) => genres,
+      ),
+    ).toEqual([["drama", "science-fiction"], [], undefined, undefined]);
+  expect(projectDemoRadarrWorks("local", [known])?.catalogue.movies).toEqual([
+    film,
+  ]);
+});

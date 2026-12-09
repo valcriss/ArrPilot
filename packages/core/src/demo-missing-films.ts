@@ -3,6 +3,7 @@ import {
   maxDemoSources,
   type DemoLibraryResult,
 } from "./demo-library.js";
+import { readDemoGenres, type DemoGenre } from "./demo-genres.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 import {
   projectDemoFilmQuality,
@@ -54,6 +55,7 @@ type DateSource = (typeof demoFilmDateSources)[number];
 export type DemoMissingFilm = {
   source: string;
   film: DemoMovie;
+  genres: readonly DemoGenre[] | null;
   state: State;
   eligibleOn: string | null;
   minimum: Minimum | null;
@@ -118,6 +120,10 @@ export function summarizeDemoMissingFilms(
     source: string,
     id: number,
   ) => DemoFilmQualityFacts | undefined = () => undefined,
+  genresFor: (
+    source: string,
+    id: number,
+  ) => readonly DemoGenre[] | undefined = () => undefined,
 ): DemoMissingFilms | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingFilm[] = [];
@@ -142,7 +148,13 @@ export function summarizeDemoMissingFilms(
             : eligibleOn > asOf
               ? "upcoming"
               : "eligible";
-      rows.push({ source: row.id, film, state, ...dates });
+      rows.push({
+        source: row.id,
+        film,
+        genres: genresFor(row.id, film.id) ?? null,
+        state,
+        ...dates,
+      });
       missing.set(film.id, state);
     }
     const catalogue = new Map(
@@ -227,6 +239,7 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
       !(
         "source" in row &&
         "film" in row &&
+        "genres" in row &&
         "state" in row &&
         "eligibleOn" in row &&
         "minimum" in row &&
@@ -238,8 +251,10 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
       return null;
     const film = readDemoMoviesResult({ movies: [row.film] })?.movies[0];
     const { source, state, eligibleOn, minimum, dateSources: rawSources } = row;
+    const genres = readDemoGenres(row.genres);
     if (
       !film ||
+      genres === undefined ||
       film.hasFile ||
       seen.has(source + ":" + film.id) ||
       (eligibleOn !== null && !isDay(eligibleOn)) ||
@@ -264,7 +279,15 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     const dateSources = readDateSources(rawSources, minimum, eligibleOn);
     if (dateSources === null) return null;
     seen.add(source + ":" + film.id);
-    rows.push({ source, film, state, eligibleOn, minimum, dateSources });
+    rows.push({
+      source,
+      film,
+      genres,
+      state,
+      eligibleOn,
+      minimum,
+      dateSources,
+    });
   }
   const collections = readCollections(value.collections, scope, rows);
   const quality = readDemoFilmQuality(value.quality, scope, seen);

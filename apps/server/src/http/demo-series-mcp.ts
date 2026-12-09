@@ -4,6 +4,7 @@ import {
   demoSourceIdPattern,
   demoMissingFilmStates,
   demoFilmMinimums,
+  demoGenres,
   demoFilmDateSources,
   demoMissingDateSources,
   demoMissingDecisionReasons,
@@ -173,6 +174,10 @@ const healthSchema = z.strictObject({
     .max(maxDemoSources),
 });
 
+const missingGenres = z
+  .array(z.enum(demoGenres))
+  .max(demoGenres.length)
+  .nullable();
 const missingFilmsSchema = z.strictObject({
   asOf: z.iso.date(),
   sources: z
@@ -188,6 +193,7 @@ const missingFilmsSchema = z.strictObject({
       z.strictObject({
         source: sourceId,
         film: mediaRow.extend({ hasFile: z.literal(false) }),
+        genres: missingGenres,
         state: z.enum(demoMissingFilmStates),
         eligibleOn: z.iso.date().nullable(),
         minimum: z.enum(demoFilmMinimums).nullable(),
@@ -247,6 +253,7 @@ const missingEpisodesSchema = z.strictObject({
         inProgress: z.boolean(),
         state: z.enum(demoMissingEpisodeStates),
         airedOn: z.iso.date().nullable(),
+        genres: missingGenres,
       }),
     )
     .max(maxDemoSources * maxDemoEpisodesPerSource),
@@ -294,6 +301,7 @@ const missingSearchSchema = z.strictObject({
         source: sourceId,
         mediaId: z.int().positive(),
         title: z.string().min(1).max(160),
+        genres: missingGenres,
         year: z.int().min(1900).max(2200),
         monitored: z.boolean(),
         state: z.enum(demoMissingEpisodeStates),
@@ -554,13 +562,14 @@ export function createDemoSeriesMcpHandler(
         "search_demo_missing_media",
         {
           description:
-            "Filter missing synthetic films or episodes already visible to the account. No release discovery or real services. Defaults to all states; use eligible for the default Web view. Date sort uses observed dates, unknown last.",
+            "Filter missing synthetic films or episodes already visible to the account. No release discovery or real services. Defaults to all states; use eligible for the default Web view. Genre filters match normalized observed catalogue genres only. Date sort uses observed dates, unknown last.",
           inputSchema: z.strictObject({
             kind: z.enum(["film", "episode"]),
             source: sourceId.optional(),
             state: z.enum(demoMissingEpisodeStates).optional(),
             monitored: z.boolean().optional(),
             year: z.int().min(1900).max(2200).optional(),
+            genre: z.enum(demoGenres).optional(),
             sort: z.enum(["date-asc", "date-desc"]).optional(),
           }),
           outputSchema: missingSearchSchema,
@@ -571,7 +580,7 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ kind, source, state, monitored, year, sort }) => {
+        async ({ kind, source, state, monitored, year, genre, sort }) => {
           const report =
             kind === "film"
               ? await readMissingFilms()
@@ -591,6 +600,7 @@ export function createDemoSeriesMcpHandler(
               ...(state === undefined ? {} : { state }),
               ...(monitored === undefined ? {} : { monitored }),
               ...(year === undefined ? {} : { year }),
+              ...(genre === undefined ? {} : { genre }),
               ...(sort === undefined ? {} : { sort }),
             }),
           };

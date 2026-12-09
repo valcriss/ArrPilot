@@ -23,6 +23,7 @@ test("projects effective episode monitoring and filters combined criteria", () =
         monitored: true,
         inProgress: false,
         state: "unmonitored",
+        genres: ["mystery"],
         airedOn: asOf,
       },
       {
@@ -33,6 +34,7 @@ test("projects effective episode monitoring and filters combined criteria", () =
         monitored: true,
         inProgress: false,
         state: "eligible",
+        genres: null,
         airedOn: asOf,
       },
     ],
@@ -42,6 +44,7 @@ test("projects effective episode monitoring and filters combined criteria", () =
     state: "unmonitored",
     year: 2026,
     monitored: false,
+    genre: "mystery",
   });
   expect(result).toEqual([
     {
@@ -52,6 +55,7 @@ test("projects effective episode monitoring and filters combined criteria", () =
       monitored: false,
       state: "unmonitored",
       date: asOf,
+      genres: ["mystery"],
       dateSources: ["broadcast"],
       reason: "no-title-monitoring",
       daysSinceKnownDate: 0,
@@ -60,6 +64,10 @@ test("projects effective episode monitoring and filters combined criteria", () =
     },
   ]);
   expect(filterDemoMissingRows(rows, { year: 2025 })).toEqual([]);
+  expect(filterDemoMissingRows(rows, { genre: "western" })).toEqual([]);
+  expect(
+    filterDemoMissingRows(rows, { source: "main", genre: "mystery" }),
+  ).toEqual([]);
 });
 
 test("date sort leaves unknown last in both directions and ties stable by source and ID", () => {
@@ -76,6 +84,7 @@ test("date sort leaves unknown last in both directions and ties stable by source
         state: "eligible",
         eligibleOn: asOf,
         minimum: "released",
+        genres: null,
         dateSources: ["digital"],
       },
       {
@@ -84,6 +93,7 @@ test("date sort leaves unknown last in both directions and ties stable by source
         state: "unknown",
         eligibleOn: null,
         minimum: "released",
+        genres: null,
         dateSources: [],
       },
       {
@@ -92,6 +102,7 @@ test("date sort leaves unknown last in both directions and ties stable by source
         state: "eligible",
         eligibleOn: asOf,
         minimum: "released",
+        genres: null,
         dateSources: ["digital"],
       },
       {
@@ -100,6 +111,7 @@ test("date sort leaves unknown last in both directions and ties stable by source
         state: "upcoming",
         eligibleOn: "2026-12-10",
         minimum: "released",
+        genres: null,
         dateSources: ["digital"],
       },
       {
@@ -108,6 +120,7 @@ test("date sort leaves unknown last in both directions and ties stable by source
         state: "eligible",
         eligibleOn: asOf,
         minimum: "released",
+        genres: null,
         dateSources: ["digital"],
       },
       {
@@ -116,6 +129,7 @@ test("date sort leaves unknown last in both directions and ties stable by source
         state: "unknown",
         eligibleOn: null,
         minimum: "released",
+        genres: null,
         dateSources: [],
       },
     ],
@@ -152,6 +166,7 @@ test("calendar days count from supplied dates only, never from title year or fut
         state: "eligible",
         eligibleOn: "2024-02-29",
         minimum: "released",
+        genres: null,
         dateSources: ["digital"],
       },
       {
@@ -160,6 +175,7 @@ test("calendar days count from supplied dates only, never from title year or fut
         state: "unknown",
         eligibleOn: null,
         minimum: "released",
+        genres: null,
         dateSources: [],
       },
       {
@@ -168,6 +184,7 @@ test("calendar days count from supplied dates only, never from title year or fut
         state: "upcoming",
         eligibleOn: "2024-04-01",
         minimum: "released",
+        genres: null,
         dateSources: ["digital"],
       },
       {
@@ -176,6 +193,7 @@ test("calendar days count from supplied dates only, never from title year or fut
         state: "unknown",
         eligibleOn: "2024-02-31",
         minimum: "released",
+        genres: null,
         dateSources: ["digital"],
       },
     ],
@@ -201,6 +219,7 @@ test("calendar days count from supplied dates only, never from title year or fut
         monitored: true,
         inProgress: false,
         state: "special",
+        genres: null,
         airedOn: "2024-03-01",
       },
       {
@@ -211,6 +230,7 @@ test("calendar days count from supplied dates only, never from title year or fut
         monitored: true,
         inProgress: true,
         state: "in-progress",
+        genres: null,
         airedOn: "2024-03-30",
       },
     ],
