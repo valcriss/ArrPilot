@@ -283,16 +283,20 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       name: "Filtres des manquants",
     });
     await filmFilters
-      .getByLabel("Source", { exact: true })
+      .getByRole("combobox", { name: "Source", exact: true })
       .selectOption("radarr-west");
     await filmFilters
-      .getByLabel("Statut", { exact: true })
+      .getByRole("combobox", { name: "Statut", exact: true })
       .selectOption("unknown");
-    await filmFilters.getByLabel("Année du titre").selectOption("2026");
     await filmFilters
-      .getByLabel("Surveillance", { exact: true })
+      .getByRole("combobox", { name: "Année du titre", exact: true })
+      .selectOption("2026");
+    await filmFilters
+      .getByRole("combobox", { name: "Surveillance", exact: true })
       .selectOption("true");
-    await filmFilters.getByLabel("Trier par date").selectOption("date-desc");
+    await filmFilters
+      .getByRole("combobox", { name: "Trier par date", exact: true })
+      .selectOption("date-desc");
     await expect(missingList.getByRole("listitem")).toHaveCount(1);
     await expect(missingList).toContainText("L’Heure du phare");
     await expect(mainCollection).toBeVisible();
@@ -800,7 +804,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       name: "Filtres des manquants",
     });
     await episodeFilters
-      .getByLabel("Surveillance", { exact: true })
+      .getByRole("combobox", { name: "Surveillance", exact: true })
       .selectOption("false");
     await expect(episodesList.getByRole("listitem")).toHaveCount(2);
     const filteredEpisodes = await mcp(
