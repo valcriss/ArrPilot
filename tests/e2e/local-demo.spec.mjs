@@ -275,6 +275,18 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ]) {
       await expect(missingList).toContainText(reason);
     }
+    const qualityOverview = page.getByRole("region", {
+      name: "Synthèse qualité des films par instance",
+    });
+    await expect(qualityOverview).toContainText(
+      "radarr-main · Exemplaires dans ce périmètre : 1",
+    );
+    await expect(qualityOverview).toContainText(
+      "Résolution: 0 au seuil · 1 sous le seuil · 0 à vérifier",
+    );
+    await expect(qualityOverview).toContainText(
+      "radarr-west · Aucun exemplaire dans ce périmètre",
+    );
     const qualityEvidence = page.getByRole("list", {
       name: "Résolution des fichiers présents par source",
     });
@@ -349,6 +361,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await filmFilters
       .getByRole("combobox", { name: "Source", exact: true })
       .selectOption("radarr-west");
+    await expect(qualityOverview).not.toContainText("radarr-main");
+    await expect(qualityOverview).toContainText("radarr-west");
+
     await filmFilters
       .getByRole("combobox", { name: "Statut", exact: true })
       .selectOption("unknown");
@@ -462,6 +477,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       status: "available",
       queueObservation: "observed",
       collectionsObservation: "observed",
+    });
+    expect(webMissing.qualitySummary).toContainEqual({
+      source: "radarr-main",
+      observations: {
+        covered: 1,
+        resolution: { reached: 0, below: 1, unknown: 0 },
+        nativeQuality: { reached: 1, below: 0, unknown: 0, notAllowed: 0 },
+        scoreMinimum: { reached: 1, below: 0, unknown: 0 },
+        scoreTarget: { reached: 0, below: 1, unknown: 0 },
+      },
     });
     expect(webMissing.quality).toEqual([
       expect.objectContaining({
@@ -1359,6 +1384,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       observerPage.getByText("Les Archives de l’Est", { exact: true }),
     ).toHaveCount(0);
     const observerMissing = await (await observed.get(missingPath)).json();
+    expect(observerMissing.qualitySummary.map(({ source }) => source)).toEqual([
+      "radarr-main",
+    ]);
     expect(observerMissing.quality.map(({ source }) => source)).toEqual([
       "radarr-main",
     ]);
@@ -1719,6 +1747,19 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       expect.objectContaining({
         film: expect.objectContaining({ id: 32 }),
         state: "transfer-unknown",
+      }),
+    );
+    expect(partialMissing.qualitySummary).toContainEqual({
+      source: "radarr-west",
+      observations: null,
+    });
+    expect(partialMissing.qualitySummary).toContainEqual(
+      expect.objectContaining({
+        source: "radarr-main",
+        observations: expect.objectContaining({
+          covered: 1,
+          resolution: { reached: 0, below: 0, unknown: 1 },
+        }),
       }),
     );
     expect(partialMissing.quality).toEqual([
