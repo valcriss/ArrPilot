@@ -440,7 +440,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toBeVisible();
     await expect(page.getByLabel("Clé API")).toHaveValue("");
     await page.reload();
-    await expect(page.getByRole("listitem")).toContainText(
+    await expect(
+      page.locator("#draft-rows").getByRole("listitem"),
+    ).toContainText(
       "Films de recette · Radarr · Brouillon · https://radarr.example.invalid/arr/ · Clé enregistrée",
     );
     expect(
@@ -512,7 +514,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       state: "reference-unavailable",
     });
     await page.reload();
-    await expect(page.getByRole("listitem")).toContainText(
+    await expect(
+      page.locator("#draft-rows").getByRole("listitem"),
+    ).toContainText(
       "Films de recette · Radarr · Brouillon · https://radarr.example.invalid/arr/ · Clé enregistrée · Réglages de démo : Films HD · /demo/films-famille",
     );
     await readiness.click();
@@ -642,9 +646,115 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(hiddenMcp.result).toEqual(unknownMcp.result);
     expect(hiddenMcp.result.isError).toBe(true);
 
-    const revoked = once(child, "message");
-    child.send("revoke-fixture-observer");
-    expect(await revoked).toEqual(["fixture-observer-revoked"]);
+    await page.goto(draftPage);
+    const accessPath = demo.url + "/api/v1/demo/observer-access";
+    const accessPayload = await (await page.request.get(draftApi)).json();
+    const accessHeaders = {
+      Origin: demo.url,
+      "X-ArrPilot-Csrf": accessPayload.csrf,
+    };
+    const grantEast = { sourceId: "sonarr-east", expected: true, allow: false };
+    expect((await observed.get(accessPath)).status()).toBe(403);
+    expect(
+      (
+        await observed.post(accessPath, {
+          headers: accessHeaders,
+          data: grantEast,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(accessPath, {
+          headers: { Origin: demo.url },
+          data: grantEast,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(accessPath, {
+          headers: accessHeaders,
+          data: { ...grantEast, sourceId: "sonarr-main" },
+        })
+      ).status(),
+    ).toBe(409);
+    expect(
+      (
+        await page.request.post(accessPath, {
+          headers: accessHeaders,
+          data: { ...grantEast, role: "administrator" },
+        })
+      ).status(),
+    ).toBe(400);
+    const updateAccess = async (label, allow) => {
+      const verb = allow ? "Accorder" : "Retirer";
+      await page
+        .getByRole("button", { name: verb + " l’accès : " + label })
+        .click();
+      await page
+        .getByRole("button", {
+          name: "Confirmer : " + verb.toLowerCase() + " l’accès à " + label,
+        })
+        .click();
+      await expect(
+        page.getByRole("button", {
+          name: (allow ? "Retirer" : "Accorder") + " l’accès : " + label,
+        }),
+      ).toBeVisible();
+    };
+    await page
+      .getByRole("button", { name: "Retirer l’accès : Sonarr Est" })
+      .click();
+    await page.getByRole("button", { name: "Annuler", exact: true }).click();
+    expect(
+      (await (await observed.get(libraryPath)).json()).sources.map(
+        ({ id }) => id,
+      ),
+    ).toEqual(["sonarr-east"]);
+    await updateAccess("Radarr principal", true);
+    await updateAccess("Sonarr Est", false);
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Accorder l’accès : Sonarr Est" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Retirer l’accès : Radarr principal" }),
+    ).toBeVisible();
+    await observerPage.reload();
+    await expect(
+      observerPage.getByText("Les Archives de l’Est", { exact: true }),
+    ).toHaveCount(0);
+    const onlyFilms = await (await observed.get(worksPath)).json();
+    expect(onlyFilms.sources.map(({ id }) => id)).toEqual(["radarr-main"]);
+    expect(
+      (await mcp("tools/call", listWorks, 20, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual(onlyFilms);
+    expect(
+      (
+        await page.request.post(accessPath, {
+          headers: accessHeaders,
+          data: grantEast,
+        })
+      ).status(),
+    ).toBe(409);
+    await updateAccess("Sonarr Est", true);
+    await observerPage.reload();
+    await expect(
+      observerPage.getByText("Les Archives de l’Est", { exact: true }),
+    ).toBeVisible();
+    const restored = await (await observed.get(worksPath)).json();
+    expect(restored.sources.map(({ id }) => id).sort()).toEqual([
+      "radarr-main",
+      "sonarr-east",
+    ]);
+    expect(
+      (await mcp("tools/call", listWorks, 21, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual(restored);
+    await updateAccess("Radarr principal", false);
+    await updateAccess("Sonarr Est", false);
     const emptyWorks = await observed.get(worksPath);
     expect(emptyWorks.status()).toBe(200);
     expect(await emptyWorks.json()).toEqual({

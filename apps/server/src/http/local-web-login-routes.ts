@@ -28,6 +28,7 @@ import {
 } from "./local-web-login-page.js";
 import {
   localArrDraftApiPath,
+  localDemoObserverAccessPath,
   localArrDraftPage,
   localArrDraftPagePath,
   localArrDraftProbePath,
@@ -56,6 +57,12 @@ const draftInput = z.strictObject({
   baseUrl: z.string().max(2048).optional(),
   apiKey: z.string().max(256).optional(),
 });
+const accessChange = z.strictObject({
+  sourceId: z.string().regex(/^[a-z0-9-]{1,48}$/u),
+  allow: z.boolean(),
+  expected: z.boolean(),
+});
+type DemoAccessRow = Readonly<{ id: string; label: string; allowed: boolean }>;
 const productInput = z.enum(["sonarr", "radarr"]);
 const demoReference = z.number().int().positive().max(2_147_483_647);
 const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
@@ -219,6 +226,13 @@ export function createLocalWebLoginRoutes(
         input: z.infer<typeof draftInput>,
       ) => Promise<ArrDraft | null>;
     }>;
+    fixtureObserverAccess?: Readonly<{
+      list: (actor: string) => readonly DemoAccessRow[] | null;
+      change: (
+        actor: string,
+        input: z.infer<typeof accessChange>,
+      ) => "changed" | "forbidden" | "conflict";
+    }>;
     page?: Readonly<{
       html: string;
       assets: ReadonlyMap<
@@ -237,6 +251,7 @@ export function createLocalWebLoginRoutes(
     readLibrary,
     readWorks,
     drafts,
+    fixtureObserverAccess,
     page,
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -297,6 +312,56 @@ export function createLocalWebLoginRoutes(
       }
       if (
         drafts !== undefined &&
+        fixtureObserverAccess &&
+        request.url === localDemoObserverAccessPath
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (csrf === null) return reply(response, 404);
+        if (request.method === "GET") {
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          const items = fixtureObserverAccess.list(session.userId);
+          if (items === null) return reply(response, 403);
+          return reply(response, 200, undefined, {
+            items: items.map(({ id, label, allowed }) => ({
+              id,
+              label,
+              allowed,
+            })),
+          });
+        }
+        if (request.method !== "POST") return reply(response, 404);
+        if (
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          256,
+          accessChange,
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (input.value.allow === input.value.expected)
+          return reply(response, 400);
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if (response.destroyed) return;
+        const outcome = fixtureObserverAccess.change(
+          session.userId,
+          input.value,
+        );
+        return reply(
+          response,
+          outcome === "changed" ? 204 : outcome === "forbidden" ? 403 : 409,
+        );
+      }
+      if (
+        drafts !== undefined &&
         (request.url === localArrDraftApiPath ||
           request.url === localArrDraftProbePath)
       ) {
@@ -324,6 +389,7 @@ export function createLocalWebLoginRoutes(
             })),
             truncated: data.truncated,
             probeAvailable: drafts.probe !== undefined,
+            fixtureObserverAccessAvailable: fixtureObserverAccess !== undefined,
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
