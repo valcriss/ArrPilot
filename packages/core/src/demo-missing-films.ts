@@ -4,6 +4,12 @@ import {
   type DemoLibraryResult,
 } from "./demo-library.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
+import {
+  projectDemoFilmQuality,
+  readDemoFilmQuality,
+  type DemoFilmQuality,
+  type DemoFilmQualityFacts,
+} from "./demo-film-quality.js";
 
 export const demoMissingFilmsPath = "/api/v1/demo/library/missing-films";
 export const demoMissingFilmStates = [
@@ -48,6 +54,7 @@ export type DemoMissingFilms = {
   sources: { id: string; status: "available" | "unavailable" }[];
   rows: DemoMissingFilm[];
   collections: Collection[];
+  quality: DemoFilmQuality[];
 };
 type Evidence = {
   minimum: "theatrical" | "released";
@@ -72,6 +79,10 @@ export function summarizeDemoMissingFilms(
   asOf: string,
   evidence: (source: string, id: number) => Evidence | undefined,
   collectionsFor: (source: string) => readonly CollectionFixture[] = () => [],
+  qualityFor: (
+    source: string,
+    id: number,
+  ) => DemoFilmQualityFacts | undefined = () => undefined,
 ): DemoMissingFilms | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingFilm[] = [];
@@ -133,7 +144,13 @@ export function summarizeDemoMissingFilms(
       });
     }
   }
-  return { asOf, sources, rows, collections };
+  return {
+    asOf,
+    sources,
+    rows,
+    collections,
+    quality: projectDemoFilmQuality(library, qualityFor),
+  };
 }
 
 export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
@@ -144,7 +161,8 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
       "asOf" in value &&
       "sources" in value &&
       "rows" in value &&
-      "collections" in value
+      "collections" in value &&
+      "quality" in value
     ) ||
     !isDay(value.asOf) ||
     !Array.isArray(value.sources) ||
@@ -214,9 +232,10 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     rows.push({ source, film, state, eligibleOn });
   }
   const collections = readCollections(value.collections, scope, rows);
-  return collections === null
+  const quality = readDemoFilmQuality(value.quality, scope, seen);
+  return collections === null || quality === null
     ? null
-    : { asOf: value.asOf, sources, rows, collections };
+    : { asOf: value.asOf, sources, rows, collections, quality };
 }
 
 function isTitle(value: unknown): value is string {

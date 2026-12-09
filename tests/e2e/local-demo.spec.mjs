@@ -270,6 +270,19 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ]) {
       await expect(missingList).toContainText(reason);
     }
+    const qualityEvidence = page.getByRole("list", {
+      name: "Résolution des fichiers présents par source",
+    });
+    await expect(qualityEvidence.getByRole("listitem")).toHaveCount(1);
+    await expect(qualityEvidence).toContainText(
+      "L’Écho des dunes · radarr-main · En dessous de la cible",
+    );
+    await expect(qualityEvidence).toContainText(
+      "Cible : 2160p · Observée : 1080p",
+    );
+    await expect(
+      missingList.getByRole("row").filter({ hasText: "L’Écho des dunes" }),
+    ).toContainText("radarr-west");
     const mainCollection = page.getByRole("list", {
       name: "La Côte de papier · radarr-main",
     });
@@ -342,6 +355,20 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await page.getByText("Ouvrir les films manquants").click();
     const listMissing = { name: "list_demo_missing_films", arguments: {} };
     const webMissing = await (await page.request.get(missingPath)).json();
+    expect(webMissing.quality).toEqual([
+      expect.objectContaining({
+        source: "radarr-main",
+        target: 2160,
+        observed: 1080,
+        state: "below-target",
+        film: expect.objectContaining({ id: 31, hasFile: true }),
+      }),
+    ]);
+    expect(
+      webMissing.rows.some(
+        ({ source, film }) => source === "radarr-main" && film.id === 31,
+      ),
+    ).toBe(false);
     expect(
       (await mcp("tools/call", listMissing, 41)).result.structuredContent,
     ).toEqual(webMissing);
@@ -1036,6 +1063,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       observerPage.getByText("Les Archives de l’Est", { exact: true }),
     ).toHaveCount(0);
     const observerMissing = await (await observed.get(missingPath)).json();
+    expect(observerMissing.quality.map(({ source }) => source)).toEqual([
+      "radarr-main",
+    ]);
     expect(observerMissing.collections.map(({ source }) => source)).toEqual([
       "radarr-main",
     ]);

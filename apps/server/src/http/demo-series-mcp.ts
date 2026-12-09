@@ -4,6 +4,8 @@ import {
   demoSourceIdPattern,
   demoMissingFilmStates,
   demoCollectionMemberStates,
+  demoFilmResolutions,
+  demoFilmQualityStates,
   filterDemoMissingRows,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
@@ -205,6 +207,17 @@ const missingFilmsSchema = z.strictObject({
       }),
     )
     .max(maxDemoSources * maxDemoCollectionsPerSource),
+  quality: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        film: mediaRow.extend({ hasFile: z.literal(true) }),
+        target: z.literal(demoFilmResolutions),
+        observed: z.literal(demoFilmResolutions).nullable(),
+        state: z.enum(demoFilmQualityStates),
+      }),
+    )
+    .max(maxDemoSources * 20),
 });
 const missingEpisodesSchema = z.strictObject({
   asOf: z.iso.date(),
@@ -481,7 +494,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_films",
         {
           description:
-            "Read synthetic films with no file declared and the observations determining eligibility, plus known film collection members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
+            "Read synthetic films with no file declared and eligibility evidence, plus source-local resolution checks on present files and known film collection members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
           inputSchema: z.strictObject({}),
           outputSchema: missingFilmsSchema,
           annotations: {

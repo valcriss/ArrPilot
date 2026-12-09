@@ -323,6 +323,10 @@ async function serveFixture({ includeObserver }) {
         },
       ];
     }
+    const filmQuality = new Map([
+      ["radarr-main:31", { target: 2160, observed: 1080 }],
+      ["radarr-west:71", { target: 2160 }],
+    ]);
     async function readMissingFilms(userId) {
       const library = await access.libraryFor(userId);
       return library === null
@@ -332,6 +336,7 @@ async function serveFixture({ includeObserver }) {
             "2026-12-09",
             (source, id) => filmEvidence.get(source + ":" + id),
             filmCollections,
+            (source, id) => filmQuality.get(source + ":" + id),
           );
     }
     const episode = (episode, options = {}) => ({

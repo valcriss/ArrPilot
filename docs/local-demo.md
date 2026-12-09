@@ -123,6 +123,14 @@ absent, et aucun total ne présume que la liste est exhaustive. Une source
 inaccessible ne produit aucune collection. Le résultat MCP expose
 `collections` avec les mêmes droits que le Web.
 
+Le bloc **Résolution des fichiers présents par source** compare uniquement
+une cible explicite du scénario (720p, 1080p ou 2160p) avec la résolution
+observée du fichier déclaré présent sur cette instance. Une copie en
+dessous de la cible est une amélioration possible, pas un film absent.
+Si la résolution n’est pas observée, la comparaison reste inconnue. Ce
+contrôle ne simule pas un profil Arr complet. Le même résultat figure dans
+`quality` dans le MCP `list_demo_missing_films`.
+
 ## Examiner les épisodes manquants
 
 Dans **Séries**, ouvre **Ouvrir les épisodes manquants**. Le scénario compte les

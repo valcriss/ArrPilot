@@ -93,6 +93,7 @@ test("missing films MCP reads only the current subject's fixture projection", as
     asOf: "2026-12-09",
     sources: [{ id: "movies", status: "available" as const }],
     rows: [],
+    quality: [],
     collections: [
       {
         source: "movies",

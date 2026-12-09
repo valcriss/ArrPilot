@@ -190,6 +190,14 @@ export default {
   demoMissingAgeUnavailable: "Not calculated",
   demoMissingAgeNote:
     "Days are counted from the date shown, not from when the file went missing. On narrow screens, scroll the table sideways.",
+  demoFilmQuality: "Resolution of present files by source",
+  demoFilmQualityNote:
+    "These files are present. A resolution shortfall does not count as a missing file.",
+  demoFilmQualityBelow: "Below target",
+  demoFilmQualityMeets: "Target resolution met",
+  demoFilmQualityUnknown: "File resolution unknown",
+  demoFilmQualityTarget: "Target: {{value}}p",
+  demoFilmQualityObserved: "Observed: {{value}}p",
   demoFilmCollections: "Film collections by source",
   demoCollectionPartial:
     "Only known members are shown. The list may not be exhaustive.",

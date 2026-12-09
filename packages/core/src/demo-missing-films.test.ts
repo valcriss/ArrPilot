@@ -97,6 +97,7 @@ test("rejects malformed, unauthorized, stale or inconsistent missing-film projec
     ],
     rows: [row],
     collections: [],
+    quality: [],
   };
   expect(
     readDemoMissingFilms({
