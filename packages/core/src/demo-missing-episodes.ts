@@ -1,4 +1,10 @@
 import {
+  projectDemoEpisodeComparisons,
+  readDemoEpisodeComparisons,
+  type DemoEpisodeComparison,
+} from "./demo-episode-comparisons.js";
+import type { DemoWorkCopy } from "./demo-library-identity.js";
+import {
   demoSourceIdPattern,
   maxDemoSources,
   type DemoLibraryResult,
@@ -74,6 +80,7 @@ export type DemoMissingEpisodes = {
   rows: DemoMissingEpisode[];
   seasons: DemoSeasonCompleteness[];
   seriesStates: SeriesState[];
+  comparisons?: DemoEpisodeComparison[];
 };
 
 function classify(
@@ -162,6 +169,7 @@ export function summarizeDemoMissingEpisodes(
   ) => readonly DemoGenre[] | undefined = () => undefined,
   queueFor: (source: string) => DemoQueueObservation | undefined = () =>
     undefined,
+  workCopies?: readonly DemoWorkCopy[],
 ): DemoMissingEpisodes | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingEpisode[] = [];
@@ -240,7 +248,23 @@ export function summarizeDemoMissingEpisodes(
       });
     }
   }
-  return { asOf, sources, rows, seasons, seriesStates };
+  return {
+    asOf,
+    sources,
+    rows,
+    seasons,
+    seriesStates,
+    ...(workCopies === undefined
+      ? {}
+      : {
+          comparisons: projectDemoEpisodeComparisons(
+            rows,
+            workCopies,
+            seriesStates,
+            evidence,
+          ),
+        }),
+  };
 }
 
 export function readDemoMissingEpisodes(
@@ -359,9 +383,20 @@ export function readDemoMissingEpisodes(
     rows,
     seasons,
   );
-  return seriesStates === null
-    ? null
-    : { asOf: value.asOf, sources, rows, seasons, seriesStates };
+  if (seriesStates === null) return null;
+  const comparisons =
+    "comparisons" in value
+      ? readDemoEpisodeComparisons(value.comparisons, rows, seriesStates)
+      : undefined;
+  if (comparisons === null) return null;
+  return {
+    asOf: value.asOf,
+    sources,
+    rows,
+    seasons,
+    seriesStates,
+    ...(comparisons === undefined ? {} : { comparisons }),
+  };
 }
 
 function hasKnownGaps(row: DemoSeasonCompleteness): boolean {

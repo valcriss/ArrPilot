@@ -25,6 +25,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   rows: Row[];
   seasons?: DemoMissingEpisodes["seasons"];
   seriesStates?: DemoMissingEpisodes["seriesStates"];
+  comparisons?: DemoMissingEpisodes["comparisons"];
   collections?: DemoMissingFilms["collections"];
   quality?: DemoMissingFilms["quality"];
   works?: DemoMissingFilms["works"];
@@ -312,6 +313,9 @@ function MissingResult({
           t={t}
         />
       )}
+      {state.comparisons !== undefined && state.comparisons.length > 0 && (
+        <EpisodeComparisons comparisons={state.comparisons} rows={rows} t={t} />
+      )}
       <p>{t("demoMissingSummariesUnfiltered")}</p>
       {state.quality !== undefined && state.quality.length > 0 && (
         <FilmQuality rows={state.quality} t={t} />
@@ -571,6 +575,62 @@ function SeriesLifecycles({
         ))}
       </ul>
     </section>
+  );
+}
+
+function EpisodeComparisons({
+  comparisons,
+  rows,
+  t,
+}: {
+  comparisons: NonNullable<DemoMissingEpisodes["comparisons"]>;
+  rows: Row[];
+  t: Copy;
+}) {
+  const title = t("demoEpisodeComparisons");
+  const key = (
+    source: string,
+    id: number,
+    season: number | null,
+    episode: number | null,
+  ) => [source, id, season, episode].join(":");
+  const visible = new Map(
+    rows.map((row) => [
+      key(row.source, row.mediaId, row.season, row.episode),
+      row,
+    ]),
+  );
+  const items = comparisons.flatMap((comparison) => {
+    const { source, seriesId, season, episode } = comparison;
+    const id = key(source, seriesId, season, episode);
+    const row = visible.get(id);
+    return row === undefined ? [] : [{ id, row, peers: comparison.peers }];
+  });
+  if (items.length === 0) return null;
+  const labels = {
+    present: t("demoCollectionPresent"),
+    missing: t("demoEpisodePeerMissing"),
+    unobserved: t("demoEpisodePeerUnobserved"),
+    unavailable: t("demoEpisodeCatalogueUnavailable"),
+    "conflicting-dates": t("demoEpisodePeerConflict"),
+  };
+  return (
+    <details>
+      <summary>{title}</summary>
+      <p>{t("demoEpisodeComparisonScope")}</p>
+      <ul aria-label={title}>
+        {items.map(({ id, row, peers }) => (
+          <li key={id}>
+            <strong>{rowTitle(row) + " · " + row.source}</strong>
+            <ul>
+              {peers.map(({ source, observation }) => (
+                <li key={source}>{source + " · " + labels[observation]}</li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

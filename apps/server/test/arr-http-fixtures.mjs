@@ -104,6 +104,7 @@ const episodesBySeries = new Map([
       episode(21, 1, { seasonNumber: 0 }),
     ],
   ],
+  ["sonarr-main:21", [episode(21, 1, { hasFile: true })]],
   ["sonarr-main:23", [episode(23, 2)]],
   ["sonarr-east:44", [episode(44, 1)]],
 ]);
@@ -353,9 +354,11 @@ export async function readDemoFixtureSnapshot({
         } = copy;
         const key = source + ":" + id;
         const fixturePayload =
-          loseWest && key === "sonarr-main:23"
+          loseWest && (key === "sonarr-main:23" || key === "sonarr-main:21")
             ? null
-            : (episodesBySeries.get(key) ?? []);
+            : recover && key === "sonarr-main:21"
+              ? []
+              : (episodesBySeries.get(key) ?? []);
         const observed = await readLocalFixture(
           "/" + source,
           "/api/v3/episode?seriesId=" + id,

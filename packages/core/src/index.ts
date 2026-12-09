@@ -78,6 +78,10 @@ export {
   isDay,
 } from "./demo-missing-films.js";
 export {
+  demoEpisodePeerObservations,
+  type DemoEpisodeComparison,
+} from "./demo-episode-comparisons.js";
+export {
   demoMissingEpisodesPath,
   demoMissingEpisodeStates,
   demoSeriesLifecycles,
