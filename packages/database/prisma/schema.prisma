@@ -93,6 +93,7 @@ model ArrInstance {
   name      String
   isEnabled Boolean            @default(false) @map("is_enabled")
   grants    ArrInstanceGrant[]
+  draft     ArrInstanceDraft?
 
   @@map("arr_instances")
 }
@@ -107,4 +108,13 @@ model ArrInstanceGrant {
   @@id([userId, instanceId])
   @@index([instanceId])
   @@map("arr_instance_grants")
+}
+
+model ArrInstanceDraft {
+  instanceId     String      @id @map("instance_id")
+  baseUrl        String?     @map("base_url")
+  apiKeyEnvelope String?     @map("api_key_envelope")
+  instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@map("arr_instance_drafts")
 }

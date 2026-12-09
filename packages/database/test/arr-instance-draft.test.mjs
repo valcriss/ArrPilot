@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { acquireStartupDatabase } from "../dist/index.mjs";
+import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
+import { applyMigrations } from "./prisma-fixture.mjs";
+
+test("creates disabled drafts under the verified lease without exposing API keys", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-instance-draft-"));
+  const file = join(dir, "drafts.db");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const db = new DatabaseSync(file);
+  t.after(() => {
+    if (db.isOpen) db.close();
+  });
+  const user = db.prepare(
+    "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,?,?,CURRENT_TIMESTAMP)",
+  );
+  for (const [id, active, role] of [
+    ["admin", 1, "administrator"],
+    ["observer", 1, "observer"],
+    ["inactive", 0, "administrator"],
+  ])
+    user.run(id, id + "@example.invalid", active, role);
+  const envelope = createSecretEnvelope(
+    "test",
+    new Map([["test", Buffer.alloc(32, 32)]]),
+  );
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  t.after(() => lease.release());
+  const candidate = {
+    kind: "sonarr",
+    name: " Séries ",
+    baseUrl: "https://sonarr.example.invalid/custom/subpath/",
+    apiKey: "fixture-not-a-real-key",
+    isEnabled: true,
+  };
+  for (const actor of ["observer", "inactive", "unknown", null])
+    assert.equal(await lease.createArrDraft(actor, candidate, envelope), null);
+  for (const baseUrl of [
+    "not-a-url",
+    "ftp://example.invalid",
+    "https://example.invalid/?option=test",
+  ])
+    assert.equal(
+      await lease.createArrDraft("admin", { ...candidate, baseUrl }, envelope),
+      null,
+    );
+  assert.equal(
+    await lease.createArrDraft("admin", candidate, { seal: () => null }),
+    null,
+  );
+  const a = await lease.createArrDraft("admin", candidate, envelope);
+  const b = await lease.createArrDraft(
+    "admin",
+    { kind: "radarr", name: "Films" },
+    envelope,
+  );
+  assert.notEqual(a.id, b.id);
+  assert.deepEqual(a, {
+    id: a.id,
+    kind: "sonarr",
+    name: "Séries",
+    state: "draft",
+    hasApiKey: true,
+  });
+  assert.equal(b.hasApiKey, false);
+  const read = db.prepare(
+    "SELECT i.is_enabled AS enabled, d.base_url AS url, d.api_key_envelope AS key FROM arr_instances i JOIN arr_instance_drafts d ON i.id=d.instance_id WHERE i.id=?",
+  );
+  const row = read.get(a.id);
+  assert.equal(row.enabled, 0);
+  assert.equal(row.url, candidate.baseUrl);
+  assert.notEqual(row.key, candidate.apiKey);
+  const context = (id) => ({
+    purpose: "arr-api-key",
+    ownerId: "arrpilot-instance",
+    recordId: id,
+  });
+  assert.equal(
+    envelope.open(row.key, context(a.id)).toString(),
+    candidate.apiKey,
+  );
+  assert.equal(envelope.open(row.key, context(b.id)), null);
+  assert.equal(read.get(b.id).key, null);
+  assert.equal(read.get(b.id).url, null);
+  db.prepare("UPDATE arr_instances SET is_enabled=1 WHERE id=?").run(a.id);
+  db.prepare(
+    "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES ('admin',?,'read')",
+  ).run(a.id);
+  assert.deepEqual(await lease.readArrReadScope("admin"), []);
+  await lease.release();
+  assert.equal(await lease.createArrDraft("admin", candidate, envelope), null);
+  db.close();
+  const reopened = await acquireStartupDatabase(file);
+  assert.equal(reopened.status, "verified", JSON.stringify(reopened));
+  const reopenedDb = new DatabaseSync(file, { readOnly: true });
+  try {
+    const stored = reopenedDb.prepare(
+      "SELECT api_key_envelope AS key FROM arr_instance_drafts WHERE instance_id=?",
+    );
+    assert.equal(stored.get(a.id).key, row.key);
+    assert.deepEqual(await reopened.readArrReadScope("admin"), []);
+    assert.equal(
+      reopenedDb.prepare("SELECT count(*) AS n FROM arr_instances").get().n,
+      2,
+    );
+  } finally {
+    reopenedDb.close();
+    await reopened.release();
+  }
+});

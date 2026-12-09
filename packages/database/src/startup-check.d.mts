@@ -1,5 +1,8 @@
 import type { Buffer } from "node:buffer";
-import type { SecretEnvelopeContext } from "@arrpilot/security";
+import type {
+  createSecretEnvelope,
+  SecretEnvelopeContext,
+} from "@arrpilot/security";
 import type {
   AdminEnrollmentPasswordProof,
   WebLoginPasswordProof,
@@ -26,6 +29,14 @@ export type WebSessionSnapshot = Readonly<{
   revokedAtMs: null;
 }>;
 
+export type ArrDraft = Readonly<{
+  id: string;
+  kind: "sonarr" | "radarr";
+  name: string;
+  state: "draft";
+  hasApiKey: boolean;
+}>;
+
 type VerifiedDatabase = {
   readonly status: "verified";
   readonly settings: InstallationSettings | null;
@@ -46,6 +57,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
       readonly readPendingBootstrapDeadline: () => Promise<number | null>;
+      /** Internal write for an already authenticated web administrator. */
+      readonly createArrDraft: (
+        actorId: unknown,
+        candidate: unknown,
+        envelope: Pick<ReturnType<typeof createSecretEnvelope>, "seal">,
+      ) => Promise<ArrDraft | null>;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

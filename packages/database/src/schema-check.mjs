@@ -210,6 +210,28 @@ export function assertDatabaseSchema(databasePath) {
         grantForeignKeys[1]?.target === "user_accounts",
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(table.get("arr_instance_drafts"), "DATABASE_SCHEMA_LAYOUT");
+    db.prepare(
+      "SELECT instance_id, base_url, api_key_envelope FROM arr_instance_drafts LIMIT 0",
+    );
+    const draftKey = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('arr_instance_drafts') WHERE pk > 0",
+      )
+      .all();
+    const draftForeignKey = db
+      .prepare(
+        `SELECT 1 FROM pragma_foreign_key_list('arr_instance_drafts')
+         WHERE "from" = 'instance_id' AND "table" = 'arr_instances' AND "to" = 'id'
+           AND on_delete = 'CASCADE' AND on_update = 'RESTRICT'`,
+      )
+      .get();
+    requireSchema(
+      draftKey.length === 1 &&
+        draftKey[0]?.name === "instance_id" &&
+        draftForeignKey,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

@@ -141,7 +141,9 @@ test("upgrading from the pre-grant schema preserves accounts and defaults to no 
     {
       recursive: true,
       filter: (source) =>
-        !source.split(/[\\/]/u).includes("20261209021500_arr_read_grants"),
+        !source
+          .split(/[\\/]/u)
+          .some((part) => /^\d{14}_/u.test(part) && part >= "20261209021500_"),
     },
   );
   const config = join(dir, "previous.config.mjs");
