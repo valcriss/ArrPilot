@@ -173,5 +173,16 @@ export default {
   demoMissingEpisodesOpen: "Ouvrir les épisodes manquants",
   demoMissingEpisodesTitle: "Épisodes manquants par source",
   demoMissingAirDateUnknown: "Date de diffusion inconnue",
+  demoSeasonCompleteness: "Complétude par saison et par source",
+  demoSeasonNoObservations:
+    "Aucune saison observée sur les sources accessibles.",
+  demoSeasonNumber: "Saison {{value}}",
+  demoSeasonNoAired: "Aucun épisode diffusé connu",
+  demoSeasonAired: "{{present}} / {{total}} diffusés connus avec fichier",
+  demoSeasonNoMonitoredAired: "Aucun épisode surveillé et diffusé connu",
+  demoSeasonMonitored:
+    "{{present}} / {{total}} surveillés et diffusés connus avec fichier",
+  demoSeasonDates: "À venir : {{upcoming}} · Date inconnue : {{unknown}}",
+  demoSeasonHoles: "Épisodes manquants entre deux fichiers : {{episodes}}",
   demoMissingSpecial: "Épisode spécial",
 };

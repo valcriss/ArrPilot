@@ -21,7 +21,17 @@ void i18n.init({
 
 export type Copy = (
   key: Message,
-  options?: { count?: number; value?: number; title?: string; year?: number },
+  options?: {
+    count?: number;
+    value?: number;
+    title?: string;
+    year?: number;
+    present?: number;
+    total?: number;
+    upcoming?: number;
+    unknown?: number;
+    episodes?: string;
+  },
 ) => string;
 
 export function copyFor(locale: Locale): Copy {

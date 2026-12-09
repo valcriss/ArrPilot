@@ -170,5 +170,15 @@ export default {
   demoMissingEpisodesOpen: "Open missing episodes",
   demoMissingEpisodesTitle: "Missing episodes by source",
   demoMissingAirDateUnknown: "Air date unknown",
+  demoSeasonCompleteness: "Completeness by season and source",
+  demoSeasonNoObservations: "No seasons observed on accessible sources.",
+  demoSeasonNumber: "Season {{value}}",
+  demoSeasonNoAired: "No known aired episodes",
+  demoSeasonAired: "{{present}} / {{total}} known aired episodes have files",
+  demoSeasonNoMonitoredAired: "No known monitored aired episodes",
+  demoSeasonMonitored:
+    "{{present}} / {{total}} known aired monitored episodes have files",
+  demoSeasonDates: "Upcoming: {{upcoming}} · Unknown air date: {{unknown}}",
+  demoSeasonHoles: "Missing episodes between files: {{episodes}}",
   demoMissingSpecial: "Special episode",
 };
