@@ -33,3 +33,15 @@ export {
   type DemoLibraryQuery,
   type DemoLibraryPage,
 } from "./demo-library-query.js";
+export {
+  demoLibraryWorksPath,
+  readDemoWorksResult,
+  indexDemoWorks,
+  summarizeDemoWorks,
+  type DemoWorksResult,
+  readDemoWorkEvidence,
+  type DemoWorkCopy,
+  type DemoWorkEvidence,
+  type DemoWorkGroup,
+  type DemoWorkIndex,
+} from "./demo-library-identity.js";

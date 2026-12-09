@@ -1,5 +1,7 @@
 import {
   demoLibrarySearchPath,
+  demoLibraryWorksPath,
+  readDemoWorksResult,
   demoMoviesPath,
   demoSeriesPath,
   readDemoLibraryPage,
@@ -64,5 +66,13 @@ export async function searchDemoLibrary(
     )
   )
     throw new Error("Invalid demo library response");
+  return result;
+}
+
+export async function fetchDemoWorks(signal: AbortSignal) {
+  const result = readDemoWorksResult(
+    await readDemoCatalogue(demoLibraryWorksPath, signal),
+  );
+  if (result === null) throw new Error("Invalid demo works response");
   return result;
 }

@@ -24,6 +24,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const path = demo.url + "/api/v1/demo/series";
     const libraryPath = demo.url + "/api/v1/demo/library";
     expect((await request.get(libraryPath)).status()).toBe(401);
+    const worksPath = libraryPath + "/works";
+    expect((await request.get(worksPath)).status()).toBe(401);
     const searchPath = libraryPath + "/search";
     expect((await request.get(searchPath + "?kind=sonarr")).status()).toBe(401);
     const moviesPath = demo.url + "/api/v1/demo/movies";
@@ -57,7 +59,10 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       page.getByRole("row").filter({ hasText: "Les Archives de l’Est" }),
     ).toContainText("sonarr-east");
     await expect(
-      page.getByRole("row").filter({ hasText: "Latitude Zéro" }),
+      page
+        .getByRole("row")
+        .filter({ hasText: "Latitude Zéro" })
+        .filter({ hasText: "sonarr-main" }),
     ).toContainText("sonarr-main");
     const libraryResponse = await page.request.get(libraryPath);
     expect(libraryResponse.status()).toBe(200);
@@ -126,6 +131,44 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       page.getByText("Les Archives de l’Est", { exact: true }),
     ).toBeVisible();
 
+    const worksSummary = page.getByText("Ouvrir le regroupement des œuvres", {
+      exact: true,
+    });
+    await worksSummary.click();
+    await expect(
+      page.getByText("Œuvres confirmées dans les sources lues : 1"),
+    ).toBeVisible();
+    await expect(page.getByText("Exemplaires observés : 5")).toBeVisible();
+    await expect(page.getByText("sonarr-east · #44")).toBeVisible();
+    await expect(page.getByText("sonarr-main · #21")).toBeVisible();
+    await expect(
+      page.getByText("Après la brume · sonarr-main · Identifiant absent"),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Les Jardins du Nord · sonarr-main · Identifiants contradictoires",
+      ),
+    ).toBeVisible();
+    const webWorksResponse = await page.request.get(worksPath);
+    expect(webWorksResponse.status()).toBe(200);
+    const webWorks = await webWorksResponse.json();
+    expect(webWorks.sources).toContainEqual({
+      id: "sonarr-offline",
+      kind: "sonarr",
+      status: "unavailable",
+    });
+    expect(
+      webWorks.works.find(({ identity }) => identity.service === "tvdb"),
+    ).toMatchObject({
+      identity: { service: "tvdb", id: 900021 },
+      copies: [
+        { source: "sonarr-east", media: { id: 44 } },
+        { source: "sonarr-main", media: { id: 21 } },
+      ],
+    });
+    expect(JSON.stringify(webWorks)).not.toContain("tt9800022");
+    await worksSummary.click();
+
     async function mcp(method, params, id) {
       const response = await request.post(demo.mcpUrl, {
         headers: {
@@ -159,6 +202,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_library_movies",
       "list_demo_library_sources",
       "search_demo_library",
+      "list_demo_library_works",
     ]);
     const data = await mcp(
       "tools/call",
@@ -171,6 +215,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       page.getByRole("heading", { name: "Films Radarr de démonstration" }),
     ).toBeVisible();
     await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
+    await worksSummary.click();
+    await expect(
+      page.getByText("Œuvres confirmées dans les sources lues : 3"),
+    ).toBeVisible();
+    await expect(page.getByText("Exemplaires observés : 4")).toBeVisible();
+    await expect(
+      page.getByText("radarr-main · #31 · Disponible"),
+    ).toBeVisible();
+    await expect(page.getByText("radarr-west · #71 · Absent")).toBeVisible();
+    await worksSummary.click();
     const moviesResponse = await page.request.get(moviesPath);
     expect(moviesResponse.status()).toBe(200);
     const webMovies = await moviesResponse.json();
@@ -184,6 +238,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       4,
     );
     expect(movieData.result.structuredContent).toEqual(webMovies);
+    const grouped = await mcp(
+      "tools/call",
+      { name: "list_demo_library_works", arguments: {} },
+      7,
+    );
+    expect(grouped.result.structuredContent).toEqual(webWorks);
     const mixed = await mcp(
       "tools/call",
       { name: "list_demo_library_sources", arguments: {} },
@@ -212,8 +272,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         encodeURIComponent(firstPage.nextCursor),
     );
     const nextPage = await nextSearch.json();
-    expect(nextPage.rows[0].source).toBe("sonarr-main");
-    expect(nextPage.rows[0].media.id).toBe(firstPage.rows[0].media.id);
+    expect(nextPage.rows[0].source).toBe("sonarr-east");
+    expect(nextPage.rows[0].media.id).toBe(44);
+    const nextSource = await page.request.get(
+      searchPath +
+        "?kind=sonarr&limit=1&after=" +
+        encodeURIComponent(nextPage.nextCursor),
+    );
+    const repeatedId = await nextSource.json();
+    expect(repeatedId.rows[0].source).toBe("sonarr-main");
+    expect(repeatedId.rows[0].media.id).toBe(firstPage.rows[0].media.id);
     for (const suffix of [
       "?kind=sonarr&kind=radarr",
       "?kind=sonarr&source=radarr-main",

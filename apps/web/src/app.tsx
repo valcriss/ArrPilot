@@ -10,6 +10,7 @@ import {
   type Message,
 } from "./i18n";
 
+import { DemoWorksPanel } from "./demo-works-panel";
 import { DemoCataloguePanel } from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
 
@@ -371,6 +372,13 @@ export function App({
                   />
                 </label>
               </div>
+              {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
+                <DemoWorksPanel
+                  key={"works:" + page}
+                  kind={fixtureMoviesPage ? "radarr" : "sonarr"}
+                  t={t}
+                />
+              )}
               {fixtureSeriesPage || fixtureMoviesPage ? (
                 <DemoCataloguePanel
                   key={page}
