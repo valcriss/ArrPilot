@@ -5,6 +5,8 @@ import {
   demoMissingEpisodeStates,
   demoMissingFilmStates,
   filterDemoMissingRows,
+  isDemoGenre,
+  type DemoGenre,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
   type DemoMissingSearchQuery,
@@ -130,6 +132,7 @@ function MissingResult({
   const [source, setSource] = useState("");
   const [selectedState, setSelectedState] = useState("");
   const [year, setYear] = useState("");
+  const [selectedGenre, setSelectedGenre] = useState("");
   const [monitoring, setMonitoring] = useState("");
   const [sort, setSort] = useState("");
   const statuses =
@@ -138,9 +141,18 @@ function MissingResult({
   const years = [...new Set(state.rows.map((row) => row.year))].sort(
     (a, b) => b - a,
   );
+  const genres = [
+    ...new Set(
+      state.rows.flatMap((row) =>
+        source === "" || row.source === source ? (row.genres ?? []) : [],
+      ),
+    ),
+  ].sort();
+  const genre = genres.find((value) => value === selectedGenre);
   const query: DemoMissingSearchQuery = {
     ...(source === "" ? {} : { source }),
     ...(year === "" ? {} : { year: Number(year) }),
+    ...(genre === undefined ? {} : { genre }),
     ...(monitoring === "" ? {} : { monitored: monitoring === "true" }),
     ...(sort === "date-asc" || sort === "date-desc" ? { sort } : {}),
     ...(!all
@@ -171,7 +183,10 @@ function MissingResult({
           {t("demoMissingSourceFilter")}{" "}
           <select
             value={source}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => {
+              setSource(event.target.value);
+              setSelectedGenre("");
+            }}
           >
             <option value="">{t("demoMissingAny")}</option>
             {state.sources.map(({ id }) => (
@@ -206,6 +221,23 @@ function MissingResult({
             <option value="">{t("demoMissingAny")}</option>
             {years.map((year) => (
               <option key={year}>{year}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("demoMissingGenreFilter")}{" "}
+          <select
+            value={genre ?? ""}
+            onChange={(event) => {
+              const value = event.target.value;
+              setSelectedGenre(isDemoGenre(value) ? value : "");
+            }}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            {genres.map((value) => (
+              <option value={value} key={value}>
+                {genreLabel(value, t)}
+              </option>
             ))}
           </select>
         </label>
@@ -274,6 +306,10 @@ function MissingResult({
       )}
     </div>
   );
+}
+
+function genreLabel(genre: DemoGenre, t: Copy): string {
+  return t(`demoGenre.${genre}`);
 }
 
 function MissingMediaTable({
@@ -346,7 +382,18 @@ function MissingMediaTable({
                   row.episode
                 }
               >
-                <th scope="row">{rowTitle(row)}</th>
+                <th scope="row">
+                  {rowTitle(row)}
+                  <small className="demo-missing-evidence">
+                    {row.genres === null
+                      ? t("demoMissingGenresUnknown")
+                      : row.genres.length === 0
+                        ? t("demoMissingGenresEmpty")
+                        : row.genres
+                            .map((value) => genreLabel(value, t))
+                            .join(", ")}
+                  </small>
+                </th>
                 <td>{row.source}</td>
                 <td>{row.year}</td>
                 <td>

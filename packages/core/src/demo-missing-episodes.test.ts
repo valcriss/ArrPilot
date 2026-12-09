@@ -83,6 +83,7 @@ test("episode projections reject inconsistent state, scopes and malformed rows",
     monitored: true,
     inProgress: false,
     airedOn: asOf,
+    genres: null,
     state: "eligible",
   };
   const report = {
@@ -135,6 +136,8 @@ test("episode projections reject inconsistent state, scopes and malformed rows",
     { ...row, airedOn: "bad" },
     { ...row, season: 0 },
     { ...row, state: "upcoming" },
+    { ...row, genres: ["drama", "drama"] },
+    { ...row, genres: ["sent-from-untrusted-catalogue"] },
   ])
     expect(readDemoMissingEpisodes({ ...report, rows: [bad] })).toBeNull();
 });

@@ -1,22 +1,52 @@
 import {
+  demoGenres,
+  isDemoGenre,
   readDemoMoviesResult,
   readDemoSeriesResult,
   readDemoWorkEvidence,
   type DemoFilmReleaseEvidence,
+  type DemoGenre,
   type DemoWorkCopy,
 } from "@arrpilot/core";
 import { readFixtureDay } from "./demo-fixture-day.js";
+
+function readCatalogueGenres(value: unknown): readonly DemoGenre[] | undefined {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("genres" in value) ||
+    !Array.isArray(value.genres) ||
+    value.genres.length > 32
+  )
+    return undefined;
+  if (value.genres.length === 0) return [];
+  const found = new Set<DemoGenre>();
+  for (const raw of value.genres as unknown[]) {
+    if (typeof raw !== "string" || raw.length > 48) continue;
+    const label = raw.trim().toLowerCase().replace(/ +/g, "-");
+    const genre = label === "sci-fi" ? "science-fiction" : label;
+    if (isDemoGenre(genre)) found.add(genre);
+  }
+  return found.size === 0
+    ? undefined
+    : demoGenres.filter((genre) => found.has(genre));
+}
 
 export function projectDemoSonarrWorks(source: string, value: unknown) {
   if (!Array.isArray(value)) return null;
   const catalogue = readDemoSeriesResult({ series: value });
   if (catalogue === null) return null;
-  const copies: DemoWorkCopy[] = catalogue.series.map((media, index) => ({
-    ...readDemoWorkEvidence("sonarr", value[index]),
-    kind: "sonarr",
-    source,
-    media,
-  }));
+  const copies: DemoWorkCopy[] = catalogue.series.map((media, index) => {
+    const raw: unknown = value[index];
+    const genres = readCatalogueGenres(raw);
+    return {
+      ...readDemoWorkEvidence("sonarr", raw),
+      kind: "sonarr",
+      source,
+      media,
+      ...(genres === undefined ? {} : { genres }),
+    };
+  });
   return { catalogue, copies };
 }
 
@@ -60,12 +90,14 @@ export function projectDemoRadarrWorks(source: string, value: unknown) {
   const copies: DemoWorkCopy[] = catalogue.movies.map((media, index) => {
     const raw: unknown = value[index];
     const releaseEvidence = readRadarrReleaseEvidence(raw);
+    const genres = readCatalogueGenres(raw);
     return {
       ...readDemoWorkEvidence("radarr", raw),
       kind: "radarr",
       source,
       media,
       ...(releaseEvidence === undefined ? {} : { releaseEvidence }),
+      ...(genres === undefined ? {} : { genres }),
     };
   });
   return { catalogue, copies };

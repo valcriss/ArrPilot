@@ -314,6 +314,14 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const filmFilters = page.getByRole("group", {
       name: "Filtres des manquants",
     });
+    const filmGenre = filmFilters.getByRole("combobox", {
+      name: "Genre",
+      exact: true,
+    });
+    await filmGenre.selectOption("science-fiction");
+    await expect(missingList.locator("tbody tr")).toHaveCount(1);
+    await expect(missingList).toContainText("Drame, Science-fiction");
+    await filmGenre.selectOption("");
     await filmFilters
       .getByRole("combobox", { name: "Source", exact: true })
       .selectOption("radarr-west");
@@ -336,6 +344,17 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       name: "search_demo_missing_media",
       arguments: args,
     });
+    const byFilmGenre = await mcp(
+      "tools/call",
+      searchMissing({ kind: "film", genre: "science-fiction" }),
+      508,
+    );
+    expect(byFilmGenre.result.structuredContent.rows).toEqual([
+      expect.objectContaining({
+        title: "Un ciel de papier",
+        genres: ["drama", "science-fiction"],
+      }),
+    ]);
     const filteredFilms = await mcp(
       "tools/call",
       searchMissing({
@@ -902,6 +921,35 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const episodeFilters = observerPage.getByRole("group", {
       name: "Filtres des manquants",
     });
+    const episodeGenre = episodeFilters.getByRole("combobox", {
+      name: "Genre",
+      exact: true,
+    });
+    await episodeGenre.selectOption("comedy");
+    await expect(episodesList.locator("tbody tr")).toHaveCount(1);
+    await expect(episodesList).toContainText("Comédie");
+    const byEpisodeGenre = await mcp(
+      "tools/call",
+      searchMissing({ kind: "episode", genre: "comedy" }),
+      509,
+      observer.mcpToken,
+    );
+    expect(byEpisodeGenre.result.structuredContent.rows).toEqual([
+      expect.objectContaining({
+        title: "Latitude Zéro",
+        genres: ["comedy"],
+        source: "sonarr-east",
+      }),
+    ]);
+    const hiddenGenre = await mcp(
+      "tools/call",
+      searchMissing({ kind: "film", genre: "western" }),
+      510,
+      observer.mcpToken,
+    );
+    expect(hiddenGenre.result.structuredContent.rows).toEqual([]);
+    await episodeGenre.selectOption("");
+
     await episodeFilters
       .getByRole("combobox", { name: "Surveillance", exact: true })
       .selectOption("false");

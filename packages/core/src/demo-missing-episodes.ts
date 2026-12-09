@@ -8,6 +8,7 @@ import {
   isDay,
   type DemoMissingFilms,
 } from "./demo-missing-films.js";
+import { readDemoGenres, type DemoGenre } from "./demo-genres.js";
 import { readDemoSeriesResult, type DemoSeries } from "./demo-series.js";
 
 export const demoMissingEpisodesPath = "/api/v1/demo/library/missing-episodes";
@@ -28,6 +29,7 @@ export type DemoEpisodeFacts = {
 export type DemoMissingEpisode = {
   source: string;
   series: DemoSeries;
+  genres: readonly DemoGenre[] | null;
   season: number;
   episode: number;
   monitored: boolean;
@@ -145,6 +147,10 @@ export function summarizeDemoMissingEpisodes(
   ) => readonly DemoEpisodeFacts[] | undefined,
   lifecycleFor: (source: string, id: number) => Lifecycle | undefined = () =>
     undefined,
+  genresFor: (
+    source: string,
+    id: number,
+  ) => readonly DemoGenre[] | undefined = () => undefined,
 ): DemoMissingEpisodes | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingEpisode[] = [];
@@ -160,6 +166,7 @@ export function summarizeDemoMissingEpisodes(
     for (const series of row.library.series) {
       const groups = new Map<number, DemoEpisodeFacts[]>();
       const episodes = evidence(source, series.id);
+      const genres = genresFor(source, series.id) ?? null;
       const episodesObservation =
         episodes === undefined
           ? "unavailable"
@@ -187,6 +194,7 @@ export function summarizeDemoMissingEpisodes(
         const item = {
           source,
           series,
+          genres,
           season,
           episode,
           monitored,
@@ -268,6 +276,7 @@ export function readDemoMissingEpisodes(
         "episode" in row &&
         "monitored" in row &&
         "inProgress" in row &&
+        "genres" in row &&
         "airedOn" in row &&
         "state" in row
       )
@@ -288,11 +297,13 @@ export function readDemoMissingEpisodes(
     if (count === undefined || count < 0 || count >= maxDemoEpisodesPerSource)
       return null;
     const series = readDemoSeriesResult({ series: [row.series] })?.series[0];
-    if (!series) return null;
+    const genres = readDemoGenres(row.genres);
+    if (!series || genres === undefined) return null;
     const key = source + ":" + series.id + ":" + season + ":" + episode;
     const item = {
       source,
       series,
+      genres,
       season,
       episode,
       monitored,

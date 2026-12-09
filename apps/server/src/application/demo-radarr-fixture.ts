@@ -15,6 +15,7 @@ export const demoRadarrResponse = [
     monitored: true,
     hasFile: false,
     tmdbId: 900032,
+    genres: ["Drama", "Science Fiction"],
     minimumAvailability: "released",
     inCinemas: "2026-10-10",
     digitalRelease: "2026-12-09T23:59:59.0000000Z",

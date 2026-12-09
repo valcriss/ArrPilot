@@ -6,13 +6,15 @@ import {
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 import { readDemoSeriesResult, type DemoSeries } from "./demo-series.js";
 
+import type { DemoGenre } from "./demo-genres.js";
 import type { DemoEpisodeFacts } from "./demo-missing-episodes.js";
 import type { DemoFilmReleaseEvidence } from "./demo-missing-films.js";
 
 type WorkKind = "sonarr" | "radarr";
 export type DemoWorkEvidence = { canonicalId?: number; imdbId?: string };
-export type DemoWorkCopy = DemoWorkEvidence &
-  (
+export type DemoWorkCopy = DemoWorkEvidence & {
+  genres?: readonly DemoGenre[];
+} & (
     | {
         kind: "sonarr";
         source: string;

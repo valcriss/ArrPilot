@@ -304,6 +304,15 @@ async function serveFixture({ includeObserver }) {
       ["radarr-main:31", { target: 2160, observed: 1080 }],
       ["radarr-west:71", { target: 2160 }],
     ]);
+    function genresFrom(copies) {
+      const byCopy = new Map(
+        copies.map(({ source, media, genres }) => [
+          source + ":" + media.id,
+          genres,
+        ]),
+      );
+      return (source, id) => byCopy.get(source + ":" + id);
+    }
     async function readMissingFilms(userId) {
       const observation = await access.observationFor(userId);
       if (observation === null) return null;
@@ -327,6 +336,7 @@ async function serveFixture({ includeObserver }) {
         },
         filmCollections,
         (source, id) => filmQuality.get(source + ":" + id),
+        genresFrom(observation.copies.filter(({ kind }) => kind === "radarr")),
       );
     }
     const episodeTransfersInProgress = new Set(["sonarr-east:21:1:4"]);
@@ -362,6 +372,7 @@ async function serveFixture({ includeObserver }) {
         "2026-12-09",
         (source, id) => evidence.get(source + ":" + id),
         (source, id) => lifecycles.get(source + ":" + id),
+        genresFrom(observation.copies.filter(({ kind }) => kind === "sonarr")),
       );
     }
     let refreshing = false;

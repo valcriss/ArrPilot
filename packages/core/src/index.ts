@@ -53,6 +53,7 @@ export {
   readDemoHealth,
   type DemoHealthResult,
 } from "./demo-health.js";
+export { demoGenres, isDemoGenre, type DemoGenre } from "./demo-genres.js";
 export {
   demoMissingFilmsPath,
   demoMissingFilmStates,
