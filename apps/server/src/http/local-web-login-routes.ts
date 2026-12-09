@@ -1,5 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { ArrDraft, ArrDraftList } from "@arrpilot/database";
+import type {
+  ArrDemoDefaults,
+  ArrDraft,
+  ArrDraftList,
+} from "@arrpilot/database";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
@@ -61,6 +65,12 @@ const probeInput = z.union([
     profileId: demoReference,
     folderId: demoReference,
   }),
+  z.strictObject({
+    draftId: z.string().regex(/^arr-[0-9a-f-]{36}$/u),
+    kind: productInput,
+    profileId: demoReference,
+    folderId: demoReference,
+  }),
 ]);
 const cookies = createWebAuthCookies("loopback-development");
 const maxBody = 4096;
@@ -104,6 +114,14 @@ function publicDraft(draft: ArrDraft): ArrDraft {
     name: draft.name,
     state: "draft",
     hasApiKey: draft.hasApiKey,
+  };
+}
+
+function publicDemoDefaults(value: ArrDemoDefaults): ArrDemoDefaults {
+  return {
+    provenance: "local-fixture",
+    profile: { id: value.profile.id, name: value.profile.name },
+    folder: { id: value.folder.id, path: value.folder.path },
   };
 }
 
@@ -179,6 +197,17 @@ export function createLocalWebLoginRoutes(
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
+      saveDemoDefaults?: (
+        userId: string,
+        value: Readonly<{
+          draftId: string;
+          kind: "sonarr" | "radarr";
+          profileId: number;
+          profileName: string;
+          folderId: number;
+          folderPath: string;
+        }>,
+      ) => Promise<ArrDemoDefaults | null>;
       references?: (kind: "sonarr" | "radarr") => Promise<unknown>;
       probe?: (
         kind: "sonarr" | "radarr",
@@ -287,9 +316,13 @@ export function createLocalWebLoginRoutes(
             items: data.items.map((row) => ({
               ...publicDraft(row),
               baseUrl: row.baseUrl,
+              ...(row.demoDefaults === undefined
+                ? {}
+                : { demoDefaults: publicDemoDefaults(row.demoDefaults) }),
             })),
             truncated: data.truncated,
             probeAvailable: drafts.probe !== undefined,
+            canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             csrf,
           });
         }
@@ -328,13 +361,39 @@ export function createLocalWebLoginRoutes(
                 input.value.profileId,
                 input.value.folderId,
               );
-              return choices === null
+              if (choices === null)
+                return reply(response, 409, undefined, {
+                  state: "reference-unavailable",
+                });
+              if (!("draftId" in input.value))
+                return reply(response, 200, undefined, {
+                  state: "defaults-preview",
+                  ...choices,
+                });
+              if (drafts.saveDemoDefaults === undefined)
+                return reply(response, 404);
+              if (response.destroyed) return;
+              // Recheck the session after the fixture read and the draft/account
+              // together again in the repository writer.
+              const current = await resolveSession(token);
+              if (current === null || current.userId !== session.userId)
+                return reply(response, 401);
+              if (response.destroyed) return;
+              const saved = await drafts.saveDemoDefaults(current.userId, {
+                draftId: input.value.draftId,
+                kind,
+                profileId: choices.profile.id,
+                profileName: choices.profile.name,
+                folderId: choices.folder.id,
+                folderPath: choices.folder.path,
+              });
+              return saved === null
                 ? reply(response, 409, undefined, {
-                    state: "reference-unavailable",
+                    state: "draft-unavailable",
                   })
                 : reply(response, 200, undefined, {
-                    state: "defaults-preview",
-                    ...choices,
+                    state: "defaults-saved",
+                    ...publicDemoDefaults(saved),
                   });
             }
             const result = await drafts.probe(kind);

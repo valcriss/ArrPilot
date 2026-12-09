@@ -107,15 +107,71 @@ test("creates disabled drafts under the verified lease without exposing API keys
   });
   assert.equal(await lease.listArrDrafts("inactive"), null);
   assert.equal(await lease.listArrDrafts("observer"), null);
+  const selection = {
+    draftId: b.id,
+    kind: "radarr",
+    profileId: 21,
+    profileName: "Films HD",
+    folderId: 41,
+    folderPath: "/demo/films",
+  };
+  const expectedDefaults = {
+    provenance: "local-fixture",
+    profile: { id: 21, name: "Films HD" },
+    folder: { id: 41, path: "/demo/films" },
+  };
+  for (const actor of ["observer", "inactive", null])
+    assert.equal(await lease.saveArrDemoDefaults(actor, selection), null);
+  assert.equal(
+    await lease.saveArrDemoDefaults("admin", { ...selection, draftId: a.id }),
+    null,
+  );
+  assert.equal(
+    await lease.saveArrDemoDefaults("admin", { ...selection, profileId: 0 }),
+    null,
+  );
+  assert.deepEqual(
+    await lease.saveArrDemoDefaults("admin", selection),
+    expectedDefaults,
+  );
+  assert.deepEqual(
+    (await lease.listArrDrafts("admin")).items.find(({ id }) => id === b.id)
+      .demoDefaults,
+    expectedDefaults,
+  );
+  assert.equal(
+    db.prepare("SELECT is_enabled FROM arr_instances WHERE id=?").get(b.id)
+      .is_enabled,
+    0,
+  );
+  assert.throws(
+    () =>
+      db
+        .prepare(
+          "UPDATE arr_demo_draft_defaults SET provenance='production' WHERE instance_id=?",
+        )
+        .run(b.id),
+    /CHECK/,
+  );
   db.prepare("UPDATE arr_instances SET is_enabled=1 WHERE id=?").run(a.id);
   db.prepare(
     "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES ('admin',?,'read')",
   ).run(a.id);
+  // Close the fixture writer before handing its committed WAL changes to Prisma.
+  db.close();
   assert.deepEqual(await lease.readArrReadScope("admin"), []);
+  assert.equal(
+    await lease.saveArrDemoDefaults("admin", {
+      ...selection,
+      draftId: a.id,
+      kind: "sonarr",
+    }),
+    null,
+  );
   await lease.release();
+  assert.equal(await lease.saveArrDemoDefaults("admin", selection), null);
   assert.equal(await lease.createArrDraft("admin", candidate, envelope), null);
   assert.equal(await lease.listArrDrafts("admin"), null);
-  db.close();
   const reopened = await acquireStartupDatabase(file);
   assert.equal(reopened.status, "verified", JSON.stringify(reopened));
   const reopenedDb = new DatabaseSync(file, { readOnly: true });
@@ -125,6 +181,12 @@ test("creates disabled drafts under the verified lease without exposing API keys
     );
     assert.equal(stored.get(a.id).key, row.key);
     assert.deepEqual(await reopened.readArrReadScope("admin"), []);
+    assert.deepEqual(
+      (await reopened.listArrDrafts("admin")).items.find(
+        ({ id }) => id === b.id,
+      ).demoDefaults,
+      expectedDefaults,
+    );
     assert.equal(
       reopenedDb.prepare("SELECT count(*) AS n FROM arr_instances").get().n,
       2,

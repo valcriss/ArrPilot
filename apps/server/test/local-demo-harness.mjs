@@ -308,6 +308,7 @@ async function serveFixture() {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,
         references: statusFixture.references,
+        saveDemoDefaults: lease.saveArrDemoDefaults,
         create: (userId, draft) => lease.createArrDraft(userId, draft, vault),
       },
       resolveSession: (cookie) =>

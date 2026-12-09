@@ -5,6 +5,7 @@ export {
   type InstallationSettings,
   type FirstAdminInput,
   type ArrDraft,
+  type ArrDemoDefaults,
   type ArrDraftList,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,
