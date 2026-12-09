@@ -6,8 +6,8 @@ import {
   type DemoNativeFilmProfile,
 } from "./demo-native-film-profile.js";
 import {
-  readDemoMatchedRadarrFormats,
-  type DemoMatchedRadarrFormat,
+  readDemoReportedRadarrFormats,
+  type DemoReportedRadarrFormat,
 } from "./demo-matched-radarr-formats.js";
 import { maxDemoSources, type DemoLibraryResult } from "./demo-library.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
@@ -54,7 +54,7 @@ export type DemoFilmQualityFacts = {
   nativeProfile?: DemoNativeFilmProfile | null;
   nativeQuality?: DemoNativeQuality;
   declaredFormatScore?: number | null;
-  matchedFormats?: DemoMatchedRadarrFormat[] | null;
+  matchedFormats?: DemoReportedRadarrFormat[] | null;
 };
 export type DemoFilmQuality = {
   source: string;
@@ -64,7 +64,7 @@ export type DemoFilmQuality = {
   nativeProfile?: DemoNativeFilmProfile | null;
   nativeQuality?: DemoNativeQuality;
   formatScore?: DemoFormatScore;
-  matchedFormats?: DemoMatchedRadarrFormat[] | null;
+  matchedFormats?: DemoReportedRadarrFormat[] | null;
   state: (typeof demoFilmQualityStates)[number];
 };
 
@@ -102,7 +102,10 @@ export function projectDemoFilmQuality(
         ...(fact.matchedFormats === undefined
           ? {}
           : {
-              matchedFormats: readDemoMatchedRadarrFormats(fact.matchedFormats),
+              matchedFormats: readDemoReportedRadarrFormats(
+                fact.matchedFormats,
+                Boolean(fact.nativeProfile),
+              ),
             }),
         ...(fact.declaredFormatScore === undefined
           ? {}
@@ -207,7 +210,7 @@ export function readDemoFilmQuality(
     const matchedFormats =
       rawFormats === undefined || rawFormats === null
         ? rawFormats
-        : readDemoMatchedRadarrFormats(rawFormats);
+        : readDemoReportedRadarrFormats(rawFormats, Boolean(nativeProfile));
     if (
       rawFormats !== null &&
       rawFormats !== undefined &&

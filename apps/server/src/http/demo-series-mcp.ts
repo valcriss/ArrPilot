@@ -272,13 +272,19 @@ const missingFilmsSchema = z.strictObject({
             z.strictObject({
               id: z.int().min(1).max(2147483647),
               name: z.string().min(1).max(160),
+              configuredPoints: z
+                .int()
+                .min(-2147483648)
+                .max(2147483647)
+                .nullable()
+                .optional(),
             }),
           )
           .max(maxDemoMatchedRadarrFormats)
           .nullable()
           .optional()
           .describe(
-            "Formats declared for this file, not configured definitions. Empty means none declared; null means unverified.",
+            "Formats declared for this file. Configured points come from its own linked Radarr profile and do not recalculate the file score; null means unverified. An empty list means no formats declared.",
           ),
         formatScore: z
           .strictObject({

@@ -1,5 +1,8 @@
 import {
   demoProfileLabel,
+  integer32,
+  maxDemoMatchedRadarrFormats,
+  type DemoMatchedRadarrFormat,
   readDemoNativeFilmProfile,
   type DemoNativeFilmProfile,
 } from "@arrpilot/core";
@@ -9,7 +12,50 @@ import {
   type NativeRank,
 } from "./demo-radarr-native-rank.js";
 
-type ObservedProfile = DemoNativeFilmProfile & { ranks?: NativeRank[] | null };
+type FormatPoints = { name: string; score: number };
+type ObservedProfile = DemoNativeFilmProfile & {
+  ranks?: NativeRank[] | null;
+  formatPoints: ReadonlyMap<number, FormatPoints> | null;
+};
+
+function projectFormatPoints(
+  value: unknown,
+): ReadonlyMap<number, FormatPoints> | null {
+  if (!Array.isArray(value) || value.length > maxDemoMatchedRadarrFormats)
+    return null;
+  const result = new Map<number, FormatPoints>();
+  for (const item of value as unknown[]) {
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      !("format" in item && "name" in item && "score" in item) ||
+      !integer32(item.format) ||
+      item.format < 1 ||
+      result.has(item.format) ||
+      !demoProfileLabel(item.name) ||
+      !integer32(item.score)
+    )
+      return null;
+    result.set(item.format, { name: item.name, score: item.score });
+  }
+  return result;
+}
+
+export function linkDemoRadarrFormatPoints(
+  formats: readonly DemoMatchedRadarrFormat[] | undefined,
+  points: ReadonlyMap<number, FormatPoints> | null | undefined,
+) {
+  return (
+    formats?.map(({ id, name }) => {
+      const entry = points?.get(id);
+      return {
+        id,
+        name,
+        configuredPoints: entry?.name === name ? entry.score : null,
+      };
+    }) ?? null
+  );
+}
 
 /** A descriptive projection of the native target, not a compliance decision. */
 export function projectDemoRadarrNativeProfiles(
@@ -62,6 +108,9 @@ export function projectDemoRadarrNativeProfiles(
     result.set(profile.id, {
       ...profile,
       ranks: projectDemoRadarrRank(raw.items),
+      formatPoints: projectFormatPoints(
+        "formatItems" in raw ? raw.formatItems : undefined,
+      ),
     });
   }
   return result;
