@@ -152,4 +152,6 @@ export default {
   demoHealthSimulateFailure: "Simulate the demo outage",
   demoHealthChanges: "Recent observations and transitions",
   demoHealthFirst: "First observation",
+  demoHealthIndexer: "Indexer is down. The library remains reachable.",
+  demoHealthNoDiagnostic: "Component diagnostics unavailable.",
 };

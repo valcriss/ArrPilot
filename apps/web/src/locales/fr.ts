@@ -155,4 +155,6 @@ export default {
   demoHealthSimulateFailure: "Simuler la panne de démonstration",
   demoHealthChanges: "Dernières observations et transitions",
   demoHealthFirst: "Première observation",
+  demoHealthIndexer: "Indexeur en panne. La médiathèque reste accessible.",
+  demoHealthNoDiagnostic: "Diagnostic des composants indisponible.",
 };

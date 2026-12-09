@@ -3,7 +3,10 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { demoSonarrResponse } from "../dist/application/demo-sonarr-fixture.js";
 import { demoRadarrResponse } from "../dist/application/demo-radarr-fixture.js";
-import { createLocalArrReadFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
+import {
+  createLocalArrHealthFixture,
+  createLocalArrReadFixture,
+} from "../dist/infrastructure/local-arr-read-fixture.js";
 import {
   projectDemoSonarrWorks,
   projectDemoRadarrWorks,
@@ -125,12 +128,46 @@ export async function readDemoFixtureSnapshot({
       },
     ]),
   ]);
+  // Diagnostics have a separate, bounded phase. A delayed or failed diagnostic
+  // cannot spend the catalogue budget or turn its already-read rows into a failure.
+  const diagnostics = new Map();
+  const readable = sources.filter(({ status }) => status === "available");
+  for (let index = 0; index < readable.length; index += 2) {
+    await Promise.all(
+      readable.slice(index, index + 2).map(async ({ id, kind }) => {
+        const fixturePayload =
+          id === "sonarr-east"
+            ? [
+                {
+                  code: "fixture-indexer-unreachable",
+                  severity: "warning",
+                  message: "private-fixture-diagnostic",
+                },
+              ]
+            : id === "radarr-main"
+              ? null
+              : [];
+        const diagnostic = await readLocalFixture(
+          "/" + id,
+          "/api/v3/health",
+          fixturePayload,
+          (options) =>
+            createLocalArrHealthFixture(
+              kind === "sonarr" ? "Sonarr" : "Radarr",
+              { ...options, timeoutMs: 500 },
+            ),
+        ).catch(() => "unobserved");
+        diagnostics.set(id, diagnostic);
+      }),
+    );
+  }
   const copies = sources.flatMap(({ id, status }) =>
     status === "available" ? (evidence.get(id) ?? []) : [],
   );
   return {
     sources,
     copies,
+    diagnostics,
     checkedAt: new Date(clock()).toISOString(),
   };
 }

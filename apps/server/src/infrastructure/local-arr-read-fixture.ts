@@ -7,9 +7,9 @@ export type LocalArrOptions = Readonly<{
 const maxBytes = 256 * 1024;
 const basePathPattern = /^(?:\/[A-Za-z0-9_-]+)*$/;
 
-async function readJson(response: Response): Promise<unknown> {
+async function readJson(response: Response, limit: number): Promise<unknown> {
   const size = response.headers.get("content-length");
-  if (size !== null && (!/^\d+$/.test(size) || Number(size) > maxBytes))
+  if (size !== null && (!/^\d+$/.test(size) || Number(size) > limit))
     throw new Error();
   const stream = response.body;
   if (stream === null) throw new Error();
@@ -21,7 +21,7 @@ async function readJson(response: Response): Promise<unknown> {
       const result = await reader.read();
       if (result.done) break;
       total += result.value.byteLength;
-      if (total > maxBytes) throw new Error();
+      if (total > limit) throw new Error();
       chunks.push(result.value);
     }
     const joined = Buffer.concat(chunks, total);
@@ -62,15 +62,65 @@ export function createLocalArrReadFixture<T>(
   project: (value: unknown) => T | null,
   options: LocalArrOptions,
 ): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    kind,
+    kind === "Sonarr" ? "/api/v3/series" : "/api/v3/movie",
+    project,
+    options,
+    maxBytes,
+    kind === "Sonarr"
+      ? "Local Sonarr series unavailable"
+      : "Local Radarr movies unavailable",
+  );
+}
+
+export function projectLocalFixtureHealth(
+  value: unknown,
+): "clear" | "indexer-degraded" | null {
+  if (!Array.isArray(value) || value.length > 8) return null;
+  let degraded = false;
+  for (const row of value as unknown[]) {
+    if (
+      typeof row !== "object" ||
+      row === null ||
+      !("code" in row && "severity" in row) ||
+      row.code !== "fixture-indexer-unreachable" ||
+      row.severity !== "warning"
+    )
+      return null;
+    degraded = true;
+  }
+  return degraded ? "indexer-degraded" : "clear";
+}
+
+/** Synthetic diagnostics only. Never pass a browser URL or speak to an indexer. */
+export function createLocalArrHealthFixture(
+  kind: "Sonarr" | "Radarr",
+  options: LocalArrOptions,
+) {
+  return createLoopbackReader(
+    kind,
+    "/api/v3/health",
+    projectLocalFixtureHealth,
+    options,
+    4096,
+    "Local fixture diagnostic unavailable",
+  );
+}
+
+function createLoopbackReader<T>(
+  kind: "Sonarr" | "Radarr",
+  path: "/api/v3/series" | "/api/v3/movie" | "/api/v3/health",
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+  limit: number,
+  safeError: string,
+): (signal?: AbortSignal) => Promise<T> {
   const { port, key, basePath, timeoutMs } = requireLocalArrFixtureOptions(
     kind,
     options,
   );
-  const endpoint =
-    "http://127.0.0.1:" +
-    port +
-    basePath +
-    (kind === "Sonarr" ? "/api/v3/series" : "/api/v3/movie");
+  const endpoint = "http://127.0.0.1:" + port + basePath + path;
   return async (signal) => {
     let response: Response | undefined;
     try {
@@ -89,17 +139,13 @@ export function createLocalArrReadFixture<T>(
         )
       )
         throw new Error();
-      const result = project(await readJson(response));
+      const result = project(await readJson(response, limit));
       if (result === null) throw new Error();
       return result;
     } catch {
       void response?.body?.cancel().catch(() => undefined);
       // Do not surface the URL, headers, upstream response, or request errors.
-      throw new Error(
-        kind === "Sonarr"
-          ? "Local Sonarr series unavailable"
-          : "Local Radarr movies unavailable",
-      );
+      throw new Error(safeError);
     }
   };
 }

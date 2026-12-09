@@ -102,7 +102,10 @@ pnpm test:e2e tests/e2e/local-demo.spec.mjs
 ## Vérifier l’état des sources fictives
 
 L’écran **Instances** affiche le dernier cycle de contrôle et distingue une
-source inaccessible d’une médiathèque accessible, mais vide. L’observateur
+source inaccessible d’une médiathèque accessible, mais vide. Sonarr Est
+montre une médiathèque qui reste accessible malgré un avertissement fictif
+d’indexeur. Radarr principal montre un diagnostic de composant indisponible,
+sans perdre son catalogue. Aucun indexeur n’est contacté. L’observateur
 ne voit que ses sources autorisées. L’outil MCP local
 `list_demo_source_health` fournit les mêmes observations sans rafraîchir la
 démo. L’administrateur peut cliquer **Rafraîchir les sources de démonstration**

@@ -10,6 +10,7 @@ test("distinguishes unobserved, unavailable and empty fixtures", () => {
       state: "unknown",
       checkedAt: null,
       itemCount: null,
+      diagnostic: null,
       changes: [],
     },
     {
@@ -18,6 +19,7 @@ test("distinguishes unobserved, unavailable and empty fixtures", () => {
       state: "unavailable",
       checkedAt,
       itemCount: null,
+      diagnostic: null,
       changes: [{ at: checkedAt, from: null, to: "unavailable" }],
     },
     {
@@ -26,6 +28,7 @@ test("distinguishes unobserved, unavailable and empty fixtures", () => {
       state: "available",
       checkedAt,
       itemCount: 0,
+      diagnostic: "clear",
       changes: [{ at: checkedAt, from: null, to: "available" }],
     },
   ];
@@ -65,9 +68,13 @@ test("keeps four distinct observations with no implicit availability", () => {
     checkedAt: t(6),
     state: "unavailable",
     itemCount: null,
+    diagnostic: null,
     changes: last,
   };
   expect(readDemoHealth({ sources: [row] })).toEqual({ sources: [row] });
+  expect(
+    readDemoHealth({ sources: [{ ...row, diagnostic: "clear" }] }),
+  ).toBeNull();
   for (const changes of [
     [],
     [...last, last[0]],
@@ -80,4 +87,26 @@ test("keeps four distinct observations with no implicit availability", () => {
   ]) {
     expect(readDemoHealth({ sources: [{ ...row, changes }] })).toBeNull();
   }
+});
+
+test("only accepts finite diagnostic codes on reachable sources", () => {
+  const checkedAt = "2026-12-09T08:45:00.000Z";
+  const base = {
+    id: "east",
+    kind: "sonarr",
+    state: "available",
+    checkedAt,
+    itemCount: 2,
+    changes: [{ at: checkedAt, from: null, to: "available" }],
+  };
+  for (const diagnostic of ["clear", "indexer-degraded", "unobserved"]) {
+    const row = { ...base, diagnostic };
+    expect(readDemoHealth({ sources: [row] })).toEqual({ sources: [row] });
+  }
+  expect(
+    readDemoHealth({ sources: [{ ...base, diagnostic: "raw-error" }] }),
+  ).toBeNull();
+  expect(
+    readDemoHealth({ sources: [{ ...base, diagnostic: null }] }),
+  ).toBeNull();
 });

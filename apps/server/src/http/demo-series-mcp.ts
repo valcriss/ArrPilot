@@ -131,6 +131,7 @@ const healthSchema = z.strictObject({
           checkedAt: z.null(),
           itemCount: z.null(),
           changes: z.tuple([]),
+          diagnostic: z.null(),
         }),
         z.strictObject({
           ...healthBase,
@@ -138,6 +139,7 @@ const healthSchema = z.strictObject({
           checkedAt: z.iso.datetime(),
           itemCount: z.null(),
           changes: healthChanges,
+          diagnostic: z.null(),
         }),
         z.strictObject({
           ...healthBase,
@@ -145,6 +147,7 @@ const healthSchema = z.strictObject({
           checkedAt: z.iso.datetime(),
           itemCount: z.int().min(0).max(20),
           changes: healthChanges,
+          diagnostic: z.enum(["clear", "indexer-degraded", "unobserved"]),
         }),
       ]),
     )
