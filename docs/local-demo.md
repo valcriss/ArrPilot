@@ -67,6 +67,32 @@ normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MC
 sont réservés à cette démo. Ne pas réutiliser la configuration ou les identifiants
 de production. Ctrl+C ferme la démo et supprime la base temporaire.
 
+## Essayer les droits de l’observateur
+
+Relance la démo avec cette option si tu veux tester les deux rôles :
+
+```sh
+node apps/server/test/local-demo-harness.mjs --observer
+```
+
+Le terminal affiche en plus le bloc `fixtureObserver` avec l’e-mail, le mot
+de passe et le jeton MCP de l’observateur fictif. Sans cette option, le lanceur
+standard ne les affiche pas. N’utilise ces identifiants que sur ce poste et pour
+la démo en cours.
+
+1. Connecte-toi comme administrateur dans un profil de navigateur et comme
+   observateur dans un autre profil ou une fenêtre privée. Le générateur
+   `--code` fonctionne pour les deux comptes ; exécute-le juste avant chaque connexion.
+2. Côté observateur, **Les Archives de l’Est** est visible. Avec un client MCP
+   qui tourne sur ce même poste, appelle `list_demo_library_works` avec
+   `mcpUrl` et le Bearer `fixtureObserver.mcpToken` : seule la source
+   `sonarr-east` est visible. Le jeton de l’administrateur correspond à un autre périmètre.
+3. Côté administrateur, ouvre **Configurer une instance** et accorde puis retire
+   l’accès souhaité dans **Accès de l’observateur de démonstration**. Confirme
+   chaque changement. Recharge la médiathèque de l’observateur et relance
+   le même appel MCP pour voir le même périmètre. Rétablis le droit pour
+   retrouver la source. Il n’est pas nécessaire de se reconnecter.
+
 Test automatisé du même parcours sur Chromium ordinateur et mobile :
 
 ```sh

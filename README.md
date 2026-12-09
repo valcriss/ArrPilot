@@ -27,6 +27,12 @@ pnpm dev
 
 With the local server running, `http://127.0.0.1:3000/health/live` returns 200. `/health/ready` intentionally returns 503 until startup dependencies are implemented. The checks do not require real media servers or secrets.
 
+## Démo locale sans instance réelle
+
+Le [guide de démonstration](docs/local-demo.md) couvre la connexion à deux facteurs,
+la médiathèque Sonarr/Radarr fictive et la lecture MCP. Il explique aussi comment
+comparer les droits de l’administrateur et de l’observateur.
+
 ## Local bootstrap development command
 
 On a migrated local **development** database with WAL enabled, stop the server
