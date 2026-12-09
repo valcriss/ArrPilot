@@ -125,6 +125,15 @@ pas dans le nombre éligible. Une source en panne n’est pas assimilée à une
 liste vide. L’outil MCP local `list_demo_missing_episodes` fournit les mêmes
 observations sous les mêmes droits. Aucune recherche n’est déclenchée.
 
+Sous la liste, la complétude est calculée par saison et par instance. Elle
+affiche les fichiers présents parmi les épisodes connus et déjà diffusés, puis
+la même mesure sur les épisodes effectivement surveillés uniquement. Les
+spéciaux, dates inconnues et épisodes futurs ne gonflent pas le dénominateur.
+Si aucun épisode diffusé n’est connu, aucun ratio n’est affiché. Un trou est
+un épisode diffusé déclaré sans fichier entre deux fichiers présents dans la
+même saison et la même instance : un numéro d’épisode non observé n’est pas
+un trou. Les mêmes compteurs figurent dans `seasons` dans le résultat MCP.
+
 ## Vérifier l’état des sources fictives
 
 L’écran **Instances** affiche le dernier cycle de contrôle et distingue une

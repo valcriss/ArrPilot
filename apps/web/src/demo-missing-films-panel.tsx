@@ -16,7 +16,10 @@ type Row = Pick<DemoMissingEpisodes["rows"][number], "source" | "state"> & {
   title: string;
   date: string | null;
 };
-type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & { rows: Row[] };
+type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
+  rows: Row[];
+  seasons?: DemoMissingEpisodes["seasons"];
+};
 
 function projectReport(view: View, payload: unknown): Report | null {
   if (view === "films") {
@@ -186,6 +189,65 @@ function MissingResult({
           ))}
         </ul>
       )}
+      {state.seasons !== undefined && (
+        <SeasonCompleteness seasons={state.seasons} t={t} />
+      )}
     </div>
+  );
+}
+
+function SeasonCompleteness({
+  seasons,
+  t,
+}: {
+  seasons: DemoMissingEpisodes["seasons"];
+  t: Copy;
+}) {
+  const title = t("demoSeasonCompleteness");
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      {seasons.length === 0 ? (
+        <p>{t("demoSeasonNoObservations")}</p>
+      ) : (
+        <ul aria-label={title}>
+          {seasons.map((row) => (
+            <li key={row.source + ":" + row.series.id + ":" + row.season}>
+              <strong>
+                {row.series.title} ·{" "}
+                {t("demoSeasonNumber", { value: row.season })}
+              </strong>
+              {" · "}
+              {row.source}
+              <br />
+              {row.aired === 0
+                ? t("demoSeasonNoAired")
+                : t("demoSeasonAired", {
+                    present: row.present,
+                    total: row.aired,
+                  })}
+              {" · "}
+              {row.monitoredAired === 0
+                ? t("demoSeasonNoMonitoredAired")
+                : t("demoSeasonMonitored", {
+                    present: row.monitoredPresent,
+                    total: row.monitoredAired,
+                  })}
+              <br />
+              {t("demoSeasonDates", {
+                upcoming: row.upcoming,
+                unknown: row.unknown,
+              })}
+              {row.holes.length > 0 && (
+                <>
+                  {" · "}
+                  {t("demoSeasonHoles", { episodes: row.holes.join(", ") })}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

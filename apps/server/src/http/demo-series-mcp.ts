@@ -204,6 +204,22 @@ const missingEpisodesSchema = z.strictObject({
       }),
     )
     .max(maxDemoSources * maxDemoEpisodesPerSource),
+  seasons: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        series: mediaRow,
+        season: z.int().min(1).max(9999),
+        aired: z.int().min(0).max(maxDemoEpisodesPerSource),
+        present: z.int().min(0).max(maxDemoEpisodesPerSource),
+        monitoredAired: z.int().min(0).max(maxDemoEpisodesPerSource),
+        monitoredPresent: z.int().min(0).max(maxDemoEpisodesPerSource),
+        upcoming: z.int().min(0).max(maxDemoEpisodesPerSource),
+        unknown: z.int().min(0).max(maxDemoEpisodesPerSource),
+        holes: z.array(z.int().min(1).max(9999)).max(maxDemoEpisodesPerSource),
+      }),
+    )
+    .max(maxDemoSources * maxDemoEpisodesPerSource),
 });
 function unavailable() {
   return {
@@ -427,7 +443,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_episodes",
         {
           description:
-            "Read synthetic episodes with a declared missing file. Supports effective monitoring, known air date, specials and active transfer; does not search for releases or download.",
+            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator. Does not search for releases or download.",
           inputSchema: z.strictObject({}),
           outputSchema: missingEpisodesSchema,
           annotations: {

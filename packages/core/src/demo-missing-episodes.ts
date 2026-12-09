@@ -35,10 +35,23 @@ export type DemoMissingEpisode = {
   airedOn: string | null;
   state: State;
 };
+export type DemoSeasonCompleteness = {
+  source: string;
+  series: DemoSeries;
+  season: number;
+  aired: number;
+  present: number;
+  monitoredAired: number;
+  monitoredPresent: number;
+  upcoming: number;
+  unknown: number;
+  holes: number[];
+};
 export type DemoMissingEpisodes = {
   asOf: string;
   sources: DemoMissingFilms["sources"];
   rows: DemoMissingEpisode[];
+  seasons: DemoSeasonCompleteness[];
 };
 
 function classify(
@@ -62,6 +75,50 @@ function ordinal(n: unknown, min: number): n is number {
   return typeof n === "number" && Number.isInteger(n) && n >= min && n <= 9999;
 }
 
+function seasonCompleteness(
+  source: string,
+  series: DemoSeries,
+  season: number,
+  episodes: readonly EpisodeFacts[],
+  asOf: string,
+): DemoSeasonCompleteness {
+  const result = {
+    source,
+    series,
+    season,
+    aired: 0,
+    present: 0,
+    monitoredAired: 0,
+    monitoredPresent: 0,
+    upcoming: 0,
+    unknown: 0,
+    holes: [] as number[],
+  };
+  const missing: number[] = [];
+  let first = Infinity;
+  let last = -Infinity;
+  for (const { airedOn, episode, hasFile, monitored } of episodes) {
+    if (!isDay(airedOn)) result.unknown++;
+    else if (airedOn > asOf) result.upcoming++;
+    else {
+      result.aired++;
+      if (hasFile) {
+        result.present++;
+        first = Math.min(first, episode);
+        last = Math.max(last, episode);
+      } else missing.push(episode);
+      if (series.monitored && monitored) {
+        result.monitoredAired++;
+        if (hasFile) result.monitoredPresent++;
+      }
+    }
+  }
+  result.holes = missing
+    .filter((n) => n > first && n < last)
+    .sort((a, b) => a - b);
+  return result;
+}
+
 /** Facts are a fixed local demo projection of effective season/episode monitoring. */
 export function summarizeDemoMissingEpisodes(
   library: DemoLibraryResult,
@@ -71,6 +128,7 @@ export function summarizeDemoMissingEpisodes(
   if (!isDay(asOf)) return null;
   const rows: DemoMissingEpisode[] = [];
   const sources: DemoMissingEpisodes["sources"] = [];
+  const seasons: DemoSeasonCompleteness[] = [];
   for (const row of library.sources) {
     if (row.kind !== "sonarr") continue;
     const source = row.id;
@@ -78,8 +136,8 @@ export function summarizeDemoMissingEpisodes(
     if (row.status !== "available") continue;
     const seen = new Set<string>();
     for (const series of row.library.series) {
+      const groups = new Map<number, EpisodeFacts[]>();
       for (const facts of evidence(source, series.id)) {
-        if (facts.hasFile) continue;
         const { season, episode, monitored, inProgress } = facts;
         const key = series.id + ":" + season + ":" + episode;
         if (
@@ -90,6 +148,12 @@ export function summarizeDemoMissingEpisodes(
         )
           return null;
         seen.add(key);
+        if (season !== 0) {
+          const group = groups.get(season) ?? [];
+          group.push(facts);
+          groups.set(season, group);
+        }
+        if (facts.hasFile) continue;
         const airedOn = isDay(facts.airedOn) ? facts.airedOn : null;
         const item = {
           source,
@@ -102,9 +166,13 @@ export function summarizeDemoMissingEpisodes(
         };
         rows.push({ ...item, state: classify(item, asOf) });
       }
+      for (const [season, episodes] of [...groups].sort(([a], [b]) => a - b))
+        seasons.push(
+          seasonCompleteness(source, series, season, episodes, asOf),
+        );
     }
   }
-  return { asOf, sources, rows };
+  return { asOf, sources, rows, seasons };
 }
 
 export function readDemoMissingEpisodes(
@@ -113,12 +181,19 @@ export function readDemoMissingEpisodes(
   if (
     typeof value !== "object" ||
     value === null ||
-    !("asOf" in value && "sources" in value && "rows" in value) ||
+    !(
+      "asOf" in value &&
+      "sources" in value &&
+      "rows" in value &&
+      "seasons" in value
+    ) ||
     !isDay(value.asOf) ||
     !Array.isArray(value.sources) ||
     value.sources.length > maxDemoSources ||
     !Array.isArray(value.rows) ||
-    value.rows.length > maxDemoSources * maxDemoEpisodesPerSource
+    value.rows.length > maxDemoSources * maxDemoEpisodesPerSource ||
+    !Array.isArray(value.seasons) ||
+    value.seasons.length > maxDemoSources * maxDemoEpisodesPerSource
   )
     return null;
   const sources: DemoMissingEpisodes["sources"] = [];
@@ -187,5 +262,97 @@ export function readDemoMissingEpisodes(
     scope.set(source, count + 1);
     rows.push({ ...item, state: expected });
   }
-  return { asOf: value.asOf, sources, rows };
+  const seasons = readSeasons(value.seasons, scope);
+  return seasons === null ? null : { asOf: value.asOf, sources, rows, seasons };
+}
+
+function readSeasons(
+  input: readonly unknown[],
+  scope: ReadonlyMap<string, number>,
+): DemoSeasonCompleteness[] | null {
+  const result: DemoSeasonCompleteness[] = [];
+  const seen = new Set<string>();
+  const totals = new Map<string, number>();
+  for (const row of input) {
+    if (
+      typeof row !== "object" ||
+      row === null ||
+      !(
+        "source" in row &&
+        "series" in row &&
+        "season" in row &&
+        "aired" in row &&
+        "present" in row &&
+        "monitoredAired" in row &&
+        "monitoredPresent" in row &&
+        "upcoming" in row &&
+        "unknown" in row &&
+        "holes" in row
+      )
+    )
+      return null;
+    const {
+      source,
+      season,
+      aired,
+      present,
+      monitoredAired,
+      monitoredPresent,
+      upcoming,
+      unknown,
+      holes,
+    } = row;
+    if (
+      typeof source !== "string" ||
+      (scope.get(source) ?? -1) < 0 ||
+      !ordinal(season, 1) ||
+      !ordinal(aired, 0) ||
+      !ordinal(present, 0) ||
+      !ordinal(monitoredAired, 0) ||
+      !ordinal(monitoredPresent, 0) ||
+      !ordinal(upcoming, 0) ||
+      !ordinal(unknown, 0) ||
+      present > aired ||
+      monitoredAired > aired ||
+      monitoredPresent > Math.min(present, monitoredAired) ||
+      monitoredAired - monitoredPresent > aired - present ||
+      !Array.isArray(holes) ||
+      holes.length > (present >= 2 ? aired - present : 0)
+    )
+      return null;
+    const series = readDemoSeriesResult({ series: [row.series] })?.series[0];
+    const total = aired + upcoming + unknown;
+    const sourceTotal = (totals.get(source) ?? 0) + total;
+    if (
+      !series ||
+      (!series.monitored && monitoredAired !== 0) ||
+      total === 0 ||
+      sourceTotal > maxDemoEpisodesPerSource
+    )
+      return null;
+    const key = source + ":" + series.id + ":" + season;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    totals.set(source, sourceTotal);
+    const cleanHoles: number[] = [];
+    let last = 0;
+    for (const hole of holes as unknown[]) {
+      if (!ordinal(hole, 1) || hole <= last) return null;
+      last = hole;
+      cleanHoles.push(hole);
+    }
+    result.push({
+      source,
+      series,
+      season,
+      aired,
+      present,
+      monitoredAired,
+      monitoredPresent,
+      upcoming,
+      unknown,
+      holes: cleanHoles,
+    });
+  }
+  return result;
 }

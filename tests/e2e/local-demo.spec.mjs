@@ -674,10 +674,10 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const episodesList = observerPage.getByRole("list", {
       name: "Épisodes manquants par source",
     });
-    await expect(episodesList.getByRole("listitem")).toHaveCount(1);
+    await expect(episodesList.getByRole("listitem")).toHaveCount(2);
     await expect(episodesList).toContainText("Les Archives de l’Est · S01E01");
     await observerPage.getByLabel("Inclure les copies non éligibles").check();
-    await expect(episodesList.getByRole("listitem")).toHaveCount(6);
+    await expect(episodesList.getByRole("listitem")).toHaveCount(8);
     for (const reason of [
       "Épisode spécial",
       "Non surveillé",
@@ -686,6 +686,20 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "Transfert ou import en cours",
     ])
       await expect(episodesList).toContainText(reason);
+    const seasons = observerPage.getByRole("list", {
+      name: "Complétude par saison et par source",
+    });
+    await expect(seasons.getByRole("listitem")).toHaveCount(2);
+    await expect(seasons).toContainText("2 / 6 diffusés connus avec fichier");
+    await expect(seasons).toContainText(
+      "2 / 5 surveillés et diffusés connus avec fichier",
+    );
+    await expect(seasons).toContainText("À venir : 1 · Date inconnue : 1");
+    await expect(seasons).toContainText(
+      "Épisodes manquants entre deux fichiers : 7",
+    );
+    await expect(seasons).toContainText("Aucun épisode diffusé connu");
+    await expect(seasons).not.toContainText("sonarr-main");
     const listEpisodes = { name: "list_demo_missing_episodes", arguments: {} };
     const observerEpisodes = await (await observed.get(episodesPath)).json();
     expect(observerEpisodes.sources.map(({ id }) => id)).toEqual([
@@ -703,6 +717,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       adminEpisodes.rows.some(({ source }) => source === "sonarr-offline"),
     ).toBe(false);
+    expect(adminEpisodes.seasons.map(({ source }) => source)).toEqual(
+      expect.arrayContaining(["sonarr-east", "sonarr-main"]),
+    );
+    expect(adminEpisodes.seasons.map(({ source }) => source)).not.toContain(
+      "sonarr-offline",
+    );
     expect(adminEpisodes.rows).toContainEqual(
       expect.objectContaining({ source: "sonarr-main", state: "unmonitored" }),
     );

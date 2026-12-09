@@ -92,6 +92,7 @@ test("episode projections reject inconsistent state, scopes and malformed rows",
       { id: "offline", status: "unavailable" },
     ],
     rows: [row],
+    seasons: [],
   };
   expect(
     readDemoMissingEpisodes({
@@ -127,4 +128,99 @@ test("episode projections reject inconsistent state, scopes and malformed rows",
     { ...row, state: "upcoming" },
   ])
     expect(readDemoMissingEpisodes({ ...report, rows: [bad] })).toBeNull();
+});
+
+test("season completeness is bounded to known aired facts and separate per source", () => {
+  const mirror = {
+    id: "mirror",
+    kind: "sonarr",
+    status: "available",
+    library: { series: [series] },
+  } as const;
+  const report = summarizeDemoMissingEpisodes(
+    { sources: [...sources, { ...mirror, library: { series: [series] } }] },
+    asOf,
+    (source, id) => {
+      if (id !== series.id) return [];
+      if (source === "mirror") return [{ ...first, hasFile: true }];
+      return [
+        { ...first, hasFile: true },
+        { ...first, episode: 3 },
+        { ...first, episode: 5, hasFile: true, monitored: false },
+        { ...first, episode: 7, airedOn: "2026-12-10" },
+        { ...first, episode: 8, airedOn: "bad" },
+        { ...first, season: 2, airedOn: "2026-12-10" },
+        { ...first, season: 0 },
+      ];
+    },
+  );
+  expect(report?.seasons).toEqual([
+    {
+      source: "series",
+      series,
+      season: 1,
+      aired: 3,
+      present: 2,
+      monitoredAired: 2,
+      monitoredPresent: 1,
+      upcoming: 1,
+      unknown: 1,
+      holes: [3],
+    },
+    {
+      source: "series",
+      series,
+      season: 2,
+      aired: 0,
+      present: 0,
+      monitoredAired: 0,
+      monitoredPresent: 0,
+      upcoming: 1,
+      unknown: 0,
+      holes: [],
+    },
+    {
+      source: "mirror",
+      series,
+      season: 1,
+      aired: 1,
+      present: 1,
+      monitoredAired: 1,
+      monitoredPresent: 1,
+      upcoming: 0,
+      unknown: 0,
+      holes: [],
+    },
+  ]);
+  if (!report) throw new Error("Expected a valid fixture report");
+  const season = report.seasons[0];
+  expect(readDemoMissingEpisodes(report)).toEqual(report);
+  for (const bad of [
+    null,
+    {},
+    { ...season, source: "offline" },
+    { ...season, season: 0 },
+    { ...season, present: 4 },
+    { ...season, monitoredAired: 4 },
+    { ...season, monitoredPresent: 3 },
+    { ...season, monitoredPresent: 0 },
+    { ...season, series: { ...series, monitored: false } },
+    { ...season, aired: 26, monitoredAired: 0, monitoredPresent: 0 },
+    { ...season, holes: [3, 5] },
+    { ...season, holes: [0] },
+    {
+      ...season,
+      aired: 0,
+      present: 0,
+      monitoredAired: 0,
+      monitoredPresent: 0,
+      upcoming: 0,
+      unknown: 0,
+      holes: [],
+    },
+  ])
+    expect(readDemoMissingEpisodes({ ...report, seasons: [bad] })).toBeNull();
+  expect(
+    readDemoMissingEpisodes({ ...report, seasons: [season, season] }),
+  ).toBeNull();
 });
