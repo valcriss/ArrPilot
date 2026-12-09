@@ -36,6 +36,7 @@ model UserAccount {
   passwordCredential AccountPasswordCredential?
   webSessions        WebSession[]
   totpFactor         TotpFactor?
+  arrGrants          ArrInstanceGrant[]
 
   @@index([roleKey, isActive])
   @@map("user_accounts")
@@ -84,4 +85,26 @@ model TotpFactor {
   user             UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@map("totp_factors")
+}
+
+model ArrInstance {
+  id        String             @id
+  kind      String
+  name      String
+  isEnabled Boolean            @default(false) @map("is_enabled")
+  grants    ArrInstanceGrant[]
+
+  @@map("arr_instances")
+}
+
+model ArrInstanceGrant {
+  userId     String      @map("user_id")
+  instanceId String      @map("instance_id")
+  level      String
+  user       UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  instance   ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([userId, instanceId])
+  @@index([instanceId])
+  @@map("arr_instance_grants")
 }

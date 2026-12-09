@@ -115,12 +115,14 @@ function unavailable() {
   };
 }
 
+type DemoReader<T> = () => T | null | Promise<T | null>;
+
 /** Unmounted. Hosts must apply their own transport and authorization policy. */
 export function createDemoSeriesMcpHandler(
-  readSeries: () => DemoSeriesResult | null = readDemoSeries,
-  readMovies?: () => DemoMoviesResult | null,
-  readLibrary?: () => DemoLibraryResult | null,
-  readWorks?: () => DemoWorksResult | null,
+  readSeries: DemoReader<DemoSeriesResult> = readDemoSeries,
+  readMovies?: DemoReader<DemoMoviesResult>,
+  readLibrary?: DemoReader<DemoLibraryResult>,
+  readWorks?: DemoReader<DemoWorksResult>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -141,8 +143,8 @@ export function createDemoSeriesMcpHandler(
           openWorldHint: false,
         },
       },
-      () => {
-        const snapshot = readSeries();
+      async () => {
+        const snapshot = await readSeries();
         if (snapshot === null) return unavailable();
         return {
           content: [
@@ -170,8 +172,8 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        () => {
-          const snapshot = readMovies();
+        async () => {
+          const snapshot = await readMovies();
           if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
@@ -195,8 +197,8 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        () => {
-          const snapshot = readLibrary();
+        async () => {
+          const snapshot = await readLibrary();
           if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
@@ -218,8 +220,8 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        ({ kind, source, title, after, limit }) => {
-          const library = readLibrary();
+        async ({ kind, source, title, after, limit }) => {
+          const library = await readLibrary();
           if (library === null) return unavailable();
           const snapshot = queryDemoLibrary(library, {
             kind,
@@ -260,8 +262,8 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        () => {
-          const snapshot = readWorks();
+        async () => {
+          const snapshot = await readWorks();
           if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],

@@ -17,12 +17,14 @@ export function createDemoLibraryAccess({
   readSources,
   readEvidence,
 }: {
-  getScope: (userId: string) => ReadonlySet<string> | null;
+  getScope: (
+    userId: string,
+  ) => ReadonlySet<string> | null | Promise<ReadonlySet<string> | null>;
   readSources: SourceReader;
   readEvidence: EvidenceReader;
 }) {
-  function libraryFor(userId: string): DemoLibraryResult | null {
-    const grant = getScope(userId);
+  async function libraryFor(userId: string): Promise<DemoLibraryResult | null> {
+    const grant = await getScope(userId);
     if (grant === null) return null;
     if (grant.size === 0) return { sources: [] };
     const scope = new Set(grant);
@@ -33,24 +35,24 @@ export function createDemoLibraryAccess({
 
   return {
     libraryFor,
-    seriesFor(userId: string): DemoSeriesResult | null {
-      const row = libraryFor(userId)?.sources.find(
+    async seriesFor(userId: string): Promise<DemoSeriesResult | null> {
+      const row = (await libraryFor(userId))?.sources.find(
         ({ id }) => id === "sonarr-main",
       );
       return row?.status === "available" && row.kind === "sonarr"
         ? row.library
         : null;
     },
-    moviesFor(userId: string): DemoMoviesResult | null {
-      const row = libraryFor(userId)?.sources.find(
+    async moviesFor(userId: string): Promise<DemoMoviesResult | null> {
+      const row = (await libraryFor(userId))?.sources.find(
         ({ id }) => id === "radarr-main",
       );
       return row?.status === "available" && row.kind === "radarr"
         ? row.library
         : null;
     },
-    worksFor(userId: string) {
-      const library = libraryFor(userId);
+    async worksFor(userId: string) {
+      const library = await libraryFor(userId);
       if (library === null) return null;
       const scope = new Set(
         library.sources

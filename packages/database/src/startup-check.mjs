@@ -71,6 +71,21 @@ export async function acquireStartupDatabase(databasePath) {
             token,
           );
         }),
+      readArrReadScope: (userId) => {
+        if (
+          typeof userId !== "string" ||
+          userId.length < 1 ||
+          userId.length > 128
+        )
+          return Promise.resolve(null);
+        return scope
+          .run(async () => {
+            const { readArrReadScopeUnderStartupLease } =
+              await import("./arr-read-scope.js");
+            return readArrReadScopeUnderStartupLease(lease.database, userId);
+          })
+          .catch(() => null);
+      },
       readWebSession: (digest) => {
         if (!(digest instanceof Uint8Array) || digest.byteLength !== 32) {
           return Promise.resolve(null);

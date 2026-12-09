@@ -402,9 +402,33 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const revoked = once(child, "message");
     child.send("revoke-fixture-observer");
     expect(await revoked).toEqual(["fixture-observer-revoked"]);
-    expect((await observed.get(worksPath)).status()).toBe(404);
-    expect((await observed.get(libraryPath)).status()).toBe(404);
-    const denied = await mcp("tools/call", listWorks, 12, observer.mcpToken);
+    const emptyWorks = await observed.get(worksPath);
+    expect(emptyWorks.status()).toBe(200);
+    expect(await emptyWorks.json()).toEqual({
+      works: [],
+      unresolved: [],
+      sources: [],
+    });
+    expect(await (await observed.get(libraryPath)).json()).toEqual({
+      sources: [],
+    });
+    const afterRevocation = await mcp(
+      "tools/call",
+      listWorks,
+      12,
+      observer.mcpToken,
+    );
+    expect(afterRevocation.result.structuredContent).toEqual({
+      works: [],
+      unresolved: [],
+      sources: [],
+    });
+    expect((await observed.get(path)).status()).toBe(404);
+    const disabled = once(child, "message");
+    child.send("disable-fixture-observer");
+    expect(await disabled).toEqual(["fixture-observer-disabled"]);
+    expect((await observed.get(worksPath)).status()).toBe(401);
+    const denied = await mcp("tools/call", listWorks, 13, observer.mcpToken);
     expect(denied.result.isError).toBe(true);
     expect(denied.result.structuredContent).toBeUndefined();
     expect((await page.request.get(worksPath)).status()).toBe(200);
