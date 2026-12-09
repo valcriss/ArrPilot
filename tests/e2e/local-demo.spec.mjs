@@ -246,6 +246,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     });
     await expect(missingList.locator("tbody tr")).toHaveCount(1);
     await expect(missingList).toContainText("Un ciel de papier");
+    await expect(missingList).toContainText("Numérique / Physique");
+    await expect(missingList).toContainText(
+      "Seuil atteint, aucun fichier déclaré",
+    );
+
     await expect(
       missingList.getByRole("columnheader", { name: "Date d’éligibilité" }),
     ).toBeVisible();
@@ -350,6 +355,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         state: "unknown",
         date: null,
         daysSinceKnownDate: null,
+        dateSources: [],
+        reason: "no-date-for-policy",
       }),
     ]);
     await page.getByText("Ouvrir les films manquants").click();
@@ -793,6 +800,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(
       episodesList.getByRole("cell", { name: "10", exact: true }),
     ).toBeVisible();
+    await expect(episodesList).toContainText("Diffusion");
     const eligibleEpisodes = await mcp(
       "tools/call",
       searchMissing({ kind: "episode", state: "eligible" }),
@@ -805,6 +813,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         episode: 1,
         date: "2026-11-29",
         daysSinceKnownDate: 10,
+        dateSources: ["broadcast"],
+        reason: "eligible-date-reached",
       }),
     );
 

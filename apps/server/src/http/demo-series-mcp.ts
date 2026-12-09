@@ -3,6 +3,10 @@ import { z } from "zod/v4";
 import {
   demoSourceIdPattern,
   demoMissingFilmStates,
+  demoFilmMinimums,
+  demoFilmDateSources,
+  demoMissingDateSources,
+  demoMissingDecisionReasons,
   demoCollectionMemberStates,
   demoFilmResolutions,
   demoFilmQualityStates,
@@ -185,6 +189,8 @@ const missingFilmsSchema = z.strictObject({
         film: mediaRow.extend({ hasFile: z.literal(false) }),
         state: z.enum(demoMissingFilmStates),
         eligibleOn: z.iso.date().nullable(),
+        minimum: z.enum(demoFilmMinimums).nullable(),
+        dateSources: z.array(z.enum(demoFilmDateSources)).max(2),
       }),
     )
     .max(maxDemoSources * 20),
@@ -290,6 +296,8 @@ const missingSearchSchema = z.strictObject({
         monitored: z.boolean(),
         state: z.enum(demoMissingEpisodeStates),
         date: z.iso.date().nullable(),
+        dateSources: z.array(z.enum(demoMissingDateSources)).max(2),
+        reason: z.enum(demoMissingDecisionReasons),
         daysSinceKnownDate: z.int().nonnegative().nullable(),
         season: z.int().min(0).max(9999).nullable(),
         episode: z.int().min(1).max(9999).nullable(),

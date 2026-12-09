@@ -1,5 +1,26 @@
 import type { DemoMissingEpisodes } from "./demo-missing-episodes.js";
-import { isDay, type DemoMissingFilms } from "./demo-missing-films.js";
+import {
+  demoFilmDateSources,
+  isDay,
+  type DemoMissingFilms,
+} from "./demo-missing-films.js";
+
+export const demoMissingDateSources = [
+  ...demoFilmDateSources,
+  "broadcast",
+] as const;
+export const demoMissingDecisionReasons = [
+  "eligible-date-reached",
+  "file-in-transfer",
+  "date-not-reached",
+  "no-title-monitoring",
+  "no-episode-monitoring",
+  "special-episode",
+  "no-release-policy",
+  "no-date-for-policy",
+  "no-broadcast-date",
+] as const;
+type Reason = (typeof demoMissingDecisionReasons)[number];
 
 export type DemoMissingSearchRow = {
   source: string;
@@ -9,6 +30,8 @@ export type DemoMissingSearchRow = {
   monitored: boolean;
   state: DemoMissingEpisodes["rows"][number]["state"];
   date: string | null;
+  dateSources: (typeof demoMissingDateSources)[number][];
+  reason: Reason;
   daysSinceKnownDate: number | null;
   season: number | null;
   episode: number | null;
@@ -27,21 +50,38 @@ function daysSinceKnownDate(date: string | null, asOf: string): number | null {
   return (Date.parse(asOf) - Date.parse(date)) / 86_400_000;
 }
 
+const commonReasons = {
+  eligible: "eligible-date-reached",
+  upcoming: "date-not-reached",
+  "in-progress": "file-in-transfer",
+} as const satisfies Partial<Record<DemoMissingSearchRow["state"], Reason>>;
+
 export function projectDemoMissingFilms(
   report: DemoMissingFilms,
 ): DemoMissingSearchRow[] {
-  return report.rows.map(({ source, film, state, eligibleOn }) => ({
-    source,
-    mediaId: film.id,
-    title: film.title,
-    year: film.year,
-    monitored: film.monitored,
-    state,
-    date: eligibleOn,
-    daysSinceKnownDate: daysSinceKnownDate(eligibleOn, report.asOf),
-    season: null,
-    episode: null,
-  }));
+  return report.rows.map(
+    ({ source, film, state, eligibleOn, minimum, dateSources }) => ({
+      source,
+      mediaId: film.id,
+      title: film.title,
+      year: film.year,
+      monitored: film.monitored,
+      state,
+      date: eligibleOn,
+      dateSources,
+      reason:
+        state === "unmonitored"
+          ? "no-title-monitoring"
+          : state === "unknown"
+            ? minimum === null
+              ? "no-release-policy"
+              : "no-date-for-policy"
+            : commonReasons[state],
+      daysSinceKnownDate: daysSinceKnownDate(eligibleOn, report.asOf),
+      season: null,
+      episode: null,
+    }),
+  );
 }
 
 export function projectDemoMissingEpisodes(
@@ -56,6 +96,17 @@ export function projectDemoMissingEpisodes(
       monitored: series.monitored && monitored,
       state,
       date: airedOn,
+      dateSources: airedOn === null ? [] : ["broadcast"],
+      reason:
+        state === "unmonitored"
+          ? series.monitored
+            ? "no-episode-monitoring"
+            : "no-title-monitoring"
+          : state === "unknown"
+            ? "no-broadcast-date"
+            : state === "special"
+              ? "special-episode"
+              : commonReasons[state],
       daysSinceKnownDate:
         season === 0 ? null : daysSinceKnownDate(airedOn, report.asOf),
       season,

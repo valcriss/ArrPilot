@@ -289,6 +289,23 @@ function MissingMediaTable({
   labels: Record<Row["state"], string>;
   t: Copy;
 }) {
+  const reasonLabels: Record<Row["reason"], string> = {
+    "eligible-date-reached": t("demoReasonDateReached"),
+    "file-in-transfer": t("demoReasonFileInTransfer"),
+    "date-not-reached": t("demoReasonDateNotReached"),
+    "no-title-monitoring": t("demoReasonTitleNotMonitored"),
+    "no-episode-monitoring": t("demoReasonEpisodeNotMonitored"),
+    "special-episode": t("demoReasonSpecialEpisode"),
+    "no-release-policy": t("demoReasonReleasePolicyUnknown"),
+    "no-date-for-policy": t("demoReasonReleaseDateUnknown"),
+    "no-broadcast-date": t("demoReasonAirDateUnknown"),
+  };
+  const dateLabels: Record<Row["dateSources"][number], string> = {
+    theatrical: t("demoDateSourceTheatrical"),
+    digital: t("demoDateSourceDigital"),
+    physical: t("demoDateSourcePhysical"),
+    broadcast: t("demoDateSourceBroadcast"),
+  };
   return (
     <>
       <p className="demo-missing-table-note">{t("demoMissingAgeNote")}</p>
@@ -332,7 +349,12 @@ function MissingMediaTable({
                 <th scope="row">{rowTitle(row)}</th>
                 <td>{row.source}</td>
                 <td>{row.year}</td>
-                <td>{labels[row.state]}</td>
+                <td>
+                  {labels[row.state]}
+                  <small className="demo-missing-evidence">
+                    {reasonLabels[row.reason]}
+                  </small>
+                </td>
                 <td>
                   {t(
                     row.monitored
@@ -344,7 +366,14 @@ function MissingMediaTable({
                   {row.date === null ? (
                     t("demoMissingNoTableDate")
                   ) : (
-                    <time dateTime={row.date}>{row.date}</time>
+                    <>
+                      <time dateTime={row.date}>{row.date}</time>
+                      <small className="demo-missing-evidence">
+                        {row.dateSources
+                          .map((source) => dateLabels[source])
+                          .join(" / ")}
+                      </small>
+                    </>
                   )}
                 </td>
                 <td>

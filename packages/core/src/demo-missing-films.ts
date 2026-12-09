@@ -43,11 +43,21 @@ type Collection = {
   title: string;
   members: Member[];
 };
+export const demoFilmMinimums = ["theatrical", "released"] as const;
+export const demoFilmDateSources = [
+  "theatrical",
+  "digital",
+  "physical",
+] as const;
+type Minimum = (typeof demoFilmMinimums)[number];
+type DateSource = (typeof demoFilmDateSources)[number];
 export type DemoMissingFilm = {
   source: string;
   film: DemoMovie;
   state: State;
   eligibleOn: string | null;
+  minimum: Minimum | null;
+  dateSources: DateSource[];
 };
 export type DemoMissingFilms = {
   asOf: string;
@@ -57,7 +67,7 @@ export type DemoMissingFilms = {
   quality: DemoFilmQuality[];
 };
 type Evidence = {
-  minimum: "theatrical" | "released";
+  minimum: Minimum;
   theatricalOn?: string;
   digitalOn?: string;
   physicalOn?: string;
@@ -71,6 +81,31 @@ export function isDay(value: unknown): value is string {
   return (
     Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value
   );
+}
+
+function filmDates(
+  fact: Evidence | undefined,
+): Pick<DemoMissingFilm, "minimum" | "eligibleOn" | "dateSources"> {
+  const minimum = fact?.minimum ?? null;
+  const candidates: [DateSource, unknown][] =
+    minimum === "theatrical"
+      ? [["theatrical", fact?.theatricalOn]]
+      : minimum === "released"
+        ? [
+            ["digital", fact?.digitalOn],
+            ["physical", fact?.physicalOn],
+          ]
+        : [];
+  let eligibleOn: string | null = null;
+  let dateSources: DateSource[] = [];
+  for (const [source, candidate] of candidates) {
+    if (!isDay(candidate)) continue;
+    if (eligibleOn === null || candidate < eligibleOn) {
+      eligibleOn = candidate;
+      dateSources = [source];
+    } else if (candidate === eligibleOn) dateSources.push(source);
+  }
+  return { minimum, eligibleOn, dateSources };
 }
 
 /** Fixture evidence only, not a Radarr adapter or a release search. */
@@ -96,14 +131,8 @@ export function summarizeDemoMissingFilms(
     for (const film of row.library.movies) {
       if (film.hasFile) continue;
       const fact = evidence(row.id, film.id);
-      const possible =
-        fact?.minimum === "theatrical"
-          ? [fact.theatricalOn]
-          : fact?.minimum === "released"
-            ? [fact.digitalOn, fact.physicalOn]
-            : [];
-      const dates = possible.filter(isDay).sort();
-      const eligibleOn = dates[0] ?? null;
+      const dates = filmDates(fact);
+      const { eligibleOn } = dates;
       const state = !film.monitored
         ? "unmonitored"
         : fact?.inProgress === true
@@ -113,7 +142,7 @@ export function summarizeDemoMissingFilms(
             : eligibleOn > asOf
               ? "upcoming"
               : "eligible";
-      rows.push({ source: row.id, film, state, eligibleOn });
+      rows.push({ source: row.id, film, state, ...dates });
       missing.set(film.id, state);
     }
     const catalogue = new Map(
@@ -199,14 +228,16 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
         "source" in row &&
         "film" in row &&
         "state" in row &&
-        "eligibleOn" in row
+        "eligibleOn" in row &&
+        "minimum" in row &&
+        "dateSources" in row
       ) ||
       typeof row.source !== "string" ||
       scope.get(row.source) !== "available"
     )
       return null;
     const film = readDemoMoviesResult({ movies: [row.film] })?.movies[0];
-    const { source, state, eligibleOn } = row;
+    const { source, state, eligibleOn, minimum, dateSources: rawSources } = row;
     if (
       !film ||
       film.hasFile ||
@@ -228,14 +259,37 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
       (state === "unknown" && eligibleOn !== null)
     )
       return null;
+    if (minimum !== null && minimum !== "theatrical" && minimum !== "released")
+      return null;
+    const dateSources = readDateSources(rawSources, minimum, eligibleOn);
+    if (dateSources === null) return null;
     seen.add(source + ":" + film.id);
-    rows.push({ source, film, state, eligibleOn });
+    rows.push({ source, film, state, eligibleOn, minimum, dateSources });
   }
   const collections = readCollections(value.collections, scope, rows);
   const quality = readDemoFilmQuality(value.quality, scope, seen);
   return collections === null || quality === null
     ? null
     : { asOf: value.asOf, sources, rows, collections, quality };
+}
+
+function readDateSources(
+  input: unknown,
+  minimum: Minimum | null,
+  date: string | null,
+): DateSource[] | null {
+  if (!Array.isArray(input)) return null;
+  if (date === null) return input.length === 0 ? [] : null;
+  if (minimum === "theatrical")
+    return input.length === 1 && input[0] === "theatrical"
+      ? ["theatrical"]
+      : null;
+  if (minimum !== "released") return null;
+  if (input.length === 1 && (input[0] === "digital" || input[0] === "physical"))
+    return [input[0]];
+  return input.length === 2 && input[0] === "digital" && input[1] === "physical"
+    ? ["digital", "physical"]
+    : null;
 }
 
 function isTitle(value: unknown): value is string {

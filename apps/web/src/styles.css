@@ -591,6 +591,11 @@ select {
   white-space: nowrap;
 }
 
+.demo-missing-evidence {
+  display: block;
+  color: var(--muted);
+}
+
 .demo-missing-table-note {
   font-size: 0.875rem;
 }
