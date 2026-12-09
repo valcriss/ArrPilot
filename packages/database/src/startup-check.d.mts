@@ -37,8 +37,15 @@ export type ArrDraft = Readonly<{
   hasApiKey: boolean;
 }>;
 
+export type ArrDemoDefaults = Readonly<{
+  provenance: "local-fixture";
+  profile: Readonly<{ id: number; name: string }>;
+  folder: Readonly<{ id: number; path: string }>;
+}>;
 export type ArrDraftList = Readonly<{
-  items: readonly Readonly<ArrDraft & { baseUrl: string | null }>[];
+  items: readonly Readonly<
+    ArrDraft & { baseUrl: string | null; demoDefaults?: ArrDemoDefaults }
+  >[];
   truncated: boolean;
 }>;
 
@@ -72,6 +79,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly listArrDrafts: (
         actorId: unknown,
       ) => Promise<ArrDraftList | null>;
+      /** Test-only settings, never consumed by Arr activation. */
+      readonly saveArrDemoDefaults: (
+        actorId: unknown,
+        candidate: unknown,
+      ) => Promise<ArrDemoDefaults | null>;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

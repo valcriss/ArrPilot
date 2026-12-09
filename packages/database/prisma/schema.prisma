@@ -116,5 +116,19 @@ model ArrInstanceDraft {
   apiKeyEnvelope String?     @map("api_key_envelope")
   instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
+  demoDefaults ArrDemoDraftDefaults?
+
   @@map("arr_instance_drafts")
+}
+
+model ArrDemoDraftDefaults {
+  instanceId  String           @id @map("instance_id")
+  provenance  String           @default("local-fixture")
+  profileId   Int              @map("profile_id")
+  profileName String           @map("profile_name")
+  folderId    Int              @map("folder_id")
+  folderPath  String           @map("folder_path")
+  draft       ArrInstanceDraft @relation(fields: [instanceId], references: [instanceId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@map("arr_demo_draft_defaults")
 }

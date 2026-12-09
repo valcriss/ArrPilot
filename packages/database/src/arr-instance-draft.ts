@@ -3,7 +3,11 @@ import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "./generated/prisma/client.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import { runTransactionUnderVerifiedLease } from "./offline-transaction.js";
-import type { ArrDraft, ArrDraftList } from "./startup-check.mjs";
+import type {
+  ArrDemoDefaults,
+  ArrDraft,
+  ArrDraftList,
+} from "./startup-check.mjs";
 
 type Envelope = Pick<ReturnType<typeof createSecretEnvelope>, "seal">;
 function normalizeBaseUrl(input: unknown): string | null | undefined {
@@ -122,17 +126,27 @@ export async function listArrDraftsUnderStartupLease(
         name: string | null;
         baseUrl: string | null;
         hasApiKey: number | bigint;
+        profileId: number | bigint | null;
+        profileName: string | null;
+        folderId: number | bigint | null;
+        folderPath: string | null;
       }[]
     >`
       SELECT instance.id, instance.kind, instance.name,
-             instance.base_url AS baseUrl, instance.has_api_key AS hasApiKey
+             instance.base_url AS baseUrl, instance.has_api_key AS hasApiKey,
+             instance.profile_id AS profileId, instance.profile_name AS profileName,
+             instance.folder_id AS folderId, instance.folder_path AS folderPath
       FROM user_accounts AS account
       JOIN roles AS role ON role.key = account.role_key
       LEFT JOIN (
         SELECT source.id, source.kind, source.name, draft.base_url,
-               draft.api_key_envelope IS NOT NULL AS has_api_key
+               draft.api_key_envelope IS NOT NULL AS has_api_key,
+               settings.profile_id, settings.profile_name, settings.folder_id, settings.folder_path
         FROM arr_instance_drafts AS draft
         JOIN arr_instances AS source ON source.id = draft.instance_id
+        LEFT JOIN arr_demo_draft_defaults AS settings
+          ON settings.instance_id = draft.instance_id AND settings.provenance = 'local-fixture'
+          AND source.is_enabled = 0
       ) AS instance ON 1 = 1
       WHERE account.id = ${actorId} AND account.is_active = 1
         AND role.key = 'administrator' AND role.is_builtin = 1
@@ -155,10 +169,103 @@ export async function listArrDraftsUnderStartupLease(
         state: "draft",
         baseUrl: row.baseUrl,
         hasApiKey: Number(row.hasApiKey) === 1,
+        ...(row.profileId === null ||
+        row.profileName === null ||
+        row.folderId === null ||
+        row.folderPath === null
+          ? {}
+          : {
+              demoDefaults: {
+                provenance: "local-fixture" as const,
+                profile: { id: Number(row.profileId), name: row.profileName },
+                folder: { id: Number(row.folderId), path: row.folderPath },
+              },
+            }),
       });
     }
     return { items, truncated: rows.length > maximum };
   } finally {
     await client.$disconnect();
   }
+}
+
+function validReference(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= 2_147_483_647
+  );
+}
+
+/** Fixture-only write. The caller must pass the fresh choices returned by
+ * the isolated fixture; authorization and draft type are checked again here.
+ */
+export async function saveArrDemoDefaultsUnderStartupLease(
+  canonical: string,
+  actorId: unknown,
+  candidate: unknown,
+): Promise<ArrDemoDefaults | null> {
+  if (
+    typeof actorId !== "string" ||
+    !actorId ||
+    actorId.length > 128 ||
+    typeof candidate !== "object" ||
+    candidate === null
+  )
+    return null;
+  const { draftId, kind, profileId, profileName, folderId, folderPath } =
+    candidate as Record<string, unknown>;
+  if (
+    typeof draftId !== "string" ||
+    !/^arr-[0-9a-f-]{36}$/u.test(draftId) ||
+    (kind !== "sonarr" && kind !== "radarr") ||
+    !validReference(profileId) ||
+    !validReference(folderId) ||
+    typeof profileName !== "string" ||
+    !profileName ||
+    profileName.length > 120 ||
+    typeof folderPath !== "string" ||
+    !folderPath ||
+    folderPath.length > 256
+  )
+    return null;
+  return runTransactionUnderVerifiedLease(
+    canonical,
+    "DATABASE_ARR_DEMO_DEFAULTS_WRITE_FAILED",
+    async (tx) => {
+      const admin = await tx.userAccount.findFirst({
+        where: {
+          id: actorId,
+          isActive: true,
+          role: { key: "administrator", isBuiltin: true },
+        },
+        select: { id: true },
+      });
+      if (admin === null) return null;
+      const draft = await tx.arrInstanceDraft.findFirst({
+        where: { instanceId: draftId, instance: { kind, isEnabled: false } },
+        select: { instanceId: true },
+      });
+      if (draft === null) return null;
+      const data = {
+        provenance: "local-fixture",
+        profileId,
+        profileName,
+        folderId,
+        folderPath,
+      };
+      await tx.arrDemoDraftDefaults.upsert({
+        where: { instanceId: draft.instanceId },
+        create: { instanceId: draft.instanceId, ...data },
+        update: data,
+        select: { instanceId: true },
+      });
+      return {
+        provenance: "local-fixture",
+        profile: { id: profileId, name: profileName },
+        folder: { id: folderId, path: folderPath },
+      };
+    },
+  );
 }

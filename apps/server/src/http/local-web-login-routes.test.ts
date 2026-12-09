@@ -163,6 +163,18 @@ test("local draft configuration requires a live admin and a same-session CSRF to
   const create = vi.fn(async (_id: string, input: { name: string }) =>
     input.name === "Refusé" ? null : draft,
   );
+  const draftId = "arr-12345678-0000-0000-0000-123456789abc";
+  const storedDefaults = {
+    provenance: "local-fixture",
+    profile: { id: 11, name: "Séries" },
+    folder: { id: 51, path: "/demo/series" },
+  } as const;
+  const saveDemoDefaults = vi.fn(
+    async (_userId: string, value: { draftId: string }) =>
+      value.draftId === draftId
+        ? { ...storedDefaults, other: "not-for-browser" }
+        : null,
+  );
   let choicesPresent = true;
   const references = vi.fn(async () => ({
     profiles: choicesPresent ? [{ id: 11, name: "Séries", hidden: true }] : [],
@@ -220,7 +232,7 @@ test("local draft configuration requires a live admin and a same-session CSRF to
 
     handle = createLocalWebLoginRoutes({
       ...options,
-      drafts: { list, create, probe, references },
+      drafts: { list, create, probe, references, saveDemoDefaults },
     });
     expect((await fetch(api)).status).toBe(401);
     expect((await fetch(screen)).status).toBe(401);
@@ -324,13 +336,34 @@ test("local draft configuration requires a live admin and a same-session CSRF to
       profile: { id: 11, name: "Séries" },
       folder: { id: 51, path: "/demo/series" },
     });
+    const incompatible = await probePost({
+      ...selection,
+      draftId: "arr-aaaaaaaa-0000-0000-0000-aaaaaaaaaaaa",
+    });
+    expect(incompatible.status).toBe(409);
+    expect(await incompatible.json()).toStrictEqual({
+      state: "draft-unavailable",
+    });
+    const savedDefaults = await probePost({ ...selection, draftId });
+    expect(await savedDefaults.json()).toStrictEqual({
+      state: "defaults-saved",
+      ...storedDefaults,
+    });
+    expect(saveDemoDefaults).toHaveBeenLastCalledWith("admin", {
+      draftId,
+      kind: "sonarr",
+      profileId: 11,
+      profileName: "Séries",
+      folderId: 51,
+      folderPath: "/demo/series",
+    });
     choicesPresent = false;
     const rejectedDefaults = await probePost(selection);
     expect(rejectedDefaults.status).toBe(409);
     expect(await rejectedDefaults.json()).toStrictEqual({
       state: "reference-unavailable",
     });
-    expect(references.mock.calls).toHaveLength(3);
+    expect(references.mock.calls).toHaveLength(5);
 
     active = false;
     expect((await fetch(api, { headers: admin })).status).toBe(401);

@@ -83,6 +83,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261208104500_totp_factors",
           "20261209021500_arr_read_grants",
           "20261209024500_arr_instance_drafts",
+          "20261209064500_arr_demo_draft_defaults",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

@@ -232,6 +232,21 @@ export function assertDatabaseSchema(databasePath) {
         draftForeignKey,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_demo_draft_defaults"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id, provenance, profile_id, profile_name, folder_id, folder_path FROM arr_demo_draft_defaults LIMIT 0",
+    );
+    const demoDefaultsForeignKey = db
+      .prepare(
+        `SELECT 1 FROM pragma_foreign_key_list('arr_demo_draft_defaults')
+       WHERE "from" = 'instance_id' AND "table" = 'arr_instance_drafts'
+         AND "to" = 'instance_id' AND on_delete = 'CASCADE' AND on_update = 'RESTRICT'`,
+      )
+      .get();
+    requireSchema(demoDefaultsForeignKey, "DATABASE_SCHEMA_LAYOUT");
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

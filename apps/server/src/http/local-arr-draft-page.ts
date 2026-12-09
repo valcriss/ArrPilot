@@ -19,11 +19,33 @@ const profileField = document.querySelector("#default-profile");
 const folderField = document.querySelector("#default-folder");
 const preview = document.querySelector("#preview-defaults");
 const defaultsStatus = document.querySelector("#defaults-status");
+const draftTarget = document.querySelector("#defaults-target");
+const save = document.querySelector("#save-defaults");
+const saveSection = document.querySelector("#save-section");
+let localDrafts = [];
+let canSave = false;
+function updateTargets() {
+  const prior = draftTarget.value;
+  draftTarget.replaceChildren(new Option("Choisir un brouillon", ""));
+  for (const draft of localDrafts.filter((item) => item.kind === referencesKind))
+    draftTarget.add(new Option(draft.name, draft.id));
+  if (Array.from(draftTarget.options).some((item) => item.value === prior))
+    draftTarget.value = prior;
+  saveSection.hidden = !canSave;
+  updateButtons();
+}
+function updateButtons() {
+  preview.disabled = !referencesKind || !profileField.value || !folderField.value;
+  save.disabled = preview.disabled || !canSave || !draftTarget.value;
+}
+draftTarget.addEventListener("change", updateButtons);
 let referencesKind = "";
 function clearReferences() {
   referencesKind = "";
   defaults.hidden = true;
   preview.disabled = true;
+  save.disabled = true;
+  draftTarget.replaceChildren();
   profileField.replaceChildren();
   folderField.replaceChildren();
   defaultsStatus.textContent = "";
@@ -33,7 +55,7 @@ function populate(select, items, label, key) {
   for (const item of items) select.add(new Option(item[key], String(item.id)));
 }
 function updatePreview() {
-  preview.disabled = !referencesKind || !profileField.value || !folderField.value;
+  updateButtons();
   defaultsStatus.textContent = "";
 }
 kindField.addEventListener("change", () => { clearReferences(); probeStatus.textContent = ""; });
@@ -47,13 +69,18 @@ async function load() {
   const payload = await result.json();
   csrf = payload.csrf;
   document.querySelector("#probe-section").hidden = !payload.probeAvailable;
+  canSave = payload.canSaveDemoDefaults;
+  localDrafts = payload.items;
+  updateTargets();
   rows.replaceChildren();
   for (const item of payload.items) {
     const row = document.createElement("li");
     const kind = item.kind === "sonarr" ? "Sonarr" : "Radarr";
     row.textContent = item.name + " · " + kind + " · Brouillon" +
       (item.baseUrl ? " · " + item.baseUrl : "") +
-      (item.hasApiKey ? " · Clé enregistrée" : "");
+      (item.hasApiKey ? " · Clé enregistrée" : "") +
+      (item.demoDefaults ? " · Réglages de démo : " + item.demoDefaults.profile.name +
+        " · " + item.demoDefaults.folder.path : "");
     rows.append(row);
   }
   summary.textContent = payload.truncated
@@ -120,6 +147,7 @@ probe.addEventListener("click", async () => {
       populate(folderField, payload.references.folders, "Choisir un dossier", "path");
       referencesKind = kind;
       defaults.hidden = false;
+      updateTargets();
       if (!payload.references.profiles.length || !payload.references.folders.length) {
         defaultsStatus.textContent = "Le banc de test ne fournit pas tous les réglages nécessaires.";
       }
@@ -134,42 +162,59 @@ probe.addEventListener("click", async () => {
   }
 });
 
-preview.addEventListener("click", async () => {
+async function confirmDefaults(saving) {
   const kind = referencesKind;
   const profileId = Number(profileField.value);
   const folderId = Number(folderField.value);
-  if (!csrf || !kind || !profileId || !folderId || preview.disabled) return;
+  const draftId = draftTarget.value;
+  const button = saving ? save : preview;
+  if (!csrf || !kind || !profileId || !folderId || button.disabled) return;
   preview.disabled = true;
+  save.disabled = true;
   probe.disabled = true;
+  draftTarget.disabled = true;
   profileField.disabled = true;
   folderField.disabled = true;
   try {
     const response = await fetch("${localArrDraftProbePath}", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-      body: JSON.stringify({ kind, profileId, folderId }),
+      body: JSON.stringify({ kind, profileId, folderId, ...(saving ? { draftId } : {}) }),
     });
     if (referencesKind !== kind) return;
     if (!response.ok) {
-      defaultsStatus.textContent = response.status === 409
+      const problem = await response.json().catch(() => null);
+      defaultsStatus.textContent = problem && problem.state === "reference-unavailable"
         ? "Un réglage n’est plus disponible. Relance le test avant de choisir."
-        : "Impossible de vérifier les réglages de démonstration.";
+        : problem && problem.state === "draft-unavailable"
+          ? "Ce brouillon n’est plus disponible pour les réglages de démonstration."
+          : "Impossible de vérifier les réglages de démonstration.";
       return;
     }
     const result = await response.json();
     if (referencesKind !== kind) return;
-    defaultsStatus.textContent = "Aperçu : " + result.profile.name + " · " +
-      result.folder.path + ". Aucun réglage enregistré.";
+    if (saving) {
+      defaultsStatus.textContent = "Réglages de démonstration enregistrés sur le brouillon.";
+      await load().catch(() => {
+        defaultsStatus.textContent = "Réglages enregistrés. Recharge la page pour actualiser la liste.";
+      });
+    } else {
+      defaultsStatus.textContent = "Aperçu : " + result.profile.name + " · " +
+        result.folder.path + ". Aucun réglage enregistré.";
+    }
   } catch {
     if (referencesKind === kind) defaultsStatus.textContent =
-      "Impossible de vérifier les réglages de démonstration.";
+      "Résultat non confirmé. Recharge la liste avant de réessayer.";
   } finally {
     probe.disabled = false;
+    draftTarget.disabled = false;
     profileField.disabled = false;
     folderField.disabled = false;
-    preview.disabled = !referencesKind || !profileField.value || !folderField.value;
+    updateButtons();
   }
-});
+}
+preview.addEventListener("click", () => confirmDefaults(false));
+save.addEventListener("click", () => confirmDefaults(true));
 
 `;
 
@@ -216,6 +261,10 @@ export const localArrDraftPage = `<!doctype html>
 <label for="default-profile">Profil de qualité de test</label><select id="default-profile"></select>
 <label for="default-folder">Dossier racine de test</label><select id="default-folder"></select>
 <button type="button" id="preview-defaults" disabled>Vérifier ces réglages</button>
+<div id="save-section" hidden>
+<label for="defaults-target">Brouillon de destination</label><select id="defaults-target"></select>
+<button type="button" id="save-defaults" disabled>Enregistrer les réglages de démonstration</button>
+</div>
 <p id="defaults-status" role="status" aria-live="polite"></p>
 </div>
 </section>

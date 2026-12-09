@@ -466,6 +466,52 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "name",
       "state",
     ]);
+    const draftId = draftPayload.items[0].id;
+    const incompatible = await page.request.post(testPath, {
+      headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+      data: { kind: "sonarr", draftId, profileId: 11, folderId: 31 },
+    });
+    expect(incompatible.status()).toBe(409);
+    expect(await incompatible.json()).toStrictEqual({
+      state: "draft-unavailable",
+    });
+
+    await page.getByLabel("Type", { exact: true }).selectOption("radarr");
+    await testConnection.click();
+    await expect(
+      page.getByText(
+        "Connexion de test Radarr réussie (version fictive 7.0.0.1).",
+      ),
+    ).toBeVisible();
+    await quality.selectOption("21");
+    await root.selectOption("42");
+    const saveDefaults = page.getByRole("button", {
+      name: "Enregistrer les réglages de démonstration",
+    });
+    await expect(saveDefaults).toBeDisabled();
+    await page.getByLabel("Brouillon de destination").selectOption(draftId);
+    await saveDefaults.click();
+    await expect(
+      page.getByText("Réglages de démonstration enregistrés sur le brouillon."),
+    ).toBeVisible();
+    const unavailable = await page.request.post(testPath, {
+      headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+      data: { kind: "radarr", draftId, profileId: 11, folderId: 42 },
+    });
+    expect(unavailable.status()).toBe(409);
+    expect(await unavailable.json()).toStrictEqual({
+      state: "reference-unavailable",
+    });
+    await page.reload();
+    await expect(page.getByRole("listitem")).toHaveText(
+      "Films de recette · Radarr · Brouillon · https://radarr.example.invalid/arr/ · Clé enregistrée · Réglages de démo : Films HD · /demo/films-famille",
+    );
+    const persistedDraft = await (await page.request.get(draftApi)).json();
+    expect(persistedDraft.items[0].demoDefaults).toStrictEqual({
+      provenance: "local-fixture",
+      profile: { id: 21, name: "Films HD" },
+      folder: { id: 42, path: "/demo/films-famille" },
+    });
     await page.getByRole("link", { name: "Retour à la médiathèque" }).click();
     await expect(page).toHaveURL(demo.url + "/");
 

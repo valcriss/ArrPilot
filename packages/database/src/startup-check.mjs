@@ -84,6 +84,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      saveArrDemoDefaults: (actorId, candidate) =>
+        scope
+          .run(async () => {
+            const { saveArrDemoDefaultsUnderStartupLease } =
+              await import("./arr-instance-draft.js");
+            return saveArrDemoDefaultsUnderStartupLease(
+              lease.database,
+              actorId,
+              candidate,
+            );
+          })
+          .catch(() => null),
       listArrDrafts: (actorId) => {
         if (typeof actorId !== "string" || !actorId || actorId.length > 128)
           return Promise.resolve(null);
