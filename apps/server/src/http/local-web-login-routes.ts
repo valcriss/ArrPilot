@@ -8,6 +8,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
   demoLibraryPath,
+  demoHealthPath,
+  type DemoHealthResult,
   demoLibraryWorksPath,
   type DemoWorksResult,
   demoLibrarySearchPath,
@@ -226,6 +228,10 @@ export function createLocalWebLoginRoutes(
         input: z.infer<typeof draftInput>,
       ) => Promise<ArrDraft | null>;
     }>;
+    fixtureHealth?: Readonly<{
+      read: (userId: string) => Promise<DemoHealthResult | null>;
+      refresh: () => Promise<boolean>;
+    }>;
     fixtureObserverAccess?: Readonly<{
       list: (actor: string) => readonly DemoAccessRow[] | null;
       change: (
@@ -252,6 +258,7 @@ export function createLocalWebLoginRoutes(
     readWorks,
     drafts,
     fixtureObserverAccess,
+    fixtureHealth,
     page,
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -262,7 +269,7 @@ export function createLocalWebLoginRoutes(
     transport: "loopback-development",
   });
 
-  const csrfKey = drafts ? randomBytes(32) : null;
+  const csrfKey = drafts || fixtureHealth ? randomBytes(32) : null;
   let probeRunning = false;
   const csrfFor = (token: string) =>
     csrfKey === null
@@ -291,6 +298,44 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (fixtureHealth && request.url === demoHealthPath) {
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (request.method === "GET") {
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          const isAdmin =
+            drafts && (await drafts.list(session.userId)) !== null;
+          const snapshot = await fixtureHealth.read(session.userId);
+          if (snapshot === null) return reply(response, 403);
+          return reply(response, 200, undefined, {
+            ...snapshot,
+            refreshToken: isAdmin ? csrf : null,
+          });
+        }
+        if (request.method !== "POST") return reply(response, 404);
+        if (
+          csrf === null ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          32,
+          z.strictObject({}),
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if (!drafts || (await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        return reply(response, (await fixtureHealth.refresh()) ? 204 : 409);
+      }
       if (
         drafts !== undefined &&
         request.method === "GET" &&

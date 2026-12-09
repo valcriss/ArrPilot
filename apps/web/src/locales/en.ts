@@ -136,4 +136,17 @@ export default {
   unknownInstance: "Unknown instance",
   offline: "Unreachable",
   lastSeen: "Last simulated observation: 09:42.",
+  demoHealthTitle: "Latest demo source check",
+  demoHealthRead: "Reload source status",
+  demoHealthRefresh: "Refresh demo sources",
+  demoHealthInfo:
+    "Synthetic sources only. Refresh simulates recovery of the unavailable source.",
+  demoHealthLoading: "Checking source status…",
+  demoHealthError: "Could not confirm source status. Try again.",
+  demoHealthNone: "This account has no accessible sources.",
+  demoHealthUnknown: "Not checked",
+  demoHealthAvailable: "Reachable",
+  demoHealthUnavailable: "Unreachable",
+  demoHealthZero: "Empty library",
+  demoHealthCount: "Observed titles: {{value}}",
 };

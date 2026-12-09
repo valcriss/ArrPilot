@@ -30,6 +30,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await request.get(draftApi)).status()).toBe(401);
     expect((await request.get(libraryPath)).status()).toBe(401);
     const worksPath = libraryPath + "/works";
+    const healthPath = libraryPath + "/health";
+    expect((await request.get(healthPath)).status()).toBe(401);
     expect((await request.get(worksPath)).status()).toBe(401);
     const searchPath = libraryPath + "/search";
     expect((await request.get(searchPath + "?kind=sonarr")).status()).toBe(401);
@@ -208,6 +210,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_library_sources",
       "search_demo_library",
       "list_demo_library_works",
+      "list_demo_source_health",
     ]);
     const data = await mcp(
       "tools/call",
@@ -598,6 +601,28 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ).not.toContain(hidden);
     }
     await expect(observerPage.getByText("sonarr-offline")).toHaveCount(0);
+    const observerHealth = await (await observed.get(healthPath)).json();
+    expect(observerHealth.refreshToken).toBeNull();
+    expect(observerHealth.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
+    await observerPage
+      .getByRole("button", { name: "Instances", exact: true })
+      .click();
+    await expect(
+      observerPage.getByRole("group", { name: "sonarr-east" }),
+    ).toBeVisible();
+    await expect(
+      observerPage.getByRole("group", { name: "sonarr-offline" }),
+    ).toHaveCount(0);
+    await expect(
+      observerPage.getByRole("button", {
+        name: "Rafraîchir les sources de démonstration",
+      }),
+    ).toHaveCount(0);
+    const listHealth = { name: "list_demo_source_health", arguments: {} };
+    expect(
+      (await mcp("tools/call", listHealth, 31, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual({ sources: observerHealth.sources });
     expect((await observed.get(path)).status()).toBe(404);
     expect((await observed.get(moviesPath)).status()).toBe(404);
 
@@ -785,6 +810,55 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(denied.result.isError).toBe(true);
     expect(denied.result.structuredContent).toBeUndefined();
     expect((await page.request.get(worksPath)).status()).toBe(200);
+    const healthBefore = await (await page.request.get(healthPath)).json();
+    expect(
+      healthBefore.sources.find(({ id }) => id === "sonarr-offline"),
+    ).toMatchObject({
+      state: "unavailable",
+      itemCount: null,
+    });
+    expect(
+      (await mcp("tools/call", listHealth, 32)).result.structuredContent,
+    ).toEqual({ sources: healthBefore.sources });
+    expect(
+      (
+        await page.request.post(healthPath, {
+          headers: { Origin: demo.url },
+          data: {},
+        })
+      ).status(),
+    ).toBe(403);
+    await page.goto(demo.url);
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    const recovering = page.getByRole("group", { name: "sonarr-offline" });
+    await expect(
+      recovering.getByText("Inaccessible", { exact: true }),
+    ).toBeVisible();
+    await expect(recovering.getByText("Médiathèque vide")).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Rafraîchir les sources de démonstration" })
+      .click();
+    await expect(
+      recovering.getByText("Accessible", { exact: true }),
+    ).toBeVisible();
+    await expect(recovering.getByText("Médiathèque vide")).toBeVisible();
+    const healthAfter = await (await page.request.get(healthPath)).json();
+    const recovered = healthAfter.sources.find(
+      ({ id }) => id === "sonarr-offline",
+    );
+    expect(recovered).toMatchObject({ state: "available", itemCount: 0 });
+    expect(
+      recovered.checkedAt >
+        healthBefore.sources.find(({ id }) => id === "sonarr-offline")
+          .checkedAt,
+    ).toBe(true);
+    await expect(recovering.locator("time")).toHaveAttribute(
+      "datetime",
+      recovered.checkedAt,
+    );
+    expect(
+      (await mcp("tools/call", listHealth, 33)).result.structuredContent,
+    ).toEqual({ sources: healthAfter.sources });
   } finally {
     await observerContext?.close();
     reader.close();
