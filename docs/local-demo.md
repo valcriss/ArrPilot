@@ -55,9 +55,12 @@ sa recherche, ni dans ses comptes, ni dans ses messages de panne. Sans droit
 de lecture, les listes visibles sont vides et une source précise n’est pas
 accessible. Le test vérifie qu’un retrait est pris en compte dès la requête
 suivante, puis que la désactivation du compte bloque ses lectures Web et MCP.
-Le registre et les droits sont relus dans la base SQLite temporaire. Cette
-démo ne fournit ni interface de gestion des permissions, ni client OAuth de
-production, ni accès à une instance réelle.
+Le registre et les droits sont relus dans la base SQLite temporaire. Dans
+**Configurer une instance**, l’administrateur peut confirmer ou annuler un
+retrait ou un octroi de lecture pour l’unique observateur fictif, sur Sonarr Est
+et Radarr principal seulement. Le changement est réversible et s’applique au
+prochain appel Web ou MCP, sans reconfigurer les autres sources. Aucun client
+OAuth de production ni accès à une instance réelle n’est fourni.
 
 La démo démarre sur une adresse 127.0.0.1 et un port éphémère. Le démarrage
 normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MCP

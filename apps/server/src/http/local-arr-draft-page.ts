@@ -5,11 +5,13 @@ export const localArrDraftApiPath = "/api/v1/demo/instance-drafts";
 export const localArrDraftProbePath =
   "/api/v1/demo/instance-drafts/test-connection";
 
+export const localDemoObserverAccessPath = "/api/v1/demo/observer-access";
+
 const script = `
 const form = document.querySelector("form");
 const summary = document.querySelector("#summary");
 const status = document.querySelector("#status");
-const rows = document.querySelector("ul");
+const rows = document.querySelector("#draft-rows");
 const submit = document.querySelector("button[type=submit]");
 const probe = document.querySelector("#probe");
 const probeStatus = document.querySelector("#probe-status");
@@ -89,6 +91,68 @@ async function checkReadiness(item, button, output) {
     button.disabled = false;
   }
 }
+const accessSection = document.querySelector("#observer-access");
+const accessRows = document.querySelector("#access-rows");
+const accessStatus = document.querySelector("#access-status");
+let accessBusy = false;
+function showAccess(items) {
+  accessRows.replaceChildren();
+  for (const item of items) {
+    const row = document.createElement("li");
+    const verb = item.allowed ? "Retirer" : "Accorder";
+    row.textContent = item.label + " : " + (item.allowed ? "lecture autorisée" : "aucun accès") + " ";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = verb + " l’accès : " + item.label;
+    const confirmation = document.createElement("div");
+    confirmation.hidden = true;
+    const explain = document.createElement("p");
+    explain.textContent = "Confirmer le changement pour l’observateur de démonstration ?";
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.textContent = "Confirmer : " + verb.toLowerCase() + " l’accès à " + item.label;
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Annuler";
+    edit.addEventListener("click", () => { edit.hidden = true; confirmation.hidden = false; confirm.focus(); });
+    cancel.addEventListener("click", () => { confirmation.hidden = true; edit.hidden = false; edit.focus(); });
+    confirm.addEventListener("click", async () => {
+      if (accessBusy || !csrf) return;
+      accessBusy = true;
+      confirm.disabled = true;
+      accessStatus.textContent = "";
+      try {
+        const response = await fetch("${localDemoObserverAccessPath}", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+          body: JSON.stringify({ sourceId: item.id, expected: item.allowed, allow: !item.allowed }),
+        });
+        if (!response.ok) {
+          accessStatus.textContent = "Changement refusé. Vérifie les droits affichés avant de réessayer.";
+        } else {
+          accessStatus.textContent = "Accès mis à jour pour l’observateur de démonstration.";
+        }
+        await loadAccess();
+        accessStatus.focus();
+      } catch {
+        accessRows.replaceChildren();
+        accessStatus.textContent = "Résultat non confirmé. Recharge la page pour relire les droits.";
+        accessStatus.focus();
+      } finally {
+        accessBusy = false;
+        confirm.disabled = false;
+      }
+    });
+    confirmation.append(explain, confirm, cancel);
+    row.append(edit, confirmation);
+    accessRows.append(row);
+  }
+}
+async function loadAccess() {
+  const result = await fetch("${localDemoObserverAccessPath}", { cache: "no-store" });
+  if (!result.ok) throw new Error("unavailable");
+  showAccess((await result.json()).items);
+}
 async function load() {
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
   if (!result.ok) throw new Error("unavailable");
@@ -123,6 +187,13 @@ async function load() {
       row.append(controls);
     }
     rows.append(row);
+  }
+  accessSection.hidden = !payload.fixtureObserverAccessAvailable;
+  if (!accessSection.hidden) {
+    await loadAccess().catch(() => {
+      accessRows.replaceChildren();
+      accessStatus.textContent = "Les droits de démonstration ne sont pas disponibles.";
+    });
   }
   summary.textContent = payload.truncated
     ? "Les 100 premiers brouillons sont affichés."
@@ -311,5 +382,11 @@ export const localArrDraftPage = `<!doctype html>
 </section>
 <h2>Brouillons enregistrés</h2>
 <p>L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.</p>
-<p id="summary"></p><ul></ul>
+<p id="summary"></p><ul id="draft-rows"></ul>
+<section id="observer-access" hidden>
+<h2>Accès de l’observateur de démonstration</h2>
+<p>Ces droits sont en lecture seule et ne concernent que les sources fictives de cette session.</p>
+<p id="access-status" role="status" tabindex="-1"></p>
+<ul id="access-rows" aria-label="Sources de démonstration"></ul>
+</section>
 </main><script>${script}</script></body></html>`;

@@ -244,12 +244,38 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     const api = origin + "/api/v1/demo/instance-drafts";
     const admin = { cookie: cookie(session) };
     const observer = { cookie: cookie(alternate) };
+    const accessPath = origin + "/api/v1/demo/observer-access";
+    const listAccess = vi.fn((actor: string) =>
+      actor === "admin"
+        ? [
+            {
+              id: "sonarr-east",
+              label: "Sonarr Est",
+              allowed: true,
+              internal: "do-not-project",
+            },
+          ]
+        : null,
+    );
+    const changeAccess = vi.fn(
+      (
+        actor: string,
+        value: { sourceId: string; allow: boolean; expected: boolean },
+      ) =>
+        actor !== "admin"
+          ? ("forbidden" as const)
+          : value.sourceId === "sonarr-east"
+            ? ("changed" as const)
+            : ("conflict" as const),
+    );
     handle = createLocalWebLoginRoutes(options);
+    expect((await fetch(accessPath, { headers: admin })).status).toBe(404);
     expect((await fetch(api, { headers: admin })).status).toBe(404);
 
     handle = createLocalWebLoginRoutes({
       ...options,
       drafts: { list, create, probe, references, saveDemoDefaults },
+      fixtureObserverAccess: { list: listAccess, change: changeAccess },
     });
     expect((await fetch(api)).status).toBe(401);
     expect((await fetch(screen)).status).toBe(401);
@@ -271,6 +297,37 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     expect(data.items[0].baseUrl).toBe(draft.baseUrl);
     expect(JSON.stringify(data)).not.toContain(draft.apiKeyEnvelope);
     expect(data.csrf).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(data.fixtureObserverAccessAvailable).toBe(true);
+    expect((await fetch(accessPath)).status).toBe(401);
+    expect((await fetch(accessPath, { headers: observer })).status).toBe(403);
+    const access = await fetch(accessPath, { headers: admin });
+    expect(access.headers.get("cache-control")).toBe("no-store");
+    expect(await access.json()).toStrictEqual({
+      items: [{ id: "sonarr-east", label: "Sonarr Est", allowed: true }],
+    });
+    const setAccess = (body: unknown, csrf = data.csrf) =>
+      fetch(accessPath, {
+        method: "POST",
+        headers: {
+          ...admin,
+          origin,
+          "content-type": "application/json",
+          "x-arrpilot-csrf": csrf,
+        },
+        body: JSON.stringify(body),
+      });
+    const withdraw = { sourceId: "sonarr-east", expected: true, allow: false };
+    expect((await setAccess(withdraw, "A".repeat(43))).status).toBe(403);
+    expect((await setAccess({ ...withdraw, allow: true })).status).toBe(400);
+    expect((await setAccess({ ...withdraw, accountId: "admin" })).status).toBe(
+      400,
+    );
+    expect(changeAccess).not.toHaveBeenCalled();
+    expect(
+      (await setAccess({ ...withdraw, sourceId: "outside-fixture" })).status,
+    ).toBe(409);
+    expect((await setAccess(withdraw)).status).toBe(204);
+    expect(changeAccess).toHaveBeenLastCalledWith("admin", withdraw);
     const post = (body: unknown, headers: HeadersInit = {}) =>
       fetch(api, {
         method: "POST",

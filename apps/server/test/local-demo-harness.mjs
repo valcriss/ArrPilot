@@ -257,16 +257,84 @@ async function serveFixture() {
       readSources: (scope) => sources.filter(({ id }) => scope.has(id)),
       readEvidence: (scope) => copies.filter(({ source }) => scope.has(source)),
     });
+    const managedSources = new Map([
+      ["sonarr-east", "Sonarr Est"],
+      ["radarr-main", "Radarr principal"],
+    ]);
+    if (
+      ![...managedSources.keys()].every((id) =>
+        sources.some((source) => source.id === id),
+      )
+    )
+      throw new Error("Missing observer demo source");
+    const activeBuiltin = (db, id, role) =>
+      db
+        .prepare(
+          `SELECT 1 FROM user_accounts AS account
+        JOIN roles AS role ON role.key = account.role_key
+        WHERE account.id = ? AND account.is_active = 1 AND role.is_builtin = 1 AND role.key = ?`,
+        )
+        .get(id, role) !== undefined;
+    const mayManage = (db, actor) =>
+      actor === admin.id &&
+      activeBuiltin(db, actor, "administrator") &&
+      activeBuiltin(db, observer.id, "observer");
+    const sourceExists = (db, id) =>
+      db
+        .prepare(
+          `SELECT 1 FROM arr_instances AS source WHERE source.id = ?
+        AND source.is_enabled = 1 AND NOT EXISTS
+        (SELECT 1 FROM arr_instance_drafts WHERE instance_id = source.id)`,
+        )
+        .get(id) !== undefined;
+    const readGrant = (db, id) =>
+      db
+        .prepare(
+          "SELECT level FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+        )
+        .get(observer.id, id)?.level;
+    const fixtureObserverAccess = {
+      list: (actor) =>
+        withDb((db) => {
+          if (!mayManage(db, actor)) return null;
+          return [...managedSources].flatMap(([id, label]) => {
+            if (!sourceExists(db, id)) return [];
+            const level = readGrant(db, id);
+            if (level !== undefined && level !== "read") return [];
+            return [{ id, label, allowed: level === "read" }];
+          });
+        }),
+      change: (actor, { sourceId, expected, allow }) =>
+        withDb((db) => {
+          db.exec("PRAGMA busy_timeout = 500; BEGIN IMMEDIATE");
+          try {
+            if (!mayManage(db, actor)) return "forbidden";
+            if (!managedSources.has(sourceId) || !sourceExists(db, sourceId))
+              return "conflict";
+            const level = readGrant(db, sourceId);
+            if (
+              (level !== undefined && level !== "read") ||
+              (level === "read") !== expected
+            )
+              return "conflict";
+            if (allow)
+              db.prepare(
+                "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+              ).run(observer.id, sourceId);
+            else
+              db.prepare(
+                "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ? AND level = 'read'",
+              ).run(observer.id, sourceId);
+            db.exec("COMMIT");
+            return "changed";
+          } finally {
+            if (db.isTransaction) db.exec("ROLLBACK");
+          }
+        }),
+    };
     if (typeof process.send === "function") {
       process.on("message", (message) => {
-        if (message === "revoke-fixture-observer") {
-          withDb((db) =>
-            db
-              .prepare("DELETE FROM arr_instance_grants WHERE user_id = ?")
-              .run(observer.id),
-          );
-          process.send("fixture-observer-revoked");
-        } else if (message === "disable-fixture-observer") {
+        if (message === "disable-fixture-observer") {
           withDb((db) =>
             db
               .prepare("UPDATE user_accounts SET is_active = 0 WHERE id = ?")
@@ -304,6 +372,7 @@ async function serveFixture() {
       readMovies: access.moviesFor,
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
+      fixtureObserverAccess,
       drafts: {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,
