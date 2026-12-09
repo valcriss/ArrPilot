@@ -184,6 +184,12 @@ const missingGenres = z
   .array(z.enum(demoGenres))
   .max(demoGenres.length)
   .nullable();
+const qualityCount = z.int().min(0).max(20);
+const qualityAxis = z.strictObject({
+  reached: qualityCount,
+  below: qualityCount,
+  unknown: qualityCount,
+});
 const missingFilmsSchema = z.strictObject({
   asOf: z.iso.date(),
   sources: z
@@ -247,6 +253,26 @@ const missingFilmsSchema = z.strictObject({
     )
     .max(maxDemoSources * 20)
     .optional(),
+  qualitySummary: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        observations: z
+          .strictObject({
+            covered: qualityCount,
+            resolution: qualityAxis,
+            nativeQuality: qualityAxis.extend({ notAllowed: qualityCount }),
+            scoreMinimum: qualityAxis,
+            scoreTarget: qualityAxis,
+          })
+          .nullable(),
+      }),
+    )
+    .max(maxDemoSources)
+    .optional()
+    .describe(
+      "Counts per authorized Radarr source for present film copies with a demo target only, not the entire catalogue. Null observations mean the source is unavailable. Each axis partitions the same covered set independently.",
+    ),
   quality: z
     .array(
       z.strictObject({

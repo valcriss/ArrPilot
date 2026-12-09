@@ -28,6 +28,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   comparisons?: DemoMissingEpisodes["comparisons"];
   collections?: DemoMissingFilms["collections"];
   quality?: DemoMissingFilms["quality"];
+  qualitySummary?: DemoMissingFilms["qualitySummary"];
   works?: DemoMissingFilms["works"];
 };
 
@@ -193,6 +194,12 @@ function MissingResult({
   };
   const rows = filterDemoMissingRows(state.rows, query);
   const eligible = rows.filter((row) => row.state === "eligible");
+  const qualityRows = state.quality?.filter(
+    (row) => source === "" || row.source === source,
+  );
+  const qualitySummary = state.qualitySummary?.filter(
+    (row) => source === "" || row.source === source,
+  );
   const unavailableQueues = state.sources.filter(
     ({ queueObservation }) => queueObservation === "unavailable",
   );
@@ -382,10 +389,13 @@ function MissingResult({
       {state.comparisons !== undefined && state.comparisons.length > 0 && (
         <EpisodeComparisons comparisons={state.comparisons} rows={rows} t={t} />
       )}
-      <p>{t("demoMissingSummariesUnfiltered")}</p>
-      {state.quality !== undefined && state.quality.length > 0 && (
-        <FilmQuality rows={state.quality} t={t} />
+      {qualitySummary && qualitySummary.length > 0 && (
+        <FilmQualitySummary rows={qualitySummary} t={t} />
       )}
+      {qualityRows && qualityRows.length > 0 && (
+        <FilmQuality rows={qualityRows} t={t} />
+      )}
+      <p>{t("demoMissingSummariesUnfiltered")}</p>
       {unavailableCollections.length > 0 && (
         <p role="status">
           {t("demoMissingCollectionsUnavailable")}{" "}
@@ -803,6 +813,80 @@ function FilmCollections({
           </section>
         );
       })}
+    </section>
+  );
+}
+
+function FilmQualitySummary({
+  rows,
+  t,
+}: {
+  rows: NonNullable<DemoMissingFilms["qualitySummary"]>;
+  t: Copy;
+}) {
+  const title = t("demoFilmQualitySummaryTitle");
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      <p>{t("demoFilmQualitySummaryNote")}</p>
+      <ul>
+        {rows.map(({ source, observations }) => (
+          <li key={source}>
+            <strong>{source}</strong>
+            {" · "}
+            {observations === null
+              ? t("demoFilmQualitySummaryUnavailable")
+              : observations.covered === 0
+                ? t("demoFilmQualitySummaryEmpty")
+                : t("demoFilmQualitySummaryCount", {
+                    value: observations.covered,
+                  })}
+            {observations !== null && observations.covered > 0 && (
+              <ul>
+                {(
+                  [
+                    [
+                      "demoFilmQualitySummaryResolution",
+                      observations.resolution,
+                    ],
+                    [
+                      "demoFilmQualitySummaryNative",
+                      observations.nativeQuality,
+                    ],
+                    [
+                      "demoFilmQualitySummaryMinimum",
+                      observations.scoreMinimum,
+                    ],
+                    ["demoFilmQualitySummaryTarget", observations.scoreTarget],
+                  ] as const
+                ).map(([label, counts]) => (
+                  <li key={label}>
+                    {t(label)}
+                    {": "}
+                    {t("demoFilmQualitySummaryReached", {
+                      value: counts.reached,
+                    })}
+                    {" · "}
+                    {t("demoFilmQualitySummaryBelow", { value: counts.below })}
+                    {" · "}
+                    {"notAllowed" in counts && (
+                      <>
+                        {t("demoFilmQualitySummaryNotAllowed", {
+                          value: counts.notAllowed,
+                        })}
+                        {" · "}
+                      </>
+                    )}
+                    {t("demoFilmQualitySummaryUnknown", {
+                      value: counts.unknown,
+                    })}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

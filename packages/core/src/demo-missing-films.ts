@@ -22,6 +22,12 @@ import {
   type DemoFilmQualityFacts,
 } from "./demo-film-quality.js";
 
+import {
+  readDemoFilmQualitySummary,
+  summarizeDemoFilmQuality,
+  type DemoFilmQualitySummary,
+} from "./demo-film-quality-summary.js";
+
 export const demoMissingFilmsPath = "/api/v1/demo/library/missing-films";
 export const demoMissingFilmStates = [
   "eligible",
@@ -91,6 +97,7 @@ export type DemoMissingFilms = {
   collections: Collection[];
   works?: DemoMissingFilmWork[];
   quality: DemoFilmQuality[];
+  qualitySummary?: DemoFilmQualitySummary[];
 };
 export type DemoFilmReleaseEvidence = {
   minimum: Minimum;
@@ -233,6 +240,7 @@ export function summarizeDemoMissingFilms(
       });
     }
   }
+  const quality = projectDemoFilmQuality(library, qualityFor);
   return {
     asOf,
     sources,
@@ -251,7 +259,8 @@ export function summarizeDemoMissingFilms(
             ),
           ),
         }),
-    quality: projectDemoFilmQuality(library, qualityFor),
+    quality,
+    qualitySummary: summarizeDemoFilmQuality(sources, quality),
   };
 }
 
@@ -389,6 +398,11 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
   const collections = readCollections(value.collections, scope, rows);
   const quality = readDemoFilmQuality(value.quality, scope, seen);
   if (collections === null || quality === null) return null;
+  const qualitySummary =
+    "qualitySummary" in value
+      ? readDemoFilmQualitySummary(value.qualitySummary, sources, quality)
+      : undefined;
+  if (qualitySummary === null) return null;
   const sourcesWithCollections = new Set(
     collections.map(({ source }) => source),
   );
@@ -410,6 +424,7 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     rows,
     collections,
     quality,
+    ...(qualitySummary === undefined ? {} : { qualitySummary }),
     ...(works === undefined ? {} : { works }),
   };
 }
