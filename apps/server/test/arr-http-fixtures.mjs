@@ -58,6 +58,7 @@ async function readLocalFixture(
 
 export async function readDemoFixtureSnapshot({
   recover = false,
+  loseWest = false,
   clock = Date.now,
 } = {}) {
   const evidence = new Map();
@@ -117,16 +118,38 @@ export async function readDemoFixtureSnapshot({
     ]),
     source("sonarr-offline", "sonarr", recover ? [] : null),
     source("radarr-main", "radarr", demoRadarrResponse),
-    source("radarr-west", "radarr", [
-      {
-        id: 71,
-        title: "L’Écho des dunes",
-        year: 2022,
-        monitored: true,
-        hasFile: false,
-        tmdbId: 900031,
-      },
-    ]),
+    source(
+      "radarr-west",
+      "radarr",
+      loseWest
+        ? null
+        : [
+            {
+              id: 71,
+              title: "L’Écho des dunes",
+              year: 2022,
+              monitored: true,
+              hasFile: false,
+              tmdbId: 900031,
+            },
+            {
+              id: 72,
+              title: "L’Heure du phare",
+              year: 2026,
+              monitored: true,
+              hasFile: false,
+              tmdbId: 900072,
+            },
+            {
+              id: 73,
+              title: "Fenêtre sur l’orage",
+              year: 2026,
+              monitored: true,
+              hasFile: false,
+              tmdbId: 900073,
+            },
+          ],
+    ),
   ]);
   // Diagnostics have a separate, bounded phase. A delayed or failed diagnostic
   // cannot spend the catalogue budget or turn its already-read rows into a failure.

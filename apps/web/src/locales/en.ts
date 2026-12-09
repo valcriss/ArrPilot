@@ -154,4 +154,17 @@ export default {
   demoHealthFirst: "First observation",
   demoHealthIndexer: "Indexer is down. The library remains reachable.",
   demoHealthNoDiagnostic: "Component diagnostics unavailable.",
+  demoMissingOpen: "Open missing films",
+  demoMissingTitle: "Missing films by source",
+  demoMissingNote:
+    "Declared missing in the demo; files are not checked and releases are not searched.",
+  demoMissingAsOf: "Scenario reference date:",
+  demoMissingCount: "Observed eligible copies: {{value}}",
+  demoMissingShowAll: "Include ineligible copies",
+  demoMissingEligible: "Eligible",
+  demoMissingUnmonitored: "Unmonitored",
+  demoMissingUpcoming: "Upcoming",
+  demoMissingUnknown: "Availability date unknown",
+  demoMissingTransferring: "Transfer or import in progress",
+  demoMissingEmpty: "No copies in this selection.",
 };

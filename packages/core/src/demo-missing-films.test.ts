@@ -1,0 +1,130 @@
+import { expect, test } from "vitest";
+import {
+  readDemoMissingFilms,
+  summarizeDemoMissingFilms,
+} from "./demo-missing-films.js";
+import type { DemoLibraryResult } from "./demo-library.js";
+
+const asOf = "2026-12-09";
+const base = {
+  id: 1,
+  title: "Test",
+  year: 2026,
+  hasFile: false,
+  monitored: true,
+};
+const sources: DemoLibraryResult["sources"] = [
+  { id: "series", kind: "sonarr", status: "unavailable" },
+  { id: "offline", kind: "radarr", status: "unavailable" },
+  {
+    id: "movies",
+    kind: "radarr",
+    status: "available",
+    library: {
+      movies: [
+        base,
+        { ...base, id: 2, monitored: false },
+        { ...base, id: 3 },
+        { ...base, id: 4 },
+        { ...base, id: 5 },
+        { ...base, id: 6, hasFile: true },
+        { ...base, id: 7 },
+        { ...base, id: 8 },
+      ],
+    },
+  },
+];
+
+test("uses source-specific declared copies, minimum availability and current date", () => {
+  const result = summarizeDemoMissingFilms({ sources }, asOf, (source, id) => {
+    expect(source).toBe("movies");
+    if (id === 1)
+      return {
+        minimum: "released",
+        theatricalOn: "2026-02-01",
+        physicalOn: asOf,
+        digitalOn: "2026-12-19",
+      };
+    if (id === 3)
+      return {
+        minimum: "released",
+        theatricalOn: "2026-03-01",
+        digitalOn: "2026-12-10",
+      };
+    if (id === 4)
+      return { minimum: "theatrical", theatricalOn: asOf, inProgress: true };
+    if (id === 5) return { minimum: "released", theatricalOn: "2026-02-01" };
+    if (id === 8) return { minimum: "theatrical", theatricalOn: "2026-02-31" };
+    return undefined;
+  });
+  expect(result?.sources).toEqual([
+    { id: "offline", status: "unavailable" },
+    { id: "movies", status: "available" },
+  ]);
+  expect(
+    result?.rows.map(({ film, state, eligibleOn }) => [
+      film.id,
+      state,
+      eligibleOn,
+    ]),
+  ).toEqual([
+    [1, "eligible", asOf],
+    [2, "unmonitored", null],
+    [3, "upcoming", "2026-12-10"],
+    [4, "in-progress", asOf],
+    [5, "unknown", null],
+    [7, "unknown", null],
+    [8, "unknown", null],
+  ]);
+  expect(readDemoMissingFilms(result)).toEqual(result);
+  expect(
+    summarizeDemoMissingFilms({ sources }, "2026-02-29", () => undefined),
+  ).toBeNull();
+});
+
+test("rejects malformed, unauthorized, stale or inconsistent missing-film projections", () => {
+  const row = {
+    source: "movies",
+    film: base,
+    state: "eligible",
+    eligibleOn: asOf,
+  };
+  const projection = {
+    asOf,
+    sources: [
+      { id: "offline", status: "unavailable" },
+      { id: "movies", status: "available" },
+    ],
+    rows: [row],
+  };
+  expect(
+    readDemoMissingFilms({
+      ...projection,
+      rows: [{ ...row, internal: "exclude" }],
+    }),
+  ).toEqual(projection);
+  for (const bad of [
+    null,
+    {},
+    { ...projection, asOf: 12 },
+    { ...projection, sources: [null] },
+    { ...projection, sources: [{ id: "bad!" }] },
+    { ...projection, sources: [projection.sources[1], projection.sources[1]] },
+    { ...projection, rows: [row, row] },
+    { ...projection, rows: Array(161).fill(row) },
+  ])
+    expect(readDemoMissingFilms(bad)).toBeNull();
+  for (const bad of [
+    {},
+    null,
+    { ...row, source: "offline" },
+    { ...row, film: { ...base, hasFile: true } },
+    { ...row, state: "bogus" },
+    { ...row, eligibleOn: "2026-12-10" },
+    { ...row, eligibleOn: "bad" },
+    { ...row, state: "unmonitored" },
+    { ...row, state: "upcoming" },
+    { ...row, state: "unknown" },
+  ])
+    expect(readDemoMissingFilms({ ...projection, rows: [bad] })).toBeNull();
+});

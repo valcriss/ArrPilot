@@ -7,7 +7,10 @@ import process from "node:process";
 import { URL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { recordDemoHealthChange } from "@arrpilot/core";
+import {
+  recordDemoHealthChange,
+  summarizeDemoMissingFilms,
+} from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
@@ -51,7 +54,7 @@ async function assetsForFixture() {
   return {
     html: index.replace(
       '<div id="root"></div>',
-      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-instance-draft-fixture></div>',
+      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-instance-draft-fixture></div>',
     ),
     assets,
   };
@@ -275,6 +278,39 @@ async function serveFixture({ includeObserver }) {
       }
     }
     recordHealth(snapshot);
+    // Explicit, synthetic evidence only, keyed by instance and native movie ID.
+    const filmEvidence = new Map([
+      [
+        "radarr-main:32",
+        {
+          minimum: "released",
+          theatricalOn: "2026-10-10",
+          digitalOn: "2026-12-09",
+          physicalOn: "2026-12-20",
+        },
+      ],
+      [
+        "radarr-west:71",
+        {
+          minimum: "released",
+          theatricalOn: "2025-01-03",
+          digitalOn: "2026-12-11",
+        },
+      ],
+      ["radarr-west:72", { minimum: "released", theatricalOn: "2026-06-22" }],
+      [
+        "radarr-west:73",
+        { minimum: "theatrical", theatricalOn: "2026-05-01", inProgress: true },
+      ],
+    ]);
+    async function readMissingFilms(userId) {
+      const library = await access.libraryFor(userId);
+      return library === null
+        ? null
+        : summarizeDemoMissingFilms(library, "2026-12-09", (source, id) =>
+            filmEvidence.get(source + ":" + id),
+          );
+    }
     let refreshing = false;
     const fixtureHealth = {
       async read(userId) {
@@ -310,6 +346,7 @@ async function serveFixture({ includeObserver }) {
         try {
           const next = await readDemoFixtureSnapshot({
             recover: scenario === "restore",
+            loseWest: scenario === "failure",
             clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
           });
           recordHealth(next);
@@ -420,6 +457,7 @@ async function serveFixture({ includeObserver }) {
           () => access.libraryFor(userId),
           () => access.worksFor(userId),
           () => fixtureHealth.read(userId),
+          () => readMissingFilms(userId),
         ),
       );
     }
@@ -436,6 +474,7 @@ async function serveFixture({ includeObserver }) {
       readMovies: access.moviesFor,
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
+      readMissingFilms,
       fixtureObserverAccess,
       fixtureHealth,
       drafts: {
