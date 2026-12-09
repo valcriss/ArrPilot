@@ -252,6 +252,8 @@ export default {
   demoFilmNativeNotAllowed: "Native quality not allowed by the profile",
   demoFilmNativeUnknown: "Native quality: cutoff unverified",
   demoFilmMatchedFormats: "Matched formats: {{title}}",
+  demoFilmMatchedFormatPoints: "{{value}} pts",
+  demoFilmMatchedFormatPointsUnknown: "{{title}} (points unverified)",
   demoFilmMatchedFormatsEmpty: "No matched formats",
   demoFilmMatchedFormatsUnknown: "Matched formats unverified",
   demoFilmFormatScore: "Declared format score: {{value}}",

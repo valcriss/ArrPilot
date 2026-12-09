@@ -888,7 +888,19 @@ function FilmQuality({
                     ? t("demoFilmMatchedFormatsEmpty")
                     : t("demoFilmMatchedFormats", {
                         title: row.matchedFormats
-                          .map(({ name }) => name)
+                          .map(({ name, configuredPoints }) => {
+                            if (configuredPoints === undefined) return name;
+                            return configuredPoints === null
+                              ? t("demoFilmMatchedFormatPointsUnknown", {
+                                  title: name,
+                                })
+                              : name +
+                                  " (" +
+                                  t("demoFilmMatchedFormatPoints", {
+                                    value: configuredPoints,
+                                  }) +
+                                  ")";
+                          })
                           .join(", "),
                       })}
               </>

@@ -193,3 +193,42 @@ test("preserves observed, empty and unknown format lists independently of score 
     ).toBeNull();
   }
 });
+
+test("validates configured points without changing the declared total", () => {
+  const matchedFormats = [
+    { id: 4, name: "WEB", configuredPoints: -6 },
+    { id: 8, name: "Audio", configuredPoints: 0 },
+  ];
+  const reports = projectDemoFilmQuality({ sources }, (source, id) =>
+    source === "main" && id === 31
+      ? {
+          target: 2160,
+          nativeProfile: cinema,
+          matchedFormats,
+          declaredFormatScore: -5,
+        }
+      : undefined,
+  );
+  expect(reports[0]?.matchedFormats).toEqual(matchedFormats);
+  expect(reports[0]?.formatScore?.observed).toBe(-5);
+  expect(readDemoFilmQuality(reports, scope, new Set())).toEqual(reports);
+  expect(
+    readDemoFilmQuality(
+      [{ ...reports[0], nativeProfile: null }],
+      scope,
+      new Set(),
+    ),
+  ).toBeNull();
+  expect(
+    readDemoFilmQuality(
+      [
+        {
+          ...reports[0],
+          matchedFormats: [{ id: 3, name: "WEB", configuredPoints: "0" }],
+        },
+      ],
+      scope,
+      new Set(),
+    ),
+  ).toBeNull();
+});

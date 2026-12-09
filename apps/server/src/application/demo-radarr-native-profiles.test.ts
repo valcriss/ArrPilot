@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { projectDemoRadarrNativeProfiles } from "./demo-radarr-native-profiles.js";
+import {
+  linkDemoRadarrFormatPoints,
+  projectDemoRadarrNativeProfiles,
+} from "./demo-radarr-native-profiles.js";
 
 const leaf = {
   quality: { id: 7, name: "BluRay-1080p" },
@@ -69,4 +72,54 @@ test("rejects malformed, oversized and duplicate profile observations", () => {
     [{ ...raw, items: [{ ...group, items: Array(81).fill(leaf) }] }],
   ])
     expect(projectDemoRadarrNativeProfiles(value)).toBeNull();
+});
+
+test("links signed points by same-profile ID and agreeing names, not inferred defaults", () => {
+  const formatItems = [
+    { format: 14, name: "Negative", score: -5 },
+    { format: 19, name: "Zero", score: 0 },
+    { format: 29, name: "Other", score: 4 },
+    { format: 88, name: "Private", score: 42 },
+  ];
+  const matched = [
+    { id: 14, name: "Negative" },
+    { id: 19, name: "Zero" },
+    { id: 29, name: "Different" },
+    { id: 44, name: "Negative" },
+  ];
+  const loaded = projectDemoRadarrNativeProfiles([
+    { ...raw, formatItems },
+  ])?.get(7);
+  expect(linkDemoRadarrFormatPoints(matched, loaded?.formatPoints)).toEqual([
+    { ...matched[0], configuredPoints: -5 },
+    { ...matched[1], configuredPoints: 0 },
+    { ...matched[2], configuredPoints: null },
+    { ...matched[3], configuredPoints: null },
+  ]);
+  expect(
+    linkDemoRadarrFormatPoints(undefined, loaded?.formatPoints),
+  ).toBeNull();
+  expect(linkDemoRadarrFormatPoints([], loaded?.formatPoints)).toEqual([]);
+  expect(linkDemoRadarrFormatPoints(matched, undefined)).toEqual(
+    matched.map((x) => ({ ...x, configuredPoints: null })),
+  );
+  for (const invalid of [
+    undefined,
+    [],
+    [null],
+    [...formatItems, formatItems[0]],
+    [{ format: 14, name: "Negative", score: Infinity }],
+    [{ format: 0, name: "Negative", score: 0 }],
+    [{ format: 14, name: " ", score: 0 }],
+    Array(129).fill(formatItems[0]),
+  ]) {
+    const profile = projectDemoRadarrNativeProfiles([
+      { ...raw, formatItems: invalid },
+    ])?.get(7);
+    expect(profile?.minFormatScore).toBe(-10);
+    expect(profile?.ranks).toHaveLength(1);
+    expect(linkDemoRadarrFormatPoints(matched, profile?.formatPoints)).toEqual(
+      matched.map((x) => ({ ...x, configuredPoints: null })),
+    );
+  }
 });

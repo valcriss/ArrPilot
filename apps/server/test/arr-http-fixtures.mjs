@@ -1,5 +1,8 @@
 import { classifyDemoRadarrNativeQuality } from "../dist/application/demo-radarr-native-rank.js";
-import { projectDemoRadarrNativeProfiles } from "../dist/application/demo-radarr-native-profiles.js";
+import {
+  linkDemoRadarrFormatPoints,
+  projectDemoRadarrNativeProfiles,
+} from "../dist/application/demo-radarr-native-profiles.js";
 import { maxDemoEpisodesPerSource } from "@arrpilot/core";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -361,6 +364,15 @@ export async function readDemoFixtureSnapshot({
                   upgradeAllowed: main,
                   minFormatScore: -10,
                   cutoffFormatScore: 60,
+                  formatItems: [
+                    { format: 21, name: "WEB démo", score: main ? -5 : 99 },
+                    { format: 34, name: "Audio démo", score: 0 },
+                    {
+                      format: 77,
+                      name: "private-profile-only-format",
+                      score: 24,
+                    },
+                  ],
                   items: [
                     {
                       id: 1000,
@@ -490,12 +502,15 @@ export async function readDemoFixtureSnapshot({
         const profile = nativeProfiles
           .get(copy.source)
           ?.get(copy.nativeProfileId);
-        const { ranks, ...nativeProfile } = profile ?? {};
+        const { ranks, formatPoints, ...nativeProfile } = profile ?? {};
         return {
           ...copy,
           ...(declaredResolution === undefined ? {} : { declaredResolution }),
           declaredFormatScore: file?.customFormatScore ?? null,
-          matchedFormats: file?.matchedFormats ?? null,
+          matchedFormats: linkDemoRadarrFormatPoints(
+            file?.matchedFormats,
+            formatPoints,
+          ),
           nativeProfile: profile === undefined ? null : nativeProfile,
           nativeQuality: {
             id: id ?? null,
