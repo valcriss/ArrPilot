@@ -115,3 +115,11 @@ sur **Enregistrer les réglages de démonstration**. Les deux références sont
 relues avant la sauvegarde et s’affichent sur le brouillon après rechargement.
 Elles portent une provenance de fixture et ne créent aucun dossier, ne
 modifient pas Sonarr ou Radarr et n’activent jamais le brouillon.
+
+Dans **Brouillons enregistrés**, **Vérifier la préparation** compare les
+réglages sauvegardés aux références actuelles du banc HTTPS de démonstration.
+Le récapitulatif distingue une sélection absente, confirmée, modifiée ou
+disparue, ainsi que l’indisponibilité du banc. Cette lecture ne remplace
+aucun réglage. Même avec un profil et un dossier confirmés, le brouillon
+reste inactif : une connexion réelle et ses propres réglages devront être
+validés séparément.

@@ -440,7 +440,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toBeVisible();
     await expect(page.getByLabel("Clé API")).toHaveValue("");
     await page.reload();
-    await expect(page.getByRole("listitem")).toHaveText(
+    await expect(page.getByRole("listitem")).toContainText(
       "Films de recette · Radarr · Brouillon · https://radarr.example.invalid/arr/ · Clé enregistrée",
     );
     expect(
@@ -467,6 +467,15 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "state",
     ]);
     const draftId = draftPayload.items[0].id;
+    const readiness = page.getByRole("button", {
+      name: "Vérifier la préparation : " + draftName,
+    });
+    await readiness.click();
+    await expect(
+      page.getByText(
+        "Aucun réglage de démonstration enregistré. Choisis un profil et un dossier.",
+      ),
+    ).toBeVisible();
     const incompatible = await page.request.post(testPath, {
       headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
       data: { kind: "sonarr", draftId, profileId: 11, folderId: 31 },
@@ -503,9 +512,20 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       state: "reference-unavailable",
     });
     await page.reload();
-    await expect(page.getByRole("listitem")).toHaveText(
+    await expect(page.getByRole("listitem")).toContainText(
       "Films de recette · Radarr · Brouillon · https://radarr.example.invalid/arr/ · Clé enregistrée · Réglages de démo : Films HD · /demo/films-famille",
     );
+    await readiness.click();
+    await expect(
+      page.getByText(
+        "Profil et dossier vérifiés sur le serveur de test. L’instance réelle n’a pas été vérifiée.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("L’activation est indisponible dans cette démo.", {
+        exact: false,
+      }),
+    ).toBeVisible();
     const persistedDraft = await (await page.request.get(draftApi)).json();
     expect(persistedDraft.items[0].demoDefaults).toStrictEqual({
       provenance: "local-fixture",

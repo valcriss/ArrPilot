@@ -1,3 +1,4 @@
+import type { ArrDemoDefaults } from "@arrpilot/database";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, test, vi } from "vitest";
@@ -148,8 +149,9 @@ test("fixture routes gate page and data, validate origin and promote credentials
 test("local draft configuration requires a live admin and a same-session CSRF token", async () => {
   const alternate = "ws1_" + "B".repeat(42) + "A";
   const cookie = (token: string) => "arrpilot-dev-session=" + token;
+  const draftId = "arr-12345678-0000-0000-0000-123456789abc";
   const draft = {
-    id: "fixture-draft",
+    id: draftId,
     name: "Recette",
     kind: "sonarr",
     state: "draft",
@@ -157,13 +159,20 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     baseUrl: "https://example.invalid/fixture/",
     apiKeyEnvelope: "never-return-this",
   } as const;
+  let applied: ArrDemoDefaults | undefined;
   const list = vi.fn(async (id: string) =>
-    id === "admin" ? { items: [draft], truncated: false } : null,
+    id === "admin"
+      ? {
+          items: [
+            applied === undefined ? draft : { ...draft, demoDefaults: applied },
+          ],
+          truncated: false,
+        }
+      : null,
   );
   const create = vi.fn(async (_id: string, input: { name: string }) =>
     input.name === "Refusé" ? null : draft,
   );
-  const draftId = "arr-12345678-0000-0000-0000-123456789abc";
   const storedDefaults = {
     provenance: "local-fixture",
     profile: { id: 11, name: "Séries" },
@@ -176,10 +185,18 @@ test("local draft configuration requires a live admin and a same-session CSRF to
         : null,
   );
   let choicesPresent = true;
-  const references = vi.fn(async () => ({
-    profiles: choicesPresent ? [{ id: 11, name: "Séries", hidden: true }] : [],
-    folders: [{ id: 51, path: "/demo/series", hidden: true }],
-  }));
+  let profileName = "Séries";
+  let fixtureAvailable = true;
+  const references = vi.fn(async () =>
+    fixtureAvailable
+      ? {
+          profiles: choicesPresent
+            ? [{ id: 11, name: profileName, hidden: true }]
+            : [],
+          folders: [{ id: 51, path: "/demo/series", hidden: true }],
+        }
+      : null,
+  );
   let startProbe!: () => void;
   let finishProbe!: () => void;
   const firstProbe = new Promise<void>((resolve) => {
@@ -364,6 +381,46 @@ test("local draft configuration requires a live admin and a same-session CSRF to
       state: "reference-unavailable",
     });
     expect(references.mock.calls).toHaveLength(5);
+
+    const readiness = { action: "readiness", draftId };
+    expect((await probePost(readiness, observer)).status).toBe(403);
+    expect((await probePost({ ...readiness, kind: "radarr" })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await probePost({
+          ...readiness,
+          draftId: "arr-aaaaaaaa-0000-0000-0000-aaaaaaaaaaaa",
+        })
+      ).status,
+    ).toBe(409);
+    const check = async (state: string) => {
+      const result = await probePost(readiness);
+      expect(result.status).toBe(200);
+      expect(result.headers.get("cache-control")).toBe("no-store");
+      expect(await result.json()).toStrictEqual({
+        state,
+        activationAvailable: false,
+      });
+    };
+    references.mockClear();
+    await check("incomplete");
+    expect(references).not.toHaveBeenCalled();
+    applied = storedDefaults;
+    await check("reference-unavailable");
+    choicesPresent = true;
+    profileName = "Nouveau nom";
+    await check("reference-changed");
+    profileName = storedDefaults.profile.name;
+    await check("fixture-verified");
+    fixtureAvailable = false;
+    await check("unavailable");
+    expect(saveDemoDefaults).toHaveBeenCalledTimes(2);
+    expect(
+      (await (await fetch(api, { headers: admin })).json()).items[0]
+        .demoDefaults,
+    ).toStrictEqual(storedDefaults);
 
     active = false;
     expect((await fetch(api, { headers: admin })).status).toBe(401);
