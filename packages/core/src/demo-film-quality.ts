@@ -1,5 +1,7 @@
 import {
   readDemoNativeFilmProfile,
+  readDemoNativeQuality,
+  type DemoNativeQuality,
   type DemoNativeFilmProfile,
 } from "./demo-native-film-profile.js";
 import { maxDemoSources, type DemoLibraryResult } from "./demo-library.js";
@@ -17,6 +19,7 @@ export type DemoFilmQualityFacts = {
   target: Resolution;
   observed?: Resolution;
   nativeProfile?: DemoNativeFilmProfile | null;
+  nativeQuality?: DemoNativeQuality;
 };
 export type DemoFilmQuality = {
   source: string;
@@ -24,6 +27,7 @@ export type DemoFilmQuality = {
   target: Resolution;
   observed: Resolution | null;
   nativeProfile?: DemoNativeFilmProfile | null;
+  nativeQuality?: DemoNativeQuality;
   state: (typeof demoFilmQualityStates)[number];
 };
 
@@ -61,6 +65,9 @@ export function projectDemoFilmQuality(
         ...(fact.nativeProfile === undefined
           ? {}
           : { nativeProfile: fact.nativeProfile }),
+        ...(fact.nativeQuality === undefined
+          ? {}
+          : { nativeQuality: fact.nativeQuality }),
       });
     }
   }
@@ -111,6 +118,16 @@ export function readDemoFilmQuality(
       nativeProfile === null
     )
       return null;
+    const rawQuality = "nativeQuality" in row ? row.nativeQuality : undefined;
+    const nativeQuality =
+      rawQuality === undefined ? undefined : readDemoNativeQuality(rawQuality);
+    if (
+      nativeQuality === null ||
+      (nativeQuality !== undefined &&
+        nativeQuality.state !== "unknown" &&
+        !nativeProfile)
+    )
+      return null;
     seen.add(key);
     counts.set(source, count + 1);
     result.push({
@@ -120,6 +137,7 @@ export function readDemoFilmQuality(
       observed,
       state,
       ...(nativeProfile === undefined ? {} : { nativeProfile }),
+      ...(nativeQuality === undefined ? {} : { nativeQuality }),
     });
   }
   return result;

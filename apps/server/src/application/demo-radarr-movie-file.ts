@@ -19,10 +19,22 @@ export function projectDemoRadarrFile(movieId: number, value: unknown) {
   if (typeof outer !== "object" || outer === null || !("quality" in outer))
     return null;
   const inner = outer.quality;
-  if (typeof inner !== "object" || inner === null || !("resolution" in inner))
-    return null;
+  if (typeof inner !== "object" || inner === null) return null;
   const resolution = demoFilmResolutions.find(
-    (value) => value === inner.resolution,
+    (value) => "resolution" in inner && value === inner.resolution,
   );
-  return resolution === undefined ? null : { resolution };
+  const qualityId =
+    "id" in inner &&
+    typeof inner.id === "number" &&
+    Number.isInteger(inner.id) &&
+    inner.id > 0 &&
+    inner.id <= 2147483647
+      ? inner.id
+      : undefined;
+  return resolution === undefined && qualityId === undefined
+    ? null
+    : {
+        ...(resolution === undefined ? {} : { resolution }),
+        ...(qualityId === undefined ? {} : { qualityId }),
+      };
 }

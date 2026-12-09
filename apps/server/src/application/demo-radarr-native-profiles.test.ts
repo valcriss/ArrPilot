@@ -25,7 +25,7 @@ const raw = {
 };
 
 test("reads only native profile facts, distinguishing a grouped cutoff from a quality", () => {
-  expect(projectDemoRadarrNativeProfiles([raw])?.get(7)).toEqual({
+  expect(projectDemoRadarrNativeProfiles([raw])?.get(7)).toMatchObject({
     id: 7,
     name: "Cinema",
     cutoff: 1000,

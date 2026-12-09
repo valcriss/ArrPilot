@@ -191,7 +191,11 @@ d’amélioration et seuils de score dans le MCP). Le profil est associé
 par identifiant dans la même instance que le film ; une lecture non
 vérifiée ne reprend pas un profil homonyme. La cible de résolution de
 démo et la coupure du profil sont deux informations distinctes. Cette
-lecture ne calcule pas encore la conformité native.
+lecture compare uniquement la qualité native déclarée du fichier à l’ordre
+du profil, en respectant les groupes. Si les améliorations sont désactivées,
+le repère de qualité est la première qualité autorisée. Un profil, un
+identifiant ou un seuil non vérifié laisse le résultat indéterminé.
+Le score du fichier et la conformité complète ne sont pas calculés.
 
 Le bloc **Résolution des fichiers présents par source** compare uniquement
 une cible explicite du scénario (720p, 1080p ou 2160p) avec la résolution
