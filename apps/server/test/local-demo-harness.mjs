@@ -310,10 +310,18 @@ async function serveFixture({ includeObserver }) {
         ]),
       );
       const nativeEvidence = new Map(
-        films.map(({ source, media, nativeProfile, nativeQuality }) => [
-          source + ":" + media.id,
-          { nativeProfile, nativeQuality },
-        ]),
+        films.map(
+          ({
+            source,
+            media,
+            nativeProfile,
+            nativeQuality,
+            declaredFormatScore,
+          }) => [
+            source + ":" + media.id,
+            { nativeProfile, nativeQuality, declaredFormatScore },
+          ],
+        ),
       );
       const evidence = new Map(
         films.map(({ source, media, releaseEvidence }) => [

@@ -104,6 +104,7 @@ export {
 export {
   demoProfileLabel,
   demoNativeQualityStates,
+  integer32,
   type DemoNativeQuality,
   type DemoNativeQualityState,
   readDemoNativeFilmProfile,

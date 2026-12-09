@@ -294,6 +294,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(qualityEvidence).toContainText(
       "Qualité native : seuil atteint",
     );
+    await expect(qualityEvidence).toContainText(
+      "Score de formats déclaré : -5 · Minimum : -10 (atteint) · Cible : 60 (non atteint)",
+    );
 
     await expect(
       missingList.getByRole("row").filter({ hasText: "L’Écho des dunes" }),
@@ -460,6 +463,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         observed: 1080,
         state: "below-target",
         nativeQuality: { id: 7, state: "meets-cutoff" },
+        formatScore: {
+          observed: -5,
+          meetsMinimum: true,
+          meetsTarget: false,
+          meetsEffectiveCutoff: false,
+        },
         nativeProfile: {
           id: 7,
           name: "Profil Cinéma (démo)",
@@ -1548,6 +1557,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         observed: 1080,
         nativeProfile: null,
         nativeQuality: { id: 7, state: "unknown" },
+        formatScore: {
+          observed: -5,
+          meetsMinimum: null,
+          meetsTarget: null,
+          meetsEffectiveCutoff: null,
+        },
       }),
     ]);
 
@@ -1700,6 +1715,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         target: 2160,
         observed: null,
         state: "unknown",
+        formatScore: {
+          observed: null,
+          meetsMinimum: null,
+          meetsTarget: null,
+          meetsEffectiveCutoff: null,
+        },
         film: expect.objectContaining({ id: 31, hasFile: true }),
       }),
     ]);

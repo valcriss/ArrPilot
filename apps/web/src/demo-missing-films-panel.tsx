@@ -879,6 +879,56 @@ function FilmQuality({
                 {nativeStatus[row.nativeQuality.state]}
               </>
             )}
+            {row.formatScore !== undefined && (
+              <>
+                <br />
+                {row.formatScore.observed === null
+                  ? t("demoFilmFormatScoreUnknown")
+                  : t("demoFilmFormatScore", {
+                      value: row.formatScore.observed,
+                    })}
+                {row.nativeProfile && (
+                  <>
+                    {" · "}
+                    {t("demoFilmFormatMinimum", {
+                      value: row.nativeProfile.minFormatScore,
+                    })}
+                    {row.formatScore.meetsMinimum !== null && (
+                      <>
+                        {" ("}
+                        {t(
+                          row.formatScore.meetsMinimum
+                            ? "demoFilmFormatReached"
+                            : "demoFilmFormatBelow",
+                        )}
+                        {")"}
+                      </>
+                    )}
+                    {" · "}
+                    {t("demoFilmFormatTarget", {
+                      value: row.nativeProfile.cutoffFormatScore,
+                    })}
+                    {row.formatScore.meetsTarget !== null && (
+                      <>
+                        {" ("}
+                        {t(
+                          row.formatScore.meetsTarget
+                            ? "demoFilmFormatReached"
+                            : "demoFilmFormatBelow",
+                        )}
+                        {")"}
+                      </>
+                    )}
+                    {!row.nativeProfile.upgradeAllowed && (
+                      <>
+                        {" · "}
+                        {t("demoFilmFormatMinimumEffective")}
+                      </>
+                    )}
+                  </>
+                )}
+              </>
+            )}
           </li>
         ))}
       </ul>

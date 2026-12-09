@@ -48,3 +48,29 @@ test("rejects foreign, missing, ambiguous or malformed observations without infe
       }),
     ).toThrow("Invalid local Radarr movie id");
 });
+
+test("projects a signed declared custom format score independently of quality", () => {
+  for (const customFormatScore of [-2147483648, -5, 0, 60, 2147483647]) {
+    expect(
+      projectDemoRadarrFile(31, [{ id: 401, movieId: 31, customFormatScore }]),
+    ).toEqual({ customFormatScore });
+  }
+  for (const customFormatScore of [
+    null,
+    "0",
+    true,
+    1.5,
+    2147483648,
+    -2147483649,
+  ]) {
+    expect(projectDemoRadarrFile(31, [{ ...raw, customFormatScore }])).toEqual({
+      resolution: 1080,
+    });
+  }
+  expect(
+    projectDemoRadarrFile(31, [{ ...raw, movieId: 32, customFormatScore: 0 }]),
+  ).toBeNull();
+  expect(
+    projectDemoRadarrFile(31, [raw, { ...raw, customFormatScore: 0 }]),
+  ).toBeNull();
+});
