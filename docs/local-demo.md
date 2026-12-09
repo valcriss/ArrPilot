@@ -51,10 +51,13 @@ avec l’outil MCP local `list_demo_library_works`.
 Les lectures de la démo prennent en compte le compte authentifié avant de
 lister, filtrer ou regrouper les sources. Le parcours de test vérifie aussi un
 observateur limité à une seule source : les autres sources ne figurent ni dans
-sa recherche, ni dans ses comptes, ni dans ses messages de panne. Lui retirer
-ce droit ferme les lectures suivantes, y compris avec une session Web ou un
-jeton MCP déjà émis. Ces droits sont propres à la démo, en mémoire, et ne
-configurent aucune autorisation de production.
+sa recherche, ni dans ses comptes, ni dans ses messages de panne. Sans droit
+de lecture, les listes visibles sont vides et une source précise n’est pas
+accessible. Le test vérifie qu’un retrait est pris en compte dès la requête
+suivante, puis que la désactivation du compte bloque ses lectures Web et MCP.
+Le registre et les droits sont relus dans la base SQLite temporaire. Cette
+démo ne fournit ni interface de gestion des permissions, ni client OAuth de
+production, ni accès à une instance réelle.
 
 La démo démarre sur une adresse 127.0.0.1 et un port éphémère. Le démarrage
 normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MCP

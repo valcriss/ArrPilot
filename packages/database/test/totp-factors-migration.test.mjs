@@ -21,7 +21,10 @@ async function previousConfig(dir) {
   const name = "before-totp";
   await cp(migrationRoot, join(dir, name), {
     recursive: true,
-    filter: (source) => !source.split(/[\\/]/u).includes(added),
+    filter: (source) =>
+      !source
+        .split(/[\\/]/u)
+        .some((entry) => /^\d{14}_/.test(entry) && entry >= added),
   });
   await writeFile(
     join(dir, "previous.prisma"),

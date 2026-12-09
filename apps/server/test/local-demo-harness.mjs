@@ -222,26 +222,57 @@ async function serveFixture() {
         );
       }
     });
-    const grants = new Map([
-      [admin.id, new Set(sources.map(({ id }) => id))],
-      [observer.id, new Set(["sonarr-east"])],
-    ]);
+    withDb((db) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const insertSource = db.prepare(
+          "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,?,?,1)",
+        );
+        const insertGrant = db.prepare(
+          "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+        );
+        for (const { id, kind } of sources) {
+          insertSource.run(id, kind, id);
+          insertGrant.run(admin.id, id);
+        }
+        insertGrant.run(observer.id, "sonarr-east");
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+    const lease = await acquireStartupDatabase(file);
+    if (lease.status !== "verified")
+      throw new Error("Demo database unavailable");
+    release = lease.release;
     const access = createDemoLibraryAccess({
-      getScope: (userId) => grants.get(userId) ?? null,
+      getScope: async (userId) => {
+        const ids = await lease.readArrReadScope(userId);
+        return ids === null ? null : new Set(ids);
+      },
       readSources: (scope) => sources.filter(({ id }) => scope.has(id)),
       readEvidence: (scope) => copies.filter(({ source }) => scope.has(source)),
     });
     if (typeof process.send === "function") {
       process.on("message", (message) => {
-        if (message !== "revoke-fixture-observer") return;
-        grants.delete(observer.id);
-        process.send("fixture-observer-revoked");
+        if (message === "revoke-fixture-observer") {
+          withDb((db) =>
+            db
+              .prepare("DELETE FROM arr_instance_grants WHERE user_id = ?")
+              .run(observer.id),
+          );
+          process.send("fixture-observer-revoked");
+        } else if (message === "disable-fixture-observer") {
+          withDb((db) =>
+            db
+              .prepare("UPDATE user_accounts SET is_active = 0 WHERE id = ?")
+              .run(observer.id),
+          );
+          process.send("fixture-observer-disabled");
+        }
       });
     }
-    const lease = await acquireStartupDatabase(file);
-    if (lease.status !== "verified")
-      throw new Error("Demo database unavailable");
-    release = lease.release;
     login = createPrivateWebLogin(lease, vault.open);
     for (const [role, userId] of [
       ["administrator", admin.id],

@@ -132,8 +132,12 @@ export function createLocalWebLoginRoutes(
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
     readSeries?: (userId: string) => unknown;
     readMovies?: (userId: string) => unknown;
-    readLibrary?: (userId: string) => DemoLibraryResult | null;
-    readWorks?: (userId: string) => DemoWorksResult | null;
+    readLibrary?: (
+      userId: string,
+    ) => DemoLibraryResult | null | Promise<DemoLibraryResult | null>;
+    readWorks?: (
+      userId: string,
+    ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
     page?: Readonly<{
       html: string;
       assets: ReadonlyMap<
@@ -227,7 +231,7 @@ export function createLocalWebLoginRoutes(
         const token = cookies.read("session", request.rawHeaders);
         const session = token === null ? null : await resolveSession(token);
         if (session === null) return reply(response, 401);
-        const library = readLibrary?.(session.userId);
+        const library = await readLibrary?.(session.userId);
         if (library == null) return reply(response, 404);
         const result = demoLibrarySearch(
           request.url.slice(demoLibrarySearchPath.length + 1),
@@ -257,7 +261,7 @@ export function createLocalWebLoginRoutes(
                 : request.url === demoLibraryWorksPath
                   ? readWorks
                   : readLibrary;
-          const data = reader?.(session.userId);
+          const data = await reader?.(session.userId);
           return data == null
             ? reply(response, 404)
             : reply(response, 200, undefined, data);

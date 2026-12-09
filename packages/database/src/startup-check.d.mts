@@ -46,6 +46,10 @@ export function acquireStartupDatabase(databasePath: string): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
       readonly readPendingBootstrapDeadline: () => Promise<number | null>;
+      /** Read-only snapshot for an already authenticated subject. */
+      readonly readArrReadScope: (
+        userId: unknown,
+      ) => Promise<readonly string[] | null>;
       readonly readWebSession: (
         digest: unknown,
       ) => Promise<WebSessionSnapshot | null>;

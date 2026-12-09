@@ -180,6 +180,36 @@ export function assertDatabaseSchema(databasePath) {
         totpForeignKey,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_instances") && table.get("arr_instance_grants"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare("SELECT id, kind, name, is_enabled FROM arr_instances LIMIT 0");
+    db.prepare(
+      "SELECT user_id, instance_id, level FROM arr_instance_grants LIMIT 0",
+    );
+    const grantKey = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('arr_instance_grants') WHERE pk > 0 ORDER BY pk",
+      )
+      .all();
+    const grantForeignKeys = db
+      .prepare(
+        `SELECT "from" AS name, "table" AS target FROM pragma_foreign_key_list('arr_instance_grants')
+       WHERE "to" = 'id' AND on_delete = 'CASCADE' AND on_update = 'RESTRICT' ORDER BY "from"`,
+      )
+      .all();
+    requireSchema(
+      grantKey.length === 2 &&
+        grantKey[0]?.name === "user_id" &&
+        grantKey[1]?.name === "instance_id" &&
+        grantForeignKeys.length === 2 &&
+        grantForeignKeys[0]?.name === "instance_id" &&
+        grantForeignKeys[0]?.target === "arr_instances" &&
+        grantForeignKeys[1]?.name === "user_id" &&
+        grantForeignKeys[1]?.target === "user_accounts",
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

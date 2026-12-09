@@ -69,12 +69,12 @@ function fixture() {
   };
 }
 
-test("unprovisioned or empty grants do not access the fixture cache", () => {
+test("unprovisioned or empty grants do not access the fixture cache", async () => {
   const { access, readSources, readEvidence } = fixture();
-  expect(access.libraryFor("unknown")).toBeNull();
-  expect(access.worksFor("unknown")).toBeNull();
-  expect(access.libraryFor("none")).toEqual({ sources: [] });
-  expect(access.worksFor("none")).toEqual({
+  expect(await access.libraryFor("unknown")).toBeNull();
+  expect(await access.worksFor("unknown")).toBeNull();
+  expect(await access.libraryFor("none")).toEqual({ sources: [] });
+  expect(await access.worksFor("none")).toEqual({
     sources: [],
     works: [],
     unresolved: [],
@@ -83,20 +83,20 @@ test("unprovisioned or empty grants do not access the fixture cache", () => {
   expect(readEvidence).not.toHaveBeenCalled();
 });
 
-test("filters status, explicit queries, legacy tools and conflicts before grouping", () => {
+test("filters status, explicit queries, legacy tools and conflicts before grouping", async () => {
   const { access, readSources, readEvidence } = fixture();
-  const limited = access.libraryFor("limited")!;
+  const limited = (await access.libraryFor("limited"))!;
   expect(readSources).toHaveBeenLastCalledWith(new Set(["sonarr-east"]));
   expect(limited.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
   expect(
     queryDemoLibrary(limited, { kind: "sonarr", source: "sonarr-offline" }),
   ).toEqual(queryDemoLibrary(limited, { kind: "sonarr", source: "unknown" }));
-  expect(access.seriesFor("limited")).toBeNull();
-  expect(access.moviesFor("limited")).toBeNull();
-  expect(access.seriesFor("all")).toEqual({ series: [series] });
-  expect(access.moviesFor("all")).toEqual({ movies: [] });
-  expect(access.worksFor("all")?.unresolved).toHaveLength(2);
-  const works = access.worksFor("limited");
+  expect(await access.seriesFor("limited")).toBeNull();
+  expect(await access.moviesFor("limited")).toBeNull();
+  expect(await access.seriesFor("all")).toEqual({ series: [series] });
+  expect(await access.moviesFor("all")).toEqual({ movies: [] });
+  expect((await access.worksFor("all"))?.unresolved).toHaveLength(2);
+  const works = await access.worksFor("limited");
   expect(readEvidence).toHaveBeenLastCalledWith(new Set(["sonarr-east"]));
   expect(works?.unresolved).toEqual([]);
   expect(works?.works[0]?.copies.map(({ source }) => source)).toEqual([
@@ -105,13 +105,13 @@ test("filters status, explicit queries, legacy tools and conflicts before groupi
   expect(JSON.stringify(works)).not.toContain("sonarr-offline");
 });
 
-test("reevaluates scope on every read even with the same account", () => {
+test("reevaluates scope on every read even with the same account", async () => {
   const { access, members, readSources } = fixture();
-  expect(access.libraryFor("limited")?.sources).toHaveLength(1);
+  expect((await access.libraryFor("limited"))?.sources).toHaveLength(1);
   members.get("limited")?.clear();
-  expect(access.libraryFor("limited")).toEqual({ sources: [] });
-  expect(access.worksFor("limited")?.works).toEqual([]);
+  expect(await access.libraryFor("limited")).toEqual({ sources: [] });
+  expect((await access.worksFor("limited"))?.works).toEqual([]);
   expect(readSources).toHaveBeenCalledOnce();
   members.delete("limited");
-  expect(access.libraryFor("limited")).toBeNull();
+  expect(await access.libraryFor("limited")).toBeNull();
 });
