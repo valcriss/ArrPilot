@@ -336,6 +336,7 @@ async function serveFixture({ includeObserver }) {
         genresFrom(films),
         (source) =>
           observation.queues.has(source) ? "observed" : "unavailable",
+        films,
       );
     }
     const lifecycles = new Map([

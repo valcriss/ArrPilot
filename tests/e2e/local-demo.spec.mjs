@@ -288,6 +288,13 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(
       missingList.getByRole("row").filter({ hasText: "L’Écho des dunes" }),
     ).toContainText("radarr-west");
+    await page.getByText("Films manquants par œuvre", { exact: true }).click();
+    const groupedDunes = page.getByRole("list", {
+      name: "L’Écho des dunes",
+      exact: true,
+    });
+    await expect(groupedDunes).toContainText("radarr-main · Fichier présent");
+    await expect(groupedDunes).toContainText("radarr-west · À venir");
     const mainCollection = page.getByRole("list", {
       name: "La Côte de papier · radarr-main",
     });
@@ -320,6 +327,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     });
     await filmGenre.selectOption("science-fiction");
     await expect(missingList.locator("tbody tr")).toHaveCount(1);
+    await expect(groupedDunes).toHaveCount(0);
     await expect(missingList).toContainText("Drame, Science-fiction");
     await filmGenre.selectOption("");
     await filmFilters
@@ -407,6 +415,22 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         ),
       ).toMatchObject({ eligibleOn, minimum, dateSources, state });
     }
+    expect(webMissing.works).toContainEqual({
+      tmdbId: 900031,
+      unresolved: null,
+      copies: [
+        {
+          source: "radarr-main",
+          film: expect.objectContaining({ id: 31, hasFile: true }),
+          state: "present",
+        },
+        {
+          source: "radarr-west",
+          film: expect.objectContaining({ id: 71, hasFile: false }),
+          state: "upcoming",
+        },
+      ],
+    });
     expect(JSON.stringify(webMissing)).not.toContain("private-movie-path");
     expect(JSON.stringify(webMissing)).not.toContain(
       "private-demo-queue-label",
@@ -1173,6 +1197,14 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(JSON.stringify(observerMissing)).not.toContain(
       "private-collection-path",
     );
+    expect(observerMissing.works.some(({ tmdbId }) => tmdbId === 900031)).toBe(
+      false,
+    );
+    expect(
+      observerMissing.works
+        .flatMap(({ copies }) => copies)
+        .every(({ source }) => source === "radarr-main"),
+    ).toBe(true);
     expect(observerMissing.sources.map(({ id }) => id)).toEqual([
       "radarr-main",
     ]);
@@ -1489,6 +1521,10 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toBe(false);
     // A successful collection response without members is not a failure.
     expect(partialMissing.collections).toEqual([]);
+    expect(partialMissing.works.some(({ tmdbId }) => tmdbId === 900031)).toBe(
+      false,
+    );
+
     expect(partialMissing.sources).toContainEqual({
       id: "radarr-west",
       status: "unavailable",

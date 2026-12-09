@@ -27,6 +27,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   seriesStates?: DemoMissingEpisodes["seriesStates"];
   collections?: DemoMissingFilms["collections"];
   quality?: DemoMissingFilms["quality"];
+  works?: DemoMissingFilms["works"];
 };
 
 function projectReport(view: View, payload: unknown): Report | null {
@@ -303,6 +304,14 @@ function MissingResult({
           t={t}
         />
       )}
+      {state.works !== undefined && rows.length > 0 && (
+        <MissingFilmWorks
+          works={state.works}
+          rows={rows}
+          labels={labels}
+          t={t}
+        />
+      )}
       <p>{t("demoMissingSummariesUnfiltered")}</p>
       {state.quality !== undefined && state.quality.length > 0 && (
         <FilmQuality rows={state.quality} t={t} />
@@ -562,6 +571,58 @@ function SeriesLifecycles({
         ))}
       </ul>
     </section>
+  );
+}
+
+function MissingFilmWorks({
+  works,
+  rows,
+  labels,
+  t,
+}: {
+  works: NonNullable<DemoMissingFilms["works"]>;
+  rows: Row[];
+  labels: Record<Row["state"], string>;
+  t: Copy;
+}) {
+  const title = t("demoMissingWorks");
+  const matches = new Map(
+    rows.map((row) => [row.source + ":" + row.mediaId, row]),
+  );
+  return (
+    <details>
+      <summary>{title}</summary>
+      <p>{t("demoMissingWorksScope")}</p>
+      <ul aria-label={title}>
+        {works.map(({ tmdbId, copies, unresolved }) => {
+          const selected = copies.find(({ source, film }) =>
+            matches.has(source + ":" + film.id),
+          );
+          if (selected === undefined) return null;
+          return (
+            <li key={tmdbId ?? selected.source + ":" + selected.film.id}>
+              <strong>{selected.film.title}</strong>
+              {unresolved !== null && (
+                <>
+                  {" · "}
+                  {t("demoMissingWorksUnresolved")}
+                </>
+              )}
+              <ul aria-label={selected.film.title}>
+                {copies.map(({ source, film, state }) => (
+                  <li key={source + ":" + film.id}>
+                    {source + " · "}
+                    {state === "present"
+                      ? t("demoCollectionPresent")
+                      : labels[state]}
+                  </li>
+                ))}
+              </ul>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
 
