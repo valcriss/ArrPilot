@@ -4,24 +4,27 @@ import {
   type LocalArrOptions,
 } from "./local-arr-read-fixture.js";
 
-export type LocalArrStatus =
-  | Readonly<{ state: "reachable"; version: string }>
-  | Readonly<{
-      state: "auth-rejected" | "unexpected-service" | "timeout" | "unavailable";
-    }>;
+import {
+  acceptsArrStatusContentType,
+  arrStatusWithoutBody,
+  maxArrStatusBytes,
+  projectArrStatus,
+  type ArrKind,
+  type ArrStatus,
+} from "../application/arr-status-response.js";
 
-const maxBytes = 32 * 1024;
 const host = "127.0.0.1";
 
 async function parseStatus(
   response: IncomingMessage,
-  kind: "Sonarr" | "Radarr",
-): Promise<LocalArrStatus> {
+  kind: ArrKind,
+): Promise<ArrStatus> {
   const type = response.headers["content-type"] ?? "";
   const size = response.headers["content-length"];
   if (
-    !/^application\/json(?:\s*;|$)/iu.test(type) ||
-    (size !== undefined && (!/^\d+$/u.test(size) || Number(size) > maxBytes))
+    !acceptsArrStatusContentType(type) ||
+    (size !== undefined &&
+      (!/^\d+$/u.test(size) || Number(size) > maxArrStatusBytes))
   )
     return { state: "unexpected-service" };
 
@@ -29,28 +32,11 @@ async function parseStatus(
   let total = 0;
   for await (const part of response as AsyncIterable<Buffer>) {
     total += part.length;
-    if (total > maxBytes) return { state: "unexpected-service" };
+    if (total > maxArrStatusBytes) return { state: "unexpected-service" };
     chunks.push(part);
   }
 
-  let value: unknown;
-  try {
-    value = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(
-        Buffer.concat(chunks, total),
-      ),
-    );
-  } catch {
-    return { state: "unexpected-service" };
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return { state: "unexpected-service" };
-  const { appName, version } = value as Record<string, unknown>;
-  return appName === kind &&
-    typeof version === "string" &&
-    /^(?:\d{1,5}\.){3}\d{1,5}$/u.test(version)
-    ? { state: "reachable", version }
-    : { state: "unexpected-service" };
+  return projectArrStatus(kind, Buffer.concat(chunks, total));
 }
 
 /**
@@ -59,9 +45,9 @@ async function parseStatus(
  * A valid status does not establish admission for a configured real instance.
  */
 export function createLocalArrStatusFixture(
-  kind: "Sonarr" | "Radarr",
+  kind: ArrKind,
   options: LocalArrOptions,
-): () => Promise<LocalArrStatus> {
+): () => Promise<ArrStatus> {
   const { port, key, basePath, timeoutMs } = requireLocalArrFixtureOptions(
     kind,
     options,
@@ -98,14 +84,7 @@ export function createLocalArrStatusFixture(
         }
         const code = response.statusCode;
         if (code !== 200) {
-          resolve({
-            state:
-              code === 401 || code === 403
-                ? "auth-rejected"
-                : code !== undefined && code >= 500
-                  ? "unavailable"
-                  : "unexpected-service",
-          });
+          resolve(arrStatusWithoutBody(code));
           response.destroy();
           return;
         }

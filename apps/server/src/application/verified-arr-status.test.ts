@@ -1,0 +1,181 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, test, vi } from "vitest";
+import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
+import { createVerifiedArrStatus } from "./verified-arr-status.js";
+
+const address = "10.8.4.2";
+const input = {
+  kind: "Sonarr",
+  instanceId: "arr-one",
+  storedBaseUrl: "https://sonarr.lan:9443/arr/",
+  addresses: [address],
+} as const;
+
+function fixture(peerOverrides: Partial<ReturnType<typeof fixturePeer>> = {}) {
+  const events: string[] = [];
+  const key = Buffer.from("synthetic-key-for-fixture");
+  const readKey = vi.fn(async () => {
+    events.push("key");
+    return key;
+  });
+  const reply = {
+    status: 200,
+    contentType: "application/json; charset=utf-8",
+    body: Buffer.from(
+      JSON.stringify({
+        appName: "Sonarr",
+        version: "4.0.20.3014",
+        irrelevant: "fixture-data",
+      }),
+    ),
+  };
+  const peer = vi.fn(() => {
+    events.push("peer");
+    return { ...fixturePeer(), ...peerOverrides };
+  });
+  const exchange = vi.fn(async () => {
+    events.push("send");
+    return reply;
+  });
+  const close = vi.fn(() => {
+    events.push("close");
+  });
+  const connect = vi.fn(async () => {
+    events.push("connect");
+    return { peer, exchange, close };
+  });
+  const admit = createArrPrivateTargetPolicy([
+    {
+      instanceId: input.instanceId,
+      baseUrl: input.storedBaseUrl,
+      addresses: [address, "10.8.4.3"],
+    },
+  ]);
+  return { events, key, readKey, peer, reply, exchange, close, connect, admit };
+}
+
+function fixturePeer() {
+  return {
+    address,
+    port: 9443,
+    tls: { authorized: true, identity: "sonarr.lan", protocol: "TLSv1.3" },
+  };
+}
+
+test("obtains the key only after a validated channel and sends one fixed read", async () => {
+  const f = fixture();
+  const status = createVerifiedArrStatus(f);
+  expect(await status(input)).toEqual({
+    state: "reachable",
+    version: "4.0.20.3014",
+  });
+  expect(f.events).toEqual(["connect", "peer", "key", "peer", "send", "close"]);
+  expect(f.connect).toHaveBeenCalledExactlyOnceWith(
+    { address, port: 9443, identity: "sonarr.lan", secure: true },
+    expect.any(AbortSignal),
+  );
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    {
+      method: "GET",
+      authority: "sonarr.lan:9443",
+      path: "/arr/api/v3/system/status",
+      headers: {
+        Accept: "application/json",
+        "X-Api-Key": "synthetic-key-for-fixture",
+      },
+    },
+    32 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(f.key.every((octet) => octet === 0)).toBe(true);
+});
+
+test("denied targets do not dial, read credentials or write", async () => {
+  const f = fixture();
+  const status = createVerifiedArrStatus(f);
+  expect(await status({ ...input, instanceId: "arr-two" })).toEqual({
+    state: "target-denied",
+  });
+  expect(await status({ ...input, addresses: [] })).toEqual({
+    state: "target-denied",
+  });
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.readKey).not.toHaveBeenCalled();
+  expect(f.exchange).not.toHaveBeenCalled();
+});
+
+test.each([
+  { address: "10.8.4.3" },
+  { port: 443 },
+  { tls: { authorized: false, identity: "sonarr.lan", protocol: "TLSv1.3" } },
+  { tls: { authorized: true, identity: "other.lan", protocol: "TLSv1.3" } },
+])(
+  "rejects an incorrect peer before retrieving the credential",
+  async (observed) => {
+    const f = fixture(observed);
+    const status = createVerifiedArrStatus(f);
+    expect(
+      await status({ ...input, addresses: [address, "10.8.4.3"] }),
+    ).toEqual({ state: "peer-denied" });
+    expect(f.readKey).not.toHaveBeenCalled();
+    expect(f.exchange).not.toHaveBeenCalled();
+    expect(f.close).toHaveBeenCalledOnce();
+  },
+);
+
+test("checks the same channel again after key lookup and wipes an unused key", async () => {
+  const f = fixture();
+  f.peer.mockReturnValueOnce(fixturePeer());
+  f.peer.mockReturnValueOnce({ ...fixturePeer(), port: 443 });
+  const status = createVerifiedArrStatus(f);
+  expect(await status(input)).toEqual({ state: "peer-denied" });
+  expect(f.readKey).toHaveBeenCalledOnce();
+  expect(f.exchange).not.toHaveBeenCalled();
+  expect(f.key.every((octet) => octet === 0)).toBe(true);
+  expect(f.close).toHaveBeenCalledOnce();
+});
+
+test("blocks invalid keys and keeps status and transport errors redacted", async () => {
+  const f = fixture();
+  const invalid = Buffer.from([0]);
+  f.readKey.mockResolvedValueOnce(invalid);
+  const status = createVerifiedArrStatus(f);
+  expect(await status(input)).toEqual({ state: "key-unavailable" });
+  expect(f.exchange).not.toHaveBeenCalled();
+
+  const cases = [
+    { ...f.reply, status: 302 },
+    { ...f.reply, contentType: "text/plain" },
+    { ...f.reply, body: Buffer.alloc(33 * 1024) },
+  ];
+  for (const response of cases) {
+    f.readKey.mockResolvedValueOnce(Buffer.from("synthetic"));
+    f.exchange.mockResolvedValueOnce(response);
+    expect(await status(input)).toEqual({ state: "unexpected-service" });
+  }
+  f.readKey.mockResolvedValueOnce(Buffer.from("synthetic"));
+  f.exchange.mockRejectedValueOnce(new Error("internal fixture details"));
+  f.close.mockImplementationOnce(() => {
+    throw new Error("internal cleanup");
+  });
+  expect(await status(input)).toEqual({ state: "unavailable" });
+  expect(f.close).toHaveBeenCalledTimes(5);
+});
+
+test("honors the operation-wide deadline before sending", async () => {
+  const f = fixture();
+  const status = createVerifiedArrStatus({
+    ...f,
+    timeoutMs: 20,
+    readKey: async (_id, signal) => {
+      await delay(1000, undefined, { signal });
+      return null;
+    },
+  });
+  expect(await status(input)).toEqual({ state: "timeout" });
+  expect(f.exchange).not.toHaveBeenCalled();
+  expect(f.close).toHaveBeenCalledOnce();
+  expect(() => createVerifiedArrStatus({ ...f, timeoutMs: 0 })).toThrow(
+    "Invalid Arr status deadline",
+  );
+});

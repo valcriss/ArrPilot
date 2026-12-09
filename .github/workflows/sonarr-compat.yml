@@ -6,6 +6,7 @@ on:
       - "apps/server/src/infrastructure/local-sonarr-series-reader.ts"
       - "apps/server/src/infrastructure/local-arr-read-fixture.ts"
       - "apps/server/src/infrastructure/local-arr-status-fixture.ts"
+      - "apps/server/src/application/arr-status-response.ts"
       - "apps/server/src/infrastructure/local-radarr-movies-reader.ts"
       - "packages/core/src/demo-movies.ts"
       - "apps/server/test/sonarr-binary-compat.mjs"
