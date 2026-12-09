@@ -1268,6 +1268,34 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await simulate.click();
     await expect(simulate).toBeEnabled();
     const duplicate = await (await page.request.get(healthPath)).json();
+    const episodeFailure = await (await page.request.get(episodesPath)).json();
+    expect(episodeFailure.sources).toContainEqual({
+      id: "sonarr-main",
+      status: "available",
+    });
+    expect(episodeFailure.seriesStates).toContainEqual(
+      expect.objectContaining({
+        source: "sonarr-main",
+        series: expect.objectContaining({ id: 23 }),
+        endedWithKnownGaps: false,
+      }),
+    );
+    expect(
+      episodeFailure.rows.some(
+        ({ source, series }) => source === "sonarr-main" && series.id === 23,
+      ),
+    ).toBe(false);
+    expect(
+      episodeFailure.seasons.some(
+        ({ source, series }) => source === "sonarr-main" && series.id === 23,
+      ),
+    ).toBe(false);
+    expect(
+      episodeFailure.rows.some(({ source }) => source === "sonarr-east"),
+    ).toBe(true);
+    expect(
+      (await mcp("tools/call", listEpisodes, 46)).result.structuredContent,
+    ).toEqual(episodeFailure);
     const partialMissing = await (await page.request.get(missingPath)).json();
     expect(partialMissing.collections.map(({ source }) => source)).toEqual([
       "radarr-main",

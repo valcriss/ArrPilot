@@ -17,7 +17,7 @@ export const demoMissingEpisodeStates = [
   "special",
 ] as const;
 type State = (typeof demoMissingEpisodeStates)[number];
-type EpisodeFacts = {
+export type DemoEpisodeFacts = {
   season: number;
   episode: number;
   monitored: boolean;
@@ -88,7 +88,7 @@ function seasonCompleteness(
   source: string,
   series: DemoSeries,
   season: number,
-  episodes: readonly EpisodeFacts[],
+  episodes: readonly DemoEpisodeFacts[],
   asOf: string,
 ): DemoSeasonCompleteness {
   const result = {
@@ -132,7 +132,7 @@ function seasonCompleteness(
 export function summarizeDemoMissingEpisodes(
   library: DemoLibraryResult,
   asOf: string,
-  evidence: (source: string, id: number) => readonly EpisodeFacts[],
+  evidence: (source: string, id: number) => readonly DemoEpisodeFacts[],
   lifecycleFor: (source: string, id: number) => Lifecycle | undefined = () =>
     undefined,
 ): DemoMissingEpisodes | null {
@@ -148,7 +148,7 @@ export function summarizeDemoMissingEpisodes(
     if (row.status !== "available") continue;
     const seen = new Set<string>();
     for (const series of row.library.series) {
-      const groups = new Map<number, EpisodeFacts[]>();
+      const groups = new Map<number, DemoEpisodeFacts[]>();
       for (const facts of evidence(source, series.id)) {
         const { season, episode, monitored, inProgress } = facts;
         const key = series.id + ":" + season + ":" + episode;

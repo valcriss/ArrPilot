@@ -1,11 +1,11 @@
 import {
-  isDay,
   readDemoMoviesResult,
   readDemoSeriesResult,
   readDemoWorkEvidence,
   type DemoFilmReleaseEvidence,
   type DemoWorkCopy,
 } from "@arrpilot/core";
+import { readFixtureDay } from "./demo-fixture-day.js";
 
 export function projectDemoSonarrWorks(source: string, value: unknown) {
   if (!Array.isArray(value)) return null;
@@ -18,19 +18,6 @@ export function projectDemoSonarrWorks(source: string, value: unknown) {
     media,
   }));
   return { catalogue, copies };
-}
-
-// These are calendar dates. Accept an ISO day or an explicit UTC timestamp
-// without converting it through the demo server's local timezone.
-function readReleaseDay(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  if (isDay(value)) return value;
-  const utc =
-    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,7})?(?:Z|\+00:00)$/u.exec(
-      value,
-    );
-  const day = utc?.[1];
-  return isDay(day) ? day : undefined;
 }
 
 function readRadarrReleaseEvidence(
@@ -49,13 +36,13 @@ function readRadarrReleaseEvidence(
         ? "released"
         : null;
   if (minimum === null) return undefined;
-  const theatricalOn = readReleaseDay(
+  const theatricalOn = readFixtureDay(
     "inCinemas" in value ? value.inCinemas : undefined,
   );
-  const digitalOn = readReleaseDay(
+  const digitalOn = readFixtureDay(
     "digitalRelease" in value ? value.digitalRelease : undefined,
   );
-  const physicalOn = readReleaseDay(
+  const physicalOn = readFixtureDay(
     "physicalRelease" in value ? value.physicalRelease : undefined,
   );
   return {

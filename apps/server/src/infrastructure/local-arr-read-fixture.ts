@@ -74,6 +74,24 @@ export function createLocalArrReadFixture<T>(
   );
 }
 
+/** Read a fixture episode list for an already-known series, never a caller URL. */
+export function createLocalSonarrEpisodeFixture<T>(
+  seriesId: number,
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  if (!Number.isSafeInteger(seriesId) || seriesId < 1)
+    throw new Error("Invalid local Sonarr series id");
+  return createLoopbackReader(
+    "Sonarr",
+    `/api/v3/episode?seriesId=${seriesId}`,
+    project,
+    options,
+    maxBytes,
+    "Local Sonarr episodes unavailable",
+  );
+}
+
 export function projectLocalFixtureHealth(
   value: unknown,
 ): "clear" | "indexer-degraded" | null {
@@ -110,7 +128,11 @@ export function createLocalArrHealthFixture(
 
 function createLoopbackReader<T>(
   kind: "Sonarr" | "Radarr",
-  path: "/api/v3/series" | "/api/v3/movie" | "/api/v3/health",
+  path:
+    | "/api/v3/series"
+    | "/api/v3/movie"
+    | "/api/v3/health"
+    | `/api/v3/episode?seriesId=${number}`,
   project: (value: unknown) => T | null,
   options: LocalArrOptions,
   limit: number,
