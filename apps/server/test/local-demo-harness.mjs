@@ -56,7 +56,7 @@ async function assetsForFixture() {
   };
 }
 
-async function serveFixture() {
+async function serveFixture({ includeObserver }) {
   const cleanup = [];
   let release;
   let login;
@@ -394,7 +394,7 @@ async function serveFixture() {
         password: input.password,
         mcpUrl: origin + "/mcp",
         fixtureMcpToken: token,
-        ...(typeof process.send === "function"
+        ...(includeObserver || typeof process.send === "function"
           ? {
               fixtureObserver: {
                 email: observer.email,
@@ -419,11 +419,15 @@ async function serveFixture() {
   }
 }
 
-if (process.argv.length === 3 && process.argv[2] === "--code") {
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === "--code") {
   process.stdout.write(fixtureCode() + "\n");
-} else if (process.argv.length === 2) {
+} else if (
+  args.length === 0 ||
+  (args.length === 1 && args[0] === "--observer")
+) {
   try {
-    await serveFixture();
+    await serveFixture({ includeObserver: args[0] === "--observer" });
   } catch {
     process.stderr.write(
       "Démonstration indisponible : construire le dépôt et vérifier les fixtures.\n",
@@ -431,5 +435,8 @@ if (process.argv.length === 3 && process.argv[2] === "--code") {
     process.exitCode = 1;
   }
 } else {
+  process.stderr.write(
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer]\n",
+  );
   process.exitCode = 2;
 }

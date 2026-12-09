@@ -795,3 +795,88 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     }
   }
 });
+
+test("terminal demo exposes observer credentials only on explicit opt-in", async ({
+  page,
+  request,
+}) => {
+  async function withDemo(args, run) {
+    const child = spawn(process.execPath, [script, ...args], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const reader = createInterface({ input: child.stdout });
+    const lines = reader[Symbol.asyncIterator]();
+    try {
+      const ready = await lines.next();
+      expect(ready.done).toBe(false);
+      const demo = JSON.parse(ready.value);
+      expect(demo.url).toMatch(/^http:\/\/127\.0\.0\.1:[0-9]+$/u);
+      expect(demo.mcpUrl).toBe(demo.url + "/mcp");
+      await run(demo);
+    } finally {
+      reader.close();
+      if (child.exitCode === null && child.signalCode === null) {
+        const stopped = once(child, "exit");
+        child.kill("SIGTERM");
+        expect((await stopped)[0]).toBe(0);
+      }
+    }
+  }
+  await withDemo([], async (demo) => {
+    expect(Object.keys(demo).sort()).toEqual([
+      "email",
+      "fixtureMcpToken",
+      "mcpUrl",
+      "password",
+      "url",
+    ]);
+  });
+  await withDemo(["--observer"], async (demo) => {
+    const observer = demo.fixtureObserver;
+    expect(
+      Boolean(observer?.password && observer.mcpToken !== demo.fixtureMcpToken),
+    ).toBe(true);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(observer.email);
+    await page.getByLabel("Mot de passe").fill(observer.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const totp = page.getByLabel("Code de vérification");
+    await expect(totp).toBeVisible();
+    await totp.fill(
+      execFileSync(process.execPath, [script, "--code"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await expect(
+      page.getByText("Les Archives de l’Est", { exact: true }),
+    ).toBeVisible();
+    const web = await page.request.get(demo.url + "/api/v1/demo/library/works");
+    expect(web.status()).toBe(200);
+    const library = await web.json();
+    expect(library.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
+    const mcp = await request.post(demo.mcpUrl, {
+      headers: {
+        Accept: accept,
+        Authorization: "Bearer " + observer.mcpToken,
+        "MCP-Protocol-Version": version,
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_demo_library_works", arguments: {} },
+      },
+    });
+    expect(mcp.status()).toBe(200);
+    const body = await mcp.text();
+    const contentType = mcp.headers()["content-type"];
+    const payload = contentType?.startsWith("text/event-stream")
+      ? body
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    expect(JSON.parse(payload).result.structuredContent).toEqual(library);
+  });
+});
