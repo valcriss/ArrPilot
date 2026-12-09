@@ -285,6 +285,13 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(qualityEvidence).toContainText(
       "Cible : 2160p · Déclarée par Radarr : 1080p",
     );
+    await expect(qualityEvidence).toContainText(
+      "Profil Radarr : Profil Cinéma (démo) · Coupure native : BluRay ou WEB 1080p",
+    );
+    await expect(qualityEvidence).toContainText(
+      "Améliorations activées par le profil",
+    );
+
     await expect(
       missingList.getByRole("row").filter({ hasText: "L’Écho des dunes" }),
     ).toContainText("radarr-west");
@@ -432,6 +439,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ],
     });
     expect(JSON.stringify(webMissing)).not.toContain("private-movie-path");
+    expect(JSON.stringify(webMissing)).not.toContain("private-profile-fixture");
     expect(JSON.stringify(webMissing)).not.toContain(
       "private-demo-queue-label",
     );
@@ -447,6 +455,15 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         target: 2160,
         observed: 1080,
         state: "below-target",
+        nativeProfile: {
+          id: 7,
+          name: "Profil Cinéma (démo)",
+          cutoff: 1000,
+          cutoffName: "BluRay ou WEB 1080p",
+          upgradeAllowed: true,
+          minFormatScore: -10,
+          cutoffFormatScore: 60,
+        },
         film: expect.objectContaining({ id: 31, hasFile: true }),
       }),
     ]);
@@ -1520,6 +1537,14 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       },
     ]);
     expect(unavailableCollections.rows).toEqual(webMissing.rows);
+    expect(unavailableCollections.quality).toEqual([
+      expect.objectContaining({
+        source: "radarr-main",
+        observed: 1080,
+        nativeProfile: null,
+      }),
+    ]);
+
     expect(
       unavailableCollections.collections.map(({ source }) => source),
     ).toEqual(["radarr-west"]);
@@ -1537,6 +1562,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toEqual([unavailableCollections.sources[0]]);
     await page.getByRole("button", { name: "Films", exact: true }).click();
     await page.getByText("Ouvrir les films manquants").click();
+    await expect(
+      page.getByText("Profil Radarr non vérifié", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Profil Ouest (démo)", { exact: false }),
+    ).toHaveCount(0);
     await expect(
       page
         .getByRole("status")

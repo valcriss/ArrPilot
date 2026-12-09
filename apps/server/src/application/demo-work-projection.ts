@@ -90,6 +90,16 @@ export function projectDemoRadarrWorks(source: string, value: unknown) {
   const copies: DemoWorkCopy[] = catalogue.movies.map((media, index) => {
     const raw: unknown = value[index];
     const releaseEvidence = readRadarrReleaseEvidence(raw);
+    const nativeProfileId =
+      typeof raw === "object" &&
+      raw !== null &&
+      "qualityProfileId" in raw &&
+      typeof raw.qualityProfileId === "number" &&
+      Number.isInteger(raw.qualityProfileId) &&
+      raw.qualityProfileId > 0 &&
+      raw.qualityProfileId <= 2147483647
+        ? raw.qualityProfileId
+        : undefined;
     const genres = readCatalogueGenres(raw);
     return {
       ...readDemoWorkEvidence("radarr", raw),
@@ -97,6 +107,7 @@ export function projectDemoRadarrWorks(source: string, value: unknown) {
       source,
       media,
       ...(releaseEvidence === undefined ? {} : { releaseEvidence }),
+      ...(nativeProfileId === undefined ? {} : { nativeProfileId }),
       ...(genres === undefined ? {} : { genres }),
     };
   });

@@ -1,3 +1,7 @@
+import {
+  readDemoNativeFilmProfile,
+  type DemoNativeFilmProfile,
+} from "./demo-native-film-profile.js";
 import { maxDemoSources, type DemoLibraryResult } from "./demo-library.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 
@@ -12,12 +16,14 @@ type Resolution = (typeof demoFilmResolutions)[number];
 export type DemoFilmQualityFacts = {
   target: Resolution;
   observed?: Resolution;
+  nativeProfile?: DemoNativeFilmProfile | null;
 };
 export type DemoFilmQuality = {
   source: string;
   film: DemoMovie & { hasFile: true };
   target: Resolution;
   observed: Resolution | null;
+  nativeProfile?: DemoNativeFilmProfile | null;
   state: (typeof demoFilmQualityStates)[number];
 };
 
@@ -52,6 +58,9 @@ export function projectDemoFilmQuality(
         target,
         observed,
         state: classify(target, observed),
+        ...(fact.nativeProfile === undefined
+          ? {}
+          : { nativeProfile: fact.nativeProfile }),
       });
     }
   }
@@ -91,6 +100,17 @@ export function readDemoFilmQuality(
     const key = source + ":" + film.id;
     const count = counts.get(source) ?? 0;
     if (absent.has(key) || seen.has(key) || count === 20) return null;
+    const rawProfile = "nativeProfile" in row ? row.nativeProfile : undefined;
+    const nativeProfile =
+      rawProfile === undefined || rawProfile === null
+        ? rawProfile
+        : readDemoNativeFilmProfile(rawProfile);
+    if (
+      rawProfile !== undefined &&
+      rawProfile !== null &&
+      nativeProfile === null
+    )
+      return null;
     seen.add(key);
     counts.set(source, count + 1);
     result.push({
@@ -99,6 +119,7 @@ export function readDemoFilmQuality(
       target,
       observed,
       state,
+      ...(nativeProfile === undefined ? {} : { nativeProfile }),
     });
   }
   return result;

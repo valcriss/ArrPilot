@@ -110,6 +110,21 @@ export function createLocalRadarrMovieFileFixture<T>(
   );
 }
 
+/** GET the native quality profiles of an isolated Radarr fixture. */
+export function createLocalRadarrNativeProfileFixture<T>(
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    "Radarr",
+    "/api/v3/qualityprofile",
+    project,
+    options,
+    maxBytes,
+    "Local Radarr quality profiles unavailable",
+  );
+}
+
 /** Read the catalogue of collections from an isolated Radarr fixture. */
 export function createLocalRadarrCollectionFixture<T>(
   project: (value: unknown) => T | null,
@@ -181,6 +196,7 @@ function createLoopbackReader<T>(
     | "/api/v3/series"
     | "/api/v3/movie"
     | "/api/v3/collection"
+    | "/api/v3/qualityprofile"
     | "/api/v3/health"
     | "/api/v3/queue?page=1&pageSize=25"
     | `/api/v3/episode?seriesId=${number}`

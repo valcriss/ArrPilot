@@ -1,3 +1,4 @@
+import type { DemoNativeFilmProfile } from "./demo-native-film-profile.js";
 import {
   demoSourceIdPattern,
   maxDemoSources,
@@ -29,6 +30,8 @@ export type DemoWorkCopy = DemoWorkEvidence & {
         source: string;
         media: DemoMovie;
         releaseEvidence?: DemoFilmReleaseEvidence;
+        nativeProfileId?: number;
+        nativeProfile?: DemoNativeFilmProfile | null;
         declaredResolution?: NonNullable<DemoFilmQualityFacts["observed"]>;
       }
   );

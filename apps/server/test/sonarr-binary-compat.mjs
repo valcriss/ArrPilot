@@ -1,3 +1,4 @@
+import { createLocalRadarrNativeProfileFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -133,6 +134,15 @@ async function run(kind, binary, version) {
       "Fresh isolated library must be empty",
     );
     if (kind === "radarr") {
+      const readProfiles = createLocalRadarrNativeProfileFixture(
+        (value) =>
+          Array.isArray(value) && value.length > 0 ? value.length : null,
+        { port, key, basePath: "/compat" },
+      );
+      assert.ok(
+        (await readProfiles()) > 0,
+        "Isolated Radarr must return its default profiles",
+      );
       const readCollections = createLocalRadarrCollectionFixture(
         (value) => projectDemoRadarrCollections("isolated-radarr", [], value),
         { port, key, basePath: "/compat" },
