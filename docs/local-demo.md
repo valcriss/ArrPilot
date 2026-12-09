@@ -39,6 +39,15 @@ résultats est refusé. Ce curseur est propre à l’instantané de démonstrati
 Les statuts des sources restent distincts des lignes de résultats. Aucun de
 ces outils ne modifie de données.
 
+Le panneau **Ouvrir le regroupement des œuvres** est indépendant des filtres
+de la liste. Il regroupe les copies dont l’identité TVDB (série) ou TMDB (film)
+est confirmée dans l’instantané, sans les confondre avec le nombre d’exemplaires.
+Les copies sans identifiant ou dont les identifiants se contredisent restent
+visibles séparément. Le statut des sources indisponibles reste visible : les
+comptes portent uniquement sur les données observées. La présence d’un fichier
+de film reste celle déclarée par chaque source. Le même résultat est disponible
+avec l’outil MCP local `list_demo_library_works`.
+
 La démo démarre sur une adresse 127.0.0.1 et un port éphémère. Le démarrage
 normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MCP
 sont réservés à cette démo. Ne pas réutiliser la configuration ou les identifiants

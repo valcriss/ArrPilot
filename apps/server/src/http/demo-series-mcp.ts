@@ -7,6 +7,7 @@ import {
   maxDemoSources,
   type DemoLibraryResult,
   type DemoMoviesResult,
+  type DemoWorksResult,
 } from "@arrpilot/core";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import { readDemoSeries } from "../application/demo-series.js";
@@ -25,23 +26,51 @@ const moviesResultSchema = z.strictObject({
 });
 
 const sourceId = z.string().regex(demoSourceIdPattern);
-const libraryPageSchema = z.strictObject({
-  rows: z
+const observedCopy = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("sonarr"),
+    source: sourceId,
+    media: mediaRow,
+  }),
+  z.strictObject({
+    kind: z.literal("radarr"),
+    source: sourceId,
+    media: mediaRow.extend({ hasFile: z.boolean() }),
+  }),
+]);
+const workResultSchema = z.strictObject({
+  works: z
     .array(
-      z.discriminatedUnion("kind", [
-        z.strictObject({
-          kind: z.literal("sonarr"),
-          source: sourceId,
-          media: mediaRow,
+      z.strictObject({
+        identity: z.strictObject({
+          service: z.enum(["tvdb", "tmdb"]),
+          id: z.int().positive(),
         }),
-        z.strictObject({
-          kind: z.literal("radarr"),
-          source: sourceId,
-          media: mediaRow.extend({ hasFile: z.boolean() }),
-        }),
-      ]),
+        kind: z.enum(["sonarr", "radarr"]),
+        copies: z.array(observedCopy).min(1).max(160),
+      }),
     )
-    .max(100),
+    .max(160),
+  unresolved: z
+    .array(
+      z.strictObject({
+        reason: z.enum(["missing-id", "conflicting-ids"]),
+        copy: observedCopy,
+      }),
+    )
+    .max(160),
+  sources: z
+    .array(
+      z.strictObject({
+        id: sourceId,
+        kind: z.enum(["sonarr", "radarr"]),
+        status: z.enum(["available", "unavailable"]),
+      }),
+    )
+    .max(maxDemoSources),
+});
+const libraryPageSchema = z.strictObject({
+  rows: z.array(observedCopy).max(100),
   sources: z
     .array(
       z.strictObject({
@@ -83,6 +112,7 @@ export function createDemoSeriesMcpHandler(
   readSeries = readDemoSeries,
   readMovies?: () => DemoMoviesResult,
   readLibrary?: () => DemoLibraryResult,
+  readWorks?: () => DemoWorksResult,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -195,6 +225,30 @@ export function createDemoSeriesMcpHandler(
                 },
               ],
             };
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    if (readWorks !== undefined) {
+      server.registerTool(
+        "list_demo_library_works",
+        {
+          description:
+            "Read synthetic works grouped by TVDB or TMDB ID and their observed copies. Copies with missing or conflicting evidence remain unresolved. Check source status before treating the inventory as complete.",
+          inputSchema: z.strictObject({}),
+          outputSchema: workResultSchema,
+          annotations: {
+            title: "List demo library works",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        () => {
+          const snapshot = readWorks();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,

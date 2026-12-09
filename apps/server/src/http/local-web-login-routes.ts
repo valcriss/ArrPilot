@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
   demoLibraryPath,
+  demoLibraryWorksPath,
+  type DemoWorksResult,
   demoLibrarySearchPath,
   demoMoviesPath,
   queryDemoLibrary,
@@ -131,6 +133,7 @@ export function createLocalWebLoginRoutes(
     readSeries?: () => unknown;
     readMovies?: () => unknown;
     readLibrary?: () => DemoLibraryResult;
+    readWorks?: () => DemoWorksResult;
     page?: Readonly<{
       html: string;
       assets: ReadonlyMap<
@@ -147,6 +150,7 @@ export function createLocalWebLoginRoutes(
     readSeries,
     readMovies,
     readLibrary,
+    readWorks,
     page,
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -237,7 +241,8 @@ export function createLocalWebLoginRoutes(
         (request.url === status ||
           request.url === localDemoSeriesPath ||
           request.url === demoMoviesPath ||
-          request.url === demoLibraryPath)
+          request.url === demoLibraryPath ||
+          request.url === demoLibraryWorksPath)
       ) {
         const token = cookies.read("session", request.rawHeaders);
         if (token === null || (await resolveSession(token)) === null)
@@ -248,7 +253,9 @@ export function createLocalWebLoginRoutes(
               ? readSeries
               : request.url === demoMoviesPath
                 ? readMovies
-                : readLibrary;
+                : request.url === demoLibraryWorksPath
+                  ? readWorks
+                  : readLibrary;
           return reader === undefined
             ? reply(response, 404)
             : reply(response, 200, undefined, reader());

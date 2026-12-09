@@ -3,8 +3,13 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { demoSonarrResponse } from "../dist/application/demo-sonarr-fixture.js";
 import { demoRadarrResponse } from "../dist/application/demo-radarr-fixture.js";
-import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
-import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
+import { createLocalArrReadFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
+import {
+  projectDemoSonarrWorks,
+  projectDemoRadarrWorks,
+} from "../dist/application/demo-work-projection.js";
+import { collectDemoLibraries } from "../dist/application/demo-library-sources.js";
+import { summarizeDemoWorks } from "@arrpilot/core";
 
 async function readLocalFixture(
   basePath,
@@ -49,42 +54,80 @@ async function readLocalFixture(
   }
 }
 
-export function readDemoSeriesFromLocalHttp(signal) {
-  return readLocalFixture(
-    "/test-sonarr",
-    "/api/v3/series",
-    demoSonarrResponse,
-    createLocalSonarrSeriesReader,
-    signal,
+export async function readDemoFixtureSnapshot() {
+  const evidence = new Map();
+  function source(id, kind, payload) {
+    const endpoint = kind === "sonarr" ? "/api/v3/series" : "/api/v3/movie";
+    const adapter =
+      kind === "sonarr"
+        ? { kind: "Sonarr", project: projectDemoSonarrWorks }
+        : { kind: "Radarr", project: projectDemoRadarrWorks };
+    return {
+      id,
+      kind,
+      async read(signal) {
+        const { catalogue, copies } = await readLocalFixture(
+          "/" + id,
+          endpoint,
+          payload,
+          (options) =>
+            createLocalArrReadFixture(
+              adapter.kind,
+              (value) => adapter.project(id, value),
+              options,
+            ),
+          signal,
+        );
+        evidence.set(id, copies);
+        return catalogue;
+      },
+    };
+  }
+  const sources = await collectDemoLibraries([
+    source(
+      "sonarr-main",
+      "sonarr",
+      demoSonarrResponse.map(({ tvdbId, ...row }) => ({
+        ...row,
+        ...(row.id === 23 ? {} : { tvdbId }),
+        ...(row.id === 22 ? { imdbId: "tt9800022" } : {}),
+      })),
+    ),
+    source("sonarr-east", "sonarr", [
+      {
+        id: 21,
+        title: "Les Archives de l’Est",
+        year: 2023,
+        monitored: true,
+        tvdbId: 900092,
+        imdbId: "tt9800022",
+      },
+      {
+        id: 44,
+        title: "Latitude Zéro",
+        year: 2022,
+        monitored: false,
+        tvdbId: 900021,
+      },
+    ]),
+    source("sonarr-offline", "sonarr", null),
+    source("radarr-main", "radarr", demoRadarrResponse),
+    source("radarr-west", "radarr", [
+      {
+        id: 71,
+        title: "L’Écho des dunes",
+        year: 2022,
+        monitored: true,
+        hasFile: false,
+        tmdbId: 900031,
+      },
+    ]),
+  ]);
+  const copies = sources.flatMap(({ id, status }) =>
+    status === "available" ? (evidence.get(id) ?? []) : [],
   );
-}
-
-export function readDemoMoviesFromLocalHttp(signal) {
-  return readLocalFixture(
-    "/test-radarr",
-    "/api/v3/movie",
-    demoRadarrResponse,
-    createLocalRadarrMoviesReader,
-    signal,
-  );
-}
-
-export function readDemoSecondSonarr(signal) {
-  return readLocalFixture(
-    "/test-sonarr-east",
-    "/api/v3/series",
-    [{ id: 21, title: "Les Archives de l’Est", year: 2023, monitored: true }],
-    createLocalSonarrSeriesReader,
-    signal,
-  );
-}
-
-export function readDemoUnavailableSonarr(signal) {
-  return readLocalFixture(
-    "/test-sonarr-unavailable",
-    "/api/v3/series",
-    null,
-    createLocalSonarrSeriesReader,
-    signal,
-  );
+  return {
+    sources,
+    works: summarizeDemoWorks(copies, sources),
+  };
 }

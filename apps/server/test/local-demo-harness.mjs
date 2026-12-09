@@ -14,14 +14,8 @@ import { createPrivateWebLogin } from "../dist/application/private-web-login.js"
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
-import { collectDemoLibraries } from "../dist/application/demo-library-sources.js";
 import { fixture } from "./bootstrap-fixture.mjs";
-import {
-  readDemoMoviesFromLocalHttp,
-  readDemoSeriesFromLocalHttp,
-  readDemoSecondSonarr,
-  readDemoUnavailableSonarr,
-} from "./arr-http-fixtures.mjs";
+import { readDemoFixtureSnapshot } from "./arr-http-fixtures.mjs";
 
 const seed = Buffer.from("12345678901234567890", "ascii"); // RFC 4226 public test vector only
 
@@ -166,12 +160,8 @@ async function serveFixture() {
 
   try {
     const page = await assetsForFixture();
-    const sources = await collectDemoLibraries([
-      { id: "sonarr-main", kind: "sonarr", read: readDemoSeriesFromLocalHttp },
-      { id: "sonarr-east", kind: "sonarr", read: readDemoSecondSonarr },
-      { id: "sonarr-offline", kind: "sonarr", read: readDemoUnavailableSonarr },
-      { id: "radarr-main", kind: "radarr", read: readDemoMoviesFromLocalHttp },
-    ]);
+    const { sources, works } = await readDemoFixtureSnapshot();
+    const readWorks = () => works;
     const series = sources.find((source) => source.id === "sonarr-main");
     const movies = sources.find((source) => source.id === "radarr-main");
     if (series?.status !== "available" || movies?.status !== "available") {
@@ -216,7 +206,12 @@ async function serveFixture() {
       throw new Error("Demo database unavailable");
     release = lease.release;
     login = createPrivateWebLogin(lease, vault.open);
-    mcp = createDemoSeriesMcpHandler(readSeries, readMovies, readLibrary);
+    mcp = createDemoSeriesMcpHandler(
+      readSeries,
+      readMovies,
+      readLibrary,
+      readWorks,
+    );
     const listening = once(server, "listening");
     server.listen(0, "127.0.0.1");
     await listening;
@@ -229,6 +224,7 @@ async function serveFixture() {
       readSeries,
       readMovies,
       readLibrary,
+      readWorks,
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });

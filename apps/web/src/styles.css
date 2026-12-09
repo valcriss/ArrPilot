@@ -536,3 +536,15 @@ select {
   color: var(--muted);
   cursor: default;
 }
+
+.demo-works > summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 0;
+}
+.demo-work-details {
+  padding: 10px 15px;
+}
+.demo-work-details ul {
+  padding-inline-start: 20px;
+}
