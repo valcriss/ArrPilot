@@ -45,3 +45,8 @@ export {
   type DemoWorkGroup,
   type DemoWorkIndex,
 } from "./demo-library-identity.js";
+export {
+  demoHealthPath,
+  readDemoHealth,
+  type DemoHealthResult,
+} from "./demo-health.js";

@@ -10,6 +10,7 @@ import {
   type Message,
 } from "./i18n";
 
+import { DemoHealthPanel } from "./demo-health-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
 import { DemoCataloguePanel } from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
@@ -103,11 +104,13 @@ export function App({
   sonarrFixture = false,
   radarrFixture = false,
   libraryFixture = false,
+  healthFixture = false,
   instanceDraftFixture = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
   libraryFixture?: boolean;
+  healthFixture?: boolean;
   instanceDraftFixture?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
@@ -360,7 +363,12 @@ export function App({
               {queueRows}
             </Panel>
           )}
-          {page === "instances" && instancePanel}
+          {page === "instances" &&
+            (healthFixture ? (
+              <DemoHealthPanel t={t} locale={locale} />
+            ) : (
+              instancePanel
+            ))}
           {page === "mcp" && <McpPanel t={t} />}
           {cataloguePage && (
             <>

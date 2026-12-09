@@ -21,8 +21,8 @@ Deux Sonarr de test utilisent le même identifiant numérique pour deux titres
 différents : les deux lignes restent visibles. Un troisième Sonarr répond
 volontairement en erreur. Il est signalé comme indisponible, sans bloquer
 l’affichage des séries des autres sources. Les serveurs sont arrêtés après
-lecture. Aucune vraie instance n’est nécessaire ni contactée et l’instantané
-n’est pas rafraîchi en continu. Le filtre de titre peut se combiner avec le
+lecture. Aucune vraie instance n’est nécessaire ni contactée. L’instantané est
+recalculé seulement lors d’un rafraîchissement manuel par l’administrateur. Le filtre de titre peut se combiner avec le
 sélecteur de source. Lorsque tu changes l’un des filtres, tu reviens à la
 première page. La démo affiche trois résultats par page pour rendre le parcours
 vérifiable avec peu de données.
@@ -98,6 +98,17 @@ Test automatisé du même parcours sur Chromium ordinateur et mobile :
 ```sh
 pnpm test:e2e tests/e2e/local-demo.spec.mjs
 ```
+
+## Vérifier l’état des sources fictives
+
+L’écran **Instances** affiche le dernier cycle de contrôle et distingue une
+source inaccessible d’une médiathèque accessible, mais vide. L’observateur
+ne voit que ses sources autorisées. L’outil MCP local
+`list_demo_source_health` fournit les mêmes observations sans rafraîchir la
+démo. L’administrateur peut cliquer **Rafraîchir les sources de démonstration**
+pour relancer la lecture des fixtures HTTP : le troisième Sonarr qui répondait
+en erreur redevient accessible avec une médiathèque vide. Aucun service réel,
+contrôle automatique ou historique n’est impliqué.
 
 ## Compatibilité avec Sonarr et Radarr
 

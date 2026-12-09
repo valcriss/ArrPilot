@@ -139,4 +139,17 @@ export default {
   unknownInstance: "Instance inconnue",
   offline: "Inaccessible",
   lastSeen: "Dernière observation simulée : 09 h 42.",
+  demoHealthTitle: "Dernier contrôle des sources de démonstration",
+  demoHealthRead: "Relire les états",
+  demoHealthRefresh: "Rafraîchir les sources de démonstration",
+  demoHealthInfo:
+    "Sources fictives uniquement. Le rafraîchissement simule le rétablissement de la source en panne.",
+  demoHealthLoading: "Lecture de l’état des sources…",
+  demoHealthError: "Impossible de confirmer l’état des sources. Réessaie.",
+  demoHealthNone: "Aucune source accessible à ce compte.",
+  demoHealthUnknown: "Non contrôlée",
+  demoHealthAvailable: "Accessible",
+  demoHealthUnavailable: "Inaccessible",
+  demoHealthZero: "Médiathèque vide",
+  demoHealthCount: "Titres observés : {{value}}",
 };

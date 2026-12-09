@@ -50,7 +50,7 @@ async function assetsForFixture() {
   return {
     html: index.replace(
       '<div id="root"></div>',
-      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-instance-draft-fixture></div>',
+      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-instance-draft-fixture></div>',
     ),
     assets,
   };
@@ -176,7 +176,8 @@ async function serveFixture({ includeObserver }) {
     const page = await assetsForFixture();
     const statusFixture = await startLocalArrStatusFixture();
     cleanup.push(statusFixture.close);
-    const { sources, copies } = await readDemoFixtureSnapshot();
+    let snapshot = await readDemoFixtureSnapshot();
+    const { sources } = snapshot;
     for (const id of ["sonarr-main", "radarr-main"])
       if (
         !sources.some(
@@ -254,9 +255,46 @@ async function serveFixture({ includeObserver }) {
         const ids = await lease.readArrReadScope(userId);
         return ids === null ? null : new Set(ids);
       },
-      readSources: (scope) => sources.filter(({ id }) => scope.has(id)),
-      readEvidence: (scope) => copies.filter(({ source }) => scope.has(source)),
+      readSources: (scope) =>
+        snapshot.sources.filter(({ id }) => scope.has(id)),
+      readEvidence: (scope) =>
+        snapshot.copies.filter(({ source }) => scope.has(source)),
     });
+    let refreshing = false;
+    const fixtureHealth = {
+      async read(userId) {
+        const grant = await lease.readArrReadScope(userId);
+        if (grant === null) return null;
+        const scope = new Set(grant);
+        const current = snapshot;
+        return {
+          sources: current.sources
+            .filter(({ id }) => scope.has(id))
+            .map((row) => ({
+              id: row.id,
+              kind: row.kind,
+              state: row.status,
+              checkedAt: current.checkedAt,
+              itemCount:
+                row.status !== "available"
+                  ? null
+                  : row.kind === "sonarr"
+                    ? row.library.series.length
+                    : row.library.movies.length,
+            })),
+        };
+      },
+      async refresh() {
+        if (refreshing) return false;
+        refreshing = true;
+        try {
+          snapshot = await readDemoFixtureSnapshot({ recover: true });
+          return true;
+        } finally {
+          refreshing = false;
+        }
+      },
+    };
     const managedSources = new Map([
       ["sonarr-east", "Sonarr Est"],
       ["radarr-main", "Radarr principal"],
@@ -356,6 +394,7 @@ async function serveFixture({ includeObserver }) {
           () => access.moviesFor(userId),
           () => access.libraryFor(userId),
           () => access.worksFor(userId),
+          () => fixtureHealth.read(userId),
         ),
       );
     }
@@ -373,6 +412,7 @@ async function serveFixture({ includeObserver }) {
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
       fixtureObserverAccess,
+      fixtureHealth,
       drafts: {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,

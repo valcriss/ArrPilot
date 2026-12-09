@@ -53,7 +53,7 @@ async function readLocalFixture(
   }
 }
 
-export async function readDemoFixtureSnapshot() {
+export async function readDemoFixtureSnapshot({ recover = false } = {}) {
   const evidence = new Map();
   function source(id, kind, payload) {
     const endpoint = kind === "sonarr" ? "/api/v3/series" : "/api/v3/movie";
@@ -109,7 +109,7 @@ export async function readDemoFixtureSnapshot() {
         tvdbId: 900021,
       },
     ]),
-    source("sonarr-offline", "sonarr", null),
+    source("sonarr-offline", "sonarr", recover ? [] : null),
     source("radarr-main", "radarr", demoRadarrResponse),
     source("radarr-west", "radarr", [
       {
@@ -128,5 +128,6 @@ export async function readDemoFixtureSnapshot() {
   return {
     sources,
     copies,
+    checkedAt: new Date().toISOString(),
   };
 }

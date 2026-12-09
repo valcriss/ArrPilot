@@ -23,14 +23,17 @@ export function createDemoLibraryAccess({
   readSources: SourceReader;
   readEvidence: EvidenceReader;
 }) {
-  async function libraryFor(userId: string): Promise<DemoLibraryResult | null> {
-    const grant = await getScope(userId);
-    if (grant === null) return null;
+  function libraryForScope(grant: ReadonlySet<string>): DemoLibraryResult {
     if (grant.size === 0) return { sources: [] };
     const scope = new Set(grant);
     return {
       sources: readSources(scope).filter(({ id }) => grant.has(id)),
     };
+  }
+
+  async function libraryFor(userId: string): Promise<DemoLibraryResult | null> {
+    const grant = await getScope(userId);
+    return grant === null ? null : libraryForScope(grant);
   }
 
   return {
@@ -52,8 +55,10 @@ export function createDemoLibraryAccess({
         : null;
     },
     async worksFor(userId: string) {
-      const library = await libraryFor(userId);
-      if (library === null) return null;
+      const grant = await getScope(userId);
+      if (grant === null) return null;
+      // Both readers are synchronous, from the same committed demo snapshot.
+      const library = libraryForScope(grant);
       const scope = new Set(
         library.sources
           .filter(({ status }) => status === "available")

@@ -6,6 +6,7 @@ import {
   queryDemoLibrary,
   maxDemoSources,
   type DemoLibraryResult,
+  type DemoHealthResult,
   type DemoMoviesResult,
   type DemoSeriesResult,
   type DemoWorksResult,
@@ -108,6 +109,34 @@ const libraryResultSchema = z.strictObject({
     .max(maxDemoSources),
 });
 
+const healthBase = { id: sourceId, kind: z.enum(["sonarr", "radarr"]) };
+const healthSchema = z.strictObject({
+  sources: z
+    .array(
+      z.discriminatedUnion("state", [
+        z.strictObject({
+          ...healthBase,
+          state: z.literal("unknown"),
+          checkedAt: z.null(),
+          itemCount: z.null(),
+        }),
+        z.strictObject({
+          ...healthBase,
+          state: z.literal("unavailable"),
+          checkedAt: z.iso.datetime(),
+          itemCount: z.null(),
+        }),
+        z.strictObject({
+          ...healthBase,
+          state: z.literal("available"),
+          checkedAt: z.iso.datetime(),
+          itemCount: z.int().min(0).max(20),
+        }),
+      ]),
+    )
+    .max(maxDemoSources),
+});
+
 function unavailable() {
   return {
     isError: true as const,
@@ -123,6 +152,7 @@ export function createDemoSeriesMcpHandler(
   readMovies?: DemoReader<DemoMoviesResult>,
   readLibrary?: DemoReader<DemoLibraryResult>,
   readWorks?: DemoReader<DemoWorksResult>,
+  readHealth?: DemoReader<DemoHealthResult>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -264,6 +294,31 @@ export function createDemoSeriesMcpHandler(
         },
         async () => {
           const snapshot = await readWorks();
+          if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    if (readHealth !== undefined) {
+      server.registerTool(
+        "list_demo_source_health",
+        {
+          description:
+            "Read the last check of each authorized synthetic source. No refresh, writes, or real instance connectivity.",
+          inputSchema: z.strictObject({}),
+          outputSchema: healthSchema,
+          annotations: {
+            title: "List demo source health",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async () => {
+          const snapshot = await readHealth();
           if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
