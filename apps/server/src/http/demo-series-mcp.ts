@@ -266,6 +266,17 @@ const missingFilmsSchema = z.strictObject({
           })
           .optional(),
 
+        formatScore: z
+          .strictObject({
+            observed: z.int().min(-2147483648).max(2147483647).nullable(),
+            meetsMinimum: z.boolean().nullable(),
+            meetsTarget: z.boolean().nullable(),
+            meetsEffectiveCutoff: z.boolean().nullable(),
+          })
+          .optional()
+          .describe(
+            "Score declared by the same Radarr movie file; null means unavailable or comparison not verified. Effective cutoff uses the minimum when upgrades are disabled.",
+          ),
         nativeProfile: z
           .strictObject({
             id: z.int().min(1).max(2147483647),

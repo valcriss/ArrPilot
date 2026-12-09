@@ -78,3 +78,86 @@ test("a present HD file only satisfies the explicit target of its own copy", () 
     expect(readDemoFilmQuality(bad, scope, new Set())).toBeNull();
   expect(readDemoFilmQuality([known], scope, new Set(["west:31"]))).toBeNull();
 });
+
+const cinema = {
+  id: 7,
+  name: "Cinema",
+  cutoff: 1000,
+  cutoffName: null,
+  upgradeAllowed: true,
+  minFormatScore: -10,
+  cutoffFormatScore: 60,
+};
+
+test.each([
+  [-11, false, false],
+  [-10, true, false],
+  [-5, true, false],
+  [0, true, false],
+  [60, true, true],
+  [2147483647, true, true],
+  [null, null, null],
+] as const)(
+  "compares declared format score %s against both Radarr thresholds",
+  (score, meetsMinimum, meetsTarget) => {
+    for (const upgradeAllowed of [true, false]) {
+      const rows = projectDemoFilmQuality({ sources }, (source, id) =>
+        source === "main" && id === 31
+          ? {
+              target: 2160,
+              declaredFormatScore: score,
+              nativeProfile: { ...cinema, upgradeAllowed },
+            }
+          : undefined,
+      );
+      expect(rows[0]?.formatScore).toEqual({
+        observed: score,
+        meetsMinimum,
+        meetsTarget,
+        meetsEffectiveCutoff: upgradeAllowed ? meetsTarget : meetsMinimum,
+      });
+      expect(readDemoFilmQuality(rows, scope, new Set())).toEqual(rows);
+    }
+  },
+);
+
+test("keeps a score without proof of a profile and rejects tampered comparisons", () => {
+  const rows = projectDemoFilmQuality({ sources }, (source, id) =>
+    id === 31
+      ? {
+          target: 2160,
+          declaredFormatScore: 0,
+          nativeProfile: source === "west" ? cinema : null,
+        }
+      : undefined,
+  );
+  expect(rows.map((row) => row.formatScore)).toEqual([
+    {
+      observed: 0,
+      meetsMinimum: null,
+      meetsTarget: null,
+      meetsEffectiveCutoff: null,
+    },
+    {
+      observed: 0,
+      meetsMinimum: true,
+      meetsTarget: false,
+      meetsEffectiveCutoff: false,
+    },
+  ]);
+  expect(readDemoFilmQuality(rows, scope, new Set())).toEqual(rows);
+  const known = rows[0];
+  if (!known) throw new Error("Missing test fixture");
+  for (const formatScore of [
+    null,
+    { observed: 0 },
+    { ...known.formatScore, observed: 2.5 },
+    { ...known.formatScore, meetsMinimum: true },
+    { ...known.formatScore, meetsTarget: false },
+    { ...known.formatScore, meetsEffectiveCutoff: true },
+  ]) {
+    expect(
+      readDemoFilmQuality([{ ...known, formatScore }], scope, new Set()),
+    ).toBeNull();
+  }
+});

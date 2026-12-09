@@ -1,4 +1,5 @@
 import {
+  integer32,
   readDemoNativeFilmProfile,
   readDemoNativeQuality,
   type DemoNativeQuality,
@@ -15,11 +16,40 @@ export const demoFilmQualityStates = [
 ] as const;
 
 type Resolution = (typeof demoFilmResolutions)[number];
+export type DemoFormatScore = {
+  observed: number | null;
+  meetsMinimum: boolean | null;
+  meetsTarget: boolean | null;
+  meetsEffectiveCutoff: boolean | null;
+};
+
+function compareFormatScore(
+  observed: number | null,
+  profile: DemoNativeFilmProfile | null | undefined,
+): DemoFormatScore {
+  if (observed === null || !profile)
+    return {
+      observed,
+      meetsMinimum: null,
+      meetsTarget: null,
+      meetsEffectiveCutoff: null,
+    };
+  const meetsMinimum = observed >= profile.minFormatScore;
+  const meetsTarget = observed >= profile.cutoffFormatScore;
+  return {
+    observed,
+    meetsMinimum,
+    meetsTarget,
+    meetsEffectiveCutoff: profile.upgradeAllowed ? meetsTarget : meetsMinimum,
+  };
+}
+
 export type DemoFilmQualityFacts = {
   target: Resolution;
   observed?: Resolution;
   nativeProfile?: DemoNativeFilmProfile | null;
   nativeQuality?: DemoNativeQuality;
+  declaredFormatScore?: number | null;
 };
 export type DemoFilmQuality = {
   source: string;
@@ -28,6 +58,7 @@ export type DemoFilmQuality = {
   observed: Resolution | null;
   nativeProfile?: DemoNativeFilmProfile | null;
   nativeQuality?: DemoNativeQuality;
+  formatScore?: DemoFormatScore;
   state: (typeof demoFilmQualityStates)[number];
 };
 
@@ -62,6 +93,16 @@ export function projectDemoFilmQuality(
         target,
         observed,
         state: classify(target, observed),
+        ...(fact.declaredFormatScore === undefined
+          ? {}
+          : {
+              formatScore: compareFormatScore(
+                integer32(fact.declaredFormatScore)
+                  ? fact.declaredFormatScore
+                  : null,
+                fact.nativeProfile,
+              ),
+            }),
         ...(fact.nativeProfile === undefined
           ? {}
           : { nativeProfile: fact.nativeProfile }),
@@ -128,6 +169,29 @@ export function readDemoFilmQuality(
         !nativeProfile)
     )
       return null;
+    const rawScore = "formatScore" in row ? row.formatScore : undefined;
+    let formatScore: DemoFormatScore | undefined;
+    if (rawScore !== undefined) {
+      if (
+        typeof rawScore !== "object" ||
+        rawScore === null ||
+        !(
+          "observed" in rawScore &&
+          "meetsMinimum" in rawScore &&
+          "meetsTarget" in rawScore &&
+          "meetsEffectiveCutoff" in rawScore
+        ) ||
+        (rawScore.observed !== null && !integer32(rawScore.observed))
+      )
+        return null;
+      formatScore = compareFormatScore(rawScore.observed, nativeProfile);
+      if (
+        rawScore.meetsMinimum !== formatScore.meetsMinimum ||
+        rawScore.meetsTarget !== formatScore.meetsTarget ||
+        rawScore.meetsEffectiveCutoff !== formatScore.meetsEffectiveCutoff
+      )
+        return null;
+    }
     seen.add(key);
     counts.set(source, count + 1);
     result.push({
@@ -138,6 +202,7 @@ export function readDemoFilmQuality(
       state,
       ...(nativeProfile === undefined ? {} : { nativeProfile }),
       ...(nativeQuality === undefined ? {} : { nativeQuality }),
+      ...(formatScore === undefined ? {} : { formatScore }),
     });
   }
   return result;
