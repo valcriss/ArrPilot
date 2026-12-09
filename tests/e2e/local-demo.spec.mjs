@@ -217,6 +217,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_source_health",
       "list_demo_missing_films",
       "list_demo_missing_episodes",
+      "search_demo_missing_media",
     ]);
     const data = await mcp(
       "tools/call",
@@ -278,6 +279,47 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         "Seuls les membres connus sont affichés. La liste peut être incomplète.",
       ),
     ).toBeVisible();
+    const filmFilters = page.getByRole("group", {
+      name: "Filtres des manquants",
+    });
+    await filmFilters
+      .getByLabel("Source", { exact: true })
+      .selectOption("radarr-west");
+    await filmFilters
+      .getByLabel("Statut", { exact: true })
+      .selectOption("unknown");
+    await filmFilters.getByLabel("Année du titre").selectOption("2026");
+    await filmFilters
+      .getByLabel("Surveillance", { exact: true })
+      .selectOption("true");
+    await filmFilters.getByLabel("Trier par date").selectOption("date-desc");
+    await expect(missingList.getByRole("listitem")).toHaveCount(1);
+    await expect(missingList).toContainText("L’Heure du phare");
+    await expect(mainCollection).toBeVisible();
+    const searchMissing = (args) => ({
+      name: "search_demo_missing_media",
+      arguments: args,
+    });
+    const filteredFilms = await mcp(
+      "tools/call",
+      searchMissing({
+        kind: "film",
+        source: "radarr-west",
+        state: "unknown",
+        year: 2026,
+        monitored: true,
+        sort: "date-desc",
+      }),
+      501,
+    );
+    expect(filteredFilms.result.structuredContent.rows).toEqual([
+      expect.objectContaining({
+        title: "L’Heure du phare",
+        source: "radarr-west",
+        state: "unknown",
+        date: null,
+      }),
+    ]);
     await page.getByText("Ouvrir les films manquants").click();
     const listMissing = { name: "list_demo_missing_films", arguments: {} };
     const webMissing = await (await page.request.get(missingPath)).json();
@@ -754,6 +796,52 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         endedWithKnownGaps: true,
       }),
     ]);
+    const episodeFilters = observerPage.getByRole("group", {
+      name: "Filtres des manquants",
+    });
+    await episodeFilters
+      .getByLabel("Surveillance", { exact: true })
+      .selectOption("false");
+    await expect(episodesList.getByRole("listitem")).toHaveCount(2);
+    const filteredEpisodes = await mcp(
+      "tools/call",
+      searchMissing({ kind: "episode", monitored: false }),
+      502,
+      observer.mcpToken,
+    );
+    expect(
+      filteredEpisodes.result.structuredContent.rows.map(
+        ({ mediaId, episode }) => [mediaId, episode],
+      ),
+    ).toEqual([
+      [21, 5],
+      [44, 1],
+    ]);
+    const hiddenMissing = await mcp(
+      "tools/call",
+      searchMissing({ kind: "episode", source: "sonarr-main" }),
+      503,
+      observer.mcpToken,
+    );
+    const unknownMissing = await mcp(
+      "tools/call",
+      searchMissing({ kind: "episode", source: "unknown" }),
+      504,
+      observer.mcpToken,
+    );
+    expect(hiddenMissing.result).toEqual(unknownMissing.result);
+    expect(hiddenMissing.result.structuredContent).toEqual({
+      asOf: "2026-12-09",
+      sources: [],
+      rows: [],
+    });
+    const invalidMissing = await mcp(
+      "tools/call",
+      searchMissing({ kind: "episode", year: 9999 }),
+      505,
+      observer.mcpToken,
+    );
+    expect(invalidMissing.result).not.toHaveProperty("structuredContent");
     const adminEpisodes = await (await page.request.get(episodesPath)).json();
     expect(adminEpisodes.sources).toContainEqual({
       id: "sonarr-offline",
@@ -1088,6 +1176,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", listMissing, 43)).result.structuredContent,
     ).toEqual(partialMissing);
+    const filteredOffline = await mcp(
+      "tools/call",
+      searchMissing({ kind: "film", source: "radarr-west" }),
+      506,
+    );
+    expect(filteredOffline.result.structuredContent).toEqual({
+      asOf: partialMissing.asOf,
+      sources: [{ id: "radarr-west", status: "unavailable" }],
+      rows: [],
+    });
     const monitored = ({ sources }) =>
       sources.find(({ id }) => id === "sonarr-offline");
     expect(monitored(duplicate).changes).toHaveLength(3);

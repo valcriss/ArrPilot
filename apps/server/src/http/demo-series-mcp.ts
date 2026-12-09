@@ -4,6 +4,9 @@ import {
   demoSourceIdPattern,
   demoMissingFilmStates,
   demoCollectionMemberStates,
+  filterDemoMissingRows,
+  projectDemoMissingFilms,
+  projectDemoMissingEpisodes,
   maxDemoCollectionMembers,
   maxDemoCollectionsPerSource,
   demoMissingEpisodeStates,
@@ -254,6 +257,32 @@ const missingEpisodesSchema = z.strictObject({
     )
     .max(maxDemoSources * 20),
 });
+const missingSearchSchema = z.strictObject({
+  asOf: z.iso.date(),
+  sources: z
+    .array(
+      z.strictObject({
+        id: sourceId,
+        status: z.enum(["available", "unavailable"]),
+      }),
+    )
+    .max(maxDemoSources),
+  rows: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        mediaId: z.int().positive(),
+        title: z.string().min(1).max(160),
+        year: z.int().min(1900).max(2200),
+        monitored: z.boolean(),
+        state: z.enum(demoMissingEpisodeStates),
+        date: z.iso.date().nullable(),
+        season: z.int().min(0).max(9999).nullable(),
+        episode: z.int().min(1).max(9999).nullable(),
+      }),
+    )
+    .max(maxDemoSources * maxDemoEpisodesPerSource),
+});
 function unavailable() {
   return {
     isError: true as const,
@@ -489,6 +518,58 @@ export function createDemoSeriesMcpHandler(
         async () => {
           const snapshot = await readMissingEpisodes();
           if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    if (readMissingFilms !== undefined && readMissingEpisodes !== undefined) {
+      server.registerTool(
+        "search_demo_missing_media",
+        {
+          description:
+            "Filter missing synthetic films or episodes already visible to the account. No release discovery or real services. Defaults to all states; use eligible for the default Web view. Date sort uses observed dates, unknown last.",
+          inputSchema: z.strictObject({
+            kind: z.enum(["film", "episode"]),
+            source: sourceId.optional(),
+            state: z.enum(demoMissingEpisodeStates).optional(),
+            monitored: z.boolean().optional(),
+            year: z.int().min(1900).max(2200).optional(),
+            sort: z.enum(["date-asc", "date-desc"]).optional(),
+          }),
+          outputSchema: missingSearchSchema,
+          annotations: {
+            title: "Filter known demo missing media",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ kind, source, state, monitored, year, sort }) => {
+          const report =
+            kind === "film"
+              ? await readMissingFilms()
+              : await readMissingEpisodes();
+          if (report === null) return unavailable();
+          const rows =
+            "collections" in report
+              ? projectDemoMissingFilms(report)
+              : projectDemoMissingEpisodes(report);
+          const snapshot = {
+            asOf: report.asOf,
+            sources: report.sources.filter(
+              ({ id }) => source === undefined || id === source,
+            ),
+            rows: filterDemoMissingRows(rows, {
+              ...(source === undefined ? {} : { source }),
+              ...(state === undefined ? {} : { state }),
+              ...(monitored === undefined ? {} : { monitored }),
+              ...(year === undefined ? {} : { year }),
+              ...(sort === undefined ? {} : { sort }),
+            }),
+          };
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,

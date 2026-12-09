@@ -149,6 +149,22 @@ fichier. L’absence de ce signal n’atteste pas que la série est complète.
 L’état et le signal sont disponibles dans `seriesStates` côté MCP. Une source
 inaccessible ne produit aucun état de série.
 
+## Filtrer les manquants dans la démo
+
+Les filtres portent sur les lignes : source, statut, surveillance effective
+et année du titre (de la série pour un épisode). Le tri facultatif utilise
+la date d’éligibilité du film ou de diffusion de l’épisode, avec les dates
+inconnues en dernier dans les deux sens. Les récapitulatifs de collections,
+de séries et de saisons ne suivent pas ces filtres.
+
+L’outil local `search_demo_missing_media` accepte `kind` (`film` ou
+`episode`), et facultativement `source`, `state`, `monitored`, `year`,
+`sort` (`date-asc` ou `date-desc`). Il montre tous les statuts par défaut :
+utiliser `state: "eligible"` pour retrouver la vue Web initiale. Un filtre
+sur une source inconnue ou non autorisée renvoie le même résultat vide ;
+une source autorisée mais indisponible garde son statut. Cette lecture ne
+lance aucune recherche de fichiers ou de versions.
+
 ## Vérifier l’état des sources fictives
 
 L’écran **Instances** affiche le dernier cycle de contrôle et distingue une

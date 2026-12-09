@@ -72,3 +72,10 @@ export {
   readDemoMissingEpisodes,
   type DemoMissingEpisodes,
 } from "./demo-missing-episodes.js";
+export {
+  filterDemoMissingRows,
+  projectDemoMissingFilms,
+  projectDemoMissingEpisodes,
+  type DemoMissingSearchQuery,
+  type DemoMissingSearchRow,
+} from "./demo-missing-query.js";
