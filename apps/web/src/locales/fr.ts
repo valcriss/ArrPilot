@@ -169,6 +169,10 @@ export default {
   demoMissingUpcoming: "À venir",
   demoMissingUnknown: "Date de disponibilité inconnue",
   demoMissingTransferUnknown: "Transfert non vérifié",
+  demoMissingWorks: "Films manquants par œuvre",
+  demoMissingWorksScope:
+    "Les filtres sélectionnent les œuvres. Toutes leurs copies observées et autorisées restent visibles.",
+  demoMissingWorksUnresolved: "Identité non confirmée",
   demoMissingCollectionsUnavailable: "Collections indisponibles :",
   demoMissingCollectionsEmpty: "Aucun membre de collection signalé :",
   demoMissingQueueUnavailable: "File de transfert indisponible :",

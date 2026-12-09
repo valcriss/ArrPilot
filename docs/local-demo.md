@@ -161,6 +161,14 @@ absent, et aucun total ne présume que la liste est exhaustive. Une source
 inaccessible ne produit aucune collection. Le résultat MCP expose
 `collections` avec les mêmes droits que le Web.
 
+La vue **Films manquants par œuvre** rassemble les copies d’un même film
+par identifiant TMDB non ambigu. Les filtres sélectionnent les œuvres sur la
+base des manquants visibles, puis la vue affiche leurs copies observées et
+autorisées avec leur état par instance. Elle ne modifie pas le compteur des
+manquants éligibles. Une copie sans identité confirmée reste distincte ;
+une instance inaccessible ou non autorisée n’ajoute aucune copie. Le MCP
+`list_demo_missing_films` expose les mêmes groupes dans `works`.
+
 Le bloc **Résolution des fichiers présents par source** compare uniquement
 une cible explicite du scénario (720p, 1080p ou 2160p) avec la résolution
 déclarée par le catalogue de fichiers Radarr sur cette instance, pas avec

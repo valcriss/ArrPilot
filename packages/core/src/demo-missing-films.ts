@@ -1,4 +1,10 @@
 import {
+  projectDemoMissingFilmWorks,
+  readDemoMissingFilmWorks,
+  type DemoMissingFilmWork,
+} from "./demo-missing-film-works.js";
+import type { DemoWorkCopy } from "./demo-library-identity.js";
+import {
   demoSourceIdPattern,
   maxDemoSources,
   type DemoLibraryResult,
@@ -83,6 +89,7 @@ export type DemoMissingFilms = {
   }[];
   rows: DemoMissingFilm[];
   collections: Collection[];
+  works?: DemoMissingFilmWork[];
   quality: DemoFilmQuality[];
 };
 export type DemoFilmReleaseEvidence = {
@@ -143,6 +150,7 @@ export function summarizeDemoMissingFilms(
   ) => readonly DemoGenre[] | undefined = () => undefined,
   queueFor: (source: string) => DemoQueueObservation | undefined = () =>
     undefined,
+  workCopies?: readonly DemoWorkCopy[],
 ): DemoMissingFilms | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingFilm[] = [];
@@ -230,6 +238,19 @@ export function summarizeDemoMissingFilms(
     sources,
     rows,
     collections,
+    ...(workCopies === undefined
+      ? {}
+      : {
+          works: projectDemoMissingFilmWorks(
+            rows,
+            workCopies,
+            new Set(
+              sources
+                .filter(({ status }) => status === "available")
+                .map(({ id }) => id),
+            ),
+          ),
+        }),
     quality: projectDemoFilmQuality(library, qualityFor),
   };
 }
@@ -378,7 +399,19 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     )
       return null;
   }
-  return { asOf: value.asOf, sources, rows, collections, quality };
+  const works =
+    "works" in value
+      ? readDemoMissingFilmWorks(value.works, rows, scope)
+      : undefined;
+  if (works === null) return null;
+  return {
+    asOf: value.asOf,
+    sources,
+    rows,
+    collections,
+    quality,
+    ...(works === undefined ? {} : { works }),
+  };
 }
 
 function readDateSources(

@@ -11,6 +11,7 @@ import {
   demoMissingDecisionReasons,
   demoCollectionMemberStates,
   demoCollectionObservations,
+  demoMissingWorkUnresolvedReasons,
   demoFilmResolutions,
   demoFilmQualityStates,
   filterDemoMissingRows,
@@ -224,6 +225,25 @@ const missingFilmsSchema = z.strictObject({
       }),
     )
     .max(maxDemoSources * maxDemoCollectionsPerSource),
+  works: z
+    .array(
+      z.strictObject({
+        tmdbId: z.int().positive().nullable(),
+        unresolved: z.enum(demoMissingWorkUnresolvedReasons).nullable(),
+        copies: z
+          .array(
+            z.strictObject({
+              source: sourceId,
+              film: mediaRow.extend({ hasFile: z.boolean() }),
+              state: z.enum([...demoMissingFilmStates, "present"]),
+            }),
+          )
+          .min(1)
+          .max(maxDemoSources * 20),
+      }),
+    )
+    .max(maxDemoSources * 20)
+    .optional(),
   quality: z
     .array(
       z.strictObject({
@@ -524,7 +544,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_films",
         {
           description:
-            "Read synthetic films with no file declared and eligibility evidence, plus source-local resolution checks on present files and collection read status and known members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
+            "Read synthetic films with no file declared and eligibility evidence and authorized copies grouped by TMDB work, plus source-local resolution checks on present files and collection read status and known members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
           inputSchema: z.strictObject({}),
           outputSchema: missingFilmsSchema,
           annotations: {

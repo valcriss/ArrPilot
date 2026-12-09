@@ -59,6 +59,10 @@ export {
 } from "./demo-queue-observation.js";
 export { demoGenres, isDemoGenre, type DemoGenre } from "./demo-genres.js";
 export {
+  demoMissingWorkUnresolvedReasons,
+  type DemoMissingFilmWork,
+} from "./demo-missing-film-works.js";
+export {
   demoMissingFilmsPath,
   demoMissingFilmStates,
   demoFilmMinimums,
