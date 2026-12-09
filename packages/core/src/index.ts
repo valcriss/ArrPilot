@@ -64,6 +64,7 @@ export {
   demoFilmMinimums,
   demoFilmDateSources,
   demoCollectionMemberStates,
+  demoCollectionObservations,
   maxDemoCollectionMembers,
   maxDemoCollectionsPerSource,
   summarizeDemoMissingFilms,

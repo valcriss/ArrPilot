@@ -167,6 +167,12 @@ function MissingResult({
   const unavailableQueues = state.sources.filter(
     ({ queueObservation }) => queueObservation === "unavailable",
   );
+  const emptyCollections = state.sources.filter(
+    ({ collectionsObservation }) => collectionsObservation === "empty",
+  );
+  const unavailableCollections = state.sources.filter(
+    ({ collectionsObservation }) => collectionsObservation === "unavailable",
+  );
   const unavailable = state.sources.filter(
     ({ status }) => status === "unavailable",
   );
@@ -300,6 +306,18 @@ function MissingResult({
       <p>{t("demoMissingSummariesUnfiltered")}</p>
       {state.quality !== undefined && state.quality.length > 0 && (
         <FilmQuality rows={state.quality} t={t} />
+      )}
+      {unavailableCollections.length > 0 && (
+        <p role="status">
+          {t("demoMissingCollectionsUnavailable")}{" "}
+          {unavailableCollections.map(({ id }) => id).join(", ")}
+        </p>
+      )}
+      {emptyCollections.length > 0 && (
+        <p role="status">
+          {t("demoMissingCollectionsEmpty")}{" "}
+          {emptyCollections.map(({ id }) => id).join(", ")}
+        </p>
       )}
       {state.collections !== undefined && state.collections.length > 0 && (
         <FilmCollections

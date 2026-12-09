@@ -149,7 +149,10 @@ introuvable ni version téléchargeable. Aucun média réel ou téléchargement.
 Les collections de films lisent les membres connus via le catalogue HTTP
 Radarr simulé. Le rapprochement TMDB est limité au catalogue de la même
 instance et aux identifiants non ambigus. Si la lecture des collections échoue,
-les observations des films restent disponibles.
+les observations des films restent disponibles. Le Web et le MCP séparent
+les collections lues avec membres connus (`observed`), la réponse réussie
+sans membre connu (`empty`) et la lecture en échec (`unavailable`). Aucun
+de ces états n’indique qu’un fichier manque.
 Les collections de films affichent les membres connus séparément pour chaque
 source. Fichier présent, manque éligible, date future ou inconnue et membre
 non observé restent distincts : une copie présente dans un Radarr ne remplace
