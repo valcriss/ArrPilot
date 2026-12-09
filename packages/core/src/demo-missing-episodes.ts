@@ -49,10 +49,17 @@ export type DemoSeasonCompleteness = {
 };
 export const demoSeriesLifecycles = ["ended", "continuing", "unknown"] as const;
 type Lifecycle = (typeof demoSeriesLifecycles)[number];
+export const demoEpisodeObservations = [
+  "observed",
+  "empty",
+  "unavailable",
+] as const;
+type EpisodeObservation = (typeof demoEpisodeObservations)[number];
 type SeriesState = {
   source: string;
   series: DemoSeries;
   lifecycle: Lifecycle;
+  episodesObservation: EpisodeObservation;
   endedWithKnownGaps: boolean;
 };
 export type DemoMissingEpisodes = {
@@ -132,7 +139,10 @@ function seasonCompleteness(
 export function summarizeDemoMissingEpisodes(
   library: DemoLibraryResult,
   asOf: string,
-  evidence: (source: string, id: number) => readonly DemoEpisodeFacts[],
+  evidence: (
+    source: string,
+    id: number,
+  ) => readonly DemoEpisodeFacts[] | undefined,
   lifecycleFor: (source: string, id: number) => Lifecycle | undefined = () =>
     undefined,
 ): DemoMissingEpisodes | null {
@@ -149,7 +159,14 @@ export function summarizeDemoMissingEpisodes(
     const seen = new Set<string>();
     for (const series of row.library.series) {
       const groups = new Map<number, DemoEpisodeFacts[]>();
-      for (const facts of evidence(source, series.id)) {
+      const episodes = evidence(source, series.id);
+      const episodesObservation =
+        episodes === undefined
+          ? "unavailable"
+          : episodes.length === 0
+            ? "empty"
+            : "observed";
+      for (const facts of episodes ?? []) {
         const { season, episode, monitored, inProgress } = facts;
         const key = series.id + ":" + season + ":" + episode;
         if (
@@ -189,6 +206,7 @@ export function summarizeDemoMissingEpisodes(
         source,
         series,
         lifecycle,
+        episodesObservation,
         endedWithKnownGaps:
           lifecycle === "ended" && seriesSeasons.some(hasKnownGaps),
       });
@@ -289,7 +307,12 @@ export function readDemoMissingEpisodes(
   }
   const seasons = readSeasons(value.seasons, scope);
   if (seasons === null) return null;
-  const seriesStates = readSeriesStates(value.seriesStates, scope, seasons);
+  const seriesStates = readSeriesStates(
+    value.seriesStates,
+    scope,
+    rows,
+    seasons,
+  );
   return seriesStates === null
     ? null
     : { asOf: value.asOf, sources, rows, seasons, seriesStates };
@@ -302,9 +325,10 @@ function hasKnownGaps(row: DemoSeasonCompleteness): boolean {
 function readSeriesStates(
   input: readonly unknown[],
   scope: ReadonlyMap<string, number>,
+  rows: DemoMissingEpisode[],
   seasons: DemoSeasonCompleteness[],
 ): SeriesState[] | null {
-  const keys = new Map<string, DemoSeries>();
+  const keys = new Map<string, SeriesState>();
   const knownGaps = new Set<string>();
   for (const row of seasons)
     if (hasKnownGaps(row)) knownGaps.add(row.source + ":" + row.series.id);
@@ -318,17 +342,21 @@ function readSeriesStates(
         "source" in row &&
         "series" in row &&
         "lifecycle" in row &&
+        "episodesObservation" in row &&
         "endedWithKnownGaps" in row
       )
     )
       return null;
-    const { source, lifecycle, endedWithKnownGaps } = row;
+    const { source, lifecycle, episodesObservation, endedWithKnownGaps } = row;
     if (
       typeof source !== "string" ||
       (scope.get(source) ?? -1) < 0 ||
       (lifecycle !== "ended" &&
         lifecycle !== "continuing" &&
-        lifecycle !== "unknown")
+        lifecycle !== "unknown") ||
+      (episodesObservation !== "observed" &&
+        episodesObservation !== "empty" &&
+        episodesObservation !== "unavailable")
     )
       return null;
     const series = readDemoSeriesResult({ series: [row.series] })?.series[0];
@@ -340,17 +368,25 @@ function readSeriesStates(
       endedWithKnownGaps !== (lifecycle === "ended" && knownGaps.has(key))
     )
       return null;
-    keys.set(key, series);
+    const state: SeriesState = {
+      source,
+      series,
+      lifecycle,
+      episodesObservation,
+      endedWithKnownGaps,
+    };
+    keys.set(key, state);
     counts.set(source, count + 1);
-    result.push({ source, series, lifecycle, endedWithKnownGaps });
+    result.push(state);
   }
-  for (const { source, series } of seasons) {
+  for (const { source, series } of [...rows, ...seasons]) {
     const known = keys.get(source + ":" + series.id);
     if (
       !known ||
-      known.title !== series.title ||
-      known.year !== series.year ||
-      known.monitored !== series.monitored
+      known.episodesObservation !== "observed" ||
+      known.series.title !== series.title ||
+      known.series.year !== series.year ||
+      known.series.monitored !== series.monitored
     )
       return null;
   }

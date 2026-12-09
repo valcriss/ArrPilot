@@ -17,6 +17,7 @@ import {
   maxDemoCollectionsPerSource,
   demoMissingEpisodeStates,
   demoSeriesLifecycles,
+  demoEpisodeObservations,
   maxDemoEpisodesPerSource,
   type DemoMissingEpisodes,
   type DemoMissingFilms,
@@ -271,6 +272,7 @@ const missingEpisodesSchema = z.strictObject({
         source: sourceId,
         series: mediaRow,
         lifecycle: z.enum(demoSeriesLifecycles),
+        episodesObservation: z.enum(demoEpisodeObservations),
         endedWithKnownGaps: z.boolean(),
       }),
     )
@@ -527,7 +529,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_episodes",
         {
           description:
-            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus explicit series lifecycle and ended series with observed gaps. Does not search for releases or download.",
+            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus series lifecycle, ended series with observed gaps, and per-series episode observation (observed, empty or unavailable). Does not search for releases or download.",
           inputSchema: z.strictObject({}),
           outputSchema: missingEpisodesSchema,
           annotations: {

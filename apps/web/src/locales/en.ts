@@ -223,6 +223,8 @@ export default {
   demoSeriesEnded: "Ended",
   demoSeriesContinuing: "Continuing",
   demoSeriesLifecycleUnknown: "Unknown airing status",
+  demoEpisodeCatalogueEmpty: "Episode list is empty",
+  demoEpisodeCatalogueUnavailable: "Episode list unavailable",
   demoSeriesEndedWithGaps: "Ended, missing episodes observed",
   demoSeasonCompleteness: "Completeness by season and source",
   demoSeasonNoObservations: "No seasons observed on accessible sources.",
