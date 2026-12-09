@@ -317,9 +317,15 @@ async function serveFixture({ includeObserver }) {
             nativeProfile,
             nativeQuality,
             declaredFormatScore,
+            matchedFormats,
           }) => [
             source + ":" + media.id,
-            { nativeProfile, nativeQuality, declaredFormatScore },
+            {
+              nativeProfile,
+              nativeQuality,
+              declaredFormatScore,
+              matchedFormats,
+            },
           ],
         ),
       );

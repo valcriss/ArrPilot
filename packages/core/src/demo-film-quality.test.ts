@@ -161,3 +161,35 @@ test("keeps a score without proof of a profile and rejects tampered comparisons"
     ).toBeNull();
   }
 });
+
+test("preserves observed, empty and unknown format lists independently of score and profile", () => {
+  const formats = [{ id: 4, name: "WEB" }];
+  const rows = projectDemoFilmQuality({ sources }, (source, id) =>
+    id === 31
+      ? {
+          target: 2160,
+          matchedFormats: source === "main" ? formats : [],
+          nativeProfile: null,
+        }
+      : id === 33
+        ? { target: 1080, matchedFormats: null }
+        : undefined,
+  );
+  expect(rows.map((row) => row.matchedFormats)).toEqual([formats, [], null]);
+  expect(rows[0]?.formatScore).toBeUndefined();
+  expect(readDemoFilmQuality(rows, scope, new Set())).toEqual(rows);
+  for (const bad of [
+    false,
+    [{ id: -1, name: "x" }],
+    [...formats, ...formats],
+    [{ id: 42, name: "x".repeat(161) }],
+  ]) {
+    expect(
+      readDemoFilmQuality(
+        [{ ...rows[0], matchedFormats: bad }],
+        scope,
+        new Set(),
+      ),
+    ).toBeNull();
+  }
+});

@@ -111,6 +111,11 @@ export {
   type DemoNativeFilmProfile,
 } from "./demo-native-film-profile.js";
 export {
+  maxDemoMatchedRadarrFormats,
+  readDemoMatchedRadarrFormats,
+  type DemoMatchedRadarrFormat,
+} from "./demo-matched-radarr-formats.js";
+export {
   demoFilmResolutions,
   demoFilmQualityStates,
   type DemoFilmQuality,

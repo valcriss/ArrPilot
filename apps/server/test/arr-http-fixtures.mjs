@@ -452,7 +452,17 @@ export async function readDemoFixtureSnapshot({
                   movieId: id,
                   path: "/fixture/private-movie-path.example",
                   quality: { quality: { id: 7, resolution: 1080 } },
-                  customFormatScore: -5,
+                  customFormatScore: recover ? 0 : -5,
+                  customFormats: recover
+                    ? []
+                    : [
+                        {
+                          id: 21,
+                          name: "WEB démo",
+                          specifications: "private-format-fixture",
+                        },
+                        { id: 34, name: "Audio démo" },
+                      ],
                 },
               ];
         const observed = await readLocalFixture(
@@ -485,6 +495,7 @@ export async function readDemoFixtureSnapshot({
           ...copy,
           ...(declaredResolution === undefined ? {} : { declaredResolution }),
           declaredFormatScore: file?.customFormatScore ?? null,
+          matchedFormats: file?.matchedFormats ?? null,
           nativeProfile: profile === undefined ? null : nativeProfile,
           nativeQuality: {
             id: id ?? null,

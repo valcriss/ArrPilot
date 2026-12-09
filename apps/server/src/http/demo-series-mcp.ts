@@ -15,6 +15,7 @@ import {
   demoFilmResolutions,
   demoFilmQualityStates,
   demoNativeQualityStates,
+  maxDemoMatchedRadarrFormats,
   filterDemoMissingRows,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
@@ -266,6 +267,19 @@ const missingFilmsSchema = z.strictObject({
           })
           .optional(),
 
+        matchedFormats: z
+          .array(
+            z.strictObject({
+              id: z.int().min(1).max(2147483647),
+              name: z.string().min(1).max(160),
+            }),
+          )
+          .max(maxDemoMatchedRadarrFormats)
+          .nullable()
+          .optional()
+          .describe(
+            "Formats declared for this file, not configured definitions. Empty means none declared; null means unverified.",
+          ),
         formatScore: z
           .strictObject({
             observed: z.int().min(-2147483648).max(2147483647).nullable(),

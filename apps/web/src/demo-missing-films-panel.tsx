@@ -879,6 +879,20 @@ function FilmQuality({
                 {nativeStatus[row.nativeQuality.state]}
               </>
             )}
+            {row.matchedFormats !== undefined && (
+              <>
+                <br />
+                {row.matchedFormats === null
+                  ? t("demoFilmMatchedFormatsUnknown")
+                  : row.matchedFormats.length === 0
+                    ? t("demoFilmMatchedFormatsEmpty")
+                    : t("demoFilmMatchedFormats", {
+                        title: row.matchedFormats
+                          .map(({ name }) => name)
+                          .join(", "),
+                      })}
+              </>
+            )}
             {row.formatScore !== undefined && (
               <>
                 <br />
