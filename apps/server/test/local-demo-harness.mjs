@@ -329,49 +329,40 @@ async function serveFixture({ includeObserver }) {
         (source, id) => filmQuality.get(source + ":" + id),
       );
     }
-    const episode = (episode, options = {}) => ({
-      episode,
-      season: 1,
-      monitored: true,
-      hasFile: false,
-      inProgress: false,
-      airedOn: "2026-12-09",
-      ...options,
-    });
-    const episodeEvidence = new Map([
-      [
-        "sonarr-east:21",
-        [
-          episode(1, { airedOn: "2026-11-29" }),
-          episode(2, { airedOn: "2026-12-12" }),
-          episode(3, { airedOn: undefined }),
-          episode(4, { inProgress: true }),
-          episode(5, { monitored: false }),
-          episode(6, { hasFile: true }),
-          episode(7),
-          episode(9, { hasFile: true }),
-          episode(1, { season: 2, airedOn: "2026-12-12" }),
-          episode(1, { season: 0 }),
-        ],
-      ],
-      ["sonarr-main:23", [episode(2)]],
-      ["sonarr-east:44", [episode(1)]],
-    ]);
+    const episodeTransfersInProgress = new Set(["sonarr-east:21:1:4"]);
     const lifecycles = new Map([
       ["sonarr-east:21", "continuing"],
       ["sonarr-east:44", "ended"],
       ["sonarr-main:23", "ended"],
     ]);
     async function readMissingEpisodes(userId) {
-      const library = await access.libraryFor(userId);
-      return library === null
-        ? null
-        : summarizeDemoMissingEpisodes(
-            library,
-            "2026-12-09",
-            (source, id) => episodeEvidence.get(source + ":" + id) ?? [],
-            (source, id) => lifecycles.get(source + ":" + id),
-          );
+      const observation = await access.observationFor(userId);
+      if (observation === null) return null;
+      const evidence = new Map(
+        observation.copies
+          .filter(({ kind }) => kind === "sonarr")
+          .map(({ source, media, episodeEvidence }) => [
+            source + ":" + media.id,
+            (episodeEvidence ?? []).map((episode) => ({
+              ...episode,
+              inProgress: episodeTransfersInProgress.has(
+                source +
+                  ":" +
+                  media.id +
+                  ":" +
+                  episode.season +
+                  ":" +
+                  episode.episode,
+              ),
+            })),
+          ]),
+      );
+      return summarizeDemoMissingEpisodes(
+        observation.library,
+        "2026-12-09",
+        (source, id) => evidence.get(source + ":" + id) ?? [],
+        (source, id) => lifecycles.get(source + ":" + id),
+      );
     }
     let refreshing = false;
     const fixtureHealth = {

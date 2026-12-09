@@ -75,6 +75,7 @@ export {
   summarizeDemoMissingEpisodes,
   readDemoMissingEpisodes,
   type DemoMissingEpisodes,
+  type DemoEpisodeFacts,
 } from "./demo-missing-episodes.js";
 export {
   filterDemoMissingRows,

@@ -1,3 +1,4 @@
+import { maxDemoEpisodesPerSource } from "@arrpilot/core";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -6,11 +7,13 @@ import { demoRadarrResponse } from "../dist/application/demo-radarr-fixture.js";
 import {
   createLocalArrHealthFixture,
   createLocalArrReadFixture,
+  createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import {
   projectDemoSonarrWorks,
   projectDemoRadarrWorks,
 } from "../dist/application/demo-work-projection.js";
+import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { collectDemoLibraries } from "../dist/application/demo-library-sources.js";
 
 async function readLocalFixture(
@@ -55,6 +58,45 @@ async function readLocalFixture(
     );
   }
 }
+
+const episode = (seriesId, episodeNumber, options = {}) => ({
+  seriesId,
+  episodeNumber,
+  seasonNumber: 1,
+  monitored: true,
+  hasFile: false,
+  airDate: "2026-12-09",
+  ...options,
+});
+
+const episodesBySeries = new Map([
+  [
+    "sonarr-east:21",
+    [
+      episode(21, 1, {
+        airDate: "2026-11-29",
+        airDateUtc: "2026-11-30T00:15:00Z",
+      }),
+      episode(21, 2, { airDate: "2026-12-12" }),
+      episode(21, 3, {
+        airDate: "2026-02-30",
+        airDateUtc: "2026-02-28T00:00:00Z",
+      }),
+      episode(21, 4),
+      episode(21, 5, { monitored: false }),
+      episode(21, 6, { hasFile: true }),
+      episode(21, 7, {
+        airDate: undefined,
+        airDateUtc: "2026-12-09T23:59:59Z",
+      }),
+      episode(21, 9, { hasFile: true }),
+      episode(21, 1, { seasonNumber: 2, airDate: "2026-12-12" }),
+      episode(21, 1, { seasonNumber: 0 }),
+    ],
+  ],
+  ["sonarr-main:23", [episode(23, 2)]],
+  ["sonarr-east:44", [episode(44, 1)]],
+]);
 
 export async function readDemoFixtureSnapshot({
   recover = false,
@@ -192,9 +234,52 @@ export async function readDemoFixtureSnapshot({
       }),
     );
   }
-  const copies = sources.flatMap(({ id, status }) =>
+  let copies = sources.flatMap(({ id, status }) =>
     status === "available" ? (evidence.get(id) ?? []) : [],
   );
+  // Episode failures do not erase a valid catalogue or imply a missing file.
+  const seriesCopies = copies.filter((copy) => copy.kind === "sonarr");
+  const episodeObservations = new Map();
+  const episodeCounts = new Map();
+  for (let cursor = 0; cursor < seriesCopies.length; cursor += 2) {
+    await Promise.all(
+      seriesCopies.slice(cursor, cursor + 2).map(async (copy) => {
+        const {
+          source,
+          media: { id },
+        } = copy;
+        const key = source + ":" + id;
+        const fixturePayload =
+          loseWest && key === "sonarr-main:23"
+            ? null
+            : (episodesBySeries.get(key) ?? []);
+        const observed = await readLocalFixture(
+          "/" + source,
+          "/api/v3/episode?seriesId=" + id,
+          fixturePayload,
+          (options) =>
+            createLocalSonarrEpisodeFixture(
+              id,
+              (value) => projectDemoSonarrEpisodes(id, value),
+              { ...options, timeoutMs: 500 },
+            ),
+        ).catch(() => undefined);
+        if (observed === undefined) return;
+        episodeObservations.set(copy, observed);
+        episodeCounts.set(
+          source,
+          (episodeCounts.get(source) ?? 0) + observed.length,
+        );
+      }),
+    );
+  }
+  copies = copies.map((copy) => {
+    const episodeEvidence = episodeObservations.get(copy);
+    return episodeEvidence === undefined ||
+      episodeCounts.get(copy.source) > maxDemoEpisodesPerSource
+      ? copy
+      : { ...copy, episodeEvidence };
+  });
   return {
     sources,
     copies,
