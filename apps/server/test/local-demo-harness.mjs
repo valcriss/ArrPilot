@@ -8,10 +8,11 @@ import { URL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { acquireStartupDatabase } from "@arrpilot/database";
-import { createSecretEnvelope } from "@arrpilot/security";
+import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
+import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { fixture } from "./bootstrap-fixture.mjs";
@@ -58,11 +59,18 @@ async function serveFixture() {
   const cleanup = [];
   let release;
   let login;
-  let mcp;
+  const handlers = new Map();
   let routes;
   let origin;
   const token = randomBytes(32).toString("base64url");
+  const limitedToken = randomBytes(32).toString("base64url");
   const expected = Buffer.from("Bearer " + token);
+  const expectedLimited = Buffer.from("Bearer " + limitedToken);
+  const observer = {
+    id: "fixture-observer",
+    email: "fixture.observer@example.invalid",
+    password: randomBytes(20).toString("base64url"),
+  };
   const server = createServer((request, response) => {
     if (request.url === "/mcp") {
       void serveMcp(request, response);
@@ -122,8 +130,13 @@ async function serveFixture() {
         (browserOrigin !== undefined && browserOrigin !== origin)
       )
         return reply(403);
-      if (auth.length !== expected.length || !timingSafeEqual(auth, expected))
-        return reply(401);
+      if (auth.length !== expected.length) return reply(401);
+      const adminMatch = timingSafeEqual(auth, expected);
+      const observerMatch = timingSafeEqual(auth, expectedLimited);
+      const mcp = handlers.get(
+        adminMatch ? "administrator" : observerMatch ? "observer" : "",
+      );
+      if (mcp === undefined) return reply(401);
       const declared = request.headers["content-length"];
       if (
         !declared ||
@@ -160,16 +173,14 @@ async function serveFixture() {
 
   try {
     const page = await assetsForFixture();
-    const { sources, works } = await readDemoFixtureSnapshot();
-    const readWorks = () => works;
-    const series = sources.find((source) => source.id === "sonarr-main");
-    const movies = sources.find((source) => source.id === "radarr-main");
-    if (series?.status !== "available" || movies?.status !== "available") {
-      throw new Error("Missing required demo library");
-    }
-    const readSeries = () => series.library;
-    const readMovies = () => movies.library;
-    const readLibrary = () => ({ sources });
+    const { sources, copies } = await readDemoFixtureSnapshot();
+    for (const id of ["sonarr-main", "radarr-main"])
+      if (
+        !sources.some(
+          (source) => source.id === id && source.status === "available",
+        )
+      )
+        throw new Error("Missing required demo library");
     const { file, input, withDb } = await fixture({
       after: (dispose) => cleanup.push(dispose),
     });
@@ -180,38 +191,72 @@ async function serveFixture() {
       "fixture-key",
       new Map([["fixture-key", randomBytes(32)]]),
     );
-    const recordId = "fixture-demo-factor";
     const enrolled = Date.now() - 90_000;
-    const secret = vault.seal(seed, {
-      purpose: "totp",
-      ownerId: admin.id,
-      recordId,
-    });
-    withDb((db) =>
-      db
-        .prepare(
-          "INSERT INTO totp_factors (id,user_id,secret_envelope,created_at_ms,confirmed_at_ms,last_accepted_step) VALUES (?,?,?,?,?,?)",
-        )
-        .run(
+    const observerHash = await hashPassword(observer.password);
+    withDb((db) => {
+      db.prepare(
+        "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,1,'observer',?)",
+      ).run(observer.id, observer.email, new Date(enrolled).toISOString());
+      db.prepare(
+        "INSERT INTO account_password_credentials (user_id,password_hash,updated_at_ms) VALUES (?,?,?)",
+      ).run(observer.id, observerHash, enrolled);
+      const insert = db.prepare(
+        "INSERT INTO totp_factors (id,user_id,secret_envelope,created_at_ms,confirmed_at_ms,last_accepted_step) VALUES (?,?,?,?,?,?)",
+      );
+      for (const [userId, recordId] of [
+        [admin.id, "fixture-demo-factor"],
+        [observer.id, "fixture-observer-factor"],
+      ]) {
+        const secret = vault.seal(seed, {
+          purpose: "totp",
+          ownerId: userId,
           recordId,
-          admin.id,
+        });
+        insert.run(
+          recordId,
+          userId,
           secret,
           enrolled,
           enrolled,
           Math.floor(enrolled / 30_000),
-        ),
-    );
+        );
+      }
+    });
+    const grants = new Map([
+      [admin.id, new Set(sources.map(({ id }) => id))],
+      [observer.id, new Set(["sonarr-east"])],
+    ]);
+    const access = createDemoLibraryAccess({
+      getScope: (userId) => grants.get(userId) ?? null,
+      readSources: (scope) => sources.filter(({ id }) => scope.has(id)),
+      readEvidence: (scope) => copies.filter(({ source }) => scope.has(source)),
+    });
+    if (typeof process.send === "function") {
+      process.on("message", (message) => {
+        if (message !== "revoke-fixture-observer") return;
+        grants.delete(observer.id);
+        process.send("fixture-observer-revoked");
+      });
+    }
     const lease = await acquireStartupDatabase(file);
     if (lease.status !== "verified")
       throw new Error("Demo database unavailable");
     release = lease.release;
     login = createPrivateWebLogin(lease, vault.open);
-    mcp = createDemoSeriesMcpHandler(
-      readSeries,
-      readMovies,
-      readLibrary,
-      readWorks,
-    );
+    for (const [role, userId] of [
+      ["administrator", admin.id],
+      ["observer", observer.id],
+    ]) {
+      handlers.set(
+        role,
+        createDemoSeriesMcpHandler(
+          () => access.seriesFor(userId),
+          () => access.moviesFor(userId),
+          () => access.libraryFor(userId),
+          () => access.worksFor(userId),
+        ),
+      );
+    }
     const listening = once(server, "listening");
     server.listen(0, "127.0.0.1");
     await listening;
@@ -221,10 +266,10 @@ async function serveFixture() {
       port,
       login,
       page,
-      readSeries,
-      readMovies,
-      readLibrary,
-      readWorks,
+      readSeries: access.seriesFor,
+      readMovies: access.moviesFor,
+      readLibrary: access.libraryFor,
+      readWorks: access.worksFor,
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });
@@ -239,17 +284,28 @@ async function serveFixture() {
         password: input.password,
         mcpUrl: origin + "/mcp",
         fixtureMcpToken: token,
+        ...(typeof process.send === "function"
+          ? {
+              fixtureObserver: {
+                email: observer.email,
+                password: observer.password,
+                mcpToken: limitedToken,
+              },
+            }
+          : {}),
       }) + "\n",
     );
     await stop.promise;
   } finally {
     server.closeAllConnections();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
-    await mcp?.close();
+    for (const handler of handlers.values()) await handler.close();
     await login?.close();
     await release?.();
     for (const dispose of cleanup.reverse()) await dispose();
     expected.fill(0);
+    expectedLimited.fill(0);
+    if (process.connected) process.disconnect();
   }
 }
 

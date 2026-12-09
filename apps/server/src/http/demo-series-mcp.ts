@@ -7,6 +7,7 @@ import {
   maxDemoSources,
   type DemoLibraryResult,
   type DemoMoviesResult,
+  type DemoSeriesResult,
   type DemoWorksResult,
 } from "@arrpilot/core";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
@@ -107,12 +108,19 @@ const libraryResultSchema = z.strictObject({
     .max(maxDemoSources),
 });
 
+function unavailable() {
+  return {
+    isError: true as const,
+    content: [{ type: "text" as const, text: "Demo library unavailable." }],
+  };
+}
+
 /** Unmounted. Hosts must apply their own transport and authorization policy. */
 export function createDemoSeriesMcpHandler(
-  readSeries = readDemoSeries,
-  readMovies?: () => DemoMoviesResult,
-  readLibrary?: () => DemoLibraryResult,
-  readWorks?: () => DemoWorksResult,
+  readSeries: () => DemoSeriesResult | null = readDemoSeries,
+  readMovies?: () => DemoMoviesResult | null,
+  readLibrary?: () => DemoLibraryResult | null,
+  readWorks?: () => DemoWorksResult | null,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -135,6 +143,7 @@ export function createDemoSeriesMcpHandler(
       },
       () => {
         const snapshot = readSeries();
+        if (snapshot === null) return unavailable();
         return {
           content: [
             {
@@ -163,6 +172,7 @@ export function createDemoSeriesMcpHandler(
         },
         () => {
           const snapshot = readMovies();
+          if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,
@@ -187,6 +197,7 @@ export function createDemoSeriesMcpHandler(
         },
         () => {
           const snapshot = readLibrary();
+          if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,
@@ -208,7 +219,9 @@ export function createDemoSeriesMcpHandler(
           },
         },
         ({ kind, source, title, after, limit }) => {
-          const snapshot = queryDemoLibrary(readLibrary(), {
+          const library = readLibrary();
+          if (library === null) return unavailable();
+          const snapshot = queryDemoLibrary(library, {
             kind,
             ...(source === undefined ? {} : { source }),
             ...(title === undefined ? {} : { title }),
@@ -249,6 +262,7 @@ export function createDemoSeriesMcpHandler(
         },
         () => {
           const snapshot = readWorks();
+          if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,

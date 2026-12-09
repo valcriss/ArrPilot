@@ -9,7 +9,6 @@ import {
   projectDemoRadarrWorks,
 } from "../dist/application/demo-work-projection.js";
 import { collectDemoLibraries } from "../dist/application/demo-library-sources.js";
-import { summarizeDemoWorks } from "@arrpilot/core";
 
 async function readLocalFixture(
   basePath,
@@ -128,6 +127,6 @@ export async function readDemoFixtureSnapshot() {
   );
   return {
     sources,
-    works: summarizeDemoWorks(copies, sources),
+    copies,
   };
 }

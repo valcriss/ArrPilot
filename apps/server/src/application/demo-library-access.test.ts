@@ -1,0 +1,117 @@
+import { expect, test, vi } from "vitest";
+import {
+  queryDemoLibrary,
+  type DemoSourceResult,
+  type DemoWorkCopy,
+} from "@arrpilot/core";
+import { createDemoLibraryAccess } from "./demo-library-access.js";
+
+const series = { id: 21, title: "Test", year: 2020, monitored: false };
+const sources: DemoSourceResult[] = [
+  {
+    id: "sonarr-main",
+    kind: "sonarr",
+    status: "available",
+    library: { series: [series] },
+  },
+  {
+    id: "sonarr-east",
+    kind: "sonarr",
+    status: "available",
+    library: { series: [series] },
+  },
+  { id: "sonarr-offline", kind: "sonarr", status: "unavailable" },
+  {
+    id: "radarr-main",
+    kind: "radarr",
+    status: "available",
+    library: { movies: [] },
+  },
+];
+const evidence: DemoWorkCopy[] = [
+  {
+    source: "sonarr-main",
+    kind: "sonarr",
+    media: series,
+    canonicalId: 20,
+    imdbId: "tt0000001",
+  },
+  {
+    source: "sonarr-east",
+    kind: "sonarr",
+    media: series,
+    canonicalId: 20,
+    imdbId: "tt0000002",
+  },
+];
+
+function fixture() {
+  const members = new Map([
+    ["limited", new Set(["sonarr-east"])],
+    ["all", new Set(sources.map(({ id }) => id))],
+    ["none", new Set<string>()],
+  ]);
+  const readSources = vi.fn<
+    (scope: ReadonlySet<string>) => readonly DemoSourceResult[]
+  >(() => sources);
+  const readEvidence = vi.fn<
+    (scope: ReadonlySet<string>) => readonly DemoWorkCopy[]
+  >(() => evidence);
+  return {
+    members,
+    readSources,
+    readEvidence,
+    access: createDemoLibraryAccess({
+      getScope: (id) => members.get(id) ?? null,
+      readSources,
+      readEvidence,
+    }),
+  };
+}
+
+test("unprovisioned or empty grants do not access the fixture cache", () => {
+  const { access, readSources, readEvidence } = fixture();
+  expect(access.libraryFor("unknown")).toBeNull();
+  expect(access.worksFor("unknown")).toBeNull();
+  expect(access.libraryFor("none")).toEqual({ sources: [] });
+  expect(access.worksFor("none")).toEqual({
+    sources: [],
+    works: [],
+    unresolved: [],
+  });
+  expect(readSources).not.toHaveBeenCalled();
+  expect(readEvidence).not.toHaveBeenCalled();
+});
+
+test("filters status, explicit queries, legacy tools and conflicts before grouping", () => {
+  const { access, readSources, readEvidence } = fixture();
+  const limited = access.libraryFor("limited")!;
+  expect(readSources).toHaveBeenLastCalledWith(new Set(["sonarr-east"]));
+  expect(limited.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
+  expect(
+    queryDemoLibrary(limited, { kind: "sonarr", source: "sonarr-offline" }),
+  ).toEqual(queryDemoLibrary(limited, { kind: "sonarr", source: "unknown" }));
+  expect(access.seriesFor("limited")).toBeNull();
+  expect(access.moviesFor("limited")).toBeNull();
+  expect(access.seriesFor("all")).toEqual({ series: [series] });
+  expect(access.moviesFor("all")).toEqual({ movies: [] });
+  expect(access.worksFor("all")?.unresolved).toHaveLength(2);
+  const works = access.worksFor("limited");
+  expect(readEvidence).toHaveBeenLastCalledWith(new Set(["sonarr-east"]));
+  expect(works?.unresolved).toEqual([]);
+  expect(works?.works[0]?.copies.map(({ source }) => source)).toEqual([
+    "sonarr-east",
+  ]);
+  expect(JSON.stringify(works)).not.toContain("sonarr-offline");
+});
+
+test("reevaluates scope on every read even with the same account", () => {
+  const { access, members, readSources } = fixture();
+  expect(access.libraryFor("limited")?.sources).toHaveLength(1);
+  members.get("limited")?.clear();
+  expect(access.libraryFor("limited")).toEqual({ sources: [] });
+  expect(access.worksFor("limited")?.works).toEqual([]);
+  expect(readSources).toHaveBeenCalledOnce();
+  members.delete("limited");
+  expect(access.libraryFor("limited")).toBeNull();
+});
