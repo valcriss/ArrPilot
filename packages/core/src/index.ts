@@ -102,6 +102,11 @@ export {
   type DemoMissingSearchRow,
 } from "./demo-missing-query.js";
 export {
+  demoProfileLabel,
+  readDemoNativeFilmProfile,
+  type DemoNativeFilmProfile,
+} from "./demo-native-film-profile.js";
+export {
   demoFilmResolutions,
   demoFilmQualityStates,
   type DemoFilmQuality,

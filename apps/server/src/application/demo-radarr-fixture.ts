@@ -7,6 +7,7 @@ export const demoRadarrResponse = [
     monitored: true,
     hasFile: true,
     tmdbId: 900031,
+    qualityProfileId: 7,
   },
   {
     id: 32,

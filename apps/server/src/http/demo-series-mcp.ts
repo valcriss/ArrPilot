@@ -258,6 +258,18 @@ const missingFilmsSchema = z.strictObject({
             "Resolution reported by the Radarr file catalogue; not measured. Null when unavailable or ambiguous.",
           ),
         state: z.enum(demoFilmQualityStates),
+        nativeProfile: z
+          .strictObject({
+            id: z.int().min(1).max(2147483647),
+            name: z.string().min(1).max(160),
+            cutoff: z.int().min(0).max(2147483647),
+            cutoffName: z.string().min(1).max(160).nullable(),
+            upgradeAllowed: z.boolean(),
+            minFormatScore: z.int().min(-2147483648).max(2147483647),
+            cutoffFormatScore: z.int().min(-2147483648).max(2147483647),
+          })
+          .nullable()
+          .optional(),
       }),
     )
     .max(maxDemoSources * 20),
@@ -567,7 +579,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_films",
         {
           description:
-            "Read synthetic films with no file declared and eligibility evidence and authorized copies grouped by TMDB work, plus source-local resolution checks on present files and collection read status and known members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
+            "Read synthetic films with no file declared and eligibility evidence and authorized copies grouped by TMDB work, plus source-local resolution checks and observed Radarr profile settings on present files and collection read status and known members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
           inputSchema: z.strictObject({}),
           outputSchema: missingFilmsSchema,
           annotations: {

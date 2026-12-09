@@ -185,6 +185,14 @@ rapprochement ne suppose pas de numérotation absolue ni de présence ailleurs :
 il ne change aucun compteur. Le résultat MCP des épisodes expose les mêmes
 comparaisons via le champ `comparisons`.
 
+Pour une copie dont la résolution est suivie, la démo peut afficher le
+profil natif Radarr lu séparément (nom, coupure, autorisation
+d’amélioration et seuils de score dans le MCP). Le profil est associé
+par identifiant dans la même instance que le film ; une lecture non
+vérifiée ne reprend pas un profil homonyme. La cible de résolution de
+démo et la coupure du profil sont deux informations distinctes. Cette
+lecture ne calcule pas encore la conformité native.
+
 Le bloc **Résolution des fichiers présents par source** compare uniquement
 une cible explicite du scénario (720p, 1080p ou 2160p) avec la résolution
 déclarée par le catalogue de fichiers Radarr sur cette instance, pas avec

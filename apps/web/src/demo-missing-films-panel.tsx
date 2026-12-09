@@ -840,6 +840,32 @@ function FilmQuality({
                 {t("demoFilmQualityObserved", { value: row.observed })}
               </>
             )}
+            {row.nativeProfile !== undefined && (
+              <>
+                <br />
+                {row.nativeProfile === null ? (
+                  t("demoFilmNativeProfileUnknown")
+                ) : (
+                  <>
+                    {t("demoFilmNativeProfile", {
+                      title: row.nativeProfile.name,
+                    })}
+                    {" · "}
+                    {t("demoFilmNativeCutoff", {
+                      title:
+                        row.nativeProfile.cutoffName ??
+                        "#" + row.nativeProfile.cutoff,
+                    })}
+                    {" · "}
+                    {t(
+                      row.nativeProfile.upgradeAllowed
+                        ? "demoFilmNativeUpgradesAllowed"
+                        : "demoFilmNativeUpgradesOff",
+                    )}
+                  </>
+                )}
+              </>
+            )}
           </li>
         ))}
       </ul>

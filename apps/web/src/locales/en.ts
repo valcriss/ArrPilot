@@ -247,6 +247,11 @@ export default {
   demoFilmQualityMeets: "Target resolution met",
   demoFilmQualityUnknown: "File resolution unknown",
   demoFilmQualityTarget: "Target: {{value}}p",
+  demoFilmNativeProfileUnknown: "Radarr profile unverified",
+  demoFilmNativeProfile: "Radarr profile: {{title}}",
+  demoFilmNativeCutoff: "Native cutoff: {{title}}",
+  demoFilmNativeUpgradesAllowed: "Upgrades enabled by profile",
+  demoFilmNativeUpgradesOff: "Upgrades disabled by profile",
   demoFilmQualityObserved: "Reported by Radarr: {{value}}p",
   demoFilmCollections: "Film collections by source",
   demoCollectionPartial:

@@ -1,3 +1,4 @@
+import { projectDemoRadarrNativeProfiles } from "../dist/application/demo-radarr-native-profiles.js";
 import { maxDemoEpisodesPerSource } from "@arrpilot/core";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -10,6 +11,7 @@ import {
   createLocalArrReadFixture,
   createLocalRadarrMovieFileFixture,
   createLocalRadarrCollectionFixture,
+  createLocalRadarrNativeProfileFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import {
@@ -341,6 +343,54 @@ export async function readDemoFixtureSnapshot({
         if (observed !== undefined) collections.set(id, observed);
       }),
   );
+  const nativeProfiles = new Map();
+  await Promise.all(
+    readable
+      .filter(({ kind }) => kind === "radarr")
+      .map(async ({ id }) => {
+        const main = id === "radarr-main";
+        const payload =
+          main && recover
+            ? null
+            : [
+                {
+                  id: 7,
+                  name: main ? "Profil Cinéma (démo)" : "Profil Ouest (démo)",
+                  cutoff: 1000,
+                  upgradeAllowed: main,
+                  minFormatScore: -10,
+                  cutoffFormatScore: 60,
+                  items: [
+                    {
+                      id: 1000,
+                      name: "BluRay ou WEB 1080p",
+                      quality: null,
+                      allowed: true,
+                      items: [
+                        {
+                          quality: { id: 7, name: "BluRay-1080p" },
+                          allowed: true,
+                          items: [],
+                        },
+                      ],
+                    },
+                  ],
+                  unrelated: "private-profile-fixture",
+                },
+              ];
+        const profiles = await readLocalFixture(
+          "/" + id,
+          "/api/v3/qualityprofile",
+          payload,
+          (options) =>
+            createLocalRadarrNativeProfileFixture(
+              projectDemoRadarrNativeProfiles,
+              { ...options, timeoutMs: 500 },
+            ),
+        ).catch(() => undefined);
+        if (profiles !== undefined) nativeProfiles.set(id, profiles);
+      }),
+  );
   // Episode failures do not erase a valid catalogue or imply a missing file.
   const seriesCopies = copies.filter((copy) => copy.kind === "sonarr");
   const episodeObservations = new Map();
@@ -423,9 +473,12 @@ export async function readDemoFixtureSnapshot({
     copies: copies.map((copy) => {
       if (copy.kind === "radarr") {
         const declaredResolution = resolutions.get(copy);
-        return declaredResolution === undefined
-          ? copy
-          : { ...copy, declaredResolution };
+        return {
+          ...copy,
+          ...(declaredResolution === undefined ? {} : { declaredResolution }),
+          nativeProfile:
+            nativeProfiles.get(copy.source)?.get(copy.nativeProfileId) ?? null,
+        };
       }
       const episodeEvidence = episodeObservations.get(copy);
       return episodeEvidence === undefined ||
