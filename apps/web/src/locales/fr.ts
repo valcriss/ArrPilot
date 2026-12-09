@@ -194,6 +194,14 @@ export default {
   demoMissingAgeUnavailable: "Non calculé",
   demoMissingAgeNote:
     "Le nombre de jours part de la date indiquée, pas de la date de disparition du fichier. Sur petit écran, fais défiler le tableau latéralement.",
+  demoFilmQuality: "Résolution des fichiers présents par source",
+  demoFilmQualityNote:
+    "Ces fichiers sont présents. Un écart de résolution ne compte pas comme un fichier manquant.",
+  demoFilmQualityBelow: "En dessous de la cible",
+  demoFilmQualityMeets: "Résolution cible atteinte",
+  demoFilmQualityUnknown: "Résolution du fichier inconnue",
+  demoFilmQualityTarget: "Cible : {{value}}p",
+  demoFilmQualityObserved: "Observée : {{value}}p",
   demoFilmCollections: "Collections de films par source",
   demoCollectionPartial:
     "Seuls les membres connus sont affichés. La liste peut être incomplète.",

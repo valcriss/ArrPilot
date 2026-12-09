@@ -24,6 +24,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   seasons?: DemoMissingEpisodes["seasons"];
   seriesStates?: DemoMissingEpisodes["seriesStates"];
   collections?: DemoMissingFilms["collections"];
+  quality?: DemoMissingFilms["quality"];
 };
 
 function projectReport(view: View, payload: unknown): Report | null {
@@ -255,6 +256,9 @@ function MissingResult({
         />
       )}
       <p>{t("demoMissingSummariesUnfiltered")}</p>
+      {state.quality !== undefined && state.quality.length > 0 && (
+        <FilmQuality rows={state.quality} t={t} />
+      )}
       {state.collections !== undefined && state.collections.length > 0 && (
         <FilmCollections
           collections={state.collections}
@@ -497,6 +501,46 @@ function FilmCollections({
           </section>
         );
       })}
+    </section>
+  );
+}
+
+function FilmQuality({
+  rows,
+  t,
+}: {
+  rows: DemoMissingFilms["quality"];
+  t: Copy;
+}) {
+  const title = t("demoFilmQuality");
+  const status = {
+    "below-target": t("demoFilmQualityBelow"),
+    "meets-target": t("demoFilmQualityMeets"),
+    unknown: t("demoFilmQualityUnknown"),
+  };
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      <p>{t("demoFilmQualityNote")}</p>
+      <ul aria-label={title}>
+        {rows.map((row) => (
+          <li key={row.source + ":" + row.film.id}>
+            <strong>{row.film.title}</strong>
+            {" · "}
+            {row.source}
+            {" · "}
+            {status[row.state]}
+            <br />
+            {t("demoFilmQualityTarget", { value: row.target })}
+            {row.observed !== null && (
+              <>
+                {" · "}
+                {t("demoFilmQualityObserved", { value: row.observed })}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

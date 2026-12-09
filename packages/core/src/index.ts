@@ -79,3 +79,8 @@ export {
   type DemoMissingSearchQuery,
   type DemoMissingSearchRow,
 } from "./demo-missing-query.js";
+export {
+  demoFilmResolutions,
+  demoFilmQualityStates,
+  type DemoFilmQuality,
+} from "./demo-film-quality.js";

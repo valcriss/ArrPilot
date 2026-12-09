@@ -66,6 +66,7 @@ test("date sort leaves unknown last in both directions and ties stable by source
     asOf,
     sources: [],
     collections: [],
+    quality: [],
     rows: [
       { source: "west", film, state: "eligible", eligibleOn: asOf },
       {
@@ -119,6 +120,7 @@ test("calendar days count from supplied dates only, never from title year or fut
     asOf: "2024-03-31",
     sources: [],
     collections: [],
+    quality: [],
     rows: [
       { source: "main", film, state: "eligible", eligibleOn: "2024-02-29" },
       { source: "main", film, state: "unknown", eligibleOn: null },
