@@ -246,33 +246,13 @@ function MissingResult({
       {rows.length === 0 ? (
         <p>{t("demoMissingEmpty")}</p>
       ) : (
-        <ul aria-label={title}>
-          {rows.map((row) => (
-            <li
-              key={
-                row.source +
-                ":" +
-                row.mediaId +
-                ":" +
-                row.season +
-                ":" +
-                row.episode
-              }
-            >
-              <strong>{rowTitle(row)}</strong>
-              {" · "}
-              {row.source}
-              {" · "}
-              {labels[row.state]}
-              {row.date !== null && (
-                <>
-                  {" · "}
-                  <time dateTime={row.date}>{row.date}</time>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+        <MissingMediaTable
+          rows={rows}
+          title={title}
+          view={view}
+          labels={labels}
+          t={t}
+        />
       )}
       <p>{t("demoMissingSummariesUnfiltered")}</p>
       {state.collections !== undefined && state.collections.length > 0 && (
@@ -289,6 +269,91 @@ function MissingResult({
         <SeasonCompleteness seasons={state.seasons} t={t} />
       )}
     </div>
+  );
+}
+
+function MissingMediaTable({
+  rows,
+  title,
+  view,
+  labels,
+  t,
+}: {
+  rows: Row[];
+  title: string;
+  view: View;
+  labels: Record<Row["state"], string>;
+  t: Copy;
+}) {
+  return (
+    <>
+      <p className="demo-missing-table-note">{t("demoMissingAgeNote")}</p>
+      <div
+        className="demo-missing-table-scroll"
+        role="region"
+        aria-label={title}
+        tabIndex={0}
+      >
+        <table className="demo-missing-table" aria-label={title}>
+          <thead>
+            <tr>
+              <th scope="col">{t("demoMissingTableTitle")}</th>
+              <th scope="col">{t("demoMissingSourceFilter")}</th>
+              <th scope="col">{t("demoMissingYearFilter")}</th>
+              <th scope="col">{t("demoMissingStateFilter")}</th>
+              <th scope="col">{t("demoMissingMonitoringFilter")}</th>
+              <th scope="col">
+                {t(
+                  view === "films"
+                    ? "demoMissingEligibilityDate"
+                    : "demoMissingAirDate",
+                )}
+              </th>
+              <th scope="col">{t("demoMissingDaysSinceDate")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr
+                key={
+                  row.source +
+                  ":" +
+                  row.mediaId +
+                  ":" +
+                  row.season +
+                  ":" +
+                  row.episode
+                }
+              >
+                <th scope="row">{rowTitle(row)}</th>
+                <td>{row.source}</td>
+                <td>{row.year}</td>
+                <td>{labels[row.state]}</td>
+                <td>
+                  {t(
+                    row.monitored
+                      ? "demoMissingMonitored"
+                      : "demoMissingUnmonitored",
+                  )}
+                </td>
+                <td>
+                  {row.date === null ? (
+                    t("demoMissingNoTableDate")
+                  ) : (
+                    <time dateTime={row.date}>{row.date}</time>
+                  )}
+                </td>
+                <td>
+                  {row.daysSinceKnownDate === null
+                    ? t("demoMissingAgeUnavailable")
+                    : row.daysSinceKnownDate}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

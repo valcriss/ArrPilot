@@ -1,5 +1,5 @@
 import type { DemoMissingEpisodes } from "./demo-missing-episodes.js";
-import type { DemoMissingFilms } from "./demo-missing-films.js";
+import { isDay, type DemoMissingFilms } from "./demo-missing-films.js";
 
 export type DemoMissingSearchRow = {
   source: string;
@@ -9,6 +9,7 @@ export type DemoMissingSearchRow = {
   monitored: boolean;
   state: DemoMissingEpisodes["rows"][number]["state"];
   date: string | null;
+  daysSinceKnownDate: number | null;
   season: number | null;
   episode: number | null;
 };
@@ -21,6 +22,11 @@ export type DemoMissingSearchQuery = {
   sort?: "date-asc" | "date-desc";
 };
 
+function daysSinceKnownDate(date: string | null, asOf: string): number | null {
+  if (!isDay(date) || !isDay(asOf) || date > asOf) return null;
+  return (Date.parse(asOf) - Date.parse(date)) / 86_400_000;
+}
+
 export function projectDemoMissingFilms(
   report: DemoMissingFilms,
 ): DemoMissingSearchRow[] {
@@ -32,6 +38,7 @@ export function projectDemoMissingFilms(
     monitored: film.monitored,
     state,
     date: eligibleOn,
+    daysSinceKnownDate: daysSinceKnownDate(eligibleOn, report.asOf),
     season: null,
     episode: null,
   }));
@@ -49,6 +56,8 @@ export function projectDemoMissingEpisodes(
       monitored: series.monitored && monitored,
       state,
       date: airedOn,
+      daysSinceKnownDate:
+        season === 0 ? null : daysSinceKnownDate(airedOn, report.asOf),
       season,
       episode,
     }),

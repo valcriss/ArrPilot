@@ -157,6 +157,12 @@ la date d’éligibilité du film ou de diffusion de l’épisode, avec les date
 inconnues en dernier dans les deux sens. Les récapitulatifs de collections,
 de séries et de saisons ne suivent pas ces filtres.
 
+Le tableau sépare titre, source, année, statut, surveillance, date connue
+et nombre de jours écoulés jusqu’à la date du scénario. Cet âge ne date pas
+la disparition d’un fichier. Les dates inconnues ou futures et les épisodes
+spéciaux n’ont pas d’âge calculé. Le MCP expose la même valeur dans
+`daysSinceKnownDate` (`null` lorsqu’elle n’est pas calculée).
+
 L’outil local `search_demo_missing_media` accepte `kind` (`film` ou
 `episode`), et facultativement `source`, `state`, `monitored`, `year`,
 `sort` (`date-asc` ou `date-desc`). Il montre tous les statuts par défaut :
