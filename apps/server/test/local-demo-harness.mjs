@@ -10,6 +10,7 @@ import { pipeline } from "node:stream/promises";
 import {
   recordDemoHealthChange,
   summarizeDemoMissingFilms,
+  summarizeDemoMissingEpisodes,
 } from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
@@ -54,7 +55,7 @@ async function assetsForFixture() {
   return {
     html: index.replace(
       '<div id="root"></div>',
-      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-instance-draft-fixture></div>',
+      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-missing-episodes-fixture data-instance-draft-fixture></div>',
     ),
     assets,
   };
@@ -311,6 +312,40 @@ async function serveFixture({ includeObserver }) {
             filmEvidence.get(source + ":" + id),
           );
     }
+    const episode = (episode, options = {}) => ({
+      episode,
+      season: 1,
+      monitored: true,
+      hasFile: false,
+      inProgress: false,
+      airedOn: "2026-12-09",
+      ...options,
+    });
+    const episodeEvidence = new Map([
+      [
+        "sonarr-east:21",
+        [
+          episode(1),
+          episode(2, { airedOn: "2026-12-12" }),
+          episode(3, { airedOn: undefined }),
+          episode(4, { inProgress: true }),
+          episode(5, { monitored: false }),
+          episode(6, { hasFile: true }),
+          episode(1, { season: 0 }),
+        ],
+      ],
+      ["sonarr-main:23", [episode(2)]],
+    ]);
+    async function readMissingEpisodes(userId) {
+      const library = await access.libraryFor(userId);
+      return library === null
+        ? null
+        : summarizeDemoMissingEpisodes(
+            library,
+            "2026-12-09",
+            (source, id) => episodeEvidence.get(source + ":" + id) ?? [],
+          );
+    }
     let refreshing = false;
     const fixtureHealth = {
       async read(userId) {
@@ -458,6 +493,7 @@ async function serveFixture({ includeObserver }) {
           () => access.worksFor(userId),
           () => fixtureHealth.read(userId),
           () => readMissingFilms(userId),
+          () => readMissingEpisodes(userId),
         ),
       );
     }
@@ -475,6 +511,7 @@ async function serveFixture({ includeObserver }) {
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
       readMissingFilms,
+      readMissingEpisodes,
       fixtureObserverAccess,
       fixtureHealth,
       drafts: {

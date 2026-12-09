@@ -170,4 +170,8 @@ export default {
   demoMissingUnknown: "Date de disponibilité inconnue",
   demoMissingTransferring: "Transfert ou import en cours",
   demoMissingEmpty: "Aucune copie dans cette sélection.",
+  demoMissingEpisodesOpen: "Ouvrir les épisodes manquants",
+  demoMissingEpisodesTitle: "Épisodes manquants par source",
+  demoMissingAirDateUnknown: "Date de diffusion inconnue",
+  demoMissingSpecial: "Épisode spécial",
 };

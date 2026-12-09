@@ -1,36 +1,89 @@
 import { Panel } from "@arrpilot/ui";
 import {
+  demoMissingEpisodesPath,
   demoMissingFilmsPath,
+  readDemoMissingEpisodes,
   readDemoMissingFilms,
+  type DemoMissingEpisodes,
   type DemoMissingFilms,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
 import type { Copy } from "./i18n";
 
-export function DemoMissingFilmsPanel({ t }: { t: Copy }) {
+type View = "films" | "episodes";
+type Row = Pick<DemoMissingEpisodes["rows"][number], "source" | "state"> & {
+  key: string;
+  title: string;
+  date: string | null;
+};
+type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & { rows: Row[] };
+
+function projectReport(view: View, payload: unknown): Report | null {
+  if (view === "films") {
+    const data = readDemoMissingFilms(payload);
+    return (
+      data && {
+        ...data,
+        rows: data.rows.map(({ film, source, state, eligibleOn }) => ({
+          key: source + ":" + film.id,
+          title: film.title,
+          date: eligibleOn,
+          source,
+          state,
+        })),
+      }
+    );
+  }
+  const data = readDemoMissingEpisodes(payload);
+  return (
+    data && {
+      ...data,
+      rows: data.rows.map(
+        ({ series, source, state, season, episode, airedOn }) => ({
+          key: source + ":" + series.id + ":" + season + ":" + episode,
+          title:
+            series.title +
+            " · S" +
+            String(season).padStart(2, "0") +
+            "E" +
+            String(episode).padStart(2, "0"),
+          date: airedOn,
+          source,
+          state,
+        }),
+      ),
+    }
+  );
+}
+
+export function DemoMissingMediaPanel({ t, view }: { t: Copy; view: View }) {
   const [open, setOpen] = useState(false);
   return (
     <details
       className="demo-works"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>{t("demoMissingOpen")}</summary>
-      {open && <MissingFilmsDetails t={t} />}
+      <summary>
+        {t(view === "films" ? "demoMissingOpen" : "demoMissingEpisodesOpen")}
+      </summary>
+      {open && <MissingDetails view={view} t={t} />}
     </details>
   );
 }
 
-function MissingFilmsDetails({ t }: { t: Copy }) {
-  const [state, setState] = useState<DemoMissingFilms | "error" | null>(null);
+function MissingDetails({ t, view }: { t: Copy; view: View }) {
+  const [state, setState] = useState<Report | "error" | null>(null);
   const [all, setAll] = useState(false);
+  const title = t(
+    view === "films" ? "demoMissingTitle" : "demoMissingEpisodesTitle",
+  );
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(demoMissingFilmsPath, {
-      signal: controller.signal,
-      cache: "no-store",
-    })
+    const path =
+      view === "films" ? demoMissingFilmsPath : demoMissingEpisodesPath;
+    void fetch(path, { signal: controller.signal, cache: "no-store" })
       .then(async (response) =>
-        response.ok ? readDemoMissingFilms(await response.json()) : null,
+        response.ok ? projectReport(view, await response.json()) : null,
       )
       .then(
         (result) => {
@@ -41,45 +94,51 @@ function MissingFilmsDetails({ t }: { t: Copy }) {
         },
       );
     return () => controller.abort();
-  }, []);
+  }, [view]);
   const labels = {
     eligible: t("demoMissingEligible"),
     unmonitored: t("demoMissingUnmonitored"),
     upcoming: t("demoMissingUpcoming"),
-    unknown: t("demoMissingUnknown"),
+    unknown: t(
+      view === "films" ? "demoMissingUnknown" : "demoMissingAirDateUnknown",
+    ),
     "in-progress": t("demoMissingTransferring"),
+    special: t("demoMissingSpecial"),
   };
   return (
-    <Panel title={t("demoMissingTitle")} note={t("demoMissingNote")}>
+    <Panel title={title} note={t("demoMissingNote")}>
       {state === null ? (
         <p role="status">{t("demoWorksLoading")}</p>
       ) : state === "error" ? (
         <p role="alert">{t("demoWorksError")}</p>
       ) : (
-        <MissingFilmsResult
+        <MissingResult
           state={state}
           labels={labels}
           all={all}
           setAll={setAll}
           t={t}
+          title={title}
         />
       )}
     </Panel>
   );
 }
 
-function MissingFilmsResult({
+function MissingResult({
   state,
   labels,
   all,
   setAll,
   t,
+  title,
 }: {
-  state: DemoMissingFilms;
-  labels: Record<DemoMissingFilms["rows"][number]["state"], string>;
+  state: Report;
+  labels: Record<Row["state"], string>;
   all: boolean;
   setAll: (all: boolean) => void;
   t: Copy;
+  title: string;
 }) {
   const eligible = state.rows.filter((row) => row.state === "eligible");
   const unavailable = state.sources.filter(
@@ -109,18 +168,18 @@ function MissingFilmsResult({
       {rows.length === 0 ? (
         <p>{t("demoMissingEmpty")}</p>
       ) : (
-        <ul aria-label={t("demoMissingTitle")}>
-          {rows.map(({ source, film, state, eligibleOn }) => (
-            <li key={source + ":" + film.id}>
-              <strong>{film.title}</strong>
+        <ul aria-label={title}>
+          {rows.map(({ key, title, source, state, date }) => (
+            <li key={key}>
+              <strong>{title}</strong>
               {" · "}
               {source}
               {" · "}
               {labels[state]}
-              {eligibleOn !== null && (
+              {date !== null && (
                 <>
                   {" · "}
-                  <time dateTime={eligibleOn}>{eligibleOn}</time>
+                  <time dateTime={date}>{date}</time>
                 </>
               )}
             </li>

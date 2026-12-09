@@ -3,6 +3,9 @@ import { z } from "zod/v4";
 import {
   demoSourceIdPattern,
   demoMissingFilmStates,
+  demoMissingEpisodeStates,
+  maxDemoEpisodesPerSource,
+  type DemoMissingEpisodes,
   type DemoMissingFilms,
   demoLibraryCursorPattern,
   queryDemoLibrary,
@@ -177,6 +180,31 @@ const missingFilmsSchema = z.strictObject({
     )
     .max(maxDemoSources * 20),
 });
+const missingEpisodesSchema = z.strictObject({
+  asOf: z.iso.date(),
+  sources: z
+    .array(
+      z.strictObject({
+        id: sourceId,
+        status: z.enum(["available", "unavailable"]),
+      }),
+    )
+    .max(maxDemoSources),
+  rows: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        series: mediaRow,
+        season: z.int().min(0).max(9999),
+        episode: z.int().min(1).max(9999),
+        monitored: z.boolean(),
+        inProgress: z.boolean(),
+        state: z.enum(demoMissingEpisodeStates),
+        airedOn: z.iso.date().nullable(),
+      }),
+    )
+    .max(maxDemoSources * maxDemoEpisodesPerSource),
+});
 function unavailable() {
   return {
     isError: true as const,
@@ -194,6 +222,7 @@ export function createDemoSeriesMcpHandler(
   readWorks?: DemoReader<DemoWorksResult>,
   readHealth?: DemoReader<DemoHealthResult>,
   readMissingFilms?: DemoReader<DemoMissingFilms>,
+  readMissingEpisodes?: DemoReader<DemoMissingEpisodes>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -385,6 +414,31 @@ export function createDemoSeriesMcpHandler(
         },
         async () => {
           const snapshot = await readMissingFilms();
+          if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    if (readMissingEpisodes !== undefined) {
+      server.registerTool(
+        "list_demo_missing_episodes",
+        {
+          description:
+            "Read synthetic episodes with a declared missing file. Supports effective monitoring, known air date, specials and active transfer; does not search for releases or download.",
+          inputSchema: z.strictObject({}),
+          outputSchema: missingEpisodesSchema,
+          annotations: {
+            title: "List missing demo episodes",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async () => {
+          const snapshot = await readMissingEpisodes();
           if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],

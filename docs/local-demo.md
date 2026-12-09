@@ -115,6 +115,16 @@ inaccessible ne contribue pas au comptage et n’est pas assimilée à une
 médiathèque vide. Une absence déclarée n’implique ni fichier physiquement
 introuvable ni version téléchargeable. Aucun média réel ou téléchargement.
 
+## Examiner les épisodes manquants
+
+Dans **Séries**, ouvre **Ouvrir les épisodes manquants**. Le scénario compte les
+épisodes dont le fichier est déclaré absent, déjà diffusés à la date du
+scénario, effectivement surveillés et hors transfert ou import. Un épisode
+sans date de diffusion ou de saison 0 (spécial) est consultable mais n’entre
+pas dans le nombre éligible. Une source en panne n’est pas assimilée à une
+liste vide. L’outil MCP local `list_demo_missing_episodes` fournit les mêmes
+observations sous les mêmes droits. Aucune recherche n’est déclenchée.
+
 ## Vérifier l’état des sources fictives
 
 L’écran **Instances** affiche le dernier cycle de contrôle et distingue une

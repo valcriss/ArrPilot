@@ -10,7 +10,7 @@ import {
   type Message,
 } from "./i18n";
 
-import { DemoMissingFilmsPanel } from "./demo-missing-films-panel";
+import { DemoMissingMediaPanel } from "./demo-missing-films-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
 import { DemoCataloguePanel } from "./demo-series-panel";
@@ -107,6 +107,7 @@ export function App({
   libraryFixture = false,
   healthFixture = false,
   missingFilmsFixture = false,
+  missingEpisodesFixture = false,
   instanceDraftFixture = false,
 }: {
   sonarrFixture?: boolean;
@@ -114,6 +115,7 @@ export function App({
   libraryFixture?: boolean;
   healthFixture?: boolean;
   missingFilmsFixture?: boolean;
+  missingEpisodesFixture?: boolean;
   instanceDraftFixture?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
@@ -389,7 +391,14 @@ export function App({
                 </label>
               </div>
               {missingFilmsFixture && fixtureMoviesPage && (
-                <DemoMissingFilmsPanel t={t} />
+                <DemoMissingMediaPanel key="missing-films" view="films" t={t} />
+              )}
+              {missingEpisodesFixture && fixtureSeriesPage && (
+                <DemoMissingMediaPanel
+                  key="missing-episodes"
+                  view="episodes"
+                  t={t}
+                />
               )}
               {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
                 <DemoWorksPanel

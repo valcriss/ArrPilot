@@ -9,6 +9,8 @@ import { z } from "zod";
 import {
   demoLibraryPath,
   demoMissingFilmsPath,
+  demoMissingEpisodesPath,
+  type DemoMissingEpisodes,
   type DemoMissingFilms,
   demoHealthPath,
   type DemoHealthResult,
@@ -230,6 +232,9 @@ export function createLocalWebLoginRoutes(
         input: z.infer<typeof draftInput>,
       ) => Promise<ArrDraft | null>;
     }>;
+    readMissingEpisodes?: (
+      userId: string,
+    ) => Promise<DemoMissingEpisodes | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
     fixtureHealth?: Readonly<{
       read: (userId: string) => Promise<DemoHealthResult | null>;
@@ -260,6 +265,7 @@ export function createLocalWebLoginRoutes(
     readLibrary,
     readWorks,
     readMissingFilms,
+    readMissingEpisodes,
     drafts,
     fixtureObserverAccess,
     fixtureHealth,
@@ -663,7 +669,8 @@ export function createLocalWebLoginRoutes(
           request.url === demoMoviesPath ||
           request.url === demoLibraryPath ||
           request.url === demoLibraryWorksPath ||
-          request.url === demoMissingFilmsPath)
+          request.url === demoMissingFilmsPath ||
+          request.url === demoMissingEpisodesPath)
       ) {
         const token = cookies.read("session", request.rawHeaders);
         const session = token === null ? null : await resolveSession(token);
@@ -678,7 +685,9 @@ export function createLocalWebLoginRoutes(
                   ? readWorks
                   : request.url === demoMissingFilmsPath
                     ? readMissingFilms
-                    : readLibrary;
+                    : request.url === demoMissingEpisodesPath
+                      ? readMissingEpisodes
+                      : readLibrary;
           const data = await reader?.(session.userId);
           return data == null
             ? reply(response, 404)
