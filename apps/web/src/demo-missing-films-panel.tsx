@@ -2,6 +2,13 @@ import { Panel } from "@arrpilot/ui";
 import {
   demoMissingEpisodesPath,
   demoMissingFilmsPath,
+  demoMissingEpisodeStates,
+  demoMissingFilmStates,
+  filterDemoMissingRows,
+  projectDemoMissingFilms,
+  projectDemoMissingEpisodes,
+  type DemoMissingSearchQuery,
+  type DemoMissingSearchRow,
   readDemoMissingEpisodes,
   readDemoMissingFilms,
   type DemoMissingEpisodes,
@@ -11,11 +18,7 @@ import { useEffect, useState } from "react";
 import type { Copy } from "./i18n";
 
 type View = "films" | "episodes";
-type Row = Pick<DemoMissingEpisodes["rows"][number], "source" | "state"> & {
-  key: string;
-  title: string;
-  date: string | null;
-};
+type Row = DemoMissingSearchRow;
 type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   rows: Row[];
   seasons?: DemoMissingEpisodes["seasons"];
@@ -26,39 +29,20 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
 function projectReport(view: View, payload: unknown): Report | null {
   if (view === "films") {
     const data = readDemoMissingFilms(payload);
-    return (
-      data && {
-        ...data,
-        rows: data.rows.map(({ film, source, state, eligibleOn }) => ({
-          key: source + ":" + film.id,
-          title: film.title,
-          date: eligibleOn,
-          source,
-          state,
-        })),
-      }
-    );
+    return data && { ...data, rows: projectDemoMissingFilms(data) };
   }
   const data = readDemoMissingEpisodes(payload);
-  return (
-    data && {
-      ...data,
-      rows: data.rows.map(
-        ({ series, source, state, season, episode, airedOn }) => ({
-          key: source + ":" + series.id + ":" + season + ":" + episode,
-          title:
-            series.title +
-            " · S" +
-            String(season).padStart(2, "0") +
-            "E" +
-            String(episode).padStart(2, "0"),
-          date: airedOn,
-          source,
-          state,
-        }),
-      ),
-    }
-  );
+  return data && { ...data, rows: projectDemoMissingEpisodes(data) };
+}
+
+function rowTitle(row: Row): string {
+  return row.season === null
+    ? row.title
+    : row.title +
+        " · S" +
+        String(row.season).padStart(2, "0") +
+        "E" +
+        String(row.episode).padStart(2, "0");
 }
 
 export function DemoMissingMediaPanel({ t, view }: { t: Copy; view: View }) {
@@ -78,7 +62,6 @@ export function DemoMissingMediaPanel({ t, view }: { t: Copy; view: View }) {
 
 function MissingDetails({ t, view }: { t: Copy; view: View }) {
   const [state, setState] = useState<Report | "error" | null>(null);
-  const [all, setAll] = useState(false);
   const title = t(
     view === "films" ? "demoMissingTitle" : "demoMissingEpisodesTitle",
   );
@@ -120,8 +103,7 @@ function MissingDetails({ t, view }: { t: Copy; view: View }) {
         <MissingResult
           state={state}
           labels={labels}
-          all={all}
-          setAll={setAll}
+          view={view}
           t={t}
           title={title}
         />
@@ -133,23 +115,44 @@ function MissingDetails({ t, view }: { t: Copy; view: View }) {
 function MissingResult({
   state,
   labels,
-  all,
-  setAll,
+  view,
   t,
   title,
 }: {
   state: Report;
   labels: Record<Row["state"], string>;
-  all: boolean;
-  setAll: (all: boolean) => void;
+  view: View;
   t: Copy;
   title: string;
 }) {
-  const eligible = state.rows.filter((row) => row.state === "eligible");
+  const [all, setAll] = useState(false);
+  const [source, setSource] = useState("");
+  const [selectedState, setSelectedState] = useState("");
+  const [year, setYear] = useState("");
+  const [monitoring, setMonitoring] = useState("");
+  const [sort, setSort] = useState("");
+  const statuses =
+    view === "films" ? demoMissingFilmStates : demoMissingEpisodeStates;
+  const status = statuses.find((value) => value === selectedState);
+  const years = [...new Set(state.rows.map((row) => row.year))].sort(
+    (a, b) => b - a,
+  );
+  const query: DemoMissingSearchQuery = {
+    ...(source === "" ? {} : { source }),
+    ...(year === "" ? {} : { year: Number(year) }),
+    ...(monitoring === "" ? {} : { monitored: monitoring === "true" }),
+    ...(sort === "date-asc" || sort === "date-desc" ? { sort } : {}),
+    ...(!all
+      ? { state: "eligible" as const }
+      : status === undefined
+        ? {}
+        : { state: status }),
+  };
+  const rows = filterDemoMissingRows(state.rows, query);
+  const eligible = rows.filter((row) => row.state === "eligible");
   const unavailable = state.sources.filter(
     ({ status }) => status === "unavailable",
   );
-  const rows = all ? state.rows : eligible;
   return (
     <div>
       <p>
@@ -161,36 +164,117 @@ function MissingResult({
           {unavailable.map(({ id }) => id).join(", ")}
         </p>
       )}
+      <fieldset className="demo-missing-filters">
+        <legend>{t("demoMissingFilters")}</legend>
+        <label>
+          {t("demoMissingSourceFilter")}{" "}
+          <select
+            value={source}
+            onChange={(event) => setSource(event.target.value)}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            {state.sources.map(({ id }) => (
+              <option key={id}>{id}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("demoMissingStateFilter")}{" "}
+          <select
+            value={all ? selectedState : "eligible"}
+            onChange={(event) => {
+              const value = event.target.value;
+              setSelectedState(value);
+              setAll(value !== "eligible");
+            }}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            {statuses.map((status) => (
+              <option value={status} key={status}>
+                {labels[status]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("demoMissingYearFilter")}{" "}
+          <select
+            value={year}
+            onChange={(event) => setYear(event.target.value)}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            {years.map((year) => (
+              <option key={year}>{year}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("demoMissingMonitoringFilter")}{" "}
+          <select
+            value={monitoring}
+            onChange={(event) => setMonitoring(event.target.value)}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            <option value="true">{t("demoMissingMonitored")}</option>
+            <option value="false">{t("demoMissingUnmonitored")}</option>
+          </select>
+        </label>
+        <label>
+          {t("demoMissingSortFilter")}{" "}
+          <select
+            value={sort}
+            onChange={(event) => setSort(event.target.value)}
+          >
+            <option value="">{t("demoMissingDefaultSort")}</option>
+            <option value="date-asc">{t("demoMissingOldestFirst")}</option>
+            <option value="date-desc">{t("demoMissingNewestFirst")}</option>
+          </select>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={all}
+            onChange={(event) => {
+              setAll(event.target.checked);
+              setSelectedState("");
+            }}
+          />{" "}
+          {t("demoMissingShowAll")}
+        </label>
+      </fieldset>
       <p>{t("demoMissingCount", { value: eligible.length })}</p>
-      <label>
-        <input
-          type="checkbox"
-          checked={all}
-          onChange={(event) => setAll(event.target.checked)}
-        />{" "}
-        {t("demoMissingShowAll")}
-      </label>
       {rows.length === 0 ? (
         <p>{t("demoMissingEmpty")}</p>
       ) : (
         <ul aria-label={title}>
-          {rows.map(({ key, title, source, state, date }) => (
-            <li key={key}>
-              <strong>{title}</strong>
+          {rows.map((row) => (
+            <li
+              key={
+                row.source +
+                ":" +
+                row.mediaId +
+                ":" +
+                row.season +
+                ":" +
+                row.episode
+              }
+            >
+              <strong>{rowTitle(row)}</strong>
               {" · "}
-              {source}
+              {row.source}
               {" · "}
-              {labels[state]}
-              {date !== null && (
+              {labels[row.state]}
+              {row.date !== null && (
                 <>
                   {" · "}
-                  <time dateTime={date}>{date}</time>
+                  <time dateTime={row.date}>{row.date}</time>
                 </>
               )}
             </li>
           ))}
         </ul>
       )}
+      <p>{t("demoMissingSummariesUnfiltered")}</p>
       {state.collections !== undefined && state.collections.length > 0 && (
         <FilmCollections
           collections={state.collections}
