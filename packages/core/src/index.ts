@@ -60,3 +60,11 @@ export {
   readDemoMissingFilms,
   type DemoMissingFilms,
 } from "./demo-missing-films.js";
+export {
+  demoMissingEpisodesPath,
+  demoMissingEpisodeStates,
+  maxDemoEpisodesPerSource,
+  summarizeDemoMissingEpisodes,
+  readDemoMissingEpisodes,
+  type DemoMissingEpisodes,
+} from "./demo-missing-episodes.js";

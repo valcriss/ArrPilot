@@ -32,6 +32,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const worksPath = libraryPath + "/works";
     const healthPath = libraryPath + "/health";
     const missingPath = libraryPath + "/missing-films";
+    const episodesPath = libraryPath + "/missing-episodes";
+    expect((await request.get(episodesPath)).status()).toBe(401);
     expect((await request.get(missingPath)).status()).toBe(401);
     expect((await request.get(healthPath)).status()).toBe(401);
     expect((await request.get(worksPath)).status()).toBe(401);
@@ -214,6 +216,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_library_works",
       "list_demo_source_health",
       "list_demo_missing_films",
+      "list_demo_missing_episodes",
     ]);
     const data = await mcp(
       "tools/call",
@@ -664,6 +667,45 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await observed.get(path)).status()).toBe(404);
     expect((await observed.get(moviesPath)).status()).toBe(404);
 
+    await observerPage
+      .getByRole("button", { name: "Séries", exact: true })
+      .click();
+    await observerPage.getByText("Ouvrir les épisodes manquants").click();
+    const episodesList = observerPage.getByRole("list", {
+      name: "Épisodes manquants par source",
+    });
+    await expect(episodesList.getByRole("listitem")).toHaveCount(1);
+    await expect(episodesList).toContainText("Les Archives de l’Est · S01E01");
+    await observerPage.getByLabel("Inclure les copies non éligibles").check();
+    await expect(episodesList.getByRole("listitem")).toHaveCount(6);
+    for (const reason of [
+      "Épisode spécial",
+      "Non surveillé",
+      "À venir",
+      "Date de diffusion inconnue",
+      "Transfert ou import en cours",
+    ])
+      await expect(episodesList).toContainText(reason);
+    const listEpisodes = { name: "list_demo_missing_episodes", arguments: {} };
+    const observerEpisodes = await (await observed.get(episodesPath)).json();
+    expect(observerEpisodes.sources.map(({ id }) => id)).toEqual([
+      "sonarr-east",
+    ]);
+    expect(
+      (await mcp("tools/call", listEpisodes, 44, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual(observerEpisodes);
+    const adminEpisodes = await (await page.request.get(episodesPath)).json();
+    expect(adminEpisodes.sources).toContainEqual({
+      id: "sonarr-offline",
+      status: "unavailable",
+    });
+    expect(
+      adminEpisodes.rows.some(({ source }) => source === "sonarr-offline"),
+    ).toBe(false);
+    expect(adminEpisodes.rows).toContainEqual(
+      expect.objectContaining({ source: "sonarr-main", state: "unmonitored" }),
+    );
     const listWorks = { name: "list_demo_library_works", arguments: {} };
     const observerWorks = await mcp(
       "tools/call",
@@ -799,6 +841,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       (await mcp("tools/call", listMissing, 42, observer.mcpToken)).result
         .structuredContent,
     ).toEqual(observerMissing);
+    const noEpisodes = await (await observed.get(episodesPath)).json();
+    expect(noEpisodes).toMatchObject({ sources: [], rows: [] });
+    expect(
+      (await mcp("tools/call", listEpisodes, 45, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual(noEpisodes);
     const onlyFilms = await (await observed.get(worksPath)).json();
     expect(onlyFilms.sources.map(({ id }) => id)).toEqual(["radarr-main"]);
     expect(
