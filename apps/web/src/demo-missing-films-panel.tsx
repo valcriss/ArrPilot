@@ -19,6 +19,7 @@ type Row = Pick<DemoMissingEpisodes["rows"][number], "source" | "state"> & {
 type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   rows: Row[];
   seasons?: DemoMissingEpisodes["seasons"];
+  seriesStates?: DemoMissingEpisodes["seriesStates"];
 };
 
 function projectReport(view: View, payload: unknown): Report | null {
@@ -189,6 +190,9 @@ function MissingResult({
           ))}
         </ul>
       )}
+      {state.seriesStates !== undefined && state.seriesStates.length > 0 && (
+        <SeriesLifecycles rows={state.seriesStates} t={t} />
+      )}
       {state.seasons !== undefined && (
         <SeasonCompleteness seasons={state.seasons} t={t} />
       )}
@@ -248,6 +252,39 @@ function SeasonCompleteness({
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+function SeriesLifecycles({
+  rows,
+  t,
+}: {
+  rows: DemoMissingEpisodes["seriesStates"];
+  t: Copy;
+}) {
+  const title = t("demoSeriesLifecycle");
+  const lifecycle = {
+    ended: t("demoSeriesEnded"),
+    continuing: t("demoSeriesContinuing"),
+    unknown: t("demoSeriesLifecycleUnknown"),
+  };
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      <ul aria-label={title}>
+        {rows.map((row) => (
+          <li key={row.source + ":" + row.series.id}>
+            <strong>{row.series.title}</strong>
+            {" · "}
+            {row.source}
+            {" · "}
+            {row.endedWithKnownGaps
+              ? t("demoSeriesEndedWithGaps")
+              : lifecycle[row.lifecycle]}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

@@ -173,6 +173,11 @@ export default {
   demoMissingEpisodesOpen: "Ouvrir les épisodes manquants",
   demoMissingEpisodesTitle: "Épisodes manquants par source",
   demoMissingAirDateUnknown: "Date de diffusion inconnue",
+  demoSeriesLifecycle: "Statut des séries par source",
+  demoSeriesEnded: "Terminée",
+  demoSeriesContinuing: "En cours de diffusion",
+  demoSeriesLifecycleUnknown: "Statut de diffusion inconnu",
+  demoSeriesEndedWithGaps: "Terminée, épisodes manquants observés",
   demoSeasonCompleteness: "Complétude par saison et par source",
   demoSeasonNoObservations:
     "Aucune saison observée sur les sources accessibles.",
