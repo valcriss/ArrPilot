@@ -320,6 +320,58 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(before.status()).toBe(200);
     expect(before.headers()["cache-control"]).toBe("no-store");
     const { csrf } = await before.json();
+    const testPath = draftApi + "/test-connection";
+    expect(
+      (await request.post(testPath, { data: { kind: "sonarr" } })).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(testPath, {
+          headers: { Origin: demo.url },
+          data: { kind: "sonarr" },
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(testPath, {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+          data: { kind: "sonarr", baseUrl: "https://example.invalid/" },
+        })
+      ).status(),
+    ).toBe(400);
+    const testConnection = page.getByRole("button", {
+      name: "Tester la connexion de démonstration",
+    });
+    await page.getByLabel("Nom", { exact: true }).fill("Non enregistré");
+    await page
+      .getByLabel("Adresse de base")
+      .fill("https://unused.example.invalid/");
+    await page.getByLabel("Clé API").fill("not-for-fixture");
+    const responsePromise = page.waitForResponse(
+      (res) => res.url() === testPath && res.request().method() === "POST",
+    );
+    await testConnection.click();
+    const probe = await responsePromise;
+    expect(probe.request().postDataJSON()).toEqual({ kind: "sonarr" });
+    expect(await probe.json()).toStrictEqual({
+      state: "reachable",
+      version: "4.0.0.1",
+    });
+    await expect(
+      page.getByText(
+        "Connexion de test Sonarr réussie (version fictive 4.0.0.1).",
+      ),
+    ).toBeVisible();
+    await expect(page.getByLabel("Clé API")).toHaveValue("not-for-fixture");
+    await expect(page.getByText("Aucun brouillon.")).toBeVisible();
+    await page.getByLabel("Type", { exact: true }).selectOption("radarr");
+    await testConnection.click();
+    await expect(
+      page.getByText(
+        "Connexion de test Radarr réussie (version fictive 7.0.0.1).",
+      ),
+    ).toBeVisible();
     const rejected = await page.request.post(draftApi, {
       headers: { Origin: demo.url },
       data: { kind: "sonarr", name: "Sans jeton" },
@@ -342,7 +394,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await page
       .getByRole("button", { name: "Enregistrer le brouillon" })
       .click();
-    await expect(page.getByRole("status")).toHaveText("Brouillon enregistré.");
+    await expect(
+      page.getByText("Brouillon enregistré.", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByLabel("Clé API")).toHaveValue("");
     await page.reload();
     await expect(page.getByRole("listitem")).toHaveText(
@@ -394,6 +448,14 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const observed = observerPage.request;
     expect((await observed.get(draftPage)).status()).toBe(403);
     expect((await observed.get(draftApi)).status()).toBe(403);
+    expect(
+      (
+        await observed.post(testPath, {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+          data: { kind: "radarr" },
+        })
+      ).status(),
+    ).toBe(403);
     expect(
       (
         await observed.post(draftApi, {

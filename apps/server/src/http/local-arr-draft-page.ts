@@ -2,13 +2,18 @@ import { createHash } from "node:crypto";
 
 export const localArrDraftPagePath = "/configuration/instances";
 export const localArrDraftApiPath = "/api/v1/demo/instance-drafts";
+export const localArrDraftProbePath =
+  "/api/v1/demo/instance-drafts/test-connection";
 
 const script = `
 const form = document.querySelector("form");
 const summary = document.querySelector("#summary");
 const status = document.querySelector("#status");
 const rows = document.querySelector("ul");
-const submit = document.querySelector("button");
+const submit = document.querySelector("button[type=submit]");
+const probe = document.querySelector("#probe");
+const probeStatus = document.querySelector("#probe-status");
+const kindField = document.querySelector("#kind");
 const key = document.querySelector("#api-key");
 let csrf = "";
 async function load() {
@@ -16,6 +21,7 @@ async function load() {
   if (!result.ok) throw new Error("unavailable");
   const payload = await result.json();
   csrf = payload.csrf;
+  document.querySelector("#probe-section").hidden = !payload.probeAvailable;
   rows.replaceChildren();
   for (const item of payload.items) {
     const row = document.createElement("li");
@@ -42,7 +48,7 @@ form.addEventListener("submit", async (event) => {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
       body: JSON.stringify({
-        kind: document.querySelector("#kind").value,
+        kind: kindField.value,
         name: document.querySelector("#name").value,
         baseUrl: document.querySelector("#base-url").value,
         apiKey: key.value,
@@ -66,6 +72,30 @@ form.addEventListener("submit", async (event) => {
     submit.disabled = false;
   }
 });
+probe.addEventListener("click", async () => {
+  if (!csrf || probe.disabled) return;
+  const kind = kindField.value;
+  const label = kind === "radarr" ? "Radarr" : "Sonarr";
+  probe.disabled = true;
+  probeStatus.textContent = "Vérification de la connexion de test…";
+  try {
+    const result = await fetch("${localArrDraftProbePath}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+      body: JSON.stringify({ kind }),
+    });
+    if (!result.ok) throw new Error("unavailable");
+    const payload = await result.json();
+    probeStatus.textContent = payload.state === "reachable"
+      ? "Connexion de test " + label + " réussie (version fictive " + payload.version + ")."
+      : "Connexion de test " + label + " indisponible.";
+  } catch {
+    probeStatus.textContent = "Le test de connexion est indisponible.";
+  } finally {
+    probe.disabled = false;
+  }
+});
+
 `;
 
 const style = `
@@ -100,5 +130,11 @@ export const localArrDraftPage = `<!doctype html>
 <button type="submit" disabled>Enregistrer le brouillon</button>
 <p id="status" role="status" aria-live="polite"></p>
 </form>
+<section id="probe-section" hidden>
+<h2>Connexion de démonstration</h2>
+<p>Seul le type sélectionné est utilisé. L’adresse et la clé du brouillon ne sont jamais envoyées au banc de test.</p>
+<button type="button" id="probe">Tester la connexion de démonstration</button>
+<p id="probe-status" role="status" aria-live="polite"></p>
+</section>
 <h2>Brouillons enregistrés</h2><p id="summary"></p><ul></ul>
 </main><script>${script}</script></body></html>`;
