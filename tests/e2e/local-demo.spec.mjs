@@ -24,6 +24,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const path = demo.url + "/api/v1/demo/series";
     const libraryPath = demo.url + "/api/v1/demo/library";
     expect((await request.get(libraryPath)).status()).toBe(401);
+    const searchPath = libraryPath + "/search";
+    expect((await request.get(searchPath + "?kind=sonarr")).status()).toBe(401);
     const moviesPath = demo.url + "/api/v1/demo/movies";
     expect((await request.get(path)).status()).toBe(401);
     expect((await request.get(moviesPath)).status()).toBe(401);
@@ -45,7 +47,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await totp.fill(code);
     await page.getByRole("button", { name: "Continuer" }).click();
     await expect(page).toHaveURL(demo.url + "/");
-    await expect(page.getByRole("table").getByRole("row")).toHaveCount(5);
+    await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
     await expect(
       page
         .getByRole("status")
@@ -69,9 +71,60 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(webResponse.status()).toBe(200);
     const web = await webResponse.json();
     expect(web.series.length).toBeGreaterThan(0);
+    const next = page.getByRole("button", { name: "Suivant", exact: true });
+    const previous = page.getByRole("button", {
+      name: "Précédent",
+      exact: true,
+    });
+    await expect(previous).toBeDisabled();
+    await next.click();
+    await expect(page.getByText("Page 2", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Après la brume", { exact: true }),
+    ).toBeVisible();
+    await expect(next).toBeDisabled();
+    const source = page.getByRole("combobox", { name: "Source", exact: true });
+    await source.selectOption("sonarr-main");
+    await expect(page.getByText("Page 1", { exact: true })).toBeVisible();
+    await expect(previous).toBeDisabled();
     for (const series of web.series) {
       await expect(page.getByText(series.title, { exact: true })).toBeVisible();
     }
+    await expect(
+      page.getByText("Les Archives de l’Est", { exact: true }),
+    ).toHaveCount(0);
+    const filter = page.getByRole("searchbox", { name: "Filtrer les titres" });
+    await filter.fill("LATITUDE zero");
+    await expect(page.getByRole("table").getByRole("row")).toHaveCount(2);
+    await expect(
+      page.getByText("Latitude Zéro", { exact: true }),
+    ).toBeVisible();
+    await filter.fill("");
+    await source.selectOption("sonarr-offline");
+    await expect(
+      page.getByText("Sources indisponibles : sonarr-offline", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Aucun résultat dans les sources disponibles."),
+    ).toBeVisible();
+    await expect(page.getByRole("table")).toHaveCount(0);
+    await page.getByRole("combobox", { name: "Langue" }).selectOption("en");
+    await expect(
+      page.getByText("Unavailable sources: sonarr-offline", { exact: true }),
+    ).toBeVisible();
+    await expect(source.locator('option[value="sonarr-offline"]')).toHaveText(
+      "sonarr-offline (unavailable)",
+    );
+    await page.getByRole("combobox", { name: "Language" }).selectOption("fr");
+    await source.selectOption("");
+    await next.click();
+    await expect(
+      page.getByText("Après la brume", { exact: true }),
+    ).toBeVisible();
+    await previous.click();
+    await expect(
+      page.getByText("Les Archives de l’Est", { exact: true }),
+    ).toBeVisible();
 
     async function mcp(method, params, id) {
       const response = await request.post(demo.mcpUrl, {
@@ -105,6 +158,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_library_series",
       "list_library_movies",
       "list_demo_library_sources",
+      "search_demo_library",
     ]);
     const data = await mcp(
       "tools/call",
@@ -137,6 +191,48 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     );
     expect(mixed.result.structuredContent).toEqual(webLibrary);
     await expect(page.getByText("sonarr-offline")).toHaveCount(0);
+
+    const firstSearch = await page.request.get(
+      searchPath + "?kind=sonarr&limit=1",
+    );
+    expect(firstSearch.status()).toBe(200);
+    const firstPage = await firstSearch.json();
+    expect(firstPage.rows).toHaveLength(1);
+    expect(firstPage.rows[0].source).toBe("sonarr-east");
+    expect(firstPage.nextCursor).toBe("sonarr-east:21");
+    const searched = await mcp(
+      "tools/call",
+      { name: "search_demo_library", arguments: { kind: "sonarr", limit: 1 } },
+      6,
+    );
+    expect(searched.result.structuredContent).toEqual(firstPage);
+    const nextSearch = await page.request.get(
+      searchPath +
+        "?kind=sonarr&limit=1&after=" +
+        encodeURIComponent(firstPage.nextCursor),
+    );
+    const nextPage = await nextSearch.json();
+    expect(nextPage.rows[0].source).toBe("sonarr-main");
+    expect(nextPage.rows[0].media.id).toBe(firstPage.rows[0].media.id);
+    for (const suffix of [
+      "?kind=sonarr&kind=radarr",
+      "?kind=sonarr&source=radarr-main",
+      "?kind=sonarr&source=sonarr-main&after=sonarr-east%3A21",
+      "?kind=sonarr&limit=101",
+    ]) {
+      expect((await page.request.get(searchPath + suffix)).status()).toBe(400);
+    }
+    const offline = await page.request.get(
+      searchPath + "?kind=sonarr&source=sonarr-offline",
+    );
+    expect(offline.status()).toBe(200);
+    expect(await offline.json()).toMatchObject({
+      rows: [],
+      sources: expect.arrayContaining([
+        { id: "sonarr-offline", status: "unavailable" },
+      ]),
+      nextCursor: null,
+    });
 
     expect((await request.get(path)).status()).toBe(401);
     const cookies = await page.context().cookies();

@@ -365,6 +365,7 @@ export function App({
                   <input
                     type="search"
                     autoComplete="off"
+                    maxLength={160}
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                   />

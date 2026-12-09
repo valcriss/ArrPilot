@@ -1,8 +1,8 @@
 import { Panel, StatusBadge } from "@arrpilot/ui";
-import type { DemoMovie, DemoSeries } from "@arrpilot/core";
+import type { DemoLibraryPage, DemoMovie, DemoSeries } from "@arrpilot/core";
 import { useEffect, useState } from "react";
 import {
-  fetchDemoLibrary,
+  searchDemoLibrary,
   fetchDemoMovies,
   fetchDemoSeries,
 } from "./demo-series-client";
@@ -13,7 +13,12 @@ type Row = (DemoSeries | DemoMovie) & { source?: string };
 type State =
   | { kind: "loading" }
   | { kind: "error" }
-  | { kind: "ready"; media: Row[]; unavailable: string[] };
+  | {
+      kind: "ready";
+      media: Row[];
+      unavailable: string[];
+      nextCursor: string | null;
+    };
 
 function normalize(value: string) {
   return value
@@ -35,55 +40,100 @@ export function DemoCataloguePanel({
   multisource?: boolean;
 }) {
   const movies = kind === "movies";
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const [record, setRecord] = useState<{ key: string; state: State }>();
+  const [source, setSource] = useState("");
+  const [sources, setSources] = useState<DemoLibraryPage["sources"]>([]);
+  const serverQuery = multisource ? query : "";
+  const scope = JSON.stringify([source, serverQuery]);
+  const [nav, setNav] = useState<{ scope: string; history: string[] }>({
+    scope: "",
+    history: [],
+  });
+  if (nav.scope !== scope) setNav({ scope, history: [] });
+  const history = nav.scope === scope ? nav.history : [];
+  const cursor = history.at(-1);
+  const requestKey = multisource ? JSON.stringify([scope, cursor]) : "";
+  const state: State =
+    record?.key === requestKey ? record.state : { kind: "loading" };
+  const pageNumber = history.length + 1;
 
   useEffect(() => {
     const controller = new AbortController();
-    const gone = () => {
-      if (!controller.signal.aborted) setState({ kind: "error" });
+    const update = (state: State) => {
+      if (!controller.signal.aborted) setRecord({ key: requestKey, state });
     };
+    const gone = () => update({ kind: "error" });
     if (multisource) {
-      void fetchDemoLibrary(controller.signal).then((sources) => {
+      void searchDemoLibrary(
+        {
+          kind: movies ? "radarr" : "sonarr",
+          ...(source === "" ? {} : { source }),
+          ...(cursor === undefined ? {} : { after: cursor }),
+          title: serverQuery,
+          limit: 3,
+        },
+        controller.signal,
+      ).then(({ rows, sources, nextCursor }) => {
         if (controller.signal.aborted) return;
-        const media: Row[] = [];
-        const unavailable: string[] = [];
-        for (const source of sources) {
-          if (source.kind !== (movies ? "radarr" : "sonarr")) continue;
-          if (source.status === "unavailable") {
-            unavailable.push(source.id);
-            continue;
-          }
-          const entries =
-            source.kind === "sonarr"
-              ? source.library.series
-              : source.library.movies;
-          for (const row of entries) media.push({ ...row, source: source.id });
-        }
-        setState({ kind: "ready", media, unavailable });
+        setSources(sources);
+        update({
+          kind: "ready",
+          media: rows.map(({ media, source }) => ({ ...media, source })),
+          unavailable: sources
+            .filter(
+              ({ id, status }) =>
+                status === "unavailable" && (source === "" || source === id),
+            )
+            .map(({ id }) => id),
+          nextCursor,
+        });
       }, gone);
     } else {
       void (movies ? fetchDemoMovies : fetchDemoSeries)(controller.signal).then(
-        (media) => {
-          if (!controller.signal.aborted)
-            setState({ kind: "ready", media, unavailable: [] });
-        },
+        (media) =>
+          update({ kind: "ready", media, unavailable: [], nextCursor: null }),
         gone,
       );
     }
     return () => controller.abort();
-  }, [movies, multisource]);
+  }, [movies, multisource, requestKey, source, serverQuery, cursor]);
 
   const rows =
     state.kind === "ready"
-      ? state.media.filter(({ title }) =>
-          normalize(title).includes(normalize(query)),
-        )
+      ? multisource
+        ? state.media
+        : state.media.filter(({ title }) =>
+            normalize(title).includes(normalize(query)),
+          )
       : [];
   return (
     <Panel
       title={t(movies ? "radarrFixtureTitle" : "sonarrFixtureTitle")}
       note={t("sonarrFixtureNote")}
     >
+      {multisource && (
+        <label className="demo-source-filter">
+          {t("demoSource")}
+          <select
+            value={source}
+            onChange={(event) => {
+              setSource(event.target.value);
+              setNav({ scope: "", history: [] });
+            }}
+            disabled={sources.length === 0}
+          >
+            <option value="">{t("demoAllSources")}</option>
+            {sources.map(({ id, status }) => (
+              <option value={id} key={id}>
+                {id}
+                {status === "unavailable"
+                  ? " (" + t("demoUnavailable") + ")"
+                  : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {state.kind === "ready" && state.unavailable.length > 0 && (
         <p role="status">
           {t("demoUnavailableSources")} {state.unavailable.join(", ")}
@@ -146,6 +196,29 @@ export function DemoCataloguePanel({
             ))}
           </tbody>
         </table>
+      )}
+      {multisource && (
+        <nav className="demo-pagination" aria-label={t("demoPagination")}>
+          <button
+            type="button"
+            disabled={history.length === 0}
+            onClick={() => setNav({ scope, history: history.slice(0, -1) })}
+          >
+            {t("demoPrevious")}
+          </button>
+          <span>{t("demoPage", { value: pageNumber })}</span>
+          <button
+            type="button"
+            disabled={state.kind !== "ready" || state.nextCursor === null}
+            onClick={() => {
+              if (state.kind === "ready" && state.nextCursor !== null) {
+                setNav({ scope, history: [...history, state.nextCursor] });
+              }
+            }}
+          >
+            {t("demoNext")}
+          </button>
+        </nav>
       )}
     </Panel>
   );

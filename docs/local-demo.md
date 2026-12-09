@@ -22,13 +22,22 @@ différents : les deux lignes restent visibles. Un troisième Sonarr répond
 volontairement en erreur. Il est signalé comme indisponible, sans bloquer
 l’affichage des séries des autres sources. Les serveurs sont arrêtés après
 lecture. Aucune vraie instance n’est nécessaire ni contactée et l’instantané
-n’est pas rafraîchi en continu.
+n’est pas rafraîchi en continu. Le filtre de titre peut se combiner avec le
+sélecteur de source. Lorsque tu changes l’un des filtres, tu reviens à la
+première page. La démo affiche trois résultats par page pour rendre le parcours
+vérifiable avec peu de données.
 
 Pour obtenir le même instantané dans un client MCP local, indique l’URL
 `mcpUrl` et le jeton Bearer `fixtureMcpToken` fournis par le premier terminal.
 `list_demo_library_sources` renvoie les catalogues regroupés par source avec
 leur état. Les outils `list_library_series` et `list_library_movies` restent
-disponibles pour les sources principales. Aucun de ces outils ne modifie de données.
+disponibles pour les sources principales. `search_demo_library` accepte
+`kind` (`sonarr` ou `radarr`), et facultativement `source`, `title`, `limit`
+(20 par défaut, 100 au maximum) et `after`. Pour avancer, réutilise
+`nextCursor` comme `after` avec les mêmes filtres. Un curseur absent des
+résultats est refusé. Ce curseur est propre à l’instantané de démonstration.
+Les statuts des sources restent distincts des lignes de résultats. Aucun de
+ces outils ne modifie de données.
 
 La démo démarre sur une adresse 127.0.0.1 et un port éphémère. Le démarrage
 normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MCP

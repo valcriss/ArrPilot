@@ -2,10 +2,13 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import {
   demoSourceIdPattern,
+  demoLibraryCursorPattern,
+  queryDemoLibrary,
   maxDemoSources,
   type DemoLibraryResult,
   type DemoMoviesResult,
 } from "@arrpilot/core";
+import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import { readDemoSeries } from "../application/demo-series.js";
 
 const mediaRow = z.strictObject({
@@ -22,6 +25,33 @@ const moviesResultSchema = z.strictObject({
 });
 
 const sourceId = z.string().regex(demoSourceIdPattern);
+const libraryPageSchema = z.strictObject({
+  rows: z
+    .array(
+      z.discriminatedUnion("kind", [
+        z.strictObject({
+          kind: z.literal("sonarr"),
+          source: sourceId,
+          media: mediaRow,
+        }),
+        z.strictObject({
+          kind: z.literal("radarr"),
+          source: sourceId,
+          media: mediaRow.extend({ hasFile: z.boolean() }),
+        }),
+      ]),
+    )
+    .max(100),
+  sources: z
+    .array(
+      z.strictObject({
+        id: sourceId,
+        status: z.enum(["available", "unavailable"]),
+      }),
+    )
+    .max(maxDemoSources),
+  nextCursor: z.string().regex(demoLibraryCursorPattern).nullable(),
+});
 const libraryResultSchema = z.strictObject({
   sources: z
     .array(
@@ -127,6 +157,44 @@ export function createDemoSeriesMcpHandler(
         },
         () => {
           const snapshot = readLibrary();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+      server.registerTool(
+        "search_demo_library",
+        {
+          description:
+            "Search the authorized synthetic snapshot by kind, title and optional source. Reuse nextCursor with the same filters. An unavailable source is not an empty library.",
+          inputSchema: demoLibraryQuerySchema,
+          outputSchema: libraryPageSchema,
+          annotations: {
+            title: "Search demo library",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        ({ kind, source, title, after, limit }) => {
+          const snapshot = queryDemoLibrary(readLibrary(), {
+            kind,
+            ...(source === undefined ? {} : { source }),
+            ...(title === undefined ? {} : { title }),
+            ...(after === undefined ? {} : { after }),
+            ...(limit === undefined ? {} : { limit }),
+          });
+          if (snapshot === null)
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: "Unknown source or invalid cursor for this demo selection.",
+                },
+              ],
+            };
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,
