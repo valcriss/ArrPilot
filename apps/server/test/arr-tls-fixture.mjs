@@ -8,7 +8,10 @@ import { createServer } from "node:https";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createVerifiedArrStatus } from "../dist/application/verified-arr-status.js";
+import {
+  createVerifiedArrReferences,
+  createVerifiedArrStatus,
+} from "../dist/application/verified-arr-status.js";
 import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
 
 const address = "127.0.0.1";
@@ -143,11 +146,27 @@ export async function startLocalArrStatusFixture() {
     ["sonarr", { appName: "Sonarr", version: "4.0.0.1" }],
     ["radarr", { appName: "Radarr", version: "7.0.0.1" }],
   ]);
+  const references = {
+    sonarr: {
+      profiles: [
+        { id: 11, name: "Séries HD" },
+        { id: 12, name: "Séries UHD" },
+      ],
+      folders: [{ id: 31, path: "/demo/series" }],
+    },
+    radarr: {
+      profiles: [{ id: 21, name: "Films HD" }],
+      folders: [
+        { id: 41, path: "/demo/films" },
+        { id: 42, path: "/demo/films-famille" },
+      ],
+    },
+  };
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
       const matched =
-        /^\/fixture\/(sonarr|radarr)\/api\/v3\/system\/status$/u.exec(
+        /^\/fixture\/(sonarr|radarr)\/api\/v3\/(system\/status|qualityprofile|rootfolder)$/u.exec(
           req.url ?? "",
         );
       const fixture = matched ? services.get(matched[1]) : undefined;
@@ -156,12 +175,19 @@ export async function startLocalArrStatusFixture() {
       } else if (req.headers["x-api-key"] !== apiKey) {
         res.writeHead(401, { Connection: "close" }).end();
       } else {
+        const fixtureReferences = references[matched[1]];
+        const payload =
+          matched[2] === "qualityprofile"
+            ? fixtureReferences.profiles
+            : matched[2] === "rootfolder"
+              ? fixtureReferences.folders
+              : fixture;
         res
           .writeHead(200, {
             "Content-Type": "application/json",
             Connection: "close",
           })
-          .end(JSON.stringify(fixture));
+          .end(JSON.stringify(payload));
       }
     },
   );
@@ -176,57 +202,63 @@ export async function startLocalArrStatusFixture() {
         server.close((error) => (error ? fail(error) : done())),
       ),
     async probe(product) {
-      const fixture = services.get(product);
-      if (fixture === undefined) return { state: "unexpected-service" };
-      const path = "/fixture/" + product;
-      const status = createVerifiedArrStatus({
-        // Separate test-only policy. No change to private target admission.
-        admit: () => ({
-          hostname: identity,
-          authority,
-          port,
-          secure: true,
-          basePath: path,
-          addresses: [address],
-          allowsPeer: (peer) =>
-            peer.address === address &&
-            peer.port === port &&
-            peer.tls.authorized &&
-            peer.tls.identity === identity &&
-            ["TLSv1.2", "TLSv1.3"].includes(peer.tls.protocol),
-        }),
-        connect: async (target, signal) => {
-          const raw = connect({ host: address, port });
-          try {
-            await once(raw, "connect", { signal });
-            const channel = await verifyArrTlsSocket(
-              raw,
-              {
-                address: target.address,
-                port: target.port,
-                identity: target.identity,
-                ca,
-              },
-              signal,
-            );
-            return {
-              peer: channel.observe,
-              exchange: (...args) => sendOnFixture(channel.socket, ...args),
-              close: () => channel.socket.destroy(),
-            };
-          } catch (error) {
-            raw.destroy();
-            throw error;
-          }
-        },
-        readKey: async () => Buffer.from(apiKey, "ascii"),
-      });
-      return status({
-        kind: fixture.appName,
-        instanceId: "arr-demo-" + product,
-        storedBaseUrl: "https://" + authority + path,
-        addresses: [address],
-      });
+      return run(product, createVerifiedArrStatus);
+    },
+    async references(product) {
+      return run(product, createVerifiedArrReferences);
     },
   };
+  async function run(product, reader) {
+    const fixture = services.get(product);
+    if (fixture === undefined) return { state: "unexpected-service" };
+    const path = "/fixture/" + product;
+    const status = reader({
+      // Separate test-only policy. No change to private target admission.
+      admit: () => ({
+        hostname: identity,
+        authority,
+        port,
+        secure: true,
+        basePath: path,
+        addresses: [address],
+        allowsPeer: (peer) =>
+          peer.address === address &&
+          peer.port === port &&
+          peer.tls.authorized &&
+          peer.tls.identity === identity &&
+          ["TLSv1.2", "TLSv1.3"].includes(peer.tls.protocol),
+      }),
+      connect: async (target, signal) => {
+        const raw = connect({ host: address, port });
+        try {
+          await once(raw, "connect", { signal });
+          const channel = await verifyArrTlsSocket(
+            raw,
+            {
+              address: target.address,
+              port: target.port,
+              identity: target.identity,
+              ca,
+            },
+            signal,
+          );
+          return {
+            peer: channel.observe,
+            exchange: (...args) => sendOnFixture(channel.socket, ...args),
+            close: () => channel.socket.destroy(),
+          };
+        } catch (error) {
+          raw.destroy();
+          throw error;
+        }
+      },
+      readKey: async () => Buffer.from(apiKey, "ascii"),
+    });
+    return status({
+      kind: fixture.appName,
+      instanceId: "arr-demo-" + product,
+      storedBaseUrl: "https://" + authority + path,
+      addresses: [address],
+    });
+  }
 }

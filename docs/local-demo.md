@@ -105,3 +105,9 @@ La version affichée est fictive. Ni l’adresse ni la clé du brouillon ne
 quittent le formulaire lors de ce test, aucun brouillon n’est modifié ou
 activé. Le lanceur de démo utilise OpenSSL pour créer ses certificats
 éphémères. Il n’installe ni n’utilise aucune autorité sur ton ordinateur.
+
+Après un test réussi, choisir le profil qualité et le dossier racine
+proposés par le serveur HTTPS de démonstration. La vérification relit
+les références du type choisi. Un identifiant non disponible est refusé
+sans sélection de remplacement. L’écran affiche un aperçu et ne sauvegarde
+aucune option, ne crée aucun dossier ni ne modifie Sonarr ou Radarr.

@@ -1,7 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
-import { createVerifiedArrStatus } from "./verified-arr-status.js";
+import {
+  createVerifiedArrReferences,
+  createVerifiedArrStatus,
+} from "./verified-arr-status.js";
 
 const address = "10.8.4.2";
 const input = {
@@ -178,4 +181,44 @@ test("honors the operation-wide deadline before sending", async () => {
   expect(() => createVerifiedArrStatus({ ...f, timeoutMs: 0 })).toThrow(
     "Invalid Arr status deadline",
   );
+});
+
+test("reads only the two fixed references and rejects unusable lists", async () => {
+  const f = fixture();
+  const validProfiles = {
+    ...f.reply,
+    body: Buffer.from(
+      JSON.stringify([{ id: 11, name: "Profile", extra: "unused" }]),
+    ),
+  };
+  const validFolders = {
+    ...f.reply,
+    body: Buffer.from(
+      JSON.stringify([{ id: 51, path: "/fixture/root", extra: "unused" }]),
+    ),
+  };
+  f.readKey.mockImplementation(async () => Buffer.from("synthetic-key"));
+  const references = createVerifiedArrReferences(f);
+  f.exchange
+    .mockResolvedValueOnce(validProfiles)
+    .mockResolvedValueOnce(validFolders);
+  expect(await references(input)).toStrictEqual({
+    profiles: [{ id: 11, name: "Profile" }],
+    folders: [{ id: 51, path: "/fixture/root" }],
+  });
+  const called: unknown[][] = f.exchange.mock.calls;
+  expect(called.map(([request]) => (request as { path: string }).path)).toEqual(
+    ["/arr/api/v3/qualityprofile", "/arr/api/v3/rootfolder"],
+  );
+  f.exchange
+    .mockResolvedValueOnce({
+      ...validProfiles,
+      body: Buffer.from('[{"id":11,"name":"one"},{"id":11,"name":"two"}]'),
+    })
+    .mockResolvedValueOnce(validFolders);
+  expect(await references(input)).toBeNull();
+  f.exchange
+    .mockResolvedValueOnce(validProfiles)
+    .mockResolvedValueOnce({ ...validFolders, body: Buffer.from("invalid") });
+  expect(await references(input)).toBeNull();
 });

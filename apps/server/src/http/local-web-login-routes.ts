@@ -13,6 +13,10 @@ import {
 } from "@arrpilot/core";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
+import {
+  pickArrDefaults,
+  projectArrDefaultReferences,
+} from "../application/arr-default-references.js";
 import { readBoundedLocalJson } from "./local-bootstrap-json.js";
 import {
   localWebLoginPage,
@@ -48,7 +52,16 @@ const draftInput = z.strictObject({
   baseUrl: z.string().max(2048).optional(),
   apiKey: z.string().max(256).optional(),
 });
-const probeInput = z.strictObject({ kind: z.enum(["sonarr", "radarr"]) });
+const productInput = z.enum(["sonarr", "radarr"]);
+const demoReference = z.number().int().positive().max(2_147_483_647);
+const probeInput = z.union([
+  z.strictObject({ kind: productInput }),
+  z.strictObject({
+    kind: productInput,
+    profileId: demoReference,
+    folderId: demoReference,
+  }),
+]);
 const cookies = createWebAuthCookies("loopback-development");
 const maxBody = 4096;
 const security = {
@@ -166,6 +179,7 @@ export function createLocalWebLoginRoutes(
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
+      references?: (kind: "sonarr" | "radarr") => Promise<unknown>;
       probe?: (
         kind: "sonarr" | "radarr",
       ) => Promise<{ state: string; version?: string }>;
@@ -302,14 +316,43 @@ export function createLocalWebLoginRoutes(
           if (probeRunning) return reply(response, 409);
           probeRunning = true;
           try {
-            const result = await drafts.probe(input.value.kind);
-            const safe =
-              result.state === "reachable" &&
-              typeof result.version === "string" &&
-              /^(?:\d{1,5}\.){3}\d{1,5}$/u.test(result.version)
-                ? { state: "reachable", version: result.version }
-                : { state: "unavailable" };
-            return reply(response, 200, undefined, safe);
+            const { kind } = input.value;
+            if ("profileId" in input.value) {
+              if (drafts.references === undefined) return reply(response, 404);
+              const refs = projectArrDefaultReferences(
+                await drafts.references(kind),
+              );
+              if (refs === null) return reply(response, 503);
+              const choices = pickArrDefaults(
+                refs,
+                input.value.profileId,
+                input.value.folderId,
+              );
+              return choices === null
+                ? reply(response, 409, undefined, {
+                    state: "reference-unavailable",
+                  })
+                : reply(response, 200, undefined, {
+                    state: "defaults-preview",
+                    ...choices,
+                  });
+            }
+            const result = await drafts.probe(kind);
+            if (
+              result.state !== "reachable" ||
+              typeof result.version !== "string" ||
+              !/^(?:\d{1,5}\.){3}\d{1,5}$/u.test(result.version)
+            )
+              return reply(response, 200, undefined, { state: "unavailable" });
+            const refs =
+              drafts.references === undefined
+                ? null
+                : projectArrDefaultReferences(await drafts.references(kind));
+            return reply(response, 200, undefined, {
+              state: "reachable",
+              version: result.version,
+              ...(refs === null ? {} : { references: refs }),
+            });
           } finally {
             probeRunning = false;
           }

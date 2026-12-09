@@ -1,0 +1,64 @@
+import { z } from "zod";
+import { maxArrStatusBytes } from "./arr-status-response.js";
+
+const nativeId = z.number().int().positive().max(2_147_483_647);
+const profileSchema = z.object({
+  id: nativeId,
+  name: z.string().trim().min(1).max(120),
+});
+const folderSchema = z.object({
+  id: nativeId,
+  path: z.string().trim().min(1).max(256),
+});
+const referencesSchema = z.object({
+  profiles: z.array(profileSchema).max(64),
+  folders: z.array(folderSchema).max(64),
+});
+export type ArrDefaultReferences = z.infer<typeof referencesSchema>;
+
+function unique<T extends { id: number }>(rows: readonly T[]): boolean {
+  return new Set(rows.map(({ id }) => id)).size === rows.length;
+}
+
+function read(bytes: Uint8Array): unknown {
+  if (bytes.length > maxArrStatusBytes) return null;
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+export function readArrProfiles(bytes: Uint8Array) {
+  const rows = referencesSchema.shape.profiles.safeParse(read(bytes));
+  return rows.success && unique(rows.data) ? rows.data : null;
+}
+
+export function readArrRootFolders(bytes: Uint8Array) {
+  const rows = referencesSchema.shape.folders.safeParse(read(bytes));
+  return rows.success && unique(rows.data) ? rows.data : null;
+}
+
+/** Parse an internal fixture response again before returning it to the UI. */
+export function projectArrDefaultReferences(
+  value: unknown,
+): ArrDefaultReferences | null {
+  const result = referencesSchema.safeParse(value);
+  return result.success &&
+    unique(result.data.profiles) &&
+    unique(result.data.folders)
+    ? result.data
+    : null;
+}
+
+export function pickArrDefaults(
+  data: ArrDefaultReferences,
+  profileId: number,
+  folderId: number,
+) {
+  const profile = data.profiles.find((item) => item.id === profileId);
+  const folder = data.folders.find((item) => item.id === folderId);
+  return profile === undefined || folder === undefined
+    ? null
+    : { profile, folder };
+}

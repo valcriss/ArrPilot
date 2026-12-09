@@ -163,6 +163,11 @@ test("local draft configuration requires a live admin and a same-session CSRF to
   const create = vi.fn(async (_id: string, input: { name: string }) =>
     input.name === "Refusé" ? null : draft,
   );
+  let choicesPresent = true;
+  const references = vi.fn(async () => ({
+    profiles: choicesPresent ? [{ id: 11, name: "Séries", hidden: true }] : [],
+    folders: [{ id: 51, path: "/demo/series", hidden: true }],
+  }));
   let startProbe!: () => void;
   let finishProbe!: () => void;
   const firstProbe = new Promise<void>((resolve) => {
@@ -215,7 +220,7 @@ test("local draft configuration requires a live admin and a same-session CSRF to
 
     handle = createLocalWebLoginRoutes({
       ...options,
-      drafts: { list, create, probe },
+      drafts: { list, create, probe, references },
     });
     expect((await fetch(api)).status).toBe(401);
     expect((await fetch(screen)).status).toBe(401);
@@ -303,11 +308,29 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     expect(await successfulProbe.json()).toStrictEqual({
       state: "reachable",
       version: "4.0.0.1",
+      references: {
+        profiles: [{ id: 11, name: "Séries" }],
+        folders: [{ id: 51, path: "/demo/series" }],
+      },
     });
     expect(await (await probePost({ kind: "radarr" })).json()).toStrictEqual({
       state: "unavailable",
     });
     expect(probe.mock.calls).toEqual([["sonarr"], ["radarr"]]);
+    const selection = { kind: "sonarr", profileId: 11, folderId: 51 };
+    const acceptedDefaults = await probePost(selection);
+    expect(await acceptedDefaults.json()).toStrictEqual({
+      state: "defaults-preview",
+      profile: { id: 11, name: "Séries" },
+      folder: { id: 51, path: "/demo/series" },
+    });
+    choicesPresent = false;
+    const rejectedDefaults = await probePost(selection);
+    expect(rejectedDefaults.status).toBe(409);
+    expect(await rejectedDefaults.json()).toStrictEqual({
+      state: "reference-unavailable",
+    });
+    expect(references.mock.calls).toHaveLength(3);
 
     active = false;
     expect((await fetch(api, { headers: admin })).status).toBe(401);
