@@ -512,3 +512,27 @@ select {
   margin: 0;
   padding: 12px 15px 0;
 }
+
+.demo-source-filter,
+.demo-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 15px;
+}
+.demo-source-filter select {
+  max-width: 100%;
+}
+.demo-pagination button {
+  min-height: 44px;
+  padding: 6px 12px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.demo-pagination button:disabled {
+  color: var(--muted);
+  cursor: default;
+}

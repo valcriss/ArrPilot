@@ -25,3 +25,11 @@ export {
   type DemoLibraryResult,
   type DemoSourceResult,
 } from "./demo-library.js";
+export {
+  demoLibrarySearchPath,
+  demoLibraryCursorPattern,
+  queryDemoLibrary,
+  readDemoLibraryPage,
+  type DemoLibraryQuery,
+  type DemoLibraryPage,
+} from "./demo-library-query.js";

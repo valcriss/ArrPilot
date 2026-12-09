@@ -1,8 +1,9 @@
 import {
-  demoLibraryPath,
+  demoLibrarySearchPath,
   demoMoviesPath,
   demoSeriesPath,
-  readDemoLibraryResult,
+  readDemoLibraryPage,
+  type DemoLibraryQuery,
   readDemoMoviesResult,
   readDemoSeriesResult,
 } from "@arrpilot/core";
@@ -39,10 +40,29 @@ export async function fetchDemoMovies(signal: AbortSignal) {
   return result.movies;
 }
 
-export async function fetchDemoLibrary(signal: AbortSignal) {
-  const result = readDemoLibraryResult(
-    await readDemoCatalogue(demoLibraryPath, signal),
+export async function searchDemoLibrary(
+  input: DemoLibraryQuery,
+  signal: AbortSignal,
+) {
+  const values = new URLSearchParams({ kind: input.kind });
+  if (input.source !== undefined) values.set("source", input.source);
+  if (input.title !== undefined) values.set("title", input.title);
+  if (input.after !== undefined) values.set("after", input.after);
+  if (input.limit !== undefined) values.set("limit", String(input.limit));
+  const result = readDemoLibraryPage(
+    await readDemoCatalogue(
+      demoLibrarySearchPath + "?" + values.toString(),
+      signal,
+    ),
   );
-  if (result === null) throw new Error("Invalid demo library response");
-  return result.sources;
+  if (
+    result === null ||
+    result.rows.some(
+      (row) =>
+        row.kind !== input.kind ||
+        (input.source !== undefined && row.source !== input.source),
+    )
+  )
+    throw new Error("Invalid demo library response");
+  return result;
 }
