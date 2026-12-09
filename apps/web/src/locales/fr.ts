@@ -186,6 +186,14 @@ export default {
   demoMissingNewestFirst: "Plus récentes d’abord",
   demoMissingSummariesUnfiltered:
     "Les récapitulatifs ci-dessous ne suivent pas les filtres.",
+  demoMissingTableTitle: "Titre",
+  demoMissingEligibilityDate: "Date d’éligibilité",
+  demoMissingAirDate: "Date de diffusion",
+  demoMissingDaysSinceDate: "Jours depuis cette date",
+  demoMissingNoTableDate: "Inconnue",
+  demoMissingAgeUnavailable: "Non calculé",
+  demoMissingAgeNote:
+    "Le nombre de jours part de la date indiquée, pas de la date de disparition du fichier. Sur petit écran, fais défiler le tableau latéralement.",
   demoFilmCollections: "Collections de films par source",
   demoCollectionPartial:
     "Seuls les membres connus sont affichés. La liste peut être incomplète.",

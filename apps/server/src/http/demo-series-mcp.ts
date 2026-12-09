@@ -277,6 +277,7 @@ const missingSearchSchema = z.strictObject({
         monitored: z.boolean(),
         state: z.enum(demoMissingEpisodeStates),
         date: z.iso.date().nullable(),
+        daysSinceKnownDate: z.int().nonnegative().nullable(),
         season: z.int().min(0).max(9999).nullable(),
         episode: z.int().min(1).max(9999).nullable(),
       }),

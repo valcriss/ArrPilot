@@ -347,7 +347,7 @@ async function serveFixture({ includeObserver }) {
       [
         "sonarr-east:21",
         [
-          episode(1),
+          episode(1, { airedOn: "2026-11-29" }),
           episode(2, { airedOn: "2026-12-12" }),
           episode(3, { airedOn: undefined }),
           episode(4, { inProgress: true }),

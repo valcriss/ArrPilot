@@ -52,6 +52,7 @@ test("projects effective episode monitoring and filters combined criteria", () =
       monitored: false,
       state: "unmonitored",
       date: asOf,
+      daysSinceKnownDate: 0,
       season: 1,
       episode: 1,
     },
@@ -110,4 +111,54 @@ test("date sort leaves unknown last in both directions and ties stable by source
     }).map((row) => row.mediaId),
   ).toEqual([1, 2, 4, 3]);
   expect(rows.map((row) => row.mediaId)).toEqual([2, 3, 2, 4, 1, 9]);
+});
+
+test("calendar days count from supplied dates only, never from title year or future dates", () => {
+  const film = { ...series, monitored: true, hasFile: false };
+  const films = projectDemoMissingFilms({
+    asOf: "2024-03-31",
+    sources: [],
+    collections: [],
+    rows: [
+      { source: "main", film, state: "eligible", eligibleOn: "2024-02-29" },
+      { source: "main", film, state: "unknown", eligibleOn: null },
+      { source: "main", film, state: "upcoming", eligibleOn: "2024-04-01" },
+      { source: "main", film, state: "unknown", eligibleOn: "2024-02-31" },
+    ],
+  });
+  expect(films.map((row) => row.daysSinceKnownDate)).toEqual([
+    31,
+    null,
+    null,
+    null,
+  ]);
+  const episodes = projectDemoMissingEpisodes({
+    asOf: "2024-03-31",
+    sources: [],
+    seasons: [],
+    seriesStates: [],
+    rows: [
+      {
+        source: "east",
+        series,
+        season: 0,
+        episode: 1,
+        monitored: true,
+        inProgress: false,
+        state: "special",
+        airedOn: "2024-03-01",
+      },
+      {
+        source: "east",
+        series,
+        season: 1,
+        episode: 1,
+        monitored: true,
+        inProgress: true,
+        state: "in-progress",
+        airedOn: "2024-03-30",
+      },
+    ],
+  });
+  expect(episodes.map((row) => row.daysSinceKnownDate)).toEqual([null, 1]);
 });

@@ -241,13 +241,27 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(page.getByText("radarr-west · #71 · Absent")).toBeVisible();
     await worksSummary.click();
     await page.getByText("Ouvrir les films manquants").click();
-    const missingList = page.getByRole("list", {
+    const missingList = page.getByRole("table", {
       name: "Films manquants par source",
     });
-    await expect(missingList.getByRole("listitem")).toHaveCount(1);
+    await expect(missingList.locator("tbody tr")).toHaveCount(1);
     await expect(missingList).toContainText("Un ciel de papier");
+    await expect(
+      missingList.getByRole("columnheader", { name: "Date d’éligibilité" }),
+    ).toBeVisible();
+    await expect(
+      missingList.getByRole("cell", { name: "0", exact: true }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.innerWidth,
+      ),
+    ).toBe(true);
+
     await page.getByLabel("Inclure les copies non éligibles").check();
-    await expect(missingList.getByRole("listitem")).toHaveCount(5);
+    await expect(missingList.locator("tbody tr")).toHaveCount(5);
     for (const reason of [
       "Non surveillé",
       "À venir",
@@ -297,7 +311,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await filmFilters
       .getByRole("combobox", { name: "Trier par date", exact: true })
       .selectOption("date-desc");
-    await expect(missingList.getByRole("listitem")).toHaveCount(1);
+    await expect(missingList.locator("tbody tr")).toHaveCount(1);
     await expect(missingList).toContainText("L’Heure du phare");
     await expect(mainCollection).toBeVisible();
     const searchMissing = (args) => ({
@@ -322,6 +336,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         source: "radarr-west",
         state: "unknown",
         date: null,
+        daysSinceKnownDate: null,
       }),
     ]);
     await page.getByText("Ouvrir les films manquants").click();
@@ -740,13 +755,34 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       .getByRole("button", { name: "Séries", exact: true })
       .click();
     await observerPage.getByText("Ouvrir les épisodes manquants").click();
-    const episodesList = observerPage.getByRole("list", {
+    const episodesList = observerPage.getByRole("table", {
       name: "Épisodes manquants par source",
     });
-    await expect(episodesList.getByRole("listitem")).toHaveCount(2);
+    await expect(episodesList.locator("tbody tr")).toHaveCount(2);
     await expect(episodesList).toContainText("Les Archives de l’Est · S01E01");
+    await expect(
+      episodesList.getByRole("columnheader", { name: "Date de diffusion" }),
+    ).toBeVisible();
+    await expect(
+      episodesList.getByRole("cell", { name: "10", exact: true }),
+    ).toBeVisible();
+    const eligibleEpisodes = await mcp(
+      "tools/call",
+      searchMissing({ kind: "episode", state: "eligible" }),
+      507,
+      observer.mcpToken,
+    );
+    expect(eligibleEpisodes.result.structuredContent.rows).toContainEqual(
+      expect.objectContaining({
+        mediaId: 21,
+        episode: 1,
+        date: "2026-11-29",
+        daysSinceKnownDate: 10,
+      }),
+    );
+
     await observerPage.getByLabel("Inclure les copies non éligibles").check();
-    await expect(episodesList.getByRole("listitem")).toHaveCount(9);
+    await expect(episodesList.locator("tbody tr")).toHaveCount(9);
     for (const reason of [
       "Épisode spécial",
       "Non surveillé",
@@ -806,7 +842,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await episodeFilters
       .getByRole("combobox", { name: "Surveillance", exact: true })
       .selectOption("false");
-    await expect(episodesList.getByRole("listitem")).toHaveCount(2);
+    await expect(episodesList.locator("tbody tr")).toHaveCount(2);
     const filteredEpisodes = await mcp(
       "tools/call",
       searchMissing({ kind: "episode", monitored: false }),

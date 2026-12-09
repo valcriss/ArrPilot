@@ -556,6 +556,45 @@ select {
   max-inline-size: 100%;
 }
 
+.demo-missing-table-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.demo-missing-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.demo-missing-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.demo-missing-table :is(th, td) {
+  padding: 0.4rem 0.65rem;
+  border-block-end: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.demo-missing-table thead {
+  background: var(--tint);
+}
+
+.demo-missing-table th[scope="row"] {
+  min-inline-size: 11rem;
+  overflow-wrap: anywhere;
+}
+
+.demo-missing-table time {
+  white-space: nowrap;
+}
+
+.demo-missing-table-note {
+  font-size: 0.875rem;
+}
+
 .demo-works > summary {
   cursor: pointer;
   min-height: 44px;

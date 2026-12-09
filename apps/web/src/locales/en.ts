@@ -182,6 +182,14 @@ export default {
   demoMissingOldestFirst: "Oldest first",
   demoMissingNewestFirst: "Newest first",
   demoMissingSummariesUnfiltered: "The summaries below are not filtered.",
+  demoMissingTableTitle: "Title",
+  demoMissingEligibilityDate: "Eligibility date",
+  demoMissingAirDate: "Air date",
+  demoMissingDaysSinceDate: "Days since this date",
+  demoMissingNoTableDate: "Unknown",
+  demoMissingAgeUnavailable: "Not calculated",
+  demoMissingAgeNote:
+    "Days are counted from the date shown, not from when the file went missing. On narrow screens, scroll the table sideways.",
   demoFilmCollections: "Film collections by source",
   demoCollectionPartial:
     "Only known members are shown. The list may not be exhaustive.",
