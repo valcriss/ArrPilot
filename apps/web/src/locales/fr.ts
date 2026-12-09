@@ -236,7 +236,7 @@ export default {
   demoFilmQualityMeets: "Résolution cible atteinte",
   demoFilmQualityUnknown: "Résolution du fichier inconnue",
   demoFilmQualityTarget: "Cible : {{value}}p",
-  demoFilmQualityObserved: "Observée : {{value}}p",
+  demoFilmQualityObserved: "Déclarée par Radarr : {{value}}p",
   demoFilmCollections: "Collections de films par source",
   demoCollectionPartial:
     "Seuls les membres connus sont affichés. La liste peut être incomplète.",

@@ -300,9 +300,10 @@ async function serveFixture({ includeObserver }) {
         },
       ];
     }
-    const filmQuality = new Map([
-      ["radarr-main:31", { target: 2160, observed: 1080 }],
-      ["radarr-west:71", { target: 2160 }],
+    // Explicit demo policy, independent of any upstream profile or file data.
+    const filmTargets = new Map([
+      ["radarr-main:31", 2160],
+      ["radarr-west:71", 2160],
     ]);
     function genresFrom(copies) {
       const byCopy = new Map(
@@ -316,13 +317,18 @@ async function serveFixture({ includeObserver }) {
     async function readMissingFilms(userId) {
       const observation = await access.observationFor(userId);
       if (observation === null) return null;
+      const films = observation.copies.filter(({ kind }) => kind === "radarr");
+      const resolutions = new Map(
+        films.map(({ source, media, declaredResolution }) => [
+          source + ":" + media.id,
+          declaredResolution,
+        ]),
+      );
       const evidence = new Map(
-        observation.copies
-          .filter(({ kind }) => kind === "radarr")
-          .map(({ source, media, releaseEvidence }) => [
-            source + ":" + media.id,
-            releaseEvidence,
-          ]),
+        films.map(({ source, media, releaseEvidence }) => [
+          source + ":" + media.id,
+          releaseEvidence,
+        ]),
       );
       return summarizeDemoMissingFilms(
         observation.library,
@@ -335,8 +341,14 @@ async function serveFixture({ includeObserver }) {
             : release;
         },
         filmCollections,
-        (source, id) => filmQuality.get(source + ":" + id),
-        genresFrom(observation.copies.filter(({ kind }) => kind === "radarr")),
+        (source, id) => {
+          const key = source + ":" + id;
+          const target = filmTargets.get(key);
+          return target === undefined
+            ? undefined
+            : { target, observed: resolutions.get(key) };
+        },
+        genresFrom(films),
       );
     }
     const episodeTransfersInProgress = new Set(["sonarr-east:21:1:4"]);

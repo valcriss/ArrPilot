@@ -6,6 +6,7 @@ import {
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 import { readDemoSeriesResult, type DemoSeries } from "./demo-series.js";
 
+import type { DemoFilmQualityFacts } from "./demo-film-quality.js";
 import type { DemoGenre } from "./demo-genres.js";
 import type { DemoEpisodeFacts } from "./demo-missing-episodes.js";
 import type { DemoFilmReleaseEvidence } from "./demo-missing-films.js";
@@ -26,6 +27,7 @@ export type DemoWorkCopy = DemoWorkEvidence & {
         source: string;
         media: DemoMovie;
         releaseEvidence?: DemoFilmReleaseEvidence;
+        declaredResolution?: NonNullable<DemoFilmQualityFacts["observed"]>;
       }
   );
 type DemoWorkIdentity = { service: "tvdb" | "tmdb"; id: number };

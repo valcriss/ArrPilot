@@ -92,6 +92,24 @@ export function createLocalSonarrEpisodeFixture<T>(
   );
 }
 
+/** Read a fixture file list for an already-known movie, never a caller URL. */
+export function createLocalRadarrMovieFileFixture<T>(
+  movieId: number,
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  if (!Number.isSafeInteger(movieId) || movieId < 1)
+    throw new Error("Invalid local Radarr movie id");
+  return createLoopbackReader(
+    "Radarr",
+    `/api/v3/moviefile?movieId=${movieId}`,
+    project,
+    options,
+    maxBytes,
+    "Local Radarr movie files unavailable",
+  );
+}
+
 export function projectLocalFixtureHealth(
   value: unknown,
 ): "clear" | "indexer-degraded" | null {
@@ -132,7 +150,8 @@ function createLoopbackReader<T>(
     | "/api/v3/series"
     | "/api/v3/movie"
     | "/api/v3/health"
-    | `/api/v3/episode?seriesId=${number}`,
+    | `/api/v3/episode?seriesId=${number}`
+    | `/api/v3/moviefile?movieId=${number}`,
   project: (value: unknown) => T | null,
   options: LocalArrOptions,
   limit: number,
