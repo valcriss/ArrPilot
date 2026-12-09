@@ -1162,6 +1162,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(observerMissing.collections.map(({ source }) => source)).toEqual([
       "radarr-main",
     ]);
+    expect(observerMissing.collections[0]).toMatchObject({
+      id: "collection-9",
+      members: expect.arrayContaining([
+        { movieId: 32, title: "Un ciel de papier", state: "eligible" },
+        { movieId: null, title: "L’Heure du phare", state: "unobserved" },
+      ]),
+    });
+    expect(JSON.stringify(observerMissing)).not.toContain(
+      "private-collection-path",
+    );
     expect(observerMissing.sources.map(({ id }) => id)).toEqual([
       "radarr-main",
     ]);
@@ -1430,9 +1440,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         ({ source, film }) => source === "radarr-main" && film.id === 31,
       ),
     ).toBe(false);
-    expect(partialMissing.collections.map(({ source }) => source)).toEqual([
-      "radarr-main",
-    ]);
+    // A failed collection read does not discard the valid main film catalogue.
+    expect(partialMissing.collections).toEqual([]);
     expect(partialMissing.sources).toContainEqual({
       id: "radarr-west",
       status: "unavailable",

@@ -9,6 +9,7 @@ import {
   createLocalArrQueueFixture,
   createLocalArrReadFixture,
   createLocalRadarrMovieFileFixture,
+  createLocalRadarrCollectionFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import {
@@ -19,6 +20,7 @@ import {
   demoQueuePageSize,
   projectDemoArrQueue,
 } from "../dist/application/demo-arr-queue.js";
+import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { collectDemoLibraries } from "../dist/application/demo-library-sources.js";
@@ -105,6 +107,13 @@ const episodesBySeries = new Map([
   ["sonarr-main:23", [episode(23, 2)]],
   ["sonarr-east:44", [episode(44, 1)]],
 ]);
+
+const radarrCollectionMovies = [
+  { title: "L’Écho des dunes", tmdbId: 900031 },
+  { title: "Un ciel de papier", tmdbId: 900032 },
+  { title: "L’Heure du phare", tmdbId: 900072 },
+  { title: "Un matin sur la côte", tmdbId: 900074 },
+];
 
 export async function readDemoFixtureSnapshot({
   recover = false,
@@ -299,6 +308,35 @@ export async function readDemoFixtureSnapshot({
   const copies = sources.flatMap(({ id, status }) =>
     status === "available" ? (evidence.get(id) ?? []) : [],
   );
+  const collections = new Map();
+  await Promise.all(
+    readable
+      .filter(({ kind }) => kind === "radarr")
+      .map(async ({ id }) => {
+        const fixturePayload = loseWest
+          ? null
+          : [
+              {
+                id: id === "radarr-main" ? 9 : 19,
+                tmdbId: 900090,
+                title: "La Côte de papier",
+                movies: radarrCollectionMovies,
+                rootFolderPath: "/fixture/private-collection-path.example",
+              },
+            ];
+        const observed = await readLocalFixture(
+          "/" + id,
+          "/api/v3/collection",
+          fixturePayload,
+          (options) =>
+            createLocalRadarrCollectionFixture(
+              (value) => projectDemoRadarrCollections(id, copies, value),
+              { ...options, timeoutMs: 500 },
+            ),
+        ).catch(() => undefined);
+        if (observed !== undefined) collections.set(id, observed);
+      }),
+  );
   // Episode failures do not erase a valid catalogue or imply a missing file.
   const seriesCopies = copies.filter((copy) => copy.kind === "sonarr");
   const episodeObservations = new Map();
@@ -391,6 +429,7 @@ export async function readDemoFixtureSnapshot({
     }),
     diagnostics,
     queues,
+    collections,
     checkedAt: new Date(clock()).toISOString(),
   };
 }

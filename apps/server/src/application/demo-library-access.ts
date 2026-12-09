@@ -1,3 +1,4 @@
+import type { DemoRadarrCollection } from "./demo-radarr-collections.js";
 import {
   summarizeDemoWorks,
   type DemoLibraryResult,
@@ -17,6 +18,7 @@ export function createDemoLibraryAccess({
   readSources,
   readEvidence,
   readQueues = () => new Map(),
+  readCollections = () => new Map(),
 }: {
   getScope: (
     userId: string,
@@ -26,6 +28,9 @@ export function createDemoLibraryAccess({
   readQueues?: (
     scope: ReadonlySet<string>,
   ) => ReadonlyMap<string, ReadonlySet<string>>;
+  readCollections?: (
+    scope: ReadonlySet<string>,
+  ) => ReadonlyMap<string, readonly DemoRadarrCollection[]>;
 }) {
   function libraryForScope(grant: ReadonlySet<string>): DemoLibraryResult {
     if (grant.size === 0) return { sources: [] };
@@ -43,7 +48,7 @@ export function createDemoLibraryAccess({
   async function observationFor(userId: string) {
     const grant = await getScope(userId);
     if (grant === null) return null;
-    // Both synchronous readers see the same committed demo snapshot.
+    // The synchronous readers see the same committed demo snapshot.
     const library = libraryForScope(grant);
     const available = new Map(
       library.sources
@@ -64,7 +69,20 @@ export function createDemoLibraryAccess({
               available.has(source),
             ),
           );
-    return { library, copies, queues };
+    const radarr = new Set(
+      [...available]
+        .filter(([, kind]) => kind === "radarr")
+        .map(([source]) => source),
+    );
+    const collections =
+      radarr.size === 0
+        ? new Map<string, readonly DemoRadarrCollection[]>()
+        : new Map(
+            [...readCollections(new Set(radarr))].filter(([source]) =>
+              radarr.has(source),
+            ),
+          );
+    return { library, copies, queues, collections };
   }
 
   return {

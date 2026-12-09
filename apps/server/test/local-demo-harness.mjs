@@ -266,6 +266,10 @@ async function serveFixture({ includeObserver }) {
         snapshot.copies.filter(({ source }) => scope.has(source)),
       readQueues: (scope) =>
         new Map([...snapshot.queues].filter(([source]) => scope.has(source))),
+      readCollections: (scope) =>
+        new Map(
+          [...snapshot.collections].filter(([source]) => scope.has(source)),
+        ),
     });
     const healthHistory = new Map();
     function recordHealth(observation) {
@@ -281,25 +285,6 @@ async function serveFixture({ includeObserver }) {
       }
     }
     recordHealth(snapshot);
-    const coastalCollection = [
-      { title: "L’Écho des dunes", main: 31, west: 71 },
-      { title: "Un ciel de papier", main: 32, west: null },
-      { title: "L’Heure du phare", main: null, west: 72 },
-      { title: "Un matin sur la côte", main: null, west: null },
-    ];
-    function filmCollections(source) {
-      if (source !== "radarr-main" && source !== "radarr-west") return [];
-      return [
-        {
-          id: "cote-de-papier",
-          title: "La Côte de papier",
-          members: coastalCollection.map(({ title, main, west }) => ({
-            title,
-            movieId: source === "radarr-main" ? main : west,
-          })),
-        },
-      ];
-    }
     // Explicit demo policy, independent of any upstream profile or file data.
     const filmTargets = new Map([
       ["radarr-main:31", 2160],
@@ -340,7 +325,7 @@ async function serveFixture({ includeObserver }) {
             ? { ...release, inProgress: true }
             : release;
         },
-        filmCollections,
+        (source) => observation.collections.get(source) ?? [],
         (source, id) => {
           const key = source + ":" + id;
           const target = filmTargets.get(key);

@@ -146,6 +146,10 @@ inaccessible ne contribue pas au comptage et n’est pas assimilée à une
 médiathèque vide. Une absence déclarée n’implique ni fichier physiquement
 introuvable ni version téléchargeable. Aucun média réel ou téléchargement.
 
+Les collections de films lisent les membres connus via le catalogue HTTP
+Radarr simulé. Le rapprochement TMDB est limité au catalogue de la même
+instance et aux identifiants non ambigus. Si la lecture des collections échoue,
+les observations des films restent disponibles.
 Les collections de films affichent les membres connus séparément pour chaque
 source. Fichier présent, manque éligible, date future ou inconnue et membre
 non observé restent distincts : une copie présente dans un Radarr ne remplace
