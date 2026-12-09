@@ -230,7 +230,7 @@ export function createLocalWebLoginRoutes(
     }>;
     fixtureHealth?: Readonly<{
       read: (userId: string) => Promise<DemoHealthResult | null>;
-      refresh: () => Promise<boolean>;
+      refresh: (scenario: "restore" | "failure") => Promise<boolean>;
     }>;
     fixtureObserverAccess?: Readonly<{
       list: (actor: string) => readonly DemoAccessRow[] | null;
@@ -325,7 +325,9 @@ export function createLocalWebLoginRoutes(
           request.rawHeaders,
           request,
           32,
-          z.strictObject({}),
+          z.strictObject({
+            scenario: z.enum(["restore", "failure"]).optional(),
+          }),
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
@@ -334,7 +336,12 @@ export function createLocalWebLoginRoutes(
         if (!drafts || (await drafts.list(session.userId)) === null)
           return reply(response, 403);
         if (response.destroyed) return;
-        return reply(response, (await fixtureHealth.refresh()) ? 204 : 409);
+        return reply(
+          response,
+          (await fixtureHealth.refresh(body.value.scenario ?? "restore"))
+            ? 204
+            : 409,
+        );
       }
       if (
         drafts !== undefined &&

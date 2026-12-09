@@ -7,6 +7,7 @@ import process from "node:process";
 import { URL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { recordDemoHealthChange } from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
@@ -260,6 +261,20 @@ async function serveFixture({ includeObserver }) {
       readEvidence: (scope) =>
         snapshot.copies.filter(({ source }) => scope.has(source)),
     });
+    const healthHistory = new Map();
+    function recordHealth(observation) {
+      for (const row of observation.sources) {
+        healthHistory.set(
+          row.id,
+          recordDemoHealthChange(
+            healthHistory.get(row.id) ?? [],
+            row.status,
+            observation.checkedAt,
+          ),
+        );
+      }
+    }
+    recordHealth(snapshot);
     let refreshing = false;
     const fixtureHealth = {
       async read(userId) {
@@ -275,6 +290,7 @@ async function serveFixture({ includeObserver }) {
               kind: row.kind,
               state: row.status,
               checkedAt: current.checkedAt,
+              changes: healthHistory.get(row.id) ?? [],
               itemCount:
                 row.status !== "available"
                   ? null
@@ -284,11 +300,16 @@ async function serveFixture({ includeObserver }) {
             })),
         };
       },
-      async refresh() {
+      async refresh(scenario) {
         if (refreshing) return false;
         refreshing = true;
         try {
-          snapshot = await readDemoFixtureSnapshot({ recover: true });
+          const next = await readDemoFixtureSnapshot({
+            recover: scenario === "restore",
+            clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
+          });
+          recordHealth(next);
+          snapshot = next;
           return true;
         } finally {
           refreshing = false;

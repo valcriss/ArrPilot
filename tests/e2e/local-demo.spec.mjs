@@ -852,13 +852,41 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         healthBefore.sources.find(({ id }) => id === "sonarr-offline")
           .checkedAt,
     ).toBe(true);
-    await expect(recovering.locator("time")).toHaveAttribute(
+    await expect(recovering.locator("time").first()).toHaveAttribute(
       "datetime",
       recovered.checkedAt,
     );
     expect(
       (await mcp("tools/call", listHealth, 33)).result.structuredContent,
     ).toEqual({ sources: healthAfter.sources });
+    expect(recovered.changes.map(({ from, to }) => [from, to])).toEqual([
+      ["unavailable", "available"],
+      [null, "unavailable"],
+    ]);
+    await recovering.getByText("Dernières observations et transitions").click();
+    await expect(
+      recovering.getByText("Inaccessible → Accessible"),
+    ).toBeVisible();
+    const simulate = page.getByRole("button", {
+      name: "Simuler la panne de démonstration",
+    });
+    await simulate.click();
+    await expect(
+      recovering.getByText("Accessible → Inaccessible"),
+    ).toBeVisible();
+    const withFailure = await (await page.request.get(healthPath)).json();
+    await simulate.click();
+    await expect(simulate).toBeEnabled();
+    const duplicate = await (await page.request.get(healthPath)).json();
+    const monitored = ({ sources }) =>
+      sources.find(({ id }) => id === "sonarr-offline");
+    expect(monitored(duplicate).changes).toHaveLength(3);
+    expect(monitored(duplicate).changes).toEqual(
+      monitored(withFailure).changes,
+    );
+    expect(
+      (await mcp("tools/call", listHealth, 34)).result.structuredContent,
+    ).toEqual({ sources: duplicate.sources });
   } finally {
     await observerContext?.close();
     reader.close();

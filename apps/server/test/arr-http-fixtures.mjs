@@ -53,7 +53,10 @@ async function readLocalFixture(
   }
 }
 
-export async function readDemoFixtureSnapshot({ recover = false } = {}) {
+export async function readDemoFixtureSnapshot({
+  recover = false,
+  clock = Date.now,
+} = {}) {
   const evidence = new Map();
   function source(id, kind, payload) {
     const endpoint = kind === "sonarr" ? "/api/v3/series" : "/api/v3/movie";
@@ -128,6 +131,6 @@ export async function readDemoFixtureSnapshot({ recover = false } = {}) {
   return {
     sources,
     copies,
-    checkedAt: new Date().toISOString(),
+    checkedAt: new Date(clock()).toISOString(),
   };
 }

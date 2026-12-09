@@ -14,7 +14,7 @@ export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
   const [failed, setFailed] = useState(false);
   const request = useRef<AbortController | null>(null);
 
-  async function load(refreshToken?: string) {
+  async function load(refreshToken?: string, scenario = "restore") {
     request.current?.abort();
     const current = new AbortController();
     request.current = current;
@@ -28,7 +28,7 @@ export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
             "Content-Type": "application/json",
             "X-ArrPilot-Csrf": refreshToken,
           },
-          body: "{}",
+          body: JSON.stringify({ scenario }),
           signal: current.signal,
         });
         if (!refresh.ok) throw new Error("unavailable");
@@ -73,6 +73,10 @@ export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
     available: t("demoHealthAvailable"),
     unavailable: t("demoHealthUnavailable"),
   };
+  const timestamp = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+  });
   return (
     <Panel title={t("demoHealthTitle")} note={t("demoHealthInfo")}>
       <button
@@ -84,31 +88,38 @@ export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
         {t("demoHealthRead")}
       </button>
       {token !== null && (
-        <button
-          type="button"
-          className="link"
-          disabled={busy}
-          onClick={() => void load(token)}
-        >
-          {t("demoHealthRefresh")}
-        </button>
+        <>
+          <button
+            type="button"
+            className="link"
+            disabled={busy}
+            onClick={() => void load(token)}
+          >
+            {t("demoHealthRefresh")}
+          </button>
+          <button
+            type="button"
+            className="link"
+            disabled={busy}
+            onClick={() => void load(token, "failure")}
+          >
+            {t("demoHealthSimulateFailure")}
+          </button>
+        </>
       )}
       {busy && <p role="status">{t("demoHealthLoading")}</p>}
       {failed && <p role="alert">{t("demoHealthError")}</p>}
       {snapshot?.sources.length === 0 && (
         <p role="status">{t("demoHealthNone")}</p>
       )}
-      {snapshot?.sources.map(({ id, state, checkedAt, itemCount }) => (
+      {snapshot?.sources.map(({ id, state, checkedAt, itemCount, changes }) => (
         <div className="line" key={id} role="group" aria-label={id}>
           <div>
             <strong>{id}</strong>
             {checkedAt !== null && (
               <p>
                 <time dateTime={checkedAt}>
-                  {new Intl.DateTimeFormat(locale, {
-                    dateStyle: "medium",
-                    timeStyle: "medium",
-                  }).format(new Date(checkedAt))}
+                  {timestamp.format(new Date(checkedAt))}
                 </time>
               </p>
             )}
@@ -118,6 +129,24 @@ export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
                   ? t("demoHealthZero")
                   : t("demoHealthCount", { value: itemCount })}
               </p>
+            )}
+            {changes.length > 0 && (
+              <details>
+                <summary>{t("demoHealthChanges")}</summary>
+                <ul>
+                  {changes.map(({ at, from, to }, index) => (
+                    <li key={at + ":" + index}>
+                      <time dateTime={at}>
+                        {timestamp.format(new Date(at))}
+                      </time>
+                      {" · "}
+                      {from === null ? t("demoHealthFirst") : labels[from]}
+                      {" → "}
+                      {labels[to]}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
           </div>
           <StatusBadge tone={state === "available" ? "ok" : "warn"}>

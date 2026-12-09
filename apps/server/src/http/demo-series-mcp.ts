@@ -5,6 +5,7 @@ import {
   demoLibraryCursorPattern,
   queryDemoLibrary,
   maxDemoSources,
+  maxDemoHealthChanges,
   type DemoLibraryResult,
   type DemoHealthResult,
   type DemoMoviesResult,
@@ -110,6 +111,16 @@ const libraryResultSchema = z.strictObject({
 });
 
 const healthBase = { id: sourceId, kind: z.enum(["sonarr", "radarr"]) };
+const healthChanges = z
+  .array(
+    z.strictObject({
+      at: z.iso.datetime(),
+      from: z.enum(["available", "unavailable"]).nullable(),
+      to: z.enum(["available", "unavailable"]),
+    }),
+  )
+  .min(1)
+  .max(maxDemoHealthChanges);
 const healthSchema = z.strictObject({
   sources: z
     .array(
@@ -119,18 +130,21 @@ const healthSchema = z.strictObject({
           state: z.literal("unknown"),
           checkedAt: z.null(),
           itemCount: z.null(),
+          changes: z.tuple([]),
         }),
         z.strictObject({
           ...healthBase,
           state: z.literal("unavailable"),
           checkedAt: z.iso.datetime(),
           itemCount: z.null(),
+          changes: healthChanges,
         }),
         z.strictObject({
           ...healthBase,
           state: z.literal("available"),
           checkedAt: z.iso.datetime(),
           itemCount: z.int().min(0).max(20),
+          changes: healthChanges,
         }),
       ]),
     )

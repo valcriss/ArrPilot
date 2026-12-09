@@ -152,4 +152,7 @@ export default {
   demoHealthUnavailable: "Inaccessible",
   demoHealthZero: "Médiathèque vide",
   demoHealthCount: "Titres observés : {{value}}",
+  demoHealthSimulateFailure: "Simuler la panne de démonstration",
+  demoHealthChanges: "Dernières observations et transitions",
+  demoHealthFirst: "Première observation",
 };

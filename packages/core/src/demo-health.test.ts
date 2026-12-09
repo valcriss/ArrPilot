@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { readDemoHealth } from "./demo-health.js";
+import { readDemoHealth, recordDemoHealthChange } from "./demo-health.js";
 
 test("distinguishes unobserved, unavailable and empty fixtures", () => {
   const checkedAt = "2026-12-09T08:45:00.000Z";
@@ -10,6 +10,7 @@ test("distinguishes unobserved, unavailable and empty fixtures", () => {
       state: "unknown",
       checkedAt: null,
       itemCount: null,
+      changes: [],
     },
     {
       id: "main",
@@ -17,8 +18,16 @@ test("distinguishes unobserved, unavailable and empty fixtures", () => {
       state: "unavailable",
       checkedAt,
       itemCount: null,
+      changes: [{ at: checkedAt, from: null, to: "unavailable" }],
     },
-    { id: "west", kind: "radarr", state: "available", checkedAt, itemCount: 0 },
+    {
+      id: "west",
+      kind: "radarr",
+      state: "available",
+      checkedAt,
+      itemCount: 0,
+      changes: [{ at: checkedAt, from: null, to: "available" }],
+    },
   ];
   expect(
     readDemoHealth({
@@ -37,4 +46,38 @@ test("distinguishes unobserved, unavailable and empty fixtures", () => {
       sources: [{ ...sources[2], checkedAt: "2026-02-31T08:45:00.000Z" }],
     }),
   ).toBeNull();
+});
+
+test("keeps four distinct observations with no implicit availability", () => {
+  const t = (second: number) =>
+    new Date(Date.UTC(2026, 11, 9, 8, 45, second)).toISOString();
+  const first = recordDemoHealthChange([], "unavailable", t(0));
+  expect(first).toEqual([{ from: null, to: "unavailable", at: t(0) }]);
+  expect(recordDemoHealthChange(first, "unavailable", t(1))).toEqual(first);
+  const a = recordDemoHealthChange(first, "available", t(2));
+  const b = recordDemoHealthChange(a, "unavailable", t(3));
+  const c = recordDemoHealthChange(b, "available", t(4));
+  const last = recordDemoHealthChange(c, "unavailable", t(5));
+  expect(last.map(({ at }) => at)).toEqual([t(5), t(4), t(3), t(2)]);
+  const row = {
+    id: "demo",
+    kind: "sonarr",
+    checkedAt: t(6),
+    state: "unavailable",
+    itemCount: null,
+    changes: last,
+  };
+  expect(readDemoHealth({ sources: [row] })).toEqual({ sources: [row] });
+  for (const changes of [
+    [],
+    [...last, last[0]],
+    [null],
+    [{}],
+    [{ ...last[0], at: t(7) }],
+    [{ ...last[0], from: "unavailable" }],
+    [last[0], last[2]],
+    [{ ...last[0], from: null }, last[1]],
+  ]) {
+    expect(readDemoHealth({ sources: [{ ...row, changes }] })).toBeNull();
+  }
 });
