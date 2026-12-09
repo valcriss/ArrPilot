@@ -63,6 +63,32 @@ profileField.addEventListener("change", updatePreview);
 folderField.addEventListener("change", updatePreview);
 const key = document.querySelector("#api-key");
 let csrf = "";
+async function checkReadiness(item, button, output) {
+  if (!csrf || button.disabled) return;
+  button.disabled = true;
+  output.textContent = "Vérification des réglages enregistrés…";
+  try {
+    const response = await fetch("${localArrDraftProbePath}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+      body: JSON.stringify({ action: "readiness", draftId: item.id }),
+    });
+    if (!response.ok) throw new Error("unavailable");
+    const result = await response.json();
+    const messages = {
+      incomplete: "Aucun réglage de démonstration enregistré. Choisis un profil et un dossier.",
+      "fixture-verified": "Profil et dossier vérifiés sur le serveur de test. L’instance réelle n’a pas été vérifiée.",
+      "reference-unavailable": "Un réglage enregistré a disparu du serveur de test. Relance le test et choisis un nouveau réglage.",
+      "reference-changed": "Un réglage enregistré a changé sur le serveur de test. Relance le test et vérifie ton choix.",
+      unavailable: "Serveur de test indisponible. Les réglages enregistrés n’ont pas été modifiés.",
+    };
+    output.textContent = messages[result.state] || "Vérification non confirmée. Réessaie.";
+  } catch {
+    output.textContent = "Vérification non confirmée. Recharge la page et réessaie.";
+  } finally {
+    button.disabled = false;
+  }
+}
 async function load() {
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
   if (!result.ok) throw new Error("unavailable");
@@ -81,6 +107,21 @@ async function load() {
       (item.hasApiKey ? " · Clé enregistrée" : "") +
       (item.demoDefaults ? " · Réglages de démo : " + item.demoDefaults.profile.name +
         " · " + item.demoDefaults.folder.path : "");
+    if (payload.canCheckDemoReadiness) {
+      const controls = document.createElement("div");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Vérifier la préparation";
+      button.setAttribute("aria-label", "Vérifier la préparation : " + item.name);
+      const output = document.createElement("p");
+      output.setAttribute("role", "status");
+      output.textContent = item.demoDefaults
+        ? "Réglages de démonstration à vérifier."
+        : "Aucun réglage de démonstration enregistré.";
+      button.addEventListener("click", () => checkReadiness(item, button, output));
+      controls.append(button, output);
+      row.append(controls);
+    }
     rows.append(row);
   }
   summary.textContent = payload.truncated
@@ -268,5 +309,7 @@ export const localArrDraftPage = `<!doctype html>
 <p id="defaults-status" role="status" aria-live="polite"></p>
 </div>
 </section>
-<h2>Brouillons enregistrés</h2><p id="summary"></p><ul></ul>
+<h2>Brouillons enregistrés</h2>
+<p>L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.</p>
+<p id="summary"></p><ul></ul>
 </main><script>${script}</script></body></html>`;

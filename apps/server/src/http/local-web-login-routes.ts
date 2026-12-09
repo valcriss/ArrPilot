@@ -58,7 +58,9 @@ const draftInput = z.strictObject({
 });
 const productInput = z.enum(["sonarr", "radarr"]);
 const demoReference = z.number().int().positive().max(2_147_483_647);
+const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
 const probeInput = z.union([
+  z.strictObject({ action: z.literal("readiness"), draftId: demoDraftId }),
   z.strictObject({ kind: productInput }),
   z.strictObject({
     kind: productInput,
@@ -66,7 +68,7 @@ const probeInput = z.union([
     folderId: demoReference,
   }),
   z.strictObject({
-    draftId: z.string().regex(/^arr-[0-9a-f-]{36}$/u),
+    draftId: demoDraftId,
     kind: productInput,
     profileId: demoReference,
     folderId: demoReference,
@@ -323,6 +325,8 @@ export function createLocalWebLoginRoutes(
             truncated: data.truncated,
             probeAvailable: drafts.probe !== undefined,
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
+            canCheckDemoReadiness:
+              drafts.probe !== undefined && drafts.references !== undefined,
             csrf,
           });
         }
@@ -343,12 +347,54 @@ export function createLocalWebLoginRoutes(
           if (response.destroyed) return;
           const session = await resolveSession(token);
           if (session === null) return reply(response, 401);
-          if ((await drafts.list(session.userId)) === null)
-            return reply(response, 403);
+          const initial = await drafts.list(session.userId);
+          if (initial === null) return reply(response, 403);
           if (response.destroyed) return;
           if (probeRunning) return reply(response, 409);
           probeRunning = true;
           try {
+            if ("action" in input.value) {
+              if (drafts.references === undefined) return reply(response, 404);
+              const { draftId } = input.value;
+              const selected = initial.items.find((row) => row.id === draftId);
+              if (!selected) return reply(response, 409);
+              const saved = selected.demoDefaults;
+              const result = (state: string) =>
+                reply(response, 200, undefined, {
+                  state,
+                  activationAvailable: false,
+                });
+              if (saved === undefined) return result("incomplete");
+              const references = projectArrDefaultReferences(
+                await drafts.references(selected.kind),
+              );
+              const current = await resolveSession(token);
+              if (current === null || current.userId !== session.userId)
+                return reply(response, 401);
+              const latest = await drafts.list(current.userId);
+              if (latest === null) return reply(response, 403);
+              const row = latest.items.find((row) => row.id === draftId);
+              if (
+                !row ||
+                row.kind !== selected.kind ||
+                row.demoDefaults?.profile.id !== saved.profile.id ||
+                row.demoDefaults.folder.id !== saved.folder.id
+              )
+                return reply(response, 409);
+              if (references === null) return result("unavailable");
+              const choices = pickArrDefaults(
+                references,
+                saved.profile.id,
+                saved.folder.id,
+              );
+              if (choices === null) return result("reference-unavailable");
+              if (
+                choices.profile.name !== saved.profile.name ||
+                choices.folder.path !== saved.folder.path
+              )
+                return result("reference-changed");
+              return result("fixture-verified");
+            }
             const { kind } = input.value;
             if ("profileId" in input.value) {
               if (drafts.references === undefined) return reply(response, 404);
