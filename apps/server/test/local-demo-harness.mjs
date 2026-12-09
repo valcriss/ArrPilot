@@ -369,6 +369,7 @@ async function serveFixture({ includeObserver }) {
         genresFrom(observation.copies.filter(({ kind }) => kind === "sonarr")),
         (source) =>
           observation.queues.has(source) ? "observed" : "unavailable",
+        observation.copies,
       );
     }
     let refreshing = false;

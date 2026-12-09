@@ -22,6 +22,7 @@ import {
   demoMissingEpisodeStates,
   demoSeriesLifecycles,
   demoEpisodeObservations,
+  demoEpisodePeerObservations,
   maxDemoEpisodesPerSource,
   type DemoMissingEpisodes,
   type DemoMissingFilms,
@@ -303,6 +304,28 @@ const missingEpisodesSchema = z.strictObject({
       }),
     )
     .max(maxDemoSources * maxDemoEpisodesPerSource),
+  comparisons: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        seriesId: z.int().positive(),
+        season: z.int().min(1).max(9999),
+        episode: z.int().min(1).max(9999),
+        tvdbId: z.int().positive(),
+        peers: z
+          .array(
+            z.strictObject({
+              source: sourceId,
+              seriesId: z.int().positive(),
+              observation: z.enum(demoEpisodePeerObservations),
+            }),
+          )
+          .min(1)
+          .max(maxDemoSources - 1),
+      }),
+    )
+    .max(maxDemoSources * maxDemoEpisodesPerSource)
+    .optional(),
   seriesStates: z
     .array(
       z.strictObject({
@@ -569,7 +592,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_episodes",
         {
           description:
-            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus series lifecycle, ended series with observed gaps, and per-series episode observation (observed, empty or unavailable). Does not search for releases or download.",
+            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus series lifecycle, ended series with observed gaps, per-series episode observation (observed, empty or unavailable), and comparison of observed season/episode positions across authorized copies of the same TVDB series. Does not search for releases or download.",
           inputSchema: z.strictObject({}),
           outputSchema: missingEpisodesSchema,
           annotations: {

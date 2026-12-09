@@ -169,6 +169,14 @@ manquants éligibles. Une copie sans identité confirmée reste distincte ;
 une instance inaccessible ou non autorisée n’ajoute aucune copie. Le MCP
 `list_demo_missing_films` expose les mêmes groupes dans `works`.
 
+La démo Sonarr compare le même numéro de saison et d’épisode ordinaire
+uniquement dans les séries au même identifiant TVDB confirmé, avec une seule
+série par instance. Elle distingue fichier déclaré présent ou absent, épisode
+non observé, liste indisponible et dates connues contradictoires. Le
+rapprochement ne suppose pas de numérotation absolue ni de présence ailleurs :
+il ne change aucun compteur. Le résultat MCP des épisodes expose les mêmes
+comparaisons via le champ `comparisons`.
+
 Le bloc **Résolution des fichiers présents par source** compare uniquement
 une cible explicite du scénario (720p, 1080p ou 2160p) avec la résolution
 déclarée par le catalogue de fichiers Radarr sur cette instance, pas avec

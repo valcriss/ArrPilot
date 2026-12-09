@@ -169,6 +169,12 @@ export default {
   demoMissingUpcoming: "À venir",
   demoMissingUnknown: "Date de disponibilité inconnue",
   demoMissingTransferUnknown: "Transfert non vérifié",
+  demoEpisodeComparisons: "Comparer les épisodes entre instances",
+  demoEpisodeComparisonScope:
+    "Même série TVDB et même position saison/épisode. Une observation manquante ne prouve pas l’absence du fichier.",
+  demoEpisodePeerMissing: "Fichier déclaré absent",
+  demoEpisodePeerUnobserved: "Épisode non observé",
+  demoEpisodePeerConflict: "Dates de diffusion contradictoires",
   demoMissingWorks: "Films manquants par œuvre",
   demoMissingWorksScope:
     "Les filtres sélectionnent les œuvres. Toutes leurs copies observées et autorisées restent visibles.",

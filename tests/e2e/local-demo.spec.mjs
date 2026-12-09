@@ -933,6 +933,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(seriesLifecycle).not.toContainText("sonarr-main");
     const listEpisodes = { name: "list_demo_missing_episodes", arguments: {} };
     const observerEpisodes = await (await observed.get(episodesPath)).json();
+    expect(observerEpisodes.comparisons).toEqual([]);
     expect(observerEpisodes.sources.map(({ id }) => id)).toEqual([
       "sonarr-east",
     ]);
@@ -1028,6 +1029,31 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     );
     expect(invalidMissing.result).not.toHaveProperty("structuredContent");
     const adminEpisodes = await (await page.request.get(episodesPath)).json();
+    const latitudeComparison = {
+      source: "sonarr-east",
+      seriesId: 44,
+      season: 1,
+      episode: 1,
+      tvdbId: 900021,
+      peers: [{ source: "sonarr-main", seriesId: 21, observation: "present" }],
+    };
+    expect(adminEpisodes.comparisons).toContainEqual(latitudeComparison);
+    expect(
+      (await mcp("tools/call", listEpisodes, 620)).result.structuredContent,
+    ).toEqual(adminEpisodes);
+    await page.getByRole("button", { name: "Séries", exact: true }).click();
+    await page.getByText("Ouvrir les épisodes manquants").click();
+    await page.getByLabel("Inclure les copies non éligibles").check();
+    await page
+      .getByText("Comparer les épisodes entre instances", { exact: true })
+      .click();
+    await expect(
+      page.getByRole("list", {
+        name: "Comparer les épisodes entre instances",
+        exact: true,
+      }),
+    ).toContainText("sonarr-main · Fichier présent");
+
     expect(adminEpisodes.sources).toContainEqual({
       id: "sonarr-offline",
       status: "unavailable",
@@ -1357,6 +1383,15 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(
       recovering.getByText("Inaccessible → Accessible"),
     ).toBeVisible();
+    const emptyPeerCatalogue = await (
+      await page.request.get(episodesPath)
+    ).json();
+    expect(emptyPeerCatalogue.comparisons).toContainEqual({
+      ...latitudeComparison,
+      peers: [
+        { source: "sonarr-main", seriesId: 21, observation: "unobserved" },
+      ],
+    });
     const unavailableCollections = await (
       await page.request.get(missingPath)
     ).json();
@@ -1414,6 +1449,13 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(simulate).toBeEnabled();
     const duplicate = await (await page.request.get(healthPath)).json();
     const episodeFailure = await (await page.request.get(episodesPath)).json();
+    expect(episodeFailure.comparisons).toContainEqual({
+      ...latitudeComparison,
+      peers: [
+        { source: "sonarr-main", seriesId: 21, observation: "unavailable" },
+      ],
+    });
+
     expect(episodeFailure.sources).toContainEqual({
       id: "sonarr-main",
       status: "available",
@@ -1446,7 +1488,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(episodeFailure.seriesStates).toContainEqual(
       expect.objectContaining({
         source: "sonarr-main",
-        series: expect.objectContaining({ id: 21 }),
+        series: expect.objectContaining({ id: 22 }),
         episodesObservation: "empty",
       }),
     );
@@ -1466,7 +1508,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       statusesAfterFailure.getByText("Liste d’épisodes indisponible", {
         exact: false,
       }),
-    ).toHaveCount(1);
+    ).toHaveCount(2);
     await expect(statusesAfterFailure).toContainText("Liste d’épisodes vide");
     await expect(
       page
