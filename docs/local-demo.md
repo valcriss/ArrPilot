@@ -1,6 +1,8 @@
 # Lancer la démo locale
 
-Depuis la racine du dépôt, après installation des dépendances :
+Depuis la racine du dépôt, utilise les versions de Node.js et de pnpm indiquées
+dans `.node-version` et `package.json`, ainsi qu’OpenSSL disponible dans le terminal.
+Sur un premier lancement, installe les dépendances avec `pnpm install --frozen-lockfile`.
 
 ```sh
 pnpm build
@@ -8,7 +10,7 @@ node apps/server/test/local-demo-harness.mjs
 ```
 
 Le terminal affiche le lien local et les identifiants fictifs. Ouvre le lien,
-connecte-toi, puis génère le code de test dans un second terminal :
+connecte-toi avec les identifiants fictifs, puis génère le code du second facteur dans un second terminal :
 
 ```sh
 node apps/server/test/local-demo-harness.mjs --code
@@ -22,7 +24,8 @@ différents : les deux lignes restent visibles. Un troisième Sonarr répond
 volontairement en erreur. Il est signalé comme indisponible, sans bloquer
 l’affichage des séries des autres sources. Les serveurs sont arrêtés après
 lecture. Aucune vraie instance n’est nécessaire ni contactée. L’instantané est
-recalculé seulement lors d’un rafraîchissement manuel par l’administrateur. Le filtre de titre peut se combiner avec le
+recalculé seulement lors d’un rafraîchissement manuel par l’administrateur.
+Le filtre de titre peut se combiner avec le
 sélecteur de source. Lorsque tu changes l’un des filtres, tu reviens à la
 première page. La démo affiche trois résultats par page pour rendre le parcours
 vérifiable avec peu de données.
@@ -99,18 +102,46 @@ Test automatisé du même parcours sur Chromium ordinateur et mobile :
 pnpm test:e2e tests/e2e/local-demo.spec.mjs
 ```
 
+<a id="parcours-web-et-mcp-a-rejouer"></a>
+
+## Parcours Web et MCP à rejouer
+
+1. Lance la démo avec `--observer` et connecte l’administrateur et l’observateur
+   après leur second facteur, chacun dans une fenêtre ou un profil distinct.
+   Ne copie les jetons que dans ton client MCP local, pas dans les journaux
+   ou une discussion. Les identifiants et jetons ne valent que pour la démo.
+2. Côté administrateur, dans **Films → Ouvrir les films manquants**, filtre par
+   **Science-fiction**. **Un ciel de papier** apparaît ; dans le MCP, le même
+   filtre s’écrit `{"kind":"film","genre":"science-fiction","state":"eligible"}`
+   pour `search_demo_missing_media`. Dans le bloc qualité, **L’Écho des dunes**
+   est présent sur Radarr principal, avec 1080p déclaré pour une cible fictive de
+   2160p. Sa copie Radarr Ouest reste indépendante.
+3. Dans **Séries → Ouvrir les épisodes manquants**, compare avec
+   `list_demo_missing_episodes` pour le même compte. Affiche les copies non
+   éligibles pour voir un épisode spécial, un transfert et une date inconnue.
+   Dans l’autre fenêtre, après avoir retiré l’accès à Sonarr Est à l’observateur,
+   recharge la page et refais le même appel avec son jeton : les observations
+   de cette source disparaissent des deux côtés.
+4. Côté administrateur, lance **Instances → Simuler la panne de démonstration**.
+   Radarr Ouest devient inaccessible. Radarr principal conserve ses films,
+   même si sa file et la résolution du fichier de test ne sont plus vérifiables.
+   Une série reste visible sur Sonarr principal quand sa liste d’épisodes est
+   indisponible. Sonarr Est garde ses épisodes, mais ne compte plus comme
+   éligibles ceux pour lesquels la vérification de transfert a échoué.
+   Compare les rapports Web et MCP du même compte après ce changement.
+
 ## Examiner les films manquants
 
 Dans **Films**, ouvre **Ouvrir les films manquants**. Le scénario utilise la
 date fixe du 9 décembre 2026. Par défaut, la liste n’affiche que les copies
 surveillées sans fichier déclaré, dont le seuil de disponibilité est atteint et
-pour lesquelles aucun transfert ou import n’est signalé. Affiche les autres
-copies pour distinguer non surveillé, sortie à venir, date inconnue et transfert
-en cours. La date de sortie en salle ne remplace jamais une date de sortie
-numérique ou physique lorsque le seuil choisi est « sorti ».
+pour lesquelles la file observée ne signale aucun transfert ou import en
+cours. Affiche les autres copies pour distinguer non-surveillance, sortie à
+venir, date inconnue, transfert en cours et transfert non vérifié. Si le seuil
+est « sorti », seules les dates numériques ou physiques sont comparées.
 
-Le MCP local `list_demo_missing_films` renvoie les mêmes observations, y
-compris les raisons d’exclusion et l’état des sources autorisées. Une source
+Le MCP local `list_demo_missing_films` renvoie les mêmes états, dates et
+observations des sources autorisées. Une source
 inaccessible ne contribue pas au comptage et n’est pas assimilée à une
 médiathèque vide. Une absence déclarée n’implique ni fichier physiquement
 introuvable ni version téléchargeable. Aucun média réel ou téléchargement.
@@ -125,8 +156,9 @@ inaccessible ne produit aucune collection. Le résultat MCP expose
 
 Le bloc **Résolution des fichiers présents par source** compare uniquement
 une cible explicite du scénario (720p, 1080p ou 2160p) avec la résolution
-observée du fichier déclaré présent sur cette instance. Une copie en
-dessous de la cible est une amélioration possible, pas un film absent.
+déclarée par le catalogue de fichiers Radarr sur cette instance, pas avec
+une mesure du fichier. Une copie en dessous de la cible est une amélioration
+possible, pas un film absent.
 Si la résolution n’est pas observée, la comparaison reste inconnue. Ce
 contrôle ne simule pas un profil Arr complet. Le même résultat figure dans
 `quality` dans le MCP `list_demo_missing_films`.
@@ -135,9 +167,9 @@ contrôle ne simule pas un profil Arr complet. Le même résultat figure dans
 
 Dans **Séries**, ouvre **Ouvrir les épisodes manquants**. Le scénario compte les
 épisodes dont le fichier est déclaré absent, déjà diffusés à la date du
-scénario, effectivement surveillés et hors transfert ou import. Un épisode
-sans date de diffusion ou de saison 0 (spécial) est consultable mais n’entre
-pas dans le nombre éligible. Une source en panne n’est pas assimilée à une
+scénario, effectivement surveillés et sans transfert ni import actif dans une
+file d’attente observée. Un épisode sans date de diffusion ou de saison 0
+(spécial) est consultable, mais n’entre pas dans le nombre éligible. Une source en panne n’est pas assimilée à une
 liste vide. L’outil MCP local `list_demo_missing_episodes` fournit les mêmes
 observations sous les mêmes droits. Aucune recherche n’est déclenchée.
 
@@ -154,13 +186,17 @@ Le statut de diffusion (terminée, en cours ou inconnu) est fourni explicitement
 par le scénario pour chaque copie de série. Une série terminée est signalée
 comme incomplète seulement si au moins un épisode diffusé connu n’a pas de
 fichier. L’absence de ce signal n’atteste pas que la série est complète.
-L’état et le signal sont disponibles dans `seriesStates` côté MCP. Une source
-inaccessible ne produit aucun état de série.
+L’état et le signal sont disponibles dans `seriesStates` côté MCP. Le champ
+`episodesObservation` distingue une liste lue (`observed`), une liste lue et
+vide (`empty`), et une liste non vérifiée (`unavailable`). Dans ce dernier cas,
+aucun manquant ni ratio n’est déduit. Une source inaccessible ne produit
+aucun état de série.
 
 ## Filtrer les manquants dans la démo
 
-Les filtres portent sur les lignes : source, statut, surveillance effective
-et année du titre (de la série pour un épisode). Le tri facultatif utilise
+Les filtres portent sur les lignes : source, statut, surveillance effective,
+genre déclaré et année du titre (de la série pour un épisode). Un genre absent
+ou illisible n’est pas deviné. Le tri facultatif utilise
 la date d’éligibilité du film ou de diffusion de l’épisode, avec les dates
 inconnues en dernier dans les deux sens. Les récapitulatifs de collections,
 de séries et de saisons ne suivent pas ces filtres.
@@ -172,7 +208,8 @@ spéciaux n’ont pas d’âge calculé. Le MCP expose la même valeur dans
 `daysSinceKnownDate` (`null` lorsqu’elle n’est pas calculée).
 
 Le tableau indique le motif principal de la décision (date pas encore
-atteinte, transfert déjà en cours, non-surveillance ou date inconnue).
+atteinte, transfert déjà en cours ou non vérifié, non-surveillance ou date
+inconnue).
 Il présente aussi l’origine de la date retenue : cinéma, numérique,
 physique ou diffusion. Pour un film, seules les dates compatibles avec
 son seuil minimal sont comparées ; une égalité numérique et physique
@@ -181,7 +218,11 @@ version est disponible. L’outil MCP expose `reason` et `dateSources`.
 
 L’outil local `search_demo_missing_media` accepte `kind` (`film` ou
 `episode`), et facultativement `source`, `state`, `monitored`, `year`,
-`sort` (`date-asc` ou `date-desc`). Il montre tous les statuts par défaut :
+`genre` (par exemple `science-fiction`) et `sort` (`date-asc` ou `date-desc`).
+Le champ par source `queueObservation` sépare une file observée
+(`observed`) d’une file non vérifiée (`unavailable`). Une file vide
+fait partie des observations valides ; une file indisponible, ambiguë ou
+incomplète ne suffit pas à classer un média autrement éligible. Il montre tous les statuts par défaut :
 utiliser `state: "eligible"` pour retrouver la vue Web initiale. Un filtre
 sur une source inconnue ou non autorisée renvoie le même résultat vide ;
 une source autorisée mais indisponible garde son statut. Cette lecture ne
@@ -204,6 +245,18 @@ les quatre dernières observations distinctes par source, en mémoire pour
 la durée de la démo : la première observation ne date pas le début d’une
 panne, et les vérifications répétées sans changement ne rajoutent pas de ligne.
 Il n’y a ni taux de disponibilité, ni contrôle automatique, ni service réel.
+
+## Ce que valide le parcours
+
+| Critère du [chapitre 10](specifications/10-missing-media.md) | Périmètre vérifié                                                                                                                                                                                  |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-10-01                                                     | Sur données fictives : film futur, épisode diffusé, spécial, date inconnue, non-surveillance, transfert en cours et fichier présent sous sa cible. Une panne n’est pas assimilée à une liste vide. |
+| AC-10-02                                                     | Sur données fictives : deux copies d’une œuvre restent distinctes, les saisons et séries terminées sont évaluées sur les épisodes connus de chaque source.                                         |
+| AC-10-03 / AC-10-04                                          | Hors de ce jalon : la démo ne lance aucune recherche, ne change aucun profil, n’exécute aucune règle planifiée et ne valide pas l’historique ni les statistiques réels.                            |
+
+Le [suivi de l’implémentation](https://github.com/valcriss/ArrPilot/issues/39)
+reste ouvert. La lecture des fixtures et les tests ci-dessous ne valent pas
+validation de bibliothèques réelles ni d’une installation en production.
 
 ## Compatibilité avec Sonarr et Radarr
 

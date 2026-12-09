@@ -2,7 +2,11 @@
 
 Open-source, self-hosted MCP server and web interface for Sonarr and Radarr. Planned official clients: Claude and ChatGPT.
 
-**Development status:** foundation only. The local Fastify service exposes liveness, not application readiness. No Arr connection, authentication, MCP endpoint or production release is available yet.
+**Development status:** the [local demo](docs/local-demo.md) supports two-factor
+sign-in, simulated Sonarr/Radarr catalogues and read-only MCP using the same
+source permissions as the Web interface. The demo binds to loopback only.
+It does not activate or connect to live Arr instances. There is no production
+release or public MCP endpoint.
 
 - [Lire en français](LIRE_MOI.md)
 - [Functional and technical specifications](docs/specifications/index.md)
@@ -27,11 +31,11 @@ pnpm dev
 
 With the local server running, `http://127.0.0.1:3000/health/live` returns 200. `/health/ready` intentionally returns 503 until startup dependencies are implemented. The checks do not require real media servers or secrets.
 
-## Démo locale sans instance réelle
+## Try the local demo
 
-Le [guide de démonstration](docs/local-demo.md) couvre la connexion à deux facteurs,
-la médiathèque Sonarr/Radarr fictive et la lecture MCP. Il explique aussi comment
-comparer les droits de l’administrateur et de l’observateur.
+The [demo guide in French](docs/local-demo.md#parcours-web-et-mcp-a-rejouer)
+shows how to compare the admin and observer views, filter missing media,
+and verify that a missing observation is not counted as a missing file.
 
 ## Local bootstrap development command
 
