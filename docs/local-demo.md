@@ -115,6 +115,14 @@ inaccessible ne contribue pas au comptage et n’est pas assimilée à une
 médiathèque vide. Une absence déclarée n’implique ni fichier physiquement
 introuvable ni version téléchargeable. Aucun média réel ou téléchargement.
 
+Les collections de films affichent les membres connus séparément pour chaque
+source. Fichier présent, manque éligible, date future ou inconnue et membre
+non observé restent distincts : une copie présente dans un Radarr ne remplace
+pas celle d’un autre. Un membre non observé ne compte pas comme un fichier
+absent, et aucun total ne présume que la liste est exhaustive. Une source
+inaccessible ne produit aucune collection. Le résultat MCP expose
+`collections` avec les mêmes droits que le Web.
+
 ## Examiner les épisodes manquants
 
 Dans **Séries**, ouvre **Ouvrir les épisodes manquants**. Le scénario compte les

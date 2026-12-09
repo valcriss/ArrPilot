@@ -14,6 +14,29 @@ export const demoMissingFilmStates = [
   "in-progress",
 ] as const;
 type State = (typeof demoMissingFilmStates)[number];
+export const demoCollectionMemberStates = [
+  ...demoMissingFilmStates,
+  "present",
+  "unobserved",
+] as const;
+export const maxDemoCollectionsPerSource = 8;
+export const maxDemoCollectionMembers = 12;
+type Member = {
+  title: string;
+  movieId: number | null;
+  state: (typeof demoCollectionMemberStates)[number];
+};
+type CollectionFixture = {
+  id: string;
+  title: string;
+  members: readonly { title: string; movieId: number | null }[];
+};
+type Collection = {
+  source: string;
+  id: string;
+  title: string;
+  members: Member[];
+};
 export type DemoMissingFilm = {
   source: string;
   film: DemoMovie;
@@ -24,6 +47,7 @@ export type DemoMissingFilms = {
   asOf: string;
   sources: { id: string; status: "available" | "unavailable" }[];
   rows: DemoMissingFilm[];
+  collections: Collection[];
 };
 type Evidence = {
   minimum: "theatrical" | "released";
@@ -47,14 +71,17 @@ export function summarizeDemoMissingFilms(
   library: DemoLibraryResult,
   asOf: string,
   evidence: (source: string, id: number) => Evidence | undefined,
+  collectionsFor: (source: string) => readonly CollectionFixture[] = () => [],
 ): DemoMissingFilms | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingFilm[] = [];
   const sources: DemoMissingFilms["sources"] = [];
+  const collections: Collection[] = [];
   for (const row of library.sources) {
     if (row.kind !== "radarr") continue;
     sources.push({ id: row.id, status: row.status });
     if (row.status !== "available") continue;
+    const missing = new Map<number, State>();
     for (const film of row.library.movies) {
       if (film.hasFile) continue;
       const fact = evidence(row.id, film.id);
@@ -76,21 +103,56 @@ export function summarizeDemoMissingFilms(
               ? "upcoming"
               : "eligible";
       rows.push({ source: row.id, film, state, eligibleOn });
+      missing.set(film.id, state);
+    }
+    const catalogue = new Map(
+      row.library.movies.map((film) => [film.id, film]),
+    );
+    const fixtures = collectionsFor(row.id);
+    if (fixtures.length > maxDemoCollectionsPerSource) return null;
+    for (const fixture of fixtures) {
+      if (
+        fixture.members.length === 0 ||
+        fixture.members.length > maxDemoCollectionMembers
+      )
+        return null;
+      const members: Member[] = fixture.members.map(({ movieId, title }) => {
+        const film = movieId === null ? undefined : catalogue.get(movieId);
+        if (!film) return { movieId: null, title, state: "unobserved" };
+        return {
+          movieId: film.id,
+          title: film.title,
+          state: missing.get(film.id) ?? "present",
+        };
+      });
+      collections.push({
+        source: row.id,
+        id: fixture.id,
+        title: fixture.title,
+        members,
+      });
     }
   }
-  return { asOf, sources, rows };
+  return { asOf, sources, rows, collections };
 }
 
 export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
   if (
     typeof value !== "object" ||
     value === null ||
-    !("asOf" in value && "sources" in value && "rows" in value) ||
+    !(
+      "asOf" in value &&
+      "sources" in value &&
+      "rows" in value &&
+      "collections" in value
+    ) ||
     !isDay(value.asOf) ||
     !Array.isArray(value.sources) ||
     value.sources.length > maxDemoSources ||
     !Array.isArray(value.rows) ||
-    value.rows.length > maxDemoSources * 20
+    value.rows.length > maxDemoSources * 20 ||
+    !Array.isArray(value.collections) ||
+    value.collections.length > maxDemoSources * maxDemoCollectionsPerSource
   )
     return null;
   const sources: DemoMissingFilms["sources"] = [];
@@ -151,5 +213,88 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     seen.add(source + ":" + film.id);
     rows.push({ source, film, state, eligibleOn });
   }
-  return { asOf: value.asOf, sources, rows };
+  const collections = readCollections(value.collections, scope, rows);
+  return collections === null
+    ? null
+    : { asOf: value.asOf, sources, rows, collections };
+}
+
+function isTitle(value: unknown): value is string {
+  return (
+    typeof value === "string" && value.trim().length > 0 && value.length <= 160
+  );
+}
+function isMemberState(value: unknown): value is Member["state"] {
+  return demoCollectionMemberStates.some((state) => state === value);
+}
+function readCollections(
+  input: readonly unknown[],
+  scope: ReadonlyMap<string, "available" | "unavailable">,
+  rows: DemoMissingFilm[],
+): Collection[] | null {
+  const result: Collection[] = [];
+  const counts = new Map<string, number>();
+  const seen = new Set<string>();
+  const missing = new Map(
+    rows.map((row) => [row.source + ":" + row.film.id, row]),
+  );
+  for (const row of input) {
+    if (
+      typeof row !== "object" ||
+      row === null ||
+      !("source" in row && "id" in row && "title" in row && "members" in row) ||
+      typeof row.source !== "string" ||
+      scope.get(row.source) !== "available" ||
+      typeof row.id !== "string" ||
+      !demoSourceIdPattern.test(row.id) ||
+      !isTitle(row.title) ||
+      !Array.isArray(row.members) ||
+      row.members.length === 0 ||
+      row.members.length > maxDemoCollectionMembers
+    )
+      return null;
+    const { source, id, title } = row;
+    const key = source + ":" + id;
+    const count = counts.get(source) ?? 0;
+    if (seen.has(key) || count === maxDemoCollectionsPerSource) return null;
+    seen.add(key);
+    counts.set(source, count + 1);
+    const members: Member[] = [];
+    const memberKeys = new Set<string>();
+    for (const member of row.members as unknown[]) {
+      if (
+        typeof member !== "object" ||
+        member === null ||
+        !("movieId" in member && "title" in member && "state" in member) ||
+        !isTitle(member.title) ||
+        !isMemberState(member.state)
+      )
+        return null;
+      const { movieId, title, state } = member;
+      if (
+        movieId !== null &&
+        (typeof movieId !== "number" ||
+          !Number.isSafeInteger(movieId) ||
+          movieId <= 0)
+      )
+        return null;
+      if ((state === "unobserved") !== (movieId === null)) return null;
+      const memberKey =
+        movieId === null ? "title:" + title : "id:" + String(movieId);
+      if (memberKeys.has(memberKey)) return null;
+      memberKeys.add(memberKey);
+      if (movieId !== null) {
+        const absent = missing.get(source + ":" + String(movieId));
+        if (
+          state === "present"
+            ? absent !== undefined
+            : absent?.state !== state || absent.film.title !== title
+        )
+          return null;
+      }
+      members.push({ title, movieId, state });
+    }
+    result.push({ source, id, title, members });
+  }
+  return result;
 }

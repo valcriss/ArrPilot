@@ -96,6 +96,7 @@ test("rejects malformed, unauthorized, stale or inconsistent missing-film projec
       { id: "movies", status: "available" },
     ],
     rows: [row],
+    collections: [],
   };
   expect(
     readDemoMissingFilms({
@@ -127,4 +128,84 @@ test("rejects malformed, unauthorized, stale or inconsistent missing-film projec
     { ...row, state: "unknown" },
   ])
     expect(readDemoMissingFilms({ ...projection, rows: [bad] })).toBeNull();
+});
+
+test("collection members are observations scoped to their Radarr source", () => {
+  const available = sources[2];
+  if (
+    !available ||
+    available.status !== "available" ||
+    available.kind !== "radarr"
+  )
+    throw new Error("Missing test source");
+  const report = summarizeDemoMissingFilms(
+    {
+      sources: [
+        ...sources,
+        {
+          ...available,
+          id: "mirror",
+          library: {
+            movies: [
+              { ...base, hasFile: true },
+              { ...base, id: 2 },
+            ],
+          },
+        },
+      ],
+    },
+    asOf,
+    (source, id) => ({
+      minimum: "theatrical",
+      theatricalOn: source === "mirror" && id === 2 ? "2026-12-11" : asOf,
+    }),
+    (source) => {
+      expect(source).not.toBe("offline");
+      return [
+        {
+          id: "retro",
+          title: "Rétrospective",
+          members: [
+            { title: "Test", movieId: 1 },
+            { title: "Test", movieId: 2 },
+            { title: "Known outside catalog", movieId: 97 },
+          ],
+        },
+      ];
+    },
+  );
+  expect(
+    report?.collections.map((row) => [
+      row.source,
+      row.members.map((m) => m.state),
+    ]),
+  ).toEqual([
+    ["movies", ["eligible", "unmonitored", "unobserved"]],
+    ["mirror", ["present", "upcoming", "unobserved"]],
+  ]);
+  if (!report) throw new Error("Expected collection report");
+  const [collection] = report.collections;
+  if (!collection) throw new Error("Expected first collection");
+  const [member] = collection.members;
+  expect(readDemoMissingFilms(report)).toEqual(report);
+  const variants = [
+    null,
+    {},
+    { ...collection, source: "offline" },
+    { ...collection, id: "invalid!" },
+    { ...collection, title: "" },
+    { ...collection, members: [] },
+    { ...collection, members: Array(13).fill(member) },
+    { ...collection, members: [null] },
+    { ...collection, members: [member, member] },
+    { ...collection, members: [{ ...member, state: "present" }] },
+    { ...collection, members: [{ ...member, state: "unobserved" }] },
+    { ...collection, members: [{ ...member, title: "Wrong title" }] },
+    { ...collection, members: [{ ...member, movieId: 100 }] },
+  ];
+  for (const bad of variants)
+    expect(readDemoMissingFilms({ ...report, collections: [bad] })).toBeNull();
+  expect(
+    readDemoMissingFilms({ ...report, collections: [collection, collection] }),
+  ).toBeNull();
 });

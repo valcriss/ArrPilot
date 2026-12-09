@@ -304,12 +304,34 @@ async function serveFixture({ includeObserver }) {
         { minimum: "theatrical", theatricalOn: "2026-05-01", inProgress: true },
       ],
     ]);
+    const coastalCollection = [
+      { title: "L’Écho des dunes", main: 31, west: 71 },
+      { title: "Un ciel de papier", main: 32, west: null },
+      { title: "L’Heure du phare", main: null, west: 72 },
+      { title: "Un matin sur la côte", main: null, west: null },
+    ];
+    function filmCollections(source) {
+      if (source !== "radarr-main" && source !== "radarr-west") return [];
+      return [
+        {
+          id: "cote-de-papier",
+          title: "La Côte de papier",
+          members: coastalCollection.map(({ title, main, west }) => ({
+            title,
+            movieId: source === "radarr-main" ? main : west,
+          })),
+        },
+      ];
+    }
     async function readMissingFilms(userId) {
       const library = await access.libraryFor(userId);
       return library === null
         ? null
-        : summarizeDemoMissingFilms(library, "2026-12-09", (source, id) =>
-            filmEvidence.get(source + ":" + id),
+        : summarizeDemoMissingFilms(
+            library,
+            "2026-12-09",
+            (source, id) => filmEvidence.get(source + ":" + id),
+            filmCollections,
           );
     }
     const episode = (episode, options = {}) => ({
