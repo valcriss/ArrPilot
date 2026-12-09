@@ -5,6 +5,10 @@ import {
   type DemoNativeQuality,
   type DemoNativeFilmProfile,
 } from "./demo-native-film-profile.js";
+import {
+  readDemoMatchedRadarrFormats,
+  type DemoMatchedRadarrFormat,
+} from "./demo-matched-radarr-formats.js";
 import { maxDemoSources, type DemoLibraryResult } from "./demo-library.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 
@@ -50,6 +54,7 @@ export type DemoFilmQualityFacts = {
   nativeProfile?: DemoNativeFilmProfile | null;
   nativeQuality?: DemoNativeQuality;
   declaredFormatScore?: number | null;
+  matchedFormats?: DemoMatchedRadarrFormat[] | null;
 };
 export type DemoFilmQuality = {
   source: string;
@@ -59,6 +64,7 @@ export type DemoFilmQuality = {
   nativeProfile?: DemoNativeFilmProfile | null;
   nativeQuality?: DemoNativeQuality;
   formatScore?: DemoFormatScore;
+  matchedFormats?: DemoMatchedRadarrFormat[] | null;
   state: (typeof demoFilmQualityStates)[number];
 };
 
@@ -93,6 +99,11 @@ export function projectDemoFilmQuality(
         target,
         observed,
         state: classify(target, observed),
+        ...(fact.matchedFormats === undefined
+          ? {}
+          : {
+              matchedFormats: readDemoMatchedRadarrFormats(fact.matchedFormats),
+            }),
         ...(fact.declaredFormatScore === undefined
           ? {}
           : {
@@ -192,6 +203,17 @@ export function readDemoFilmQuality(
       )
         return null;
     }
+    const rawFormats = "matchedFormats" in row ? row.matchedFormats : undefined;
+    const matchedFormats =
+      rawFormats === undefined || rawFormats === null
+        ? rawFormats
+        : readDemoMatchedRadarrFormats(rawFormats);
+    if (
+      rawFormats !== null &&
+      rawFormats !== undefined &&
+      matchedFormats === null
+    )
+      return null;
     seen.add(key);
     counts.set(source, count + 1);
     result.push({
@@ -203,6 +225,7 @@ export function readDemoFilmQuality(
       ...(nativeProfile === undefined ? {} : { nativeProfile }),
       ...(nativeQuality === undefined ? {} : { nativeQuality }),
       ...(formatScore === undefined ? {} : { formatScore }),
+      ...(matchedFormats === undefined ? {} : { matchedFormats }),
     });
   }
   return result;

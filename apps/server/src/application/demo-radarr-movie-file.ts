@@ -1,4 +1,8 @@
-import { demoFilmResolutions, integer32 } from "@arrpilot/core";
+import {
+  demoFilmResolutions,
+  integer32,
+  readDemoMatchedRadarrFormats,
+} from "@arrpilot/core";
 
 /** A declared catalogue resolution, not measured video dimensions. Multiple
  * files are deliberately ambiguous until there is an explicit selection rule. */
@@ -19,6 +23,10 @@ export function projectDemoRadarrFile(movieId: number, value: unknown) {
     "customFormatScore" in row && integer32(row.customFormatScore)
       ? row.customFormatScore
       : undefined;
+  const matchedFormats =
+    "customFormats" in row
+      ? readDemoMatchedRadarrFormats(row.customFormats)
+      : null;
   const outer = "quality" in row ? row.quality : undefined;
   const nested =
     typeof outer === "object" && outer !== null && "quality" in outer
@@ -38,11 +46,13 @@ export function projectDemoRadarrFile(movieId: number, value: unknown) {
       : undefined;
   return resolution === undefined &&
     qualityId === undefined &&
-    customFormatScore === undefined
+    customFormatScore === undefined &&
+    matchedFormats === null
     ? null
     : {
         ...(resolution === undefined ? {} : { resolution }),
         ...(qualityId === undefined ? {} : { qualityId }),
+        ...(matchedFormats === null ? {} : { matchedFormats }),
         ...(customFormatScore === undefined ? {} : { customFormatScore }),
       };
 }

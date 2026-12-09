@@ -295,6 +295,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "Qualité native : seuil atteint",
     );
     await expect(qualityEvidence).toContainText(
+      "Formats reconnus : WEB démo, Audio démo",
+    );
+    await expect(qualityEvidence).toContainText(
       "Score de formats déclaré : -5 · Minimum : -10 (atteint) · Cible : 60 (non atteint)",
     );
 
@@ -447,6 +450,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(JSON.stringify(webMissing)).not.toContain("private-movie-path");
     expect(JSON.stringify(webMissing)).not.toContain("private-profile-fixture");
     expect(JSON.stringify(webMissing)).not.toContain("qualityIds");
+    expect(JSON.stringify(webMissing)).not.toContain("private-format-fixture");
     expect(JSON.stringify(webMissing)).not.toContain(
       "private-demo-queue-label",
     );
@@ -463,6 +467,10 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         observed: 1080,
         state: "below-target",
         nativeQuality: { id: 7, state: "meets-cutoff" },
+        matchedFormats: [
+          { id: 21, name: "WEB démo" },
+          { id: 34, name: "Audio démo" },
+        ],
         formatScore: {
           observed: -5,
           meetsMinimum: true,
@@ -1557,8 +1565,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         observed: 1080,
         nativeProfile: null,
         nativeQuality: { id: 7, state: "unknown" },
+        matchedFormats: [],
         formatScore: {
-          observed: -5,
+          observed: 0,
           meetsMinimum: null,
           meetsTarget: null,
           meetsEffectiveCutoff: null,
@@ -1715,6 +1724,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         target: 2160,
         observed: null,
         state: "unknown",
+        matchedFormats: null,
         formatScore: {
           observed: null,
           meetsMinimum: null,

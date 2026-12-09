@@ -74,3 +74,39 @@ test("projects a signed declared custom format score independently of quality", 
     projectDemoRadarrFile(31, [raw, { ...raw, customFormatScore: 0 }]),
   ).toBeNull();
 });
+
+test("projects only declared format identities from the same unique file", () => {
+  const identities = [{ id: 22, name: "Test WEB" }];
+  expect(
+    projectDemoRadarrFile(31, [
+      {
+        id: 401,
+        movieId: 31,
+        customFormats: [{ ...identities[0], specifications: ["private"] }],
+      },
+    ]),
+  ).toEqual({ matchedFormats: identities });
+  expect(projectDemoRadarrFile(31, [{ ...raw, customFormats: [] }])).toEqual({
+    resolution: 1080,
+    matchedFormats: [],
+  });
+  for (const customFormats of [
+    null,
+    {},
+    [{ id: 22, name: "bad\nname" }],
+    [...identities, ...identities],
+    Array.from({ length: 129 }, (_, n) => ({ id: n + 1, name: "x" })),
+    [{ id: 1.5, name: "x" }],
+    [{ id: 0, name: "x" }],
+    [{ id: 99, name: " " }],
+  ]) {
+    expect(
+      projectDemoRadarrFile(31, [
+        { ...raw, customFormats, customFormatScore: 0 },
+      ]),
+    ).toEqual({ resolution: 1080, customFormatScore: 0 });
+  }
+  expect(
+    projectDemoRadarrFile(31, [raw, { ...raw, customFormats: identities }]),
+  ).toBeNull();
+});
