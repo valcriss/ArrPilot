@@ -84,6 +84,17 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      listArrDrafts: (actorId) => {
+        if (typeof actorId !== "string" || !actorId || actorId.length > 128)
+          return Promise.resolve(null);
+        return scope
+          .run(async () => {
+            const { listArrDraftsUnderStartupLease } =
+              await import("./arr-instance-draft.js");
+            return listArrDraftsUnderStartupLease(lease.database, actorId);
+          })
+          .catch(() => null);
+      },
       readArrReadScope: (userId) => {
         if (
           typeof userId !== "string" ||

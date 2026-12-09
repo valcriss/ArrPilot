@@ -82,3 +82,13 @@ et la lecture de la médiathèque vide avec l’adaptateur. Les fixtures HTTP de
 la démo couvrent les listes non vides et leur affichage. Ce contrôle ne valide
 pas les autres versions, l’usage en production, ni les qualifications
 multi-instances.
+
+### Brouillons d’instance
+
+Le lien **Configurer une instance** ouvre un écran local réservé à
+l’administrateur connecté avec le second facteur. Il permet de créer un
+brouillon Sonarr/Radarr, de relire son nom et son adresse, et de voir si une
+clé a été enregistrée. La valeur de la clé n’est jamais renvoyée. Utiliser
+uniquement une adresse et une clé fictives : l’écran n’essaie pas de les
+joindre et ne permet pas l’activation. Les brouillons restent absents de la
+médiathèque et du MCP.

@@ -25,6 +25,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const demo = JSON.parse(ready.value);
     const path = demo.url + "/api/v1/demo/series";
     const libraryPath = demo.url + "/api/v1/demo/library";
+    const draftApi = demo.url + "/api/v1/demo/instance-drafts";
+    const draftPage = demo.url + "/configuration/instances";
+    expect((await request.get(draftApi)).status()).toBe(401);
     expect((await request.get(libraryPath)).status()).toBe(401);
     const worksPath = libraryPath + "/works";
     expect((await request.get(worksPath)).status()).toBe(401);
@@ -310,6 +313,67 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "arrpilot-dev-session",
     ]);
     expect(cookies[0].httpOnly).toBe(true);
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await expect(page).toHaveURL(draftPage);
+    await expect(page.getByText("Aucun brouillon.")).toBeVisible();
+    const before = await page.request.get(draftApi);
+    expect(before.status()).toBe(200);
+    expect(before.headers()["cache-control"]).toBe("no-store");
+    const { csrf } = await before.json();
+    const rejected = await page.request.post(draftApi, {
+      headers: { Origin: demo.url },
+      data: { kind: "sonarr", name: "Sans jeton" },
+    });
+    expect(rejected.status()).toBe(403);
+    const wrongOrigin = await page.request.post(draftApi, {
+      headers: { Origin: "https://example.invalid", "X-ArrPilot-Csrf": csrf },
+      data: { kind: "sonarr", name: "Autre origine" },
+    });
+    expect(wrongOrigin.status()).toBe(403);
+
+    const draftName = "Films de recette";
+    const fixtureKey = "fixture-draft-key";
+    await page.getByLabel("Type", { exact: true }).selectOption("radarr");
+    await page.getByLabel("Nom", { exact: true }).fill(draftName);
+    await page
+      .getByLabel("Adresse de base")
+      .fill("https://radarr.example.invalid/arr/");
+    await page.getByLabel("Clé API").fill(fixtureKey);
+    await page
+      .getByRole("button", { name: "Enregistrer le brouillon" })
+      .click();
+    await expect(page.getByRole("status")).toHaveText("Brouillon enregistré.");
+    await expect(page.getByLabel("Clé API")).toHaveValue("");
+    await page.reload();
+    await expect(page.getByRole("listitem")).toHaveText(
+      "Films de recette · Radarr · Brouillon · https://radarr.example.invalid/arr/ · Clé enregistrée",
+    );
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(await page.evaluate(() => globalThis.innerWidth));
+    const after = await page.request.get(draftApi);
+    const draftPayload = await after.json();
+    expect(draftPayload.items).toHaveLength(1);
+    expect(draftPayload.items[0]).toMatchObject({
+      kind: "radarr",
+      name: draftName,
+      state: "draft",
+      hasApiKey: true,
+    });
+    expect(JSON.stringify(draftPayload)).not.toContain(fixtureKey);
+    expect(Object.keys(draftPayload.items[0]).sort()).toEqual([
+      "baseUrl",
+      "hasApiKey",
+      "id",
+      "kind",
+      "name",
+      "state",
+    ]);
+    await page.getByRole("link", { name: "Retour à la médiathèque" }).click();
+    await expect(page).toHaveURL(demo.url + "/");
+
     const observer = demo.fixtureObserver;
     observerContext = await browser.newContext();
     const observerPage = await observerContext.newPage();
@@ -328,6 +392,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       observerPage.getByText("Les Archives de l’Est", { exact: true }),
     ).toBeVisible();
     const observed = observerPage.request;
+    expect((await observed.get(draftPage)).status()).toBe(403);
+    expect((await observed.get(draftApi)).status()).toBe(403);
+    expect(
+      (
+        await observed.post(draftApi, {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+          data: { kind: "radarr", name: "Observateur refusé" },
+        })
+      ).status(),
+    ).toBe(403);
     const restrictedLibrary = await (await observed.get(libraryPath)).json();
     expect(restrictedLibrary.sources.map(({ id }) => id)).toEqual([
       "sonarr-east",

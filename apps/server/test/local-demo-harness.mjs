@@ -49,7 +49,7 @@ async function assetsForFixture() {
   return {
     html: index.replace(
       '<div id="root"></div>',
-      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture></div>',
+      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-instance-draft-fixture></div>',
     ),
     assets,
   };
@@ -301,6 +301,10 @@ async function serveFixture() {
       readMovies: access.moviesFor,
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
+      drafts: {
+        list: lease.listArrDrafts,
+        create: (userId, draft) => lease.createArrDraft(userId, draft, vault),
+      },
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });

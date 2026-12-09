@@ -1,4 +1,5 @@
 export default {
+  arrDraftSettings: "Configurer une instance",
   radarrFixtureTitle: "Films Radarr de démonstration",
   radarrFixtureIntro: "Consulte les films de test en lecture seule.",
   radarrFixtureLoading: "Chargement des films de test…",

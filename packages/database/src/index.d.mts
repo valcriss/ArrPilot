@@ -4,6 +4,8 @@ export {
   acquireStartupDatabase,
   type InstallationSettings,
   type FirstAdminInput,
+  type ArrDraft,
+  type ArrDraftList,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,
 } from "./startup-check.mjs";

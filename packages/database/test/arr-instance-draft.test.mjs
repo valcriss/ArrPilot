@@ -36,6 +36,11 @@ test("creates disabled drafts under the verified lease without exposing API keys
   const lease = await acquireStartupDatabase(file);
   assert.equal(lease.status, "verified");
   t.after(() => lease.release());
+  assert.deepEqual(await lease.listArrDrafts("admin"), {
+    items: [],
+    truncated: false,
+  });
+  assert.equal(await lease.listArrDrafts("observer"), null);
   const candidate = {
     kind: "sonarr",
     name: " Séries ",
@@ -92,6 +97,16 @@ test("creates disabled drafts under the verified lease without exposing API keys
   assert.equal(envelope.open(row.key, context(b.id)), null);
   assert.equal(read.get(b.id).key, null);
   assert.equal(read.get(b.id).url, null);
+  const draftList = await lease.listArrDrafts("admin");
+  assert.deepEqual(draftList, {
+    items: [
+      { ...b, baseUrl: null },
+      { ...a, baseUrl: candidate.baseUrl },
+    ],
+    truncated: false,
+  });
+  assert.equal(await lease.listArrDrafts("inactive"), null);
+  assert.equal(await lease.listArrDrafts("observer"), null);
   db.prepare("UPDATE arr_instances SET is_enabled=1 WHERE id=?").run(a.id);
   db.prepare(
     "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES ('admin',?,'read')",
@@ -99,6 +114,7 @@ test("creates disabled drafts under the verified lease without exposing API keys
   assert.deepEqual(await lease.readArrReadScope("admin"), []);
   await lease.release();
   assert.equal(await lease.createArrDraft("admin", candidate, envelope), null);
+  assert.equal(await lease.listArrDrafts("admin"), null);
   db.close();
   const reopened = await acquireStartupDatabase(file);
   assert.equal(reopened.status, "verified", JSON.stringify(reopened));
