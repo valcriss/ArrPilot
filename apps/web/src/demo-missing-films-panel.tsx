@@ -815,6 +815,13 @@ function FilmQuality({
   t: Copy;
 }) {
   const title = t("demoFilmQuality");
+  const nativeStatus = {
+    "meets-cutoff": t("demoFilmNativeMeets"),
+    "below-cutoff": t("demoFilmNativeBelow"),
+    "not-allowed": t("demoFilmNativeNotAllowed"),
+    unknown: t("demoFilmNativeUnknown"),
+  };
+
   const status = {
     "below-target": t("demoFilmQualityBelow"),
     "meets-target": t("demoFilmQualityMeets"),
@@ -864,6 +871,12 @@ function FilmQuality({
                     )}
                   </>
                 )}
+              </>
+            )}
+            {row.nativeQuality !== undefined && (
+              <>
+                <br />
+                {nativeStatus[row.nativeQuality.state]}
               </>
             )}
           </li>

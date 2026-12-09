@@ -1,3 +1,4 @@
+import { classifyDemoRadarrNativeQuality } from "../dist/application/demo-radarr-native-rank.js";
 import { projectDemoRadarrNativeProfiles } from "../dist/application/demo-radarr-native-profiles.js";
 import { maxDemoEpisodesPerSource } from "@arrpilot/core";
 import { randomBytes } from "node:crypto";
@@ -432,7 +433,7 @@ export async function readDemoFixtureSnapshot({
   const movieCopies = copies.filter(
     (copy) => copy.kind === "radarr" && copy.media.hasFile,
   );
-  const resolutions = new Map();
+  const fileQuality = new Map();
   for (let cursor = 0; cursor < movieCopies.length; cursor += 2) {
     await Promise.all(
       movieCopies.slice(cursor, cursor + 2).map(async (copy) => {
@@ -450,7 +451,7 @@ export async function readDemoFixtureSnapshot({
                   id: 401,
                   movieId: id,
                   path: "/fixture/private-movie-path.example",
-                  quality: { quality: { resolution: 1080 } },
+                  quality: { quality: { id: 7, resolution: 1080 } },
                 },
               ];
         const observed = await readLocalFixture(
@@ -464,7 +465,7 @@ export async function readDemoFixtureSnapshot({
               { ...options, timeoutMs: 500 },
             ),
         ).catch(() => undefined);
-        if (observed !== undefined) resolutions.set(copy, observed.resolution);
+        if (observed !== undefined) fileQuality.set(copy, observed);
       }),
     );
   }
@@ -472,12 +473,21 @@ export async function readDemoFixtureSnapshot({
     sources,
     copies: copies.map((copy) => {
       if (copy.kind === "radarr") {
-        const declaredResolution = resolutions.get(copy);
+        const file = fileQuality.get(copy);
+        const declaredResolution = file?.resolution;
+        const id = file?.qualityId;
+        const profile = nativeProfiles
+          .get(copy.source)
+          ?.get(copy.nativeProfileId);
+        const { ranks, ...nativeProfile } = profile ?? {};
         return {
           ...copy,
           ...(declaredResolution === undefined ? {} : { declaredResolution }),
-          nativeProfile:
-            nativeProfiles.get(copy.source)?.get(copy.nativeProfileId) ?? null,
+          nativeProfile: profile === undefined ? null : nativeProfile,
+          nativeQuality: {
+            id: id ?? null,
+            state: classifyDemoRadarrNativeQuality(profile, ranks, id),
+          },
         };
       }
       const episodeEvidence = episodeObservations.get(copy);

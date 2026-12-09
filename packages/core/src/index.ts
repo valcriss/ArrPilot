@@ -103,6 +103,9 @@ export {
 } from "./demo-missing-query.js";
 export {
   demoProfileLabel,
+  demoNativeQualityStates,
+  type DemoNativeQuality,
+  type DemoNativeQualityState,
   readDemoNativeFilmProfile,
   type DemoNativeFilmProfile,
 } from "./demo-native-film-profile.js";

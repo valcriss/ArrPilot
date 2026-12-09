@@ -309,10 +309,10 @@ async function serveFixture({ includeObserver }) {
           declaredResolution,
         ]),
       );
-      const nativeProfiles = new Map(
-        films.map(({ source, media, nativeProfile }) => [
+      const nativeEvidence = new Map(
+        films.map(({ source, media, nativeProfile, nativeQuality }) => [
           source + ":" + media.id,
-          nativeProfile,
+          { nativeProfile, nativeQuality },
         ]),
       );
       const evidence = new Map(
@@ -340,7 +340,7 @@ async function serveFixture({ includeObserver }) {
             : {
                 target,
                 observed: resolutions.get(key),
-                nativeProfile: nativeProfiles.get(key) ?? null,
+                ...nativeEvidence.get(key),
               };
         },
         genresFrom(films),

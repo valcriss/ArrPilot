@@ -4,12 +4,19 @@ import {
   type DemoNativeFilmProfile,
 } from "@arrpilot/core";
 
+import {
+  projectDemoRadarrRank,
+  type NativeRank,
+} from "./demo-radarr-native-rank.js";
+
+type ObservedProfile = DemoNativeFilmProfile & { ranks?: NativeRank[] | null };
+
 /** A descriptive projection of the native target, not a compliance decision. */
 export function projectDemoRadarrNativeProfiles(
   value: unknown,
-): ReadonlyMap<number, DemoNativeFilmProfile> | null {
+): ReadonlyMap<number, ObservedProfile> | null {
   if (!Array.isArray(value) || value.length > 32) return null;
-  const result = new Map<number, DemoNativeFilmProfile>();
+  const result = new Map<number, ObservedProfile>();
   for (const raw of value as unknown[]) {
     if (
       typeof raw !== "object" ||
@@ -52,7 +59,10 @@ export function projectDemoRadarrNativeProfiles(
       cutoffName: matches.length === 1 ? matches[0] : null,
     });
     if (profile === null || result.has(profile.id)) return null;
-    result.set(profile.id, profile);
+    result.set(profile.id, {
+      ...profile,
+      ranks: projectDemoRadarrRank(raw.items),
+    });
   }
   return result;
 }

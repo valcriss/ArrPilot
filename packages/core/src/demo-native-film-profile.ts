@@ -1,3 +1,31 @@
+export const demoNativeQualityStates = [
+  "meets-cutoff",
+  "below-cutoff",
+  "not-allowed",
+  "unknown",
+] as const;
+export type DemoNativeQualityState = (typeof demoNativeQualityStates)[number];
+export type DemoNativeQuality = {
+  id: number | null;
+  state: DemoNativeQualityState;
+};
+
+export function readDemoNativeQuality(
+  value: unknown,
+): DemoNativeQuality | null {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("id" in value && "state" in value) ||
+    (value.id !== null && (!integer32(value.id) || value.id < 1))
+  )
+    return null;
+  const state = demoNativeQualityStates.find((state) => state === value.state);
+  if (state === undefined || (value.id === null && state !== "unknown"))
+    return null;
+  return { id: value.id, state };
+}
+
 export type DemoNativeFilmProfile = {
   id: number;
   name: string;

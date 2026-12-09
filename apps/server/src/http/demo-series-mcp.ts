@@ -14,6 +14,7 @@ import {
   demoMissingWorkUnresolvedReasons,
   demoFilmResolutions,
   demoFilmQualityStates,
+  demoNativeQualityStates,
   filterDemoMissingRows,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
@@ -258,6 +259,13 @@ const missingFilmsSchema = z.strictObject({
             "Resolution reported by the Radarr file catalogue; not measured. Null when unavailable or ambiguous.",
           ),
         state: z.enum(demoFilmQualityStates),
+        nativeQuality: z
+          .strictObject({
+            id: z.int().min(1).max(2147483647).nullable(),
+            state: z.enum(demoNativeQualityStates),
+          })
+          .optional(),
+
         nativeProfile: z
           .strictObject({
             id: z.int().min(1).max(2147483647),

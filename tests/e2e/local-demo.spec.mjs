@@ -291,6 +291,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(qualityEvidence).toContainText(
       "Améliorations activées par le profil",
     );
+    await expect(qualityEvidence).toContainText(
+      "Qualité native : seuil atteint",
+    );
 
     await expect(
       missingList.getByRole("row").filter({ hasText: "L’Écho des dunes" }),
@@ -440,6 +443,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     });
     expect(JSON.stringify(webMissing)).not.toContain("private-movie-path");
     expect(JSON.stringify(webMissing)).not.toContain("private-profile-fixture");
+    expect(JSON.stringify(webMissing)).not.toContain("qualityIds");
     expect(JSON.stringify(webMissing)).not.toContain(
       "private-demo-queue-label",
     );
@@ -455,6 +459,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         target: 2160,
         observed: 1080,
         state: "below-target",
+        nativeQuality: { id: 7, state: "meets-cutoff" },
         nativeProfile: {
           id: 7,
           name: "Profil Cinéma (démo)",
@@ -1542,6 +1547,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         source: "radarr-main",
         observed: 1080,
         nativeProfile: null,
+        nativeQuality: { id: 7, state: "unknown" },
       }),
     ]);
 
