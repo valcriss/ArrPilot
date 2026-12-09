@@ -603,12 +603,25 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(observerPage.getByText("sonarr-offline")).toHaveCount(0);
     const observerHealth = await (await observed.get(healthPath)).json();
     expect(observerHealth.refreshToken).toBeNull();
+    expect(observerHealth.sources[0]).toMatchObject({
+      state: "available",
+      diagnostic: "indexer-degraded",
+      itemCount: 2,
+    });
+    expect(JSON.stringify(observerHealth)).not.toContain(
+      "private-fixture-diagnostic",
+    );
     expect(observerHealth.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
     await observerPage
       .getByRole("button", { name: "Instances", exact: true })
       .click();
     await expect(
       observerPage.getByRole("group", { name: "sonarr-east" }),
+    ).toBeVisible();
+    await expect(
+      observerPage.getByText(
+        "Indexeur en panne. La médiathèque reste accessible.",
+      ),
     ).toBeVisible();
     await expect(
       observerPage.getByRole("group", { name: "sonarr-offline" }),
@@ -796,6 +809,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       12,
       observer.mcpToken,
     );
+    expect((await (await observed.get(healthPath)).json()).sources).toEqual([]);
+    expect(
+      (await mcp("tools/call", listHealth, 35, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual({ sources: [] });
     expect(afterRevocation.result.structuredContent).toEqual({
       works: [],
       unresolved: [],
@@ -811,6 +829,15 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(denied.result.structuredContent).toBeUndefined();
     expect((await page.request.get(worksPath)).status()).toBe(200);
     const healthBefore = await (await page.request.get(healthPath)).json();
+    expect(
+      healthBefore.sources.find(({ id }) => id === "radarr-main"),
+    ).toMatchObject({
+      state: "available",
+      diagnostic: "unobserved",
+    });
+    expect(JSON.stringify(healthBefore)).not.toContain(
+      "private-fixture-diagnostic",
+    );
     expect(
       healthBefore.sources.find(({ id }) => id === "sonarr-offline"),
     ).toMatchObject({
@@ -831,6 +858,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await page.goto(demo.url);
     await page.getByRole("button", { name: "Instances", exact: true }).click();
     const recovering = page.getByRole("group", { name: "sonarr-offline" });
+    await expect(
+      page
+        .getByRole("group", { name: "radarr-main" })
+        .getByText("Diagnostic des composants indisponible."),
+    ).toBeVisible();
     await expect(
       recovering.getByText("Inaccessible", { exact: true }),
     ).toBeVisible();

@@ -291,6 +291,10 @@ async function serveFixture({ includeObserver }) {
               state: row.status,
               checkedAt: current.checkedAt,
               changes: healthHistory.get(row.id) ?? [],
+              diagnostic:
+                row.status === "available"
+                  ? (current.diagnostics.get(row.id) ?? "unobserved")
+                  : null,
               itemCount:
                 row.status !== "available"
                   ? null

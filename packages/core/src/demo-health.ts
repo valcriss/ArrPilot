@@ -3,6 +3,7 @@ import { demoSourceIdPattern, maxDemoSources } from "./demo-library.js";
 export const demoHealthPath = "/api/v1/demo/library/health";
 
 type Identity = { id: string; kind: "sonarr" | "radarr" };
+export type DemoDiagnostic = "clear" | "indexer-degraded" | "unobserved";
 type ObservedState = "available" | "unavailable";
 export const maxDemoHealthChanges = 4;
 export type DemoHealthChange = {
@@ -12,18 +13,26 @@ export type DemoHealthChange = {
 };
 export type DemoHealthRow = Identity &
   (
-    | { state: "unknown"; checkedAt: null; itemCount: null; changes: [] }
+    | {
+        state: "unknown";
+        checkedAt: null;
+        itemCount: null;
+        changes: [];
+        diagnostic: null;
+      }
     | {
         state: "unavailable";
         checkedAt: string;
         itemCount: null;
         changes: DemoHealthChange[];
+        diagnostic: null;
       }
     | {
         state: "available";
         checkedAt: string;
         itemCount: number;
         changes: DemoHealthChange[];
+        diagnostic: DemoDiagnostic;
       }
   );
 export type DemoHealthResult = { sources: DemoHealthRow[] };
@@ -112,11 +121,12 @@ export function readDemoHealth(value: unknown): DemoHealthResult | null {
         "state" in row &&
         "checkedAt" in row &&
         "itemCount" in row &&
-        "changes" in row
+        "changes" in row &&
+        "diagnostic" in row
       )
     )
       return null;
-    const { id, kind, state, checkedAt, itemCount } = row;
+    const { id, kind, state, checkedAt, itemCount, diagnostic } = row;
     if (
       typeof id !== "string" ||
       !demoSourceIdPattern.test(id) ||
@@ -130,24 +140,52 @@ export function readDemoHealth(value: unknown): DemoHealthResult | null {
       checkedAt === null &&
       itemCount === null &&
       Array.isArray(row.changes) &&
-      row.changes.length === 0
+      row.changes.length === 0 &&
+      diagnostic === null
     ) {
-      sources.push({ id, kind, state, checkedAt, itemCount, changes: [] });
+      sources.push({
+        id,
+        kind,
+        state,
+        checkedAt,
+        itemCount,
+        changes: [],
+        diagnostic,
+      });
       continue;
     }
     if (!iso(checkedAt) || !observed(state)) return null;
     const changes = readChanges(row.changes, state, checkedAt);
     if (changes === null) return null;
-    if (state === "unavailable" && itemCount === null)
-      sources.push({ id, kind, state, checkedAt, itemCount, changes });
+    if (state === "unavailable" && itemCount === null && diagnostic === null)
+      sources.push({
+        id,
+        kind,
+        state,
+        checkedAt,
+        itemCount,
+        changes,
+        diagnostic,
+      });
     else if (
       state === "available" &&
       typeof itemCount === "number" &&
       Number.isInteger(itemCount) &&
       itemCount >= 0 &&
-      itemCount <= 20
+      itemCount <= 20 &&
+      (diagnostic === "clear" ||
+        diagnostic === "indexer-degraded" ||
+        diagnostic === "unobserved")
     )
-      sources.push({ id, kind, state, checkedAt, itemCount, changes });
+      sources.push({
+        id,
+        kind,
+        state,
+        checkedAt,
+        itemCount,
+        changes,
+        diagnostic,
+      });
     else return null;
   }
   return { sources };

@@ -112,48 +112,60 @@ export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
       {snapshot?.sources.length === 0 && (
         <p role="status">{t("demoHealthNone")}</p>
       )}
-      {snapshot?.sources.map(({ id, state, checkedAt, itemCount, changes }) => (
-        <div className="line" key={id} role="group" aria-label={id}>
-          <div>
-            <strong>{id}</strong>
-            {checkedAt !== null && (
-              <p>
-                <time dateTime={checkedAt}>
-                  {timestamp.format(new Date(checkedAt))}
-                </time>
-              </p>
-            )}
-            {itemCount !== null && (
-              <p>
-                {itemCount === 0
-                  ? t("demoHealthZero")
-                  : t("demoHealthCount", { value: itemCount })}
-              </p>
-            )}
-            {changes.length > 0 && (
-              <details>
-                <summary>{t("demoHealthChanges")}</summary>
-                <ul>
-                  {changes.map(({ at, from, to }, index) => (
-                    <li key={at + ":" + index}>
-                      <time dateTime={at}>
-                        {timestamp.format(new Date(at))}
-                      </time>
-                      {" · "}
-                      {from === null ? t("demoHealthFirst") : labels[from]}
-                      {" → "}
-                      {labels[to]}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
+      {snapshot?.sources.map(
+        ({ id, state, checkedAt, itemCount, changes, diagnostic }) => (
+          <div className="line" key={id} role="group" aria-label={id}>
+            <div>
+              <strong>{id}</strong>
+              {checkedAt !== null && (
+                <p>
+                  <time dateTime={checkedAt}>
+                    {timestamp.format(new Date(checkedAt))}
+                  </time>
+                </p>
+              )}
+              {itemCount !== null && (
+                <p>
+                  {itemCount === 0
+                    ? t("demoHealthZero")
+                    : t("demoHealthCount", { value: itemCount })}
+                </p>
+              )}
+              {diagnostic === "indexer-degraded" && (
+                <p className="notice">{t("demoHealthIndexer")}</p>
+              )}
+              {diagnostic === "unobserved" && (
+                <p>{t("demoHealthNoDiagnostic")}</p>
+              )}
+              {changes.length > 0 && (
+                <details>
+                  <summary>{t("demoHealthChanges")}</summary>
+                  <ul>
+                    {changes.map(({ at, from, to }, index) => (
+                      <li key={at + ":" + index}>
+                        <time dateTime={at}>
+                          {timestamp.format(new Date(at))}
+                        </time>
+                        {" · "}
+                        {from === null ? t("demoHealthFirst") : labels[from]}
+                        {" → "}
+                        {labels[to]}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+            <StatusBadge
+              tone={
+                state === "available" && diagnostic === "clear" ? "ok" : "warn"
+              }
+            >
+              {labels[state]}
+            </StatusBadge>
           </div>
-          <StatusBadge tone={state === "available" ? "ok" : "warn"}>
-            {labels[state]}
-          </StatusBadge>
-        </div>
-      ))}
+        ),
+      )}
     </Panel>
   );
 }
