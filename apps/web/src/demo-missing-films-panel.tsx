@@ -472,6 +472,16 @@ function SeriesLifecycles({
             {row.endedWithKnownGaps
               ? t("demoSeriesEndedWithGaps")
               : lifecycle[row.lifecycle]}
+            {row.episodesObservation !== "observed" && (
+              <>
+                {" · "}
+                {t(
+                  row.episodesObservation === "empty"
+                    ? "demoEpisodeCatalogueEmpty"
+                    : "demoEpisodeCatalogueUnavailable",
+                )}
+              </>
+            )}
           </li>
         ))}
       </ul>

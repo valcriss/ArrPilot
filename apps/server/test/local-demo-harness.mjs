@@ -343,7 +343,7 @@ async function serveFixture({ includeObserver }) {
           .filter(({ kind }) => kind === "sonarr")
           .map(({ source, media, episodeEvidence }) => [
             source + ":" + media.id,
-            (episodeEvidence ?? []).map((episode) => ({
+            episodeEvidence?.map((episode) => ({
               ...episode,
               inProgress: episodeTransfersInProgress.has(
                 source +
@@ -360,7 +360,7 @@ async function serveFixture({ includeObserver }) {
       return summarizeDemoMissingEpisodes(
         observation.library,
         "2026-12-09",
-        (source, id) => evidence.get(source + ":" + id) ?? [],
+        (source, id) => evidence.get(source + ":" + id),
         (source, id) => lifecycles.get(source + ":" + id),
       );
     }

@@ -98,6 +98,7 @@ test("episode projections reject inconsistent state, scopes and malformed rows",
         source: "series",
         series,
         lifecycle: "unknown",
+        episodesObservation: "observed",
         endedWithKnownGaps: false,
       },
     ],
@@ -285,4 +286,85 @@ test("an ended series needs known aired gaps, independently per source", () => {
       }),
     ).toBeNull();
   expect(readDemoMissingEpisodes({ ...report, seriesStates: [] })).toBeNull();
+});
+
+test("distinguishes empty, unavailable and specials-only catalogues without manufacturing rows", () => {
+  const available = sources[2];
+  if (
+    !available ||
+    available.status !== "available" ||
+    available.kind !== "sonarr"
+  )
+    throw new Error("Missing test source");
+  const report = summarizeDemoMissingEpisodes(
+    {
+      sources: [
+        {
+          ...available,
+          library: {
+            series: [
+              series,
+              { ...series, id: 2 },
+              { ...series, id: 3 },
+              { ...series, id: 4 },
+            ],
+          },
+        },
+      ],
+    },
+    asOf,
+    (_, id) =>
+      id === 1
+        ? [first]
+        : id === 2
+          ? []
+          : id === 3
+            ? undefined
+            : [{ ...first, hasFile: true, season: 0 }],
+    () => "ended",
+  );
+  expect(
+    report?.seriesStates.map((row) => [
+      row.episodesObservation,
+      row.endedWithKnownGaps,
+    ]),
+  ).toEqual([
+    ["observed", true],
+    ["empty", false],
+    ["unavailable", false],
+    ["observed", false],
+  ]);
+  expect(report?.rows.map(({ series }) => series.id)).toEqual([1]);
+  expect(report?.seasons.map(({ series }) => series.id)).toEqual([1]);
+  expect(readDemoMissingEpisodes(report)).toEqual(report);
+  if (!report || !report.rows[0] || !report.seasons[0])
+    throw new Error("Missing report");
+  const [present, ...rest] = report.seriesStates;
+  for (const state of ["empty", "unavailable", "unknown", undefined]) {
+    expect(
+      readDemoMissingEpisodes({
+        ...report,
+        seriesStates: [{ ...present, episodesObservation: state }, ...rest],
+      }),
+    ).toBeNull();
+    expect(
+      readDemoMissingEpisodes({
+        ...report,
+        seasons: [],
+        seriesStates: [
+          { ...present, episodesObservation: state, endedWithKnownGaps: false },
+          ...rest,
+        ],
+      }),
+    ).toBeNull();
+  }
+  expect(
+    readDemoMissingEpisodes({ ...report, seasons: [], seriesStates: rest }),
+  ).toBeNull();
+  expect(
+    readDemoMissingEpisodes({
+      ...report,
+      rows: [{ ...report.rows[0], series: { ...series, title: "Mismatch" } }],
+    }),
+  ).toBeNull();
 });

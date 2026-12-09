@@ -228,6 +228,8 @@ export default {
   demoSeriesEnded: "Terminée",
   demoSeriesContinuing: "En cours de diffusion",
   demoSeriesLifecycleUnknown: "Statut de diffusion inconnu",
+  demoEpisodeCatalogueEmpty: "Liste d’épisodes vide",
+  demoEpisodeCatalogueUnavailable: "Liste d’épisodes indisponible",
   demoSeriesEndedWithGaps: "Terminée, épisodes manquants observés",
   demoSeasonCompleteness: "Complétude par saison et par source",
   demoSeasonNoObservations:

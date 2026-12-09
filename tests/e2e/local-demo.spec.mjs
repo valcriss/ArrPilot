@@ -1277,6 +1277,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       expect.objectContaining({
         source: "sonarr-main",
         series: expect.objectContaining({ id: 23 }),
+        episodesObservation: "unavailable",
         endedWithKnownGaps: false,
       }),
     );
@@ -1296,6 +1297,31 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", listEpisodes, 46)).result.structuredContent,
     ).toEqual(episodeFailure);
+    expect(episodeFailure.seriesStates).toContainEqual(
+      expect.objectContaining({
+        source: "sonarr-main",
+        series: expect.objectContaining({ id: 21 }),
+        episodesObservation: "empty",
+      }),
+    );
+    expect(episodeFailure.seriesStates).toContainEqual(
+      expect.objectContaining({
+        source: "sonarr-east",
+        series: expect.objectContaining({ id: 21 }),
+        episodesObservation: "observed",
+      }),
+    );
+    await page.getByRole("button", { name: "Séries", exact: true }).click();
+    await page.getByText("Ouvrir les épisodes manquants").click();
+    const statusesAfterFailure = page.getByRole("list", {
+      name: "Statut des séries par source",
+    });
+    await expect(
+      statusesAfterFailure.getByText("Liste d’épisodes indisponible", {
+        exact: false,
+      }),
+    ).toHaveCount(1);
+    await expect(statusesAfterFailure).toContainText("Liste d’épisodes vide");
     const partialMissing = await (await page.request.get(missingPath)).json();
     expect(partialMissing.collections.map(({ source }) => source)).toEqual([
       "radarr-main",
