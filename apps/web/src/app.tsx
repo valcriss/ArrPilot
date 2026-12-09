@@ -10,6 +10,7 @@ import {
   type Message,
 } from "./i18n";
 
+import { DemoMissingFilmsPanel } from "./demo-missing-films-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
 import { DemoCataloguePanel } from "./demo-series-panel";
@@ -105,12 +106,14 @@ export function App({
   radarrFixture = false,
   libraryFixture = false,
   healthFixture = false,
+  missingFilmsFixture = false,
   instanceDraftFixture = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
   libraryFixture?: boolean;
   healthFixture?: boolean;
+  missingFilmsFixture?: boolean;
   instanceDraftFixture?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
@@ -385,6 +388,9 @@ export function App({
                   />
                 </label>
               </div>
+              {missingFilmsFixture && fixtureMoviesPage && (
+                <DemoMissingFilmsPanel t={t} />
+              )}
               {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
                 <DemoWorksPanel
                   key={"works:" + page}

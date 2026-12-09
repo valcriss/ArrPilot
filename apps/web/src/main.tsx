@@ -9,6 +9,7 @@ createRoot(root).render(
   <StrictMode>
     <App
       sonarrFixture={root.hasAttribute("data-sonarr-fixture")}
+      missingFilmsFixture={root.hasAttribute("data-missing-films-fixture")}
       healthFixture={root.hasAttribute("data-health-fixture")}
       libraryFixture={root.hasAttribute("data-library-fixture")}
       radarrFixture={root.hasAttribute("data-radarr-fixture")}

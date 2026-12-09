@@ -31,6 +31,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await request.get(libraryPath)).status()).toBe(401);
     const worksPath = libraryPath + "/works";
     const healthPath = libraryPath + "/health";
+    const missingPath = libraryPath + "/missing-films";
+    expect((await request.get(missingPath)).status()).toBe(401);
     expect((await request.get(healthPath)).status()).toBe(401);
     expect((await request.get(worksPath)).status()).toBe(401);
     const searchPath = libraryPath + "/search";
@@ -211,6 +213,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "search_demo_library",
       "list_demo_library_works",
       "list_demo_source_health",
+      "list_demo_missing_films",
     ]);
     const data = await mcp(
       "tools/call",
@@ -225,14 +228,36 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
     await worksSummary.click();
     await expect(
-      page.getByText("Œuvres confirmées dans les sources lues : 3"),
+      page.getByText("Œuvres confirmées dans les sources lues : 5"),
     ).toBeVisible();
-    await expect(page.getByText("Exemplaires observés : 4")).toBeVisible();
+    await expect(page.getByText("Exemplaires observés : 6")).toBeVisible();
     await expect(
       page.getByText("radarr-main · #31 · Disponible"),
     ).toBeVisible();
     await expect(page.getByText("radarr-west · #71 · Absent")).toBeVisible();
     await worksSummary.click();
+    await page.getByText("Ouvrir les films manquants").click();
+    const missingList = page.getByRole("list", {
+      name: "Films manquants par source",
+    });
+    await expect(missingList.getByRole("listitem")).toHaveCount(1);
+    await expect(missingList).toContainText("Un ciel de papier");
+    await page.getByLabel("Inclure les copies non éligibles").check();
+    await expect(missingList.getByRole("listitem")).toHaveCount(5);
+    for (const reason of [
+      "Non surveillé",
+      "À venir",
+      "Date de disponibilité inconnue",
+      "Transfert ou import en cours",
+    ]) {
+      await expect(missingList).toContainText(reason);
+    }
+    await page.getByText("Ouvrir les films manquants").click();
+    const listMissing = { name: "list_demo_missing_films", arguments: {} };
+    const webMissing = await (await page.request.get(missingPath)).json();
+    expect(
+      (await mcp("tools/call", listMissing, 41)).result.structuredContent,
+    ).toEqual(webMissing);
     const moviesResponse = await page.request.get(moviesPath);
     expect(moviesResponse.status()).toBe(200);
     const webMovies = await moviesResponse.json();
@@ -763,6 +788,17 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(
       observerPage.getByText("Les Archives de l’Est", { exact: true }),
     ).toHaveCount(0);
+    const observerMissing = await (await observed.get(missingPath)).json();
+    expect(observerMissing.sources.map(({ id }) => id)).toEqual([
+      "radarr-main",
+    ]);
+    expect(
+      observerMissing.rows.every(({ source }) => source === "radarr-main"),
+    ).toBe(true);
+    expect(
+      (await mcp("tools/call", listMissing, 42, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual(observerMissing);
     const onlyFilms = await (await observed.get(worksPath)).json();
     expect(onlyFilms.sources.map(({ id }) => id)).toEqual(["radarr-main"]);
     expect(
@@ -910,6 +946,17 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await simulate.click();
     await expect(simulate).toBeEnabled();
     const duplicate = await (await page.request.get(healthPath)).json();
+    const partialMissing = await (await page.request.get(missingPath)).json();
+    expect(partialMissing.sources).toContainEqual({
+      id: "radarr-west",
+      status: "unavailable",
+    });
+    expect(
+      partialMissing.rows.every(({ source }) => source !== "radarr-west"),
+    ).toBe(true);
+    expect(
+      (await mcp("tools/call", listMissing, 43)).result.structuredContent,
+    ).toEqual(partialMissing);
     const monitored = ({ sources }) =>
       sources.find(({ id }) => id === "sonarr-offline");
     expect(monitored(duplicate).changes).toHaveLength(3);

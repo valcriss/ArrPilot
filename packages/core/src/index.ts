@@ -53,3 +53,10 @@ export {
   readDemoHealth,
   type DemoHealthResult,
 } from "./demo-health.js";
+export {
+  demoMissingFilmsPath,
+  demoMissingFilmStates,
+  summarizeDemoMissingFilms,
+  readDemoMissingFilms,
+  type DemoMissingFilms,
+} from "./demo-missing-films.js";

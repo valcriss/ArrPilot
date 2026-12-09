@@ -87,3 +87,54 @@ test("the default app does not mount either of the demo transports", async () =>
     await server.close();
   }
 });
+
+test("missing films MCP reads only the current subject's fixture projection", async () => {
+  const projection = {
+    asOf: "2026-12-09",
+    sources: [{ id: "movies", status: "available" as const }],
+    rows: [],
+  };
+  let authorized = true;
+  const handler = createDemoSeriesMcpHandler(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => (authorized ? projection : null),
+  );
+  async function call(args: Record<string, unknown> = {}) {
+    const response = await handler.fetch(
+      new Request("http://127.0.0.1:31437/mcp", {
+        method: "POST",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_demo_missing_films", arguments: args },
+        }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    const event = raw.split("\n").find((line) => line.startsWith("data: "));
+    return JSON.parse(event ? event.slice(6) : raw) as unknown;
+  }
+  try {
+    expect(await call()).toMatchObject({
+      result: { structuredContent: projection },
+    });
+    expect(await call({ source: "hidden" })).not.toHaveProperty(
+      "result.structuredContent",
+    );
+    authorized = false;
+    expect(await call()).toMatchObject({ result: { isError: true } });
+  } finally {
+    await handler.close();
+  }
+});

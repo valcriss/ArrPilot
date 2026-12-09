@@ -157,4 +157,17 @@ export default {
   demoHealthFirst: "Première observation",
   demoHealthIndexer: "Indexeur en panne. La médiathèque reste accessible.",
   demoHealthNoDiagnostic: "Diagnostic des composants indisponible.",
+  demoMissingOpen: "Ouvrir les films manquants",
+  demoMissingTitle: "Films manquants par source",
+  demoMissingNote:
+    "Absence déclarée par la démo, sans vérification des fichiers ni recherche de versions.",
+  demoMissingAsOf: "Date de référence du scénario :",
+  demoMissingCount: "Copies éligibles observées : {{value}}",
+  demoMissingShowAll: "Inclure les copies non éligibles",
+  demoMissingEligible: "Éligible",
+  demoMissingUnmonitored: "Non surveillé",
+  demoMissingUpcoming: "À venir",
+  demoMissingUnknown: "Date de disponibilité inconnue",
+  demoMissingTransferring: "Transfert ou import en cours",
+  demoMissingEmpty: "Aucune copie dans cette sélection.",
 };

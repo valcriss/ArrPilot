@@ -99,6 +99,22 @@ Test automatisé du même parcours sur Chromium ordinateur et mobile :
 pnpm test:e2e tests/e2e/local-demo.spec.mjs
 ```
 
+## Examiner les films manquants
+
+Dans **Films**, ouvre **Ouvrir les films manquants**. Le scénario utilise la
+date fixe du 9 décembre 2026. Par défaut, la liste n’affiche que les copies
+surveillées sans fichier déclaré, dont le seuil de disponibilité est atteint et
+pour lesquelles aucun transfert ou import n’est signalé. Affiche les autres
+copies pour distinguer non surveillé, sortie à venir, date inconnue et transfert
+en cours. La date de sortie en salle ne remplace jamais une date de sortie
+numérique ou physique lorsque le seuil choisi est « sorti ».
+
+Le MCP local `list_demo_missing_films` renvoie les mêmes observations, y
+compris les raisons d’exclusion et l’état des sources autorisées. Une source
+inaccessible ne contribue pas au comptage et n’est pas assimilée à une
+médiathèque vide. Une absence déclarée n’implique ni fichier physiquement
+introuvable ni version téléchargeable. Aucun média réel ou téléchargement.
+
 ## Vérifier l’état des sources fictives
 
 L’écran **Instances** affiche le dernier cycle de contrôle et distingue une
@@ -111,7 +127,7 @@ ne voit que ses sources autorisées. L’outil MCP local
 démo. L’administrateur peut cliquer **Rafraîchir les sources de démonstration**
 pour relancer la lecture des fixtures HTTP : le troisième Sonarr qui répondait
 en erreur redevient accessible avec une médiathèque vide. **Simuler la panne
-de démonstration** permet de refaire le parcours. L’écran et le MCP montrent
+de démonstration** permet de refaire le parcours et rend aussi Radarr Ouest inaccessible. L’écran et le MCP montrent
 les quatre dernières observations distinctes par source, en mémoire pour
 la durée de la démo : la première observation ne date pas le début d’une
 panne, et les vérifications répétées sans changement ne rajoutent pas de ligne.

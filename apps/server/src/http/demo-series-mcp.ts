@@ -2,6 +2,8 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import {
   demoSourceIdPattern,
+  demoMissingFilmStates,
+  type DemoMissingFilms,
   demoLibraryCursorPattern,
   queryDemoLibrary,
   maxDemoSources,
@@ -154,6 +156,27 @@ const healthSchema = z.strictObject({
     .max(maxDemoSources),
 });
 
+const missingFilmsSchema = z.strictObject({
+  asOf: z.iso.date(),
+  sources: z
+    .array(
+      z.strictObject({
+        id: sourceId,
+        status: z.enum(["available", "unavailable"]),
+      }),
+    )
+    .max(maxDemoSources),
+  rows: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        film: mediaRow.extend({ hasFile: z.literal(false) }),
+        state: z.enum(demoMissingFilmStates),
+        eligibleOn: z.iso.date().nullable(),
+      }),
+    )
+    .max(maxDemoSources * 20),
+});
 function unavailable() {
   return {
     isError: true as const,
@@ -170,6 +193,7 @@ export function createDemoSeriesMcpHandler(
   readLibrary?: DemoReader<DemoLibraryResult>,
   readWorks?: DemoReader<DemoWorksResult>,
   readHealth?: DemoReader<DemoHealthResult>,
+  readMissingFilms?: DemoReader<DemoMissingFilms>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -336,6 +360,31 @@ export function createDemoSeriesMcpHandler(
         },
         async () => {
           const snapshot = await readHealth();
+          if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    if (readMissingFilms !== undefined) {
+      server.registerTool(
+        "list_demo_missing_films",
+        {
+          description:
+            "Read synthetic films with no file declared and the observations determining eligibility, scoped to the current account. Does not search for releases, download, or access real instances.",
+          inputSchema: z.strictObject({}),
+          outputSchema: missingFilmsSchema,
+          annotations: {
+            title: "List missing demo films",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async () => {
+          const snapshot = await readMissingFilms();
           if (snapshot === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
