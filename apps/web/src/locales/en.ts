@@ -240,6 +240,9 @@ export default {
   demoDateSourceDigital: "Digital",
   demoDateSourcePhysical: "Physical",
   demoDateSourceBroadcast: "Broadcast",
+  demoFilmCopyComparison: "Compare copies of the same film",
+  demoFilmCopyComparisonNote:
+    "Each copy keeps its own profile, thresholds and evidence. There is no ranking across sources.",
   demoFilmQualitySummaryTitle: "Film quality summary by source",
   demoFilmQualitySummaryNote:
     "Present copies with a demo target only, not the entire library. The source filter applies; other filters do not.",

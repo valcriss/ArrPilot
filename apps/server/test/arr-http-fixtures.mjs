@@ -125,8 +125,18 @@ const radarrCollectionMovies = [
 export async function readDemoFixtureSnapshot({
   recover = false,
   loseWest = false,
+  compareCopies = false,
   clock = Date.now,
 } = {}) {
+  const comparisonCopy = (id) => ({
+    id,
+    title: "Les Balises du soir",
+    year: 2020,
+    monitored: true,
+    hasFile: true,
+    tmdbId: 900078,
+    qualityProfileId: 7,
+  });
   const evidence = new Map();
   function source(id, kind, payload) {
     const endpoint = kind === "sonarr" ? "/api/v3/series" : "/api/v3/movie";
@@ -185,7 +195,13 @@ export async function readDemoFixtureSnapshot({
       },
     ]),
     source("sonarr-offline", "sonarr", recover ? [] : null),
-    source("radarr-main", "radarr", demoRadarrResponse),
+    source(
+      "radarr-main",
+      "radarr",
+      compareCopies
+        ? [...demoRadarrResponse, comparisonCopy(38)]
+        : demoRadarrResponse,
+    ),
     source(
       "radarr-west",
       "radarr",
@@ -226,6 +242,7 @@ export async function readDemoFixtureSnapshot({
               minimumAvailability: "inCinemas",
               inCinemas: "2026-05-01",
             },
+            ...(compareCopies ? [comparisonCopy(78)] : []),
           ],
     ),
   ]);
@@ -376,12 +393,18 @@ export async function readDemoFixtureSnapshot({
                   items: [
                     {
                       id: 1000,
-                      name: "BluRay ou WEB 1080p",
+                      name:
+                        !main && compareCopies
+                          ? "WEB 2160p"
+                          : "BluRay ou WEB 1080p",
                       quality: null,
                       allowed: true,
                       items: [
                         {
-                          quality: { id: 7, name: "BluRay-1080p" },
+                          quality:
+                            !main && compareCopies
+                              ? { id: 9, name: "WEB-2160p" }
+                              : { id: 7, name: "BluRay-1080p" },
                           allowed: true,
                           items: [],
                         },
@@ -454,29 +477,48 @@ export async function readDemoFixtureSnapshot({
           media: { id },
         } = copy;
         const isExample = source === "radarr-main" && id === 31;
-        const fixturePayload = !isExample
-          ? []
-          : loseWest
-            ? null
-            : [
-                {
-                  id: 401,
-                  movieId: id,
-                  path: "/fixture/private-movie-path.example",
-                  quality: { quality: { id: 7, resolution: 1080 } },
-                  customFormatScore: recover ? 0 : -5,
-                  customFormats: recover
-                    ? []
-                    : [
-                        {
-                          id: 21,
-                          name: "WEB démo",
-                          specifications: "private-format-fixture",
-                        },
-                        { id: 34, name: "Audio démo" },
-                      ],
+        const comparison =
+          compareCopies &&
+          ((source === "radarr-main" && id === 38) ||
+            (source === "radarr-west" && id === 78));
+        const fixturePayload = comparison
+          ? [
+              {
+                id: 402,
+                movieId: id,
+                quality: {
+                  quality:
+                    source === "radarr-west"
+                      ? { id: 9, resolution: 2160 }
+                      : { id: 7, resolution: 1080 },
                 },
-              ];
+                customFormatScore: source === "radarr-west" ? 99 : -5,
+                customFormats: [{ id: 21, name: "WEB démo" }],
+              },
+            ]
+          : !isExample
+            ? []
+            : loseWest
+              ? null
+              : [
+                  {
+                    id: 401,
+                    movieId: id,
+                    path: "/fixture/private-movie-path.example",
+                    quality: { quality: { id: 7, resolution: 1080 } },
+                    customFormatScore: recover ? 0 : -5,
+                    customFormats: recover
+                      ? []
+                      : [
+                          {
+                            id: 21,
+                            name: "WEB démo",
+                            specifications: "private-format-fixture",
+                          },
+                          { id: 34, name: "Audio démo" },
+                        ],
+                  },
+                ];
         const observed = await readLocalFixture(
           "/" + source,
           "/api/v3/moviefile?movieId=" + id,

@@ -29,6 +29,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   collections?: DemoMissingFilms["collections"];
   quality?: DemoMissingFilms["quality"];
   qualitySummary?: DemoMissingFilms["qualitySummary"];
+  qualityComparisons?: DemoMissingFilms["qualityComparisons"];
   works?: DemoMissingFilms["works"];
 };
 
@@ -394,6 +395,14 @@ function MissingResult({
       )}
       {qualityRows && qualityRows.length > 0 && (
         <FilmQuality rows={qualityRows} t={t} />
+      )}
+      {state.quality && state.qualityComparisons && (
+        <FilmCopyComparison
+          comparisons={state.qualityComparisons}
+          rows={state.quality}
+          source={source}
+          t={t}
+        />
       )}
       <p>{t("demoMissingSummariesUnfiltered")}</p>
       {unavailableCollections.length > 0 && (
@@ -817,6 +826,45 @@ function FilmCollections({
   );
 }
 
+function FilmCopyComparison({
+  comparisons,
+  rows,
+  source,
+  t,
+}: {
+  comparisons: NonNullable<DemoMissingFilms["qualityComparisons"]>;
+  rows: DemoMissingFilms["quality"];
+  source: string;
+  t: Copy;
+}) {
+  const groups = comparisons.filter(
+    (group) => !source || group.copies.some((copy) => copy.source === source),
+  );
+  if (groups.length === 0) return null;
+  const title = t("demoFilmCopyComparison");
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      <p>{t("demoFilmCopyComparisonNote")}</p>
+      {groups.map(({ tmdbId, copies }) => {
+        const matching = copies.flatMap((copy) =>
+          rows.filter(
+            (row) => row.source === copy.source && row.film.id === copy.filmId,
+          ),
+        );
+        return (
+          <section key={tmdbId}>
+            <h4>
+              {matching[0]?.film.title} (TMDB {tmdbId})
+            </h4>
+            <FilmQuality rows={matching} t={t} comparison />
+          </section>
+        );
+      })}
+    </section>
+  );
+}
+
 function FilmQualitySummary({
   rows,
   t,
@@ -894,9 +942,11 @@ function FilmQualitySummary({
 function FilmQuality({
   rows,
   t,
+  comparison = false,
 }: {
   rows: DemoMissingFilms["quality"];
   t: Copy;
+  comparison?: boolean;
 }) {
   const title = t("demoFilmQuality");
   const nativeStatus = {
@@ -912,10 +962,17 @@ function FilmQuality({
     unknown: t("demoFilmQualityUnknown"),
   };
   return (
-    <section aria-label={title}>
-      <h3>{title}</h3>
-      <p>{t("demoFilmQualityNote")}</p>
-      <ul aria-label={title}>
+    <section aria-label={comparison ? undefined : title}>
+      {!comparison && (
+        <>
+          <h3>{title}</h3>
+          <p>{t("demoFilmQualityNote")}</p>
+        </>
+      )}
+      <ul
+        aria-label={comparison ? undefined : title}
+        className={comparison ? "demo-film-copy-grid" : undefined}
+      >
         {rows.map((row) => (
           <li key={row.source + ":" + row.film.id}>
             <strong>{row.film.title}</strong>
