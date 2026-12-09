@@ -31,6 +31,13 @@ export const demoCollectionMemberStates = [
   "present",
   "unobserved",
 ] as const;
+export const demoCollectionObservations = [
+  "observed",
+  "empty",
+  "unavailable",
+] as const;
+type CollectionObservation = (typeof demoCollectionObservations)[number];
+
 export const maxDemoCollectionsPerSource = 8;
 export const maxDemoCollectionMembers = 12;
 type Member = {
@@ -72,6 +79,7 @@ export type DemoMissingFilms = {
     id: string;
     status: "available" | "unavailable";
     queueObservation?: DemoQueueObservation;
+    collectionsObservation?: CollectionObservation;
   }[];
   rows: DemoMissingFilm[];
   collections: Collection[];
@@ -124,7 +132,7 @@ export function summarizeDemoMissingFilms(
   library: DemoLibraryResult,
   asOf: string,
   evidence: (source: string, id: number) => Evidence | undefined,
-  collectionsFor: (source: string) => readonly CollectionFixture[] = () => [],
+  collectionsFor?: (source: string) => readonly CollectionFixture[] | null,
   qualityFor: (
     source: string,
     id: number,
@@ -144,10 +152,23 @@ export function summarizeDemoMissingFilms(
     if (row.kind !== "radarr") continue;
     const queueObservation =
       row.status === "available" ? queueFor(row.id) : undefined;
+    const collectionRows =
+      row.status === "available" ? collectionsFor?.(row.id) : undefined;
+    const collectionsObservation =
+      collectionRows === undefined
+        ? undefined
+        : collectionRows === null
+          ? "unavailable"
+          : collectionRows.length === 0
+            ? "empty"
+            : "observed";
     sources.push({
       id: row.id,
       status: row.status,
       ...(queueObservation === undefined ? {} : { queueObservation }),
+      ...(collectionsObservation === undefined
+        ? {}
+        : { collectionsObservation }),
     });
     if (row.status !== "available") continue;
     const missing = new Map<number, State>();
@@ -179,7 +200,7 @@ export function summarizeDemoMissingFilms(
     const catalogue = new Map(
       row.library.movies.map((film) => [film.id, film]),
     );
-    const fixtures = collectionsFor(row.id);
+    const fixtures = collectionRows ?? [];
     if (fixtures.length > maxDemoCollectionsPerSource) return null;
     for (const fixture of fixtures) {
       if (
@@ -256,10 +277,25 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     )
       return null;
     if (queueObservation === "unavailable") unavailableQueues.add(item.id);
+    const rawCollections =
+      "collectionsObservation" in item
+        ? item.collectionsObservation
+        : undefined;
+    const collectionsObservation = demoCollectionObservations.find(
+      (observation) => observation === rawCollections,
+    );
+    if (
+      rawCollections !== undefined &&
+      (collectionsObservation === undefined || item.status !== "available")
+    )
+      return null;
     sources.push({
       id: item.id,
       status: item.status,
       ...(queueObservation === undefined ? {} : { queueObservation }),
+      ...(collectionsObservation === undefined
+        ? {}
+        : { collectionsObservation }),
     });
   }
   const rows: DemoMissingFilm[] = [];
@@ -331,9 +367,18 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
   }
   const collections = readCollections(value.collections, scope, rows);
   const quality = readDemoFilmQuality(value.quality, scope, seen);
-  return collections === null || quality === null
-    ? null
-    : { asOf: value.asOf, sources, rows, collections, quality };
+  if (collections === null || quality === null) return null;
+  const sourcesWithCollections = new Set(
+    collections.map(({ source }) => source),
+  );
+  for (const { id, collectionsObservation } of sources) {
+    if (
+      collectionsObservation !== undefined &&
+      (collectionsObservation === "observed") !== sourcesWithCollections.has(id)
+    )
+      return null;
+  }
+  return { asOf: value.asOf, sources, rows, collections, quality };
 }
 
 function readDateSources(

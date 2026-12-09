@@ -415,6 +415,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       id: "radarr-main",
       status: "available",
       queueObservation: "observed",
+      collectionsObservation: "observed",
     });
     expect(webMissing.quality).toEqual([
       expect.objectContaining({
@@ -1324,6 +1325,51 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(
       recovering.getByText("Inaccessible → Accessible"),
     ).toBeVisible();
+    const unavailableCollections = await (
+      await page.request.get(missingPath)
+    ).json();
+    expect(unavailableCollections.sources).toEqual([
+      {
+        id: "radarr-main",
+        status: "available",
+        queueObservation: "observed",
+        collectionsObservation: "unavailable",
+      },
+      {
+        id: "radarr-west",
+        status: "available",
+        queueObservation: "observed",
+        collectionsObservation: "observed",
+      },
+    ]);
+    expect(unavailableCollections.rows).toEqual(webMissing.rows);
+    expect(
+      unavailableCollections.collections.map(({ source }) => source),
+    ).toEqual(["radarr-west"]);
+    expect(
+      (await mcp("tools/call", listMissing, 610)).result.structuredContent,
+    ).toEqual(unavailableCollections);
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          searchMissing({ kind: "film", source: "radarr-main" }),
+          611,
+        )
+      ).result.structuredContent.sources,
+    ).toEqual([unavailableCollections.sources[0]]);
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByText("Ouvrir les films manquants").click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Collections indisponibles :" }),
+    ).toHaveText("Collections indisponibles : radarr-main");
+    await expect(
+      page.getByRole("list", { name: "La Côte de papier · radarr-west" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    await recovering.getByText("Dernières observations et transitions").click();
     const simulate = page.getByRole("button", {
       name: "Simuler la panne de démonstration",
     });
@@ -1419,6 +1465,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       id: "radarr-main",
       status: "available",
       queueObservation: "unavailable",
+      collectionsObservation: "empty",
     });
     expect(partialMissing.rows).toContainEqual(
       expect.objectContaining({
@@ -1440,7 +1487,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         ({ source, film }) => source === "radarr-main" && film.id === 31,
       ),
     ).toBe(false);
-    // A failed collection read does not discard the valid main film catalogue.
+    // A successful collection response without members is not a failure.
     expect(partialMissing.collections).toEqual([]);
     expect(partialMissing.sources).toContainEqual({
       id: "radarr-west",
@@ -1462,6 +1509,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       sources: [{ id: "radarr-west", status: "unavailable" }],
       rows: [],
     });
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByText("Ouvrir les films manquants").click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Aucun membre de collection signalé :" }),
+    ).toHaveText("Aucun membre de collection signalé : radarr-main");
+    await expect(
+      page.getByText("Collections indisponibles :", { exact: false }),
+    ).toHaveCount(0);
     const monitored = ({ sources }) =>
       sources.find(({ id }) => id === "sonarr-offline");
     expect(monitored(duplicate).changes).toHaveLength(3);

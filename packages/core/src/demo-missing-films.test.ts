@@ -328,3 +328,52 @@ test("an inaccessible queue blocks only otherwise eligible films, without creati
     }),
   ).toBeNull();
 });
+
+test("distinguishes empty collection evidence from an unavailable read", () => {
+  const available = sources[2];
+  if (!available) throw new Error("Missing test source");
+  const report = summarizeDemoMissingFilms(
+    { sources: [...sources, { ...available, id: "mirror" }] },
+    asOf,
+    () => undefined,
+    (id) => (id === "movies" ? null : []),
+  );
+  expect(report?.sources).toEqual([
+    { id: "offline", status: "unavailable" },
+    {
+      id: "movies",
+      status: "available",
+      collectionsObservation: "unavailable",
+    },
+    { id: "mirror", status: "available", collectionsObservation: "empty" },
+  ]);
+  if (!report) throw new Error("Missing test report");
+  expect(report.collections).toEqual([]);
+  expect(report.rows.some(({ source }) => source === "movies")).toBe(true);
+  expect(readDemoMissingFilms(report)).toEqual(report);
+  const collection = {
+    source: "movies",
+    id: "fixture",
+    title: "Test",
+    members: [{ movieId: null, title: "Test", state: "unobserved" }],
+  };
+  expect(
+    readDemoMissingFilms({ ...report, collections: [collection] }),
+  ).toBeNull();
+  for (const [source, observation] of [
+    ["offline", "empty"],
+    ["movies", "observed"],
+    ["movies", "refused"],
+  ]) {
+    expect(
+      readDemoMissingFilms({
+        ...report,
+        sources: report.sources.map((row) =>
+          row.id === source
+            ? { ...row, collectionsObservation: observation }
+            : row,
+        ),
+      }),
+    ).toBeNull();
+  }
+});

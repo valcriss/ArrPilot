@@ -325,7 +325,7 @@ async function serveFixture({ includeObserver }) {
             ? { ...release, inProgress: true }
             : release;
         },
-        (source) => observation.collections.get(source) ?? [],
+        (source) => observation.collections.get(source) ?? null,
         (source, id) => {
           const key = source + ":" + id;
           const target = filmTargets.get(key);

@@ -313,17 +313,20 @@ export async function readDemoFixtureSnapshot({
     readable
       .filter(({ kind }) => kind === "radarr")
       .map(async ({ id }) => {
-        const fixturePayload = loseWest
-          ? null
-          : [
-              {
-                id: id === "radarr-main" ? 9 : 19,
-                tmdbId: 900090,
-                title: "La Côte de papier",
-                movies: radarrCollectionMovies,
-                rootFolderPath: "/fixture/private-collection-path.example",
-              },
-            ];
+        const fixturePayload =
+          recover && id === "radarr-main"
+            ? null
+            : loseWest
+              ? []
+              : [
+                  {
+                    id: id === "radarr-main" ? 9 : 19,
+                    tmdbId: 900090,
+                    title: "La Côte de papier",
+                    movies: radarrCollectionMovies,
+                    rootFolderPath: "/fixture/private-collection-path.example",
+                  },
+                ];
         const observed = await readLocalFixture(
           "/" + id,
           "/api/v3/collection",

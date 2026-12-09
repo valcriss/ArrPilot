@@ -169,6 +169,8 @@ export default {
   demoMissingUpcoming: "À venir",
   demoMissingUnknown: "Date de disponibilité inconnue",
   demoMissingTransferUnknown: "Transfert non vérifié",
+  demoMissingCollectionsUnavailable: "Collections indisponibles :",
+  demoMissingCollectionsEmpty: "Aucun membre de collection signalé :",
   demoMissingQueueUnavailable: "File de transfert indisponible :",
   demoMissingTransferring: "Transfert ou import en cours",
   demoMissingEmpty: "Aucune copie dans cette sélection.",
