@@ -408,6 +408,14 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ).toMatchObject({ eligibleOn, minimum, dateSources, state });
     }
     expect(JSON.stringify(webMissing)).not.toContain("private-movie-path");
+    expect(JSON.stringify(webMissing)).not.toContain(
+      "private-demo-queue-label",
+    );
+    expect(webMissing.sources).toContainEqual({
+      id: "radarr-main",
+      status: "available",
+      queueObservation: "observed",
+    });
     expect(webMissing.quality).toEqual([
       expect.objectContaining({
         source: "radarr-main",
@@ -1321,6 +1329,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(episodeFailure.sources).toContainEqual({
       id: "sonarr-main",
       status: "available",
+      queueObservation: "observed",
     });
     expect(episodeFailure.seriesStates).toContainEqual(
       expect.objectContaining({
@@ -1371,7 +1380,42 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       }),
     ).toHaveCount(1);
     await expect(statusesAfterFailure).toContainText("Liste d’épisodes vide");
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "File de transfert indisponible :" }),
+    ).toContainText("sonarr-east");
+    expect(episodeFailure.sources).toContainEqual({
+      id: "sonarr-east",
+      status: "available",
+      queueObservation: "unavailable",
+    });
+    expect(episodeFailure.rows).toContainEqual(
+      expect.objectContaining({
+        source: "sonarr-east",
+        season: 1,
+        episode: 1,
+        state: "transfer-unknown",
+        inProgress: false,
+      }),
+    );
+    expect(
+      episodeFailure.rows.some(
+        ({ source, state }) => source === "sonarr-east" && state === "eligible",
+      ),
+    ).toBe(false);
     const partialMissing = await (await page.request.get(missingPath)).json();
+    expect(partialMissing.sources).toContainEqual({
+      id: "radarr-main",
+      status: "available",
+      queueObservation: "unavailable",
+    });
+    expect(partialMissing.rows).toContainEqual(
+      expect.objectContaining({
+        film: expect.objectContaining({ id: 32 }),
+        state: "transfer-unknown",
+      }),
+    );
     expect(partialMissing.quality).toEqual([
       expect.objectContaining({
         source: "radarr-main",

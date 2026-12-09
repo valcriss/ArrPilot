@@ -20,7 +20,9 @@ export type DemoWorkCopy = DemoWorkEvidence & {
         kind: "sonarr";
         source: string;
         media: DemoSeries;
-        episodeEvidence?: readonly Omit<DemoEpisodeFacts, "inProgress">[];
+        episodeEvidence?: readonly (Omit<DemoEpisodeFacts, "inProgress"> & {
+          nativeId: number;
+        })[];
       }
     | {
         kind: "radarr";

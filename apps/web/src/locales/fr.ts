@@ -168,6 +168,8 @@ export default {
   demoMissingUnmonitored: "Non surveillé",
   demoMissingUpcoming: "À venir",
   demoMissingUnknown: "Date de disponibilité inconnue",
+  demoMissingTransferUnknown: "Transfert non vérifié",
+  demoMissingQueueUnavailable: "File de transfert indisponible :",
   demoMissingTransferring: "Transfert ou import en cours",
   demoMissingEmpty: "Aucune copie dans cette sélection.",
   demoMissingEpisodesOpen: "Ouvrir les épisodes manquants",

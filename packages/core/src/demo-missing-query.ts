@@ -13,6 +13,7 @@ export const demoMissingDateSources = [
 export const demoMissingDecisionReasons = [
   "eligible-date-reached",
   "file-in-transfer",
+  "transfer-not-verified",
   "date-not-reached",
   "no-title-monitoring",
   "no-episode-monitoring",
@@ -57,6 +58,7 @@ const commonReasons = {
   eligible: "eligible-date-reached",
   upcoming: "date-not-reached",
   "in-progress": "file-in-transfer",
+  "transfer-unknown": "transfer-not-verified",
 } as const satisfies Partial<Record<DemoMissingSearchRow["state"], Reason>>;
 
 export function projectDemoMissingFilms(

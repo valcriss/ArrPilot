@@ -16,12 +16,16 @@ export function createDemoLibraryAccess({
   getScope,
   readSources,
   readEvidence,
+  readQueues = () => new Map(),
 }: {
   getScope: (
     userId: string,
   ) => ReadonlySet<string> | null | Promise<ReadonlySet<string> | null>;
   readSources: SourceReader;
   readEvidence: EvidenceReader;
+  readQueues?: (
+    scope: ReadonlySet<string>,
+  ) => ReadonlyMap<string, ReadonlySet<string>>;
 }) {
   function libraryForScope(grant: ReadonlySet<string>): DemoLibraryResult {
     if (grant.size === 0) return { sources: [] };
@@ -52,7 +56,15 @@ export function createDemoLibraryAccess({
         : readEvidence(new Set(available.keys())).filter(
             ({ source, kind }) => available.get(source) === kind,
           );
-    return { library, copies };
+    const queues =
+      available.size === 0
+        ? new Map<string, ReadonlySet<string>>()
+        : new Map(
+            [...readQueues(new Set(available.keys()))].filter(([source]) =>
+              available.has(source),
+            ),
+          );
+    return { library, copies, queues };
   }
 
   return {

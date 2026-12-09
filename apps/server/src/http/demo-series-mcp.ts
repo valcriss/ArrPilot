@@ -5,6 +5,7 @@ import {
   demoMissingFilmStates,
   demoFilmMinimums,
   demoGenres,
+  demoQueueObservations,
   demoFilmDateSources,
   demoMissingDateSources,
   demoMissingDecisionReasons,
@@ -185,6 +186,7 @@ const missingFilmsSchema = z.strictObject({
       z.strictObject({
         id: sourceId,
         status: z.enum(["available", "unavailable"]),
+        queueObservation: z.enum(demoQueueObservations).optional(),
       }),
     )
     .max(maxDemoSources),
@@ -244,6 +246,7 @@ const missingEpisodesSchema = z.strictObject({
       z.strictObject({
         id: sourceId,
         status: z.enum(["available", "unavailable"]),
+        queueObservation: z.enum(demoQueueObservations).optional(),
       }),
     )
     .max(maxDemoSources),
@@ -297,6 +300,7 @@ const missingSearchSchema = z.strictObject({
       z.strictObject({
         id: sourceId,
         status: z.enum(["available", "unavailable"]),
+        queueObservation: z.enum(demoQueueObservations).optional(),
       }),
     )
     .max(maxDemoSources),

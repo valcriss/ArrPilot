@@ -371,3 +371,36 @@ test("distinguishes empty, unavailable and specials-only catalogues without manu
     }),
   ).toBeNull();
 });
+
+test("an unobserved queue is not an eligible result or a confirmed transfer", () => {
+  const report = summarizeDemoMissingEpisodes(
+    { sources },
+    asOf,
+    () => [first, { ...first, inProgress: true, episode: 2 }],
+    undefined,
+    undefined,
+    () => "unavailable",
+  );
+  expect(
+    report?.rows
+      .slice(0, 2)
+      .map(({ state, inProgress }) => [state, inProgress]),
+  ).toEqual([
+    ["transfer-unknown", false],
+    ["transfer-unknown", false],
+  ]);
+  expect(readDemoMissingEpisodes(report)).toEqual(report);
+  if (!report || !report.rows[0]) throw new Error("Missing test report");
+  expect(
+    readDemoMissingEpisodes({
+      ...report,
+      rows: [{ ...report.rows[0], inProgress: true }],
+    }),
+  ).toBeNull();
+  expect(
+    readDemoMissingEpisodes({
+      ...report,
+      rows: [{ ...report.rows[0], state: "eligible" }],
+    }),
+  ).toBeNull();
+});

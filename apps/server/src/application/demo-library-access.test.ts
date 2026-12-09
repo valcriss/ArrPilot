@@ -83,6 +83,7 @@ test("unprovisioned or empty grants do not access the fixture cache", async () =
   expect(await access.observationFor("none")).toEqual({
     library: { sources: [] },
     copies: [],
+    queues: new Map(),
   });
   expect(readSources).not.toHaveBeenCalled();
   expect(readEvidence).not.toHaveBeenCalled();
@@ -146,6 +147,12 @@ test("release observations keep native IDs scoped to the matching live Radarr so
   const access = createDemoLibraryAccess({
     getScope: () => new Set([main.id, offline.id]),
     readSources: () => [main, hidden, offline],
+    readQueues: () =>
+      new Map([
+        [main.id, new Set(["21"])],
+        [hidden.id, new Set(["21"])],
+        [offline.id, new Set(["21"])],
+      ]),
     readEvidence: () => [
       copy(hidden.id, "2026-12-01"),
       copy(offline.id, "2026-12-02"),
@@ -155,6 +162,7 @@ test("release observations keep native IDs scoped to the matching live Radarr so
   expect(await access.observationFor("limited")).toEqual({
     library: { sources: [main, offline] },
     copies: [allowed],
+    queues: new Map([[main.id, new Set(["21"])]]),
   });
   expect(JSON.stringify(await access.worksFor("limited"))).not.toContain(
     "releaseEvidence",

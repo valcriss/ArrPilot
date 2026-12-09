@@ -5,7 +5,7 @@ import {
 } from "@arrpilot/core";
 import { readFixtureDay } from "./demo-fixture-day.js";
 
-type Observation = Omit<DemoEpisodeFacts, "inProgress">;
+type Observation = Omit<DemoEpisodeFacts, "inProgress"> & { nativeId: number };
 
 function ordinal(value: unknown, min: number): value is number {
   return (
@@ -26,11 +26,13 @@ export function projectDemoSonarrEpisodes(
     return null;
   const episodes: Observation[] = [];
   const seen = new Set<string>();
+  const nativeIds = new Set<number>();
   for (const raw of value as unknown[]) {
     if (
       typeof raw !== "object" ||
       raw === null ||
       !(
+        "id" in raw &&
         "seriesId" in raw &&
         "seasonNumber" in raw &&
         "episodeNumber" in raw &&
@@ -40,6 +42,7 @@ export function projectDemoSonarrEpisodes(
     )
       return null;
     const {
+      id: nativeId,
       seriesId: observedSeries,
       seasonNumber: season,
       episodeNumber: episode,
@@ -48,6 +51,10 @@ export function projectDemoSonarrEpisodes(
     } = raw;
     if (
       observedSeries !== seriesId ||
+      typeof nativeId !== "number" ||
+      !Number.isSafeInteger(nativeId) ||
+      nativeId < 1 ||
+      nativeIds.has(nativeId) ||
       !ordinal(season, 0) ||
       !ordinal(episode, 1) ||
       typeof monitored !== "boolean" ||
@@ -57,6 +64,7 @@ export function projectDemoSonarrEpisodes(
     const key = season + ":" + episode;
     if (seen.has(key)) return null;
     seen.add(key);
+    nativeIds.add(nativeId);
     const airDate = "airDate" in raw ? raw.airDate : undefined;
     const airedOn =
       airDate == null
@@ -65,6 +73,7 @@ export function projectDemoSonarrEpisodes(
           ? airDate
           : undefined;
     episodes.push({
+      nativeId,
       season,
       episode,
       monitored,

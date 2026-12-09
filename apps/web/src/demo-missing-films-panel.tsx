@@ -94,6 +94,7 @@ function MissingDetails({ t, view }: { t: Copy; view: View }) {
       view === "films" ? "demoMissingUnknown" : "demoMissingAirDateUnknown",
     ),
     "in-progress": t("demoMissingTransferring"),
+    "transfer-unknown": t("demoMissingTransferUnknown"),
     special: t("demoMissingSpecial"),
   };
   return (
@@ -163,6 +164,9 @@ function MissingResult({
   };
   const rows = filterDemoMissingRows(state.rows, query);
   const eligible = rows.filter((row) => row.state === "eligible");
+  const unavailableQueues = state.sources.filter(
+    ({ queueObservation }) => queueObservation === "unavailable",
+  );
   const unavailable = state.sources.filter(
     ({ status }) => status === "unavailable",
   );
@@ -175,6 +179,12 @@ function MissingResult({
         <p role="status">
           {t("demoUnavailableSources")}{" "}
           {unavailable.map(({ id }) => id).join(", ")}
+        </p>
+      )}
+      {unavailableQueues.length > 0 && (
+        <p role="status">
+          {t("demoMissingQueueUnavailable")}{" "}
+          {unavailableQueues.map(({ id }) => id).join(", ")}
         </p>
       )}
       <fieldset className="demo-missing-filters">
@@ -328,6 +338,7 @@ function MissingMediaTable({
   const reasonLabels: Record<Row["reason"], string> = {
     "eligible-date-reached": t("demoReasonDateReached"),
     "file-in-transfer": t("demoReasonFileInTransfer"),
+    "transfer-not-verified": t("demoMissingTransferUnknown"),
     "date-not-reached": t("demoReasonDateNotReached"),
     "no-title-monitoring": t("demoReasonTitleNotMonitored"),
     "no-episode-monitoring": t("demoReasonEpisodeNotMonitored"),
