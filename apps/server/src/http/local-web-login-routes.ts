@@ -22,6 +22,7 @@ import {
   localArrDraftApiPath,
   localArrDraftPage,
   localArrDraftPagePath,
+  localArrDraftProbePath,
   localArrDraftPagePolicy,
 } from "./local-arr-draft-page.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
@@ -47,6 +48,7 @@ const draftInput = z.strictObject({
   baseUrl: z.string().max(2048).optional(),
   apiKey: z.string().max(256).optional(),
 });
+const probeInput = z.strictObject({ kind: z.enum(["sonarr", "radarr"]) });
 const cookies = createWebAuthCookies("loopback-development");
 const maxBody = 4096;
 const security = {
@@ -164,6 +166,9 @@ export function createLocalWebLoginRoutes(
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
+      probe?: (
+        kind: "sonarr" | "radarr",
+      ) => Promise<{ state: string; version?: string }>;
       create: (
         userId: string,
         input: z.infer<typeof draftInput>,
@@ -198,6 +203,7 @@ export function createLocalWebLoginRoutes(
   });
 
   const csrfKey = drafts ? randomBytes(32) : null;
+  let probeRunning = false;
   const csrfFor = (token: string) =>
     csrfKey === null
       ? null
@@ -244,7 +250,14 @@ export function createLocalWebLoginRoutes(
           })
           .end(localArrDraftPage);
       }
-      if (drafts !== undefined && request.url === localArrDraftApiPath) {
+      if (
+        drafts !== undefined &&
+        (request.url === localArrDraftApiPath ||
+          request.url === localArrDraftProbePath)
+      ) {
+        const testing = request.url === localArrDraftProbePath;
+        if (testing && (!drafts.probe || request.method !== "POST"))
+          return reply(response, 404);
         if (request.method !== "GET" && request.method !== "POST")
           return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
@@ -262,6 +275,7 @@ export function createLocalWebLoginRoutes(
               baseUrl: row.baseUrl,
             })),
             truncated: data.truncated,
+            probeAvailable: drafts.probe !== undefined,
             csrf,
           });
         }
@@ -270,6 +284,36 @@ export function createLocalWebLoginRoutes(
           !matchesDraftCsrf(request.rawHeaders, csrf)
         )
           return reply(response, 403);
+        if (testing && drafts.probe !== undefined) {
+          const input = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            256,
+            probeInput,
+          );
+          if (input.kind !== "ok")
+            return reply(response, bodyStatus(input.kind));
+          if (response.destroyed) return;
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          if ((await drafts.list(session.userId)) === null)
+            return reply(response, 403);
+          if (response.destroyed) return;
+          if (probeRunning) return reply(response, 409);
+          probeRunning = true;
+          try {
+            const result = await drafts.probe(input.value.kind);
+            const safe =
+              result.state === "reachable" &&
+              typeof result.version === "string" &&
+              /^(?:\d{1,5}\.){3}\d{1,5}$/u.test(result.version)
+                ? { state: "reachable", version: result.version }
+                : { state: "unavailable" };
+            return reply(response, 200, undefined, safe);
+          } finally {
+            probeRunning = false;
+          }
+        }
         const body = await readBoundedLocalJson(
           request.rawHeaders,
           request,

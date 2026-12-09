@@ -98,3 +98,10 @@ officielle de Sonarr ou Radarr dans le réseau de test isolé. C’est le banc d
 test qui choisit la destination locale, pas une adresse saisie dans l’écran.
 Un statut joignable ne constitue pas encore une autorisation de connecter ou
 d’activer un brouillon.
+
+Le bouton **Tester la connexion de démonstration** consulte en HTTPS le
+statut d’un serveur de test jetable Sonarr ou Radarr selon le type choisi.
+La version affichée est fictive. Ni l’adresse ni la clé du brouillon ne
+quittent le formulaire lors de ce test, aucun brouillon n’est modifié ou
+activé. Le lanceur de démo utilise OpenSSL pour créer ses certificats
+éphémères. Il n’installe ni n’utilise aucune autorité sur ton ordinateur.

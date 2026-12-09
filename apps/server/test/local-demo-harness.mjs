@@ -16,6 +16,7 @@ import { createDemoLibraryAccess } from "../dist/application/demo-library-access
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { fixture } from "./bootstrap-fixture.mjs";
+import { startLocalArrStatusFixture } from "./arr-tls-fixture.mjs";
 import { readDemoFixtureSnapshot } from "./arr-http-fixtures.mjs";
 
 const seed = Buffer.from("12345678901234567890", "ascii"); // RFC 4226 public test vector only
@@ -173,6 +174,8 @@ async function serveFixture() {
 
   try {
     const page = await assetsForFixture();
+    const statusFixture = await startLocalArrStatusFixture();
+    cleanup.push(statusFixture.close);
     const { sources, copies } = await readDemoFixtureSnapshot();
     for (const id of ["sonarr-main", "radarr-main"])
       if (
@@ -303,6 +306,7 @@ async function serveFixture() {
       readWorks: access.worksFor,
       drafts: {
         list: lease.listArrDrafts,
+        probe: statusFixture.probe,
         create: (userId, draft) => lease.createArrDraft(userId, draft, vault),
       },
       resolveSession: (cookie) =>

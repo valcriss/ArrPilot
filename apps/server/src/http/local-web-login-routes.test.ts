@@ -163,6 +163,26 @@ test("local draft configuration requires a live admin and a same-session CSRF to
   const create = vi.fn(async (_id: string, input: { name: string }) =>
     input.name === "Refusé" ? null : draft,
   );
+  let startProbe!: () => void;
+  let finishProbe!: () => void;
+  const firstProbe = new Promise<void>((resolve) => {
+    startProbe = resolve;
+  });
+  const heldProbe = new Promise<void>((resolve) => {
+    finishProbe = resolve;
+  });
+  const probe = vi.fn(async (kind: "sonarr" | "radarr") => {
+    if (kind === "sonarr") {
+      startProbe();
+      await heldProbe;
+      return {
+        state: "reachable",
+        version: "4.0.0.1",
+        private: "not-for-browser",
+      };
+    }
+    return { state: "key-unavailable", version: "do-not-return" };
+  });
   let active = true;
   let handle: ReturnType<typeof createLocalWebLoginRoutes>;
   const server = createServer(
@@ -195,7 +215,7 @@ test("local draft configuration requires a live admin and a same-session CSRF to
 
     handle = createLocalWebLoginRoutes({
       ...options,
-      drafts: { list, create },
+      drafts: { list, create, probe },
     });
     expect((await fetch(api)).status).toBe(401);
     expect((await fetch(screen)).status).toBe(401);
@@ -213,6 +233,7 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     expect(listed.status).toBe(200);
     const data = await listed.json();
     expect(data.items).toHaveLength(1);
+    expect(data.probeAvailable).toBe(true);
     expect(data.items[0].baseUrl).toBe(draft.baseUrl);
     expect(JSON.stringify(data)).not.toContain(draft.apiKeyEnvelope);
     expect(data.csrf).toMatch(/^[A-Za-z0-9_-]{43}$/u);
@@ -251,9 +272,47 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     expect(create).toHaveBeenLastCalledWith("admin", input);
     expect((await post({ ...input, name: "Refusé" })).status).toBe(400);
 
+    const testPath = api + "/test-connection";
+    const probePost = (body: unknown, headers: HeadersInit = {}) =>
+      fetch(testPath, {
+        method: "POST",
+        headers: {
+          ...admin,
+          origin,
+          "content-type": "application/json",
+          "x-arrpilot-csrf": data.csrf,
+          ...headers,
+        },
+        body: JSON.stringify(body),
+      });
+    expect((await fetch(testPath, { headers: admin })).status).toBe(404);
+    expect(
+      (await probePost({ kind: "sonarr", address: "fixture" })).status,
+    ).toBe(400);
+    expect((await probePost({ kind: "sonarr" }, observer)).status).toBe(403);
+    expect(probe).not.toHaveBeenCalled();
+    const pendingProbe = probePost({ kind: "sonarr" });
+    await firstProbe;
+    try {
+      expect((await probePost({ kind: "radarr" })).status).toBe(409);
+    } finally {
+      finishProbe();
+    }
+    const successfulProbe = await pendingProbe;
+    expect(successfulProbe.headers.get("cache-control")).toBe("no-store");
+    expect(await successfulProbe.json()).toStrictEqual({
+      state: "reachable",
+      version: "4.0.0.1",
+    });
+    expect(await (await probePost({ kind: "radarr" })).json()).toStrictEqual({
+      state: "unavailable",
+    });
+    expect(probe.mock.calls).toEqual([["sonarr"], ["radarr"]]);
+
     active = false;
     expect((await fetch(api, { headers: admin })).status).toBe(401);
     expect((await post(input)).status).toBe(401);
+    expect((await probePost({ kind: "sonarr" })).status).toBe(401);
     expect(create).toHaveBeenCalledTimes(2);
   } finally {
     await new Promise<void>((done, fail) =>
