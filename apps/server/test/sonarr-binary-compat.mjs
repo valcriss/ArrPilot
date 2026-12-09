@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { createLocalRadarrCollectionFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
+import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
 import { createLocalArrStatusFixture } from "../dist/infrastructure/local-arr-status-fixture.js";
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
@@ -130,6 +132,17 @@ async function run(kind, binary, version) {
       kind === "sonarr" ? { series: [] } : { movies: [] },
       "Fresh isolated library must be empty",
     );
+    if (kind === "radarr") {
+      const readCollections = createLocalRadarrCollectionFixture(
+        (value) => projectDemoRadarrCollections("isolated-radarr", [], value),
+        { port, key, basePath: "/compat" },
+      );
+      assert.deepEqual(
+        await readCollections(),
+        [],
+        "Fresh isolated Radarr collection catalogue must be empty",
+      );
+    }
     process.stdout.write(
       "Isolated status and read-only compatibility verified with " +
         kind +

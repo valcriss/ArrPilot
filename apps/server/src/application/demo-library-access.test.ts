@@ -84,6 +84,7 @@ test("unprovisioned or empty grants do not access the fixture cache", async () =
     library: { sources: [] },
     copies: [],
     queues: new Map(),
+    collections: new Map(),
   });
   expect(readSources).not.toHaveBeenCalled();
   expect(readEvidence).not.toHaveBeenCalled();
@@ -144,9 +145,19 @@ test("release observations keep native IDs scoped to the matching live Radarr so
     releaseEvidence: { minimum: "released", digitalOn },
   });
   const allowed = copy(main.id, "2026-12-10");
+  const collection = { id: "collection-1", title: "Test", members: [] };
+  const readCollections = vi.fn(
+    () =>
+      new Map([
+        [main.id, [collection]],
+        [hidden.id, [collection]],
+        [offline.id, [collection]],
+      ]),
+  );
   const access = createDemoLibraryAccess({
     getScope: () => new Set([main.id, offline.id]),
     readSources: () => [main, hidden, offline],
+    readCollections,
     readQueues: () =>
       new Map([
         [main.id, new Set(["21"])],
@@ -163,7 +174,9 @@ test("release observations keep native IDs scoped to the matching live Radarr so
     library: { sources: [main, offline] },
     copies: [allowed],
     queues: new Map([[main.id, new Set(["21"])]]),
+    collections: new Map([[main.id, [collection]]]),
   });
+  expect(readCollections).toHaveBeenLastCalledWith(new Set([main.id]));
   expect(JSON.stringify(await access.worksFor("limited"))).not.toContain(
     "releaseEvidence",
   );

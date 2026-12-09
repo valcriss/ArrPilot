@@ -110,6 +110,21 @@ export function createLocalRadarrMovieFileFixture<T>(
   );
 }
 
+/** Read the catalogue of collections from an isolated Radarr fixture. */
+export function createLocalRadarrCollectionFixture<T>(
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    "Radarr",
+    "/api/v3/collection",
+    project,
+    options,
+    maxBytes,
+    "Local Radarr collections unavailable",
+  );
+}
+
 /** Read a bounded queue page from an isolated fixture, without an external URL. */
 export function createLocalArrQueueFixture<T>(
   kind: "Sonarr" | "Radarr",
@@ -165,6 +180,7 @@ function createLoopbackReader<T>(
   path:
     | "/api/v3/series"
     | "/api/v3/movie"
+    | "/api/v3/collection"
     | "/api/v3/health"
     | "/api/v3/queue?page=1&pageSize=25"
     | `/api/v3/episode?seriesId=${number}`
