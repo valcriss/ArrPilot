@@ -264,6 +264,8 @@ async function serveFixture({ includeObserver }) {
         snapshot.sources.filter(({ id }) => scope.has(id)),
       readEvidence: (scope) =>
         snapshot.copies.filter(({ source }) => scope.has(source)),
+      readQueues: (scope) =>
+        new Map([...snapshot.queues].filter(([source]) => scope.has(source))),
     });
     const healthHistory = new Map();
     function recordHealth(observation) {
@@ -279,8 +281,6 @@ async function serveFixture({ includeObserver }) {
       }
     }
     recordHealth(snapshot);
-    // Transfer status is a separate synthetic observation, not movie metadata.
-    const filmTransfersInProgress = new Set(["radarr-west:73"]);
     const coastalCollection = [
       { title: "L’Écho des dunes", main: 31, west: 71 },
       { title: "Un ciel de papier", main: 32, west: null },
@@ -336,7 +336,7 @@ async function serveFixture({ includeObserver }) {
         (source, id) => {
           const key = source + ":" + id;
           const release = evidence.get(key);
-          return filmTransfersInProgress.has(key)
+          return observation.queues.get(source)?.has(String(id))
             ? { ...release, inProgress: true }
             : release;
         },
@@ -349,9 +349,10 @@ async function serveFixture({ includeObserver }) {
             : { target, observed: resolutions.get(key) };
         },
         genresFrom(films),
+        (source) =>
+          observation.queues.has(source) ? "observed" : "unavailable",
       );
     }
-    const episodeTransfersInProgress = new Set(["sonarr-east:21:1:4"]);
     const lifecycles = new Map([
       ["sonarr-east:21", "continuing"],
       ["sonarr-east:44", "ended"],
@@ -365,17 +366,12 @@ async function serveFixture({ includeObserver }) {
           .filter(({ kind }) => kind === "sonarr")
           .map(({ source, media, episodeEvidence }) => [
             source + ":" + media.id,
-            episodeEvidence?.map((episode) => ({
+            episodeEvidence?.map(({ nativeId, ...episode }) => ({
               ...episode,
-              inProgress: episodeTransfersInProgress.has(
-                source +
-                  ":" +
-                  media.id +
-                  ":" +
-                  episode.season +
-                  ":" +
-                  episode.episode,
-              ),
+              inProgress:
+                observation.queues
+                  .get(source)
+                  ?.has(media.id + ":" + nativeId) === true,
             })),
           ]),
       );
@@ -385,6 +381,8 @@ async function serveFixture({ includeObserver }) {
         (source, id) => evidence.get(source + ":" + id),
         (source, id) => lifecycles.get(source + ":" + id),
         genresFrom(observation.copies.filter(({ kind }) => kind === "sonarr")),
+        (source) =>
+          observation.queues.has(source) ? "observed" : "unavailable",
       );
     }
     let refreshing = false;

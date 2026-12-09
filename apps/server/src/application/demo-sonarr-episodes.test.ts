@@ -3,6 +3,7 @@ import { projectDemoSonarrEpisodes } from "./demo-sonarr-episodes.js";
 import { createLocalSonarrEpisodeFixture } from "../infrastructure/local-arr-read-fixture.js";
 
 const raw = {
+  id: 101,
   seriesId: 21,
   seasonNumber: 1,
   episodeNumber: 2,
@@ -21,18 +22,21 @@ test("keeps the calendar day and only falls back to an explicit timestamp when a
       },
       {
         ...raw,
+        id: 102,
         episodeNumber: 3,
         airDate: null,
         airDateUtc: "2026-03-20T23:59:59Z",
       },
       {
         ...raw,
+        id: 103,
         episodeNumber: 4,
         airDate: "2026-02-30",
         airDateUtc: "2026-02-28T00:00:00Z",
       },
       {
         ...raw,
+        id: 104,
         seasonNumber: 0,
         episodeNumber: 1,
         monitored: false,
@@ -41,6 +45,7 @@ test("keeps the calendar day and only falls back to an explicit timestamp when a
     ]),
   ).toEqual([
     {
+      nativeId: 101,
       season: 1,
       episode: 2,
       monitored: true,
@@ -48,14 +53,15 @@ test("keeps the calendar day and only falls back to an explicit timestamp when a
       airedOn: "2026-03-20",
     },
     {
+      nativeId: 102,
       season: 1,
       episode: 3,
       monitored: true,
       hasFile: false,
       airedOn: "2026-03-20",
     },
-    { season: 1, episode: 4, monitored: true, hasFile: false },
-    { season: 0, episode: 1, monitored: false, hasFile: true },
+    { nativeId: 103, season: 1, episode: 4, monitored: true, hasFile: false },
+    { nativeId: 104, season: 0, episode: 1, monitored: false, hasFile: true },
   ]);
 });
 
@@ -66,6 +72,8 @@ test("rejects foreign, duplicate, oversize and structurally ambiguous rows rathe
     [null],
     [{}],
     [raw, raw],
+    [raw, { ...raw, episodeNumber: 3 }],
+    [{ ...raw, id: 0 }],
     Array(25).fill(raw),
     [{ ...raw, seriesId: 22 }],
     [{ ...raw, seasonNumber: -1 }],

@@ -3,6 +3,10 @@ import {
   maxDemoSources,
   type DemoLibraryResult,
 } from "./demo-library.js";
+import {
+  isDemoQueueObservation,
+  type DemoQueueObservation,
+} from "./demo-queue-observation.js";
 import { readDemoGenres, type DemoGenre } from "./demo-genres.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 import {
@@ -19,6 +23,7 @@ export const demoMissingFilmStates = [
   "upcoming",
   "unknown",
   "in-progress",
+  "transfer-unknown",
 ] as const;
 type State = (typeof demoMissingFilmStates)[number];
 export const demoCollectionMemberStates = [
@@ -63,7 +68,11 @@ export type DemoMissingFilm = {
 };
 export type DemoMissingFilms = {
   asOf: string;
-  sources: { id: string; status: "available" | "unavailable" }[];
+  sources: {
+    id: string;
+    status: "available" | "unavailable";
+    queueObservation?: DemoQueueObservation;
+  }[];
   rows: DemoMissingFilm[];
   collections: Collection[];
   quality: DemoFilmQuality[];
@@ -124,6 +133,8 @@ export function summarizeDemoMissingFilms(
     source: string,
     id: number,
   ) => readonly DemoGenre[] | undefined = () => undefined,
+  queueFor: (source: string) => DemoQueueObservation | undefined = () =>
+    undefined,
 ): DemoMissingFilms | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingFilm[] = [];
@@ -131,7 +142,13 @@ export function summarizeDemoMissingFilms(
   const collections: Collection[] = [];
   for (const row of library.sources) {
     if (row.kind !== "radarr") continue;
-    sources.push({ id: row.id, status: row.status });
+    const queueObservation =
+      row.status === "available" ? queueFor(row.id) : undefined;
+    sources.push({
+      id: row.id,
+      status: row.status,
+      ...(queueObservation === undefined ? {} : { queueObservation }),
+    });
     if (row.status !== "available") continue;
     const missing = new Map<number, State>();
     for (const film of row.library.movies) {
@@ -141,13 +158,15 @@ export function summarizeDemoMissingFilms(
       const { eligibleOn } = dates;
       const state = !film.monitored
         ? "unmonitored"
-        : fact?.inProgress === true
+        : fact?.inProgress === true && queueObservation !== "unavailable"
           ? "in-progress"
           : eligibleOn === null
             ? "unknown"
             : eligibleOn > asOf
               ? "upcoming"
-              : "eligible";
+              : queueObservation === "unavailable"
+                ? "transfer-unknown"
+                : "eligible";
       rows.push({
         source: row.id,
         film,
@@ -216,6 +235,7 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     return null;
   const sources: DemoMissingFilms["sources"] = [];
   const scope = new Map<string, "available" | "unavailable">();
+  const unavailableQueues = new Set<string>();
   for (const item of value.sources as unknown[]) {
     if (
       typeof item !== "object" ||
@@ -228,7 +248,19 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     )
       return null;
     scope.set(item.id, item.status);
-    sources.push({ id: item.id, status: item.status });
+    const queueObservation =
+      "queueObservation" in item ? item.queueObservation : undefined;
+    if (
+      queueObservation !== undefined &&
+      (item.status !== "available" || !isDemoQueueObservation(queueObservation))
+    )
+      return null;
+    if (queueObservation === "unavailable") unavailableQueues.add(item.id);
+    sources.push({
+      id: item.id,
+      status: item.status,
+      ...(queueObservation === undefined ? {} : { queueObservation }),
+    });
   }
   const rows: DemoMissingFilm[] = [];
   const seen = new Set<string>();
@@ -262,13 +294,21 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
         state !== "in-progress" &&
         state !== "eligible" &&
         state !== "unknown" &&
-        state !== "upcoming")
+        state !== "upcoming" &&
+        state !== "transfer-unknown")
     )
       return null;
     if (
       !film.monitored !== (state === "unmonitored") ||
       (state === "eligible" &&
-        (eligibleOn === null || eligibleOn > value.asOf)) ||
+        (eligibleOn === null ||
+          eligibleOn > value.asOf ||
+          unavailableQueues.has(source))) ||
+      (state === "transfer-unknown" &&
+        (!unavailableQueues.has(source) ||
+          eligibleOn === null ||
+          eligibleOn > value.asOf)) ||
+      (state === "in-progress" && unavailableQueues.has(source)) ||
       (state === "upcoming" &&
         (eligibleOn === null || eligibleOn <= value.asOf)) ||
       (state === "unknown" && eligibleOn !== null)

@@ -8,6 +8,10 @@ import {
   isDay,
   type DemoMissingFilms,
 } from "./demo-missing-films.js";
+import {
+  isDemoQueueObservation,
+  type DemoQueueObservation,
+} from "./demo-queue-observation.js";
 import { readDemoGenres, type DemoGenre } from "./demo-genres.js";
 import { readDemoSeriesResult, type DemoSeries } from "./demo-series.js";
 
@@ -81,12 +85,17 @@ function classify(
     airedOn,
   }: Omit<DemoMissingEpisode, "state">,
   asOf: string,
+  queueUnavailable: boolean,
 ): State {
   if (season === 0) return "special";
   if (!series.monitored || !monitored) return "unmonitored";
-  if (inProgress) return "in-progress";
+  if (inProgress && !queueUnavailable) return "in-progress";
   if (airedOn === null) return "unknown";
-  return airedOn > asOf ? "upcoming" : "eligible";
+  return airedOn > asOf
+    ? "upcoming"
+    : queueUnavailable
+      ? "transfer-unknown"
+      : "eligible";
 }
 
 function ordinal(n: unknown, min: number): n is number {
@@ -151,6 +160,8 @@ export function summarizeDemoMissingEpisodes(
     source: string,
     id: number,
   ) => readonly DemoGenre[] | undefined = () => undefined,
+  queueFor: (source: string) => DemoQueueObservation | undefined = () =>
+    undefined,
 ): DemoMissingEpisodes | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingEpisode[] = [];
@@ -160,7 +171,13 @@ export function summarizeDemoMissingEpisodes(
   for (const row of library.sources) {
     if (row.kind !== "sonarr") continue;
     const source = row.id;
-    sources.push({ id: source, status: row.status });
+    const queueObservation =
+      row.status === "available" ? queueFor(source) : undefined;
+    sources.push({
+      id: source,
+      status: row.status,
+      ...(queueObservation === undefined ? {} : { queueObservation }),
+    });
     if (row.status !== "available") continue;
     const seen = new Set<string>();
     for (const series of row.library.series) {
@@ -199,9 +216,12 @@ export function summarizeDemoMissingEpisodes(
           episode,
           monitored,
           airedOn,
-          inProgress,
+          inProgress: inProgress && queueObservation !== "unavailable",
         };
-        rows.push({ ...item, state: classify(item, asOf) });
+        rows.push({
+          ...item,
+          state: classify(item, asOf, queueObservation === "unavailable"),
+        });
       }
       const seriesSeasons = [...groups]
         .sort(([a], [b]) => a - b)
@@ -249,6 +269,7 @@ export function readDemoMissingEpisodes(
     return null;
   const sources: DemoMissingEpisodes["sources"] = [];
   const scope = new Map<string, number>();
+  const unavailableQueues = new Set<string>();
   for (const item of value.sources as unknown[]) {
     if (
       typeof item !== "object" ||
@@ -261,7 +282,19 @@ export function readDemoMissingEpisodes(
     )
       return null;
     scope.set(item.id, item.status === "available" ? 0 : -1);
-    sources.push({ id: item.id, status: item.status });
+    const queueObservation =
+      "queueObservation" in item ? item.queueObservation : undefined;
+    if (
+      queueObservation !== undefined &&
+      (item.status !== "available" || !isDemoQueueObservation(queueObservation))
+    )
+      return null;
+    if (queueObservation === "unavailable") unavailableQueues.add(item.id);
+    sources.push({
+      id: item.id,
+      status: item.status,
+      ...(queueObservation === undefined ? {} : { queueObservation }),
+    });
   }
   const rows: DemoMissingEpisode[] = [];
   const seen = new Set<string>();
@@ -310,7 +343,9 @@ export function readDemoMissingEpisodes(
       inProgress,
       airedOn,
     };
-    const expected = classify(item, value.asOf);
+    const queueUnavailable = unavailableQueues.has(source);
+    if (inProgress && queueUnavailable) return null;
+    const expected = classify(item, value.asOf, queueUnavailable);
     if (seen.has(key) || state !== expected) return null;
     seen.add(key);
     scope.set(source, count + 1);

@@ -110,6 +110,22 @@ export function createLocalRadarrMovieFileFixture<T>(
   );
 }
 
+/** Read a bounded queue page from an isolated fixture, without an external URL. */
+export function createLocalArrQueueFixture<T>(
+  kind: "Sonarr" | "Radarr",
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    kind,
+    "/api/v3/queue?page=1&pageSize=25",
+    project,
+    options,
+    maxBytes,
+    "Local fixture queue unavailable",
+  );
+}
+
 export function projectLocalFixtureHealth(
   value: unknown,
 ): "clear" | "indexer-degraded" | null {
@@ -150,6 +166,7 @@ function createLoopbackReader<T>(
     | "/api/v3/series"
     | "/api/v3/movie"
     | "/api/v3/health"
+    | "/api/v3/queue?page=1&pageSize=25"
     | `/api/v3/episode?seriesId=${number}`
     | `/api/v3/moviefile?movieId=${number}`,
   project: (value: unknown) => T | null,

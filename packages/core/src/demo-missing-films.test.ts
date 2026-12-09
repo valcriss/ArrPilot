@@ -270,3 +270,61 @@ test("keeps all earliest matching date sources without crossing the configured t
       readDemoMissingFilms({ ...report, rows: [{ ...row, ...change }] }),
     ).toBeNull();
 });
+
+test("an inaccessible queue blocks only otherwise eligible films, without creating media gaps", () => {
+  const film = {
+    id: 41,
+    title: "Test",
+    year: 2020,
+    monitored: true,
+    hasFile: false,
+  };
+  const report = summarizeDemoMissingFilms(
+    {
+      sources: [
+        {
+          id: "local",
+          kind: "radarr",
+          status: "available",
+          library: {
+            movies: [
+              film,
+              { ...film, id: 42, hasFile: true },
+              { ...film, id: 43 },
+            ],
+          },
+        },
+      ],
+    },
+    "2026-12-09",
+    (_, id) => ({
+      minimum: "released",
+      digitalOn: id === 43 ? "2026-12-10" : "2026-12-08",
+      inProgress: true,
+    }),
+    undefined,
+    undefined,
+    undefined,
+    () => "unavailable",
+  );
+  expect(report?.rows.map(({ state }) => state)).toEqual([
+    "transfer-unknown",
+    "upcoming",
+  ]);
+  expect(readDemoMissingFilms(report)).toEqual(report);
+  if (!report || !report.rows[0]) throw new Error("Missing test report");
+  expect(
+    readDemoMissingFilms({
+      ...report,
+      rows: [{ ...report.rows[0], state: "eligible" }],
+    }),
+  ).toBeNull();
+  expect(
+    readDemoMissingFilms({
+      ...report,
+      sources: [
+        { id: "local", status: "available", queueObservation: "observed" },
+      ],
+    }),
+  ).toBeNull();
+});
