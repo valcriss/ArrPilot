@@ -1,3 +1,5 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { ArrDraft, ArrDraftList } from "@arrpilot/database";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
@@ -16,6 +18,12 @@ import {
   localWebLoginPage,
   localWebLoginPagePolicy,
 } from "./local-web-login-page.js";
+import {
+  localArrDraftApiPath,
+  localArrDraftPage,
+  localArrDraftPagePath,
+  localArrDraftPagePolicy,
+} from "./local-arr-draft-page.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
 import { createWebAuthOriginPolicy } from "./web-auth-origin.js";
 
@@ -33,6 +41,12 @@ const passwordInput = z.strictObject({
   password: z.string().max(256),
 });
 const totpInput = z.strictObject({ code: z.string().regex(/^[0-9]{6}$/u) });
+const draftInput = z.strictObject({
+  kind: z.enum(["sonarr", "radarr"]),
+  name: z.string().trim().min(1).max(120),
+  baseUrl: z.string().max(2048).optional(),
+  apiKey: z.string().max(256).optional(),
+});
 const cookies = createWebAuthCookies("loopback-development");
 const maxBody = 4096;
 const security = {
@@ -66,6 +80,16 @@ function reply(
         : { "Content-Type": "application/json; charset=utf-8" }),
     })
     .end(data === undefined ? undefined : JSON.stringify(data));
+}
+
+function publicDraft(draft: ArrDraft): ArrDraft {
+  return {
+    id: draft.id,
+    kind: draft.kind,
+    name: draft.name,
+    state: "draft",
+    hasApiKey: draft.hasApiKey,
+  };
 }
 
 function originForRead(request: IncomingMessage, authority: string): boolean {
@@ -138,6 +162,13 @@ export function createLocalWebLoginRoutes(
     readWorks?: (
       userId: string,
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
+    drafts?: Readonly<{
+      list: (userId: string) => Promise<ArrDraftList | null>;
+      create: (
+        userId: string,
+        input: z.infer<typeof draftInput>,
+      ) => Promise<ArrDraft | null>;
+    }>;
     page?: Readonly<{
       html: string;
       assets: ReadonlyMap<
@@ -155,6 +186,7 @@ export function createLocalWebLoginRoutes(
     readMovies,
     readLibrary,
     readWorks,
+    drafts,
     page,
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -164,6 +196,12 @@ export function createLocalWebLoginRoutes(
     origin: "http://" + authority,
     transport: "loopback-development",
   });
+
+  const csrfKey = drafts ? randomBytes(32) : null;
+  const csrfFor = (token: string) =>
+    csrfKey === null
+      ? null
+      : createHmac("sha256", csrfKey).update(token, "utf8").digest("base64url");
 
   return async (request: IncomingMessage, response: ServerResponse) => {
     const socket = request.socket;
@@ -187,6 +225,69 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (
+        drafts !== undefined &&
+        request.method === "GET" &&
+        request.url === localArrDraftPagePath
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        return response
+          .writeHead(200, {
+            ...security,
+            Connection: "close",
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": localArrDraftPagePolicy,
+          })
+          .end(localArrDraftPage);
+      }
+      if (drafts !== undefined && request.url === localArrDraftApiPath) {
+        if (request.method !== "GET" && request.method !== "POST")
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (csrf === null) return reply(response, 404);
+        if (request.method === "GET") {
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          const data = await drafts.list(session.userId);
+          if (data === null) return reply(response, 403);
+          return reply(response, 200, undefined, {
+            items: data.items.map((row) => ({
+              ...publicDraft(row),
+              baseUrl: row.baseUrl,
+            })),
+            truncated: data.truncated,
+            csrf,
+          });
+        }
+        if (
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          16_384,
+          draftInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        const entry = await drafts.create(session.userId, body.value);
+        return entry === null
+          ? reply(response, 400)
+          : reply(response, 201, undefined, publicDraft(entry));
+      }
       if (request.method === "GET" && page !== undefined) {
         const path = request.url ?? "";
         const asset = page.assets.get(path);
@@ -323,6 +424,26 @@ export function createLocalWebLoginRoutes(
       return reply(response, 503);
     }
   };
+}
+
+function matchesDraftCsrf(
+  headers: readonly string[],
+  expected: string,
+): boolean {
+  let supplied: string | undefined;
+  for (let i = 0; i < headers.length; i += 2) {
+    if (headers[i]?.toLowerCase() !== "x-arrpilot-csrf") continue;
+    if (supplied !== undefined) return false;
+    supplied = headers[i + 1];
+  }
+  return (
+    supplied !== undefined &&
+    /^[A-Za-z0-9_-]{43}$/u.test(supplied) &&
+    timingSafeEqual(
+      Buffer.from(supplied, "ascii"),
+      Buffer.from(expected, "ascii"),
+    )
+  );
 }
 
 function bodyStatus(

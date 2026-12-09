@@ -37,6 +37,11 @@ export type ArrDraft = Readonly<{
   hasApiKey: boolean;
 }>;
 
+export type ArrDraftList = Readonly<{
+  items: readonly Readonly<ArrDraft & { baseUrl: string | null }>[];
+  truncated: boolean;
+}>;
+
 type VerifiedDatabase = {
   readonly status: "verified";
   readonly settings: InstallationSettings | null;
@@ -63,6 +68,10 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         candidate: unknown,
         envelope: Pick<ReturnType<typeof createSecretEnvelope>, "seal">,
       ) => Promise<ArrDraft | null>;
+      /** Redacted local draft list for an already authenticated administrator. */
+      readonly listArrDrafts: (
+        actorId: unknown,
+      ) => Promise<ArrDraftList | null>;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

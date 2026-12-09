@@ -144,3 +144,120 @@ test("fixture routes gate page and data, validate origin and promote credentials
     );
   }
 });
+
+test("local draft configuration requires a live admin and a same-session CSRF token", async () => {
+  const alternate = "ws1_" + "B".repeat(42) + "A";
+  const cookie = (token: string) => "arrpilot-dev-session=" + token;
+  const draft = {
+    id: "fixture-draft",
+    name: "Recette",
+    kind: "sonarr",
+    state: "draft",
+    hasApiKey: true,
+    baseUrl: "https://example.invalid/fixture/",
+    apiKeyEnvelope: "never-return-this",
+  } as const;
+  const list = vi.fn(async (id: string) =>
+    id === "admin" ? { items: [draft], truncated: false } : null,
+  );
+  const create = vi.fn(async (_id: string, input: { name: string }) =>
+    input.name === "Refusé" ? null : draft,
+  );
+  let active = true;
+  let handle: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void handle(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const address = server.address();
+    if (address === null || typeof address === "string")
+      throw new Error("Missing test socket");
+    const origin = "http://127.0.0.1:" + address.port;
+    const options = {
+      port: address.port,
+      login: {
+        beginBrowser: vi.fn(async () => null),
+        completeBrowser: vi.fn(async () => null),
+        cancelBrowser: vi.fn(async () => {}),
+      },
+      resolveSession: async (token: string) =>
+        !active ? null : { userId: token === session ? "admin" : "observer" },
+    };
+    const screen = origin + "/configuration/instances";
+    const api = origin + "/api/v1/demo/instance-drafts";
+    const admin = { cookie: cookie(session) };
+    const observer = { cookie: cookie(alternate) };
+    handle = createLocalWebLoginRoutes(options);
+    expect((await fetch(api, { headers: admin })).status).toBe(404);
+
+    handle = createLocalWebLoginRoutes({
+      ...options,
+      drafts: { list, create },
+    });
+    expect((await fetch(api)).status).toBe(401);
+    expect((await fetch(screen)).status).toBe(401);
+    expect((await fetch(screen, { headers: observer })).status).toBe(403);
+    expect((await fetch(api, { headers: observer })).status).toBe(403);
+    const page = await fetch(screen, { headers: admin });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(page.headers.get("content-security-policy")).toContain(
+      "form-action 'none'",
+    );
+    expect(await page.text()).toContain("Enregistrer le brouillon");
+
+    const listed = await fetch(api, { headers: admin });
+    expect(listed.status).toBe(200);
+    const data = await listed.json();
+    expect(data.items).toHaveLength(1);
+    expect(data.items[0].baseUrl).toBe(draft.baseUrl);
+    expect(JSON.stringify(data)).not.toContain(draft.apiKeyEnvelope);
+    expect(data.csrf).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    const post = (body: unknown, headers: HeadersInit = {}) =>
+      fetch(api, {
+        method: "POST",
+        headers: {
+          ...admin,
+          origin,
+          "content-type": "application/json",
+          "x-arrpilot-csrf": data.csrf,
+          ...headers,
+        },
+        body: JSON.stringify(body),
+      });
+    const input = { kind: "sonarr", name: "Admin", apiKey: "fixture-only" };
+    expect(
+      (await post(input, { origin: "https://example.invalid" })).status,
+    ).toBe(403);
+    expect(
+      (await post(input, { "x-arrpilot-csrf": "A".repeat(43) })).status,
+    ).toBe(403);
+    expect((await post(input, observer)).status).toBe(403);
+    expect((await post({ ...input, enabled: true })).status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
+    const saved = await post(input);
+    expect(saved.status).toBe(201);
+    expect(saved.headers.get("cache-control")).toBe("no-store");
+    expect(await saved.json()).toStrictEqual({
+      id: draft.id,
+      name: draft.name,
+      kind: draft.kind,
+      state: "draft",
+      hasApiKey: true,
+    });
+    expect(create).toHaveBeenLastCalledWith("admin", input);
+    expect((await post({ ...input, name: "Refusé" })).status).toBe(400);
+
+    active = false;
+    expect((await fetch(api, { headers: admin })).status).toBe(401);
+    expect((await post(input)).status).toBe(401);
+    expect(create).toHaveBeenCalledTimes(2);
+  } finally {
+    await new Promise<void>((done, fail) =>
+      server.close((error) => (error ? fail(error) : done())),
+    );
+  }
+});

@@ -103,10 +103,12 @@ export function App({
   sonarrFixture = false,
   radarrFixture = false,
   libraryFixture = false,
+  instanceDraftFixture = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
   libraryFixture?: boolean;
+  instanceDraftFixture?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
@@ -267,6 +269,9 @@ export function App({
           </div>
           <p className="demo">
             <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
+            {instanceDraftFixture && (
+              <a href="/configuration/instances">{t("arrDraftSettings")}</a>
+            )}
           </p>
           {!fixtureSeriesPage && (
             <div className="scenarios">

@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import { PrismaClient } from "./generated/prisma/client.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import { runTransactionUnderVerifiedLease } from "./offline-transaction.js";
-import type { ArrDraft } from "./startup-check.mjs";
+import type { ArrDraft, ArrDraftList } from "./startup-check.mjs";
 
 type Envelope = Pick<ReturnType<typeof createSecretEnvelope>, "seal">;
 function normalizeBaseUrl(input: unknown): string | null | undefined {
@@ -95,4 +97,68 @@ export async function createArrDraftUnderStartupLease(
       return Object.freeze({ id, kind, name, state: "draft", hasApiKey });
     },
   );
+}
+
+/** Single read-only statement: authorization and returned rows share one snapshot.
+ * An eligible admin without drafts is distinct from an ineligible account. */
+export async function listArrDraftsUnderStartupLease(
+  canonical: string,
+  actorId: string,
+): Promise<ArrDraftList | null> {
+  const client = new PrismaClient({
+    adapter: new PrismaBetterSqlite3({
+      url: canonical,
+      readonly: true,
+      fileMustExist: true,
+      timeout: 500,
+    }),
+  });
+  const maximum = 100;
+  try {
+    const rows = await client.$queryRaw<
+      {
+        id: string | null;
+        kind: string | null;
+        name: string | null;
+        baseUrl: string | null;
+        hasApiKey: number | bigint;
+      }[]
+    >`
+      SELECT instance.id, instance.kind, instance.name,
+             instance.base_url AS baseUrl, instance.has_api_key AS hasApiKey
+      FROM user_accounts AS account
+      JOIN roles AS role ON role.key = account.role_key
+      LEFT JOIN (
+        SELECT source.id, source.kind, source.name, draft.base_url,
+               draft.api_key_envelope IS NOT NULL AS has_api_key
+        FROM arr_instance_drafts AS draft
+        JOIN arr_instances AS source ON source.id = draft.instance_id
+      ) AS instance ON 1 = 1
+      WHERE account.id = ${actorId} AND account.is_active = 1
+        AND role.key = 'administrator' AND role.is_builtin = 1
+      ORDER BY instance.name COLLATE NOCASE, instance.id
+      LIMIT ${maximum + 1}
+    `;
+    if (rows.length === 0) return null;
+    const items: ArrDraftList["items"][number][] = [];
+    for (const row of rows.slice(0, maximum)) {
+      if (
+        row.id === null ||
+        row.name === null ||
+        (row.kind !== "sonarr" && row.kind !== "radarr")
+      )
+        continue;
+      items.push({
+        id: row.id,
+        kind: row.kind,
+        name: row.name,
+        state: "draft",
+        baseUrl: row.baseUrl,
+        hasApiKey: Number(row.hasApiKey) === 1,
+      });
+    }
+    return { items, truncated: rows.length > maximum };
+  } finally {
+    await client.$disconnect();
+  }
 }
