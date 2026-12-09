@@ -28,3 +28,18 @@ La validation de bout en bout avec le transport, les destinations publiques,
 les certificats personnalisés et le raccordement des brouillons restent à
 faire. Le banc de compatibilité actuel utilise uniquement ses propres
 instances isolées et ne passe jamais une adresse issue de l’écran.
+
+## Lecture de statut sur canal vérifié
+
+Le parcours testé en mémoire lie les deux contrôles à une seule connexion :
+l’adresse et le port observés, puis l’identité et le niveau TLS annoncés par
+l’adaptateur, sont validés avant de demander la clé. Le contrôle est répété
+après lecture de la clé et avant toute requête HTTP. La requête se limite à
+la lecture du statut de l’instance, sans nouveau choix d’origine. Un refus
+n’envoie aucune requête, la connexion est libérée et le tampon de clé est
+effacé. Le résultat ne délivre qu’un état et éventuellement la version.
+
+L’adaptateur est simulé dans ces tests. Il reste à raccorder et valider un
+vrai transport responsable de la résolution, de la négociation TLS, du
+délai, du plafond de réponse et de la fermeture du canal, sans redirection
+ni reconnexion. L’écran de brouillons n’utilise pas ce parcours.
