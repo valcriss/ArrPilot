@@ -1,3 +1,7 @@
+import {
+  readArrProfiles,
+  readArrRootFolders,
+} from "./arr-default-references.js";
 import type { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import { canonicalIp } from "../network/canonical-ip.js";
 import {
@@ -74,15 +78,14 @@ function validKey(bytes: Buffer): boolean {
   );
 }
 
-/** Internal status operation exercised with an in-process transport.
- * There is intentionally no Node dialer, DNS resolver, route or activation.
- */
-export function createVerifiedArrStatus({
-  admit,
-  connect,
-  readKey,
-  timeoutMs = 2500,
-}: Options) {
+type ArrReadPath =
+  "/api/v3/system/status" | "/api/v3/qualityprofile" | "/api/v3/rootfolder";
+
+function createVerifiedRead<T>(
+  { admit, connect, readKey, timeoutMs = 2500 }: Options,
+  endpoint: ArrReadPath,
+  project: (kind: ArrKind, bytes: Uint8Array) => T,
+) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000)
     throw new Error("Invalid Arr status deadline");
   return async ({
@@ -90,7 +93,7 @@ export function createVerifiedArrStatus({
     instanceId,
     storedBaseUrl,
     addresses,
-  }: Input): Promise<Result> => {
+  }: Input): Promise<Result | T> => {
     const signal = AbortSignal.timeout(timeoutMs);
     let channel: Channel | undefined;
     let key: Buffer | null = null;
@@ -124,7 +127,7 @@ export function createVerifiedArrStatus({
         Object.freeze({
           method: "GET",
           authority: plan.authority,
-          path: plan.basePath + "/api/v3/system/status",
+          path: plan.basePath + endpoint,
           headers: Object.freeze({
             Accept: "application/json",
             "X-Api-Key": key.toString("ascii"),
@@ -137,7 +140,7 @@ export function createVerifiedArrStatus({
       if (response.status !== 200) return arrStatusWithoutBody(response.status);
       if (!acceptsArrStatusContentType(response.contentType))
         return { state: "unexpected-service" };
-      return projectArrStatus(kind, response.body);
+      return project(kind, response.body);
     } catch {
       return { state: signal.aborted ? "timeout" : "unavailable" };
     } finally {
@@ -148,5 +151,41 @@ export function createVerifiedArrStatus({
         // Never reflect peer, key, or transport details to the caller.
       }
     }
+  };
+}
+
+/** Internal read-operations. Fixed paths selected by the trusted caller. */
+export function createVerifiedArrStatus(options: Options) {
+  return createVerifiedRead(options, "/api/v3/system/status", projectArrStatus);
+}
+
+export function createVerifiedArrReferences(options: Options) {
+  const profiles = createVerifiedRead(
+    options,
+    "/api/v3/qualityprofile",
+    (_kind, bytes) => ({
+      state: "references" as const,
+      rows: readArrProfiles(bytes),
+    }),
+  );
+  const folders = createVerifiedRead(
+    options,
+    "/api/v3/rootfolder",
+    (_kind, bytes) => ({
+      state: "references" as const,
+      rows: readArrRootFolders(bytes),
+    }),
+  );
+  return async (input: Input) => {
+    const [profileResult, folderResult] = await Promise.all([
+      profiles(input),
+      folders(input),
+    ]);
+    return profileResult.state === "references" &&
+      profileResult.rows !== null &&
+      folderResult.state === "references" &&
+      folderResult.rows !== null
+      ? { profiles: profileResult.rows, folders: folderResult.rows }
+      : null;
   };
 }

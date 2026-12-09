@@ -14,6 +14,31 @@ const submit = document.querySelector("button[type=submit]");
 const probe = document.querySelector("#probe");
 const probeStatus = document.querySelector("#probe-status");
 const kindField = document.querySelector("#kind");
+const defaults = document.querySelector("#default-references");
+const profileField = document.querySelector("#default-profile");
+const folderField = document.querySelector("#default-folder");
+const preview = document.querySelector("#preview-defaults");
+const defaultsStatus = document.querySelector("#defaults-status");
+let referencesKind = "";
+function clearReferences() {
+  referencesKind = "";
+  defaults.hidden = true;
+  preview.disabled = true;
+  profileField.replaceChildren();
+  folderField.replaceChildren();
+  defaultsStatus.textContent = "";
+}
+function populate(select, items, label, key) {
+  select.add(new Option(label, ""));
+  for (const item of items) select.add(new Option(item[key], String(item.id)));
+}
+function updatePreview() {
+  preview.disabled = !referencesKind || !profileField.value || !folderField.value;
+  defaultsStatus.textContent = "";
+}
+kindField.addEventListener("change", () => { clearReferences(); probeStatus.textContent = ""; });
+profileField.addEventListener("change", updatePreview);
+folderField.addEventListener("change", updatePreview);
 const key = document.querySelector("#api-key");
 let csrf = "";
 async function load() {
@@ -61,6 +86,8 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     form.reset();
+    clearReferences();
+    probeStatus.textContent = "";
     status.textContent = "Brouillon enregistré.";
     await load().catch(() => {
       status.textContent = "Brouillon enregistré. Recharge la page pour actualiser la liste.";
@@ -77,6 +104,7 @@ probe.addEventListener("click", async () => {
   const kind = kindField.value;
   const label = kind === "radarr" ? "Radarr" : "Sonarr";
   probe.disabled = true;
+  clearReferences();
   probeStatus.textContent = "Vérification de la connexion de test…";
   try {
     const result = await fetch("${localArrDraftProbePath}", {
@@ -86,6 +114,16 @@ probe.addEventListener("click", async () => {
     });
     if (!result.ok) throw new Error("unavailable");
     const payload = await result.json();
+    if (kindField.value !== kind) return;
+    if (payload.state === "reachable" && payload.references) {
+      populate(profileField, payload.references.profiles, "Choisir un profil", "name");
+      populate(folderField, payload.references.folders, "Choisir un dossier", "path");
+      referencesKind = kind;
+      defaults.hidden = false;
+      if (!payload.references.profiles.length || !payload.references.folders.length) {
+        defaultsStatus.textContent = "Le banc de test ne fournit pas tous les réglages nécessaires.";
+      }
+    }
     probeStatus.textContent = payload.state === "reachable"
       ? "Connexion de test " + label + " réussie (version fictive " + payload.version + ")."
       : "Connexion de test " + label + " indisponible.";
@@ -93,6 +131,43 @@ probe.addEventListener("click", async () => {
     probeStatus.textContent = "Le test de connexion est indisponible.";
   } finally {
     probe.disabled = false;
+  }
+});
+
+preview.addEventListener("click", async () => {
+  const kind = referencesKind;
+  const profileId = Number(profileField.value);
+  const folderId = Number(folderField.value);
+  if (!csrf || !kind || !profileId || !folderId || preview.disabled) return;
+  preview.disabled = true;
+  probe.disabled = true;
+  profileField.disabled = true;
+  folderField.disabled = true;
+  try {
+    const response = await fetch("${localArrDraftProbePath}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+      body: JSON.stringify({ kind, profileId, folderId }),
+    });
+    if (referencesKind !== kind) return;
+    if (!response.ok) {
+      defaultsStatus.textContent = response.status === 409
+        ? "Un réglage n’est plus disponible. Relance le test avant de choisir."
+        : "Impossible de vérifier les réglages de démonstration.";
+      return;
+    }
+    const result = await response.json();
+    if (referencesKind !== kind) return;
+    defaultsStatus.textContent = "Aperçu : " + result.profile.name + " · " +
+      result.folder.path + ". Aucun réglage enregistré.";
+  } catch {
+    if (referencesKind === kind) defaultsStatus.textContent =
+      "Impossible de vérifier les réglages de démonstration.";
+  } finally {
+    probe.disabled = false;
+    profileField.disabled = false;
+    folderField.disabled = false;
+    preview.disabled = !referencesKind || !profileField.value || !folderField.value;
   }
 });
 
@@ -135,6 +210,14 @@ export const localArrDraftPage = `<!doctype html>
 <p>Seul le type sélectionné est utilisé. L’adresse et la clé du brouillon ne sont jamais envoyées au banc de test.</p>
 <button type="button" id="probe">Tester la connexion de démonstration</button>
 <p id="probe-status" role="status" aria-live="polite"></p>
+<div id="default-references" hidden>
+<h3>Réglages de démonstration</h3>
+<p>Ces options proviennent du serveur de test. L’aperçu n’est pas enregistré.</p>
+<label for="default-profile">Profil de qualité de test</label><select id="default-profile"></select>
+<label for="default-folder">Dossier racine de test</label><select id="default-folder"></select>
+<button type="button" id="preview-defaults" disabled>Vérifier ces réglages</button>
+<p id="defaults-status" role="status" aria-live="polite"></p>
+</div>
 </section>
 <h2>Brouillons enregistrés</h2><p id="summary"></p><ul></ul>
 </main><script>${script}</script></body></html>`;

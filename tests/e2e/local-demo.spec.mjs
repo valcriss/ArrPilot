@@ -354,9 +354,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await testConnection.click();
     const probe = await responsePromise;
     expect(probe.request().postDataJSON()).toEqual({ kind: "sonarr" });
-    expect(await probe.json()).toStrictEqual({
+    expect(await probe.json()).toMatchObject({
       state: "reachable",
       version: "4.0.0.1",
+      references: {
+        profiles: [
+          { id: 11, name: "Séries HD" },
+          { id: 12, name: "Séries UHD" },
+        ],
+        folders: [{ id: 31, path: "/demo/series" }],
+      },
     });
     await expect(
       page.getByText(
@@ -365,11 +372,45 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toBeVisible();
     await expect(page.getByLabel("Clé API")).toHaveValue("not-for-fixture");
     await expect(page.getByText("Aucun brouillon.")).toBeVisible();
+    const quality = page.getByLabel("Profil de qualité de test");
+    const root = page.getByLabel("Dossier racine de test");
+    const verifyDefaults = page.getByRole("button", {
+      name: "Vérifier ces réglages",
+    });
+    await expect(verifyDefaults).toBeDisabled();
+    await quality.selectOption("11");
+    await root.selectOption("31");
+    await verifyDefaults.click();
+    await expect(
+      page.getByText(
+        "Aperçu : Séries HD · /demo/series. Aucun réglage enregistré.",
+      ),
+    ).toBeVisible();
+    const wrongSelection = await page.request.post(testPath, {
+      headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+      data: { kind: "sonarr", profileId: 21, folderId: 31 },
+    });
+    expect(wrongSelection.status()).toBe(409);
+    expect(await wrongSelection.json()).toEqual({
+      state: "reference-unavailable",
+    });
+    await expect(page.getByText("Aucun brouillon.")).toBeVisible();
     await page.getByLabel("Type", { exact: true }).selectOption("radarr");
     await testConnection.click();
     await expect(
       page.getByText(
         "Connexion de test Radarr réussie (version fictive 7.0.0.1).",
+      ),
+    ).toBeVisible();
+    await expect(
+      quality.getByRole("option", { name: "Séries HD" }),
+    ).toHaveCount(0);
+    await quality.selectOption("21");
+    await root.selectOption("42");
+    await verifyDefaults.click();
+    await expect(
+      page.getByText(
+        "Aperçu : Films HD · /demo/films-famille. Aucun réglage enregistré.",
       ),
     ).toBeVisible();
     const rejected = await page.request.post(draftApi, {
