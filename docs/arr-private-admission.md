@@ -43,3 +43,14 @@ L’adaptateur est simulé dans ces tests. Il reste à raccorder et valider un
 vrai transport responsable de la résolution, de la négociation TLS, du
 délai, du plafond de réponse et de la fermeture du canal, sans redirection
 ni reconnexion. L’écran de brouillons n’utilise pas ce parcours.
+
+### Banc TLS local
+
+`pnpm --filter @arrpilot/server test:arr-tls` (après le build, OpenSSL
+disponible) génère une autorité de test et un certificat éphémères. Il
+vérifie sur un serveur HTTPS local qu’une autorité absente, un nom erroné
+ou un pair inattendu empêche toute lecture de la clé et toute requête HTTP.
+Seule la négociation validée permet la lecture de statut au sous-chemin
+attendu. Le test fournit sa propre règle de loopback, sans élargir la
+politique du serveur. Aucun brouillon, DNS externe ni service réel n’est
+utilisé.

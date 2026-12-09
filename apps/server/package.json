@@ -10,6 +10,7 @@
     "dev": "pnpm exec turbo run build --filter=@arrpilot/server... && node dist/main.js",
     "start": "node dist/main.js",
     "openapi": "node dist/print-openapi.js",
+    "test:arr-tls": "node --test test/arr-tls-channel.test.mjs",
     "test:setup": "node --experimental-test-coverage --test-coverage-include=dist/infrastructure/local-bootstrap-session.js --test-coverage-include=dist/http/local-bootstrap-endpoint.js --test-coverage-include=dist/http/local-bootstrap-page.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/local-bootstrap-session.test.mjs",
     "test:sessions": "node --experimental-test-coverage --test-coverage-include=dist/application/resolve-web-session.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/web-session-lookup.test.mjs",
     "test:local-enrollment": "node --experimental-test-coverage --test-coverage-include=dist/application/local-totp-enrollment.js --test-coverage-include=dist/http/local-enrollment-admission-transport.js --test-coverage-include=dist/http/local-enrollment-routes.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/local-totp-enrollment.test.mjs test/local-enrollment-admission-transport.test.mjs",
