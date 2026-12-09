@@ -28,6 +28,9 @@ export async function readArrReadScopeUnderStartupLease(
         FROM arr_instance_grants AS grant_row
         JOIN arr_instances AS source ON source.id = grant_row.instance_id
         WHERE source.is_enabled = 1 AND grant_row.level IN ('read', 'write')
+          AND NOT EXISTS (
+            SELECT 1 FROM arr_instance_drafts AS draft WHERE draft.instance_id = source.id
+          )
       ) AS permission ON permission.user_id = account.id
       WHERE account.id = ${userId} AND account.is_active = 1
         AND role.is_builtin = 1 AND role.key IN ('administrator', 'user', 'observer')

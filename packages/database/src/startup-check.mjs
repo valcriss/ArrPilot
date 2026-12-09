@@ -71,6 +71,19 @@ export async function acquireStartupDatabase(databasePath) {
             token,
           );
         }),
+      createArrDraft: (actorId, candidate, envelope) =>
+        scope
+          .run(async () => {
+            const { createArrDraftUnderStartupLease } =
+              await import("./arr-instance-draft.js");
+            return createArrDraftUnderStartupLease(
+              lease.database,
+              actorId,
+              candidate,
+              envelope,
+            );
+          })
+          .catch(() => null),
       readArrReadScope: (userId) => {
         if (
           typeof userId !== "string" ||
