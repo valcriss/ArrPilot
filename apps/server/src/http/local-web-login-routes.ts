@@ -130,10 +130,10 @@ export function createLocalWebLoginRoutes(
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
-    readSeries?: () => unknown;
-    readMovies?: () => unknown;
-    readLibrary?: () => DemoLibraryResult;
-    readWorks?: () => DemoWorksResult;
+    readSeries?: (userId: string) => unknown;
+    readMovies?: (userId: string) => unknown;
+    readLibrary?: (userId: string) => DemoLibraryResult | null;
+    readWorks?: (userId: string) => DemoWorksResult | null;
     page?: Readonly<{
       html: string;
       assets: ReadonlyMap<
@@ -225,12 +225,13 @@ export function createLocalWebLoginRoutes(
           request.url?.startsWith(demoLibrarySearchPath + "?"))
       ) {
         const token = cookies.read("session", request.rawHeaders);
-        if (token === null || (await resolveSession(token)) === null)
-          return reply(response, 401);
-        if (readLibrary === undefined) return reply(response, 404);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const library = readLibrary?.(session.userId);
+        if (library == null) return reply(response, 404);
         const result = demoLibrarySearch(
           request.url.slice(demoLibrarySearchPath.length + 1),
-          readLibrary(),
+          library,
         );
         return result === null
           ? reply(response, 400)
@@ -245,8 +246,8 @@ export function createLocalWebLoginRoutes(
           request.url === demoLibraryWorksPath)
       ) {
         const token = cookies.read("session", request.rawHeaders);
-        if (token === null || (await resolveSession(token)) === null)
-          return reply(response, 401);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
         if (request.url !== status) {
           const reader =
             request.url === localDemoSeriesPath
@@ -256,9 +257,10 @@ export function createLocalWebLoginRoutes(
                 : request.url === demoLibraryWorksPath
                   ? readWorks
                   : readLibrary;
-          return reader === undefined
+          const data = reader?.(session.userId);
+          return data == null
             ? reply(response, 404)
-            : reply(response, 200, undefined, reader());
+            : reply(response, 200, undefined, data);
         }
         return reply(response, 204);
       }

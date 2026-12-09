@@ -48,6 +48,14 @@ comptes portent uniquement sur les données observées. La présence d’un fich
 de film reste celle déclarée par chaque source. Le même résultat est disponible
 avec l’outil MCP local `list_demo_library_works`.
 
+Les lectures de la démo prennent en compte le compte authentifié avant de
+lister, filtrer ou regrouper les sources. Le parcours de test vérifie aussi un
+observateur limité à une seule source : les autres sources ne figurent ni dans
+sa recherche, ni dans ses comptes, ni dans ses messages de panne. Lui retirer
+ce droit ferme les lectures suivantes, y compris avec une session Web ou un
+jeton MCP déjà émis. Ces droits sont propres à la démo, en mémoire, et ne
+configurent aucune autorisation de production.
+
 La démo démarre sur une adresse 127.0.0.1 et un port éphémère. Le démarrage
 normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MCP
 sont réservés à cette démo. Ne pas réutiliser la configuration ou les identifiants

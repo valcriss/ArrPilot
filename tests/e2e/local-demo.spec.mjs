@@ -11,12 +11,14 @@ const version = "2025-11-25";
 test("local login unlocks the same fixture in the browser and MCP", async ({
   page,
   request,
+  browser,
 }) => {
   const child = spawn(process.execPath, [script], {
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
   });
   const reader = createInterface({ input: child.stdout });
   const lines = reader[Symbol.asyncIterator]();
+  let observerContext;
   try {
     const ready = await lines.next();
     expect(ready.done).toBe(false);
@@ -169,11 +171,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(JSON.stringify(webWorks)).not.toContain("tt9800022");
     await worksSummary.click();
 
-    async function mcp(method, params, id) {
+    async function mcp(method, params, id, token = demo.fixtureMcpToken) {
       const response = await request.post(demo.mcpUrl, {
         headers: {
           Accept: accept,
-          Authorization: "Bearer " + demo.fixtureMcpToken,
+          Authorization: "Bearer " + token,
           "MCP-Protocol-Version": version,
         },
         data: { jsonrpc: "2.0", id, method, params },
@@ -308,7 +310,106 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "arrpilot-dev-session",
     ]);
     expect(cookies[0].httpOnly).toBe(true);
+    const observer = demo.fixtureObserver;
+    observerContext = await browser.newContext();
+    const observerPage = await observerContext.newPage();
+    await observerPage.goto(demo.url);
+    await observerPage.getByLabel("Adresse e-mail").fill(observer.email);
+    await observerPage.getByLabel("Mot de passe").fill(observer.password);
+    await observerPage.getByRole("button", { name: "Continuer" }).click();
+    await expect(observerPage.getByLabel("Code de vérification")).toBeVisible();
+    const observerCode = execFileSync(process.execPath, [script, "--code"], {
+      encoding: "utf8",
+    }).trim();
+    await observerPage.getByLabel("Code de vérification").fill(observerCode);
+    await observerPage.getByRole("button", { name: "Continuer" }).click();
+    await expect(observerPage).toHaveURL(demo.url + "/");
+    await expect(
+      observerPage.getByText("Les Archives de l’Est", { exact: true }),
+    ).toBeVisible();
+    const observed = observerPage.request;
+    const restrictedLibrary = await (await observed.get(libraryPath)).json();
+    expect(restrictedLibrary.sources.map(({ id }) => id)).toEqual([
+      "sonarr-east",
+    ]);
+    const restrictedWorks = await (await observed.get(worksPath)).json();
+    expect(restrictedWorks.unresolved).toEqual([]);
+    expect(restrictedWorks.works).toHaveLength(2);
+    expect(
+      restrictedWorks.works.flatMap(({ copies }) =>
+        copies.map(({ source }) => source),
+      ),
+    ).toEqual(["sonarr-east", "sonarr-east"]);
+    for (const hidden of [
+      "sonarr-main",
+      "sonarr-offline",
+      "radarr-main",
+      "Les Jardins du Nord",
+    ]) {
+      expect(
+        JSON.stringify({ restrictedLibrary, restrictedWorks }),
+      ).not.toContain(hidden);
+    }
+    await expect(observerPage.getByText("sonarr-offline")).toHaveCount(0);
+    expect((await observed.get(path)).status()).toBe(404);
+    expect((await observed.get(moviesPath)).status()).toBe(404);
+
+    const listWorks = { name: "list_demo_library_works", arguments: {} };
+    const observerWorks = await mcp(
+      "tools/call",
+      listWorks,
+      8,
+      observer.mcpToken,
+    );
+    expect(observerWorks.result.structuredContent).toEqual(restrictedWorks);
+    const observerLegacy = await mcp(
+      "tools/call",
+      { name: "list_library_series", arguments: {} },
+      9,
+      observer.mcpToken,
+    );
+    expect(observerLegacy.result.isError).toBe(true);
+    const hiddenSource = await observed.get(
+      searchPath + "?kind=sonarr&source=sonarr-offline",
+    );
+    const unknownSource = await observed.get(
+      searchPath + "?kind=sonarr&source=unknown",
+    );
+    expect(hiddenSource.status()).toBe(400);
+    expect(await hiddenSource.text()).toBe(await unknownSource.text());
+    expect(unknownSource.status()).toBe(400);
+    const hiddenMcp = await mcp(
+      "tools/call",
+      {
+        name: "search_demo_library",
+        arguments: { kind: "sonarr", source: "sonarr-offline" },
+      },
+      10,
+      observer.mcpToken,
+    );
+    const unknownMcp = await mcp(
+      "tools/call",
+      {
+        name: "search_demo_library",
+        arguments: { kind: "sonarr", source: "unknown" },
+      },
+      11,
+      observer.mcpToken,
+    );
+    expect(hiddenMcp.result).toEqual(unknownMcp.result);
+    expect(hiddenMcp.result.isError).toBe(true);
+
+    const revoked = once(child, "message");
+    child.send("revoke-fixture-observer");
+    expect(await revoked).toEqual(["fixture-observer-revoked"]);
+    expect((await observed.get(worksPath)).status()).toBe(404);
+    expect((await observed.get(libraryPath)).status()).toBe(404);
+    const denied = await mcp("tools/call", listWorks, 12, observer.mcpToken);
+    expect(denied.result.isError).toBe(true);
+    expect(denied.result.structuredContent).toBeUndefined();
+    expect((await page.request.get(worksPath)).status()).toBe(200);
   } finally {
+    await observerContext?.close();
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
       const stopped = once(child, "exit");
