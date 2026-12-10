@@ -216,6 +216,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_library_works",
       "list_demo_source_health",
       "list_demo_missing_films",
+      "list_demo_film_candidates",
       "list_demo_missing_episodes",
       "search_demo_missing_media",
     ]);
@@ -1925,6 +1926,32 @@ test("terminal demo exposes observer credentials only on explicit opt-in", async
   });
 });
 
+async function readCandidateTool(request, demo, args) {
+  const response = await request.post(demo.mcpUrl, {
+    headers: {
+      Accept: accept,
+      Authorization: "Bearer " + demo.fixtureMcpToken,
+      "MCP-Protocol-Version": version,
+    },
+    data: {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "list_demo_film_candidates", arguments: args },
+    },
+  });
+  expect(response.status()).toBe(200);
+  const body = await response.text();
+  const contentType = response.headers()["content-type"];
+  const payload = contentType?.startsWith("text/event-stream")
+    ? body
+        .split("\n")
+        .find((line) => line.startsWith("data: "))
+        ?.slice(6)
+    : body;
+  return JSON.parse(payload).result;
+}
+
 test("compares present copies without borrowing scores across Radarr sources", async ({
   page,
   request,
@@ -2000,10 +2027,25 @@ test("compares present copies without borrowing scores across Radarr sources", a
     const rejected = mainCandidates
       .getByRole("listitem")
       .filter({ hasText: "rejeté dans la simulation" });
+    const filter = candidates.getByLabel("Filtrer les candidats");
+    await expect(filter).toHaveValue("compatible");
+    await expect(candidates).toContainText(
+      "Compatibles : 1 · Rejetés : 1 · Indéterminés : 1",
+    );
+    await expect(rejected).toHaveCount(0);
+    await expect(westCandidates).toHaveCount(0);
+    await filter.selectOption("rejected");
     await expect(rejected).toContainText("Résolution annoncée : 2160p");
     await expect(rejected).toContainText(
       "Score de formats inférieur au minimum",
     );
+    await expect(
+      mainCandidates.getByText("accepté dans la simulation", { exact: false }),
+    ).toHaveCount(0);
+    await filter.selectOption("unknown");
+    await expect(westCandidates).toContainText("décision non renseignée");
+    await expect(mainCandidates).toHaveCount(0);
+    await filter.selectOption("all");
     await expect(
       mainCandidates
         .getByRole("listitem")
@@ -2100,6 +2142,35 @@ test("compares present copies without borrowing scores across Radarr sources", a
           ?.slice(6)
       : body;
     expect(JSON.parse(payload).result.structuredContent).toEqual(web);
+    const [mainGroup, westGroup] = web.candidateComparisons;
+    const compatible = (await readCandidateTool(request, demo, {}))
+      .structuredContent;
+    expect(compatible).toEqual({
+      filter: "compatible",
+      counts: { compatible: 1, rejected: 1, unknown: 1 },
+      groups: [{ ...mainGroup, candidates: [mainGroup.candidates[1]] }],
+      observation: web.candidateObservation,
+    });
+    const rejects = (
+      await readCandidateTool(request, demo, { filter: "rejected" })
+    ).structuredContent;
+    expect(rejects.groups).toEqual([
+      { ...mainGroup, candidates: [mainGroup.candidates[0]] },
+    ]);
+    expect(rejects.counts).toEqual(compatible.counts);
+    const westView = (
+      await readCandidateTool(request, demo, {
+        filter: "all",
+        source: "radarr-west",
+      })
+    ).structuredContent;
+    expect(westView.groups).toEqual([westGroup]);
+    expect(westView.counts).toEqual({ compatible: 0, rejected: 0, unknown: 1 });
+    const invalid = await readCandidateTool(request, demo, {
+      filter: "rescore",
+    });
+    expect(invalid.isError).toBe(true);
+    expect(invalid.structuredContent).toBeUndefined();
     await page.getByRole("button", { name: "Instances", exact: true }).click();
     await page
       .getByRole("button", { name: "Simuler la panne de démonstration" })
@@ -2132,6 +2203,11 @@ test("compares present copies without borrowing scores across Radarr sources", a
     expect(
       afterOutage.candidateComparisons.map(({ source }) => source),
     ).toEqual(["radarr-main"]);
+    const partial = (await readCandidateTool(request, demo, { filter: "all" }))
+      .structuredContent;
+    expect(partial.observation).toEqual(afterOutage.candidateObservation);
+    expect(partial.counts).toEqual({ compatible: 1, rejected: 1, unknown: 0 });
+    expect(partial.groups).toEqual(afterOutage.candidateComparisons);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
@@ -2215,6 +2291,16 @@ test("expired candidate observations suppress old rows in Web and MCP", async ({
       : body;
     expect(JSON.parse(payload).result.structuredContent).toEqual(web);
     expect(payload).not.toContain("candidate-1");
+    await expect(panel.getByLabel("Filtrer les candidats")).toHaveCount(0);
+    const expiredView = (
+      await readCandidateTool(request, demo, { filter: "all" })
+    ).structuredContent;
+    expect(expiredView).toEqual({
+      filter: "all",
+      counts: { compatible: 0, rejected: 0, unknown: 0 },
+      groups: [],
+      observation: web.candidateObservation,
+    });
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

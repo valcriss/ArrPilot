@@ -5,6 +5,10 @@ import {
   demoMissingEpisodeStates,
   demoMissingFilmStates,
   filterDemoMissingRows,
+  demoCandidateFilters,
+  defaultDemoCandidateFilter,
+  filterDemoFilmCandidates,
+  isDemoCandidateFilter,
   isDemoGenre,
   type DemoGenre,
   projectDemoMissingFilms,
@@ -852,8 +856,11 @@ function FilmCandidateComparison({
   source: string;
   t: Copy;
 }) {
-  const groups = comparisons.filter(
-    (group) => !source || group.source === source,
+  const [filter, setFilter] = useState(defaultDemoCandidateFilter);
+  const { groups, counts } = filterDemoFilmCandidates(
+    comparisons,
+    filter,
+    source || undefined,
   );
   const scoped = observation.sources.filter(
     ({ id }) => !source || id === source,
@@ -882,6 +889,36 @@ function FilmCandidateComparison({
           </li>
         ))}
       </ul>
+      {scoped.some(({ status }) => status === "observed") && (
+        <>
+          <label>
+            {t("demoFilmCandidateFilter")}{" "}
+            <select
+              value={filter}
+              onChange={(event) => {
+                if (isDemoCandidateFilter(event.currentTarget.value))
+                  setFilter(event.currentTarget.value);
+              }}
+            >
+              {demoCandidateFilters.map((key) => (
+                <option key={key} value={key}>
+                  {t(`demoFilmCandidateFilter-${key}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            {t("demoFilmCandidateCompatibleCount", {
+              value: counts.compatible,
+            })}
+            {" · "}
+            {t("demoFilmCandidateRejectedCount", { value: counts.rejected })}
+            {" · "}
+            {t("demoFilmCandidateUnknownCount", { value: counts.unknown })}
+          </p>
+          {groups.length === 0 && <p>{t("demoFilmCandidateFilterEmpty")}</p>}
+        </>
+      )}
       {groups.map((group) => {
         const present = rows.find(
           (row) => row.source === group.source && row.film.id === group.filmId,

@@ -395,3 +395,10 @@ quinze minutes sur l'horloge de démonstration. La comparaison de copies
 reste lisible, mais aucun ancien candidat n'est renvoyé au Web ni au MCP.
 Ces scénarios simulent la fraîcheur des observations, pas des sessions de
 recherche réelle ou des références de téléchargement.
+
+La vue « Compatibles » est le défaut dans le Web et dans le nouvel outil MCP
+en lecture seule `list_demo_film_candidates`. Les compteurs restent visibles
+pour les candidats rejetés (y compris les rejets temporaires) et indéterminés.
+Le filtre MCP `filter` accepte `compatible`, `rejected`, `unknown` ou `all`,
+avec `source` en option. Le filtre ne change ni l'ordre, ni les scores, ni
+les décisions ; l'observation conserve l'état des sources autorisées.
