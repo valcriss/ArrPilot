@@ -67,7 +67,7 @@ export async function fetchDemoObservationReadView(
 
 export async function markDemoObservationRead(
   csrf: string,
-  id: string,
+  ids: readonly string[],
   signal: AbortSignal,
 ) {
   const response = await fetch(demoInboxReadPath, {
@@ -75,7 +75,7 @@ export async function markDemoObservationRead(
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-    body: JSON.stringify({ id }),
+    body: JSON.stringify(ids.length === 1 ? { id: ids[0] } : { ids }),
   });
   if (response.status !== 204) throw new Error("Observation cannot be marked");
 }

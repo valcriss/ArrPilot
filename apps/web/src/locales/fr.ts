@@ -237,7 +237,13 @@ export default {
   demoInboxUnread: "Non lues dans cette vue",
   demoInboxRead: "Lue",
   demoInboxMarkRead: "Marquer comme lue",
-  demoInboxMarkError: "Cette observation n’a pas pu être marquée comme lue.",
+  demoInboxMarkError:
+    "Le marquage n’a pas été confirmé. Vérifie la liste actualisée.",
+  demoInboxUnreadOnly: "Non lues seulement",
+  demoInboxNoUnread: "Toutes les observations de cette sélection sont lues.",
+  demoInboxMarkVisible: "Marquer les non-lues affichées ({{total}})",
+  demoInboxMarkLimit:
+    "Réduis la sélection à {{total}} observations non lues pour les marquer ensemble.",
   demoInboxNote:
     "Vue limitée aux deux derniers relevés de démo. Les heures de diffusion sont en UTC.",
   demoInboxReload: "Relire les observations",

@@ -218,6 +218,7 @@ export {
   demoInboxCoverageStates,
   demoInboxItemKey,
   demoInboxReadPath,
+  maxDemoInboxReadBatch,
   projectDemoObservationInbox,
   type DemoInboxFilter,
   type DemoInboxKind,

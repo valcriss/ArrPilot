@@ -11,6 +11,7 @@ import {
   demoDigestPreferencePath,
   demoInboxItemKey,
   demoInboxReadPath,
+  maxDemoInboxReadBatch,
   readDemoDigestPreference,
   demoLibraryPath,
   demoCalendarPath,
@@ -105,9 +106,17 @@ const digestRequestInput = z.union([
   }),
   digestPreferenceInput,
 ]);
-const observationReadInput = z.strictObject({
-  id: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
-});
+const observationId = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
+const observationReadInput = z.union([
+  z.strictObject({ id: observationId }),
+  z.strictObject({
+    ids: z
+      .array(observationId)
+      .min(1)
+      .max(maxDemoInboxReadBatch)
+      .refine((ids) => new Set(ids).size === ids.length),
+  }),
+]);
 const draftInput = z.strictObject({
   kind: z.enum(["sonarr", "radarr"]),
   name: z.string().trim().min(1).max(120),
@@ -432,7 +441,7 @@ export function createLocalWebLoginRoutes(
         const body = await readBoundedLocalJson(
           request.rawHeaders,
           request,
-          256,
+          maxDemoInboxReadBatch * 46 + 64,
           observationReadInput,
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
@@ -442,7 +451,7 @@ export function createLocalWebLoginRoutes(
         if (response.destroyed) return;
         const marked = await observationReadState.markRead(
           session.userId,
-          body.value.id,
+          "id" in body.value ? body.value.id : body.value.ids,
         );
         return reply(response, marked ? 204 : 404);
       }

@@ -2,6 +2,7 @@ import {
   demoBroadcastFormatter,
   demoInboxItemKey,
   demoInboxKinds,
+  maxDemoInboxReadBatch,
   projectDemoObservationInbox,
   summarizeDemoObservationDigest,
   type DemoInboxKind,
@@ -34,6 +35,7 @@ export function DemoObservationInbox({
   const [source, setSource] = useState("");
   const [kind, setKind] = useState<DemoInboxKind>();
   const [includeUnmonitored, setIncludeUnmonitored] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   useEffect(() => () => activeMark.current?.abort(), []);
   useEffect(() => {
     const controller = new AbortController();
@@ -67,14 +69,21 @@ export function DemoObservationInbox({
     setLoading(true);
     setRevision((value) => value + 1);
   }
-  async function mark(id: string) {
-    if (view === null || activeMark.current !== null || loading) return;
+  async function mark(ids: readonly string[]) {
+    if (
+      view === null ||
+      activeMark.current !== null ||
+      loading ||
+      ids.length === 0 ||
+      ids.length > maxDemoInboxReadBatch
+    )
+      return;
     const controller = new AbortController();
     activeMark.current = controller;
     setMarking(true);
     setMarkError(false);
     try {
-      await markDemoObservationRead(view.csrf, id, controller.signal);
+      await markDemoObservationRead(view.csrf, ids, controller.signal);
     } catch {
       if (!controller.signal.aborted) setMarkError(true);
     } finally {
@@ -85,11 +94,16 @@ export function DemoObservationInbox({
       }
     }
   }
+  const rows =
+    inbox?.items.map((item) => {
+      const key = demoInboxItemKey(item);
+      return { key, item, state: view?.marks.get(key) };
+    }) ?? [];
+  const unreadRows = rows.filter(({ state }) => state?.read === false);
+  const visibleRows = unreadOnly ? unreadRows : rows;
   const unread =
     inbox?.coverage === "complete" || inbox?.coverage === "partial"
-      ? inbox.items.filter(
-          (item) => !view?.marks.get(demoInboxItemKey(item))?.read,
-        ).length
+      ? unreadRows.length
       : null;
   const formatCount = new Intl.NumberFormat(locale);
   const kinds = {
@@ -213,6 +227,17 @@ export function DemoObservationInbox({
               />{" "}
               {t("demoCalendarShowUnmonitored")}
             </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={unreadOnly}
+                onChange={(event) => {
+                  setShowDigest(false);
+                  setUnreadOnly(event.currentTarget.checked);
+                }}
+              />{" "}
+              {t("demoInboxUnreadOnly")}
+            </label>
           </fieldset>
           {digest !== null && (
             <section
@@ -292,6 +317,23 @@ export function DemoObservationInbox({
               {t("demoInboxUnread")}: {formatCount.format(unread)}
             </p>
           )}
+          {unread !== null && unread > 0 && (
+            <button
+              type="button"
+              className="link"
+              disabled={marking || unread > maxDemoInboxReadBatch}
+              onClick={() =>
+                void mark(
+                  unreadRows.flatMap(({ state }) => (state ? [state.id] : [])),
+                )
+              }
+            >
+              {t("demoInboxMarkVisible", { total: unread })}
+            </button>
+          )}
+          {unread !== null && unread > maxDemoInboxReadBatch && (
+            <p>{t("demoInboxMarkLimit", { total: maxDemoInboxReadBatch })}</p>
+          )}
           {inbox.sources.length > 0 && (
             <details>
               <summary>{t("demoCalendarStatsBySource")}</summary>
@@ -311,16 +353,17 @@ export function DemoObservationInbox({
               </ul>
             </details>
           )}
-          {inbox.items.length === 0 && inbox.coverage === "complete" && (
+          {rows.length === 0 && inbox.coverage === "complete" && (
             <p>{t("demoInboxEmpty")}</p>
           )}
-          {inbox.items.length > 0 && (
+          {unreadOnly && rows.length > 0 && visibleRows.length === 0 && (
+            <p>{t("demoInboxNoUnread")}</p>
+          )}
+          {visibleRows.length > 0 && (
             <ul aria-label={t("demoInboxItems")}>
-              {inbox.items.map((item) => {
-                const id = demoInboxItemKey(item);
-                const state = view?.marks.get(id);
+              {visibleRows.map(({ key, item, state }) => {
                 return (
-                  <li key={id}>
+                  <li key={key}>
                     <strong>
                       {kinds[item.kind]} : {item.title}
                     </strong>
@@ -347,7 +390,7 @@ export function DemoObservationInbox({
                           type="button"
                           className="link"
                           disabled={marking}
-                          onClick={() => void mark(state.id)}
+                          onClick={() => void mark([state.id])}
                         >
                           {t("demoInboxMarkRead")}
                         </button>
