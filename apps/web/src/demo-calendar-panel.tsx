@@ -6,10 +6,8 @@ import {
   demoCalendarPeriods,
   resolveDemoCalendarPeriod,
   maxDemoCalendarPeriodOffset,
-  demoCalendarPath,
   filterDemoCalendar,
   isDemoCalendarRange,
-  readDemoCalendar,
   type DemoCalendar,
   type DemoCalendarKind,
   type DemoCalendarTimeZone,
@@ -17,27 +15,21 @@ import {
   type DemoCalendarEvent,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
+import { DemoCalendarExport, fetchDemoCalendar } from "./demo-calendar-export";
 import type { Copy, Locale } from "./i18n";
 
 export function DemoCalendarPanel({ t, locale }: { t: Copy; locale: Locale }) {
   const [report, setReport] = useState<DemoCalendar | "error" | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(demoCalendarPath, {
-      signal: controller.signal,
-      cache: "no-store",
-    })
-      .then(async (reply) =>
-        reply.ok ? readDemoCalendar(await reply.json()) : null,
-      )
-      .then(
-        (result) => {
-          if (!controller.signal.aborted) setReport(result ?? "error");
-        },
-        () => {
-          if (!controller.signal.aborted) setReport("error");
-        },
-      );
+    void fetchDemoCalendar(controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted) setReport(result ?? "error");
+      },
+      () => {
+        if (!controller.signal.aborted) setReport("error");
+      },
+    );
     return () => controller.abort();
   }, []);
   return (
@@ -80,17 +72,18 @@ function Agenda({
     calendarPeriod ?? (mode === "custom" ? custom : { from: "", to: "" });
   const invalidRange = !isDemoCalendarRange(from || undefined, to || undefined);
   const missingDates = mode === "custom" && from === "" && to === "";
+  const selection = {
+    source: source || undefined,
+    kind,
+    from: from || undefined,
+    to: to || undefined,
+    includeUnmonitored,
+  };
   const filtered =
     !invalidRange &&
     !missingDates &&
     (preset === undefined || calendarPeriod !== null)
-      ? filterDemoCalendar(report, {
-          source: source || undefined,
-          kind,
-          from: from || undefined,
-          to: to || undefined,
-          includeUnmonitored,
-        })
+      ? filterDemoCalendar(report, selection)
       : null;
   function select(mode: Mode) {
     if (mode === "custom") setCustom({ from, to });
@@ -278,6 +271,12 @@ function Agenda({
           {t("demoCalendarShowUnmonitored")}
         </label>
       </fieldset>
+      <DemoCalendarExport
+        t={t}
+        labels={labels}
+        selection={selection}
+        enabled={filtered?.events.some(({ date }) => date !== null) === true}
+      />
       {!filtered ? (
         <p role={missingDates ? "status" : "alert"}>
           {t(

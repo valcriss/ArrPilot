@@ -194,3 +194,4 @@ export {
   demoBroadcastFormatter,
   type DemoCalendarTimeZone,
 } from "./demo-calendar-time.js";
+export { serializeDemoCalendarIcs } from "./demo-calendar-ics.js";

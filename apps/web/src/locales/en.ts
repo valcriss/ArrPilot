@@ -192,6 +192,14 @@ export default {
   demoCalendarTitle: "Broadcasts and releases",
   demoCalendarNote:
     "An announced date does not prove that the title is on sale or imported. Only observed times are displayed.",
+  demoCalendarExport: "Export selection (.ics)",
+  demoCalendarExportChecking: "Checking access before export…",
+  demoCalendarExportStarted:
+    "The .ics download has started. No calendar was changed.",
+  demoCalendarExportEmpty:
+    "No accessible dated events to export for this selection.",
+  demoCalendarExportError:
+    "Export unavailable. Reload the agenda before trying again.",
   demoCalendarClockZone: "Time zone for start times",
   demoCalendarClockNote:
     "The agenda uses the announced day or the observed UTC day. Changing time zone only affects the date and time shown next to the broadcast.",

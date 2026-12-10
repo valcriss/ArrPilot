@@ -718,3 +718,16 @@ select {
   color: var(--muted);
   font-size: 0.85rem;
 }
+
+.demo-calendar-export {
+  margin-block: 0.6rem;
+}
+
+.demo-calendar-export p {
+  margin: 0.25rem 0;
+}
+
+.demo-calendar-export button:disabled {
+  color: var(--muted);
+  cursor: default;
+}

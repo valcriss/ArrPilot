@@ -197,6 +197,14 @@ export default {
   demoCalendarTitle: "Diffusions et sorties",
   demoCalendarNote:
     "Une date annoncée ne prouve ni disponibilité commerciale ni import du fichier. Seules les heures observées sont affichées.",
+  demoCalendarExport: "Exporter la sélection (.ics)",
+  demoCalendarExportChecking: "Vérification des droits avant l’export…",
+  demoCalendarExportStarted:
+    "Téléchargement du fichier .ics lancé. Aucun calendrier n’a été modifié.",
+  demoCalendarExportEmpty:
+    "Aucun événement daté accessible à exporter avec cette sélection.",
+  demoCalendarExportError:
+    "Export impossible. Recharge l’agenda avant de réessayer.",
   demoCalendarClockZone: "Fuseau des heures",
   demoCalendarClockNote:
     "Les jours de l’agenda restent ceux annoncés ou, à défaut, le jour UTC observé. Changer de fuseau ne change que l’heure et la date affichées près de la diffusion.",
