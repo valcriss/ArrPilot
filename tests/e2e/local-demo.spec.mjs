@@ -3992,6 +3992,18 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     await nav(page, "Notifications").click();
     await expect(panel(page)).toContainText("Comparaison partielle");
     await expect(items(page)).toHaveCount(3);
+    const readPath = demo.url + "/api/v1/demo/library/observation-read-state";
+    expect((await request.get(readPath)).status()).toBe(401);
+    const adminMarks = await (await page.request.get(readPath)).json();
+    expect(adminMarks.marks).toHaveLength(3);
+    expect(adminMarks.marks.every(({ read }) => read === false)).toBe(true);
+    await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
+    const adminSchedule = items(page).filter({ hasText: "Horaire modifié" });
+    await adminSchedule
+      .getByRole("button", { name: "Marquer comme lue" })
+      .click();
+    await expect(adminSchedule.getByText("Lue", { exact: true })).toBeVisible();
+    await expect(panel(page)).toContainText("Non lues dans cette vue: 2");
     await expect(
       items(page).filter({ hasText: "L’Écho des dunes" }),
     ).toHaveCount(1);
@@ -4084,6 +4096,23 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     await login(limited, demo.fixtureObserver);
     await nav(limited, "Notifications").click();
     await expect(items(limited)).toHaveCount(2);
+    await expect(panel(limited)).toContainText("Non lues dans cette vue: 2");
+    const observerMarks = await (await limited.request.get(readPath)).json();
+    const postMark = (id, csrfValue) =>
+      limited.request.post(readPath, {
+        headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrfValue },
+        data: { id },
+      });
+    const observerId = observerMarks.marks[0].id;
+    expect((await postMark(observerId, adminMarks.csrf)).status()).toBe(403);
+    expect(
+      (await postMark(adminMarks.marks[0].id, observerMarks.csrf)).status(),
+    ).toBe(404);
+    await items(limited)
+      .first()
+      .getByRole("button", { name: "Marquer comme lue" })
+      .click();
+    await expect(panel(limited)).toContainText("Non lues dans cette vue: 1");
     expect(
       (await notifications({ source: "radarr-west" }, observer))
         .structuredContent,
@@ -4214,6 +4243,7 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         })
       ).status(),
     ).toBe(204);
+    expect((await postMark(observerId, observerMarks.csrf)).status()).toBe(404);
     await simulateButton.click();
     await expect(simulatedSlot.getByRole("status")).toHaveText(
       "Simulation indisponible. Aucun récapitulatif produit.",
@@ -4242,9 +4272,7 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     await expect(simulatedSlot).toHaveCount(0);
     expect(JSON.stringify(afterLoss)).not.toContain("sonarr-east");
     // The preview and list were already on screen before the rights change.
-    const rechecked = limited.waitForResponse(
-      demo.url + "/api/v1/demo/library/calendar",
-    );
+    const rechecked = limited.waitForResponse(readPath);
     await previewButton(limited).click();
     expect((await rechecked).status()).toBe(200);
     await expect(digestPanel(limited)).toContainText("Aucun total calculable.");
@@ -4260,6 +4288,7 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       groups: [],
     });
     await expect(items(limited)).toHaveCount(0);
+    await expect(panel(limited)).not.toContainText("Non lues dans cette vue");
     await expect(panel(limited)).toContainText(
       "Aucune source dans la sélection.",
     );

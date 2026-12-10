@@ -9,6 +9,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
   demoDigestPreferencePath,
+  demoInboxItemKey,
+  demoInboxReadPath,
   readDemoDigestPreference,
   demoLibraryPath,
   demoCalendarPath,
@@ -35,6 +37,7 @@ import {
   type createDemoPrivateCalendarFeeds,
 } from "../application/demo-private-calendar-feed.js";
 import type { createDemoDigestPreferences } from "../application/demo-digest-preferences.js";
+import type { createDemoObservationReadState } from "../application/demo-observation-read-state.js";
 import { demoReleasePageInput } from "./demo-release-page-schema.js";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
@@ -102,6 +105,9 @@ const digestRequestInput = z.union([
   }),
   digestPreferenceInput,
 ]);
+const observationReadInput = z.strictObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+});
 const draftInput = z.strictObject({
   kind: z.enum(["sonarr", "radarr"]),
   name: z.string().trim().min(1).max(120),
@@ -281,6 +287,7 @@ export function createLocalWebLoginRoutes(
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
     digestPreferences?: ReturnType<typeof createDemoDigestPreferences>;
+    observationReadState?: ReturnType<typeof createDemoObservationReadState>;
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
@@ -327,6 +334,7 @@ export function createLocalWebLoginRoutes(
     readCalendar,
     calendarFeeds,
     digestPreferences,
+    observationReadState,
     readMissingEpisodes,
     readReleasePage,
     drafts,
@@ -351,6 +359,7 @@ export function createLocalWebLoginRoutes(
           .update(token, "utf8")
           .digest("base64url");
   const digestCsrfKey = digestPreferences ? randomBytes(32) : null;
+  const inboxCsrfKey = observationReadState ? randomBytes(32) : null;
   const digestCsrf = (token: string) =>
     digestCsrfKey === null
       ? null
@@ -385,6 +394,58 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (
+        observationReadState &&
+        inboxCsrfKey &&
+        request.url === demoInboxReadPath
+      ) {
+        if (request.method !== "GET" && request.method !== "POST")
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = createHmac("sha256", inboxCsrfKey)
+          .update(token, "utf8")
+          .digest("base64url");
+        if (request.method === "GET") {
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          const data = await observationReadState.read(session.userId, {
+            includeUnmonitored: true,
+          });
+          return data === null
+            ? reply(response, 403)
+            : reply(response, 200, undefined, {
+                calendar: data.calendar,
+                csrf,
+                marks: data.items.map(({ id, read, item }) => ({
+                  id,
+                  read,
+                  key: demoInboxItemKey(item),
+                })),
+              });
+        }
+        if (
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          256,
+          observationReadInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if (response.destroyed) return;
+        const marked = await observationReadState.markRead(
+          session.userId,
+          body.value.id,
+        );
+        return reply(response, marked ? 204 : 404);
+      }
       if (digestPreferences && request.url === demoDigestPreferencePath) {
         if (request.method !== "GET" && request.method !== "POST")
           return reply(response, 404);

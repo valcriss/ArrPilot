@@ -26,6 +26,7 @@ import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createSqliteDemoCalendarFeedStore } from "../dist/infrastructure/demo-calendar-feed-sqlite.js";
 import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private-calendar-feed.js";
 import { createDemoDigestPreferences } from "../dist/application/demo-digest-preferences.js";
+import { createDemoObservationReadState } from "../dist/application/demo-observation-read-state.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
@@ -242,6 +243,7 @@ async function serveFixture({
       calendarMilestones: calendar,
     });
     let previousCalendarSnapshot;
+    let calendarGeneration = 0;
     let calendarShifted = false;
     let filesAppeared = false;
     let healthScenario;
@@ -364,7 +366,7 @@ async function serveFixture({
       );
       return (source, id) => byCopy.get(source + ":" + id);
     }
-    async function readCalendar(userId) {
+    async function readCalendarPair(userId) {
       const grant = await lease.readArrReadScope(userId);
       if (grant === null) return null;
       const scope = new Set(grant);
@@ -375,7 +377,8 @@ async function serveFixture({
           "2026-12-09",
         );
       const current = project(snapshot);
-      if (previousCalendarSnapshot === undefined) return current;
+      if (previousCalendarSnapshot === undefined)
+        return { generation: calendarGeneration, calendar: current };
       const previous = project(previousCalendarSnapshot);
       const comparable = new Set(
         previous.sources
@@ -388,9 +391,15 @@ async function serveFixture({
         )
         .map(({ id }) => id);
       return {
-        ...annotateDemoCalendarChanges(previous, current),
-        ...(comparisonSources.length === 0 ? {} : { comparisonSources }),
+        generation: calendarGeneration,
+        calendar: {
+          ...annotateDemoCalendarChanges(previous, current),
+          ...(comparisonSources.length === 0 ? {} : { comparisonSources }),
+        },
       };
+    }
+    async function readCalendar(userId) {
+      return (await readCalendarPair(userId))?.calendar ?? null;
     }
 
     async function readMissingFilms(userId) {
@@ -628,7 +637,10 @@ async function serveFixture({
             clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
           });
           recordHealth(next);
-          if (calendar) previousCalendarSnapshot = snapshot;
+          if (calendar) {
+            previousCalendarSnapshot = snapshot;
+            calendarGeneration++;
+          }
           calendarShifted = shifted;
           filesAppeared = appeared;
           healthScenario = nextHealth;
@@ -782,6 +794,8 @@ async function serveFixture({
       ...(calendar
         ? {
             readCalendar,
+            observationReadState:
+              createDemoObservationReadState(readCalendarPair),
             digestPreferences: createDemoDigestPreferences(readCalendar, () =>
               Date.UTC(2026, 11, 10, 13, 15),
             ),
