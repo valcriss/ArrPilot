@@ -191,7 +191,12 @@ export default {
   demoCalendarIntro: "Broadcasts and releases observed in the demo catalogues.",
   demoCalendarTitle: "Broadcasts and releases",
   demoCalendarNote:
-    "An announced date does not prove that the title is on sale or imported. Times are not estimated.",
+    "An announced date does not prove that the title is on sale or imported. Only observed times are displayed.",
+  demoCalendarClockZone: "Time zone for start times",
+  demoCalendarClockNote:
+    "The agenda uses the announced day or the observed UTC day. Changing time zone only affects the date and time shown next to the broadcast.",
+  demoCalendarNoClock: "Time not supplied",
+  demoCalendarBroadcastClock: "Observed time:",
   demoCalendarPeriod: "Agenda period",
   demoCalendarAllDates: "All dates",
   demoCalendarPeriodToday: "Today",

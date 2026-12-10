@@ -1,6 +1,8 @@
 import { Panel } from "@arrpilot/ui";
 import {
   demoCalendarKinds,
+  demoCalendarTimeZones,
+  demoBroadcastFormatter,
   demoCalendarPeriods,
   resolveDemoCalendarPeriod,
   maxDemoCalendarPeriodOffset,
@@ -10,6 +12,7 @@ import {
   readDemoCalendar,
   type DemoCalendar,
   type DemoCalendarKind,
+  type DemoCalendarTimeZone,
   type DemoCalendarPeriod,
   type DemoCalendarEvent,
 } from "@arrpilot/core";
@@ -60,6 +63,8 @@ function Agenda({
   locale: Locale;
 }) {
   const [source, setSource] = useState("");
+  const [timeZone, setTimeZone] =
+    useState<DemoCalendarTimeZone>("Europe/Paris");
   const [kind, setKind] = useState<DemoCalendarKind | undefined>();
   type Mode = "all" | DemoCalendarPeriod | "custom";
   const [mode, setMode] = useState<Mode>("all");
@@ -107,13 +112,12 @@ function Agenda({
     physical: t("demoDateSourcePhysical"),
     "release-unknown": t("demoCalendarReleaseUnknown"),
   };
-  const fullDate = new Intl.DateTimeFormat(
-    locale === "fr" ? "fr-FR" : "en-GB",
-    {
-      dateStyle: "long",
-      timeZone: "UTC",
-    },
-  );
+  const displayLocale = locale === "fr" ? "fr-FR" : "en-GB";
+  const fullDate = new Intl.DateTimeFormat(displayLocale, {
+    dateStyle: "long",
+    timeZone: "UTC",
+  });
+  const broadcastTime = demoBroadcastFormatter(displayLocale, timeZone);
   const dateGroups = new Map<string | null, DemoCalendarEvent[]>();
   for (const event of filtered?.events ?? []) {
     const day = dateGroups.get(event.date);
@@ -128,6 +132,26 @@ function Agenda({
           {fullDate.format(new Date(report.asOf))}
         </time>
       </p>
+      <div className="demo-calendar-clock">
+        <label>
+          {t("demoCalendarClockZone")}{" "}
+          <select
+            value={timeZone}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              const selected = demoCalendarTimeZones.find(
+                (zone) => zone === value,
+              );
+              if (selected !== undefined) setTimeZone(selected);
+            }}
+          >
+            {demoCalendarTimeZones.map((zone) => (
+              <option key={zone}>{zone}</option>
+            ))}
+          </select>
+        </label>
+        <p>{t("demoCalendarClockNote")}</p>
+      </div>
       <fieldset className="demo-calendar-period">
         <legend>{t("demoCalendarPeriod")}</legend>
         <div className="demo-calendar-period-buttons">
@@ -327,6 +351,23 @@ function Agenda({
                             copy.hasFile
                               ? "demoCalendarFilePresent"
                               : "demoCalendarFileAbsent",
+                          )}
+                          {event.kind === "broadcast" && (
+                            <>
+                              {" · "}
+                              {copy.broadcastAt === null ? (
+                                t("demoCalendarNoClock")
+                              ) : (
+                                <>
+                                  {t("demoCalendarBroadcastClock")}{" "}
+                                  <time dateTime={copy.broadcastAt}>
+                                    {broadcastTime.format(
+                                      new Date(copy.broadcastAt),
+                                    )}
+                                  </time>
+                                </>
+                              )}
+                            </>
                           )}
                           {!copy.monitored && (
                             <>

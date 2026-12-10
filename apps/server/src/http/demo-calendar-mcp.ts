@@ -7,6 +7,7 @@ import {
   demoSourceIdPattern,
   filterDemoCalendar,
   isDay,
+  isDemoBroadcastInstant,
   isDemoCalendarRange,
   maxDemoCalendarEvents,
   maxDemoSources,
@@ -45,6 +46,14 @@ const output = z.strictObject({
               title: z.string().min(1).max(160),
               monitored: z.boolean(),
               hasFile: z.boolean(),
+              announcedOn: day.nullable(),
+              broadcastAt: z
+                .string()
+                .describe(
+                  "Explicitly observed UTC instant, normalized to milliseconds",
+                )
+                .refine(isDemoBroadcastInstant)
+                .nullable(),
             }),
           )
           .min(1)
@@ -62,7 +71,7 @@ export function registerDemoCalendar(
     "get_demo_calendar",
     {
       description:
-        "Read dated synthetic Sonarr broadcasts and Radarr releases visible to the account, with per-instance file and monitoring states. Undated observations have a null date and do not match a date range. Period presets are relative to asOf (weeks start Monday); offset moves by that period unit. Do not mix a preset with from/to. Only monitored copies appear by default. No real services or writes.",
+        "Read dated synthetic Sonarr broadcasts and Radarr releases visible to the account, with per-instance file and monitoring states. The date filter uses the announced day or an observed UTC day as fallback, not a local clock conversion. Broadcast UTC hour and announced day are separate per-instance evidence. Undated observations have a null date and do not match a date range. Period presets are relative to asOf (weeks start Monday); offset moves by that period unit. Do not mix a preset with from/to. Only monitored copies appear by default. No real services or writes.",
       inputSchema: z
         .strictObject({
           source: source.optional(),

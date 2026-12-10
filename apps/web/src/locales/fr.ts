@@ -196,7 +196,12 @@ export default {
     "Les diffusions et sorties observées dans les catalogues de démonstration.",
   demoCalendarTitle: "Diffusions et sorties",
   demoCalendarNote:
-    "Une date annoncée ne prouve ni disponibilité commerciale ni import du fichier. Les heures ne sont pas estimées.",
+    "Une date annoncée ne prouve ni disponibilité commerciale ni import du fichier. Seules les heures observées sont affichées.",
+  demoCalendarClockZone: "Fuseau des heures",
+  demoCalendarClockNote:
+    "Les jours de l’agenda restent ceux annoncés ou, à défaut, le jour UTC observé. Changer de fuseau ne change que l’heure et la date affichées près de la diffusion.",
+  demoCalendarNoClock: "Heure non fournie",
+  demoCalendarBroadcastClock: "Heure observée :",
   demoCalendarPeriod: "Période de l’agenda",
   demoCalendarAllDates: "Toutes les dates",
   demoCalendarPeriodToday: "Aujourd’hui",

@@ -1,11 +1,16 @@
 import {
   isDay,
+  normalizeDemoBroadcastInstant,
   maxDemoEpisodesPerSource,
   type DemoEpisodeFacts,
 } from "@arrpilot/core";
 import { readFixtureDay } from "./demo-fixture-day.js";
 
-type Observation = Omit<DemoEpisodeFacts, "inProgress"> & { nativeId: number };
+type Observation = Omit<DemoEpisodeFacts, "inProgress"> & {
+  nativeId: number;
+  announcedOn?: string;
+  broadcastAt?: string;
+};
 
 function ordinal(value: unknown, min: number): value is number {
   return (
@@ -66,12 +71,12 @@ export function projectDemoSonarrEpisodes(
     seen.add(key);
     nativeIds.add(nativeId);
     const airDate = "airDate" in raw ? raw.airDate : undefined;
-    const airedOn =
-      airDate == null
-        ? readFixtureDay("airDateUtc" in raw ? raw.airDateUtc : undefined)
-        : isDay(airDate)
-          ? airDate
-          : undefined;
+    const rawUtc = "airDateUtc" in raw ? raw.airDateUtc : undefined;
+    const announcedOn = isDay(airDate) ? airDate : undefined;
+    const broadcastAt = normalizeDemoBroadcastInstant(rawUtc);
+    // Keep the existing missing-episode eligibility rule, even when the
+    // separate broadcast clock is usable but the explicit day is invalid.
+    const airedOn = airDate == null ? readFixtureDay(rawUtc) : announcedOn;
     episodes.push({
       nativeId,
       season,
@@ -79,6 +84,8 @@ export function projectDemoSonarrEpisodes(
       monitored,
       hasFile,
       ...(airedOn === undefined ? {} : { airedOn }),
+      ...(announcedOn === undefined ? {} : { announcedOn }),
+      ...(broadcastAt === null ? {} : { broadcastAt }),
     });
   }
   return episodes;

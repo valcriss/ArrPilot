@@ -26,6 +26,8 @@ export type DemoWorkCopy = DemoWorkEvidence & {
         media: DemoSeries;
         episodeEvidence?: readonly (Omit<DemoEpisodeFacts, "inProgress"> & {
           nativeId: number;
+          announcedOn?: string;
+          broadcastAt?: string;
         })[];
       }
     | {
