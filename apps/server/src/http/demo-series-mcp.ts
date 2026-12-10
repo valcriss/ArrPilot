@@ -14,6 +14,9 @@ import {
   demoMissingWorkUnresolvedReasons,
   demoFilmResolutions,
   demoCandidateId,
+  demoCandidateFilters,
+  defaultDemoCandidateFilter,
+  filterDemoFilmCandidates,
   demoCandidateDecisions,
   demoCandidateReasons,
   demoCandidateObservationStates,
@@ -202,6 +205,60 @@ const qualityAxis = z.strictObject({
   below: qualityCount,
   unknown: qualityCount,
 });
+const candidateObservationSchema = z.strictObject({
+  status: z.enum(demoCandidateObservationStates),
+  capturedAt: z.string().regex(demoCandidateTimestampPattern),
+  checkedAt: z.string().regex(demoCandidateTimestampPattern),
+  sources: z
+    .array(
+      z.strictObject({
+        id: sourceId,
+        status: z.enum(demoCandidateSourceStates),
+        count: z.int().nonnegative().nullable(),
+      }),
+    )
+    .min(1)
+    .max(maxDemoSources),
+});
+const candidateGroupsSchema = z
+  .array(
+    z.strictObject({
+      source: sourceId,
+      filmId: z.int().positive(),
+      provenance: z.literal("synthetic-release"),
+      candidates: z
+        .array(
+          z.strictObject({
+            id: z.string().regex(demoCandidateId),
+            resolution: z.literal(demoFilmResolutions).nullable(),
+            customFormatScore: z
+              .int()
+              .min(-2147483648)
+              .max(2147483647)
+              .nullable(),
+            decision: z.enum(demoCandidateDecisions),
+            reasons: z
+              .array(z.enum(demoCandidateReasons))
+              .max(demoCandidateReasons.length)
+              .nullable(),
+          }),
+        )
+        .min(1)
+        .max(maxDemoCandidatesPerFilm),
+    }),
+  )
+  .max(maxDemoFilmCandidateGroups);
+const candidateViewSchema = z.strictObject({
+  filter: z.enum(demoCandidateFilters),
+  counts: z.strictObject({
+    compatible: z.int().nonnegative(),
+    rejected: z.int().nonnegative(),
+    unknown: z.int().nonnegative(),
+  }),
+  groups: candidateGroupsSchema,
+  observation: candidateObservationSchema.nullable(),
+});
+
 const missingFilmsSchema = z.strictObject({
   asOf: z.iso.date(),
   sources: z
@@ -265,58 +322,8 @@ const missingFilmsSchema = z.strictObject({
     )
     .max(maxDemoSources * 20)
     .optional(),
-  candidateObservation: z
-    .strictObject({
-      status: z.enum(demoCandidateObservationStates),
-      capturedAt: z.string().regex(demoCandidateTimestampPattern),
-      checkedAt: z.string().regex(demoCandidateTimestampPattern),
-      sources: z
-        .array(
-          z.strictObject({
-            id: sourceId,
-            status: z.enum(demoCandidateSourceStates),
-            count: z.int().nonnegative().nullable(),
-          }),
-        )
-        .min(1)
-        .max(maxDemoSources),
-    })
-    .optional()
-    .describe(
-      "Scope and freshness of the synthetic candidate comparison. Zero candidates from an observed source does not mean an outage; expired observations contain no candidate rows.",
-    ),
-  candidateComparisons: z
-    .array(
-      z.strictObject({
-        source: sourceId,
-        filmId: z.int().positive(),
-        provenance: z.literal("synthetic-release"),
-        candidates: z
-          .array(
-            z.strictObject({
-              id: z.string().regex(demoCandidateId),
-              resolution: z.literal(demoFilmResolutions).nullable(),
-              customFormatScore: z
-                .int()
-                .min(-2147483648)
-                .max(2147483647)
-                .nullable(),
-              decision: z.enum(demoCandidateDecisions),
-              reasons: z
-                .array(z.enum(demoCandidateReasons))
-                .max(demoCandidateReasons.length)
-                .nullable(),
-            }),
-          )
-          .min(1)
-          .max(maxDemoCandidatesPerFilm),
-      }),
-    )
-    .max(maxDemoFilmCandidateGroups)
-    .optional()
-    .describe(
-      "Synthetic candidates for the exact source and present film. Advertised resolution, declared score and fixture verdict are separate, with no search, ranking or download.",
-    ),
+  candidateObservation: candidateObservationSchema.optional(),
+  candidateComparisons: candidateGroupsSchema.optional(),
   qualityComparisons: z
     .array(
       z.strictObject({
@@ -784,6 +791,43 @@ export function createDemoSeriesMcpHandler(
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,
+          };
+        },
+      );
+      server.registerTool(
+        "list_demo_film_candidates",
+        {
+          description:
+            "Filter already-observed synthetic film candidates by recorded decision and optionally source. Defaults to compatible; rejection and unknown counts include hidden rows within that source scope. Observation status covers all authorized fixture sources. No new search, download, scoring or profile changes.",
+          inputSchema: z.strictObject({
+            filter: z
+              .enum(demoCandidateFilters)
+              .default(defaultDemoCandidateFilter),
+            source: sourceId.optional(),
+          }),
+          outputSchema: candidateViewSchema,
+          annotations: {
+            title: "List synthetic film candidates",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ filter, source }) => {
+          const snapshot = await readMissingFilms();
+          if (snapshot === null) return unavailable();
+          const observation = snapshot.candidateObservation ?? null;
+          const groups =
+            observation && observation.status !== "expired"
+              ? (snapshot.candidateComparisons ?? [])
+              : [];
+          const result = {
+            ...filterDemoFilmCandidates(groups, filter, source),
+            observation,
+          };
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
           };
         },
       );

@@ -141,3 +141,9 @@ export {
   demoCandidateSourceStates,
   demoCandidateTimestampPattern,
 } from "./demo-candidate-observation.js";
+export {
+  demoCandidateFilters,
+  defaultDemoCandidateFilter,
+  filterDemoFilmCandidates,
+  isDemoCandidateFilter,
+} from "./demo-candidate-filter.js";
