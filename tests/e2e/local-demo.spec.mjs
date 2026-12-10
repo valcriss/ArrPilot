@@ -4122,6 +4122,14 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     await expect(
       preferences.getByText("Préférences de démo enregistrées."),
     ).toBeVisible();
+    const simulatedSlot = preferences.getByRole("group", {
+      name: "Échéance simulée du récapitulatif",
+    });
+    await expect(simulatedSlot.locator("time")).toHaveCount(2);
+    await expect(simulatedSlot.locator("time").last()).toHaveAttribute(
+      "datetime",
+      "2026-12-14T07:45:00.000Z",
+    );
     const own = await (await limited.request.get(preferencesPath)).json();
     expect(own.preference).toEqual({
       source: "sonarr-east",
@@ -4129,6 +4137,10 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       cadence: "weekly",
       time: "07:45",
       zone: "UTC",
+    });
+    expect(own.simulation).toEqual({
+      referenceAt: "2026-12-10T13:15:00.000Z",
+      nextAt: "2026-12-14T07:45:00.000Z",
     });
     const adminSettings = await (
       await page.request.get(preferencesPath)
@@ -4197,6 +4209,8 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       preference: null,
       selectionUnavailable: true,
     });
+    expect(afterLoss.simulation).toBeNull();
+    await expect(simulatedSlot).toHaveCount(0);
     expect(JSON.stringify(afterLoss)).not.toContain("sonarr-east");
     // The preview and list were already on screen before the rights change.
     const rechecked = limited.waitForResponse(

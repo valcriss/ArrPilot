@@ -1,4 +1,5 @@
 import {
+  projectDemoDigestOccurrence,
   readDemoCalendar,
   readDemoDigestPreference,
   type DemoCalendar,
@@ -8,6 +9,7 @@ import {
 /** Ephemeral fixture preferences. There is deliberately no scheduling contract. */
 export function createDemoDigestPreferences(
   readCalendar: (owner: string) => Promise<DemoCalendar | null>,
+  simulationClock: () => number,
 ) {
   const values = new Map<string, DemoDigestPreference>();
   async function sourcesFor(owner: string) {
@@ -22,11 +24,16 @@ export function createDemoDigestPreferences(
       const saved = values.get(owner);
       const selectionUnavailable =
         saved !== undefined && !sources.includes(saved.source);
+      const preference =
+        saved === undefined || selectionUnavailable ? null : { ...saved };
       return {
         sources,
         selectionUnavailable,
-        preference:
-          saved === undefined || selectionUnavailable ? null : { ...saved },
+        simulation:
+          preference === null
+            ? null
+            : projectDemoDigestOccurrence(preference, simulationClock()),
+        preference,
       };
     },
     async save(owner: string, input: unknown) {
@@ -43,6 +50,7 @@ export function createDemoDigestPreferences(
       return {
         sources,
         selectionUnavailable: false,
+        simulation: projectDemoDigestOccurrence(preference, simulationClock()),
         preference: { ...preference },
       };
     },

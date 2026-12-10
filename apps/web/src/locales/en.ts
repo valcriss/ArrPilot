@@ -189,6 +189,10 @@ export default {
   demoMissingSeriesUnavailable:
     "The selected series is no longer accessible or its episodes are unavailable.",
   demoMissingSeriesSummaries: "The summaries below cover this series.",
+  demoDigestProjection: "Simulated digest occurrence",
+  demoDigestReference: "Demo clock:",
+  demoDigestNextOccurrence: "Next simulated occurrence:",
+  demoDigestNoOccurrence: "No simulated occurrence.",
   demoDigestSettings: "Digest preferences",
   demoDigestSettingsNote:
     "Settings for this demo account only. Nothing is scheduled or sent.",
@@ -204,7 +208,7 @@ export default {
   demoDigestCadence: "Preferred frequency",
   demoDigestOff: "None",
   demoDigestDaily: "Daily",
-  demoDigestWeekly: "Weekly",
+  demoDigestWeekly: "Weekly (Monday)",
   demoDigestHour: "Preferred time",
   demoDigestSave: "Save preferences",
   demoDigestUseSaved: "Preview saved selection",

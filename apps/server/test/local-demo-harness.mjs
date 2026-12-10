@@ -782,7 +782,9 @@ async function serveFixture({
       ...(calendar
         ? {
             readCalendar,
-            digestPreferences: createDemoDigestPreferences(readCalendar),
+            digestPreferences: createDemoDigestPreferences(readCalendar, () =>
+              Date.UTC(2026, 11, 10, 13, 15),
+            ),
             calendarFeeds: createDemoPrivateCalendarFeeds({
               readCalendar,
               ...(calendarPersistence

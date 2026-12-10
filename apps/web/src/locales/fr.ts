@@ -193,6 +193,10 @@ export default {
     "La série sélectionnée n’est plus accessible ou ses épisodes ne sont pas disponibles.",
   demoMissingSeriesSummaries:
     "Les récapitulatifs ci-dessous concernent cette série.",
+  demoDigestProjection: "Échéance simulée du récapitulatif",
+  demoDigestReference: "Horloge de démo :",
+  demoDigestNextOccurrence: "Prochaine échéance simulée :",
+  demoDigestNoOccurrence: "Aucune échéance simulée.",
   demoDigestSettings: "Préférences du récapitulatif",
   demoDigestSettingsNote:
     "Réglages propres à ce compte de démo. Aucun envoi ni horaire n’est programmé.",
@@ -208,7 +212,7 @@ export default {
   demoDigestCadence: "Fréquence souhaitée",
   demoDigestOff: "Aucune",
   demoDigestDaily: "Quotidienne",
-  demoDigestWeekly: "Hebdomadaire",
+  demoDigestWeekly: "Hebdomadaire (lundi)",
   demoDigestHour: "Heure souhaitée",
   demoDigestSave: "Enregistrer les préférences",
   demoDigestUseSaved: "Prévisualiser la sélection enregistrée",
