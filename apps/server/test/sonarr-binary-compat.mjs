@@ -106,9 +106,10 @@ async function seedSyntheticSeries(data) {
       INSERT INTO Series (
         TvdbId, TvRageId, TvMazeId, Title, TitleSlug, CleanTitle, SortTitle, Status,
         Images, Path, Monitored, SeasonFolder, Runtime, SeriesType,
-        UseSceneNumbering, Year, Seasons, Ratings, Genres, Tags, QualityProfileId
+        UseSceneNumbering, Year, Seasons, Ratings, Genres, Tags, QualityProfileId,
+        OriginalLanguage, MonitorNewItems, TmdbId
       ) VALUES (?, 0, 0, ?, ?, ?, ?, 1, '[]', ?, 1, 1, 42, 0, 0, ?,
-                '[]', '{"votes":0,"value":0}', '[]', '[]', ?)
+                '[]', '{"votes":0,"value":0}', '[]', '[]', ?, 1, 0, 0)
     `);
     const created = insert.run(
       2_000_000_001,
