@@ -8,6 +8,8 @@ import {
 } from "./demo-series-client";
 import type { Copy } from "./i18n";
 
+export type DemoSeriesSelection = { source: string; seriesId: number };
+
 type Row = (DemoSeries | DemoMovie) & { source?: string };
 
 type State =
@@ -33,11 +35,13 @@ export function DemoCataloguePanel({
   query,
   kind,
   multisource = false,
+  onMissingEpisodes,
 }: {
   t: Copy;
   query: string;
   kind: "series" | "movies";
   multisource?: boolean;
+  onMissingEpisodes?: ((selection: DemoSeriesSelection) => void) | undefined;
 }) {
   const movies = kind === "movies";
   const [record, setRecord] = useState<{ key: string; state: State }>();
@@ -169,6 +173,24 @@ export function DemoCataloguePanel({
                   <strong>{row.title}</strong>
                   <small>{row.year}</small>
                   {row.source && <small>{row.source}</small>}
+                  {row.source !== undefined && onMissingEpisodes && (
+                    <button
+                      className="link demo-series-shortcut"
+                      type="button"
+                      aria-label={t("demoMissingSeriesShortcutLabel", {
+                        title: row.title + " · " + row.source + " · #" + row.id,
+                      })}
+                      onClick={() => {
+                        if (row.source !== undefined)
+                          onMissingEpisodes({
+                            source: row.source,
+                            seriesId: row.id,
+                          });
+                      }}
+                    >
+                      {t("demoMissingSeriesShortcut")}
+                    </button>
+                  )}
                 </td>
                 <td>
                   <StatusBadge tone={row.monitored ? "ok" : ""}>

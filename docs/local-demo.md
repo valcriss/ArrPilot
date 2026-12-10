@@ -79,10 +79,9 @@ node apps/server/test/local-demo-harness.mjs --walkthrough
 Dans une seule connexion locale (même procédure de second facteur) :
 
 1. Dans **Séries**, filtre la bibliothèque sur Sonarr principal et repère
-   _Après la brume_. **Ouvrir les épisodes manquants**, puis **Inclure les
-   copies non éligibles**, rend visible le pack fictif qui couvre les
-   épisodes 1, 2 et 3. Le pack dépasse le seul
-   épisode demandé ; ce n’est ni un résultat réel ni une recommandation.
+   _Après la brume_. Clique sur **Voir les épisodes manquants** dans sa ligne.
+   Le pack fictif couvre les épisodes 1, 2 et 3 : il dépasse le seul épisode
+   demandé. Ce n’est ni un résultat réel ni une recommandation.
 2. Dans **Films**, ouvre les films manquants. Dans la comparaison des candidats
    fictifs, sélectionne **Tous**, puis ouvre les pages de _Les Balises du soir_
    sur Radarr principal. La première page conserve le rejet ; la suivante
@@ -254,6 +253,15 @@ file d’attente observée. Un épisode sans date de diffusion ou de saison 0
 (spécial) est consultable, mais n’entre pas dans le nombre éligible. Une source en panne n’est pas assimilée à une
 liste vide. L’outil MCP local `list_demo_missing_episodes` fournit les mêmes
 observations sous les mêmes droits. Aucune recherche n’est déclenchée.
+
+Dans la bibliothèque multisource, **Voir les épisodes manquants** sur une ligne
+ouvre tous les statuts de cette série, même si elle n’est pas surveillée.
+Le filtre s’appuie sur la source et l’identifiant natif : les deux entrées
+_Latitude Zéro_ de `sonarr-main` (#21) et `sonarr-east` (#44) ne se mélangent
+pas. Un clic relit les observations avec les droits courants. Si la série est
+devenue inaccessible, le panneau l’indique sans élargir le filtre. **Retirer le
+filtre de la série** revient à la vue générale. La requête MCP équivalente est
+`search_demo_missing_media` avec `kind: "episode"`, `source` et `seriesId`.
 
 Le tri de complétude utilise la fraction exacte « avec fichier / diffusés
 connus », sans arrondir un pourcentage. Une saison à 0 / 1 reste comparable ;

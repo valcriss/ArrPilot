@@ -184,6 +184,13 @@ export default {
   demoMissingQueueUnavailable: "File de transfert indisponible :",
   demoMissingTransferring: "Transfert ou import en cours",
   demoMissingEmpty: "Aucune copie dans cette sélection.",
+  demoMissingSeriesShortcut: "Voir les épisodes manquants",
+  demoMissingSeriesShortcutLabel: "Voir les épisodes manquants : {{title}}",
+  demoMissingSeriesClear: "Retirer le filtre de la série",
+  demoMissingSeriesUnavailable:
+    "La série sélectionnée n’est plus accessible ou ses épisodes ne sont pas disponibles.",
+  demoMissingSeriesSummaries:
+    "Les récapitulatifs ci-dessous concernent cette série.",
   demoMissingEpisodesOpen: "Ouvrir les épisodes manquants",
   demoMissingEpisodesTitle: "Épisodes manquants par source",
   demoMissingAirDateUnknown: "Date de diffusion inconnue",
