@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createHmac, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { acquireStartupDatabase } from "@arrpilot/database";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { fixture } from "./bootstrap-fixture.mjs";
+import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
+import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
+import { resolveWebSession } from "../dist/application/resolve-web-session.js";
+import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
+import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
+
+const sourceId = "sonarr-main";
+const libraryPath = "/api/v1/demo/library";
+const seriesPath = "/api/v1/demo/series";
+const seed = Buffer.from("12345678901234567890", "ascii"); // public TOTP test vector
+
+function code() {
+  const count = Buffer.alloc(8);
+  count.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const digest = createHmac("sha1", seed).update(count).digest();
+  return String(
+    (digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1_000_000,
+  ).padStart(6, "0");
+}
+
+/** Compatibility proof using real session verification and the SDK MCP handler.
+ * Only the Web HTTP listener is bound, on loopback. No MCP endpoint is exposed. */
+export async function checkSonarrReadParity({ read, stop }) {
+  const cleanup = [];
+  let server;
+  let mcp;
+  let login;
+  let lease;
+  try {
+    const { file, input, withDb } = await fixture({
+      after: (dispose) => cleanup.push(dispose),
+    });
+    const admin = await initializeOfflineAdministrator(file, input);
+    assert.equal(admin.kind, "created");
+    const vault = createSecretEnvelope(
+      "fixture-key",
+      new Map([["fixture-key", randomBytes(32)]]),
+    );
+    const enrolledAt = Date.now() - 90_000;
+    const recordId = "vendor-fixture-factor";
+    withDb((db) => {
+      db.prepare(
+        "INSERT INTO totp_factors (id,user_id,secret_envelope,created_at_ms,confirmed_at_ms,last_accepted_step) VALUES (?,?,?,?,?,?)",
+      ).run(
+        recordId,
+        admin.id,
+        vault.seal(seed, { purpose: "totp", ownerId: admin.id, recordId }),
+        enrolledAt,
+        enrolledAt,
+        Math.floor(enrolledAt / 30_000),
+      );
+      db.prepare(
+        "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,'sonarr','Isolated Sonarr',1)",
+      ).run(sourceId);
+      db.prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      ).run(admin.id, sourceId);
+    });
+    const result = await acquireStartupDatabase(file);
+    assert.equal(result.status, "verified");
+    lease = result;
+    login = createPrivateWebLogin(lease, vault.open);
+
+    async function readLibrary(subject) {
+      const current = await lease.readArrReadScope(subject);
+      if (current === null) return null;
+      if (!current.includes(sourceId)) return { sources: [] };
+      const library = await read().catch(() => null);
+      const confirmed = await lease.readArrReadScope(subject);
+      if (confirmed === null) return null;
+      if (!confirmed.includes(sourceId)) return { sources: [] };
+      return {
+        sources: [
+          library === null
+            ? { id: sourceId, kind: "sonarr", status: "unavailable" }
+            : { id: sourceId, kind: "sonarr", status: "available", library },
+        ],
+      };
+    }
+    async function readSeries(subject) {
+      const source = (await readLibrary(subject))?.sources[0];
+      return source?.status === "available" ? source.library : null;
+    }
+    let routes;
+    server = createServer(
+      (request, response) => void routes(request, response),
+    );
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await listening;
+    const { port } = server.address();
+    const origin = "http://127.0.0.1:" + port;
+    routes = createLocalWebLoginRoutes({
+      port,
+      login,
+      readLibrary,
+      readSeries,
+      resolveSession: (cookie) =>
+        resolveWebSession(cookie, lease.readWebSession),
+    });
+    mcp = createDemoSeriesMcpHandler(
+      () => readSeries(admin.id),
+      undefined,
+      () => readLibrary(admin.id),
+    );
+    const request = (path, options) =>
+      globalThis.fetch(origin + path, {
+        redirect: "manual",
+        signal: globalThis.AbortSignal.timeout(6000),
+        ...options,
+      });
+    const signedOut = await request(libraryPath);
+    assert.equal(signedOut.status, 401);
+    await signedOut.body?.cancel();
+
+    const post = (path, data, cookie) =>
+      request(path, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "Content-Type": "application/json",
+          ...(cookie === undefined ? {} : { Cookie: cookie }),
+        },
+        body: JSON.stringify(data),
+      });
+    const challenge = await post("/api/v1/demo/login/password", {
+      email: input.email.trim(),
+      password: input.password,
+    });
+    assert.equal(challenge.status, 204, "fixture password must be accepted");
+    const challengeCookie = challenge.headers.getSetCookie()[0]?.split(";")[0];
+    assert.ok(challengeCookie?.startsWith("arrpilot-dev-challenge="));
+    const verification = await post(
+      "/api/v1/demo/login/totp",
+      { code: code() },
+      challengeCookie,
+    );
+    assert.equal(verification.status, 204, "fixture TOTP must be accepted");
+    const cookie = verification.headers
+      .getSetCookie()
+      .find((value) => value.startsWith("arrpilot-dev-session="))
+      ?.split(";")[0];
+    assert.ok(cookie);
+    const web = (path) => request(path, { headers: { Cookie: cookie } });
+    async function tool(name) {
+      const response = await mcp.fetch(
+        new globalThis.Request(origin + "/mcp", {
+          method: "POST",
+          headers: {
+            Accept: "application/json, text/event-stream",
+            "Content-Type": "application/json",
+            "MCP-Protocol-Version": "2025-11-25",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: {} },
+          }),
+        }),
+      );
+      assert.equal(response.status, 200);
+      const body = await response.text();
+      const json = response.headers
+        .get("content-type")
+        ?.startsWith("text/event-stream")
+        ? body
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6)
+        : body;
+      return JSON.parse(json).result;
+    }
+    async function verifyLibrary(expected) {
+      const response = await web(libraryPath);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), expected);
+      assert.deepEqual(
+        (await tool("list_demo_library_sources")).structuredContent,
+        expected,
+      );
+    }
+    await verifyLibrary({
+      sources: [
+        {
+          id: sourceId,
+          kind: "sonarr",
+          status: "available",
+          library: { series: [] },
+        },
+      ],
+    });
+    const empty = await web(seriesPath);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(await empty.json(), { series: [] });
+    assert.deepEqual((await tool("list_library_series")).structuredContent, {
+      series: [],
+    });
+
+    await stop();
+    await verifyLibrary({
+      sources: [{ id: sourceId, kind: "sonarr", status: "unavailable" }],
+    });
+    const unavailable = await web(seriesPath);
+    assert.equal(unavailable.status, 404);
+    await unavailable.body?.cancel();
+    const error = await tool("list_library_series");
+    assert.equal(error.isError, true);
+    assert.equal(error.structuredContent, undefined);
+
+    withDb((db) =>
+      db
+        .prepare(
+          "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+        )
+        .run(admin.id, sourceId),
+    );
+    await verifyLibrary({ sources: [] });
+  } finally {
+    server?.closeAllConnections();
+    if (server?.listening)
+      await new Promise((resolve) => server.close(resolve));
+    await mcp?.close();
+    await login?.close();
+    await lease?.release();
+    for (const dispose of cleanup.reverse()) await dispose();
+  }
+}

@@ -366,10 +366,14 @@ sur deux runners jetables. Il vérifie l’empreinte SHA‑256 des distributions
 officielles, puis isole les processus dans des espaces réseau distincts, sans
 route externe et avec la seule interface loopback. Chaque instance utilise un
 répertoire neuf et une clé éphémère. Le test vérifie l’accès refusé sans clé
-et la lecture de la médiathèque vide avec l’adaptateur. Les fixtures HTTP de
-la démo couvrent les listes non vides et leur affichage. Ce contrôle ne valide
-pas les autres versions, l’usage en production, ni les qualifications
-multi-instances.
+et la lecture de la médiathèque vide avec l’adaptateur. Pour Sonarr, le
+contrôle compare aussi la réponse HTTP du Web, après une connexion à deux
+facteurs, et le résultat du gestionnaire MCP local : catalogue vide au
+départ, source indisponible après arrêt, puis source invisible après retrait
+du droit. Ce test n’ouvre pas de serveur MCP externe et ne pilote pas un
+navigateur. Les fixtures HTTP de la démo couvrent les listes non vides et leur
+affichage. Ce contrôle ne valide pas les autres versions, l’usage en
+production ni les qualifications multi-instances.
 
 ### Brouillons d’instance
 

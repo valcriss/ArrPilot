@@ -14,6 +14,7 @@ import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-co
 import { createLocalArrStatusFixture } from "../dist/infrastructure/local-arr-status-fixture.js";
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
+import { checkSonarrReadParity } from "./sonarr-read-parity.mjs";
 
 async function requireIsolation() {
   const net = await readFile("/proc/net/dev", "utf8");
@@ -133,6 +134,12 @@ async function run(kind, binary, version) {
       kind === "sonarr" ? { series: [] } : { movies: [] },
       "Fresh isolated library must be empty",
     );
+    if (kind === "sonarr") {
+      await checkSonarrReadParity({ read, stop: () => stopChild(child) });
+      process.stdout.write(
+        "Authenticated Web and MCP handler agree on empty, unavailable and revoked Sonarr reads.\n",
+      );
+    }
     if (kind === "radarr") {
       const readProfiles = createLocalRadarrNativeProfileFixture(
         (value) =>
