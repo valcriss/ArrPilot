@@ -149,6 +149,7 @@ export default {
   demoHealthUnavailable: "Unreachable",
   demoHealthZero: "Empty library",
   demoHealthCount: "Observed titles: {{value}}",
+  demoHealthSimulateCalendarShift: "Simulate a demo schedule change",
   demoHealthSimulateFailure: "Simulate the demo outage",
   demoHealthChanges: "Recent observations and transitions",
   demoHealthFirst: "First observation",
@@ -201,6 +202,7 @@ export default {
   demoCalendarExportError:
     "Export unavailable. Reload the agenda before trying again.",
   demoCalendarClockZone: "Time zone for start times",
+  demoCalendarScheduleChanged: "Observed change:",
   demoCalendarClockNote:
     "The agenda uses the announced day or the observed UTC day. Changing time zone only affects the date and time shown next to the broadcast.",
   demoCalendarNoClock: "Time not supplied",

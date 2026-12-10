@@ -7,7 +7,15 @@ import {
 import { Panel, StatusBadge } from "@arrpilot/ui";
 import type { Copy, Locale } from "./i18n";
 
-export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
+export function DemoHealthPanel({
+  t,
+  locale,
+  calendarFixture,
+}: {
+  t: Copy;
+  locale: Locale;
+  calendarFixture: boolean;
+}) {
   const [snapshot, setSnapshot] = useState<DemoHealthResult | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -105,6 +113,16 @@ export function DemoHealthPanel({ t, locale }: { t: Copy; locale: Locale }) {
           >
             {t("demoHealthSimulateFailure")}
           </button>
+          {calendarFixture && (
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() => void load(token, "calendar-shift")}
+            >
+              {t("demoHealthSimulateCalendarShift")}
+            </button>
+          )}
         </>
       )}
       {busy && <p role="status">{t("demoHealthLoading")}</p>}

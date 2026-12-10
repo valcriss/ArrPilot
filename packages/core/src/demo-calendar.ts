@@ -29,6 +29,12 @@ export type DemoCalendarSource = {
   kind: "sonarr" | "radarr";
   status: (typeof demoCalendarSourceStates)[number];
 };
+export const demoScheduleDateOrigins = ["reported", "utc-day"] as const;
+export type DemoCalendarPreviousSchedule = {
+  date: string;
+  dateOrigin: (typeof demoScheduleDateOrigins)[number];
+  broadcastAt: string | null;
+};
 export type DemoCalendarCopy = {
   source: string;
   mediaId: number;
@@ -37,6 +43,7 @@ export type DemoCalendarCopy = {
   hasFile: boolean;
   announcedOn: string | null;
   broadcastAt: string | null;
+  previousSchedule?: DemoCalendarPreviousSchedule;
 };
 export type DemoCalendarEvent = {
   id: string;
@@ -191,6 +198,91 @@ export function projectDemoCalendar(
   };
 }
 
+function scheduleChanged(
+  prior: DemoCalendarPreviousSchedule,
+  current: DemoCalendarPreviousSchedule,
+): boolean {
+  return (
+    (prior.dateOrigin === "reported" &&
+      current.dateOrigin === "reported" &&
+      prior.date !== current.date) ||
+    (prior.broadcastAt !== null &&
+      current.broadcastAt !== null &&
+      prior.broadcastAt !== current.broadcastAt)
+  );
+}
+
+function observedSchedule(
+  date: string,
+  announcedOn: string | null,
+  broadcastAt: string | null,
+): DemoCalendarPreviousSchedule {
+  return {
+    date,
+    dateOrigin:
+      announcedOn === null && broadcastAt !== null ? "utc-day" : "reported",
+    broadcastAt,
+  };
+}
+
+function nativeScheduleKey(event: DemoCalendarEvent, copy: DemoCalendarCopy) {
+  return [
+    copy.source,
+    copy.mediaId,
+    event.kind,
+    event.season,
+    event.episode,
+  ].join(":");
+}
+
+function schedules(report: DemoCalendar) {
+  const available = new Set(
+    report.sources
+      .filter(({ status }) => status === "available")
+      .map(({ id }) => id),
+  );
+  const byCopy = new Map<string, DemoCalendarPreviousSchedule | null>();
+  for (const event of report.events) {
+    for (const copy of event.copies) {
+      if (!available.has(copy.source)) continue;
+      const key = nativeScheduleKey(event, copy);
+      // Any ambiguity, even an extra undated row, invalidates the match.
+      byCopy.set(
+        key,
+        byCopy.has(key) || event.date === null
+          ? null
+          : observedSchedule(event.date, copy.announcedOn, copy.broadcastAt),
+      );
+    }
+  }
+  return byCopy;
+}
+
+/** Compare two consecutive, already-scoped observations, never a last-known value. */
+export function annotateDemoCalendarChanges(
+  previous: DemoCalendar,
+  current: DemoCalendar,
+): DemoCalendar {
+  const before = schedules(previous);
+  const after = schedules(current);
+  return {
+    ...current,
+    events: current.events.map((event) => ({
+      ...event,
+      copies: event.copies.map((copy) => {
+        const fresh = { ...copy };
+        delete fresh.previousSchedule;
+        const key = nativeScheduleKey(event, copy);
+        const prior = before.get(key);
+        const next = after.get(key);
+        return prior && next && scheduleChanged(prior, next)
+          ? { ...fresh, previousSchedule: prior }
+          : fresh;
+      }),
+    })),
+  };
+}
+
 export function isDemoCalendarRange(from?: string, to?: string): boolean {
   return (
     (from === undefined || isDay(from)) &&
@@ -311,6 +403,7 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         hasFile,
         announcedOn,
         broadcastAt,
+        previousSchedule,
       } = row;
       if (
         typeof source !== "string" ||
@@ -338,6 +431,36 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         scope.kind !== (kind === "broadcast" ? "sonarr" : "radarr")
       )
         return null;
+      let previous: DemoCalendarPreviousSchedule | undefined;
+      if (previousSchedule !== undefined) {
+        if (
+          date === null ||
+          scope.status !== "available" ||
+          !record(previousSchedule) ||
+          !isDay(previousSchedule.date) ||
+          !oneOf(previousSchedule.dateOrigin, demoScheduleDateOrigins) ||
+          (previousSchedule.dateOrigin === "utc-day" &&
+            (!isDemoBroadcastInstant(previousSchedule.broadcastAt) ||
+              previousSchedule.broadcastAt.slice(0, 10) !==
+                previousSchedule.date)) ||
+          (previousSchedule.broadcastAt !== null &&
+            (kind !== "broadcast" ||
+              !isDemoBroadcastInstant(previousSchedule.broadcastAt)))
+        )
+          return null;
+        previous = {
+          date: previousSchedule.date,
+          dateOrigin: previousSchedule.dateOrigin,
+          broadcastAt: previousSchedule.broadcastAt,
+        };
+        if (
+          !scheduleChanged(
+            previous,
+            observedSchedule(date, announcedOn, broadcastAt),
+          )
+        )
+          return null;
+      }
       used.add(source);
       copies.push({
         source,
@@ -347,6 +470,7 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         hasFile,
         announcedOn,
         broadcastAt,
+        ...(previous === undefined ? {} : { previousSchedule: previous }),
       });
     }
     ids.add(id);

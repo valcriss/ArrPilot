@@ -395,7 +395,11 @@ export function App({
           )}
           {page === "instances" &&
             (healthFixture ? (
-              <DemoHealthPanel t={t} locale={locale} />
+              <DemoHealthPanel
+                t={t}
+                locale={locale}
+                calendarFixture={calendarFixture}
+              />
             ) : (
               instancePanel
             ))}

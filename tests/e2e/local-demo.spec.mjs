@@ -3269,6 +3269,65 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       /sonarr-main|radarr-main|Un ciel de papier/u,
     );
 
+    expect(JSON.stringify(await mcp({}, observer))).not.toContain(
+      "previousSchedule",
+    );
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    const shiftButton = page.getByRole("button", {
+      name: "Simuler un changement de diffusion",
+    });
+    await observerPage
+      .getByRole("button", { name: "Instances", exact: true })
+      .click();
+    await expect(
+      observerPage.getByRole("button", {
+        name: "Simuler un changement de diffusion",
+      }),
+    ).toHaveCount(0);
+    const health = demo.url + "/api/v1/demo/library/health";
+    const shifted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url() === health,
+    );
+    await shiftButton.click();
+    expect((await shifted).status()).toBe(204);
+    await observerPage
+      .getByRole("button", { name: "Agenda", exact: true })
+      .click();
+    const change = observerPanel
+      .getByText("Changement observé :", { exact: true })
+      .locator("..");
+    await expect(change).toHaveCount(1);
+    await expect(change).toContainText("12 décembre 2026");
+    await expect(change).toContainText("20:00");
+    await expect(change).toContainText("13 décembre 2026");
+    await expect(change).toContainText("21:30");
+    const scopedChange = (
+      await mcp({ from: "2026-12-13", to: "2026-12-13" }, observer)
+    ).structuredContent;
+    expect(scopedChange.events).toMatchObject([
+      {
+        date: "2026-12-13",
+        season: 1,
+        episode: 2,
+        copies: [
+          {
+            source: "sonarr-east",
+            mediaId: 21,
+            broadcastAt: "2026-12-13T20:30:00.000Z",
+            previousSchedule: {
+              date: "2026-12-12",
+              dateOrigin: "reported",
+              broadcastAt: "2026-12-12T19:00:00.000Z",
+            },
+          },
+        ],
+      },
+    ]);
+    expect(
+      (await mcp({ includeUnmonitored: true }, observer)).structuredContent,
+    ).toEqual(await (await observerPage.request.get(calendar)).json());
+
     const draftApi = demo.url + "/api/v1/demo/instance-drafts";
     const { csrf } = await (await page.request.get(draftApi)).json();
     expect(
@@ -3307,7 +3366,16 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       events: [],
     });
 
-    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    await expect(change).toHaveCount(0);
+    const repeated = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url() === health,
+    );
+    await shiftButton.click();
+    expect((await repeated).status()).toBe(204);
+    expect(JSON.stringify(await mcp({}))).not.toContain("previousSchedule");
+    expect(JSON.stringify(await mcp({}))).toContain("2026-12-13T20:30:00.000Z");
+
     await page
       .getByRole("button", { name: "Simuler la panne de démonstration" })
       .click();

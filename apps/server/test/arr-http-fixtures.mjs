@@ -93,7 +93,10 @@ const episodesBySeries = new Map([
         airDate: "2026-11-29",
         airDateUtc: "2026-11-30T00:15:00Z",
       }),
-      episode(21, 2, { airDate: "2026-12-12" }),
+      episode(21, 2, {
+        airDate: "2026-12-12",
+        airDateUtc: "2026-12-12T19:00:00Z",
+      }),
       episode(21, 3, {
         airDate: "2026-02-30",
         airDateUtc: "2026-02-28T00:00:00Z",
@@ -125,6 +128,7 @@ const radarrCollectionMovies = [
 export async function readDemoFixtureSnapshot({
   recover = false,
   loseWest = false,
+  calendarShifted = false,
   compareCopies = false,
   clock = Date.now,
 } = {}) {
@@ -444,7 +448,18 @@ export async function readDemoFixtureSnapshot({
             ? null
             : recover && key === "sonarr-main:21"
               ? []
-              : (episodesBySeries.get(key) ?? []);
+              : (episodesBySeries.get(key) ?? []).map((row) =>
+                  calendarShifted &&
+                  key === "sonarr-east:21" &&
+                  row.seasonNumber === 1 &&
+                  row.episodeNumber === 2
+                    ? {
+                        ...row,
+                        airDate: "2026-12-13",
+                        airDateUtc: "2026-12-13T20:30:00Z",
+                      }
+                    : row,
+                );
         const observed = await readLocalFixture(
           "/" + source,
           "/api/v3/episode?seriesId=" + id,
