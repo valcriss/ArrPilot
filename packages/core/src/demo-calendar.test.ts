@@ -207,3 +207,89 @@ test("rejects malformed, crossed and unavailable source references in the Web re
     ).toBeNull();
   }
 });
+
+test("keeps divergent broadcast times per authorized copy without changing the announced day", () => {
+  const copies: DemoWorkCopy[] = [
+    {
+      kind: "sonarr",
+      source: "sonarr-east",
+      media: series,
+      canonicalId: 55,
+      episodeEvidence: [
+        {
+          nativeId: 1,
+          season: 1,
+          episode: 1,
+          monitored: true,
+          hasFile: true,
+          announcedOn: "2026-11-29",
+          broadcastAt: "2026-11-30T00:15:00.000Z",
+        },
+        {
+          nativeId: 2,
+          season: 1,
+          episode: 2,
+          monitored: true,
+          hasFile: false,
+          broadcastAt: "2026-11-30T23:59:59.000Z",
+        },
+      ],
+    },
+    {
+      kind: "sonarr",
+      source: "sonarr-main",
+      media: series,
+      canonicalId: 55,
+      episodeEvidence: [
+        {
+          nativeId: 1,
+          season: 1,
+          episode: 1,
+          monitored: true,
+          hasFile: false,
+          announcedOn: "2026-11-29",
+          broadcastAt: "2026-11-30T00:20:00.000Z",
+        },
+      ],
+    },
+  ];
+  const result = projectDemoCalendar(library, copies, "2026-11-30");
+  expect(readDemoCalendar(result)).toEqual(result);
+  expect(result.events).toMatchObject([
+    {
+      date: "2026-11-29",
+      episode: 1,
+      copies: [
+        {
+          source: "sonarr-east",
+          announcedOn: "2026-11-29",
+          broadcastAt: "2026-11-30T00:15:00.000Z",
+        },
+        {
+          source: "sonarr-main",
+          announcedOn: "2026-11-29",
+          broadcastAt: "2026-11-30T00:20:00.000Z",
+        },
+      ],
+    },
+    {
+      date: "2026-11-30",
+      episode: 2,
+      copies: [
+        {
+          source: "sonarr-east",
+          announcedOn: null,
+          broadcastAt: "2026-11-30T23:59:59.000Z",
+        },
+      ],
+    },
+  ]);
+  const from = filterDemoCalendar(result, {
+    source: "sonarr-east",
+    from: "2026-11-30",
+  });
+  expect(from.events.map(({ episode }) => episode)).toEqual([2]);
+  const tampered = structuredClone(result);
+  tampered.events[1]!.copies[0]!.broadcastAt = "2026-12-01T00:00:00.000Z";
+  expect(readDemoCalendar(tampered)).toBeNull();
+});

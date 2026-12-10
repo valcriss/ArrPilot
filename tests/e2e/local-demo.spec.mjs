@@ -3054,6 +3054,46 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     expect((await mcp({ from: "2026-12-11", to: "2026-12-10" })).isError).toBe(
       true,
     );
+    const midnight = panel.locator('time[datetime="2026-11-30T00:15:00.000Z"]');
+    await expect(midnight).toContainText("30 novembre 2026");
+    await expect(midnight).toContainText("01:15");
+    await expect(panel.locator('h3 time[datetime="2026-11-29"]')).toHaveText(
+      "29 novembre 2026",
+    );
+    const zone = panel.getByRole("combobox", { name: "Fuseau des heures" });
+    await zone.selectOption("America/Los_Angeles");
+    await expect(midnight).toContainText("29 novembre 2026");
+    await expect(midnight).toContainText("16:15");
+    await expect(panel.locator('h3 time[datetime="2026-11-29"]')).toHaveText(
+      "29 novembre 2026",
+    );
+    await zone.selectOption("UTC");
+    await expect(midnight).toContainText("00:15");
+    await expect(panel).toContainText("Heure non fournie");
+    const originalDay = await mcp({
+      source: "sonarr-east",
+      from: "2026-11-29",
+      to: "2026-11-29",
+    });
+    expect(originalDay.structuredContent.events).toMatchObject([
+      {
+        kind: "broadcast",
+        date: "2026-11-29",
+        copies: [
+          {
+            announcedOn: "2026-11-29",
+            broadcastAt: "2026-11-30T00:15:00.000Z",
+          },
+        ],
+      },
+    ]);
+    const nextDay = await mcp({
+      source: "sonarr-east",
+      from: "2026-11-30",
+      to: "2026-11-30",
+    });
+    expect(nextDay.structuredContent.events).toEqual([]);
+
     const previousPeriod = panel.getByRole("button", {
       name: "Période précédente",
     });
@@ -3149,7 +3189,12 @@ test("the local agenda separates dates and files with the same Web and MCP scope
         kind: "digital",
         date: "2026-12-09",
         copies: [
-          { source: "radarr-main", title: "Un ciel de papier", hasFile: false },
+          {
+            source: "radarr-main",
+            title: "Un ciel de papier",
+            hasFile: false,
+            broadcastAt: null,
+          },
         ],
       },
     ]);

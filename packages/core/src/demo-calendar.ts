@@ -1,3 +1,4 @@
+import { isDemoBroadcastInstant } from "./demo-calendar-time.js";
 import { maxDemoEpisodesPerSource } from "./demo-missing-episodes.js";
 import { isDay, type DemoFilmReleaseEvidence } from "./demo-missing-films.js";
 import {
@@ -34,6 +35,8 @@ export type DemoCalendarCopy = {
   title: string;
   monitored: boolean;
   hasFile: boolean;
+  announcedOn: string | null;
+  broadcastAt: string | null;
 };
 export type DemoCalendarEvent = {
   id: string;
@@ -105,6 +108,8 @@ export function projectDemoCalendar(
       monitored: boolean,
       season: number | null = null,
       episode: number | null = null,
+      announcedOn: string | null = null,
+      broadcastAt: string | null = null,
     ) {
       // Only a known date and an unambiguous work can match other instances.
       const identity =
@@ -121,6 +126,8 @@ export function projectDemoCalendar(
         title: media.title,
         monitored,
         hasFile,
+        announcedOn,
+        broadcastAt,
       };
       const prior = events.get(id);
       if (prior) prior.copies.push(row);
@@ -133,13 +140,28 @@ export function projectDemoCalendar(
         continue;
       }
       for (const episode of copy.episodeEvidence) {
+        const announcedOn = isDay(episode.announcedOn)
+          ? episode.announcedOn
+          : null;
+        const broadcastAt = isDemoBroadcastInstant(episode.broadcastAt)
+          ? episode.broadcastAt
+          : null;
+        const date =
+          announcedOn ??
+          (broadcastAt === null
+            ? isDay(episode.airedOn)
+              ? episode.airedOn
+              : null
+            : broadcastAt.slice(0, 10));
         append(
           "broadcast",
-          isDay(episode.airedOn) ? episode.airedOn : null,
+          date,
           episode.hasFile,
           media.monitored && episode.monitored,
           episode.season,
           episode.episode,
+          announcedOn,
+          broadcastAt,
         );
       }
     } else {
@@ -281,7 +303,15 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
     const copies: DemoCalendarCopy[] = [];
     for (const row of raw.copies as unknown[]) {
       if (!record(row)) return null;
-      const { source, mediaId, title, monitored, hasFile } = row;
+      const {
+        source,
+        mediaId,
+        title,
+        monitored,
+        hasFile,
+        announcedOn,
+        broadcastAt,
+      } = row;
       if (
         typeof source !== "string" ||
         used.has(source) ||
@@ -290,7 +320,15 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         title.length < 1 ||
         title.length > 160 ||
         typeof monitored !== "boolean" ||
-        typeof hasFile !== "boolean"
+        typeof hasFile !== "boolean" ||
+        (announcedOn !== null && !isDay(announcedOn)) ||
+        (broadcastAt !== null && !isDemoBroadcastInstant(broadcastAt)) ||
+        (kind !== "broadcast" &&
+          (announcedOn !== null || broadcastAt !== null)) ||
+        (announcedOn !== null && announcedOn !== date) ||
+        (announcedOn === null &&
+          broadcastAt !== null &&
+          broadcastAt.slice(0, 10) !== date)
       )
         return null;
       const scope = sources.get(source);
@@ -301,7 +339,15 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
       )
         return null;
       used.add(source);
-      copies.push({ source, mediaId, title, monitored, hasFile });
+      copies.push({
+        source,
+        mediaId,
+        title,
+        monitored,
+        hasFile,
+        announcedOn,
+        broadcastAt,
+      });
     }
     ids.add(id);
     // Already checked the conditional coordinate shape above.

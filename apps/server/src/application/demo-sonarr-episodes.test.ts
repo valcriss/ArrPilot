@@ -51,6 +51,8 @@ test("keeps the calendar day and only falls back to an explicit timestamp when a
       monitored: true,
       hasFile: false,
       airedOn: "2026-03-20",
+      announcedOn: "2026-03-20",
+      broadcastAt: "2026-03-21T00:30:01.000Z",
     },
     {
       nativeId: 102,
@@ -59,8 +61,16 @@ test("keeps the calendar day and only falls back to an explicit timestamp when a
       monitored: true,
       hasFile: false,
       airedOn: "2026-03-20",
+      broadcastAt: "2026-03-20T23:59:59.000Z",
     },
-    { nativeId: 103, season: 1, episode: 4, monitored: true, hasFile: false },
+    {
+      nativeId: 103,
+      season: 1,
+      episode: 4,
+      monitored: true,
+      hasFile: false,
+      broadcastAt: "2026-02-28T00:00:00.000Z",
+    },
     { nativeId: 104, season: 0, episode: 1, monitored: false, hasFile: true },
   ]);
 });

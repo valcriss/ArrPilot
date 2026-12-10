@@ -519,7 +519,15 @@ ou d’un mois. Tu peux revenir à la période du scénario ou modifier directem
 notamment le groupe sans date.
 
 Chaque date reste distincte de la présence du fichier et n’implique aucune
-disponibilité commerciale. L’agenda n’invente pas d’heure. Pour une identité
+disponibilité commerciale. **Fuseau des heures** choisit comment afficher un
+instant Sonarr fourni explicitement, avec son décalage UTC. La date de
+regroupement et les filtres restent basés sur le jour annoncé (ou le jour UTC
+si aucun jour annoncé valide n’est connu). Ainsi une diffusion annoncée le
+29 novembre peut être affichée le 30 novembre à Paris, sans quitter le groupe
+du 29. Les heures restent séparées par copie et aucune n’est inventée pour les
+dates seules ni pour Radarr. Le MCP expose `announcedOn` et `broadcastAt`
+par copie ; l’instant UTC est normalisé à la milliseconde.
+Pour une identité
 TVDB/TMDB non ambiguë, la même date et le même type d’événement sont
 regroupés, avec position saison/épisode identique pour une diffusion. Les
 copies restent détaillées par instance. Seuls les contenus surveillés
