@@ -104,3 +104,28 @@ test("fixture episode reader refuses invalid series identifiers before network w
       }),
     ).toThrow("Invalid local Sonarr series id");
 });
+
+test("preserves only native markers on regular episodes and does not infer a finale", () => {
+  const episodes = projectDemoSonarrEpisodes(21, [
+    { ...raw, finaleType: "series" },
+    { ...raw, id: 102, episodeNumber: 3, finaleType: "season" },
+    { ...raw, id: 103, episodeNumber: 4, finaleType: "midseason" },
+    { ...raw, id: 104, episodeNumber: 5, finaleType: "fake" },
+    { ...raw, id: 105, episodeNumber: 6 },
+    {
+      ...raw,
+      id: 106,
+      seasonNumber: 0,
+      episodeNumber: 1,
+      finaleType: "season",
+    },
+  ]);
+  expect(episodes?.map(({ finaleType }) => finaleType)).toEqual([
+    "series",
+    "season",
+    "midseason",
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});

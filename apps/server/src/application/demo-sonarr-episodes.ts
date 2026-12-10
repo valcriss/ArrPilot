@@ -1,5 +1,7 @@
 import {
   isDay,
+  isDemoFinaleType,
+  type DemoFinaleType,
   normalizeDemoBroadcastInstant,
   maxDemoEpisodesPerSource,
   type DemoEpisodeFacts,
@@ -10,6 +12,7 @@ type Observation = Omit<DemoEpisodeFacts, "inProgress"> & {
   nativeId: number;
   announcedOn?: string;
   broadcastAt?: string;
+  finaleType?: DemoFinaleType;
 };
 
 function ordinal(value: unknown, min: number): value is number {
@@ -72,6 +75,7 @@ export function projectDemoSonarrEpisodes(
     nativeIds.add(nativeId);
     const airDate = "airDate" in raw ? raw.airDate : undefined;
     const rawUtc = "airDateUtc" in raw ? raw.airDateUtc : undefined;
+    const finaleType = "finaleType" in raw ? raw.finaleType : undefined;
     const announcedOn = isDay(airDate) ? airDate : undefined;
     const broadcastAt = normalizeDemoBroadcastInstant(rawUtc);
     // Keep the existing missing-episode eligibility rule, even when the
@@ -86,6 +90,7 @@ export function projectDemoSonarrEpisodes(
       ...(airedOn === undefined ? {} : { airedOn }),
       ...(announcedOn === undefined ? {} : { announcedOn }),
       ...(broadcastAt === null ? {} : { broadcastAt }),
+      ...(season > 0 && isDemoFinaleType(finaleType) ? { finaleType } : {}),
     });
   }
   return episodes;

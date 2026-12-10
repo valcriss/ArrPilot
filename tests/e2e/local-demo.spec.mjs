@@ -3055,6 +3055,70 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     expect((await mcp({ from: "2026-12-11", to: "2026-12-10" })).isError).toBe(
       true,
     );
+    const milestones = panel.getByRole("combobox", {
+      name: "Étape de diffusion",
+    });
+    await milestones.selectOption("season");
+    await expect(panel).toContainText("Les Archives de l’Est · S03E02");
+    await expect(panel).toContainText("Date passée");
+    await expect(panel).toContainText("Finale de saison signalée");
+    await expect(panel).toContainText("Fichiers manquants dans la saison");
+    await expect(panel).not.toContainText(
+      "Saison complète en fichiers d’après la source",
+    );
+    expect(
+      (await mcp({ milestone: "season" })).structuredContent.events,
+    ).toMatchObject([
+      {
+        date: "2026-11-10",
+        season: 3,
+        episode: 2,
+        copies: [
+          {
+            source: "sonarr-east",
+            finaleType: "season",
+            seasonFiles: "missing",
+            hasFile: false,
+          },
+        ],
+      },
+    ]);
+    expect(
+      (await mcp({ milestone: "season", source: "sonarr-main" }))
+        .structuredContent.events,
+    ).toEqual([]);
+    await milestones.selectOption("series");
+    await expect(panel).toContainText("Les Archives de l’Est · S04E02");
+    await expect(panel).toContainText(
+      "Saison complète en fichiers d’après la source",
+    );
+    expect(
+      (await mcp({ milestone: "series" })).structuredContent.events,
+    ).toMatchObject([
+      {
+        date: "2026-12-09",
+        season: 4,
+        episode: 2,
+        copies: [
+          {
+            source: "sonarr-east",
+            finaleType: "series",
+            seasonFiles: "complete",
+            hasFile: true,
+          },
+        ],
+      },
+    ]);
+    await milestones.selectOption("premiere");
+    await expect(panel).toContainText("Première de saison (épisode 1)");
+    const premiereRows = (
+      await mcp({ milestone: "premiere", includeUnmonitored: true })
+    ).structuredContent.events;
+    expect(premiereRows.length).toBeGreaterThan(0);
+    expect(
+      premiereRows.every(({ season, episode }) => season > 0 && episode === 1),
+    ).toBe(true);
+    await milestones.selectOption("");
     const midnight = panel.locator('time[datetime="2026-11-30T00:15:00.000Z"]');
     await expect(midnight).toContainText("30 novembre 2026");
     await expect(midnight).toContainText("01:15");

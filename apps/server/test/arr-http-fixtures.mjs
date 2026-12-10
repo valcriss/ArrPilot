@@ -129,9 +129,35 @@ export async function readDemoFixtureSnapshot({
   recover = false,
   loseWest = false,
   calendarShifted = false,
+  calendarMilestones = false,
   compareCopies = false,
   clock = Date.now,
 } = {}) {
+  const milestoneEpisodes = calendarMilestones
+    ? [
+        episode(21, 1, {
+          seasonNumber: 3,
+          airDate: "2026-11-03",
+          hasFile: true,
+        }),
+        episode(21, 2, {
+          seasonNumber: 3,
+          airDate: "2026-11-10",
+          finaleType: "season",
+        }),
+        episode(21, 1, {
+          seasonNumber: 4,
+          airDate: "2026-11-17",
+          hasFile: true,
+        }),
+        episode(21, 2, {
+          seasonNumber: 4,
+          airDate: "2026-12-09",
+          finaleType: "series",
+          hasFile: true,
+        }),
+      ]
+    : [];
   const comparisonCopy = (id) => ({
     id,
     title: "Les Balises du soir",
@@ -448,7 +474,10 @@ export async function readDemoFixtureSnapshot({
             ? null
             : recover && key === "sonarr-main:21"
               ? []
-              : (episodesBySeries.get(key) ?? []).map((row) =>
+              : [
+                  ...(episodesBySeries.get(key) ?? []),
+                  ...(key === "sonarr-east:21" ? milestoneEpisodes : []),
+                ].map((row) =>
                   calendarShifted &&
                   key === "sonarr-east:21" &&
                   row.seasonNumber === 1 &&

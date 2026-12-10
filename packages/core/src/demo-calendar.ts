@@ -6,6 +6,14 @@ import {
   maxDemoSources,
   type DemoLibraryResult,
 } from "./demo-library.js";
+import {
+  isDemoFinaleType,
+  demoSeasonFileStates,
+  projectDemoSeasonFiles,
+  type DemoCalendarMilestone,
+  type DemoFinaleType,
+  type DemoSeasonFileState,
+} from "./demo-season-milestones.js";
 import { indexDemoWorks, type DemoWorkCopy } from "./demo-library-identity.js";
 
 export const demoCalendarPath = "/api/v1/demo/library/calendar";
@@ -44,6 +52,9 @@ export type DemoCalendarCopy = {
   announcedOn: string | null;
   broadcastAt: string | null;
   previousSchedule?: DemoCalendarPreviousSchedule;
+  seasonPremiere?: true;
+  finaleType?: DemoFinaleType;
+  seasonFiles?: DemoSeasonFileState;
 };
 export type DemoCalendarEvent = {
   id: string;
@@ -61,6 +72,7 @@ export type DemoCalendar = {
 export type DemoCalendarFilter = {
   source?: string | undefined;
   kind?: DemoCalendarKind | undefined;
+  milestone?: DemoCalendarMilestone | undefined;
   from?: string | undefined;
   to?: string | undefined;
   includeUnmonitored?: boolean | undefined;
@@ -117,6 +129,10 @@ export function projectDemoCalendar(
       episode: number | null = null,
       announcedOn: string | null = null,
       broadcastAt: string | null = null,
+      milestones: Pick<
+        DemoCalendarCopy,
+        "seasonPremiere" | "finaleType" | "seasonFiles"
+      > = {},
     ) {
       // Only a known date and an unambiguous work can match other instances.
       const identity =
@@ -135,6 +151,7 @@ export function projectDemoCalendar(
         hasFile,
         announcedOn,
         broadcastAt,
+        ...milestones,
       };
       const prior = events.get(id);
       if (prior) prior.copies.push(row);
@@ -146,6 +163,7 @@ export function projectDemoCalendar(
         if (observed) observed.status = "partial";
         continue;
       }
+      const states = projectDemoSeasonFiles(copy.episodeEvidence);
       for (const episode of copy.episodeEvidence) {
         const announcedOn = isDay(episode.announcedOn)
           ? episode.announcedOn
@@ -160,6 +178,10 @@ export function projectDemoCalendar(
               ? episode.airedOn
               : null
             : broadcastAt.slice(0, 10));
+        const finaleType =
+          episode.season > 0 && isDemoFinaleType(episode.finaleType)
+            ? episode.finaleType
+            : undefined;
         append(
           "broadcast",
           date,
@@ -169,6 +191,15 @@ export function projectDemoCalendar(
           episode.episode,
           announcedOn,
           broadcastAt,
+          {
+            ...(episode.season > 0 && episode.episode === 1
+              ? { seasonPremiere: true }
+              : {}),
+            ...(finaleType === undefined ? {} : { finaleType }),
+            ...(finaleType === "season" || finaleType === "series"
+              ? { seasonFiles: states.get(episode.season) ?? "unconfirmed" }
+              : {}),
+          },
         );
       }
     } else {
@@ -293,11 +324,19 @@ export function isDemoCalendarRange(from?: string, to?: string): boolean {
 
 export function filterDemoCalendar(
   report: DemoCalendar,
-  { source, kind, from, to, includeUnmonitored }: DemoCalendarFilter = {},
+  {
+    source,
+    kind,
+    milestone,
+    from,
+    to,
+    includeUnmonitored,
+  }: DemoCalendarFilter = {},
 ): DemoCalendar {
   const sources = report.sources.filter(
     (row) =>
       (source === undefined || row.id === source) &&
+      (milestone === undefined || row.kind === "sonarr") &&
       (kind === undefined ||
         row.kind === (kind === "broadcast" ? "sonarr" : "radarr")),
   );
@@ -314,7 +353,11 @@ export function filterDemoCalendar(
       const copies = event.copies.filter(
         (copy) =>
           (source === undefined || copy.source === source) &&
-          (includeUnmonitored === true || copy.monitored),
+          (includeUnmonitored === true || copy.monitored) &&
+          (milestone === undefined ||
+            (milestone === "premiere"
+              ? copy.seasonPremiere === true
+              : copy.finaleType === milestone)),
       );
       return copies.length === 0 ? [] : [{ ...event, copies }];
     }),
@@ -404,6 +447,9 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         announcedOn,
         broadcastAt,
         previousSchedule,
+        seasonPremiere,
+        finaleType,
+        seasonFiles,
       } = row;
       if (
         typeof source !== "string" ||
@@ -429,6 +475,18 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         scope === undefined ||
         scope.status === "unavailable" ||
         scope.kind !== (kind === "broadcast" ? "sonarr" : "radarr")
+      )
+        return null;
+      const regularEpisode =
+        kind === "broadcast" && typeof season === "number" && season > 0;
+      if (
+        (seasonPremiere !== undefined &&
+          (!regularEpisode || episode !== 1 || seasonPremiere !== true)) ||
+        (finaleType !== undefined &&
+          (!regularEpisode || !isDemoFinaleType(finaleType))) ||
+        (finaleType === "season" || finaleType === "series"
+          ? !oneOf(seasonFiles, demoSeasonFileStates)
+          : seasonFiles !== undefined)
       )
         return null;
       let previous: DemoCalendarPreviousSchedule | undefined;
@@ -471,6 +529,9 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         announcedOn,
         broadcastAt,
         ...(previous === undefined ? {} : { previousSchedule: previous }),
+        ...(seasonPremiere === true ? { seasonPremiere } : {}),
+        ...(isDemoFinaleType(finaleType) ? { finaleType } : {}),
+        ...(oneOf(seasonFiles, demoSeasonFileStates) ? { seasonFiles } : {}),
       });
     }
     ids.add(id);
