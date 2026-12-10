@@ -4000,6 +4000,14 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
     const detailArea = (target) =>
       panel(target).getByRole("region", { name: "Détail de l’observation" });
+    const agendaTarget = (target) =>
+      target.getByRole("region", { name: "Annonce de l’Agenda" });
+    const agendaJump = (target) =>
+      detailArea(target).getByRole("button", {
+        name: "Voir cette annonce dans l’Agenda",
+      });
+    const agendaUnavailable =
+      "Cette annonce n’est plus disponible dans l’Agenda.";
     const detailsUnavailable =
       "Ce détail n’est plus disponible dans le dernier relevé.";
     const detailsButton = (target, rowKind) =>
@@ -4030,6 +4038,28 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       .getByRole("button", { name: "Fermer le détail" })
       .click();
     await expect(detailArea(page)).toHaveCount(0);
+    await detailsButton(page, "Horaire modifié").click();
+    const agendaRead = page.waitForResponse(
+      (response) =>
+        response.url() === readPath && response.request().method() === "GET",
+    );
+    await agendaJump(page).click();
+    expect((await agendaRead).status()).toBe(200);
+    await expect(agendaTarget(page)).toContainText("sonarr-east");
+    await expect(agendaTarget(page)).toContainText("S01E02");
+    await expect(agendaTarget(page)).not.toContainText("sonarr-main");
+    await expect(
+      agendaTarget(page).locator("time[datetime='2026-12-13']"),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /Exporter/ })).toHaveCount(0);
+    await agendaTarget(page)
+      .getByRole("button", { name: "Afficher tout l’Agenda" })
+      .click();
+    await expect(
+      page.getByRole("region", { name: "Diffusions et sorties" }),
+    ).toBeVisible();
+    await nav(page, "Notifications").click();
+    await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
     const filterSource = panel(page).getByRole("combobox", { name: "Source" });
     const onlyUnread = panel(page).getByRole("checkbox", {
       name: "Non lues seulement",
@@ -4293,6 +4323,11 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       "Fichier nouvellement observé",
     );
 
+    const beforeRevocation = await observerContext.newPage();
+    await beforeRevocation.goto(demo.url);
+    await nav(beforeRevocation, "Notifications").click();
+    await detailsButton(beforeRevocation, "Horaire modifié").click();
+    await expect(agendaJump(beforeRevocation)).toBeVisible();
     const { csrf } = await (
       await page.request.get(demo.url + "/api/v1/demo/instance-drafts")
     ).json();
@@ -4305,6 +4340,14 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       ).status(),
     ).toBe(204);
     expect((await postMark(observerId, observerMarks.csrf)).status()).toBe(404);
+    await agendaJump(beforeRevocation).click();
+    await expect(agendaTarget(beforeRevocation)).toContainText(
+      agendaUnavailable,
+    );
+    await expect(agendaTarget(beforeRevocation)).not.toContainText(
+      "sonarr-east",
+    );
+    await beforeRevocation.close();
     await detailsButton(limited, "Horaire modifié").click();
     await expect(
       panel(limited).getByText(detailsUnavailable, { exact: true }),
@@ -4365,6 +4408,12 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       items: [],
     });
 
+    const stillOnList = await page.context().newPage();
+    await stillOnList.goto(demo.url);
+    await nav(stillOnList, "Notifications").click();
+    await expect(detailsButton(stillOnList, "Horaire modifié")).toBeVisible();
+    await detailsButton(page, "Horaire modifié").click();
+    await expect(agendaJump(page)).toBeVisible();
     const healthState = await (await page.request.get(health)).json();
     expect(
       (
@@ -4377,12 +4426,17 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         })
       ).status(),
     ).toBe(204);
+    await agendaJump(page).click();
+    await expect(agendaTarget(page)).toContainText(agendaUnavailable);
+    await expect(agendaTarget(page)).not.toContainText("sonarr-east");
     // The old row is still on screen after another request advances the pair.
-    await detailsButton(page, "Horaire modifié").click();
+    await detailsButton(stillOnList, "Horaire modifié").click();
     await expect(
-      panel(page).getByText(detailsUnavailable, { exact: true }),
+      panel(stillOnList).getByText(detailsUnavailable, { exact: true }),
     ).toBeVisible();
-    await expect(detailArea(page)).toHaveCount(0);
+    await expect(detailArea(stillOnList)).toHaveCount(0);
+    await stillOnList.close();
+    await nav(page, "Notifications").click();
     await panel(page)
       .getByRole("combobox", { name: "Source" })
       .selectOption("sonarr-east");

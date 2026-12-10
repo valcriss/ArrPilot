@@ -1,3 +1,4 @@
+import { DemoObservationAgenda } from "./demo-observation-agenda";
 import { DemoObservationInbox } from "./demo-observation-inbox";
 import { DemoCalendarPanel } from "./demo-calendar-panel";
 import { Button, Panel, StatusBadge } from "@arrpilot/ui";
@@ -136,6 +137,7 @@ export function App({
     saveLocale(locale);
   }, [locale]);
   const [page, setPage] = useState<Page>(sonarrFixture ? "series" : "overview");
+  const [agendaObservation, setAgendaObservation] = useState<string>();
   const [dark, setDark] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("normal");
   const [instance, setInstance] = useState("all");
@@ -161,6 +163,7 @@ export function App({
 
   function go(next: Page) {
     setPage(next);
+    setAgendaObservation(undefined);
     setQuery("");
     if (next !== page) setEpisodeShortcut(undefined);
     content.current?.focus();
@@ -409,11 +412,28 @@ export function App({
               instancePanel
             ))}
           {page === "mcp" && <McpPanel t={t} />}
-          {calendarFixture && page === "calendar" && (
-            <DemoCalendarPanel t={t} locale={locale} />
-          )}
+          {calendarFixture &&
+            page === "calendar" &&
+            (agendaObservation === undefined ? (
+              <DemoCalendarPanel t={t} locale={locale} />
+            ) : (
+              <DemoObservationAgenda
+                key={agendaObservation}
+                id={agendaObservation}
+                t={t}
+                locale={locale}
+                reset={() => go("calendar")}
+              />
+            ))}
           {calendarFixture && page === "inbox" && (
-            <DemoObservationInbox t={t} locale={locale} />
+            <DemoObservationInbox
+              t={t}
+              locale={locale}
+              openAgenda={(id) => {
+                go("calendar");
+                setAgendaObservation(id);
+              }}
+            />
           )}
           {cataloguePage && (
             <>

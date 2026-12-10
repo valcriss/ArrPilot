@@ -644,6 +644,10 @@ relevé ou n’est plus autorisée, aucune ligne du groupe n’est marquée.
 Le détail indique la source, le média et, pour une annonce modifiée, les
 valeurs avant et après. Une observation périmée ou retirée affiche un état
 indisponible sans proposer une autre copie. Ouvrir le détail ne marque rien.
+Depuis le détail d’une annonce modifiée, **Voir cette annonce dans l’Agenda**
+relit les droits et la paire à l’arrivée. La vue ne montre que la copie
+précise et ne s’ouvre pas si elle est devenue indisponible ou ambiguë.
+Aucun export n’est lancé. **Afficher tout l’Agenda** revient à l’Agenda habituel.
 
 Dans **Préférences du récapitulatif**, chaque compte de démo peut
 enregistrer une source à laquelle il a accès, le type d’observation,

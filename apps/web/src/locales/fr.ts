@@ -233,6 +233,11 @@ export default {
   demoDigestOmitted: "Observations sans exemple affiché",
   demoInboxNav: "Notifications",
   demoInboxIntro: "Consulte les changements observés, sans aucun envoi.",
+  demoInboxAgendaOpen: "Voir cette annonce dans l’Agenda",
+  demoInboxAgendaTitle: "Annonce de l’Agenda",
+  demoInboxAgendaUnavailable:
+    "Cette annonce n’est plus disponible dans l’Agenda.",
+  demoInboxAgendaReset: "Afficher tout l’Agenda",
   demoInboxDetailOpen: "Voir le détail",
   demoInboxDetailClose: "Fermer le détail",
   demoInboxDetailTitle: "Détail de l’observation",
