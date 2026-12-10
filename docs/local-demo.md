@@ -611,8 +611,14 @@ Sur une démo fraîche, depuis **Instances**, l’administrateur peut
 **Simuler un relevé avec changements**, qui combine les deux scénarios
 sur le même nouveau relevé. **Notifications** affiche ensuite le
 déplacement de diffusion et les fichiers apparus, chacun une seule
-fois par copie pour son type de constat. La vue ne livre rien, et n’utilise
-que la dernière paire de relevés.
+fois par copie pour son type de constat. La liste de notifications ne livre rien, et n’utilise que la dernière paire
+de relevés. **Historique des comparaisons** garde en mémoire au plus cinq
+résumés, tous contenus, par source. Un zéro signifie qu’une comparaison a
+eu lieu sans changement ; une source indisponible ne donne pas de total.
+Les droits sont relus à chaque consultation. Une source réaccordée attend
+deux nouveaux relevés et ne récupère pas ses anciens résumés. L’historique
+ne garde ni titre ni jeton ; il n’apparaît pas dans le MCP et disparaît à
+l’arrêt de la démo.
 Le détail par source distingue l’absence de comparaison, une lecture
 partielle et une comparaison complète sans changement. La liste
 peut être filtrée par source ou type et **Relire les observations**

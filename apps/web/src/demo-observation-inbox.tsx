@@ -208,6 +208,38 @@ export function DemoObservationInbox({
           refresh(true);
         }}
       />
+      {!loading && view?.history != null && (
+        <details>
+          <summary>{t("demoHistoryTitle")}</summary>
+          <p>{t("demoHistoryNote")}</p>
+          {view.history.length === 0 ? (
+            <p>{t("demoHistoryEmpty")}</p>
+          ) : (
+            <ol>
+              {view.history.map(({ generation, checkedAt, sources }) => (
+                <li key={generation}>
+                  {t("demoHistoryReading")} {generation} ·{" "}
+                  <time dateTime={checkedAt}>
+                    {clock.format(new Date(checkedAt))}
+                  </time>
+                  <ul>
+                    {sources.map(({ id, counts }) => (
+                      <li key={id}>
+                        {id}:{" "}
+                        {counts === null
+                          ? t("demoHistoryUncompared")
+                          : counts.changes === 0 && counts.files === 0
+                            ? t("demoHistoryNoChanges")
+                            : `${t("demoHistoryChanges")} ${counts.changes} · ${t("demoHistoryFiles")} ${counts.files}`}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ol>
+          )}
+        </details>
+      )}
       <button
         type="button"
         className="link"

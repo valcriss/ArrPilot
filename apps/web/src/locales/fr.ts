@@ -251,6 +251,15 @@ export default {
     "La source signale un fichier dans le second relevé. Ce n’est pas une date de sortie.",
   demoInboxDetailScheduleBasis:
     "Ces dates sont déclarées par la source. Une nouvelle annonce ne confirme pas la disponibilité d’un fichier.",
+  demoHistoryTitle: "Historique des comparaisons",
+  demoHistoryNote:
+    "Cinq derniers relevés de démo au maximum, tous contenus. Ces résumés disparaissent à l’arrêt de la démo.",
+  demoHistoryEmpty: "Aucun relevé accessible.",
+  demoHistoryReading: "Relevé",
+  demoHistoryUncompared: "Comparaison impossible",
+  demoHistoryNoChanges: "Aucun changement observé",
+  demoHistoryChanges: "Horaires modifiés :",
+  demoHistoryFiles: "Fichiers apparus :",
   demoInboxTitle: "Observations récentes",
   demoInboxUnread: "Non lues dans cette vue",
   demoInboxRead: "Lue",

@@ -3,6 +3,8 @@ import {
   demoInboxReadPath,
   projectDemoObservationInbox,
   readDemoCalendar,
+  readDemoComparisonHistory,
+  type DemoComparison,
   type DemoCalendar,
 } from "@arrpilot/core";
 
@@ -11,6 +13,7 @@ export type DemoObservationReadView = {
   csrf: string;
   calendar: DemoCalendar;
   marks: Map<string, Mark>;
+  history: DemoComparison[] | null;
 };
 const token = /^[A-Za-z0-9_-]{43}$/u;
 const fetchOptions = {
@@ -28,7 +31,12 @@ export async function fetchDemoObservationReadView(
   const value: unknown = await response.json();
   if (typeof value !== "object" || value === null)
     throw new Error("Invalid observation state");
-  const { csrf, calendar: raw, marks: rows } = value as Record<string, unknown>;
+  const {
+    csrf,
+    calendar: raw,
+    marks: rows,
+    history,
+  } = value as Record<string, unknown>;
   const calendar = readDemoCalendar(raw);
   if (
     typeof csrf !== "string" ||
@@ -62,7 +70,7 @@ export async function fetchDemoObservationReadView(
     marks.set(key, { id, read });
     ids.add(id);
   }
-  return { csrf, calendar, marks };
+  return { csrf, calendar, marks, history: readDemoComparisonHistory(history) };
 }
 
 export async function markDemoObservationRead(

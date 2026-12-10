@@ -28,6 +28,7 @@ import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private
 import { createDemoDigestPreferences } from "../dist/application/demo-digest-preferences.js";
 import { createSqliteDemoDigestOccurrenceStore } from "../dist/infrastructure/demo-digest-occurrence-sqlite.js";
 import { createSqliteDemoObservationFlagStore } from "../dist/infrastructure/demo-observation-flags-sqlite.js";
+import { createDemoComparisonHistory } from "../dist/application/demo-comparison-history.js";
 import { createDemoObservationReadState } from "../dist/application/demo-observation-read-state.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
@@ -265,6 +266,9 @@ async function serveFixture({
     });
     let previousCalendarSnapshot;
     let calendarGeneration = 0;
+    const comparisonHistory = createDemoComparisonHistory();
+    const observerHistorySince = new Map();
+    let observerAccessRevision = 0;
     let calendarShifted = false;
     let filesAppeared = false;
     let healthScenario;
@@ -387,20 +391,16 @@ async function serveFixture({
       );
       return (source, id) => byCopy.get(source + ":" + id);
     }
-    async function readCalendarPair(userId) {
-      const grant = await lease.readArrReadScope(userId);
-      if (grant === null) return null;
-      const scope = new Set(grant);
+    function compareCalendar(currentSnapshot, previousSnapshot, scope) {
       const project = (observed) =>
         projectDemoCalendar(
           { sources: observed.sources.filter(({ id }) => scope.has(id)) },
           observed.copies.filter(({ source }) => scope.has(source)),
           "2026-12-09",
         );
-      const current = project(snapshot);
-      if (previousCalendarSnapshot === undefined)
-        return { generation: calendarGeneration, calendar: current };
-      const previous = project(previousCalendarSnapshot);
+      const current = project(currentSnapshot);
+      if (previousSnapshot === undefined) return current;
+      const previous = project(previousSnapshot);
       const comparable = new Set(
         previous.sources
           .filter(({ status }) => status === "available")
@@ -412,15 +412,35 @@ async function serveFixture({
         )
         .map(({ id }) => id);
       return {
+        ...annotateDemoCalendarChanges(previous, current),
+        ...(comparisonSources.length === 0 ? {} : { comparisonSources }),
+      };
+    }
+    async function readCalendarPair(userId) {
+      const grant = await lease.readArrReadScope(userId);
+      if (grant === null) return null;
+      return {
         generation: calendarGeneration,
-        calendar: {
-          ...annotateDemoCalendarChanges(previous, current),
-          ...(comparisonSources.length === 0 ? {} : { comparisonSources }),
-        },
+        calendar: compareCalendar(
+          snapshot,
+          previousCalendarSnapshot,
+          new Set(grant),
+        ),
       };
     }
     async function readCalendar(userId) {
       return (await readCalendarPair(userId))?.calendar ?? null;
+    }
+    async function readComparisonHistory(userId) {
+      const revision = observerAccessRevision;
+      const grant = await lease.readArrReadScope(userId);
+      if (grant === null) return null;
+      if (userId === observer.id && revision !== observerAccessRevision)
+        return [];
+      return comparisonHistory.read(
+        new Set(grant),
+        userId === observer.id ? observerHistorySince : new Map(),
+      );
     }
 
     async function readMissingFilms(userId) {
@@ -661,6 +681,15 @@ async function serveFixture({
           if (calendar) {
             previousCalendarSnapshot = snapshot;
             calendarGeneration++;
+            comparisonHistory.record(
+              calendarGeneration,
+              next.checkedAt,
+              compareCalendar(
+                next,
+                snapshot,
+                new Set(next.sources.map(({ id }) => id)),
+              ),
+            );
           }
           calendarShifted = shifted;
           filesAppeared = appeared;
@@ -741,6 +770,9 @@ async function serveFixture({
                 "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ? AND level = 'read'",
               ).run(observer.id, sourceId);
             db.exec("COMMIT");
+            observerAccessRevision++;
+            if (allow)
+              observerHistorySince.set(sourceId, calendarGeneration + 2);
             return "changed";
           } finally {
             if (db.isTransaction) db.exec("ROLLBACK");
@@ -815,6 +847,7 @@ async function serveFixture({
       ...(calendar
         ? {
             readCalendar,
+            readComparisonHistory,
             observationReadState: createDemoObservationReadState(
               readCalendarPair,
               calendarPersistence?.flags,
