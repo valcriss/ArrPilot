@@ -57,6 +57,7 @@ import {
   maxDemoEpisodeScopeGroups,
   maxDemoDeclaredEpisodes,
   type DemoCalendar,
+  type DemoComparison,
   type DemoMissingEpisodes,
   type DemoMissingFilms,
   demoLibraryCursorPattern,
@@ -680,6 +681,7 @@ export function createDemoSeriesMcpHandler(
   readMissingEpisodes?: DemoReader<DemoMissingEpisodes>,
   readReleasePage?: (input: DemoReleasePageInput) => Promise<DemoReleasePage>,
   readCalendar?: DemoReader<DemoCalendar>,
+  readComparisonHistory?: DemoReader<DemoComparison[]>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -1102,7 +1104,8 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
-    if (readCalendar !== undefined) registerDemoCalendar(server, readCalendar);
+    if (readCalendar !== undefined)
+      registerDemoCalendar(server, readCalendar, readComparisonHistory);
     return server;
   });
 }
