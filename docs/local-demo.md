@@ -70,6 +70,34 @@ normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MC
 sont réservés à cette démo. Ne pas réutiliser la configuration ou les identifiants
 de production. Ctrl+C ferme la démo et supprime la base temporaire.
 
+## Rejouer le parcours Sonarr et Radarr ensemble
+
+```sh
+node apps/server/test/local-demo-harness.mjs --walkthrough
+```
+
+Dans une seule connexion locale (même procédure de second facteur) :
+
+1. Dans **Séries**, filtre la bibliothèque sur Sonarr principal et repère
+   _Après la brume_. **Ouvrir les épisodes manquants**, puis **Inclure les
+   copies non éligibles**, rend visible le pack fictif qui couvre les
+   épisodes 1, 2 et 3. Le pack dépasse le seul
+   épisode demandé ; ce n’est ni un résultat réel ni une recommandation.
+2. Dans **Films**, ouvre les films manquants. Dans la comparaison des candidats
+   fictifs, sélectionne **Tous**, puis ouvre les pages de _Les Balises du soir_
+   sur Radarr principal. La première page conserve le rejet ; la suivante
+   montre le candidat accepté dans la simulation.
+3. Dans **Instances**, simule la panne. La liste Sonarr concernée devient
+   indisponible et le candidat Radarr Ouest n’est plus consultable. Radarr
+   principal reste visible : une panne n’est pas un catalogue vide.
+
+Les appels MCP correspondants sont `list_demo_library_sources`,
+`list_demo_missing_episodes`, `list_demo_missing_films` et
+`read_demo_release_page`. Le test bout en bout compare les réponses Web/MCP,
+vérifie les pages et rejoue le retrait d’un droit de lecture. Même si
+l’observateur voit le même film, il ne peut pas reprendre une session ouverte
+par l’administrateur. Aucun résultat de cette démo n’autorise un téléchargement.
+
 ## Essayer les droits de l’observateur
 
 Relance la démo avec cette option si tu veux tester les deux rôles :
@@ -80,7 +108,8 @@ node apps/server/test/local-demo-harness.mjs --observer
 
 Le terminal affiche en plus le bloc `fixtureObserver` avec l’e-mail, le mot
 de passe et le jeton MCP de l’observateur fictif. Sans cette option, le lanceur
-standard ne les affiche pas. N’utilise ces identifiants que sur ce poste et pour
+standard ne les affiche pas ; le mode `--walkthrough` les inclut aussi.
+N’utilise ces identifiants que sur ce poste et pour
 la démo en cours.
 
 1. Connecte-toi comme administrateur dans un profil de navigateur et comme
