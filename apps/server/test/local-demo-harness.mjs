@@ -65,6 +65,7 @@ async function serveFixture({
   includeObserver,
   compareCopies,
   expiredCandidates,
+  episodeCandidates,
 }) {
   const cleanup = [];
   let release;
@@ -446,6 +447,40 @@ async function serveFixture({
         (source) =>
           observation.queues.has(source) ? "observed" : "unavailable",
         observation.copies,
+        episodeCandidates
+          ? ({ source, seriesId, season, episode }) =>
+              source === "sonarr-main" &&
+              seriesId === 23 &&
+              season === 1 &&
+              episode === 2
+                ? [
+                    {
+                      id: "candidate-1",
+                      fullSeason: false,
+                      seasonNumber: 1,
+                      episodeNumbers: [2],
+                    },
+                    {
+                      id: "candidate-2",
+                      fullSeason: false,
+                      seasonNumber: 1,
+                      episodeNumbers: [2, 3],
+                    },
+                    {
+                      id: "candidate-3",
+                      fullSeason: true,
+                      seasonNumber: 1,
+                      episodeNumbers: [1, 2, 3],
+                    },
+                    {
+                      id: "candidate-4",
+                      fullSeason: true,
+                      seasonNumber: 1,
+                      episodeNumbers: [],
+                    },
+                  ]
+                : undefined
+          : undefined,
       );
     }
     let refreshing = false;
@@ -669,9 +704,12 @@ if (args.length === 1 && args[0] === "--code") {
 } else if (
   args.length === 0 ||
   (args.length === 1 &&
-    ["--observer", "--compare-copies", "--expired-candidates"].includes(
-      args[0],
-    ))
+    [
+      "--observer",
+      "--compare-copies",
+      "--expired-candidates",
+      "--episode-candidates",
+    ].includes(args[0]))
 ) {
   try {
     await serveFixture({
@@ -679,6 +717,7 @@ if (args.length === 1 && args[0] === "--code") {
       compareCopies:
         args[0] === "--compare-copies" || args[0] === "--expired-candidates",
       expiredCandidates: args[0] === "--expired-candidates",
+      episodeCandidates: args[0] === "--episode-candidates",
     });
   } catch {
     process.stderr.write(
@@ -688,7 +727,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates]\n",
   );
   process.exitCode = 2;
 }

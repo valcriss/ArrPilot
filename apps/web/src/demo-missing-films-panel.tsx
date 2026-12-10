@@ -30,6 +30,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   seasons?: DemoMissingEpisodes["seasons"];
   seriesStates?: DemoMissingEpisodes["seriesStates"];
   comparisons?: DemoMissingEpisodes["comparisons"];
+  candidateScopes?: DemoMissingEpisodes["candidateScopes"];
   collections?: DemoMissingFilms["collections"];
   quality?: DemoMissingFilms["quality"];
   qualitySummary?: DemoMissingFilms["qualitySummary"];
@@ -395,6 +396,13 @@ function MissingResult({
       )}
       {state.comparisons !== undefined && state.comparisons.length > 0 && (
         <EpisodeComparisons comparisons={state.comparisons} rows={rows} t={t} />
+      )}
+      {state.candidateScopes && (
+        <EpisodeCandidateScopes
+          scopes={state.candidateScopes}
+          rows={rows}
+          t={t}
+        />
       )}
       {qualitySummary && qualitySummary.length > 0 && (
         <FilmQualitySummary rows={qualitySummary} t={t} />
@@ -839,6 +847,77 @@ function FilmCollections({
           </section>
         );
       })}
+    </section>
+  );
+}
+
+function EpisodeCandidateScopes({
+  scopes,
+  rows,
+  t,
+}: {
+  scopes: NonNullable<DemoMissingEpisodes["candidateScopes"]>;
+  rows: Row[];
+  t: Copy;
+}) {
+  const title = t("demoEpisodeCandidateScopes");
+  const visible = scopes.flatMap((scope) => {
+    const row = rows.find(
+      (row) =>
+        row.source === scope.source &&
+        row.mediaId === scope.seriesId &&
+        row.season === scope.season &&
+        row.episode === scope.episode,
+    );
+    return row === undefined ? [] : [{ scope, row }];
+  });
+  if (visible.length === 0) return null;
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      <p>{t("demoEpisodeCandidateScopeNote")}</p>
+      {visible.map(({ scope, row }) => (
+        <section
+          key={
+            scope.source +
+            ":" +
+            scope.seriesId +
+            ":" +
+            scope.season +
+            ":" +
+            scope.episode
+          }
+        >
+          <h4>
+            {rowTitle(row)} · {scope.source}
+          </h4>
+          <ul className="demo-film-copy-grid">
+            {scope.candidates.map((candidate) => (
+              <li key={candidate.id}>
+                <strong>
+                  {t(`demoEpisodeCandidateKind-${candidate.kind}`)}
+                </strong>
+                <p>{t(`demoEpisodeCandidateMatch-${candidate.match}`)}</p>
+                <p>
+                  {candidate.seasonNumber === null
+                    ? t("demoEpisodeCandidateSeasonUnknown")
+                    : t("demoEpisodeCandidateSeason", {
+                        value: candidate.seasonNumber,
+                      })}
+                </p>
+                <p>
+                  {candidate.episodeNumbers &&
+                  candidate.episodeNumbers.length > 0
+                    ? t("demoEpisodeCandidateNumbers", {
+                        title: candidate.episodeNumbers.join(", "),
+                      })
+                    : t("demoEpisodeCandidateNumbersUnknown")}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </section>
   );
 }

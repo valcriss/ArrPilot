@@ -21,6 +21,12 @@ import {
 import { readDemoGenres, type DemoGenre } from "./demo-genres.js";
 import { readDemoSeriesResult, type DemoSeries } from "./demo-series.js";
 
+import {
+  projectDemoEpisodeCandidateScopes,
+  readDemoEpisodeCandidateScopes,
+  type DemoEpisodeCandidateScopes,
+} from "./demo-episode-candidate-scopes.js";
+
 export const demoMissingEpisodesPath = "/api/v1/demo/library/missing-episodes";
 export const maxDemoEpisodesPerSource = 24;
 export const demoMissingEpisodeStates = [
@@ -81,6 +87,7 @@ export type DemoMissingEpisodes = {
   seasons: DemoSeasonCompleteness[];
   seriesStates: SeriesState[];
   comparisons?: DemoEpisodeComparison[];
+  candidateScopes?: DemoEpisodeCandidateScopes[];
 };
 
 function classify(
@@ -170,6 +177,7 @@ export function summarizeDemoMissingEpisodes(
   queueFor: (source: string) => DemoQueueObservation | undefined = () =>
     undefined,
   workCopies?: readonly DemoWorkCopy[],
+  candidatesFor?: Parameters<typeof projectDemoEpisodeCandidateScopes>[1],
 ): DemoMissingEpisodes | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingEpisode[] = [];
@@ -254,6 +262,14 @@ export function summarizeDemoMissingEpisodes(
     rows,
     seasons,
     seriesStates,
+    ...(candidatesFor === undefined
+      ? {}
+      : {
+          candidateScopes: projectDemoEpisodeCandidateScopes(
+            rows,
+            candidatesFor,
+          ),
+        }),
     ...(workCopies === undefined
       ? {}
       : {
@@ -389,6 +405,11 @@ export function readDemoMissingEpisodes(
       ? readDemoEpisodeComparisons(value.comparisons, rows, seriesStates)
       : undefined;
   if (comparisons === null) return null;
+  const candidateScopes =
+    "candidateScopes" in value
+      ? readDemoEpisodeCandidateScopes(value.candidateScopes, rows)
+      : undefined;
+  if (candidateScopes === null) return null;
   return {
     asOf: value.asOf,
     sources,
@@ -396,6 +417,7 @@ export function readDemoMissingEpisodes(
     seasons,
     seriesStates,
     ...(comparisons === undefined ? {} : { comparisons }),
+    ...(candidateScopes === undefined ? {} : { candidateScopes }),
   };
 }
 
