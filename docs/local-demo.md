@@ -608,8 +608,8 @@ Sur une démo fraîche, depuis **Instances**, l’administrateur peut
 **Simuler un relevé avec changements**, qui combine les deux scénarios
 sur le même nouveau relevé. **Notifications** affiche ensuite le
 déplacement de diffusion et les fichiers apparus, chacun une seule
-fois par copie pour son type de constat. La vue ne livre et ne marque
-aucune notification ; seule la dernière paire de relevés est utilisée.
+fois par copie pour son type de constat. La vue ne livre rien, et n’utilise
+que la dernière paire de relevés.
 Le détail par source distingue l’absence de comparaison, une lecture
 partielle et une comparaison complète sans changement. La liste
 peut être filtrée par source ou type et **Relire les observations**
@@ -627,6 +627,14 @@ qu’aucun changement n’a été observé dans la couverture indiquée.
 `get_demo_notifications` et accepte `exampleLimit` de 0 à 8.
 Aucun abonnement ni récapitulatif quotidien ou hebdomadaire :
 la démo résume uniquement la dernière paire et n’envoie rien.
+
+Dans **Observations récentes**, **Marquer comme lue** agit sur une seule
+observation du compte connecté. Le compteur concerne la sélection visible ;
+ouvrir ou prévisualiser la liste ne marque rien. Recharger la page conserve
+le marquage de la paire fictive en cours. Un nouveau relevé a ses propres
+identifiants, même si le changement est identique. Un accès retiré masque
+les éléments concernés et empêche de les marquer depuis une ancienne page.
+Les indicateurs restent en mémoire, sans historique ni mutation via MCP.
 
 Dans **Préférences du récapitulatif**, chaque compte de démo peut
 enregistrer une source à laquelle il a accès, le type d’observation,

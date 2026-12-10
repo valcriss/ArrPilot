@@ -216,8 +216,12 @@ export {
 export {
   demoInboxKinds,
   demoInboxCoverageStates,
+  demoInboxItemKey,
+  demoInboxReadPath,
   projectDemoObservationInbox,
+  type DemoInboxFilter,
   type DemoInboxKind,
+  type DemoObservationInbox,
 } from "./demo-observation-inbox.js";
 
 export {

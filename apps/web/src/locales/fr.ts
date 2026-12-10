@@ -234,8 +234,12 @@ export default {
   demoInboxNav: "Notifications",
   demoInboxIntro: "Consulte les changements observés, sans aucun envoi.",
   demoInboxTitle: "Observations récentes",
+  demoInboxUnread: "Non lues dans cette vue",
+  demoInboxRead: "Lue",
+  demoInboxMarkRead: "Marquer comme lue",
+  demoInboxMarkError: "Cette observation n’a pas pu être marquée comme lue.",
   demoInboxNote:
-    "Lecture seule, limitée aux deux derniers relevés de démo. Les heures de diffusion sont en UTC.",
+    "Vue limitée aux deux derniers relevés de démo. Les heures de diffusion sont en UTC.",
   demoInboxReload: "Relire les observations",
   demoInboxType: "Type d’observation",
   demoInboxSchedule: "Horaire modifié",

@@ -1,15 +1,19 @@
 import {
   demoBroadcastFormatter,
+  demoInboxItemKey,
   demoInboxKinds,
   projectDemoObservationInbox,
   summarizeDemoObservationDigest,
-  type DemoCalendar,
   type DemoInboxKind,
 } from "@arrpilot/core";
 import { Panel } from "@arrpilot/ui";
-import { useEffect, useState } from "react";
-import { fetchDemoCalendar } from "./demo-calendar-export";
+import { useEffect, useRef, useState } from "react";
 import { DemoDigestPreferencePanel } from "./demo-digest-preference";
+import {
+  fetchDemoObservationReadView,
+  markDemoObservationRead,
+  type DemoObservationReadView,
+} from "./demo-observation-read-client";
 import type { Copy, Locale } from "./i18n";
 
 export function DemoObservationInbox({
@@ -19,21 +23,26 @@ export function DemoObservationInbox({
   t: Copy;
   locale: Locale;
 }) {
-  const [calendar, setCalendar] = useState<DemoCalendar | null>(null);
+  const [view, setView] = useState<DemoObservationReadView | null>(null);
+  const calendar = view?.calendar ?? null;
   const [loading, setLoading] = useState(true);
+  const [marking, setMarking] = useState(false);
+  const [markError, setMarkError] = useState(false);
+  const activeMark = useRef<AbortController | null>(null);
   const [revision, setRevision] = useState(0);
   const [showDigest, setShowDigest] = useState(false);
   const [source, setSource] = useState("");
   const [kind, setKind] = useState<DemoInboxKind>();
   const [includeUnmonitored, setIncludeUnmonitored] = useState(false);
+  useEffect(() => () => activeMark.current?.abort(), []);
   useEffect(() => {
     const controller = new AbortController();
     async function read() {
       try {
-        const response = await fetchDemoCalendar(controller.signal);
-        if (!controller.signal.aborted) setCalendar(response);
+        const response = await fetchDemoObservationReadView(controller.signal);
+        if (!controller.signal.aborted) setView(response);
       } catch {
-        if (!controller.signal.aborted) setCalendar(null);
+        if (!controller.signal.aborted) setView(null);
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -58,6 +67,30 @@ export function DemoObservationInbox({
     setLoading(true);
     setRevision((value) => value + 1);
   }
+  async function mark(id: string) {
+    if (view === null || activeMark.current !== null || loading) return;
+    const controller = new AbortController();
+    activeMark.current = controller;
+    setMarking(true);
+    setMarkError(false);
+    try {
+      await markDemoObservationRead(view.csrf, id, controller.signal);
+    } catch {
+      if (!controller.signal.aborted) setMarkError(true);
+    } finally {
+      activeMark.current = null;
+      if (!controller.signal.aborted) {
+        setMarking(false);
+        refresh(false);
+      }
+    }
+  }
+  const unread =
+    inbox?.coverage === "complete" || inbox?.coverage === "partial"
+      ? inbox.items.filter(
+          (item) => !view?.marks.get(demoInboxItemKey(item))?.read,
+        ).length
+      : null;
   const formatCount = new Intl.NumberFormat(locale);
   const kinds = {
     "schedule-changed": t("demoInboxSchedule"),
@@ -107,7 +140,7 @@ export function DemoObservationInbox({
       <button
         type="button"
         className="link"
-        disabled={loading}
+        disabled={loading || marking}
         onClick={() => refresh(false)}
       >
         {t("demoInboxReload")}
@@ -115,7 +148,7 @@ export function DemoObservationInbox({
       <button
         type="button"
         className="link"
-        disabled={loading}
+        disabled={loading || marking}
         onClick={() => refresh(true)}
       >
         {t("demoDigestPreview")}
@@ -253,6 +286,12 @@ export function DemoObservationInbox({
             </section>
           )}
           <p role="status">{labels[inbox.coverage]}</p>
+          {markError && <p role="alert">{t("demoInboxMarkError")}</p>}
+          {unread !== null && (
+            <p role="status">
+              {t("demoInboxUnread")}: {formatCount.format(unread)}
+            </p>
+          )}
           {inbox.sources.length > 0 && (
             <details>
               <summary>{t("demoCalendarStatsBySource")}</summary>
@@ -278,15 +317,8 @@ export function DemoObservationInbox({
           {inbox.items.length > 0 && (
             <ul aria-label={t("demoInboxItems")}>
               {inbox.items.map((item) => {
-                const id = [
-                  item.source,
-                  item.kind,
-                  item.mediaId,
-                  item.nativeEpisodeId,
-                  item.season,
-                  item.episode,
-                  item.kind === "schedule-changed" ? item.eventKind : "",
-                ].join(":");
+                const id = demoInboxItemKey(item);
+                const state = view?.marks.get(id);
                 return (
                   <li key={id}>
                     <strong>
@@ -307,6 +339,19 @@ export function DemoObservationInbox({
                         {schedule(item.after)}
                       </p>
                     )}
+                    {state !== undefined &&
+                      (state.read ? (
+                        <p>{t("demoInboxRead")}</p>
+                      ) : (
+                        <button
+                          type="button"
+                          className="link"
+                          disabled={marking}
+                          onClick={() => void mark(state.id)}
+                        >
+                          {t("demoInboxMarkRead")}
+                        </button>
+                      ))}
                   </li>
                 );
               })}

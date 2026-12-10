@@ -1,6 +1,7 @@
 import { filterDemoCalendar, type DemoCalendar } from "./demo-calendar.js";
 
 export const demoInboxKinds = ["schedule-changed", "file-appeared"] as const;
+export const demoInboxReadPath = "/api/v1/demo/library/observation-read-state";
 export type DemoInboxKind = (typeof demoInboxKinds)[number];
 export const demoInboxCoverageStates = [
   "complete",
@@ -40,7 +41,8 @@ export type DemoInboxFilter = {
   includeUnmonitored?: boolean | undefined;
 };
 
-function key(item: Item) {
+/** Joins read-state rows to the same calendar response, not across observations. */
+export function demoInboxItemKey(item: Item) {
   return [
     item.source,
     item.kind,
@@ -78,7 +80,7 @@ export function projectDemoObservationInbox(
   const rows = new Map<string, Item | null>();
   function add(item: Item) {
     if (!comparable.has(item.source)) return;
-    const id = key(item);
+    const id = demoInboxItemKey(item);
     const existing = rows.get(id);
     rows.set(
       id,

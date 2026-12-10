@@ -231,8 +231,12 @@ export default {
   demoInboxNav: "Notifications",
   demoInboxIntro: "Review observed changes without sending anything.",
   demoInboxTitle: "Recent observations",
+  demoInboxUnread: "Unread in this view",
+  demoInboxRead: "Read",
+  demoInboxMarkRead: "Mark as read",
+  demoInboxMarkError: "This observation could not be marked as read.",
   demoInboxNote:
-    "Read-only view of the last pair of demo observations. Broadcast times are in UTC.",
+    "View of the last pair of demo observations. Broadcast times are in UTC.",
   demoInboxReload: "Reload observations",
   demoInboxType: "Observation type",
   demoInboxSchedule: "Schedule changed",
