@@ -255,6 +255,16 @@ file d’attente observée. Un épisode sans date de diffusion ou de saison 0
 liste vide. L’outil MCP local `list_demo_missing_episodes` fournit les mêmes
 observations sous les mêmes droits. Aucune recherche n’est déclenchée.
 
+Le tri de complétude utilise la fraction exacte « avec fichier / diffusés
+connus », sans arrondir un pourcentage. Une saison à 0 / 1 reste comparable ;
+une saison sans épisode diffusé connu apparaît en dernier dans les deux sens.
+Le panneau suit les filtres de source, de série et de saison, mais ne recalcule
+pas les dénominateurs selon le filtre de statut des épisodes manquants.
+En MCP, `list_demo_season_completeness` accepte les mêmes filtres
+(`source`, `seriesId`, `season`) et `sort` (`observed`,
+`least-complete`, `most-complete`). Les identifiants de série et de saison
+doivent être accompagnés d’une source.
+
 Sous la liste, la complétude est calculée par saison et par instance. Elle
 affiche les fichiers présents parmi les épisodes connus et déjà diffusés, puis
 la même mesure sur les épisodes effectivement surveillés uniquement. Les
