@@ -2337,3 +2337,127 @@ test("expired candidate observations suppress old rows in Web and MCP", async ({
     }
   }
 });
+
+test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without search", async ({
+  page,
+  request,
+}) => {
+  const child = spawn(process.execPath, [script, "--episode-candidates"], {
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const path = demo.url + "/api/v1/demo/library/missing-episodes";
+    expect((await request.get(path)).status()).toBe(401);
+    async function readMcp(token = demo.fixtureMcpToken) {
+      const response = await request.post(demo.mcpUrl, {
+        headers: {
+          Accept: accept,
+          Authorization: "Bearer " + token,
+          "MCP-Protocol-Version": version,
+        },
+        data: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_demo_missing_episodes", arguments: {} },
+        },
+      });
+      expect(response.status()).toBe(200);
+      const body = await response.text();
+      const contentType = response.headers()["content-type"];
+      const payload = contentType?.startsWith("text/event-stream")
+        ? body
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6)
+        : body;
+      return JSON.parse(payload).result.structuredContent;
+    }
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(
+      execFileSync(process.execPath, [script, "--code"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByRole("button", { name: "Séries", exact: true }).click();
+    await page.getByText("Ouvrir les épisodes manquants").click();
+    await page
+      .getByRole("checkbox", { name: "Inclure les copies non éligibles" })
+      .check();
+    const panel = page.getByRole("region", {
+      name: "Périmètre des candidats Sonarr fictifs",
+    });
+    await expect(panel).toBeVisible();
+    await expect(
+      panel.getByRole("listitem").filter({ hasText: "Épisode unique" }),
+    ).toContainText("Correspond à l’épisode visé uniquement");
+    await expect(
+      panel.getByRole("listitem").filter({ hasText: "Plusieurs épisodes" }),
+    ).toContainText("Inclut l’épisode visé et couvre un périmètre plus large");
+    const packs = panel
+      .getByRole("listitem")
+      .filter({ hasText: "Pack de saison" });
+    await expect(packs).toHaveCount(2);
+    await expect(
+      packs.filter({ hasText: "Épisodes déclarés : 1, 2, 3" }),
+    ).toContainText("Inclut l’épisode visé");
+    await expect(
+      packs.filter({ hasText: "Aucun numéro d’épisode renseigné" }),
+    ).toContainText("Correspondance avec l’épisode visé non confirmée");
+    const web = await (await page.request.get(path)).json();
+    expect(web.candidateScopes).toHaveLength(1);
+    expect(web.candidateScopes[0]).toMatchObject({
+      source: "sonarr-main",
+      seriesId: 23,
+      season: 1,
+      episode: 2,
+      provenance: "synthetic-sonarr-release",
+      candidates: [
+        { kind: "single", match: "exact" },
+        { kind: "multi", match: "broader" },
+        { kind: "season-pack", match: "broader" },
+        { kind: "season-pack", match: "unconfirmed", episodeNumbers: [] },
+      ],
+    });
+    expect(await readMcp()).toEqual(web);
+    const limited = await readMcp(demo.fixtureObserver.mcpToken);
+    expect(limited.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
+    expect(limited.candidateScopes).toEqual([]);
+
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Simuler la panne de démonstration" })
+      .click();
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(path)).json()).candidateScopes,
+      )
+      .toEqual([]);
+    await page.getByRole("button", { name: "Séries", exact: true }).click();
+    await page.getByText("Ouvrir les épisodes manquants").click();
+    await page
+      .getByRole("checkbox", { name: "Inclure les copies non éligibles" })
+      .check();
+    await expect(
+      page.getByRole("list", { name: "Statut des séries par source" }),
+    ).toContainText("Liste d’épisodes indisponible");
+    await expect(panel).toHaveCount(0);
+    expect((await readMcp()).candidateScopes).toEqual([]);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

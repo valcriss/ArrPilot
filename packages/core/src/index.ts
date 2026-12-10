@@ -148,3 +148,9 @@ export {
   isDemoCandidateFilter,
 } from "./demo-candidate-filter.js";
 export { readDemoFileSize } from "./demo-file-size.js";
+export {
+  demoEpisodeScopeKinds,
+  demoEpisodeScopeMatches,
+  maxDemoEpisodeScopeGroups,
+  maxDemoDeclaredEpisodes,
+} from "./demo-episode-candidate-scopes.js";

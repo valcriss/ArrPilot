@@ -410,3 +410,13 @@ et [`ReleaseResource`](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Ra
 La démo compare des données fictives : si les deux tailles sont renseignées,
 l'écart signé vaut taille annoncée moins taille déclarée du fichier. Le MCP
 garde les octets exacts et ne déduit jamais une taille de la résolution.
+
+L'option `--episode-candidates` affiche le périmètre simulé des candidats
+pour un épisode Sonarr dans « Ouvrir les épisodes manquants » en cochant
+« Inclure les copies non éligibles », et dans `list_demo_missing_episodes`. Les champs du jeu de données reprennent
+[la déclaration de Sonarr versionnée](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Indexers/ReleaseResource.cs)
+pour le type pack, le numéro de saison et les numéros d'épisode déclarés.
+Une liste vide ne prouve pas l'absence de l'épisode visé. Un pack de saison
+qui liste cet épisode reste plus large, même s'il n'en liste qu'un seul.
+Le rapprochement n'est ni un verdict de compatibilité ni un déclencheur
+de recherche, téléchargement ou choix persistant.

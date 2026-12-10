@@ -41,6 +41,10 @@ import {
   demoEpisodeObservations,
   demoEpisodePeerObservations,
   maxDemoEpisodesPerSource,
+  demoEpisodeScopeKinds,
+  demoEpisodeScopeMatches,
+  maxDemoEpisodeScopeGroups,
+  maxDemoDeclaredEpisodes,
   type DemoMissingEpisodes,
   type DemoMissingFilms,
   demoLibraryCursorPattern,
@@ -522,6 +526,37 @@ const missingEpisodesSchema = z.strictObject({
       }),
     )
     .max(maxDemoSources * maxDemoEpisodesPerSource),
+  candidateScopes: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        seriesId: z.int().positive(),
+        season: z.int().min(1).max(9999),
+        episode: z.int().min(1).max(9999),
+        provenance: z.literal("synthetic-sonarr-release"),
+        candidates: z
+          .array(
+            z.strictObject({
+              id: z.string().regex(demoCandidateId),
+              fullSeason: z.boolean().nullable(),
+              seasonNumber: z.int().min(1).max(9999).nullable(),
+              episodeNumbers: z
+                .array(z.int().min(1).max(9999))
+                .max(maxDemoDeclaredEpisodes)
+                .nullable(),
+              kind: z.enum(demoEpisodeScopeKinds),
+              match: z.enum(demoEpisodeScopeMatches),
+            }),
+          )
+          .min(1)
+          .max(maxDemoCandidatesPerFilm),
+      }),
+    )
+    .max(maxDemoEpisodeScopeGroups)
+    .optional()
+    .describe(
+      "Synthetic Sonarr episode scope evidence. Match classifies scope only, never availability or compatibility. Unlisted episodes are not assumed absent.",
+    ),
   comparisons: z
     .array(
       z.strictObject({
@@ -847,7 +882,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_missing_episodes",
         {
           description:
-            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus series lifecycle, ended series with observed gaps, per-series episode observation (observed, empty or unavailable), and comparison of observed season/episode positions across authorized copies of the same TVDB series. Does not search for releases or download.",
+            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus series lifecycle, ended series with observed gaps, per-series episode observation (observed, empty or unavailable), comparison of observed season/episode positions across authorized copies of the same TVDB series, and optional synthetic candidate scope. Does not search for releases or download.",
           inputSchema: z.strictObject({}),
           outputSchema: missingEpisodesSchema,
           annotations: {

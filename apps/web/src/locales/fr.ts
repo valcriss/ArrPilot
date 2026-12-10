@@ -290,6 +290,22 @@ export default {
   demoFilmCandidateSizeDelta: "Écart avec le fichier : {{title}}",
   demoFilmCandidateReplacementNote:
     "Une amélioration dans Arr peut remplacer le fichier présent. Cette comparaison ne fait aucun changement.",
+  demoEpisodeCandidateScopes: "Périmètre des candidats Sonarr fictifs",
+  demoEpisodeCandidateScopeNote:
+    "La démo compare la portée déclarée. Elle ne confirme ni la compatibilité ni la disponibilité et ne lance aucune recherche.",
+  "demoEpisodeCandidateKind-single": "Épisode unique",
+  "demoEpisodeCandidateKind-multi": "Plusieurs épisodes",
+  "demoEpisodeCandidateKind-season-pack": "Pack de saison",
+  "demoEpisodeCandidateKind-unknown": "Type de candidat non renseigné",
+  "demoEpisodeCandidateMatch-exact": "Correspond à l’épisode visé uniquement",
+  "demoEpisodeCandidateMatch-broader":
+    "Inclut l’épisode visé et couvre un périmètre plus large",
+  "demoEpisodeCandidateMatch-unconfirmed":
+    "Correspondance avec l’épisode visé non confirmée",
+  demoEpisodeCandidateSeason: "Saison déclarée : {{value}}",
+  demoEpisodeCandidateSeasonUnknown: "Saison non renseignée",
+  demoEpisodeCandidateNumbers: "Épisodes déclarés : {{title}}",
+  demoEpisodeCandidateNumbersUnknown: "Aucun numéro d’épisode renseigné",
   demoFilmCandidateComparison: "Comparer avec des candidats fictifs",
   demoFilmCandidateNote:
     "Les candidats sont des exemples de démonstration. Aucun indexeur interrogé, aucun téléchargement.",
