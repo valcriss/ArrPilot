@@ -16,6 +16,7 @@ import {
   demoFilmDateSources,
   demoMissingDateSources,
   demoMissingDecisionReasons,
+  maxDemoMissingAgeDays,
   demoCollectionMemberStates,
   demoCollectionObservations,
   demoMissingWorkUnresolvedReasons,
@@ -963,7 +964,7 @@ export function createDemoSeriesMcpHandler(
         "search_demo_missing_media",
         {
           description:
-            "Filter missing synthetic films or episodes already visible to the account. No release discovery or real services. Defaults to all states; use eligible for the default Web view. Series ID and season filters are for episodes and require a source. Season zero selects specials. Genre filters match normalized observed catalogue genres only. Date sort uses observed dates, unknown last.",
+            "Filter missing synthetic films or episodes already visible to the account. No release discovery or real services. Defaults to all states; use eligible for the default Web view. Series ID and season filters are for episodes and require a source. Season zero selects specials. Genre filters match normalized observed catalogue genres only. Reason matches the observed decision cause. minAgeDays bounds known elapsed days, excluding unknown, future and special dates. Date sort uses observed dates, unknown last.",
           inputSchema: z
             .strictObject({
               kind: z.enum(["film", "episode"]),
@@ -974,6 +975,8 @@ export function createDemoSeriesMcpHandler(
               monitored: z.boolean().optional(),
               year: z.int().min(1900).max(2200).optional(),
               genre: z.enum(demoGenres).optional(),
+              reason: z.enum(demoMissingDecisionReasons).optional(),
+              minAgeDays: z.int().min(0).max(maxDemoMissingAgeDays).optional(),
               sort: z.enum(["date-asc", "date-desc"]).optional(),
             })
             .refine(
@@ -1002,6 +1005,8 @@ export function createDemoSeriesMcpHandler(
           monitored,
           year,
           genre,
+          reason,
+          minAgeDays,
           sort,
         }) => {
           const report =
@@ -1026,6 +1031,8 @@ export function createDemoSeriesMcpHandler(
               ...(monitored === undefined ? {} : { monitored }),
               ...(year === undefined ? {} : { year }),
               ...(genre === undefined ? {} : { genre }),
+              ...(reason === undefined ? {} : { reason }),
+              ...(minAgeDays === undefined ? {} : { minAgeDays }),
               ...(sort === undefined ? {} : { sort }),
             }),
           };

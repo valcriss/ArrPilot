@@ -224,6 +224,10 @@ export default {
   demoMissingAirDate: "Air date",
   demoMissingDaysSinceDate: "Days since this date",
   demoMissingNoTableDate: "Unknown",
+  demoMissingCauseFilter: "Observed reason",
+  demoMissingAgeFilter: "Days since known date",
+  demoMissingAgeKnown: "Known date reached",
+  demoMissingAgeAtLeast: "At least {{value}} days",
   demoMissingAgeUnavailable: "Not calculated",
   demoMissingAgeNote:
     "Days are counted from the date shown, not from when the file went missing. On narrow screens, scroll the table sideways.",

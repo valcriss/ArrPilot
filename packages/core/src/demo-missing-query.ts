@@ -22,6 +22,8 @@ export const demoMissingDecisionReasons = [
   "no-date-for-policy",
   "no-broadcast-date",
 ] as const;
+export const maxDemoMissingAgeDays = 365_000;
+
 type Reason = (typeof demoMissingDecisionReasons)[number];
 
 export type DemoMissingSearchRow = {
@@ -48,6 +50,8 @@ export type DemoMissingSearchQuery = {
   monitored?: boolean;
   year?: number;
   genre?: DemoGenre;
+  reason?: Reason;
+  minAgeDays?: number;
   sort?: "date-asc" | "date-desc";
 };
 
@@ -141,10 +145,27 @@ export function filterDemoMissingRows(
   rows: readonly DemoMissingSearchRow[],
   query: DemoMissingSearchQuery,
 ): DemoMissingSearchRow[] {
-  const { source, seriesId, season, state, monitored, year, genre, sort } =
-    query;
+  const {
+    source,
+    seriesId,
+    season,
+    state,
+    monitored,
+    year,
+    genre,
+    reason,
+    minAgeDays,
+    sort,
+  } = query;
   // Native series IDs and season filters require a particular source.
   if (source === undefined && (seriesId !== undefined || season !== undefined))
+    return [];
+  if (
+    minAgeDays !== undefined &&
+    (!Number.isSafeInteger(minAgeDays) ||
+      minAgeDays < 0 ||
+      minAgeDays > maxDemoMissingAgeDays)
+  )
     return [];
   const matches = rows.filter(
     (row) =>
@@ -155,7 +176,11 @@ export function filterDemoMissingRows(
       (state === undefined || row.state === state) &&
       (monitored === undefined || row.monitored === monitored) &&
       (year === undefined || row.year === year) &&
-      (genre === undefined || row.genres?.includes(genre) === true),
+      (genre === undefined || row.genres?.includes(genre) === true) &&
+      (reason === undefined || row.reason === reason) &&
+      (minAgeDays === undefined ||
+        (row.daysSinceKnownDate !== null &&
+          row.daysSinceKnownDate >= minAgeDays)),
   );
   if (sort === undefined) return matches;
   const direction = sort === "date-asc" ? 1 : -1;

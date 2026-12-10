@@ -169,6 +169,16 @@ cours. Affiche les autres copies pour distinguer non-surveillance, sortie à
 venir, date inconnue, transfert en cours et transfert non vérifié. Si le seuil
 est « sorti », seules les dates numériques ou physiques sont comparées.
 
+Dans le tableau Web, **Cause observée** et **Jours depuis la date connue**
+se combinent avec la source, le statut et les autres filtres. En MCP, utilise
+`reason` et `minAgeDays` avec `search_demo_missing_media`. Par exemple,
+`{"kind":"film","source":"radarr-west","reason":"file-in-transfer","minAgeDays":90}`
+retient un film en transfert dont la date de référence est atteinte depuis au
+moins 90 jours, pas un transfert qui dure depuis 90 jours. Avec
+`minAgeDays: 0`, une date inconnue ou future (ainsi qu’un spécial sans durée
+calculée) ne compte jamais comme zéro jour. Sans filtre de durée, ces lignes
+restent consultables.
+
 Le MCP local `list_demo_missing_films` renvoie les mêmes états, dates et
 observations des sources autorisées. Une source
 inaccessible ne contribue pas au comptage et n’est pas assimilée à une
