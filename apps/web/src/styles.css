@@ -747,3 +747,37 @@ select {
   color: var(--muted);
   cursor: default;
 }
+
+.demo-calendar-feeds {
+  border-block-end: 1px solid currentColor;
+  padding-block-end: 0.75rem;
+  margin-block-end: 1rem;
+}
+
+.demo-calendar-feed-manager fieldset,
+.demo-calendar-feed-receipt {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  margin-block: 0.75rem;
+}
+
+.demo-calendar-feed-manager fieldset label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.demo-calendar-feed-manager li + li {
+  margin-block-start: 0.5rem;
+}
+
+.demo-calendar-feed-manager li button,
+.demo-calendar-feed-receipt button {
+  margin-inline-end: 0.75rem;
+}
+
+.demo-calendar-feed-receipt code {
+  overflow-wrap: anywhere;
+}

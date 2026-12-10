@@ -633,7 +633,16 @@ la démo résume uniquement la dernière paire et n’envoie rien.
 Le test Chromium de l’agenda vérifie un flux fictif de bout en bout
 sur le serveur de démo, uniquement sur `127.0.0.1` avec `--calendar`
 ou `--walkthrough`. Les routes suivantes sont absentes du serveur normal.
-Aucun écran, outil MCP ou client calendrier ne gère le flux.
+Dans **Agenda**, ouvrir **Gérer les flux iCal**, sélectionner une
+source lisible et régler l’horizon et la durée de validité. Après création,
+**Vérifier la lecture locale** confirme l’accès sans télécharger de fichier ;
+le résultat de création est le seul endroit où le secret fictif apparaît.
+Fermer la gestion, changer de page ou masquer le résultat l’efface de la vue.
+**Mes flux** conserve les métadonnées et permet de révoquer un flux : une
+nouvelle lecture n’est alors plus possible. Aucun outil MCP ni client
+calendrier externe ne gère le flux.
+
+Contrat HTTP testé par la démo :
 
 - `GET /api/v1/demo/library/calendar-feeds` liste les métadonnées des
   flux visibles du compte connecté et fournit un jeton CSRF propre à ces routes.

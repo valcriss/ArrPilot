@@ -18,6 +18,7 @@ import {
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
 import { DemoCalendarExport, fetchDemoCalendar } from "./demo-calendar-export";
+import { DemoCalendarFeeds } from "./demo-calendar-feeds";
 import { DemoCalendarStatistics } from "./demo-calendar-statistics";
 import type { Copy, Locale } from "./i18n";
 
@@ -59,6 +60,9 @@ export function DemoCalendarPanel({ t, locale }: { t: Copy; locale: Locale }) {
       )}
       {report !== null && report !== "error" && (
         <div hidden={loading}>
+          {!loading && (
+            <DemoCalendarFeeds sources={report.sources} t={t} locale={locale} />
+          )}
           <Agenda report={report} t={t} locale={locale} />
         </div>
       )}
