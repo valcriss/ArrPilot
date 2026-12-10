@@ -385,3 +385,13 @@ Le jeu de données s'inspire de la
 [ressource de résultat Radarr versionnée](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseResource.cs),
 sans reprendre les liens, les identifiants de téléchargement ni les données
 d'indexeurs.
+
+Dans ce mode, la comparaison signale séparément l'état et le nombre de
+candidats observés par source, en distinguant zéro d'une source indisponible.
+« Simuler la panne de démonstration » donne une observation partielle :
+les candidats de la source encore disponible restent visibles.
+Lancer avec `--expired-candidates` pour voir l'expiration à exactement
+quinze minutes sur l'horloge de démonstration. La comparaison de copies
+reste lisible, mais aucun ancien candidat n'est renvoyé au Web ni au MCP.
+Ces scénarios simulent la fraîcheur des observations, pas des sessions de
+recherche réelle ou des références de téléchargement.

@@ -61,7 +61,11 @@ async function assetsForFixture() {
   };
 }
 
-async function serveFixture({ includeObserver, compareCopies }) {
+async function serveFixture({
+  includeObserver,
+  compareCopies,
+  expiredCandidates,
+}) {
   const cleanup = [];
   let release;
   let login;
@@ -366,35 +370,42 @@ async function serveFixture({ includeObserver, compareCopies }) {
           observation.queues.has(source) ? "observed" : "unavailable",
         films,
         compareCopies
-          ? (source, id) => {
-              if (source === "radarr-main" && id === 38)
-                return [
-                  {
-                    id: "candidate-1",
-                    resolution: 2160,
-                    customFormatScore: -40,
-                    decision: "rejected",
-                    reasons: ["minimum-score"],
-                  },
-                  {
-                    id: "candidate-2",
-                    resolution: 1080,
-                    customFormatScore: 25,
-                    decision: "approved",
-                    reasons: [],
-                  },
-                ];
-              if (source === "radarr-west" && id === 78)
-                return [
-                  {
-                    id: "candidate-1",
-                    resolution: null,
-                    customFormatScore: null,
-                    decision: "unknown",
-                    reasons: null,
-                  },
-                ];
-              return undefined;
+          ? {
+              sourceIds: ["radarr-main", "radarr-west"],
+              capturedAt: "2026-12-09T12:00:00.000Z",
+              checkedAt: expiredCandidates
+                ? "2026-12-09T12:15:00.000Z"
+                : "2026-12-09T12:05:00.000Z",
+              candidatesFor: (source, id) => {
+                if (source === "radarr-main" && id === 38)
+                  return [
+                    {
+                      id: "candidate-1",
+                      resolution: 2160,
+                      customFormatScore: -40,
+                      decision: "rejected",
+                      reasons: ["minimum-score"],
+                    },
+                    {
+                      id: "candidate-2",
+                      resolution: 1080,
+                      customFormatScore: 25,
+                      decision: "approved",
+                      reasons: [],
+                    },
+                  ];
+                if (source === "radarr-west" && id === 78)
+                  return [
+                    {
+                      id: "candidate-1",
+                      resolution: null,
+                      customFormatScore: null,
+                      decision: "unknown",
+                      reasons: null,
+                    },
+                  ];
+                return undefined;
+              },
             }
           : undefined,
       );
@@ -652,12 +663,17 @@ if (args.length === 1 && args[0] === "--code") {
   process.stdout.write(fixtureCode() + "\n");
 } else if (
   args.length === 0 ||
-  (args.length === 1 && ["--observer", "--compare-copies"].includes(args[0]))
+  (args.length === 1 &&
+    ["--observer", "--compare-copies", "--expired-candidates"].includes(
+      args[0],
+    ))
 ) {
   try {
     await serveFixture({
       includeObserver: args[0] === "--observer",
-      compareCopies: args[0] === "--compare-copies",
+      compareCopies:
+        args[0] === "--compare-copies" || args[0] === "--expired-candidates",
+      expiredCandidates: args[0] === "--expired-candidates",
     });
   } catch {
     process.stderr.write(
@@ -667,7 +683,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates]\n",
   );
   process.exitCode = 2;
 }

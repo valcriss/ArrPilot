@@ -16,6 +16,9 @@ import {
   demoCandidateId,
   demoCandidateDecisions,
   demoCandidateReasons,
+  demoCandidateObservationStates,
+  demoCandidateSourceStates,
+  demoCandidateTimestampPattern,
   maxDemoCandidatesPerFilm,
   maxDemoFilmCandidateGroups,
   demoFilmQualityStates,
@@ -262,6 +265,26 @@ const missingFilmsSchema = z.strictObject({
     )
     .max(maxDemoSources * 20)
     .optional(),
+  candidateObservation: z
+    .strictObject({
+      status: z.enum(demoCandidateObservationStates),
+      capturedAt: z.string().regex(demoCandidateTimestampPattern),
+      checkedAt: z.string().regex(demoCandidateTimestampPattern),
+      sources: z
+        .array(
+          z.strictObject({
+            id: sourceId,
+            status: z.enum(demoCandidateSourceStates),
+            count: z.int().nonnegative().nullable(),
+          }),
+        )
+        .min(1)
+        .max(maxDemoSources),
+    })
+    .optional()
+    .describe(
+      "Scope and freshness of the synthetic candidate comparison. Zero candidates from an observed source does not mean an outage; expired observations contain no candidate rows.",
+    ),
   candidateComparisons: z
     .array(
       z.strictObject({

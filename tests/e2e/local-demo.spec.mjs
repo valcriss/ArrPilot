@@ -1991,6 +1991,9 @@ test("compares present copies without borrowing scores across Radarr sources", a
     const westCandidates = candidates.getByRole("region", {
       name: "Les Balises du soir · radarr-west",
     });
+    await expect(candidates.getByRole("status")).toContainText(
+      "Observation complète",
+    );
     await expect(mainCandidates).toContainText(
       "Fichier présent : Déclarée par Radarr : 1080p",
     );
@@ -2047,6 +2050,13 @@ test("compares present copies without borrowing scores across Radarr sources", a
         ],
       },
     ]);
+    expect(web.candidateObservation).toMatchObject({
+      status: "complete",
+      sources: [
+        { id: "radarr-main", status: "observed", count: 2 },
+        { id: "radarr-west", status: "observed", count: 1 },
+      ],
+    });
     expect(web.candidateComparisons).toHaveLength(2);
     expect(web.candidateComparisons[0]).toMatchObject({
       source: "radarr-main",
@@ -2105,10 +2115,106 @@ test("compares present copies without borrowing scores across Radarr sources", a
     await expect(comparison).toHaveCount(0);
     await expect(mainCandidates).toBeVisible();
     await expect(westCandidates).toHaveCount(0);
+    await expect(candidates.getByRole("status")).toContainText(
+      "Observation partielle",
+    );
+    await expect(
+      candidates.getByRole("listitem").filter({ hasText: "radarr-west" }),
+    ).toContainText("Source indisponible");
     const afterOutage = await (await page.request.get(path)).json();
+    expect(afterOutage.candidateObservation).toMatchObject({
+      status: "partial",
+      sources: [
+        { id: "radarr-main", status: "observed", count: 2 },
+        { id: "radarr-west", status: "unavailable", count: null },
+      ],
+    });
     expect(
       afterOutage.candidateComparisons.map(({ source }) => source),
     ).toEqual(["radarr-main"]);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("expired candidate observations suppress old rows in Web and MCP", async ({
+  page,
+  request,
+}) => {
+  const child = spawn(process.execPath, [script, "--expired-candidates"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(
+      execFileSync(process.execPath, [script, "--code"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByText("Ouvrir les films manquants").click();
+    const panel = page.getByRole("region", {
+      name: "Comparer avec des candidats fictifs",
+    });
+    await expect(panel.getByRole("status")).toContainText(
+      "Observation périmée",
+    );
+    await expect(
+      panel.getByText("Résolution annoncée", { exact: false }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("region", { name: "Comparer les copies du même film" }),
+    ).toBeVisible();
+    const web = await (
+      await page.request.get(demo.url + "/api/v1/demo/library/missing-films")
+    ).json();
+    expect(web.candidateComparisons).toEqual([]);
+    expect(web.candidateObservation).toEqual({
+      status: "expired",
+      capturedAt: "2026-12-09T12:00:00.000Z",
+      checkedAt: "2026-12-09T12:15:00.000Z",
+      sources: [
+        { id: "radarr-main", status: "expired", count: null },
+        { id: "radarr-west", status: "expired", count: null },
+      ],
+    });
+    const mcp = await request.post(demo.mcpUrl, {
+      headers: {
+        Accept: accept,
+        Authorization: "Bearer " + demo.fixtureMcpToken,
+        "MCP-Protocol-Version": version,
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_demo_missing_films", arguments: {} },
+      },
+    });
+    expect(mcp.status()).toBe(200);
+    const body = await mcp.text();
+    const contentType = mcp.headers()["content-type"];
+    const payload = contentType?.startsWith("text/event-stream")
+      ? body
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    expect(JSON.parse(payload).result.structuredContent).toEqual(web);
+    expect(payload).not.toContain("candidate-1");
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

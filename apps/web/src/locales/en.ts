@@ -254,6 +254,19 @@ export default {
   demoFilmSubtitles: "Declared subtitles: {{title}}",
   demoFilmSubtitlesForced: "forced",
   demoFilmSubtitlesHearingImpaired: "hearing impaired",
+  "demoFilmCandidateObservation-complete":
+    "Complete observation for the authorized demo sources.",
+  "demoFilmCandidateObservation-partial":
+    "Partial observation: some demo sources are unavailable.",
+  "demoFilmCandidateObservation-unavailable":
+    "Observation unavailable: no demo source could be read.",
+  "demoFilmCandidateObservation-expired":
+    "Observation expired: old candidates are not shown.",
+  demoFilmCandidateSources: "Synthetic candidate source status",
+  demoFilmCandidateObservedEmpty: "Source observed; no synthetic candidates",
+  demoFilmCandidateObservedCount: "Synthetic candidates observed: {{value}}",
+  demoFilmCandidateSourceExpired: "Observation expired",
+  demoFilmCandidateSourceUnavailable: "Source unavailable",
   demoFilmCandidateComparison: "Compare with synthetic candidates",
   demoFilmCandidateNote:
     "Candidates are demonstration fixtures. No indexer queries or downloads.",

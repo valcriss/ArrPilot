@@ -259,6 +259,19 @@ export default {
   demoFilmSubtitles: "Sous-titres déclarés : {{title}}",
   demoFilmSubtitlesForced: "forcé",
   demoFilmSubtitlesHearingImpaired: "malentendants",
+  "demoFilmCandidateObservation-complete":
+    "Observation complète pour les sources autorisées de cette démo.",
+  "demoFilmCandidateObservation-partial":
+    "Observation partielle : certaines sources de démo sont indisponibles.",
+  "demoFilmCandidateObservation-unavailable":
+    "Observation indisponible : aucune source de démo n’a pu être lue.",
+  "demoFilmCandidateObservation-expired":
+    "Observation périmée : les anciens candidats ne sont pas affichés.",
+  demoFilmCandidateSources: "État des sources de candidats fictifs",
+  demoFilmCandidateObservedEmpty: "Source observée, aucun candidat fictif",
+  demoFilmCandidateObservedCount: "Candidats fictifs observés : {{value}}",
+  demoFilmCandidateSourceExpired: "Observation périmée",
+  demoFilmCandidateSourceUnavailable: "Source indisponible",
   demoFilmCandidateComparison: "Comparer avec des candidats fictifs",
   demoFilmCandidateNote:
     "Les candidats sont des exemples de démonstration. Aucun indexeur interrogé, aucun téléchargement.",
