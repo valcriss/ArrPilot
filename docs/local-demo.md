@@ -411,6 +411,18 @@ La démo compare des données fictives : si les deux tailles sont renseignées,
 l'écart signé vaut taille annoncée moins taille déclarée du fichier. Le MCP
 garde les octets exacts et ne déduit jamais une taille de la résolution.
 
+Le candidat fictif peut annoncer des codes de langue, distincts des codes
+signalés par Radarr sur les pistes du fichier existant. Les codes sont rapprochés
+à l’identique après normalisation de casse, sans synonymes ni déduction depuis
+un titre. `null` signifie indisponible, `[]` sans code renseigné ; le
+recoupement n’est calculé que si les deux listes contiennent des codes. Le
+[champ natif de Radarr](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseResource.cs)
+est une liste de langues de sortie, pas une liste de pistes audio. Dans la démo,
+`radarr-west` illustre le rapprochement de `fra` avec une annonce `fra, eng`
+tandis qu’une autre piste du fichier a une langue inconnue. Ce rapprochement ne
+prouve ni la présence ni l’absence d’une piste chez le candidat et ne change
+pas sa décision.
+
 L'option `--episode-candidates` affiche le périmètre simulé des candidats
 pour un épisode Sonarr dans « Ouvrir les épisodes manquants » en cochant
 « Inclure les copies non éligibles », et dans `list_demo_missing_episodes`. Les champs du jeu de données reprennent

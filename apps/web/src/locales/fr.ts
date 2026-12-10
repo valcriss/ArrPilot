@@ -287,6 +287,14 @@ export default {
   demoFilmCandidatePresentSizeUnknown: "Taille du fichier non renseignée",
   demoFilmCandidateAdvertisedSize: "Taille annoncée : {{title}}",
   demoFilmCandidateAdvertisedSizeUnknown: "Taille annoncée non renseignée",
+  demoFilmCandidateFileAudio:
+    "Langues signalées sur les pistes du fichier : {{title}}",
+  demoFilmCandidateAdvertisedAudio:
+    "Langues annoncées par le candidat fictif : {{title}}",
+  demoFilmCandidateSharedAudio: "Codes signalés en commun : {{title}}",
+  demoFilmCandidateAudioUnknown: "information indisponible",
+  demoFilmCandidateAudioNone: "aucun code renseigné",
+  demoFilmCandidateAudioNoMatch: "aucun code identique",
   demoFilmCandidateSizeDelta: "Écart avec le fichier : {{title}}",
   demoFilmCandidateReplacementNote:
     "Une amélioration dans Arr peut remplacer le fichier présent. Cette comparaison ne fait aucun changement.",

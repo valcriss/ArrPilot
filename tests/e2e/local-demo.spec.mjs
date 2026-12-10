@@ -2054,6 +2054,15 @@ test("compares present copies without borrowing scores across Radarr sources", a
       "Taille du fichier non renseignée",
     );
     await expect(westCandidates).toContainText("Taille annoncée : 5 Gio");
+    await expect(westCandidates).toContainText(
+      "Langues signalées sur les pistes du fichier : fra",
+    );
+    await expect(westCandidates).toContainText(
+      "Langues annoncées par le candidat fictif : fra, eng",
+    );
+    await expect(westCandidates).toContainText(
+      "Codes signalés en commun : fra",
+    );
     await expect(westCandidates).not.toContainText("Écart avec le fichier");
     await expect(mainCandidates).toHaveCount(0);
     await filter.selectOption("all");
@@ -2167,7 +2176,15 @@ test("compares present copies without borrowing scores across Radarr sources", a
     expect(westGroup).toMatchObject({
       presentSizeBytes: null,
       candidates: [
-        { advertisedSizeBytes: 5 * 1024 ** 3, sizeDeltaBytes: null },
+        {
+          advertisedSizeBytes: 5 * 1024 ** 3,
+          sizeDeltaBytes: null,
+          audioLanguages: {
+            presentReported: ["fra"],
+            candidateAdvertised: ["fra", "eng"],
+            sharedReported: ["fra"],
+          },
+        },
       ],
     });
     const compatible = (await readCandidateTool(request, demo, {}))

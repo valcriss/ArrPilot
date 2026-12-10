@@ -385,6 +385,7 @@ async function serveFixture({
                     {
                       id: "candidate-1",
                       size: 8 * 1024 ** 3,
+                      advertisedAudioLanguages: null,
                       resolution: 2160,
                       customFormatScore: -40,
                       decision: "rejected",
@@ -393,6 +394,7 @@ async function serveFixture({
                     {
                       id: "candidate-2",
                       size: 3 * 1024 ** 3,
+                      advertisedAudioLanguages: [],
                       resolution: 1080,
                       customFormatScore: 25,
                       decision: "approved",
@@ -404,6 +406,7 @@ async function serveFixture({
                     {
                       id: "candidate-1",
                       size: 5 * 1024 ** 3,
+                      advertisedAudioLanguages: ["FRA", "eng"],
                       resolution: null,
                       customFormatScore: null,
                       decision: "unknown",

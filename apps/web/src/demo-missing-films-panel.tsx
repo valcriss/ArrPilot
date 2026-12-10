@@ -1084,6 +1084,47 @@ function FilmCandidateComparison({
                       )}
                     </p>
                   )}
+                  {candidate.audioLanguages && (
+                    <div>
+                      <p>
+                        {t("demoFilmCandidateFileAudio", {
+                          title:
+                            candidate.audioLanguages.presentReported?.join(
+                              ", ",
+                            ) ||
+                            t(
+                              candidate.audioLanguages.presentReported === null
+                                ? "demoFilmCandidateAudioUnknown"
+                                : "demoFilmCandidateAudioNone",
+                            ),
+                        })}
+                      </p>
+                      <p>
+                        {t("demoFilmCandidateAdvertisedAudio", {
+                          title:
+                            candidate.audioLanguages.candidateAdvertised?.join(
+                              ", ",
+                            ) ||
+                            t(
+                              candidate.audioLanguages.candidateAdvertised ===
+                                null
+                                ? "demoFilmCandidateAudioUnknown"
+                                : "demoFilmCandidateAudioNone",
+                            ),
+                        })}
+                      </p>
+                      {candidate.audioLanguages.sharedReported !== null && (
+                        <p>
+                          {t("demoFilmCandidateSharedAudio", {
+                            title:
+                              candidate.audioLanguages.sharedReported.join(
+                                ", ",
+                              ) || t("demoFilmCandidateAudioNoMatch"),
+                          })}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {candidate.reasons && candidate.reasons.length > 0 && (
                     <p>
                       {candidate.reasons

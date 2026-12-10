@@ -282,6 +282,13 @@ export default {
   demoFilmCandidatePresentSizeUnknown: "File size not reported",
   demoFilmCandidateAdvertisedSize: "Advertised size: {{title}}",
   demoFilmCandidateAdvertisedSizeUnknown: "Advertised size not reported",
+  demoFilmCandidateFileAudio: "Languages reported for file tracks: {{title}}",
+  demoFilmCandidateAdvertisedAudio:
+    "Languages advertised by the synthetic candidate: {{title}}",
+  demoFilmCandidateSharedAudio: "Shared reported codes: {{title}}",
+  demoFilmCandidateAudioUnknown: "information unavailable",
+  demoFilmCandidateAudioNone: "no codes reported",
+  demoFilmCandidateAudioNoMatch: "no identical codes",
   demoFilmCandidateSizeDelta: "Difference from file: {{title}}",
   demoFilmCandidateReplacementNote:
     "An upgrade in Arr can replace the present file. This comparison makes no changes.",
