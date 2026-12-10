@@ -825,6 +825,7 @@ async function serveFixture({
           () => readMissingEpisodes(userId),
           compareCopies ? (input) => readReleasePage(userId, input) : undefined,
           calendar ? () => readCalendar(userId) : undefined,
+          calendar ? () => readComparisonHistory(userId) : undefined,
         ),
       );
     }

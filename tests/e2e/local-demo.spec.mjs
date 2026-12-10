@@ -3947,6 +3947,8 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         args,
         "preview_demo_notification_digest",
       );
+    const history = (args, account = demo) =>
+      readCandidateTool(request, account, args, "get_demo_comparison_history");
     const digestPanel = (target) =>
       panel(target).getByRole("region", { name: "Aperçu du récapitulatif" });
     const previewButton = (target) =>
@@ -3996,6 +3998,24 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect((await request.get(readPath)).status()).toBe(401);
     const adminMarks = await (await page.request.get(readPath)).json();
     expect(adminMarks.marks).toHaveLength(3);
+    expect((await history({})).structuredContent).toEqual({
+      history: adminMarks.history,
+    });
+    const initialRow = adminMarks.history[0];
+    const east = initialRow.sources.find(({ id }) => id === "sonarr-east");
+    expect(
+      (await history({ source: "sonarr-east", limit: 1 })).structuredContent
+        .history,
+    ).toEqual([{ ...initialRow, sources: [east] }]);
+    for (const invalid of [
+      { limit: 0 },
+      { limit: 6 },
+      { limit: 1.5 },
+      { source: "Sonarr Est" },
+      { owner: "fixture-admin" },
+    ])
+      expect((await history(invalid))?.structuredContent).toBeUndefined();
+
     expect(adminMarks.marks.every(({ read }) => read === false)).toBe(true);
     await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
     const comparison = (target) =>
@@ -4361,6 +4381,15 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect(
       (await (await limited.request.get(readPath)).json()).history,
     ).toEqual([]);
+    expect((await history({}, observer)).structuredContent).toEqual({
+      history: [],
+    });
+    expect(
+      (await history({ source: "sonarr-east" }, observer)).structuredContent,
+    ).toEqual(
+      (await history({ source: "absent-source" }, observer)).structuredContent,
+    );
+
     await agendaJump(beforeRevocation).click();
     await expect(agendaTarget(beforeRevocation)).toContainText(
       agendaUnavailable,
@@ -4499,6 +4528,13 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect((await capture("restore")).status()).toBe(204);
     const afterTwo = await freshHistory();
     expect(afterTwo).toHaveLength(1);
+    expect((await history({}, observer)).structuredContent).toEqual({
+      history: afterTwo,
+    });
+    expect((await history({ limit: 1 })).structuredContent.history).toEqual(
+      (await (await page.request.get(readPath)).json()).history.slice(0, 1),
+    );
+
     expect(afterTwo[0].sources).toEqual([
       { id: "sonarr-east", counts: { changes: 0, files: 0 } },
     ]);

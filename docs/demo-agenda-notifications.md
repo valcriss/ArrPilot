@@ -42,8 +42,10 @@ Si tu utilises un client MCP local, connecte-le au `mcpUrl` avec le jeton
 de fixture du même compte. À l’étape 2, compare les résultats de
 `get_demo_notifications` et de `preview_demo_notification_digest` avec
 `{"source":"sonarr-east","kind":"schedule-changed"}` : une observation,
-un exemple relatif à S01E02, le même changement de date. Ces lectures ne
-marquent rien et ne simulent ni n’envoient de récapitulatif.
+un exemple relatif à S01E02, le même changement de date. Ouvre aussi **Historique des comparaisons** et appelle
+`get_demo_comparison_history` avec `{"source":"sonarr-east","limit":1}` :
+la source a un horaire modifié et un fichier apparu dans ce relevé.
+Ces lectures ne marquent rien et ne simulent ni n’envoient de récapitulatif.
 
 ## Preuves et limites
 

@@ -1,3 +1,6 @@
+import { isDemoBroadcastInstant } from "./demo-calendar-time.js";
+import { demoSourceIdPattern, maxDemoSources } from "./demo-library.js";
+
 export const demoComparisonHistoryLimit = 5;
 
 type Counts = { changes: number; files: number };
@@ -26,13 +29,10 @@ export function readDemoComparisonHistory(
       !integer(generation) ||
       generation === 0 ||
       generation >= previous ||
-      typeof checkedAt !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(checkedAt) ||
-      !Number.isFinite(Date.parse(checkedAt)) ||
-      new Date(checkedAt).toISOString() !== checkedAt ||
+      !isDemoBroadcastInstant(checkedAt) ||
       !Array.isArray(sources) ||
       sources.length === 0 ||
-      sources.length > 12
+      sources.length > maxDemoSources
     )
       return null;
     const rows: DemoComparison["sources"] = [];
@@ -42,7 +42,7 @@ export function readDemoComparisonHistory(
       const { id, counts } = row;
       if (
         typeof id !== "string" ||
-        !/^[a-z0-9-]{1,48}$/u.test(id) ||
+        !demoSourceIdPattern.test(id) ||
         ids.has(id)
       )
         return null;

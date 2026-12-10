@@ -1,5 +1,8 @@
 import {
   demoCalendarKinds,
+  demoComparisonHistoryLimit,
+  readDemoComparisonHistory,
+  type DemoComparison,
   demoInboxKinds,
   maxDemoDigestExamples,
   summarizeDemoObservationDigest,
@@ -134,6 +137,22 @@ const query = z
   );
 
 const count = z.int().nonnegative();
+const historyItem = z.strictObject({
+  generation: z.int().positive(),
+  checkedAt: z.string().refine(isDemoBroadcastInstant),
+  sources: z
+    .array(
+      z.strictObject({
+        id: source,
+        counts: z.strictObject({ changes: count, files: count }).nullable(),
+      }),
+    )
+    .min(1)
+    .max(maxDemoSources),
+});
+const historyOutput = z.strictObject({
+  history: z.array(historyItem).max(demoComparisonHistoryLimit),
+});
 const statsOutput = z.strictObject({
   asOf: day,
   coverage: z.enum(demoCalendarCoverageStates),
@@ -239,6 +258,8 @@ function asResult<T extends Record<string, unknown>>(value: T) {
 export function registerDemoCalendar(
   server: McpServer,
   read: () => DemoCalendar | null | Promise<DemoCalendar | null>,
+  readHistory?: () =>
+    DemoComparison[] | null | Promise<DemoComparison[] | null>,
 ) {
   async function selected({
     period,
@@ -347,4 +368,36 @@ export function registerDemoCalendar(
           );
     },
   );
+  if (readHistory !== undefined)
+    server.registerTool(
+      "get_demo_comparison_history",
+      {
+        description:
+          "Read up to five recent synthetic comparison summaries, newest first, from the same authorized history as the demo Notifications screen. Only aggregate counts by source are returned. Counts are null for a source without a comparable pair; zero counts mean a valid comparison found no changes. The optional source and limit select within the visible history only. An empty history makes no claim about unavailable or unauthorized sources. The UTC timestamp is when the reading was captured, not a release date. No titles, secrets, persistence, real services or writes.",
+        inputSchema: z.strictObject({
+          source: source.optional(),
+          limit: z.int().min(1).max(demoComparisonHistoryLimit).optional(),
+        }),
+        outputSchema: historyOutput,
+        annotations: {
+          ...annotations,
+          title: "Read synthetic comparison history",
+        },
+      },
+      async ({ source: selected, limit = demoComparisonHistoryLimit }) => {
+        const current = readDemoComparisonHistory(await readHistory());
+        if (current === null)
+          return toolError("Demo comparison history unavailable.");
+        const history =
+          selected === undefined
+            ? current
+            : current.flatMap((entry) => {
+                const sources = entry.sources.filter(
+                  ({ id }) => id === selected,
+                );
+                return sources.length === 0 ? [] : [{ ...entry, sources }];
+              });
+        return asResult({ history: history.slice(0, limit) });
+      },
+    );
 }

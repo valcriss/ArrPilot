@@ -617,8 +617,13 @@ résumés, tous contenus, par source. Un zéro signifie qu’une comparaison a
 eu lieu sans changement ; une source indisponible ne donne pas de total.
 Les droits sont relus à chaque consultation. Une source réaccordée attend
 deux nouveaux relevés et ne récupère pas ses anciens résumés. L’historique
-ne garde ni titre ni jeton ; il n’apparaît pas dans le MCP et disparaît à
-l’arrêt de la démo.
+ne garde ni titre ni jeton et disparaît à l’arrêt de la démo.
+`get_demo_comparison_history` renvoie les mêmes résumés en lecture seule,
+du plus récent au plus ancien. Les arguments optionnels `source` et
+`limit` (de 1 à 5) filtrent les résumés visibles. `counts: null` indique
+une comparaison impossible et `history: []` ne prouve aucun résultat
+pour les sources non visibles. `checkedAt` est l’instant UTC du relevé,
+pas une heure de diffusion ni d’arrivée de fichier.
 Le détail par source distingue l’absence de comparaison, une lecture
 partielle et une comparaison complète sans changement. La liste
 peut être filtrée par source ou type et **Relire les observations**
