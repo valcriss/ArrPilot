@@ -631,8 +631,9 @@ la démo résume uniquement la dernière paire et n’envoie rien.
 ### Vérifier le cycle d’un flux iCal privé dans la démo
 
 Le test Chromium de l’agenda vérifie un flux fictif de bout en bout
-sur le serveur de démo, uniquement sur `127.0.0.1` avec `--calendar`
-ou `--walkthrough`. Les routes suivantes sont absentes du serveur normal.
+sur le serveur de démo, uniquement sur `127.0.0.1` avec `--calendar`,
+`--walkthrough` ou `--calendar-storage`. Les routes suivantes sont absentes
+du serveur normal.
 Dans **Agenda**, ouvrir **Gérer les flux iCal**, sélectionner une
 source lisible et régler l’horizon et la durée de validité. Après création,
 **Vérifier la lecture locale** confirme l’accès sans télécharger de fichier ;
@@ -669,14 +670,19 @@ et lisible sans événement correspondant en fournit un. Les flux sont
 perdus à l’arrêt de la démo. Le test ne publie pas de lien et
 n’installe pas de véritable abonnement.
 
-Le scénario navigateur utilise encore la mémoire. Une variante SQLite
-isolée, testée directement sur le même service, ferme et rouvre le
-fichier de la fixture pour vérifier réglages, échéance, rotation et
-révocation. Seule l’empreinte du secret est enregistrée. Le test vérifie
-aussi qu’une seconde connexion ne peut pas écraser un changement déjà
-validé, et que reculer l’horloge ne rétablit pas un accès expiré.
-Cette variante n’est pas branchée au lancement normal ni à la démo
-navigateur ; aucune migration de l’installation n’est appliquée.
+Les profils habituels restent en mémoire. Le profil de test
+`--calendar-storage` utilise une SQLite temporaire, propre à l’exécution
+de la démo et supprimée à son arrêt normal. Il ne modifie pas la base
+d’authentification de la fixture ni celle d’une installation. Seule
+l’empreinte du secret est enregistrée.
+
+Un scénario Chromium dédié ferme et rouvre la connexion au fichier
+depuis le canal privé du harnais, puis vérifie dans l’Agenda les
+réglages et l’échéance, le rejet de l’ancien secret après
+remplacement, et la révocation. Il ne redémarre pas l’application
+entière. Aucune commande HTTP ou MCP de réouverture n’est exposée.
+Les tests du service vérifient aussi la concurrence entre deux
+connexions et le recul de l’horloge.
 
 ### Télécharger un fichier de calendrier
 
