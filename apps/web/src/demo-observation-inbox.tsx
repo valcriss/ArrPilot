@@ -208,6 +208,9 @@ export function DemoObservationInbox({
           refresh(true);
         }}
       />
+      {!loading && view !== null && view.history === null && (
+        <p role="status">{t("demoHistoryUnavailable")}</p>
+      )}
       {!loading && view?.history != null && (
         <details>
           <summary>{t("demoHistoryTitle")}</summary>

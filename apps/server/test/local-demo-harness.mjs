@@ -88,6 +88,7 @@ function openCalendarStorageFixture(cleanup) {
   let activeReceipts;
   let activeFlags;
   let activeHistory;
+  let historyPaused = false;
   function close() {
     activeStore = undefined;
     activeReceipts = undefined;
@@ -114,12 +115,15 @@ function openCalendarStorageFixture(cleanup) {
   reopen();
   return {
     reopen,
+    pauseHistory(paused) {
+      historyPaused = paused;
+    },
     history: {
       record(entry) {
-        return activeHistory?.record(entry) ?? false;
+        return !historyPaused && (activeHistory?.record(entry) ?? false);
       },
       read() {
-        return activeHistory?.read() ?? null;
+        return historyPaused ? null : (activeHistory?.read() ?? null);
       },
     },
     flags: {
@@ -453,10 +457,13 @@ async function serveFixture({
       const grant = await lease.readArrReadScope(userId);
       if (grant === null) return null;
       if (userId === observer.id && revision !== observerAccessRevision)
-        return [];
-      return comparisonHistory.read(
-        new Set(grant),
-        userId === observer.id ? observerHistorySince : new Map(),
+        return null;
+      if (grant.length === 0) return [];
+      return (
+        comparisonHistory.read(
+          new Set(grant),
+          userId === observer.id ? observerHistorySince : new Map(),
+        ) ?? "unavailable"
       );
     }
 
@@ -809,6 +816,14 @@ async function serveFixture({
             process.send("fixture-calendar-store-unavailable");
           }
         }
+        if (
+          calendarPersistence &&
+          (message === "pause-fixture-history" ||
+            message === "resume-fixture-history")
+        ) {
+          calendarPersistence.pauseHistory(message === "pause-fixture-history");
+          process.send("fixture-history-mode-changed");
+        }
         if (message === "disable-fixture-observer") {
           withDb((db) =>
             db
@@ -839,7 +854,12 @@ async function serveFixture({
           () => readMissingEpisodes(userId),
           compareCopies ? (input) => readReleasePage(userId, input) : undefined,
           calendar ? () => readCalendar(userId) : undefined,
-          calendar ? () => readComparisonHistory(userId) : undefined,
+          calendar
+            ? async () => {
+                const history = await readComparisonHistory(userId);
+                return history === "unavailable" ? null : history;
+              }
+            : undefined,
         ),
       );
     }

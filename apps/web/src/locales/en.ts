@@ -251,6 +251,8 @@ export default {
   demoHistoryTitle: "Comparison history",
   demoHistoryNote:
     "Up to five recent demo readings, across all content. These summaries disappear when the demo stops.",
+  demoHistoryUnavailable:
+    "Comparison history is unavailable. Recent observations are still visible.",
   demoHistoryEmpty: "No accessible readings.",
   demoHistoryReading: "Reading",
   demoHistoryUncompared: "Comparison unavailable",
