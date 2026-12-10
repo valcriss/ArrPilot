@@ -36,11 +36,13 @@ export function DemoCataloguePanel({
   kind,
   multisource = false,
   onMissingEpisodes,
+  onOpenAgenda,
 }: {
   t: Copy;
   query: string;
   kind: "series" | "movies";
   multisource?: boolean;
+  onOpenAgenda?: ((selection: DemoSeriesSelection) => void) | undefined;
   onMissingEpisodes?: ((selection: DemoSeriesSelection) => void) | undefined;
 }) {
   const movies = kind === "movies";
@@ -173,6 +175,24 @@ export function DemoCataloguePanel({
                   <strong>{row.title}</strong>
                   <small>{row.year}</small>
                   {row.source && <small>{row.source}</small>}
+                  {!movies && row.source !== undefined && onOpenAgenda && (
+                    <button
+                      className="link demo-series-shortcut"
+                      type="button"
+                      aria-label={t("demoCalendarSeriesShortcutLabel", {
+                        title: row.title + " · " + row.source + " · #" + row.id,
+                      })}
+                      onClick={() => {
+                        if (row.source !== undefined)
+                          onOpenAgenda({
+                            source: row.source,
+                            seriesId: row.id,
+                          });
+                      }}
+                    >
+                      {t("demoCalendarSeriesShortcut")}
+                    </button>
+                  )}
                   {row.source !== undefined && onMissingEpisodes && (
                     <button
                       className="link demo-series-shortcut"

@@ -378,6 +378,8 @@ export default {
   demoCalendarType: "Type d’événement",
   demoCalendarFrom: "Du",
   demoCalendarTo: "Au",
+  demoCalendarSeriesShortcut: "Voir dans l’Agenda",
+  demoCalendarSeriesShortcutLabel: "Voir dans l’Agenda : {{title}}",
   demoCalendarSeries: "Série",
   demoCalendarAllSeries: "Toutes les séries",
   demoCalendarSeriesUnavailable: "Série indisponible dans cette vue",

@@ -537,6 +537,11 @@ copies restent détaillées par instance. Seuls les contenus surveillés
 apparaissent par défaut. Une panne ou une lecture partielle est signalée
 sans transformer l’inconnu en absence de fichier.
 
+Depuis le catalogue **Séries**, **Voir dans l’Agenda** ouvre directement la
+sélection de la ligne. L’Agenda relit les droits et n’ouvre pas d’autre
+copie si celle-ci n’est plus visible. Pour revenir à la vue sans filtre de
+série, choisis **Toutes les séries** ou ouvre **Agenda** dans le menu.
+
 Le filtre **Série** vise la copie d’une seule instance Sonarr. Le titre
 est accompagné de la source et du numéro natif pour lever les homonymies.
 Une copie absente ou ambiguë ne bascule pas sur une autre série. Ce filtre
