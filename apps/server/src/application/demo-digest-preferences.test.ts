@@ -17,6 +17,7 @@ const calendar = (sources: DemoCalendar["sources"]): DemoCalendar => ({
   sources,
   events: [],
 });
+const simulated = () => Date.UTC(2026, 11, 10, 13, 15);
 const selection = {
   source: east.id,
   cadence: "weekly",
@@ -27,17 +28,23 @@ const selection = {
 
 test("settings are isolated by fixture account and lost grants do not fall back to another source", async () => {
   let visible = calendar([east]);
-  const preferences = createDemoDigestPreferences(async (owner) =>
-    owner === "test-observer"
-      ? visible
-      : owner === "test-admin"
-        ? calendar([east, west])
-        : null,
+  const preferences = createDemoDigestPreferences(
+    async (owner) =>
+      owner === "test-observer"
+        ? visible
+        : owner === "test-admin"
+          ? calendar([east, west])
+          : null,
+    simulated,
   );
   expect((await preferences.read("test-observer"))?.preference).toBeNull();
   expect(await preferences.save("test-observer", selection)).toEqual({
     sources: [east.id],
     selectionUnavailable: false,
+    simulation: {
+      referenceAt: "2026-12-10T13:15:00.000Z",
+      nextAt: "2026-12-14T06:45:00.000Z",
+    },
     preference: selection,
   });
   expect((await preferences.read("test-admin"))?.preference).toBeNull();
@@ -53,12 +60,16 @@ test("settings are isolated by fixture account and lost grants do not fall back 
     sources: [west.id],
     selectionUnavailable: true,
     preference: null,
+    simulation: null,
   });
   expect(await preferences.read("disabled")).toBeNull();
 });
 
 test("rejects malformed or out-of-range settings and does not change a saved selection", async () => {
-  const preferences = createDemoDigestPreferences(async () => calendar([east]));
+  const preferences = createDemoDigestPreferences(
+    async () => calendar([east]),
+    simulated,
+  );
   expect(await preferences.save("test", selection)).not.toBeNull();
   for (const invalid of [
     [],

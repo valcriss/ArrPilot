@@ -96,6 +96,7 @@ export function DemoObservationInbox({
     <Panel title={t("demoInboxTitle")} note={t("demoInboxNote")}>
       <DemoDigestPreferencePanel
         t={t}
+        locale={locale}
         apply={(preference) => {
           setSource(preference.source);
           setKind(preference.kind === "all" ? undefined : preference.kind);

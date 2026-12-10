@@ -8,22 +8,49 @@ import {
   type DemoDigestPreference,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
-import type { Copy } from "./i18n";
+import type { Copy, Locale } from "./i18n";
 
 type Response = {
   csrf: string;
   sources: string[];
   preference: DemoDigestPreference | null;
   selectionUnavailable: boolean;
+  simulation: { referenceAt: string; nextAt: string | null } | null;
 };
+
+function isoInstant(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value
+  );
+}
+
+function readSimulation(
+  input: unknown,
+  preference: DemoDigestPreference | null,
+): Response["simulation"] {
+  if (input === null) return null;
+  if (typeof input !== "object" || input === null || preference === null)
+    throw new Error("Invalid simulation");
+  const { referenceAt, nextAt } = input as Record<string, unknown>;
+  if (
+    !isoInstant(referenceAt) ||
+    (nextAt !== null &&
+      (!isoInstant(nextAt) ||
+        nextAt <= referenceAt ||
+        preference.cadence === "off"))
+  )
+    throw new Error("Invalid simulation date");
+  return { referenceAt, nextAt };
+}
 
 function readResponse(value: unknown): Response {
   if (typeof value !== "object" || value === null)
     throw new Error("Missing preference");
-  const { csrf, sources, preference, selectionUnavailable } = value as Record<
-    string,
-    unknown
-  >;
+  const { csrf, sources, preference, selectionUnavailable, simulation } =
+    value as Record<string, unknown>;
   const parsed = readDemoDigestPreference(preference);
   if (
     typeof csrf !== "string" ||
@@ -39,7 +66,13 @@ function readResponse(value: unknown): Response {
     (selectionUnavailable && parsed !== null)
   )
     throw new Error("Invalid preference");
-  return { csrf, sources, preference: parsed, selectionUnavailable };
+  return {
+    csrf,
+    sources,
+    preference: parsed,
+    selectionUnavailable,
+    simulation: readSimulation(simulation, parsed),
+  };
 }
 
 const fetchOptions = {
@@ -51,9 +84,11 @@ const fetchOptions = {
 
 export function DemoDigestPreferencePanel({
   t,
+  locale,
   apply,
 }: {
   t: Copy;
+  locale: Locale;
   apply: (preference: DemoDigestPreference) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -72,16 +107,18 @@ export function DemoDigestPreferencePanel({
       >
         {t(open ? "demoDigestSettingsClose" : "demoDigestSettingsOpen")}
       </button>
-      {open && <PreferenceForm t={t} apply={apply} />}
+      {open && <PreferenceForm t={t} locale={locale} apply={apply} />}
     </section>
   );
 }
 
 function PreferenceForm({
   t,
+  locale,
   apply,
 }: {
   t: Copy;
+  locale: Locale;
   apply: (preference: DemoDigestPreference) => void;
 }) {
   const [data, setData] = useState<Response | null>(null);
@@ -168,8 +205,42 @@ function PreferenceForm({
     "schedule-changed": t("demoInboxSchedule"),
     "file-appeared": t("demoInboxFile"),
   };
+  const projection = data?.simulation;
+  const zone = data?.preference?.zone;
+  const format =
+    zone === undefined
+      ? null
+      : new Intl.DateTimeFormat(locale === "fr" ? "fr-FR" : "en-GB", {
+          timeZone: zone,
+          dateStyle: "long",
+          timeStyle: "short",
+        });
   return (
     <>
+      {projection != null && format !== null && (
+        <div role="group" aria-label={t("demoDigestProjection")}>
+          <p>
+            {t("demoDigestReference")}{" "}
+            <time dateTime={projection.referenceAt}>
+              {format.format(new Date(projection.referenceAt))}
+            </time>{" "}
+            ({zone})
+          </p>
+          <p>
+            {projection.nextAt === null ? (
+              t("demoDigestNoOccurrence")
+            ) : (
+              <>
+                {t("demoDigestNextOccurrence")}{" "}
+                <time dateTime={projection.nextAt}>
+                  {format.format(new Date(projection.nextAt))}
+                </time>{" "}
+                ({zone})
+              </>
+            )}
+          </p>
+        </div>
+      )}
       {busy && <p role="status">{t("demoWorksLoading")}</p>}
       {message === "error" && (
         <p role="alert">{t("demoDigestSettingsError")}</p>

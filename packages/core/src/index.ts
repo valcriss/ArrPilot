@@ -232,3 +232,4 @@ export {
   readDemoDigestPreference,
   type DemoDigestPreference,
 } from "./demo-digest-preference.js";
+export { projectDemoDigestOccurrence } from "./demo-digest-occurrence.js";

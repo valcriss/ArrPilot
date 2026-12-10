@@ -636,7 +636,13 @@ serveur. **Prévisualiser la sélection enregistrée** relit les droits
 et applique le filtre sauvegardé à la dernière paire. Si la source
 n’est plus autorisée, la sélection est indiquée comme indisponible
 et l’aperçu ne s’élargit pas à d’autres sources. Ni envoi, ni
-programmation réelle, ni modification via MCP.
+programmation réelle, ni modification via MCP. L’échéance affichée
+est une projection depuis l’horloge fixe de la démo, dans le fuseau
+enregistré. Elle est quotidienne ou hebdomadaire le lundi local, et
+ne paraît pas si la source est révoquée. Une heure locale inexistante
+au printemps est sautée ; si l’heure se répète à l’automne, seule
+sa première occurrence compte. Le mode **Aucune** ne projette pas
+de prochaine échéance.
 
 ### Vérifier le cycle d’un flux iCal privé dans la démo
 
