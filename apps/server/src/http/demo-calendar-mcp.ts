@@ -1,6 +1,8 @@
 import {
   demoCalendarKinds,
   demoInboxKinds,
+  maxDemoDigestExamples,
+  summarizeDemoObservationDigest,
   demoInboxCoverageStates,
   projectDemoObservationInbox,
   demoCalendarMilestones,
@@ -176,30 +178,52 @@ const schedule = z.strictObject({
   date: day,
   broadcastAt: z.string().refine(isDemoBroadcastInstant).nullable(),
 });
+const inboxSources = z
+  .array(
+    z.strictObject({
+      id: source,
+      kind: z.enum(["sonarr", "radarr"]),
+      status: z.enum(demoCalendarSourceStates),
+      compared: z.boolean(),
+    }),
+  )
+  .max(maxDemoSources);
+const observation = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("file-appeared"), ...inboxMedia }),
+  z.strictObject({
+    kind: z.literal("schedule-changed"),
+    ...inboxMedia,
+    eventKind: kind,
+    before: schedule,
+    after: schedule,
+  }),
+]);
+const inboxFilters = {
+  source: source.optional(),
+  kind: z.enum(demoInboxKinds).optional(),
+  includeUnmonitored: z.boolean().optional(),
+};
 const inboxOutput = z.strictObject({
   coverage: z.enum(demoInboxCoverageStates),
-  sources: z
+  sources: inboxSources,
+  items: z.array(observation),
+});
+const digestOutput = z.strictObject({
+  basis: z.literal("latest-comparable-pair"),
+  coverage: z.enum(demoInboxCoverageStates),
+  sources: inboxSources,
+  total: count.nullable(),
+  omittedExamples: count,
+  groups: z
     .array(
       z.strictObject({
-        id: source,
-        kind: z.enum(["sonarr", "radarr"]),
-        status: z.enum(demoCalendarSourceStates),
-        compared: z.boolean(),
+        source,
+        kind: z.enum(demoInboxKinds),
+        count,
+        examples: z.array(observation).max(maxDemoDigestExamples),
       }),
     )
-    .max(maxDemoSources),
-  items: z.array(
-    z.discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("file-appeared"), ...inboxMedia }),
-      z.strictObject({
-        kind: z.literal("schedule-changed"),
-        ...inboxMedia,
-        eventKind: kind,
-        before: schedule,
-        after: schedule,
-      }),
-    ]),
-  ),
+    .max(maxDemoSources * demoInboxKinds.length),
 });
 
 function toolError(text: string) {
@@ -282,11 +306,7 @@ export function registerDemoCalendar(
     {
       description:
         "Read internal notices derived only from the last two complete, authorized synthetic observations for each source. Schedule changes and newly observed files are distinct, deduplicated and not delivered. Filters are source, notice kind, and optional unmonitored items. Sources may be awaiting a second complete observation, partial, unavailable, or outside the selected scope; an empty selection is not evidence that unavailable sources had no changes. No marks, history, schedules or sends.",
-      inputSchema: z.strictObject({
-        source: source.optional(),
-        kind: z.enum(demoInboxKinds).optional(),
-        includeUnmonitored: z.boolean().optional(),
-      }),
+      inputSchema: z.strictObject(inboxFilters),
       outputSchema: inboxOutput,
       annotations: {
         ...annotations,
@@ -298,6 +318,33 @@ export function registerDemoCalendar(
       return current === null
         ? toolError("Demo notifications unavailable.")
         : asResult(projectDemoObservationInbox(current, filter));
+    },
+  );
+  server.registerTool(
+    "preview_demo_notification_digest",
+    {
+      description:
+        "Preview a read-only digest of this account's selected synthetic observations from the latest comparable pair, not a calendar day or week. Counts are for all observed notices; only examples are capped and distributed across type/source groups. A null total means there was no usable comparison. No persistence, scheduling, recipient, or delivery.",
+      inputSchema: z.strictObject({
+        ...inboxFilters,
+        exampleLimit: z.int().min(0).max(maxDemoDigestExamples).optional(),
+      }),
+      outputSchema: digestOutput,
+      annotations: {
+        ...annotations,
+        title: "Preview a synthetic notification digest",
+      },
+    },
+    async ({ exampleLimit, ...filter }) => {
+      const current = await read();
+      return current === null
+        ? toolError("Demo notifications unavailable.")
+        : asResult(
+            summarizeDemoObservationDigest(
+              projectDemoObservationInbox(current, filter),
+              exampleLimit,
+            ),
+          );
     },
   );
 }

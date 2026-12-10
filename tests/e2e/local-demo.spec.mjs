@@ -3661,6 +3661,17 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     };
     const notifications = (args, account = demo) =>
       readCandidateTool(request, account, args, "get_demo_notifications");
+    const preview = (args, account = demo) =>
+      readCandidateTool(
+        request,
+        account,
+        args,
+        "preview_demo_notification_digest",
+      );
+    const digestPanel = (target) =>
+      panel(target).getByRole("region", { name: "Aperçu du récapitulatif" });
+    const previewButton = (target) =>
+      nav(target, "Prévisualiser le récapitulatif");
     async function login(target, user) {
       await target.goto(demo.url);
       await target.getByLabel("Adresse e-mail").fill(user.email);
@@ -3719,6 +3730,47 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         after: { date: "2026-12-13" },
       },
     ]);
+    await previewButton(page).click();
+    await expect(digestPanel(page)).toContainText("Total observé: 3");
+    await expect(digestPanel(page)).toContainText(
+      "Observations sans exemple affiché: 1",
+    );
+    await expect(
+      digestPanel(page).getByRole("list", { name: "Exemples", exact: true }),
+    ).toHaveCount(2);
+    const allPreview = (await preview({})).structuredContent;
+    expect(allPreview).toMatchObject({
+      basis: "latest-comparable-pair",
+      coverage: "partial",
+      total: 3,
+      omittedExamples: 1,
+      groups: [
+        {
+          source: "sonarr-east",
+          kind: "schedule-changed",
+          count: 1,
+          examples: [{ episode: 2 }],
+        },
+        {
+          source: "radarr-west",
+          kind: "file-appeared",
+          count: 1,
+          examples: [{ mediaId: 71 }],
+        },
+        {
+          source: "sonarr-east",
+          kind: "file-appeared",
+          count: 1,
+          examples: [],
+        },
+      ],
+    });
+    expect((await preview({ exampleLimit: 9 })).isError).toBe(true);
+    const countsOnly = (await preview({ exampleLimit: 0 })).structuredContent;
+    expect(countsOnly.total).toBe(3);
+    expect(
+      countsOnly.groups.every(({ examples }) => examples.length === 0),
+    ).toBe(true);
     const source = panel(page).getByRole("combobox", { name: "Source" });
     await source.selectOption("sonarr-offline");
     await expect(panel(page)).toContainText("Comparaison indisponible");
@@ -3726,6 +3778,9 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect(
       (await notifications({ source: "sonarr-offline" })).structuredContent,
     ).toMatchObject({ coverage: "unavailable", items: [] });
+    expect(
+      (await preview({ source: "sonarr-offline" })).structuredContent,
+    ).toMatchObject({ coverage: "unavailable", total: null, groups: [] });
     await source.selectOption("sonarr-east");
     const kind = panel(page).getByRole("combobox", {
       name: "Type d’observation",
@@ -3738,6 +3793,13 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         .structuredContent.items,
     ).toMatchObject([{ kind: "schedule-changed", source: "sonarr-east" }]);
 
+    await expect(digestPanel(page)).toHaveCount(0);
+    await previewButton(page).click();
+    await expect(digestPanel(page)).toContainText("Total observé: 1");
+    expect(
+      (await preview({ source: "sonarr-east", kind: "schedule-changed" }))
+        .structuredContent,
+    ).toMatchObject({ coverage: "complete", total: 1, omittedExamples: 0 });
     observerContext = await browser.newContext();
     const limited = await observerContext.newPage();
     await login(limited, demo.fixtureObserver);
@@ -3747,6 +3809,9 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       (await notifications({ source: "radarr-west" }, observer))
         .structuredContent,
     ).toEqual({ coverage: "no-sources", sources: [], items: [] });
+    await previewButton(limited).click();
+    await expect(digestPanel(limited)).toContainText("Total observé: 2");
+    await expect(digestPanel(limited)).not.toContainText("radarr-west");
     const { csrf } = await (
       await page.request.get(demo.url + "/api/v1/demo/instance-drafts")
     ).json();
@@ -3758,7 +3823,24 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         })
       ).status(),
     ).toBe(204);
-    await nav(limited, "Relire les observations").click();
+    // The preview and list were already on screen before the rights change.
+    const rechecked = limited.waitForResponse(
+      demo.url + "/api/v1/demo/library/calendar",
+    );
+    await previewButton(limited).click();
+    expect((await rechecked).status()).toBe(200);
+    await expect(digestPanel(limited)).toContainText("Aucun total calculable.");
+    await expect(digestPanel(limited)).not.toContainText(
+      "Les Archives de l’Est",
+    );
+    expect((await preview({}, observer)).structuredContent).toEqual({
+      basis: "latest-comparable-pair",
+      coverage: "no-sources",
+      sources: [],
+      total: null,
+      omittedExamples: 0,
+      groups: [],
+    });
     await expect(items(limited)).toHaveCount(0);
     await expect(panel(limited)).toContainText(
       "Aucune source dans la sélection.",

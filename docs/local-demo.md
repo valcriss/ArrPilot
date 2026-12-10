@@ -617,6 +617,17 @@ vérifie de nouveau les droits. `get_demo_notifications` effectue
 la même lecture avec `source`, `kind` (`schedule-changed` ou
 `file-appeared`) et `includeUnmonitored`.
 
+**Prévisualiser le récapitulatif** relit l’observation et les droits
+avant d’afficher un aperçu regroupé par type et source. Il compte
+toutes les observations de la sélection, mais n’affiche que deux
+exemples au total par défaut, répartis entre les groupes. Un total
+nul signifie qu’aucune comparaison n’a été possible ; zéro signifie
+qu’aucun changement n’a été observé dans la couverture indiquée.
+`preview_demo_notification_digest` utilise les filtres de
+`get_demo_notifications` et accepte `exampleLimit` de 0 à 8.
+Aucun abonnement ni récapitulatif quotidien ou hebdomadaire :
+la démo résume uniquement la dernière paire et n’envoie rien.
+
 **Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
 droits et les observations auprès de l’API ; il n’exporte pas une ancienne
 liste affichée après une révocation. Les filtres courants sont réappliqués et
