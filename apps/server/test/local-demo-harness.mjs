@@ -19,6 +19,7 @@ import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
+import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private-calendar-feed.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
@@ -720,7 +721,12 @@ async function serveFixture({
       readMissingFilms,
       readMissingEpisodes,
       ...(compareCopies ? { readReleasePage } : {}),
-      ...(calendar ? { readCalendar } : {}),
+      ...(calendar
+        ? {
+            readCalendar,
+            calendarFeeds: createDemoPrivateCalendarFeeds({ readCalendar }),
+          }
+        : {}),
       fixtureObserverAccess,
       fixtureHealth,
       drafts: {

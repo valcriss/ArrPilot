@@ -26,6 +26,12 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const demo = JSON.parse(ready.value);
     const path = demo.url + "/api/v1/demo/series";
     const libraryPath = demo.url + "/api/v1/demo/library";
+    expect((await request.get(libraryPath + "/calendar-feeds")).status()).toBe(
+      404,
+    );
+    expect(
+      (await request.get(libraryPath + "/calendar-feed.ics")).status(),
+    ).toBe(404);
     const draftApi = demo.url + "/api/v1/demo/instance-drafts";
     const draftPage = demo.url + "/configuration/instances";
     expect((await request.get(draftApi)).status()).toBe(401);
@@ -3404,6 +3410,145 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       (await mcp({ source: "unknown" }, observer)).structuredContent,
     );
 
+    const feedsPath = calendar + "-feeds";
+    const feedPath = calendar + "-feed.ics";
+    const getFeed = (secret, url = feedPath) =>
+      request.get(url, {
+        headers: { Authorization: "Bearer " + secret },
+        maxRedirects: 0,
+      });
+    const selection = {
+      source: "sonarr-east",
+      horizonDays: 30,
+      lifetimeDays: 1,
+    };
+    const issue = { action: "issue", selection };
+    expect((await request.get(feedsPath)).status()).toBe(401);
+    expect((await page.request.get(feedPath)).status()).toBe(404);
+    const adminFeeds = await (await page.request.get(feedsPath)).json();
+    const observerFeeds = await (
+      await observerPage.request.get(feedsPath)
+    ).json();
+    expect(adminFeeds.feeds).toEqual([]);
+    expect(observerFeeds.feeds).toEqual([]);
+    const adminHeaders = {
+      Origin: demo.url,
+      "X-ArrPilot-Csrf": adminFeeds.csrf,
+    };
+    const observerHeaders = {
+      Origin: demo.url,
+      "X-ArrPilot-Csrf": observerFeeds.csrf,
+    };
+    expect(
+      (
+        await observerPage.request.post(feedsPath, {
+          headers: { Origin: demo.url },
+          data: issue,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await observerPage.request.post(feedsPath, {
+          headers: { "X-ArrPilot-Csrf": observerFeeds.csrf },
+          data: issue,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await observerPage.request.post(feedsPath, {
+          headers: adminHeaders,
+          data: issue,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await observerPage.request.post(feedsPath, {
+          headers: observerHeaders,
+          data: {
+            action: "issue",
+            selection: { ...selection, source: "radarr-main" },
+          },
+        })
+      ).status(),
+    ).toBe(409);
+    const created = await observerPage.request.post(feedsPath, {
+      headers: observerHeaders,
+      data: issue,
+    });
+    expect(created.status()).toBe(201);
+    expect(created.headers()["cache-control"]).toBe("no-store");
+    const {
+      id: observerFeedId,
+      secret: observerFeedSecret,
+      expiresAt,
+    } = await created.json();
+    expect(
+      typeof observerFeedSecret === "string" &&
+        observerFeedSecret.length === 43,
+    ).toBe(true);
+    const managed = await observerPage.request.get(feedsPath);
+    expect(managed.headers()["cache-control"]).toBe("no-store");
+    expect(
+      JSON.stringify(await managed.json()).includes(observerFeedSecret),
+    ).toBe(false);
+    expect((await managed.json()).feeds).toEqual([
+      { id: observerFeedId, selection, expiresAt },
+    ]);
+    expect((await (await page.request.get(feedsPath)).json()).feeds).toEqual(
+      [],
+    );
+    expect(
+      (
+        await page.request.post(feedsPath, {
+          headers: adminHeaders,
+          data: { action: "revoke", id: observerFeedId },
+        })
+      ).status(),
+    ).toBe(404);
+    const served = await getFeed(observerFeedSecret);
+    expect(served.status()).toBe(200);
+    expect(served.headers()["content-type"]).toBe(
+      "text/calendar; charset=utf-8",
+    );
+    expect(served.headers()["cache-control"]).toBe("no-store");
+    expect(served.headers()["referrer-policy"]).toBe("no-referrer");
+    expect(served.headers()["set-cookie"]).toBeUndefined();
+    const servedFile = (await served.text()).replaceAll("\r\n ", "");
+    expect(servedFile.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+    expect(servedFile.includes(observerFeedSecret)).toBe(false);
+    expect(servedFile).toContain("Les Archives de l’Est");
+    expect(servedFile).not.toMatch(
+      /sonarr-main|radarr-main|Un ciel de papier/u,
+    );
+    expect(
+      (await getFeed(observerFeedSecret, feedPath + "?preview=1")).status(),
+    ).toBe(404);
+
+    const otherFeed = await page.request.post(feedsPath, {
+      headers: adminHeaders,
+      data: {
+        action: "issue",
+        selection: { ...selection, source: "radarr-main" },
+      },
+    });
+    expect(otherFeed.status()).toBe(201);
+    const { id: adminFeedId, secret: adminFeedSecret } = await otherFeed.json();
+    expect((await getFeed(adminFeedSecret)).status()).toBe(200);
+    expect(
+      (
+        await page.request.post(feedsPath, {
+          headers: adminHeaders,
+          data: { action: "revoke", id: adminFeedId },
+        })
+      ).status(),
+    ).toBe(204);
+    const revoked = await getFeed(adminFeedSecret);
+    expect(revoked.status()).toBe(404);
+    expect(await revoked.text()).toBe("");
+
     const observerDownload = observerPage.waitForEvent("download");
     await exportButton(observerPanel).click();
     const observerFile = (
@@ -3549,6 +3694,12 @@ test("the local agenda separates dates and files with the same Web and MCP scope
         })
       ).status(),
     ).toBe(204);
+    const deniedAfterGrantChange = await getFeed(observerFeedSecret);
+    expect(deniedAfterGrantChange.status()).toBe(404);
+    expect(await deniedAfterGrantChange.text()).toBe("");
+    expect(
+      (await (await observerPage.request.get(feedsPath)).json()).feeds,
+    ).toEqual([]);
     // The old authorized rows are still visible. Re-reading in the export
     // must stop them being reused after the administrator revokes access.
     let downloadsAfterRevocation = 0;

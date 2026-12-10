@@ -628,19 +628,34 @@ qu’aucun changement n’a été observé dans la couverture indiquée.
 Aucun abonnement ni récapitulatif quotidien ou hebdomadaire :
 la démo résume uniquement la dernière paire et n’envoie rien.
 
-### Contrat de démo pour un futur flux iCal privé
+### Vérifier le cycle d’un flux iCal privé dans la démo
 
-Le prototype reste **hors transport** : aucun lien, écran, outil MCP
-ou client calendrier n’est raccordé. Les tests de
-`demo-private-calendar-feed.test.ts` exercent le parcours en mémoire :
-création sous un compte fictif, sélection bornée à 30, 90, 180 ou 365
-jours, lecture, changement de droits, révocation et expiration. Seul
-le secret émis une fois permet le rendu ; les listes et le fichier
-iCal ne le contiennent pas. Les droits sont relus à chaque rendu, sans
-ajouter les sources acquises après la création. Une lecture indisponible
+Le test Chromium de l’agenda vérifie un flux fictif de bout en bout
+sur le serveur de démo, uniquement sur `127.0.0.1` avec `--calendar`
+ou `--walkthrough`. Les routes suivantes sont absentes du serveur normal.
+Aucun écran, outil MCP ou client calendrier ne gère le flux.
+
+- `GET /api/v1/demo/library/calendar-feeds` liste les métadonnées des
+  flux visibles du compte connecté et fournit un jeton CSRF propre à ces routes.
+- Un `POST` sur ce chemin demande la création avec `action: "issue"`
+  et une `selection` (par exemple `source: "sonarr-east"`,
+  `horizonDays: 30`, `lifetimeDays: 1`), ou la révocation avec
+  `action: "revoke"` et l’`id`. Il faut la session, l’origine locale
+  exacte et l’en-tête `X-ArrPilot-Csrf`. Le secret n’est remis qu’à la
+  création et n’apparaît pas dans la liste.
+- `GET /api/v1/demo/library/calendar-feed.ics` attend exclusivement
+  `Authorization: Bearer <secret>`. Pas de secret dans l’URL ni le cookie.
+  La réponse autorisée est un calendrier avec `Cache-Control: no-store`.
+  Un secret absent, inconnu, expiré ou révoqué renvoie le même 404 vide.
+
+Les droits sont relus à chaque rendu, sans ajout automatique des
+sources acquises après la création. Une lecture indisponible
 ou sans droit ne fournit pas un iCal vide ; un catalogue accessible
-et lisible sans événement correspondant en fournit un. Le prototype
-ne remplace pas un futur abonnement persistant ni ses contrôles HTTP.
+et lisible sans événement correspondant en fournit un. Les flux sont
+perdus à l’arrêt de la démo. Le test ne publie pas de lien et
+n’installe pas de véritable abonnement.
+
+### Télécharger un fichier de calendrier
 
 **Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
 droits et les observations auprès de l’API ; il n’exporte pas une ancienne
