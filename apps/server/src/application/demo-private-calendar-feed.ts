@@ -1,42 +1,28 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
-  demoCalendarKinds,
-  demoSourceIdPattern,
   filterDemoCalendar,
   readDemoCalendar,
   serializeDemoCalendarIcs,
   type DemoCalendar,
   type DemoCalendarKind,
 } from "@arrpilot/core";
-import { z } from "zod/v4";
+
+import {
+  createMemoryDemoCalendarFeedStore,
+  demoCalendarFeedCapacity,
+  demoCalendarFeedId,
+  demoCalendarFeedSelectionSchema,
+  isDemoCalendarFeedClock,
+  maxDemoCalendarFeedClock,
+  type DemoCalendarFeed,
+  type DemoCalendarFeedStore,
+} from "./demo-calendar-feed-store.js";
+export { demoCalendarFeedSelectionSchema } from "./demo-calendar-feed-store.js";
 
 const dayMs = 86_400_000;
-const maxDemoClock = Date.UTC(9999, 0, 1);
-const capacity = 40;
 const ownerCapacity = 5;
 const tokenShape = /^[A-Za-z0-9_-]{43}$/u;
-const idShape = /^[a-f0-9]{32}$/u;
-export const demoCalendarFeedSelectionSchema = z.strictObject({
-  source: z.string().regex(demoSourceIdPattern).optional(),
-  kind: z.enum(demoCalendarKinds).optional(),
-  includeUnmonitored: z.boolean().optional(),
-  horizonDays: z.union([
-    z.literal(30),
-    z.literal(90),
-    z.literal(180),
-    z.literal(365),
-  ]),
-  lifetimeDays: z.int().min(1).max(365),
-});
-type Selection = z.infer<typeof demoCalendarFeedSelectionSchema>;
-type Feed = {
-  id: string;
-  owner: string;
-  digest: string;
-  allowedSources: ReadonlySet<string>;
-  selection: Selection;
-  expiresAt: number;
-};
+
 type Reader = (
   verifiedOwner: string,
 ) => Promise<DemoCalendar | null> | DemoCalendar | null;
@@ -54,38 +40,37 @@ function hash(secret: string) {
 function acceptedOwner(owner: string) {
   return typeof owner === "string" && owner.length >= 1 && owner.length <= 128;
 }
-function metadata({ id, selection, expiresAt }: Feed) {
+function metadata({ id, selection, expiresAt }: DemoCalendarFeed) {
   return { id, selection: { ...selection }, expiresAt };
 }
-function intersects(feed: Feed, report: DemoCalendar) {
-  return report.sources.filter(({ id }) => feed.allowedSources.has(id));
+function intersects(feed: DemoCalendarFeed, report: DemoCalendar) {
+  return report.sources.filter(({ id }) => feed.allowedSources.includes(id));
 }
 
-/** In-memory demo only. A trusted caller supplies the verified owner for
- * issue/list/revoke; readCalendar rechecks account state and actual read grants
- * on every call. No transport, logs, network, or external calendar is wired. */
+function byDigest(
+  feeds: ReadonlyMap<string, DemoCalendarFeed>,
+  digest: string,
+) {
+  return [...feeds.values()].find((feed) => feed.digest === digest);
+}
+
+/** Fixture-only capability service. The default store is ephemeral.
+ * A trusted caller supplies the verified owner for management operations;
+ * readCalendar rechecks account state and actual read grants on every call. */
 export function createDemoPrivateCalendarFeeds({
   readCalendar,
   clock = Date.now,
+  store = createMemoryDemoCalendarFeedStore(),
 }: {
   readCalendar: Reader;
   clock?: () => number;
+  store?: DemoCalendarFeedStore;
 }) {
-  const identities = new Map<string, Feed>();
-  const credentials = new Map<string, Feed>();
-  let highWater = 0;
-  function drop(feed: Feed) {
-    identities.delete(feed.id);
-    credentials.delete(feed.digest);
-  }
-  function now() {
+  function transact<T>(
+    operation: (feeds: Map<string, DemoCalendarFeed>, at: number) => T,
+  ): T | null {
     const raw = clock();
-    if (!Number.isSafeInteger(raw) || raw < 0 || raw > maxDemoClock)
-      return null;
-    highWater = Math.max(highWater, raw);
-    for (const feed of identities.values())
-      if (feed.expiresAt <= highWater) drop(feed);
-    return highWater;
+    return isDemoCalendarFeedClock(raw) ? store.transact(raw, operation) : null;
   }
   async function observe(owner: string) {
     try {
@@ -96,7 +81,7 @@ export function createDemoPrivateCalendarFeeds({
   }
   return {
     async issue(owner: string, input: unknown) {
-      if (!acceptedOwner(owner) || now() === null) return null;
+      if (!acceptedOwner(owner) || transact(() => true) === null) return null;
       const parsed = demoCalendarFeedSelectionSchema.safeParse(input);
       if (!parsed.success) return null;
       const selection = parsed.data;
@@ -108,91 +93,88 @@ export function createDemoPrivateCalendarFeeds({
         scoped.some(({ status }) => status !== "available")
       )
         return null;
-      const at = now();
-      if (
-        at === null ||
-        at + selection.lifetimeDays * dayMs > maxDemoClock ||
-        identities.size >= capacity ||
-        [...identities.values()].filter((feed) => feed.owner === owner)
-          .length >= ownerCapacity
-      )
-        return null;
-      const secret = randomBytes(32).toString("base64url");
-      const digest = hash(secret);
-      const id = randomBytes(16).toString("hex");
-      if (credentials.has(digest) || identities.has(id)) return null;
-      const feed = {
-        id,
-        owner,
-        digest,
-        selection,
-        expiresAt: at + selection.lifetimeDays * dayMs,
-        allowedSources: new Set(scoped.map(({ id }) => id)),
-      };
-      identities.set(id, feed);
-      credentials.set(digest, feed);
-      return { ...metadata(feed), secret };
+      return transact((feeds, at) => {
+        if (
+          at + selection.lifetimeDays * dayMs > maxDemoCalendarFeedClock ||
+          feeds.size >= demoCalendarFeedCapacity ||
+          [...feeds.values()].filter((feed) => feed.owner === owner).length >=
+            ownerCapacity
+        )
+          return null;
+        const secret = randomBytes(32).toString("base64url");
+        const digest = hash(secret);
+        const id = randomBytes(16).toString("hex");
+        if (byDigest(feeds, digest) !== undefined || feeds.has(id)) return null;
+        const feed = {
+          id,
+          owner,
+          digest,
+          selection,
+          expiresAt: at + selection.lifetimeDays * dayMs,
+          allowedSources: scoped.map(({ id }) => id),
+        };
+        feeds.set(id, feed);
+        return { ...metadata(feed), secret };
+      });
     },
     async list(owner: string) {
-      if (!acceptedOwner(owner) || now() === null) return [];
+      if (!acceptedOwner(owner) || transact(() => true) === null) return [];
       const report = await observe(owner);
-      if (report === null || now() === null) return [];
-      return [...identities.values()]
-        .filter(
-          (feed) => feed.owner === owner && intersects(feed, report).length > 0,
-        )
-        .map(metadata);
+      if (report === null) return [];
+      return (
+        transact((feeds) =>
+          [...feeds.values()]
+            .filter(
+              (feed) =>
+                feed.owner === owner && intersects(feed, report).length > 0,
+            )
+            .map(metadata),
+        ) ?? []
+      );
     },
     revoke(owner: string, id: string) {
-      if (!acceptedOwner(owner) || !idShape.test(id) || now() === null)
-        return false;
-      const feed = identities.get(id);
-      if (feed?.owner !== owner) return false;
-      drop(feed);
-      return true;
+      if (!acceptedOwner(owner) || !demoCalendarFeedId.test(id)) return false;
+      return (
+        transact((feeds) => {
+          if (feeds.get(id)?.owner !== owner) return false;
+          return feeds.delete(id);
+        }) ?? false
+      );
     },
     async rotate(owner: string, id: string) {
-      if (!acceptedOwner(owner) || !idShape.test(id) || now() === null)
-        return null;
-      const feed = identities.get(id);
+      if (!acceptedOwner(owner) || !demoCalendarFeedId.test(id)) return null;
+      const feed = transact((feeds) => feeds.get(id));
       if (feed?.owner !== owner) return null;
       const report = await observe(owner);
-      if (report === null || now() === null || identities.get(id) !== feed)
-        return null;
-      const sources = intersects(feed, report);
-      if (
-        sources.length === 0 ||
-        sources.some(({ status }) => status !== "available")
-      )
-        return null;
-
-      const secret = randomBytes(32).toString("base64url");
-      const digest = hash(secret);
-      if (credentials.has(digest)) return null;
-      // Swap synchronously after revalidating the old generation. An in-flight
-      // render or another concurrent rotation still holds the old object.
-      const replacement = { ...feed, digest };
-      credentials.delete(feed.digest);
-      credentials.set(digest, replacement);
-      identities.set(id, replacement);
-      return { ...metadata(replacement), secret };
+      if (report === null) return null;
+      return transact((feeds) => {
+        // Compare stored generations, even when reloaded on another connection.
+        if (feeds.get(id)?.digest !== feed.digest) return null;
+        const sources = intersects(feed, report);
+        if (
+          sources.length === 0 ||
+          sources.some(({ status }) => status !== "available")
+        )
+          return null;
+        const secret = randomBytes(32).toString("base64url");
+        const digest = hash(secret);
+        if (byDigest(feeds, digest) !== undefined) return null;
+        const replacement = { ...feed, digest };
+        feeds.set(id, replacement);
+        return { ...metadata(replacement), secret };
+      });
     },
     async render(secret: string) {
-      if (
-        typeof secret !== "string" ||
-        !tokenShape.test(secret) ||
-        now() === null
-      )
-        return null;
+      if (typeof secret !== "string" || !tokenShape.test(secret)) return null;
       const digest = hash(secret);
-      const feed = credentials.get(digest);
-      if (feed === undefined) return null;
+      const feed = transact((feeds) => byDigest(feeds, digest));
+      if (feed == null) return null;
       const report = await observe(feed.owner);
-      const at = now();
-      // Recheck identity after awaiting: removal or expiry while resolving
-      // account rights must not authorize this in-flight read.
-      if (report === null || at === null || credentials.get(digest) !== feed)
-        return null;
+      // Revocation or replacement while the rights read is pending must fail closed.
+      const at = transact((feeds, now) =>
+        feeds.get(feed.id)?.digest === digest ? now : null,
+      );
+      if (report === null || at === null) return null;
 
       const sources = intersects(feed, report);
       // Do not turn an outage or zero surviving grants into an empty calendar
