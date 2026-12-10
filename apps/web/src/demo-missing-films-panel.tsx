@@ -21,6 +21,7 @@ import {
   type DemoMissingFilms,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
+import { DemoReleasePages } from "./demo-release-pages";
 import type { Copy } from "./i18n";
 
 type View = "films" | "episodes";
@@ -1039,6 +1040,13 @@ function FilmCandidateComparison({
                       title: formatCandidateSize(t, group.presentSizeBytes),
                     })}
               </p>
+            )}
+            {filter === "all" && (
+              <DemoReleasePages
+                source={group.source}
+                filmId={group.filmId}
+                t={t}
+              />
             )}
             <ol className="demo-film-copy-grid">
               {group.candidates.map((candidate) => (

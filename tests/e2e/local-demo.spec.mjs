@@ -1926,7 +1926,12 @@ test("terminal demo exposes observer credentials only on explicit opt-in", async
   });
 });
 
-async function readCandidateTool(request, demo, args) {
+async function readCandidateTool(
+  request,
+  demo,
+  args,
+  tool = "list_demo_film_candidates",
+) {
   const response = await request.post(demo.mcpUrl, {
     headers: {
       Accept: accept,
@@ -1937,7 +1942,7 @@ async function readCandidateTool(request, demo, args) {
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name: "list_demo_film_candidates", arguments: args },
+      params: { name: tool, arguments: args },
     },
   });
   expect(response.status()).toBe(200);
@@ -2187,6 +2192,58 @@ test("compares present copies without borrowing scores across Radarr sources", a
         },
       ],
     });
+    const webReleaseUrl = demo.url + "/api/v1/demo/release-page";
+    const snapshot = { source: "radarr-main", filmId: 38, pageSize: 1 };
+    const getReleasePage = async (input) =>
+      (await readCandidateTool(request, demo, input, "read_demo_release_page"))
+        .structuredContent;
+    const noSession = await request.post(webReleaseUrl, {
+      headers: { Origin: demo.url, "Sec-Fetch-Site": "same-origin" },
+      data: snapshot,
+    });
+    expect(noSession.status()).toBe(401);
+    await filter.selectOption("all");
+    const firstResponse = page.waitForResponse(webReleaseUrl);
+    await mainCandidates
+      .getByRole("button", { name: "Ouvrir les pages de la session fictive" })
+      .click();
+    const firstPage = await (await firstResponse).json();
+    expect(firstPage).toMatchObject({
+      page: 1,
+      total: 2,
+      hasNext: true,
+      candidates: [mainGroup.candidates[0]],
+    });
+    await expect(
+      mainCandidates.getByText("Page 1 · candidate-1", { exact: false }),
+    ).toBeVisible();
+    const secondResponse = page.waitForResponse(webReleaseUrl);
+    await mainCandidates.getByRole("button", { name: "Page suivante" }).click();
+    const secondPage = await (await secondResponse).json();
+    await expect(
+      mainCandidates.getByText("Page 2 · candidate-2", { exact: false }),
+    ).toBeVisible();
+    expect(secondPage).toEqual(
+      await getReleasePage({
+        ...snapshot,
+        sessionId: firstPage.sessionId,
+        page: 2,
+      }),
+    );
+    expect(secondPage.candidates).toEqual([mainGroup.candidates[1]]);
+    expect(
+      await getReleasePage({
+        ...snapshot,
+        sessionId: firstPage.sessionId,
+        page: 1,
+        filmId: 78,
+      }),
+    ).toEqual({ status: "unavailable" });
+    const westPage = await getReleasePage({
+      source: "radarr-west",
+      filmId: 78,
+    });
+    expect(westPage).toMatchObject({ status: "available", pageSize: 10 });
     const compatible = (await readCandidateTool(request, demo, {}))
       .structuredContent;
     expect(compatible).toEqual({
@@ -2247,6 +2304,13 @@ test("compares present copies without borrowing scores across Radarr sources", a
     expect(
       afterOutage.candidateComparisons.map(({ source }) => source),
     ).toEqual(["radarr-main"]);
+    expect(
+      await getReleasePage({
+        source: "radarr-west",
+        filmId: 78,
+        sessionId: westPage.sessionId,
+      }),
+    ).toEqual({ status: "unavailable" });
     const partial = (await readCandidateTool(request, demo, { filter: "all" }))
       .structuredContent;
     expect(partial.observation).toEqual(afterOutage.candidateObservation);

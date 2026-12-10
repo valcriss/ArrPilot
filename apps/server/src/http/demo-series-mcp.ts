@@ -1,3 +1,10 @@
+import { demoReleaseSessionPattern } from "@arrpilot/core";
+import {
+  demoReleasePageMaximum,
+  type DemoReleasePage,
+  type DemoReleasePageInput,
+} from "../application/demo-release-pages.js";
+import { demoReleasePageInput } from "./demo-release-page-schema.js";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import {
@@ -228,6 +235,38 @@ const reportedLanguageCodes = z
   .array(z.string().regex(demoTrackLanguagePattern))
   .max(maxDemoAudioStreams)
   .nullable();
+const candidateRowsSchema = z
+  .array(
+    z.strictObject({
+      id: z.string().regex(demoCandidateId),
+      resolution: z.literal(demoFilmResolutions).nullable(),
+      advertisedSizeBytes: z.int().positive().nullable().optional(),
+      sizeDeltaBytes: z
+        .int()
+        .nullable()
+        .optional()
+        .describe(
+          "Advertised minus present bytes, null if either value is unknown.",
+        ),
+      audioLanguages: z
+        .strictObject({
+          presentReported: reportedLanguageCodes,
+          candidateAdvertised: reportedLanguageCodes,
+          sharedReported: reportedLanguageCodes.describe(
+            "Exact shared codes after case normalization, null when no comparison is possible. Not a track or absence claim.",
+          ),
+        })
+        .optional(),
+      customFormatScore: z.int().min(-2147483648).max(2147483647).nullable(),
+      decision: z.enum(demoCandidateDecisions),
+      reasons: z
+        .array(z.enum(demoCandidateReasons))
+        .max(demoCandidateReasons.length)
+        .nullable(),
+    }),
+  )
+  .min(1)
+  .max(maxDemoCandidatesPerFilm);
 const candidateGroupsSchema = z
   .array(
     z.strictObject({
@@ -235,45 +274,24 @@ const candidateGroupsSchema = z
       filmId: z.int().positive(),
       provenance: z.literal("synthetic-release"),
       presentSizeBytes: z.int().positive().nullable().optional(),
-      candidates: z
-        .array(
-          z.strictObject({
-            id: z.string().regex(demoCandidateId),
-            resolution: z.literal(demoFilmResolutions).nullable(),
-            advertisedSizeBytes: z.int().positive().nullable().optional(),
-            sizeDeltaBytes: z
-              .int()
-              .nullable()
-              .optional()
-              .describe(
-                "Advertised minus present bytes, null if either value is unknown.",
-              ),
-            audioLanguages: z
-              .strictObject({
-                presentReported: reportedLanguageCodes,
-                candidateAdvertised: reportedLanguageCodes,
-                sharedReported: reportedLanguageCodes.describe(
-                  "Exact shared codes after case normalization, null when no comparison is possible. Not a track or absence claim.",
-                ),
-              })
-              .optional(),
-            customFormatScore: z
-              .int()
-              .min(-2147483648)
-              .max(2147483647)
-              .nullable(),
-            decision: z.enum(demoCandidateDecisions),
-            reasons: z
-              .array(z.enum(demoCandidateReasons))
-              .max(demoCandidateReasons.length)
-              .nullable(),
-          }),
-        )
-        .min(1)
-        .max(maxDemoCandidatesPerFilm),
+      candidates: candidateRowsSchema,
     }),
   )
   .max(maxDemoFilmCandidateGroups);
+const releasePageSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({
+    status: z.literal("available"),
+    sessionId: z.string().regex(demoReleaseSessionPattern),
+    source: sourceId,
+    filmId: z.int().positive(),
+    page: z.int().positive(),
+    pageSize: z.int().min(1).max(demoReleasePageMaximum),
+    total: z.int().min(1).max(maxDemoCandidatesPerFilm),
+    hasNext: z.boolean(),
+    candidates: candidateRowsSchema,
+  }),
+]);
 const candidateViewSchema = z.strictObject({
   filter: z.enum(demoCandidateFilters),
   counts: z.strictObject({
@@ -654,6 +672,7 @@ export function createDemoSeriesMcpHandler(
   readHealth?: DemoReader<DemoHealthResult>,
   readMissingFilms?: DemoReader<DemoMissingFilms>,
   readMissingEpisodes?: DemoReader<DemoMissingEpisodes>,
+  readReleasePage?: (input: DemoReleasePageInput) => Promise<DemoReleasePage>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -883,6 +902,30 @@ export function createDemoSeriesMcpHandler(
             ...filterDemoFilmCandidates(groups, filter, source),
             observation,
           };
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    }
+    if (readReleasePage !== undefined) {
+      server.registerTool(
+        "read_demo_release_page",
+        {
+          description:
+            "Open or continue a short-lived view of existing synthetic candidates for one exact source and film. Page size defaults to 10; continue with the same size and session ID. Includes rejected rows in native order. No real search, selection or download.",
+          inputSchema: demoReleasePageInput,
+          outputSchema: releasePageSchema,
+          annotations: {
+            title: "Read a synthetic release page",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readReleasePage(input);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

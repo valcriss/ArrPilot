@@ -17,6 +17,7 @@ import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
+import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
@@ -620,6 +621,9 @@ async function serveFixture({
         }
       });
     }
+    const readReleasePageSnapshot = createDemoReleasePages();
+    const readReleasePage = async (userId, input) =>
+      readReleasePageSnapshot(userId, await readMissingFilms(userId), input);
     login = createPrivateWebLogin(lease, vault.open);
     for (const [role, userId] of [
       ["administrator", admin.id],
@@ -635,6 +639,7 @@ async function serveFixture({
           () => fixtureHealth.read(userId),
           () => readMissingFilms(userId),
           () => readMissingEpisodes(userId),
+          compareCopies ? (input) => readReleasePage(userId, input) : undefined,
         ),
       );
     }
@@ -653,6 +658,7 @@ async function serveFixture({
       readWorks: access.worksFor,
       readMissingFilms,
       readMissingEpisodes,
+      ...(compareCopies ? { readReleasePage } : {}),
       fixtureObserverAccess,
       fixtureHealth,
       drafts: {

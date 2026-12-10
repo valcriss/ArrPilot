@@ -432,3 +432,14 @@ Une liste vide ne prouve pas l'absence de l'épisode visé. Un pack de saison
 qui liste cet épisode reste plus large, même s'il n'en liste qu'un seul.
 Le rapprochement n'est ni un verdict de compatibilité ni un déclencheur
 de recherche, téléchargement ou choix persistant.
+
+En mode `--compare-copies`, choisir « Tous » dans le filtre des candidats puis
+ouvrir les pages de la session pour `radarr-main`. La démo montre un candidat
+par page pour rendre l'ordre visible (rejeté, puis accepté). Le MCP
+`read_demo_release_page` prend la source et le film exacts, une page (1 par
+défaut) et une taille (10 par défaut, au plus 30). Reprendre le même identifiant
+de session et la même taille pour continuer. La session n'est pas persistée,
+est liée au compte, à la source et au film et ne dépasse pas quinze minutes
+depuis l'observation. Si les données ou autorisations ne sont plus disponibles,
+l'ancienne référence ne donne accès à aucun résultat. La démo n'a pas d'outil
+de sélection ni de téléchargement.

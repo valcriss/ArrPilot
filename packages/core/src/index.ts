@@ -129,6 +129,7 @@ export {
   demoCandidateReasons,
   maxDemoCandidatesPerFilm,
   maxDemoFilmCandidateGroups,
+  type DemoFilmCandidates,
 } from "./demo-film-candidates.js";
 export {
   demoFilmResolutions,
@@ -138,6 +139,7 @@ export {
 
 export {
   demoCandidateObservationStates,
+  demoCandidateTtlMs,
   demoCandidateSourceStates,
   demoCandidateTimestampPattern,
 } from "./demo-candidate-observation.js";
@@ -154,3 +156,8 @@ export {
   maxDemoEpisodeScopeGroups,
   maxDemoDeclaredEpisodes,
 } from "./demo-episode-candidate-scopes.js";
+
+export {
+  demoReleasePagePath,
+  demoReleaseSessionPattern,
+} from "./demo-release-page.js";
