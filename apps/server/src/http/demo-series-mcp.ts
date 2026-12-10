@@ -224,6 +224,10 @@ const candidateObservationSchema = z.strictObject({
     .min(1)
     .max(maxDemoSources),
 });
+const reportedLanguageCodes = z
+  .array(z.string().regex(demoTrackLanguagePattern))
+  .max(maxDemoAudioStreams)
+  .nullable();
 const candidateGroupsSchema = z
   .array(
     z.strictObject({
@@ -244,6 +248,15 @@ const candidateGroupsSchema = z
               .describe(
                 "Advertised minus present bytes, null if either value is unknown.",
               ),
+            audioLanguages: z
+              .strictObject({
+                presentReported: reportedLanguageCodes,
+                candidateAdvertised: reportedLanguageCodes,
+                sharedReported: reportedLanguageCodes.describe(
+                  "Exact shared codes after case normalization, null when no comparison is possible. Not a track or absence claim.",
+                ),
+              })
+              .optional(),
             customFormatScore: z
               .int()
               .min(-2147483648)

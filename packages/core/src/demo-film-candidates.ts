@@ -5,6 +5,12 @@ import {
 import { maxDemoSources } from "./demo-library.js";
 import { demoFileSizeDelta, readDemoFileSize } from "./demo-file-size.js";
 
+import {
+  demoTrackLanguagePattern,
+  maxDemoAudioStreams,
+  type DemoFilmMediaInfo,
+} from "./demo-film-media-info.js";
+
 export const demoCandidateId = /^candidate-[1-9][0-9]?$/u;
 export const demoCandidateDecisions = [
   "approved",
@@ -27,6 +33,11 @@ type Candidate = {
   reasons: (typeof demoCandidateReasons)[number][] | null;
   advertisedSizeBytes?: number | null;
   sizeDeltaBytes?: number | null;
+  audioLanguages?: {
+    presentReported: string[] | null;
+    candidateAdvertised: string[] | null;
+    sharedReported: string[] | null;
+  };
 };
 export type DemoFilmCandidates = {
   source: string;
@@ -36,9 +47,60 @@ export type DemoFilmCandidates = {
   candidates: Candidate[];
 };
 
+type AudioStreams = DemoFilmMediaInfo["audioStreams"];
+
+function reportedLanguages(streams: AudioStreams): string[] | null {
+  return streams !== null
+    ? [
+        ...new Set(
+          streams.flatMap(({ language }) =>
+            language === null ? [] : [language.toLowerCase()],
+          ),
+        ),
+      ]
+    : null;
+}
+
+function readAdvertisedLanguages(value: unknown): string[] | null {
+  if (
+    !Array.isArray(value) ||
+    value.length > maxDemoAudioStreams ||
+    !value.every(
+      (code: unknown) =>
+        typeof code === "string" &&
+        code.trim() === code &&
+        demoTrackLanguagePattern.test(code),
+    )
+  )
+    return null;
+  return [...new Set((value as string[]).map((code) => code.toLowerCase()))];
+}
+
+function sameCodes(raw: unknown, codes: string[] | null): boolean {
+  return codes === null
+    ? raw === null
+    : Array.isArray(raw) &&
+        raw.length === codes.length &&
+        raw.every((code, index) => code === codes[index]);
+}
+
+function compareAudioLanguages(
+  candidateAdvertised: string[] | null,
+  streams: AudioStreams,
+): NonNullable<Candidate["audioLanguages"]> {
+  const presentReported = reportedLanguages(streams);
+  // Match labels only. No candidate stream inspection or inference of absence.
+  const sharedReported =
+    presentReported?.length && candidateAdvertised?.length
+      ? presentReported.filter((code) => candidateAdvertised.includes(code))
+      : null;
+  return { presentReported, candidateAdvertised, sharedReported };
+}
+
 function readCandidate(
   value: unknown,
   presentSizeBytes: number | null | undefined,
+  streams: AudioStreams,
   wire: boolean,
 ): Candidate | null {
   if (
@@ -110,8 +172,37 @@ function readCandidate(
       (!withSize && "sizeDeltaBytes" in value))
   )
     return null;
+  let audioLanguages: Candidate["audioLanguages"];
+  if (wire && "audioLanguages" in value) {
+    const raw = value.audioLanguages;
+    if (
+      typeof raw !== "object" ||
+      raw === null ||
+      Array.isArray(raw) ||
+      !("candidateAdvertised" in raw) ||
+      !("presentReported" in raw) ||
+      !("sharedReported" in raw)
+    )
+      return null;
+    const candidateAdvertised = readAdvertisedLanguages(
+      raw.candidateAdvertised,
+    );
+    audioLanguages = compareAudioLanguages(candidateAdvertised, streams);
+    if (
+      !sameCodes(raw.candidateAdvertised, candidateAdvertised) ||
+      !sameCodes(raw.presentReported, audioLanguages.presentReported) ||
+      !sameCodes(raw.sharedReported, audioLanguages.sharedReported)
+    )
+      return null;
+  } else if (!wire && "advertisedAudioLanguages" in value) {
+    audioLanguages = compareAudioLanguages(
+      readAdvertisedLanguages(value.advertisedAudioLanguages),
+      streams,
+    );
+  }
   return {
     id,
+    ...(audioLanguages === undefined ? {} : { audioLanguages }),
     ...(withSize ? { advertisedSizeBytes, sizeDeltaBytes } : {}),
     resolution: foundResolution ?? null,
     customFormatScore,
@@ -123,6 +214,7 @@ function readCandidate(
 function readCandidates(
   value: unknown,
   presentSizeBytes: number | null | undefined,
+  streams: AudioStreams,
   wire: boolean,
 ): Candidate[] | null {
   if (
@@ -134,7 +226,7 @@ function readCandidates(
   const candidates: Candidate[] = [];
   const seen = new Set<string>();
   for (const item of value) {
-    const candidate = readCandidate(item, presentSizeBytes, wire);
+    const candidate = readCandidate(item, presentSizeBytes, streams, wire);
     if (candidate === null || seen.has(candidate.id)) return null;
     seen.add(candidate.id);
     candidates.push(candidate);
@@ -147,10 +239,11 @@ export function projectDemoFilmCandidates(
   quality: readonly DemoFilmQuality[],
   fixtureFor: (source: string, filmId: number) => unknown,
 ): DemoFilmCandidates[] {
-  return quality.flatMap(({ source, film, fileSizeBytes }) => {
+  return quality.flatMap(({ source, film, fileSizeBytes, mediaInfo }) => {
     const candidates = readCandidates(
       fixtureFor(source, film.id),
       fileSizeBytes,
+      mediaInfo?.audioStreams ?? null,
       false,
     );
     return candidates === null
@@ -176,10 +269,7 @@ export function readDemoFilmCandidates(
   if (!Array.isArray(value) || value.length > maxDemoFilmCandidateGroups)
     return null;
   const allowed = new Map(
-    quality.map(({ source, film, fileSizeBytes }) => [
-      source + ":" + film.id,
-      fileSizeBytes,
-    ]),
+    quality.map((row) => [row.source + ":" + row.film.id, row]),
   );
   const result: DemoFilmCandidates[] = [];
   for (const group of value) {
@@ -194,15 +284,21 @@ export function readDemoFilmCandidates(
     if (
       typeof source !== "string" ||
       typeof filmId !== "number" ||
-      !allowed.has(source + ":" + filmId) ||
       provenance !== "synthetic-release"
     )
       return null;
     const key = source + ":" + filmId;
-    const size = allowed.get(key);
+    const row = allowed.get(key);
+    if (!row) return null;
+    const size = row.fileSizeBytes;
     allowed.delete(key);
     if (presentSizeBytes !== size) return null;
-    const candidates = readCandidates(raw, size, true);
+    const candidates = readCandidates(
+      raw,
+      size,
+      row.mediaInfo?.audioStreams ?? null,
+      true,
+    );
     if (candidates === null) return null;
     result.push({
       source,

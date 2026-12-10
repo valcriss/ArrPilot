@@ -158,3 +158,61 @@ it("compares exact byte counts without changing a rejected decision or borrowing
     candidates: [{ advertisedSizeBytes: size, sizeDeltaBytes: null }],
   });
 });
+
+it("compares only explicit same-source language codes, never a candidate's tracks", () => {
+  const withAudio = quality.map((row) => ({
+    ...row,
+    mediaInfo: {
+      videoCodec: null,
+      videoDynamicRangeType: null,
+      audioStreams: [
+        { codec: null, channels: null, language: "FRA" },
+        { codec: null, channels: null, language: "fra" },
+        { codec: null, channels: null, language: null },
+      ],
+      subtitleStreams: [],
+    },
+  }));
+  const project = (codes: unknown, rows = withAudio) =>
+    projectDemoFilmCandidates(rows, () => [
+      { ...rejected, advertisedAudioLanguages: codes },
+    ]);
+  const data = project(["fra", "ENG", "eng"]);
+  expect(data[0]?.candidates[0]).toMatchObject({
+    decision: "rejected",
+    audioLanguages: {
+      presentReported: ["fra"],
+      candidateAdvertised: ["fra", "eng"],
+      sharedReported: ["fra"],
+    },
+  });
+  expect(readDemoFilmCandidates(data, withAudio)).toEqual(data);
+  expect(readDemoFilmCandidates(data, quality)).toBeNull();
+  const tampered = structuredClone(data);
+  tampered[0]!.candidates[0]!.audioLanguages!.sharedReported = ["eng"];
+  expect(readDemoFilmCandidates(tampered, withAudio)).toBeNull();
+  for (const [codes, advertised, shared] of [
+    [["eng"], ["eng"], []],
+    [[], [], null],
+    [null, null, null],
+    [["und"], null, null],
+    [Array(17).fill("fra"), null, null],
+    [["fra "], null, null],
+    [[22], null, null],
+  ] as const) {
+    expect(project(codes)[0]?.candidates[0]?.audioLanguages).toEqual({
+      presentReported: ["fra"],
+      candidateAdvertised: advertised,
+      sharedReported: shared,
+    });
+  }
+  expect(
+    projectDemoFilmCandidates(quality, () => [
+      { ...rejected, advertisedAudioLanguages: ["fra"] },
+    ])[0]?.candidates[0]?.audioLanguages,
+  ).toEqual({
+    presentReported: null,
+    candidateAdvertised: ["fra"],
+    sharedReported: null,
+  });
+});
