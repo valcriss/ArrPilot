@@ -537,7 +537,15 @@ copies restent détaillées par instance. Seuls les contenus surveillés
 apparaissent par défaut. Une panne ou une lecture partielle est signalée
 sans transformer l’inconnu en absence de fichier.
 
-`get_demo_calendar` applique les mêmes filtres : `source`, `kind`
+Le filtre **Série** vise la copie d’une seule instance Sonarr. Le titre
+est accompagné de la source et du numéro natif pour lever les homonymies.
+Une copie absente ou ambiguë ne bascule pas sur une autre série. Ce filtre
+s’applique également au résumé et à l’export ponctuel, sans modifier
+les flux iCal enregistrés. Pour consulter la même sélection via MCP,
+utilise par exemple `{"source":"sonarr-east","seriesId":21,"period":"week"}`.
+`seriesId` nécessite `source` et filtre uniquement les diffusions.
+
+`get_demo_calendar` applique les mêmes filtres : `source`, `seriesId`, `kind`
 (`broadcast`, `theatrical`, `digital`, `physical` ou `release-unknown`),
 `from`, `to` et `includeUnmonitored`. Les préréglages MCP sont
 `period: "today" | "tomorrow" | "week" | "month"` et `offset` (par défaut 0,

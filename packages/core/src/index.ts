@@ -178,6 +178,7 @@ export {
   projectDemoCalendar,
   annotateDemoCalendarChanges,
   filterDemoCalendar,
+  listDemoCalendarSeries,
   readDemoCalendar,
   type DemoCalendar,
   type DemoCalendarKind,
