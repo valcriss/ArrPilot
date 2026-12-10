@@ -116,6 +116,12 @@ export {
   type DemoMatchedRadarrFormat,
 } from "./demo-matched-radarr-formats.js";
 export {
+  demoMediaLabelPattern,
+  maxDemoAudioStreams,
+  projectDemoFilmMediaInfo,
+  type DemoFilmMediaInfo,
+} from "./demo-film-media-info.js";
+export {
   demoFilmResolutions,
   demoFilmQualityStates,
   type DemoFilmQuality,
