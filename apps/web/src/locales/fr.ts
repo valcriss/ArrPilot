@@ -193,6 +193,29 @@ export default {
     "La série sélectionnée n’est plus accessible ou ses épisodes ne sont pas disponibles.",
   demoMissingSeriesSummaries:
     "Les récapitulatifs ci-dessous concernent cette série.",
+  demoInboxNav: "Notifications",
+  demoInboxIntro: "Consulte les changements observés, sans aucun envoi.",
+  demoInboxTitle: "Observations récentes",
+  demoInboxNote:
+    "Lecture seule, limitée aux deux derniers relevés de démo. Les heures de diffusion sont en UTC.",
+  demoInboxReload: "Relire les observations",
+  demoInboxType: "Type d’observation",
+  demoInboxSchedule: "Horaire modifié",
+  demoInboxFile: "Fichier nouvellement observé",
+  demoInboxComplete:
+    "Deux relevés comparables pour toutes les sources sélectionnées.",
+  demoInboxPartial:
+    "Comparaison partielle : certaines sources n’ont pas deux relevés complets.",
+  demoInboxUnavailable:
+    "Comparaison indisponible pour les sources sélectionnées.",
+  demoInboxPending: "En attente de deux relevés complets.",
+  demoInboxNoSources: "Aucune source dans la sélection.",
+  demoInboxCompared: "Relevés comparables",
+  demoInboxAwaiting: "Deuxième relevé attendu",
+  demoInboxSourceUnavailable: "Source hors sélection",
+  demoInboxEmpty: "Aucun changement observé dans la sélection.",
+  demoInboxItems: "Changements observés",
+  demoInboxSimulate: "Simuler un relevé avec changements",
   demoCalendar: "Agenda",
   demoCalendarIntro:
     "Les diffusions et sorties observées dans les catalogues de démonstration.",

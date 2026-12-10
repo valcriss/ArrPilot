@@ -1,0 +1,216 @@
+import {
+  demoBroadcastFormatter,
+  demoInboxKinds,
+  projectDemoObservationInbox,
+  type DemoCalendar,
+  type DemoInboxKind,
+} from "@arrpilot/core";
+import { Panel } from "@arrpilot/ui";
+import { useEffect, useState } from "react";
+import { fetchDemoCalendar } from "./demo-calendar-export";
+import type { Copy, Locale } from "./i18n";
+
+export function DemoObservationInbox({
+  t,
+  locale,
+}: {
+  t: Copy;
+  locale: Locale;
+}) {
+  const [calendar, setCalendar] = useState<DemoCalendar | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [source, setSource] = useState("");
+  const [kind, setKind] = useState<DemoInboxKind>();
+  const [includeUnmonitored, setIncludeUnmonitored] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function read() {
+      try {
+        const response = await fetchDemoCalendar(controller.signal);
+        if (!controller.signal.aborted) setCalendar(response);
+      } catch {
+        if (!controller.signal.aborted) setCalendar(null);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void read();
+    return () => controller.abort();
+  }, [revision]);
+
+  const inbox =
+    calendar === null
+      ? null
+      : projectDemoObservationInbox(calendar, {
+          source: source || undefined,
+          kind,
+          includeUnmonitored,
+        });
+  const kinds = {
+    "schedule-changed": t("demoInboxSchedule"),
+    "file-appeared": t("demoInboxFile"),
+  };
+  const labels = {
+    complete: t("demoInboxComplete"),
+    partial: t("demoInboxPartial"),
+    unavailable: t("demoInboxUnavailable"),
+    pending: t("demoInboxPending"),
+    "no-sources": t("demoInboxNoSources"),
+  };
+  const displayLocale = locale === "fr" ? "fr-FR" : "en-GB";
+  const day = new Intl.DateTimeFormat(displayLocale, {
+    dateStyle: "long",
+    timeZone: "UTC",
+  });
+  const clock = demoBroadcastFormatter(displayLocale, "UTC");
+  function schedule(data: { date: string; broadcastAt: string | null }) {
+    return (
+      <>
+        <time dateTime={data.date}>{day.format(new Date(data.date))}</time>
+        {data.broadcastAt !== null && (
+          <>
+            {" "}
+            ·{" "}
+            <time dateTime={data.broadcastAt}>
+              {clock.format(new Date(data.broadcastAt))}
+            </time>
+          </>
+        )}
+      </>
+    );
+  }
+  return (
+    <Panel title={t("demoInboxTitle")} note={t("demoInboxNote")}>
+      <button
+        type="button"
+        className="link"
+        disabled={loading}
+        onClick={() => {
+          setLoading(true);
+          setRevision((value) => value + 1);
+        }}
+      >
+        {t("demoInboxReload")}
+      </button>
+      {loading ? (
+        <p role="status">{t("demoWorksLoading")}</p>
+      ) : inbox === null ? (
+        <p role="alert">{t("demoWorksError")}</p>
+      ) : (
+        <>
+          <fieldset className="demo-missing-filters">
+            <legend>{t("demoCalendarFilters")}</legend>
+            <label>
+              {t("demoSource")}{" "}
+              <select
+                value={source}
+                onChange={(event) => setSource(event.currentTarget.value)}
+              >
+                <option value="">{t("demoAllSources")}</option>
+                {source !== "" &&
+                  !calendar?.sources.some(({ id }) => id === source) && (
+                    <option value={source}>
+                      {t("demoInboxSourceUnavailable")}
+                    </option>
+                  )}
+                {calendar?.sources.map(({ id }) => (
+                  <option key={id}>{id}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("demoInboxType")}{" "}
+              <select
+                value={kind ?? ""}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setKind(
+                    demoInboxKinds.find((candidate) => candidate === value),
+                  );
+                }}
+              >
+                <option value="">{t("demoMissingAny")}</option>
+                {demoInboxKinds.map((value) => (
+                  <option value={value} key={value}>
+                    {kinds[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={includeUnmonitored}
+                onChange={(event) =>
+                  setIncludeUnmonitored(event.currentTarget.checked)
+                }
+              />{" "}
+              {t("demoCalendarShowUnmonitored")}
+            </label>
+          </fieldset>
+          <p role="status">{labels[inbox.coverage]}</p>
+          {inbox.sources.length > 0 && (
+            <details>
+              <summary>{t("demoCalendarStatsBySource")}</summary>
+              <ul>
+                {inbox.sources.map(({ id, status, compared }) => (
+                  <li key={id}>
+                    {id} ·{" "}
+                    {compared
+                      ? t("demoInboxCompared")
+                      : status === "unavailable"
+                        ? t("demoUnavailable")
+                        : status === "partial"
+                          ? t("demoCalendarPartialSource")
+                          : t("demoInboxAwaiting")}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {inbox.items.length === 0 && inbox.coverage === "complete" && (
+            <p>{t("demoInboxEmpty")}</p>
+          )}
+          {inbox.items.length > 0 && (
+            <ul aria-label={t("demoInboxItems")}>
+              {inbox.items.map((item) => {
+                const id = [
+                  item.source,
+                  item.kind,
+                  item.mediaId,
+                  item.nativeEpisodeId,
+                  item.season,
+                  item.episode,
+                  item.kind === "schedule-changed" ? item.eventKind : "",
+                ].join(":");
+                return (
+                  <li key={id}>
+                    <strong>
+                      {kinds[item.kind]} : {item.title}
+                    </strong>
+                    {item.season !== null &&
+                      item.episode !== null &&
+                      " · S" +
+                        String(item.season).padStart(2, "0") +
+                        "E" +
+                        String(item.episode).padStart(2, "0")}
+                    {" · "}
+                    {item.source} · #{item.mediaId}
+                    {item.kind === "schedule-changed" && (
+                      <p>
+                        {schedule(item.before)}
+                        {" → "}
+                        {schedule(item.after)}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}

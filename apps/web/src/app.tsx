@@ -1,3 +1,4 @@
+import { DemoObservationInbox } from "./demo-observation-inbox";
 import { DemoCalendarPanel } from "./demo-calendar-panel";
 import { Button, Panel, StatusBadge } from "@arrpilot/ui";
 import { useEffect, useRef, useState } from "react";
@@ -26,6 +27,7 @@ const pages = {
   series: ["series", "seriesNote"],
   queue: ["queue", "queueNote"],
   calendar: ["demoCalendar", "demoCalendarIntro"],
+  inbox: ["demoInboxNav", "demoInboxIntro"],
   instances: ["instances", "instancesNote"],
   mcp: ["mcp", "mcpNote"],
 } as const;
@@ -40,6 +42,7 @@ const navIcons: Record<Page, string> = {
   movies: "M3 5h18v14H3z M7 5v14m10-14v14M3 9h4m10 0h4M3 15h4m10 0h4",
   series: "M3 6h18v13H3z m5-4 4 4 4-4",
   calendar: "M3 5h18v16H3z M7 3v4m10-4v4M3 10h18",
+  inbox: "M4 5h16v14H4z M4 13h5l2 2h2l2-2h5",
   queue: "M5 5h14M5 12h14M5 19h8m3-2 2 2 3-3",
   instances: "M4 3h16v7H4z M4 14h16v7H4z M8 6.5h.01M8 17.5h.01",
   mcp: "m9 15 6-6m-7 11 3-3m2-10 3-3m-9 12-2-2a3 3 0 0 1 0-4l4-4a3 3 0 0 1 4 0m-2 12a3 3 0 0 0 4 0l4-4a3 3 0 0 0 0-4l-2-2",
@@ -232,7 +235,7 @@ export function App({
           "overview",
           "movies",
           "series",
-          ...(calendarFixture ? ["calendar" as const] : []),
+          ...(calendarFixture ? (["calendar", "inbox"] as const) : []),
           "queue",
         ])}
         {nav(t("admin"), ["instances", "mcp"])}
@@ -278,7 +281,8 @@ export function App({
             {scenario !== "empty" &&
               !cataloguePage &&
               page !== "mcp" &&
-              page !== "calendar" && (
+              page !== "calendar" &&
+              page !== "inbox" && (
                 <label htmlFor="instance">
                   {" "}
                   {t("instance")}{" "}
@@ -303,7 +307,7 @@ export function App({
               <a href="/configuration/instances">{t("arrDraftSettings")}</a>
             )}
           </p>
-          {!fixtureSeriesPage && page !== "calendar" && (
+          {!fixtureSeriesPage && page !== "calendar" && page !== "inbox" && (
             <div className="scenarios">
               <label htmlFor="scenario"> {t("scenario")} </label>
               <select
@@ -332,7 +336,8 @@ export function App({
           {!fixtureSeriesPage &&
             view.partial &&
             page !== "mcp" &&
-            page !== "calendar" && (
+            page !== "calendar" &&
+            page !== "inbox" && (
               <p className="notice" role="status">
                 <strong> {t("partialTitle")} </strong> {t("partialNote")}{" "}
               </p>
@@ -406,6 +411,9 @@ export function App({
           {page === "mcp" && <McpPanel t={t} />}
           {calendarFixture && page === "calendar" && (
             <DemoCalendarPanel t={t} locale={locale} />
+          )}
+          {calendarFixture && page === "inbox" && (
+            <DemoObservationInbox t={t} locale={locale} />
           )}
           {cataloguePage && (
             <>

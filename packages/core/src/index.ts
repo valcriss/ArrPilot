@@ -212,3 +212,10 @@ export {
   summarizeDemoCalendar,
   type DemoCalendarStatistics,
 } from "./demo-calendar-statistics.js";
+
+export {
+  demoInboxKinds,
+  demoInboxCoverageStates,
+  projectDemoObservationInbox,
+  type DemoInboxKind,
+} from "./demo-observation-inbox.js";

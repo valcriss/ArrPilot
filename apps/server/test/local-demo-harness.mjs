@@ -330,12 +330,22 @@ async function serveFixture({
           "2026-12-09",
         );
       const current = project(snapshot);
-      return previousCalendarSnapshot === undefined
-        ? current
-        : annotateDemoCalendarChanges(
-            project(previousCalendarSnapshot),
-            current,
-          );
+      if (previousCalendarSnapshot === undefined) return current;
+      const previous = project(previousCalendarSnapshot);
+      const comparable = new Set(
+        previous.sources
+          .filter(({ status }) => status === "available")
+          .map(({ id }) => id),
+      );
+      const comparisonSources = current.sources
+        .filter(
+          ({ id, status }) => status === "available" && comparable.has(id),
+        )
+        .map(({ id }) => id);
+      return {
+        ...annotateDemoCalendarChanges(previous, current),
+        ...(comparisonSources.length === 0 ? {} : { comparisonSources }),
+      };
     }
 
     async function readMissingFilms(userId) {
@@ -549,8 +559,14 @@ async function serveFixture({
       },
       async refresh(scenario) {
         if (refreshing) return false;
-        const shifted = calendarShifted || scenario === "calendar-shift";
-        const appeared = filesAppeared || scenario === "file-appearance";
+        const shifted =
+          calendarShifted ||
+          scenario === "calendar-shift" ||
+          scenario === "calendar-inbox";
+        const appeared =
+          filesAppeared ||
+          scenario === "file-appearance" ||
+          scenario === "calendar-inbox";
         const nextHealth =
           scenario === "restore" || scenario === "failure"
             ? scenario
