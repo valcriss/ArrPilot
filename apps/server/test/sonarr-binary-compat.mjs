@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLocalRadarrCollectionFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
 import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
@@ -75,6 +76,60 @@ async function waitForStatus(child, probe, version) {
   throw new Error("Pinned media server did not become ready in isolation");
 }
 
+// Source of the deliberately small, version-pinned data layout:
+// https://github.com/Sonarr/Sonarr/tree/v4.0.20.3014/src/NzbDrone.Core/Datastore/Migration
+async function seedSyntheticSeries(data) {
+  const file = join(data, "sonarr.db");
+  const metadata = await lstat(file);
+  assert.ok(
+    metadata.isFile() &&
+      metadata.nlink === 1 &&
+      metadata.uid === process.getuid(),
+  );
+  using database = new DatabaseSync(file);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    assert.equal(
+      database.prepare("SELECT COUNT(*) AS count FROM Series").get().count,
+      0,
+    );
+    const profile = database
+      .prepare("SELECT Id AS id FROM QualityProfiles ORDER BY Id LIMIT 1")
+      .get();
+    assert.ok(
+      Number.isSafeInteger(profile?.id) && profile.id > 0,
+      "Default Sonarr quality profile required",
+    );
+    const title = "Le Phare en carton";
+    const year = 2024;
+    const insert = database.prepare(`
+      INSERT INTO Series (
+        TvdbId, TvRageId, TvMazeId, Title, TitleSlug, CleanTitle, SortTitle, Status,
+        Images, Path, Monitored, SeasonFolder, Runtime, SeriesType,
+        UseSceneNumbering, Year, Seasons, Ratings, Genres, Tags, QualityProfileId
+      ) VALUES (?, 0, 0, ?, ?, ?, ?, 1, '[]', ?, 1, 1, 42, 0, 0, ?,
+                '[]', '{"votes":0,"value":0}', '[]', '[]', ?)
+    `);
+    const created = insert.run(
+      2_000_000_001,
+      title,
+      "le-phare-en-carton",
+      "lephareencarton",
+      "le phare en carton",
+      join(data, "fictional-series"),
+      year,
+      profile.id,
+    );
+    assert.equal(created.changes, 1);
+    const id = Number(created.lastInsertRowid);
+    assert.ok(Number.isSafeInteger(id) && id > 0);
+    database.exec("COMMIT");
+    return { series: [{ id, title, year, monitored: true }] };
+  } finally {
+    if (database.isTransaction) database.exec("ROLLBACK");
+  }
+}
+
 async function run(kind, binary, version) {
   await requireIsolation();
   const data = await mkdtemp(join(tmpdir(), "arrpilot-arr-compat-"));
@@ -98,12 +153,20 @@ async function run(kind, binary, version) {
       { mode: 0o600 },
     );
 
-    child = spawn(resolve(binary), ["-nobrowser", "-data=" + data], {
-      cwd: data,
-      env: { HOME: data, TMPDIR: data, PATH: "/usr/bin:/bin", LANG: "C.UTF-8" },
-      stdio: "ignore",
-    });
-    await once(child, "spawn");
+    async function startChild() {
+      child = spawn(resolve(binary), ["-nobrowser", "-data=" + data], {
+        cwd: data,
+        env: {
+          HOME: data,
+          TMPDIR: data,
+          PATH: "/usr/bin:/bin",
+          LANG: "C.UTF-8",
+        },
+        stdio: "ignore",
+      });
+      await once(child, "spawn");
+    }
+    await startChild();
     const origin = "http://127.0.0.1:" + port;
     const probe = createLocalArrStatusFixture(
       kind === "sonarr" ? "Sonarr" : "Radarr",
@@ -135,9 +198,28 @@ async function run(kind, binary, version) {
       "Fresh isolated library must be empty",
     );
     if (kind === "sonarr") {
-      await checkSonarrReadParity({ read, stop: () => stopChild(child) });
+      assert.equal(
+        version,
+        "4.0.20.3014",
+        "Synthetic seed requires this Sonarr schema",
+      );
+      await checkSonarrReadParity({
+        read,
+        stop: () => stopChild(child),
+        populate: async () => {
+          await stopChild(child);
+          assert.ok(
+            child.exitCode === 0 || child.signalCode === "SIGTERM",
+            "Sonarr must exit normally or on SIGTERM before offline seeding",
+          );
+          const expected = await seedSyntheticSeries(data);
+          await startChild();
+          await waitForStatus(child, probe, version);
+          return expected;
+        },
+      });
       process.stdout.write(
-        "Authenticated Web and MCP handler agree on empty, unavailable and revoked Sonarr reads.\n",
+        "Authenticated Web and MCP handler agree on empty, populated, revoked and unavailable Sonarr reads.\n",
       );
     }
     if (kind === "radarr") {

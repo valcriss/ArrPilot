@@ -28,7 +28,7 @@ function code() {
 
 /** Compatibility proof using real session verification and the SDK MCP handler.
  * Only the Web HTTP listener is bound, on loopback. No MCP endpoint is exposed. */
-export async function checkSonarrReadParity({ read, stop }) {
+export async function checkSonarrReadParity({ read, stop, populate }) {
   const cleanup = [];
   let server;
   let mcp;
@@ -188,41 +188,64 @@ export async function checkSonarrReadParity({ read, stop }) {
         expected,
       );
     }
-    await verifyLibrary({
-      sources: [
-        {
-          id: sourceId,
-          kind: "sonarr",
-          status: "available",
-          library: { series: [] },
-        },
-      ],
-    });
-    const empty = await web(seriesPath);
-    assert.equal(empty.status, 200);
-    assert.deepEqual(await empty.json(), { series: [] });
-    assert.deepEqual((await tool("list_library_series")).structuredContent, {
-      series: [],
-    });
+    async function verifyAvailable(library) {
+      await verifyLibrary({
+        sources: [
+          { id: sourceId, kind: "sonarr", status: "available", library },
+        ],
+      });
+      const response = await web(seriesPath);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), library);
+      assert.deepEqual(
+        (await tool("list_library_series")).structuredContent,
+        library,
+      );
+    }
+    const revoke = () =>
+      withDb((db) =>
+        db
+          .prepare(
+            "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+          )
+          .run(admin.id, sourceId),
+      );
+    async function verifyNoSeries() {
+      const unavailable = await web(seriesPath);
+      assert.equal(unavailable.status, 404);
+      await unavailable.body?.cancel();
+      const error = await tool("list_library_series");
+      assert.equal(error.isError, true);
+      assert.equal(error.structuredContent, undefined);
+    }
+    await verifyAvailable({ series: [] });
+    if (populate !== undefined) {
+      const library = await populate();
+      assert.equal(
+        library.series.length,
+        1,
+        "The fixture must produce one expected row",
+      );
+      await verifyAvailable(library);
+      revoke();
+      await verifyLibrary({ sources: [] });
+      await verifyNoSeries();
+      withDb((db) =>
+        db
+          .prepare(
+            "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+          )
+          .run(admin.id, sourceId),
+      );
+      await verifyAvailable(library);
+    }
 
     await stop();
     await verifyLibrary({
       sources: [{ id: sourceId, kind: "sonarr", status: "unavailable" }],
     });
-    const unavailable = await web(seriesPath);
-    assert.equal(unavailable.status, 404);
-    await unavailable.body?.cancel();
-    const error = await tool("list_library_series");
-    assert.equal(error.isError, true);
-    assert.equal(error.structuredContent, undefined);
-
-    withDb((db) =>
-      db
-        .prepare(
-          "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
-        )
-        .run(admin.id, sourceId),
-    );
+    await verifyNoSeries();
+    revoke();
     await verifyLibrary({ sources: [] });
   } finally {
     server?.closeAllConnections();
