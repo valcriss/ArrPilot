@@ -1982,6 +1982,31 @@ test("compares present copies without borrowing scores across Radarr sources", a
     await expect(west).toContainText(
       "Pistes audio déclarées : DTS-HD MA (5.1 canaux · fra), AAC (canaux non vérifiés · langue non vérifiée)",
     );
+    const candidates = page.getByRole("region", {
+      name: "Comparer avec des candidats fictifs",
+    });
+    const mainCandidates = candidates.getByRole("region", {
+      name: "Les Balises du soir · radarr-main",
+    });
+    const westCandidates = candidates.getByRole("region", {
+      name: "Les Balises du soir · radarr-west",
+    });
+    await expect(mainCandidates).toContainText(
+      "Fichier présent : Déclarée par Radarr : 1080p",
+    );
+    const rejected = mainCandidates
+      .getByRole("listitem")
+      .filter({ hasText: "rejeté dans la simulation" });
+    await expect(rejected).toContainText("Résolution annoncée : 2160p");
+    await expect(rejected).toContainText(
+      "Score de formats inférieur au minimum",
+    );
+    await expect(
+      mainCandidates
+        .getByRole("listitem")
+        .filter({ hasText: "accepté dans la simulation" }),
+    ).toContainText("Résolution annoncée : 1080p");
+    await expect(westCandidates).toContainText("décision non renseignée");
     const path = demo.url + "/api/v1/demo/library/missing-films";
     const web = await (await page.request.get(path)).json();
     expect(web.quality).toContainEqual(
@@ -2022,6 +2047,26 @@ test("compares present copies without borrowing scores across Radarr sources", a
         ],
       },
     ]);
+    expect(web.candidateComparisons).toHaveLength(2);
+    expect(web.candidateComparisons[0]).toMatchObject({
+      source: "radarr-main",
+      filmId: 38,
+      provenance: "synthetic-release",
+      candidates: [
+        {
+          resolution: 2160,
+          customFormatScore: -40,
+          decision: "rejected",
+          reasons: ["minimum-score"],
+        },
+        {
+          resolution: 1080,
+          customFormatScore: 25,
+          decision: "approved",
+          reasons: [],
+        },
+      ],
+    });
     const mcp = await request.post(demo.mcpUrl, {
       headers: {
         Accept: accept,
@@ -2058,6 +2103,12 @@ test("compares present copies without borrowing scores across Radarr sources", a
     await page.getByRole("button", { name: "Films", exact: true }).click();
     await page.getByText("Ouvrir les films manquants").click();
     await expect(comparison).toHaveCount(0);
+    await expect(mainCandidates).toBeVisible();
+    await expect(westCandidates).toHaveCount(0);
+    const afterOutage = await (await page.request.get(path)).json();
+    expect(
+      afterOutage.candidateComparisons.map(({ source }) => source),
+    ).toEqual(["radarr-main"]);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

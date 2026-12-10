@@ -30,6 +30,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   quality?: DemoMissingFilms["quality"];
   qualitySummary?: DemoMissingFilms["qualitySummary"];
   qualityComparisons?: DemoMissingFilms["qualityComparisons"];
+  candidateComparisons?: DemoMissingFilms["candidateComparisons"];
   works?: DemoMissingFilms["works"];
 };
 
@@ -399,6 +400,14 @@ function MissingResult({
       {state.quality && state.qualityComparisons && (
         <FilmCopyComparison
           comparisons={state.qualityComparisons}
+          rows={state.quality}
+          source={source}
+          t={t}
+        />
+      )}
+      {state.quality && state.candidateComparisons && (
+        <FilmCandidateComparison
+          comparisons={state.candidateComparisons}
           rows={state.quality}
           source={source}
           t={t}
@@ -819,6 +828,90 @@ function FilmCollections({
                 </li>
               ))}
             </ul>
+          </section>
+        );
+      })}
+    </section>
+  );
+}
+
+function FilmCandidateComparison({
+  comparisons,
+  rows,
+  source,
+  t,
+}: {
+  comparisons: NonNullable<DemoMissingFilms["candidateComparisons"]>;
+  rows: DemoMissingFilms["quality"];
+  source: string;
+  t: Copy;
+}) {
+  const groups = comparisons.filter(
+    (group) => !source || group.source === source,
+  );
+  if (groups.length === 0) return null;
+  const title = t("demoFilmCandidateComparison");
+  return (
+    <section aria-label={title}>
+      <h3>{title}</h3>
+      <p>{t("demoFilmCandidateNote")}</p>
+      {groups.map((group) => {
+        const present = rows.find(
+          (row) => row.source === group.source && row.film.id === group.filmId,
+        );
+        if (!present) return null;
+        return (
+          <section
+            aria-label={present.film.title + " · " + group.source}
+            key={group.source + ":" + group.filmId}
+          >
+            <h4>
+              {present.film.title} · {group.source}
+            </h4>
+            <p>
+              {t("demoFilmCandidatePresent")}{" "}
+              {present.observed === null
+                ? t("demoFilmCandidateUnknown")
+                : t("demoFilmQualityObserved", { value: present.observed })}
+              {" · "}
+              {present.formatScore?.observed == null
+                ? t("demoFilmCandidateScoreUnknown")
+                : t("demoFilmCandidateScore", {
+                    value: present.formatScore.observed,
+                  })}
+            </p>
+            <ol className="demo-film-copy-grid">
+              {group.candidates.map((candidate) => (
+                <li key={candidate.id}>
+                  <strong>
+                    {t("demoFilmCandidateDecision", {
+                      title: t(`demoFilmCandidateState-${candidate.decision}`),
+                    })}
+                  </strong>
+                  <p>
+                    {candidate.resolution === null
+                      ? t("demoFilmCandidateUnknown")
+                      : t("demoFilmCandidateResolution", {
+                          value: candidate.resolution,
+                        })}
+                  </p>
+                  <p>
+                    {candidate.customFormatScore === null
+                      ? t("demoFilmCandidateScoreUnknown")
+                      : t("demoFilmCandidateScore", {
+                          value: candidate.customFormatScore,
+                        })}
+                  </p>
+                  {candidate.reasons && candidate.reasons.length > 0 && (
+                    <p>
+                      {candidate.reasons
+                        .map((reason) => t(`demoFilmCandidateReason-${reason}`))
+                        .join(" · ")}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ol>
           </section>
         );
       })}

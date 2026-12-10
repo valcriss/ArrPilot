@@ -375,3 +375,13 @@ Les langues et les sous-titres proviennent des pistes renseignées par Radarr.
 Une liste vide signifie que Radarr n’en a signalé aucun, pas qu’une analyse du
 fichier a confirmé leur absence. Une piste sans code de langue n’est pas
 présumée être dans la même langue que les autres.
+
+Avec `--compare-copies`, le panneau « Comparer avec des candidats fictifs »
+distingue la résolution du fichier présent de la résolution annoncée pour le
+candidat. Une résolution plus élevée ne change pas un rejet simulé. Le
+rapport Web et `list_demo_missing_films` exposent les mêmes observations,
+uniquement pour le film et l'instance autorisés. Aucune recherche n'est lancée.
+Le jeu de données s'inspire de la
+[ressource de résultat Radarr versionnée](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseResource.cs),
+sans reprendre les liens, les identifiants de téléchargement ni les données
+d'indexeurs.

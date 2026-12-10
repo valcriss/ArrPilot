@@ -13,6 +13,11 @@ import {
   demoCollectionObservations,
   demoMissingWorkUnresolvedReasons,
   demoFilmResolutions,
+  demoCandidateId,
+  demoCandidateDecisions,
+  demoCandidateReasons,
+  maxDemoCandidatesPerFilm,
+  maxDemoFilmCandidateGroups,
   demoFilmQualityStates,
   demoNativeQualityStates,
   maxDemoMatchedRadarrFormats,
@@ -257,6 +262,38 @@ const missingFilmsSchema = z.strictObject({
     )
     .max(maxDemoSources * 20)
     .optional(),
+  candidateComparisons: z
+    .array(
+      z.strictObject({
+        source: sourceId,
+        filmId: z.int().positive(),
+        provenance: z.literal("synthetic-release"),
+        candidates: z
+          .array(
+            z.strictObject({
+              id: z.string().regex(demoCandidateId),
+              resolution: z.literal(demoFilmResolutions).nullable(),
+              customFormatScore: z
+                .int()
+                .min(-2147483648)
+                .max(2147483647)
+                .nullable(),
+              decision: z.enum(demoCandidateDecisions),
+              reasons: z
+                .array(z.enum(demoCandidateReasons))
+                .max(demoCandidateReasons.length)
+                .nullable(),
+            }),
+          )
+          .min(1)
+          .max(maxDemoCandidatesPerFilm),
+      }),
+    )
+    .max(maxDemoFilmCandidateGroups)
+    .optional()
+    .describe(
+      "Synthetic candidates for the exact source and present film. Advertised resolution, declared score and fixture verdict are separate, with no search, ranking or download.",
+    ),
   qualityComparisons: z
     .array(
       z.strictObject({
