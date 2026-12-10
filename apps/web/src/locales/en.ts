@@ -308,6 +308,11 @@ export default {
   demoEpisodeCandidateSeasonUnknown: "Season not reported",
   demoEpisodeCandidateNumbers: "Declared episodes: {{title}}",
   demoEpisodeCandidateNumbersUnknown: "No episode numbers reported",
+  demoReleasePageOpen: "Open synthetic session pages",
+  demoReleasePageNumber: "Page {{value}}",
+  demoReleasePagePrevious: "Previous page",
+  demoReleasePageNext: "Next page",
+  demoReleasePageUnavailable: "Synthetic session unavailable or expired.",
   demoFilmCandidateComparison: "Compare with synthetic candidates",
   demoFilmCandidateNote:
     "Candidates are demonstration fixtures. No indexer queries or downloads.",

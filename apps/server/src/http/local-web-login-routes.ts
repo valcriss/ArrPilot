@@ -1,3 +1,4 @@
+import { demoReleasePagePath } from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type {
   ArrDemoDefaults,
@@ -21,6 +22,11 @@ import {
   queryDemoLibrary,
   type DemoLibraryResult,
 } from "@arrpilot/core";
+import {
+  type DemoReleasePage,
+  type DemoReleasePageInput,
+} from "../application/demo-release-pages.js";
+import { demoReleasePageInput } from "./demo-release-page-schema.js";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
 import {
@@ -236,6 +242,10 @@ export function createLocalWebLoginRoutes(
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
+    readReleasePage?: (
+      userId: string,
+      input: DemoReleasePageInput,
+    ) => Promise<DemoReleasePage>;
     fixtureHealth?: Readonly<{
       read: (userId: string) => Promise<DemoHealthResult | null>;
       refresh: (scenario: "restore" | "failure") => Promise<boolean>;
@@ -266,6 +276,7 @@ export function createLocalWebLoginRoutes(
     readWorks,
     readMissingFilms,
     readMissingEpisodes,
+    readReleasePage,
     drafts,
     fixtureObserverAccess,
     fixtureHealth,
@@ -308,6 +319,27 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (readReleasePage && request.url === demoReleasePagePath) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          demoReleasePageInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        return reply(
+          response,
+          200,
+          undefined,
+          await readReleasePage(session.userId, body.value),
+        );
+      }
       if (fixtureHealth && request.url === demoHealthPath) {
         const token = cookies.read("session", request.rawHeaders);
         if (token === null) return reply(response, 401);

@@ -314,6 +314,11 @@ export default {
   demoEpisodeCandidateSeasonUnknown: "Saison non renseignée",
   demoEpisodeCandidateNumbers: "Épisodes déclarés : {{title}}",
   demoEpisodeCandidateNumbersUnknown: "Aucun numéro d’épisode renseigné",
+  demoReleasePageOpen: "Ouvrir les pages de la session fictive",
+  demoReleasePageNumber: "Page {{value}}",
+  demoReleasePagePrevious: "Page précédente",
+  demoReleasePageNext: "Page suivante",
+  demoReleasePageUnavailable: "Session fictive indisponible ou expirée.",
   demoFilmCandidateComparison: "Comparer avec des candidats fictifs",
   demoFilmCandidateNote:
     "Les candidats sont des exemples de démonstration. Aucun indexeur interrogé, aucun téléchargement.",
