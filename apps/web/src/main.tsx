@@ -13,6 +13,7 @@ createRoot(root).render(
         "data-missing-episodes-fixture",
       )}
       missingFilmsFixture={root.hasAttribute("data-missing-films-fixture")}
+      calendarFixture={root.hasAttribute("data-calendar-fixture")}
       healthFixture={root.hasAttribute("data-health-fixture")}
       libraryFixture={root.hasAttribute("data-library-fixture")}
       radarrFixture={root.hasAttribute("data-radarr-fixture")}

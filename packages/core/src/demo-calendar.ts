@@ -1,0 +1,318 @@
+import { maxDemoEpisodesPerSource } from "./demo-missing-episodes.js";
+import { isDay, type DemoFilmReleaseEvidence } from "./demo-missing-films.js";
+import {
+  demoSourceIdPattern,
+  maxDemoSources,
+  type DemoLibraryResult,
+} from "./demo-library.js";
+import { indexDemoWorks, type DemoWorkCopy } from "./demo-library-identity.js";
+
+export const demoCalendarPath = "/api/v1/demo/library/calendar";
+export const demoCalendarKinds = [
+  "broadcast",
+  "theatrical",
+  "digital",
+  "physical",
+  "release-unknown",
+] as const;
+export const demoCalendarSourceStates = [
+  "available",
+  "partial",
+  "unavailable",
+] as const;
+export const maxDemoCalendarEvents =
+  maxDemoSources * Math.max(maxDemoEpisodesPerSource, 20 * 3);
+export type DemoCalendarKind = (typeof demoCalendarKinds)[number];
+export type DemoCalendarSource = {
+  id: string;
+  kind: "sonarr" | "radarr";
+  status: (typeof demoCalendarSourceStates)[number];
+};
+export type DemoCalendarCopy = {
+  source: string;
+  mediaId: number;
+  title: string;
+  monitored: boolean;
+  hasFile: boolean;
+};
+export type DemoCalendarEvent = {
+  id: string;
+  kind: DemoCalendarKind;
+  date: string | null;
+  season: number | null;
+  episode: number | null;
+  copies: DemoCalendarCopy[];
+};
+export type DemoCalendar = {
+  asOf: string;
+  sources: DemoCalendarSource[];
+  events: DemoCalendarEvent[];
+};
+export type DemoCalendarFilter = {
+  source?: string | undefined;
+  kind?: DemoCalendarKind | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  includeUnmonitored?: boolean | undefined;
+};
+
+const releaseFields = [
+  ["theatrical", "theatricalOn"],
+  ["digital", "digitalOn"],
+  ["physical", "physicalOn"],
+] as const satisfies readonly [
+  DemoCalendarKind,
+  keyof DemoFilmReleaseEvidence,
+][];
+
+function order(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+// Input is the already-authorized local observation, not an unrestricted index.
+export function projectDemoCalendar(
+  library: DemoLibraryResult,
+  evidence: readonly DemoWorkCopy[],
+  asOf: string,
+): DemoCalendar {
+  const sources: DemoCalendarSource[] = library.sources.map(
+    ({ id, kind, status }) => ({ id, kind, status }),
+  );
+  const bySource = new Map(sources.map((source) => [source.id, source]));
+  const copies = evidence.filter(
+    ({ source, kind }) =>
+      bySource.get(source)?.status === "available" &&
+      bySource.get(source)?.kind === kind,
+  );
+  const canonical = new Map<DemoWorkCopy, string>();
+  for (const { identity, copies: group } of indexDemoWorks(copies).works) {
+    // Do not collapse two conflicting native copies within a single source.
+    if (new Set(group.map(({ source }) => source)).size !== group.length)
+      continue;
+    for (const copy of group) {
+      canonical.set(copy, "work:" + identity.service + ":" + identity.id);
+    }
+  }
+
+  const events = new Map<string, DemoCalendarEvent>();
+  for (const copy of copies) {
+    const { source, media } = copy;
+    const localId = "copy:" + source + ":" + media.id;
+    function append(
+      kind: DemoCalendarKind,
+      date: string | null,
+      hasFile: boolean,
+      monitored: boolean,
+      season: number | null = null,
+      episode: number | null = null,
+    ) {
+      // Only a known date and an unambiguous work can match other instances.
+      const identity =
+        date === null ? localId : (canonical.get(copy) ?? localId);
+      const id = [
+        identity,
+        kind,
+        date ?? "undated",
+        ...(season !== null ? [season, episode] : []),
+      ].join(":");
+      const row = {
+        source,
+        mediaId: media.id,
+        title: media.title,
+        monitored,
+        hasFile,
+      };
+      const prior = events.get(id);
+      if (prior) prior.copies.push(row);
+      else events.set(id, { id, kind, date, season, episode, copies: [row] });
+    }
+    if (copy.kind === "sonarr") {
+      if (copy.episodeEvidence === undefined) {
+        const observed = bySource.get(source);
+        if (observed) observed.status = "partial";
+        continue;
+      }
+      for (const episode of copy.episodeEvidence) {
+        append(
+          "broadcast",
+          isDay(episode.airedOn) ? episode.airedOn : null,
+          episode.hasFile,
+          media.monitored && episode.monitored,
+          episode.season,
+          episode.episode,
+        );
+      }
+    } else {
+      let dated = false;
+      for (const [kind, field] of releaseFields) {
+        const date = copy.releaseEvidence?.[field];
+        if (!isDay(date)) continue;
+        dated = true;
+        append(kind, date, copy.media.hasFile, media.monitored);
+      }
+      if (!dated)
+        append("release-unknown", null, copy.media.hasFile, media.monitored);
+    }
+  }
+  return {
+    asOf,
+    sources: sources.sort((a, b) => order(a.id, b.id)),
+    events: [...events.values()]
+      .map((event) => ({
+        ...event,
+        copies: event.copies.sort((a, b) => order(a.source, b.source)),
+      }))
+      .sort(
+        (a, b) =>
+          order(a.date ?? "\uffff", b.date ?? "\uffff") || order(a.id, b.id),
+      ),
+  };
+}
+
+export function isDemoCalendarRange(from?: string, to?: string): boolean {
+  return (
+    (from === undefined || isDay(from)) &&
+    (to === undefined || isDay(to)) &&
+    (from === undefined || to === undefined || from <= to)
+  );
+}
+
+export function filterDemoCalendar(
+  report: DemoCalendar,
+  { source, kind, from, to, includeUnmonitored }: DemoCalendarFilter = {},
+): DemoCalendar {
+  const sources = report.sources.filter(
+    (row) =>
+      (source === undefined || row.id === source) &&
+      (kind === undefined ||
+        row.kind === (kind === "broadcast" ? "sonarr" : "radarr")),
+  );
+  return {
+    asOf: report.asOf,
+    sources,
+    events: report.events.flatMap((event) => {
+      if (
+        (kind !== undefined && event.kind !== kind) ||
+        (from !== undefined && (event.date === null || event.date < from)) ||
+        (to !== undefined && (event.date === null || event.date > to))
+      )
+        return [];
+      const copies = event.copies.filter(
+        (copy) =>
+          (source === undefined || copy.source === source) &&
+          (includeUnmonitored === true || copy.monitored),
+      );
+      return copies.length === 0 ? [] : [{ ...event, copies }];
+    }),
+  };
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function oneOf<T extends string>(
+  value: unknown,
+  options: readonly T[],
+): value is T {
+  return options.some((item) => item === value);
+}
+
+function integer(
+  value: unknown,
+  min: number,
+  max = Number.MAX_SAFE_INTEGER,
+): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= min &&
+    value <= max
+  );
+}
+
+export function readDemoCalendar(value: unknown): DemoCalendar | null {
+  if (
+    !record(value) ||
+    !isDay(value.asOf) ||
+    !Array.isArray(value.sources) ||
+    value.sources.length > maxDemoSources ||
+    !Array.isArray(value.events) ||
+    value.events.length > maxDemoCalendarEvents
+  )
+    return null;
+
+  const sources = new Map<string, DemoCalendarSource>();
+  for (const raw of value.sources as unknown[]) {
+    if (!record(raw)) return null;
+    const { id, kind, status } = raw;
+    if (
+      typeof id !== "string" ||
+      !demoSourceIdPattern.test(id) ||
+      sources.has(id) ||
+      (kind !== "sonarr" && kind !== "radarr") ||
+      !oneOf(status, demoCalendarSourceStates)
+    )
+      return null;
+    sources.set(id, { id, kind, status });
+  }
+  const events: DemoCalendarEvent[] = [];
+  const ids = new Set<string>();
+  for (const raw of value.events as unknown[]) {
+    if (!record(raw)) return null;
+    const { id, kind, date, season, episode } = raw;
+    if (
+      typeof id !== "string" ||
+      !/^[a-z0-9:-]{1,140}$/u.test(id) ||
+      ids.has(id) ||
+      !oneOf(kind, demoCalendarKinds) ||
+      (date !== null && !isDay(date)) ||
+      (kind === "release-unknown" && date !== null) ||
+      (kind !== "broadcast" && kind !== "release-unknown" && date === null) ||
+      (kind === "broadcast"
+        ? !integer(season, 0, 9999) || !integer(episode, 1, 9999)
+        : season !== null || episode !== null) ||
+      !Array.isArray(raw.copies) ||
+      raw.copies.length < 1 ||
+      raw.copies.length > maxDemoSources
+    )
+      return null;
+    const used = new Set<string>();
+    const copies: DemoCalendarCopy[] = [];
+    for (const row of raw.copies as unknown[]) {
+      if (!record(row)) return null;
+      const { source, mediaId, title, monitored, hasFile } = row;
+      if (
+        typeof source !== "string" ||
+        used.has(source) ||
+        !integer(mediaId, 1) ||
+        typeof title !== "string" ||
+        title.length < 1 ||
+        title.length > 160 ||
+        typeof monitored !== "boolean" ||
+        typeof hasFile !== "boolean"
+      )
+        return null;
+      const scope = sources.get(source);
+      if (
+        scope === undefined ||
+        scope.status === "unavailable" ||
+        scope.kind !== (kind === "broadcast" ? "sonarr" : "radarr")
+      )
+        return null;
+      used.add(source);
+      copies.push({ source, mediaId, title, monitored, hasFile });
+    }
+    ids.add(id);
+    // Already checked the conditional coordinate shape above.
+    events.push({
+      id,
+      kind,
+      date,
+      season: typeof season === "number" ? season : null,
+      episode: typeof episode === "number" ? episode : null,
+      copies,
+    });
+  }
+  return { asOf: value.asOf, sources: [...sources.values()], events };
+}

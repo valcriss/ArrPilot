@@ -8,6 +8,7 @@ import { URL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
+  projectDemoCalendar,
   recordDemoHealthChange,
   summarizeDemoMissingFilms,
   summarizeDemoMissingEpisodes,
@@ -38,7 +39,7 @@ function fixtureCode() {
 
 const output = new URL("../../web/dist/", import.meta.url);
 
-async function assetsForFixture() {
+async function assetsForFixture(calendar) {
   const index = await readFile(new URL("index.html", output), "utf8");
   if (!index.includes('<div id="root"></div>'))
     throw new Error("Missing demo root");
@@ -56,7 +57,9 @@ async function assetsForFixture() {
   return {
     html: index.replace(
       '<div id="root"></div>',
-      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-missing-episodes-fixture data-instance-draft-fixture></div>',
+      '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-missing-episodes-fixture data-instance-draft-fixture' +
+        (calendar ? " data-calendar-fixture" : "") +
+        "></div>",
     ),
     assets,
   };
@@ -64,6 +67,7 @@ async function assetsForFixture() {
 
 async function serveFixture({
   includeObserver,
+  calendar,
   compareCopies,
   expiredCandidates,
   episodeCandidates,
@@ -184,7 +188,7 @@ async function serveFixture({
   }
 
   try {
-    const page = await assetsForFixture();
+    const page = await assetsForFixture(calendar);
     const statusFixture = await startLocalArrStatusFixture();
     cleanup.push(statusFixture.close);
     let snapshot = await readDemoFixtureSnapshot({ compareCopies });
@@ -307,6 +311,17 @@ async function serveFixture({
       );
       return (source, id) => byCopy.get(source + ":" + id);
     }
+    async function readCalendar(userId) {
+      const observation = await access.observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoCalendar(
+            observation.library,
+            observation.copies,
+            "2026-12-09",
+          );
+    }
+
     async function readMissingFilms(userId) {
       const observation = await access.observationFor(userId);
       if (observation === null) return null;
@@ -640,6 +655,7 @@ async function serveFixture({
           () => readMissingFilms(userId),
           () => readMissingEpisodes(userId),
           compareCopies ? (input) => readReleasePage(userId, input) : undefined,
+          calendar ? () => readCalendar(userId) : undefined,
         ),
       );
     }
@@ -659,6 +675,7 @@ async function serveFixture({
       readMissingFilms,
       readMissingEpisodes,
       ...(compareCopies ? { readReleasePage } : {}),
+      ...(calendar ? { readCalendar } : {}),
       fixtureObserverAccess,
       fixtureHealth,
       drafts: {
@@ -719,11 +736,15 @@ if (args.length === 1 && args[0] === "--code") {
       "--expired-candidates",
       "--episode-candidates",
       "--walkthrough",
+      "--calendar",
     ].includes(args[0]))
 ) {
   try {
     await serveFixture({
-      includeObserver: args[0] === "--observer" || args[0] === "--walkthrough",
+      includeObserver: ["--observer", "--walkthrough", "--calendar"].includes(
+        args[0],
+      ),
+      calendar: args[0] === "--calendar" || args[0] === "--walkthrough",
       compareCopies:
         args[0] === "--compare-copies" ||
         args[0] === "--expired-candidates" ||
@@ -740,7 +761,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar]\n",
   );
   process.exitCode = 2;
 }

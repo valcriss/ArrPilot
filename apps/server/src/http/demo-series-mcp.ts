@@ -5,6 +5,7 @@ import {
   type DemoReleasePageInput,
 } from "../application/demo-release-pages.js";
 import { demoReleasePageInput } from "./demo-release-page-schema.js";
+import { registerDemoCalendar } from "./demo-calendar-mcp.js";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import {
@@ -55,6 +56,7 @@ import {
   demoEpisodeScopeMatches,
   maxDemoEpisodeScopeGroups,
   maxDemoDeclaredEpisodes,
+  type DemoCalendar,
   type DemoMissingEpisodes,
   type DemoMissingFilms,
   demoLibraryCursorPattern,
@@ -677,6 +679,7 @@ export function createDemoSeriesMcpHandler(
   readMissingFilms?: DemoReader<DemoMissingFilms>,
   readMissingEpisodes?: DemoReader<DemoMissingEpisodes>,
   readReleasePage?: (input: DemoReleasePageInput) => Promise<DemoReleasePage>,
+  readCalendar?: DemoReader<DemoCalendar>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -1099,6 +1102,7 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
+    if (readCalendar !== undefined) registerDemoCalendar(server, readCalendar);
     return server;
   });
 }

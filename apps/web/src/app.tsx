@@ -1,3 +1,4 @@
+import { DemoCalendarPanel } from "./demo-calendar-panel";
 import { Button, Panel, StatusBadge } from "@arrpilot/ui";
 import { useEffect, useRef, useState } from "react";
 import { instanceLabel, readDemo, type Media, type Scenario } from "./demo";
@@ -24,6 +25,7 @@ const pages = {
   movies: ["movies", "moviesNote"],
   series: ["series", "seriesNote"],
   queue: ["queue", "queueNote"],
+  calendar: ["demoCalendar", "demoCalendarIntro"],
   instances: ["instances", "instancesNote"],
   mcp: ["mcp", "mcpNote"],
 } as const;
@@ -37,6 +39,7 @@ const navIcons: Record<Page, string> = {
   overview: "M3 3h7v7H3z m11 0h7v7h-7z M3 14h7v7H3z m11 0h7v7h-7z",
   movies: "M3 5h18v14H3z M7 5v14m10-14v14M3 9h4m10 0h4M3 15h4m10 0h4",
   series: "M3 6h18v13H3z m5-4 4 4 4-4",
+  calendar: "M3 5h18v16H3z M7 3v4m10-4v4M3 10h18",
   queue: "M5 5h14M5 12h14M5 19h8m3-2 2 2 3-3",
   instances: "M4 3h16v7H4z M4 14h16v7H4z M8 6.5h.01M8 17.5h.01",
   mcp: "m9 15 6-6m-7 11 3-3m2-10 3-3m-9 12-2-2a3 3 0 0 1 0-4l4-4a3 3 0 0 1 4 0m-2 12a3 3 0 0 0 4 0l4-4a3 3 0 0 0 0-4l-2-2",
@@ -109,6 +112,7 @@ export function App({
   radarrFixture = false,
   libraryFixture = false,
   healthFixture = false,
+  calendarFixture = false,
   missingFilmsFixture = false,
   missingEpisodesFixture = false,
   instanceDraftFixture = false,
@@ -117,6 +121,7 @@ export function App({
   radarrFixture?: boolean;
   libraryFixture?: boolean;
   healthFixture?: boolean;
+  calendarFixture?: boolean;
   missingFilmsFixture?: boolean;
   missingEpisodesFixture?: boolean;
   instanceDraftFixture?: boolean;
@@ -223,7 +228,13 @@ export function App({
             <small>Sonarr · Radarr</small>
           </div>
         </div>
-        {nav(t("mediaLibrary"), ["overview", "movies", "series", "queue"])}
+        {nav(t("mediaLibrary"), [
+          "overview",
+          "movies",
+          "series",
+          ...(calendarFixture ? ["calendar" as const] : []),
+          "queue",
+        ])}
         {nav(t("admin"), ["instances", "mcp"])}
         <div className="aside-foot"> {t("footer")} </div>
       </aside>
@@ -264,24 +275,27 @@ export function App({
                 )}
               </p>
             </div>
-            {scenario !== "empty" && !cataloguePage && page !== "mcp" && (
-              <label htmlFor="instance">
-                {" "}
-                {t("instance")}{" "}
-                <select
-                  id="instance"
-                  value={instance}
-                  onChange={(event) => setInstance(event.target.value)}
-                >
-                  <option value="all"> {t("all")} </option>
-                  {view.instances.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {t(item.label)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {scenario !== "empty" &&
+              !cataloguePage &&
+              page !== "mcp" &&
+              page !== "calendar" && (
+                <label htmlFor="instance">
+                  {" "}
+                  {t("instance")}{" "}
+                  <select
+                    id="instance"
+                    value={instance}
+                    onChange={(event) => setInstance(event.target.value)}
+                  >
+                    <option value="all"> {t("all")} </option>
+                    {view.instances.map((item) => (
+                      <option value={item.id} key={item.id}>
+                        {t(item.label)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
           </div>
           <p className="demo">
             <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
@@ -289,7 +303,7 @@ export function App({
               <a href="/configuration/instances">{t("arrDraftSettings")}</a>
             )}
           </p>
-          {!fixtureSeriesPage && (
+          {!fixtureSeriesPage && page !== "calendar" && (
             <div className="scenarios">
               <label htmlFor="scenario"> {t("scenario")} </label>
               <select
@@ -315,11 +329,14 @@ export function App({
               </select>
             </div>
           )}
-          {!fixtureSeriesPage && view.partial && page !== "mcp" && (
-            <p className="notice" role="status">
-              <strong> {t("partialTitle")} </strong> {t("partialNote")}{" "}
-            </p>
-          )}
+          {!fixtureSeriesPage &&
+            view.partial &&
+            page !== "mcp" &&
+            page !== "calendar" && (
+              <p className="notice" role="status">
+                <strong> {t("partialTitle")} </strong> {t("partialNote")}{" "}
+              </p>
+            )}
           {page === "overview" && (
             <>
               {scenario === "normal" && instance === "all" && (
@@ -383,6 +400,9 @@ export function App({
               instancePanel
             ))}
           {page === "mcp" && <McpPanel t={t} />}
+          {calendarFixture && page === "calendar" && (
+            <DemoCalendarPanel t={t} locale={locale} />
+          )}
           {cataloguePage && (
             <>
               <div className="search">

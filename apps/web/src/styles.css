@@ -641,3 +641,27 @@ select {
   border-radius: 0.5rem;
   overflow-wrap: anywhere;
 }
+
+.demo-calendar-day {
+  margin-block-start: 1.25rem;
+  padding-block-start: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+
+.demo-calendar-day ul {
+  padding-inline-start: 1.2rem;
+  overflow-wrap: anywhere;
+}
+
+.demo-calendar-day > ul > li + li {
+  margin-block-start: 0.65rem;
+}
+
+.demo-calendar-day ul ul {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.demo-missing-filters input[type="date"] {
+  max-width: 100%;
+}

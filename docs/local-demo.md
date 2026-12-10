@@ -500,3 +500,27 @@ est liée au compte, à la source et au film et ne dépasse pas quinze minutes
 depuis l'observation. Si les données ou autorisations ne sont plus disponibles,
 l'ancienne référence ne donne accès à aucun résultat. La démo n'a pas d'outil
 de sélection ni de téléchargement.
+
+## Consulter l’agenda Sonarr et Radarr
+
+Lance `node apps/server/test/local-demo-harness.mjs --calendar` après
+`pnpm build` (l’agenda est également disponible dans `--walkthrough`).
+Connecte-toi puis ouvre **Agenda**. La date de référence du scénario est le
+9 décembre 2026. **Type d’événement**, **Source**, **Du** et **Au** permettent
+de retrouver les diffusions et les sorties cinéma, numériques ou physiques.
+La plage est inclusive ; les observations non datées restent dans **Date
+inconnue** tant qu’aucune borne n’est choisie.
+
+Chaque date reste distincte de la présence du fichier et n’implique aucune
+disponibilité commerciale. L’agenda n’invente pas d’heure. Pour une identité
+TVDB/TMDB non ambiguë, la même date et le même type d’événement sont
+regroupés, avec position saison/épisode identique pour une diffusion. Les
+copies restent détaillées par instance. Seuls les contenus surveillés
+apparaissent par défaut. Une panne ou une lecture partielle est signalée
+sans transformer l’inconnu en absence de fichier.
+
+`get_demo_calendar` applique les mêmes filtres : `source`, `kind`
+(`broadcast`, `theatrical`, `digital`, `physical` ou `release-unknown`),
+`from`, `to` et `includeUnmonitored`. Les droits sont relus à chaque appel
+d’API ou du MCP. Ceci reste une première vue locale avec des catalogues
+fictifs, sans iCal, notifications, historique des dates ni connexion réelle.

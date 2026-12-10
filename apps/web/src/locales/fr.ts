@@ -191,6 +191,31 @@ export default {
     "La série sélectionnée n’est plus accessible ou ses épisodes ne sont pas disponibles.",
   demoMissingSeriesSummaries:
     "Les récapitulatifs ci-dessous concernent cette série.",
+  demoCalendar: "Agenda",
+  demoCalendarIntro:
+    "Les diffusions et sorties observées dans les catalogues de démonstration.",
+  demoCalendarTitle: "Diffusions et sorties",
+  demoCalendarNote:
+    "Une date annoncée ne prouve ni disponibilité commerciale ni import du fichier. Les heures ne sont pas estimées.",
+  demoCalendarFilters: "Filtres de l’agenda",
+  demoCalendarType: "Type d’événement",
+  demoCalendarFrom: "Du",
+  demoCalendarTo: "Au",
+  demoCalendarBroadcast: "Diffusion",
+  demoCalendarReleaseUnknown: "Type de sortie non observé",
+  demoCalendarInvalidRange:
+    "Choisis une date de début antérieure ou égale à la date de fin.",
+  demoCalendarShowUnmonitored: "Inclure les contenus non surveillés",
+  demoCalendarEmpty: "Aucun événement observé avec ces filtres.",
+  demoCalendarPartial:
+    "L’agenda est incomplet, certaines observations manquent :",
+  demoCalendarPartialSource: "lecture partielle",
+  demoCalendarDateUnknown: "Date inconnue",
+  demoCalendarUpcoming: "À venir",
+  demoCalendarToday: "Date du scénario",
+  demoCalendarPast: "Date passée",
+  demoCalendarFilePresent: "Fichier déclaré présent",
+  demoCalendarFileAbsent: "Aucun fichier déclaré",
   demoMissingEpisodesOpen: "Ouvrir les épisodes manquants",
   demoMissingEpisodesTitle: "Épisodes manquants par source",
   demoMissingAirDateUnknown: "Date de diffusion inconnue",

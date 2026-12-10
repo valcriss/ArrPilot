@@ -121,7 +121,7 @@ export type DemoMissingFilms = {
   candidateObservation?: DemoCandidateObservation;
 };
 export type DemoFilmReleaseEvidence = {
-  minimum: Minimum;
+  minimum?: Minimum;
   theatricalOn?: string;
   digitalOn?: string;
   physicalOn?: string;

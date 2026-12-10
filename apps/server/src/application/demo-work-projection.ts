@@ -53,19 +53,15 @@ export function projectDemoSonarrWorks(source: string, value: unknown) {
 function readRadarrReleaseEvidence(
   value: unknown,
 ): DemoFilmReleaseEvidence | undefined {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("minimumAvailability" in value)
-  )
-    return undefined;
+  if (typeof value !== "object" || value === null) return undefined;
+  const availability =
+    "minimumAvailability" in value ? value.minimumAvailability : null;
   const minimum =
-    value.minimumAvailability === "inCinemas"
+    availability === "inCinemas"
       ? "theatrical"
-      : value.minimumAvailability === "released"
+      : availability === "released"
         ? "released"
-        : null;
-  if (minimum === null) return undefined;
+        : undefined;
   const theatricalOn = readFixtureDay(
     "inCinemas" in value ? value.inCinemas : undefined,
   );
@@ -75,8 +71,14 @@ function readRadarrReleaseEvidence(
   const physicalOn = readFixtureDay(
     "physicalRelease" in value ? value.physicalRelease : undefined,
   );
+  if (
+    [minimum, theatricalOn, digitalOn, physicalOn].every(
+      (part) => part === undefined,
+    )
+  )
+    return undefined;
   return {
-    minimum,
+    ...(minimum === undefined ? {} : { minimum }),
     ...(theatricalOn === undefined ? {} : { theatricalOn }),
     ...(digitalOn === undefined ? {} : { digitalOn }),
     ...(physicalOn === undefined ? {} : { physicalOn }),
