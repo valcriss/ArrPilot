@@ -145,3 +145,34 @@ test("validates the pair and distinguishes a known empty comparison from missing
   generation = NaN;
   expect(await service.read("demo")).toBeNull();
 });
+
+test("marks only the submitted pair as an atomic batch and rejects stale or unauthorized members", async () => {
+  let generation = 1;
+  const service = createDemoObservationReadState(async () => ({
+    generation,
+    calendar,
+  }));
+  const view = (await service.read("owner"))!;
+  const ids = view.items.map(({ id }) => id);
+  const foreign = (await service.read("other"))!.items[0]!.id;
+  expect(await service.markRead("owner", [ids[0]!, foreign])).toBe(false);
+  expect(await service.markRead("owner", [ids[0]!, ids[0]!])).toBe(false);
+  expect(await service.markRead("owner", [])).toBe(false);
+  expect(
+    await service.markRead(
+      "owner",
+      Array.from({ length: 129 }, () => ids[0]!),
+    ),
+  ).toBe(false);
+  expect(await service.read("owner")).toEqual(view);
+  expect(await service.markRead("owner", ids)).toBe(true);
+  expect(await service.markRead("owner", ids)).toBe(true);
+  expect(await service.read("owner")).toMatchObject({ unread: 0 });
+  expect(await service.read("other")).toMatchObject({ unread: 2 });
+  ++generation;
+  const fresh = (await service.read("owner"))!;
+  expect(await service.markRead("owner", [fresh.items[0]!.id, ids[1]!])).toBe(
+    false,
+  );
+  expect(await service.read("owner")).toEqual(fresh);
+});

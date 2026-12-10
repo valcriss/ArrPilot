@@ -1,4 +1,5 @@
 import {
+  maxDemoInboxReadBatch,
   projectDemoObservationInbox,
   readDemoCalendar,
   type DemoCalendar,
@@ -93,8 +94,15 @@ export function createDemoObservationReadState(
             : null,
       };
     },
-    async markRead(owner: string, id: string) {
-      if (!idPattern.test(id)) return false;
+    async markRead(owner: string, selection: string | readonly string[]) {
+      const ids = typeof selection === "string" ? [selection] : selection;
+      if (ids.length === 0 || ids.length > maxDemoInboxReadBatch) return false;
+      const requested = new Set(ids);
+      if (
+        requested.size !== ids.length ||
+        ids.some((id) => !idPattern.test(id))
+      )
+        return false;
       const pair = await atPair(owner);
       if (pair === null) return false;
       const current = flags.get(owner);
@@ -104,18 +112,20 @@ export function createDemoObservationReadState(
         // Monitoring is a view filter, not an access boundary.
         includeUnmonitored: true,
       });
-      if (
-        !inbox.items.some((item) => idFor(owner, pair.generation, item) === id)
-      )
-        return false;
+      for (const item of inbox.items) {
+        requested.delete(idFor(owner, pair.generation, item));
+        if (requested.size === 0) break;
+      }
+      if (requested.size > 0) return false;
       if (current === undefined && flags.size >= maxAccounts) return false;
       const state =
         current?.generation === pair.generation
           ? current
           : { generation: pair.generation, read: new Set<string>() };
-      if (state.read.has(id)) return true;
-      if (state.read.size >= maxFlagsPerPair) return false;
-      state.read.add(id);
+      // Check the whole selection and capacity before changing any flags.
+      const unread = ids.filter((id) => !state.read.has(id));
+      if (state.read.size + unread.length > maxFlagsPerPair) return false;
+      for (const id of unread) state.read.add(id);
       flags.set(owner, state);
       return true;
     },

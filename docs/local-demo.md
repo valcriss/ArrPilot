@@ -635,6 +635,11 @@ le marquage de la paire fictive en cours. Un nouveau relevé a ses propres
 identifiants, même si le changement est identique. Un accès retiré masque
 les éléments concernés et empêche de les marquer depuis une ancienne page.
 Les indicateurs restent en mémoire, sans historique ni mutation via MCP.
+**Non lues seulement** masque les lignes lues dans la liste sans modifier
+le contenu du récapitulatif. **Marquer les non-lues affichées** applique
+le marquage à la sélection courante, jusqu’à 128 lignes, sans toucher
+aux observations masquées par les filtres. Si une ligne a changé de
+relevé ou n’est plus autorisée, aucune ligne du groupe n’est marquée.
 
 Dans **Préférences du récapitulatif**, chaque compte de démo peut
 enregistrer une source à laquelle il a accès, le type d’observation,

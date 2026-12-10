@@ -234,7 +234,12 @@ export default {
   demoInboxUnread: "Unread in this view",
   demoInboxRead: "Read",
   demoInboxMarkRead: "Mark as read",
-  demoInboxMarkError: "This observation could not be marked as read.",
+  demoInboxMarkError: "Could not confirm the change. Check the refreshed list.",
+  demoInboxUnreadOnly: "Unread only",
+  demoInboxNoUnread: "All observations in this selection have been read.",
+  demoInboxMarkVisible: "Mark visible unread ({{total}})",
+  demoInboxMarkLimit:
+    "Narrow the selection to {{total}} unread observations to mark them together.",
   demoInboxNote:
     "View of the last pair of demo observations. Broadcast times are in UTC.",
   demoInboxReload: "Reload observations",

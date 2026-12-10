@@ -2,6 +2,7 @@ import { filterDemoCalendar, type DemoCalendar } from "./demo-calendar.js";
 
 export const demoInboxKinds = ["schedule-changed", "file-appeared"] as const;
 export const demoInboxReadPath = "/api/v1/demo/library/observation-read-state";
+export const maxDemoInboxReadBatch = 128;
 export type DemoInboxKind = (typeof demoInboxKinds)[number];
 export const demoInboxCoverageStates = [
   "complete",

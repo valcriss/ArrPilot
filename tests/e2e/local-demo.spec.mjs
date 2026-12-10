@@ -3998,12 +3998,41 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect(adminMarks.marks).toHaveLength(3);
     expect(adminMarks.marks.every(({ read }) => read === false)).toBe(true);
     await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
-    const adminSchedule = items(page).filter({ hasText: "Horaire modifié" });
-    await adminSchedule
-      .getByRole("button", { name: "Marquer comme lue" })
-      .click();
-    await expect(adminSchedule.getByText("Lue", { exact: true })).toBeVisible();
+    const filterSource = panel(page).getByRole("combobox", { name: "Source" });
+    const onlyUnread = panel(page).getByRole("checkbox", {
+      name: "Non lues seulement",
+    });
+    await filterSource.selectOption("sonarr-east");
+    await onlyUnread.check();
+    await expect(items(page)).toHaveCount(2);
     await expect(panel(page)).toContainText("Non lues dans cette vue: 2");
+    const batch = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url() === readPath,
+    );
+    await panel(page)
+      .getByRole("button", {
+        name: "Marquer les non-lues affichées (2)",
+        exact: true,
+      })
+      .click();
+    const marked = await batch;
+    expect(marked.status()).toBe(204);
+    expect(marked.request().postDataJSON().ids).toHaveLength(2);
+    await expect(panel(page)).toContainText(
+      "Toutes les observations de cette sélection sont lues.",
+    );
+    await expect(items(page)).toHaveCount(0);
+    await filterSource.selectOption("");
+    await expect(items(page)).toHaveCount(1);
+    await expect(panel(page)).toContainText("Non lues dans cette vue: 1");
+    await onlyUnread.uncheck();
+    await expect(items(page)).toHaveCount(3);
+    await expect(
+      items(page)
+        .filter({ hasText: "Horaire modifié" })
+        .getByText("Lue", { exact: true }),
+    ).toBeVisible();
     await expect(
       items(page).filter({ hasText: "L’Écho des dunes" }),
     ).toHaveCount(1);
