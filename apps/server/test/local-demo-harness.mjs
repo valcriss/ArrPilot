@@ -718,15 +718,19 @@ if (args.length === 1 && args[0] === "--code") {
       "--compare-copies",
       "--expired-candidates",
       "--episode-candidates",
+      "--walkthrough",
     ].includes(args[0]))
 ) {
   try {
     await serveFixture({
-      includeObserver: args[0] === "--observer",
+      includeObserver: args[0] === "--observer" || args[0] === "--walkthrough",
       compareCopies:
-        args[0] === "--compare-copies" || args[0] === "--expired-candidates",
+        args[0] === "--compare-copies" ||
+        args[0] === "--expired-candidates" ||
+        args[0] === "--walkthrough",
       expiredCandidates: args[0] === "--expired-candidates",
-      episodeCandidates: args[0] === "--episode-candidates",
+      episodeCandidates:
+        args[0] === "--episode-candidates" || args[0] === "--walkthrough",
     });
   } catch {
     process.stderr.write(
@@ -736,7 +740,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough]\n",
   );
   process.exitCode = 2;
 }

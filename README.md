@@ -33,9 +33,10 @@ With the local server running, `http://127.0.0.1:3000/health/live` returns 200. 
 
 ## Try the local demo
 
-The [demo guide in French](docs/local-demo.md#parcours-web-et-mcp-a-rejouer)
-shows how to compare the admin and observer views, filter missing media,
-and verify that a missing observation is not counted as a missing file.
+The [combined Sonarr and Radarr walkthrough in French](docs/local-demo.md#rejouer-le-parcours-sonarr-et-radarr-ensemble)
+shows how to go from the local library to missing episodes and paged synthetic
+film candidates, then see what changes during a simulated outage. No real
+instances or downloads are involved.
 
 ## Local bootstrap development command
 

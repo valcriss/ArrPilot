@@ -2542,3 +2542,175 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     }
   }
 });
+
+test("walkthrough connects library, missing episodes and paged film candidates in one local session", async ({
+  page,
+  request,
+}) => {
+  const child = spawn(process.execPath, [script, "--walkthrough"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const observer = {
+      ...demo,
+      fixtureMcpToken: demo.fixtureObserver.mcpToken,
+    };
+    const mcp = async (name, args = {}, account = demo) =>
+      (await readCandidateTool(request, account, args, name)).structuredContent;
+    async function web(path) {
+      const result = await page.request.get(demo.url + path);
+      expect(result.status()).toBe(200);
+      return result.json();
+    }
+
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(
+      execFileSync(process.execPath, [script, "--code"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page
+      .getByRole("combobox", { name: "Source", exact: true })
+      .selectOption("sonarr-main");
+    await expect(
+      page.getByRole("row").filter({ hasText: "Après la brume" }),
+    ).toContainText("sonarr-main");
+    const libraryPath = "/api/v1/demo/library";
+    expect(await mcp("list_demo_library_sources")).toEqual(
+      await web(libraryPath),
+    );
+
+    const episodesPath = libraryPath + "/missing-episodes";
+    await page.getByText("Ouvrir les épisodes manquants").click();
+    await page
+      .getByRole("checkbox", { name: "Inclure les copies non éligibles" })
+      .check();
+    const episodeCandidates = page.getByRole("region", {
+      name: "Périmètre des candidats Sonarr fictifs",
+    });
+    await expect(
+      episodeCandidates
+        .getByRole("listitem")
+        .filter({ hasText: "Épisodes déclarés : 1, 2, 3" }),
+    ).toContainText("Inclut l’épisode visé");
+    const episodes = await web(episodesPath);
+    expect(await mcp("list_demo_missing_episodes")).toEqual(episodes);
+    expect(episodes.candidateScopes).toMatchObject([
+      { source: "sonarr-main", seriesId: 23, season: 1, episode: 2 },
+    ]);
+    expect(await mcp("list_demo_missing_episodes", {}, observer)).toMatchObject(
+      {
+        sources: [{ id: "sonarr-east" }],
+        candidateScopes: [],
+      },
+    );
+
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByText("Ouvrir les films manquants").click();
+    const filmsPath = libraryPath + "/missing-films";
+    const filmView = page.getByRole("region", {
+      name: "Comparer avec des candidats fictifs",
+    });
+    await filmView.getByLabel("Filtrer les candidats").selectOption("all");
+    const copy = filmView.getByRole("region", {
+      name: "Les Balises du soir · radarr-main",
+    });
+    const firstResponse = page.waitForResponse(
+      demo.url + "/api/v1/demo/release-page",
+    );
+    await copy
+      .getByRole("button", { name: "Ouvrir les pages de la session fictive" })
+      .click();
+    const first = await (await firstResponse).json();
+    await expect(
+      copy.getByText("Page 1 · candidate-1", { exact: false }),
+    ).toBeVisible();
+    await copy.getByRole("button", { name: "Page suivante" }).click();
+    await expect(
+      copy.getByText("Page 2 · candidate-2", { exact: false }),
+    ).toBeVisible();
+    const films = await web(filmsPath);
+    expect(await mcp("list_demo_missing_films")).toEqual(films);
+    const payload = {
+      source: "radarr-main",
+      filmId: 38,
+      sessionId: first.sessionId,
+      page: 2,
+      pageSize: 1,
+    };
+    expect(await mcp("read_demo_release_page", payload)).toMatchObject({
+      status: "available",
+      candidates: [{ id: "candidate-2", decision: "approved" }],
+    });
+
+    // Same visible film is not the same account. Read rights can be granted
+    // and removed in this isolated demo without touching a real instance.
+    const draftApi = "/api/v1/demo/instance-drafts";
+    const accessUrl = demo.url + "/api/v1/demo/observer-access";
+    const { csrf } = await web(draftApi);
+    async function setObserverAccess(allow) {
+      const reply = await page.request.post(accessUrl, {
+        headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+        data: { sourceId: "radarr-main", expected: !allow, allow },
+      });
+      expect(reply.status()).toBe(204);
+    }
+    await setObserverAccess(true);
+    expect(await mcp("read_demo_release_page", payload, observer)).toEqual({
+      status: "unavailable",
+    });
+    const observerScope = { source: "radarr-main", filmId: 38 };
+    const ownPage = await mcp(
+      "read_demo_release_page",
+      observerScope,
+      observer,
+    );
+    expect(ownPage).toMatchObject({ status: "available", total: 2 });
+    await setObserverAccess(false);
+    expect(
+      await mcp(
+        "read_demo_release_page",
+        { ...observerScope, sessionId: ownPage.sessionId },
+        observer,
+      ),
+    ).toEqual({ status: "unavailable" });
+
+    const westScope = { source: "radarr-west", filmId: 78 };
+    const west = await mcp("read_demo_release_page", westScope);
+    expect(west).toMatchObject({ status: "available" });
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Simuler la panne de démonstration" })
+      .click();
+    await expect
+      .poll(async () => (await web(episodesPath)).candidateScopes)
+      .toEqual([]);
+    expect(await mcp("list_demo_missing_episodes")).toEqual(
+      await web(episodesPath),
+    );
+    const degradedFilms = await web(filmsPath);
+    expect(degradedFilms.candidateObservation.status).toBe("partial");
+    expect(await mcp("list_demo_missing_films")).toEqual(degradedFilms);
+    expect(
+      await mcp("read_demo_release_page", {
+        ...westScope,
+        sessionId: west.sessionId,
+      }),
+    ).toEqual({ status: "unavailable" });
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
