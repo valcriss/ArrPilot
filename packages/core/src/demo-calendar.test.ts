@@ -1,9 +1,11 @@
 import { expect, test } from "vitest";
 import {
+  annotateDemoCalendarChanges,
   filterDemoCalendar,
   isDemoCalendarRange,
   projectDemoCalendar,
   readDemoCalendar,
+  type DemoCalendar,
 } from "./demo-calendar.js";
 import type { DemoWorkCopy } from "./demo-library-identity.js";
 import type { DemoLibraryResult } from "./demo-library.js";
@@ -292,4 +294,110 @@ test("keeps divergent broadcast times per authorized copy without changing the a
   const tampered = structuredClone(result);
   tampered.events[1]!.copies[0]!.broadcastAt = "2026-12-01T00:00:00.000Z";
   expect(readDemoCalendar(tampered)).toBeNull();
+});
+
+function broadcast(
+  date: string | null,
+  instant: string | null,
+  status: DemoCalendar["sources"][number]["status"] = "available",
+): DemoCalendar {
+  return {
+    asOf: "2026-12-09",
+    sources: [{ id: "sonarr-east", kind: "sonarr", status }],
+    events: [
+      {
+        id: "copy:sonarr-east:21:broadcast:" + (date ?? "undated") + ":1:1",
+        kind: "broadcast",
+        date,
+        season: 1,
+        episode: 1,
+        copies: [
+          {
+            source: "sonarr-east",
+            mediaId: 21,
+            title: "L’Écho",
+            monitored: true,
+            hasFile: false,
+            announcedOn: date,
+            broadcastAt: instant,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+test("calendar changes correlate the exact native copy, not its grouped event ID", () => {
+  const prior = broadcast("2026-12-09", "2026-12-09T12:00:00.000Z");
+  const clockOnly = broadcast("2026-12-09", "2026-12-09T13:00:00.000Z");
+  const dayOnly = broadcast("2026-12-10", null);
+  const empty = { ...prior, events: [] };
+  for (const later of [clockOnly, dayOnly]) {
+    const changed = annotateDemoCalendarChanges(prior, later);
+    expect(changed.events[0]?.copies[0]?.previousSchedule).toEqual({
+      date: "2026-12-09",
+      dateOrigin: "reported",
+      broadcastAt: "2026-12-09T12:00:00.000Z",
+    });
+    expect(readDemoCalendar(changed)).toEqual(changed);
+    expect(
+      filterDemoCalendar(changed, { source: "sonarr-main" }).events,
+    ).toEqual([]);
+    expect(annotateDemoCalendarChanges(later, changed)).toEqual(later);
+    expect(annotateDemoCalendarChanges(empty, later)).toEqual(later);
+    expect(annotateDemoCalendarChanges(prior, empty)).toEqual(empty);
+  }
+  expect(annotateDemoCalendarChanges(prior, clockOnly).events[0]?.date).toEqual(
+    "2026-12-09",
+  );
+  for (const previous of [
+    broadcast(null, null),
+    broadcast("2026-12-09", null),
+    broadcast("2026-12-09", "2026-12-09T12:00:00.000Z", "partial"),
+    { ...prior, sources: [] },
+    { ...prior, events: [...prior.events, ...prior.events] },
+    {
+      ...prior,
+      events: prior.events.map((event) => ({ ...event, season: 2 })),
+    },
+  ]) {
+    expect(annotateDemoCalendarChanges(previous, clockOnly)).toEqual(clockOnly);
+  }
+  const midnight = "2026-12-10T00:15:00.000Z";
+  const announced = broadcast("2026-12-09", midnight);
+  const fallback = broadcast("2026-12-10", midnight);
+  fallback.events[0]!.copies[0]!.announcedOn = null;
+  expect(annotateDemoCalendarChanges(announced, fallback)).toEqual(fallback);
+  expect(annotateDemoCalendarChanges(fallback, announced)).toEqual(announced);
+  const timedGone = broadcast("2026-12-09", null);
+  expect(annotateDemoCalendarChanges(prior, timedGone)).toEqual(timedGone);
+  const partial = broadcast("2026-12-10", null, "partial");
+  expect(annotateDemoCalendarChanges(prior, partial)).toEqual(partial);
+});
+
+test("calendar parser rejects unchanged or unconfirmed schedule claims", () => {
+  const later = broadcast("2026-12-09", "2026-12-09T13:00:00.000Z");
+  for (const previousSchedule of [
+    {
+      dateOrigin: "reported",
+      date: "2026-12-09",
+      broadcastAt: "2026-12-09T13:00:00.000Z",
+    },
+    { dateOrigin: "reported", date: "2026-12-09", broadcastAt: null },
+    { dateOrigin: "reported", date: "2026-02-31", broadcastAt: null },
+    {
+      dateOrigin: "reported",
+      date: "2026-12-10",
+      broadcastAt: "2026-12-10T12:05:00+01:00",
+    },
+  ]) {
+    const claimed = {
+      ...later,
+      events: later.events.map((event) => ({
+        ...event,
+        copies: event.copies.map((copy) => ({ ...copy, previousSchedule })),
+      })),
+    };
+    expect(readDemoCalendar(claimed)).toBeNull();
+  }
 });

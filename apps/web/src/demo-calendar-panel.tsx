@@ -368,6 +368,51 @@ function Agenda({
                               )}
                             </>
                           )}
+                          {copy.previousSchedule !== undefined &&
+                            event.date !== null && (
+                              <p>
+                                <strong>
+                                  {t("demoCalendarScheduleChanged")}
+                                </strong>{" "}
+                                <time dateTime={copy.previousSchedule.date}>
+                                  {fullDate.format(
+                                    new Date(copy.previousSchedule.date),
+                                  )}
+                                </time>
+                                {copy.previousSchedule.broadcastAt !== null && (
+                                  <>
+                                    {" "}
+                                    ·{" "}
+                                    <time
+                                      dateTime={
+                                        copy.previousSchedule.broadcastAt
+                                      }
+                                    >
+                                      {broadcastTime.format(
+                                        new Date(
+                                          copy.previousSchedule.broadcastAt,
+                                        ),
+                                      )}
+                                    </time>
+                                  </>
+                                )}
+                                {" → "}
+                                <time dateTime={event.date}>
+                                  {fullDate.format(new Date(event.date))}
+                                </time>
+                                {copy.broadcastAt !== null && (
+                                  <>
+                                    {" "}
+                                    ·{" "}
+                                    <time dateTime={copy.broadcastAt}>
+                                      {broadcastTime.format(
+                                        new Date(copy.broadcastAt),
+                                      )}
+                                    </time>
+                                  </>
+                                )}
+                              </p>
+                            )}
                           {!copy.monitored && (
                             <>
                               {" · "}

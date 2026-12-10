@@ -251,7 +251,9 @@ export function createLocalWebLoginRoutes(
     ) => Promise<DemoReleasePage>;
     fixtureHealth?: Readonly<{
       read: (userId: string) => Promise<DemoHealthResult | null>;
-      refresh: (scenario: "restore" | "failure") => Promise<boolean>;
+      refresh: (
+        scenario: "restore" | "failure" | "calendar-shift",
+      ) => Promise<boolean>;
     }>;
     fixtureObserverAccess?: Readonly<{
       list: (actor: string) => readonly DemoAccessRow[] | null;
@@ -372,7 +374,9 @@ export function createLocalWebLoginRoutes(
           request,
           32,
           z.strictObject({
-            scenario: z.enum(["restore", "failure"]).optional(),
+            scenario: z
+              .enum(["restore", "failure", "calendar-shift"])
+              .optional(),
           }),
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
@@ -381,6 +385,11 @@ export function createLocalWebLoginRoutes(
         if (session === null) return reply(response, 401);
         if (!drafts || (await drafts.list(session.userId)) === null)
           return reply(response, 403);
+        if (
+          body.value.scenario === "calendar-shift" &&
+          readCalendar === undefined
+        )
+          return reply(response, 404);
         if (response.destroyed) return;
         return reply(
           response,

@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   projectDemoCalendar,
+  annotateDemoCalendarChanges,
   recordDemoHealthChange,
   summarizeDemoMissingFilms,
   summarizeDemoMissingEpisodes,
@@ -192,6 +193,9 @@ async function serveFixture({
     const statusFixture = await startLocalArrStatusFixture();
     cleanup.push(statusFixture.close);
     let snapshot = await readDemoFixtureSnapshot({ compareCopies });
+    let previousCalendarSnapshot;
+    let calendarShifted = false;
+    let healthScenario;
     const { sources } = snapshot;
     for (const id of ["sonarr-main", "radarr-main"])
       if (
@@ -312,13 +316,21 @@ async function serveFixture({
       return (source, id) => byCopy.get(source + ":" + id);
     }
     async function readCalendar(userId) {
-      const observation = await access.observationFor(userId);
-      return observation === null
-        ? null
-        : projectDemoCalendar(
-            observation.library,
-            observation.copies,
-            "2026-12-09",
+      const grant = await lease.readArrReadScope(userId);
+      if (grant === null) return null;
+      const scope = new Set(grant);
+      const project = (observed) =>
+        projectDemoCalendar(
+          { sources: observed.sources.filter(({ id }) => scope.has(id)) },
+          observed.copies.filter(({ source }) => scope.has(source)),
+          "2026-12-09",
+        );
+      const current = project(snapshot);
+      return previousCalendarSnapshot === undefined
+        ? current
+        : annotateDemoCalendarChanges(
+            project(previousCalendarSnapshot),
+            current,
           );
     }
 
@@ -533,15 +545,22 @@ async function serveFixture({
       },
       async refresh(scenario) {
         if (refreshing) return false;
+        const shifted = calendarShifted || scenario === "calendar-shift";
+        const nextHealth =
+          scenario === "calendar-shift" ? healthScenario : scenario;
         refreshing = true;
         try {
           const next = await readDemoFixtureSnapshot({
-            recover: scenario === "restore",
-            loseWest: scenario === "failure",
+            recover: nextHealth === "restore",
+            loseWest: nextHealth === "failure",
+            calendarShifted: shifted,
             compareCopies,
             clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
           });
           recordHealth(next);
+          if (calendar) previousCalendarSnapshot = snapshot;
+          calendarShifted = shifted;
+          healthScenario = nextHealth;
           snapshot = next;
           return true;
         } finally {

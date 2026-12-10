@@ -546,6 +546,19 @@ sans abonnement iCal, notifications, historique des dates ni connexion réelle.
 
 ### Export ponctuel
 
+Dans **Instances**, un administrateur peut **Simuler un changement de
+diffusion** : l’observation fictive déplace S01E02 des _Archives de l’Est_
+du 12 décembre à 19 h UTC au 13 décembre à 20 h 30 UTC. Rouvrir **Agenda**
+pour lire l’avant/après sur la copie Sonarr Est ; les heures suivent le
+fuseau choisi. `get_demo_calendar` renvoie les valeurs précédentes dans
+`previousSchedule` sur la même copie autorisée et filtrée. Une seconde
+lecture sans nouveau relevé restitue le même constat ; un nouveau relevé
+identique ne crée pas de doublon et n’affiche plus l’ancien changement.
+Une date inconnue, une source partielle ou indisponible, une disparition
+ou la réapparition après un échec ne constituent pas un déplacement.
+Les deux relevés sont conservés seulement en mémoire dans la démo : pas
+d’historique, de notifications ni de connexion réelle.
+
 **Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
 droits et les observations auprès de l’API ; il n’exporte pas une ancienne
 liste affichée après une révocation. Les filtres courants sont réappliqués et

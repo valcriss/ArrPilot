@@ -152,6 +152,7 @@ export default {
   demoHealthUnavailable: "Inaccessible",
   demoHealthZero: "Médiathèque vide",
   demoHealthCount: "Titres observés : {{value}}",
+  demoHealthSimulateCalendarShift: "Simuler un changement de diffusion",
   demoHealthSimulateFailure: "Simuler la panne de démonstration",
   demoHealthChanges: "Dernières observations et transitions",
   demoHealthFirst: "Première observation",
@@ -206,6 +207,7 @@ export default {
   demoCalendarExportError:
     "Export impossible. Recharge l’agenda avant de réessayer.",
   demoCalendarClockZone: "Fuseau des heures",
+  demoCalendarScheduleChanged: "Changement observé :",
   demoCalendarClockNote:
     "Les jours de l’agenda restent ceux annoncés ou, à défaut, le jour UTC observé. Changer de fuseau ne change que l’heure et la date affichées près de la diffusion.",
   demoCalendarNoClock: "Heure non fournie",
