@@ -47,21 +47,28 @@ marquent rien et ne simulent ni n’envoient de récapitulatif.
 
 ## Preuves et limites
 
-| Critère  | Vérifié en démo                                                                                                                                          | Reste hors de cette preuve                                                   |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| AC-09-01 | Horloge fixe, UTC et changements d’heure ; dates sans heure ; anciennes et nouvelles annonces ; regroupement sans confondre finale et fichiers complets. | Collecte et historique sur une installation réelle.                          |
-| AC-09-02 | Filtres et résultats partiels ; droits retirés ou relevé remplacé refusés ; rotation et révocation du secret iCal sur la boucle locale.                  | Abonnement utilisé par un vrai client calendrier et stockage d’installation. |
-| AC-09-03 | Récapitulatif à la demande ; même échéance refusée après fermeture et réouverture de la connexion SQLite, dans le même processus.                        | Redémarrage complet, programmation, échec SMTP et historique durable.        |
-| AC-09-04 | Aucun envoi réel des scénarios ; données fictives uniquement.                                                                                            | Les futures voies de livraison auront besoin de leurs propres tests isolés.  |
+| Critère  | Vérifié en démo                                                                                                                                                                               | Reste hors de cette preuve                                                             |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| AC-09-01 | Horloge fixe, UTC et changements d’heure ; dates sans heure ; anciennes et nouvelles annonces ; regroupement sans confondre finale et fichiers complets.                                      | Collecte et historique sur une installation réelle.                                    |
+| AC-09-02 | Filtres et résultats partiels ; droits retirés ou relevé remplacé refusés ; rotation et révocation du secret iCal sur la boucle locale.                                                       | Abonnement utilisé par un vrai client calendrier et stockage d’installation.           |
+| AC-09-03 | Récapitulatif à la demande ; même échéance refusée après fermeture et réouverture de la connexion SQLite, dans le même processus ; reçu minimal réutilisé après l’arrêt du processus de test. | Redémarrage complet de l’application, programmation, échec SMTP et historique durable. |
+| AC-09-04 | Aucun envoi réel des scénarios ; données fictives uniquement.                                                                                                                                 | Les futures voies de livraison auront besoin de leurs propres tests isolés.            |
 
 Scénarios automatisés :
 
 ```sh
+pnpm --filter @arrpilot/server test:fixture-digest-process
 pnpm exec playwright test tests/e2e/calendar-storage.spec.mjs
 pnpm exec playwright test tests/e2e/local-demo.spec.mjs -g 'the internal demo inbox'
 ```
 
-Le premier test reprend le trajet dans un seul navigateur, puis vérifie la
+Le test Node démarre deux processus distincts sur un fichier jetable. Le second
+recrée les préférences en mémoire : le même compte ne reçoit pas de second
+total, l’autre compte reste indépendant et un accès retiré ne donne rien.
+Le fichier ne contient que les couples compte et instant UTC. Aucun serveur
+ou canal de livraison n’est démarré par ce test.
+
+Le premier test navigateur reprend le trajet dans un seul navigateur, puis vérifie la
 déduplication après réouverture SQLite et l’isolation des marques de lecture
 entre comptes. Il vérifie aussi la lecture, la rotation et la révocation iCal.
 Le second compare Web et MCP et couvre notamment le retrait de droits et le
