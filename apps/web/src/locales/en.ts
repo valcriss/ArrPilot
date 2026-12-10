@@ -230,6 +230,11 @@ export default {
   demoDigestOmitted: "Observations not shown as examples",
   demoInboxNav: "Notifications",
   demoInboxIntro: "Review observed changes without sending anything.",
+  demoInboxAgendaOpen: "View this listing in the calendar",
+  demoInboxAgendaTitle: "Calendar listing",
+  demoInboxAgendaUnavailable:
+    "This listing is no longer available in the calendar.",
+  demoInboxAgendaReset: "Show the full calendar",
   demoInboxDetailOpen: "View details",
   demoInboxDetailClose: "Close details",
   demoInboxDetailTitle: "Observation details",

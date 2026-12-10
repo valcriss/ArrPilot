@@ -23,9 +23,11 @@ type Detail =
 export function DemoObservationInbox({
   t,
   locale,
+  openAgenda,
 }: {
   t: Copy;
   locale: Locale;
+  openAgenda: (id: string) => void;
 }) {
   const [view, setView] = useState<DemoObservationReadView | null>(null);
   const calendar = view?.calendar ?? null;
@@ -498,6 +500,15 @@ export function DemoObservationInbox({
                               ? t("demoInboxDetailFileBasis")
                               : t("demoInboxDetailScheduleBasis")}
                           </p>
+                          {item.kind === "schedule-changed" && (
+                            <button
+                              type="button"
+                              className="link"
+                              onClick={() => openAgenda(state.id)}
+                            >
+                              {t("demoInboxAgendaOpen")}
+                            </button>
+                          )}
                         </section>
                       )}
                     {state !== undefined &&
