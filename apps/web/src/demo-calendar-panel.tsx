@@ -1,12 +1,16 @@
 import { Panel } from "@arrpilot/ui";
 import {
   demoCalendarKinds,
+  demoCalendarPeriods,
+  resolveDemoCalendarPeriod,
+  maxDemoCalendarPeriodOffset,
   demoCalendarPath,
   filterDemoCalendar,
   isDemoCalendarRange,
   readDemoCalendar,
   type DemoCalendar,
   type DemoCalendarKind,
+  type DemoCalendarPeriod,
   type DemoCalendarEvent,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
@@ -57,19 +61,45 @@ function Agenda({
 }) {
   const [source, setSource] = useState("");
   const [kind, setKind] = useState<DemoCalendarKind | undefined>();
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  type Mode = "all" | DemoCalendarPeriod | "custom";
+  const [mode, setMode] = useState<Mode>("all");
+  const [offset, setOffset] = useState(0);
+  const [custom, setCustom] = useState({ from: "", to: "" });
   const [includeUnmonitored, setIncludeUnmonitored] = useState(false);
-  const valid = isDemoCalendarRange(from || undefined, to || undefined);
-  const filtered = valid
-    ? filterDemoCalendar(report, {
-        source: source || undefined,
-        kind,
-        from: from || undefined,
-        to: to || undefined,
-        includeUnmonitored,
-      })
-    : null;
+  const preset = mode === "all" || mode === "custom" ? undefined : mode;
+  const calendarPeriod =
+    preset === undefined
+      ? null
+      : resolveDemoCalendarPeriod(report.asOf, preset, offset);
+  const { from, to } =
+    calendarPeriod ?? (mode === "custom" ? custom : { from: "", to: "" });
+  const invalidRange = !isDemoCalendarRange(from || undefined, to || undefined);
+  const missingDates = mode === "custom" && from === "" && to === "";
+  const filtered =
+    !invalidRange &&
+    !missingDates &&
+    (preset === undefined || calendarPeriod !== null)
+      ? filterDemoCalendar(report, {
+          source: source || undefined,
+          kind,
+          from: from || undefined,
+          to: to || undefined,
+          includeUnmonitored,
+        })
+      : null;
+  function select(mode: Mode) {
+    if (mode === "custom") setCustom({ from, to });
+    setMode(mode);
+    setOffset(0);
+  }
+  const periodNames = {
+    all: t("demoCalendarAllDates"),
+    today: t("demoCalendarPeriodToday"),
+    tomorrow: t("demoCalendarPeriodTomorrow"),
+    week: t("demoCalendarPeriodWeek"),
+    month: t("demoCalendarPeriodMonth"),
+    custom: t("demoCalendarPeriodCustom"),
+  };
   const labels = {
     broadcast: t("demoCalendarBroadcast"),
     theatrical: t("demoDateSourceTheatrical"),
@@ -98,6 +128,68 @@ function Agenda({
           {fullDate.format(new Date(report.asOf))}
         </time>
       </p>
+      <fieldset className="demo-calendar-period">
+        <legend>{t("demoCalendarPeriod")}</legend>
+        <div className="demo-calendar-period-buttons">
+          {(["all", ...demoCalendarPeriods, "custom"] as const).map((range) => (
+            <button
+              type="button"
+              key={range}
+              aria-pressed={
+                mode === range &&
+                (offset === 0 || (range !== "today" && range !== "tomorrow"))
+              }
+              onClick={() => select(range)}
+            >
+              {periodNames[range]}
+            </button>
+          ))}
+        </div>
+        {preset !== undefined && (
+          <div className="demo-calendar-period-buttons">
+            <button
+              type="button"
+              disabled={
+                offset <= -maxDemoCalendarPeriodOffset ||
+                resolveDemoCalendarPeriod(report.asOf, preset, offset - 1) ===
+                  null
+              }
+              onClick={() => setOffset((current) => current - 1)}
+            >
+              {t("demoCalendarPreviousPeriod")}
+            </button>
+            <button
+              type="button"
+              disabled={offset === 0}
+              onClick={() => setOffset(0)}
+            >
+              {t("demoCalendarResetPeriod")}
+            </button>
+            <button
+              type="button"
+              disabled={
+                offset >= maxDemoCalendarPeriodOffset ||
+                resolveDemoCalendarPeriod(report.asOf, preset, offset + 1) ===
+                  null
+              }
+              onClick={() => setOffset((current) => current + 1)}
+            >
+              {t("demoCalendarNextPeriod")}
+            </button>
+          </div>
+        )}
+        {calendarPeriod !== null && (
+          <p role="status" className="demo-calendar-period-description">
+            <time dateTime={from}>{fullDate.format(new Date(from))}</time>
+            {from !== to && (
+              <>
+                {" → "}
+                <time dateTime={to}>{fullDate.format(new Date(to))}</time>
+              </>
+            )}
+          </p>
+        )}
+      </fieldset>
       <fieldset className="demo-missing-filters">
         <legend>{t("demoCalendarFilters")}</legend>
         <label>
@@ -134,7 +226,10 @@ function Agenda({
           <input
             type="date"
             value={from}
-            onChange={(event) => setFrom(event.currentTarget.value)}
+            onChange={(event) => {
+              setCustom({ from: event.currentTarget.value, to });
+              setMode("custom");
+            }}
           />
         </label>
         <label>
@@ -142,7 +237,10 @@ function Agenda({
           <input
             type="date"
             value={to}
-            onChange={(event) => setTo(event.currentTarget.value)}
+            onChange={(event) => {
+              setCustom({ from, to: event.currentTarget.value });
+              setMode("custom");
+            }}
           />
         </label>
         <label>
@@ -157,7 +255,13 @@ function Agenda({
         </label>
       </fieldset>
       {!filtered ? (
-        <p role="alert">{t("demoCalendarInvalidRange")}</p>
+        <p role={missingDates ? "status" : "alert"}>
+          {t(
+            missingDates
+              ? "demoCalendarNeedBounds"
+              : "demoCalendarInvalidRange",
+          )}
+        </p>
       ) : (
         <>
           {filtered.sources.some(({ status }) => status !== "available") && (

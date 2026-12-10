@@ -511,6 +511,13 @@ de retrouver les diffusions et les sorties cinéma, numériques ou physiques.
 La plage est inclusive ; les observations non datées restent dans **Date
 inconnue** tant qu’aucune borne n’est choisie.
 
+**Aujourd’hui**, **Demain**, **Semaine** (du lundi au dimanche) et **Mois**
+partent de la date du scénario, pas de l’heure de ton appareil. **Période
+précédente** et **Période suivante** déplacent cette vue d’un jour, d’une semaine
+ou d’un mois. Tu peux revenir à la période du scénario ou modifier directement
+**Du** et **Au** pour une sélection personnalisée. **Toutes les dates** rétablit
+notamment le groupe sans date.
+
 Chaque date reste distincte de la présence du fichier et n’implique aucune
 disponibilité commerciale. L’agenda n’invente pas d’heure. Pour une identité
 TVDB/TMDB non ambiguë, la même date et le même type d’événement sont
@@ -521,6 +528,10 @@ sans transformer l’inconnu en absence de fichier.
 
 `get_demo_calendar` applique les mêmes filtres : `source`, `kind`
 (`broadcast`, `theatrical`, `digital`, `physical` ou `release-unknown`),
-`from`, `to` et `includeUnmonitored`. Les droits sont relus à chaque appel
-d’API ou du MCP. Ceci reste une première vue locale avec des catalogues
-fictifs, sans iCal, notifications, historique des dates ni connexion réelle.
+`from`, `to` et `includeUnmonitored`. Les préréglages MCP sont
+`period: "today" | "tomorrow" | "week" | "month"` et `offset` (par défaut 0,
+entre −120 et 120, en unités de la période). Par exemple,
+`{"period":"month","offset":1}` affiche le mois suivant. Ne combine pas un
+préréglage avec `from` ou `to`. Les droits sont relus à chaque appel d’API ou
+du MCP. Ceci reste une première vue locale avec des catalogues fictifs,
+sans iCal, notifications, historique des dates ni connexion réelle.

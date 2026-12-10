@@ -665,3 +665,46 @@ select {
 .demo-missing-filters input[type="date"] {
   max-width: 100%;
 }
+
+.demo-calendar-period {
+  border: 0;
+  padding: 0;
+  margin: 0 0 0.75rem;
+  min-inline-size: 0;
+}
+
+.demo-calendar-period legend {
+  margin-bottom: 0.4rem;
+  font-weight: 650;
+}
+
+.demo-calendar-period-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.45rem;
+}
+
+.demo-calendar-period-buttons button {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.demo-calendar-period-buttons button[aria-pressed="true"] {
+  border-color: var(--blue);
+  color: var(--blue);
+  font-weight: 650;
+}
+
+.demo-calendar-period-buttons button:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+
+.demo-calendar-period-description {
+  margin: 0.35rem 0;
+  font-weight: 650;
+}

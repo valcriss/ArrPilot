@@ -3054,6 +3054,78 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     expect((await mcp({ from: "2026-12-11", to: "2026-12-10" })).isError).toBe(
       true,
     );
+    const previousPeriod = panel.getByRole("button", {
+      name: "Période précédente",
+    });
+    const nextPeriod = panel.getByRole("button", { name: "Période suivante" });
+    const resetPeriod = panel.getByRole("button", {
+      name: "Revenir à la période du scénario",
+    });
+    const period = panel.getByRole("group", { name: "Période de l’agenda" });
+    const from = panel.getByLabel("Du", { exact: true });
+    const to = panel.getByLabel("Au", { exact: true });
+    await period
+      .getByRole("button", { name: "Aujourd’hui", exact: true })
+      .click();
+    await expect(from).toHaveValue("2026-12-09");
+    await expect(to).toHaveValue("2026-12-09");
+    await expect(
+      panel.getByRole("heading", { name: "Date inconnue", exact: true }),
+    ).toHaveCount(0);
+    await period.getByRole("button", { name: "Demain", exact: true }).click();
+    await expect(from).toHaveValue("2026-12-10");
+    await previousPeriod.click();
+    await expect(from).toHaveValue("2026-12-09");
+    await period.getByRole("button", { name: "Semaine", exact: true }).click();
+    await expect(from).toHaveValue("2026-12-07");
+    await expect(to).toHaveValue("2026-12-13");
+    await nextPeriod.click();
+    await expect(from).toHaveValue("2026-12-14");
+    await expect(to).toHaveValue("2026-12-20");
+    await resetPeriod.click();
+    await expect(from).toHaveValue("2026-12-07");
+    await expect(resetPeriod).toBeDisabled();
+    await period.getByRole("button", { name: "Mois", exact: true }).click();
+    await expect(from).toHaveValue("2026-12-01");
+    await expect(to).toHaveValue("2026-12-31");
+    await nextPeriod.click();
+    await expect(from).toHaveValue("2027-01-01");
+    await expect(to).toHaveValue("2027-01-31");
+    await previousPeriod.click();
+    await expect(from).toHaveValue("2026-12-01");
+
+    const sameWeek = await mcp({ period: "week", includeUnmonitored: true });
+    const explicitWeek = await mcp({
+      from: "2026-12-07",
+      to: "2026-12-13",
+      includeUnmonitored: true,
+    });
+    expect(sameWeek.structuredContent).toEqual(explicitWeek.structuredContent);
+    expect(sameWeek.structuredContent.events.length).toBeGreaterThan(0);
+    for (const invalid of [
+      { period: "month", from: "2026-12-01" },
+      { offset: 1 },
+      { period: "week", offset: 121 },
+    ])
+      expect((await mcp(invalid)).isError).toBe(true);
+    const january = await mcp({ period: "month", offset: 1 });
+    expect(january.structuredContent).toEqual(
+      (await mcp({ from: "2027-01-01", to: "2027-01-31" })).structuredContent,
+    );
+    await period
+      .getByRole("button", { name: "Toutes les dates", exact: true })
+      .click();
+    await expect(
+      panel.getByRole("heading", { name: "Date inconnue", exact: true }),
+    ).toBeVisible();
+    await period
+      .getByRole("button", { name: "Personnalisée", exact: true })
+      .click();
+    await expect(
+      panel.getByText(
+        "Renseigne au moins une des deux dates pour filtrer l’agenda.",
+      ),
+    ).toBeVisible();
     await panel.getByLabel("Du", { exact: true }).fill("2026-12-09");
     await panel.getByLabel("Au", { exact: true }).fill("2026-12-09");
     await panel
@@ -3082,7 +3154,9 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       },
     ]);
 
-    observerContext = await browser.newContext();
+    observerContext = await browser.newContext({
+      timezoneId: "America/Los_Angeles",
+    });
     const observerPage = await observerContext.newPage();
     const observer = {
       ...demo,
@@ -3090,6 +3164,9 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     };
     const observerPanel = await login(observerPage, demo.fixtureObserver);
     await expect(observerPanel).toContainText("Les Archives de l’Est");
+    await expect(
+      observerPanel.locator('h3 time[datetime="2026-12-09"]'),
+    ).toHaveText("9 décembre 2026");
     await expect(observerPanel).not.toContainText("Un ciel de papier");
     await expect(
       observerPanel.getByText("Latitude Zéro", { exact: false }),

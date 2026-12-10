@@ -1,5 +1,8 @@
 import {
   demoCalendarKinds,
+  demoCalendarPeriods,
+  maxDemoCalendarPeriodOffset,
+  resolveDemoCalendarPeriod,
   demoCalendarSourceStates,
   demoSourceIdPattern,
   filterDemoCalendar,
@@ -59,18 +62,34 @@ export function registerDemoCalendar(
     "get_demo_calendar",
     {
       description:
-        "Read dated synthetic Sonarr broadcasts and Radarr releases visible to the account, with per-instance file and monitoring states. Undated observations have a null date and do not match a date range. Only monitored copies appear by default. No real services or writes.",
+        "Read dated synthetic Sonarr broadcasts and Radarr releases visible to the account, with per-instance file and monitoring states. Undated observations have a null date and do not match a date range. Period presets are relative to asOf (weeks start Monday); offset moves by that period unit. Do not mix a preset with from/to. Only monitored copies appear by default. No real services or writes.",
       inputSchema: z
         .strictObject({
           source: source.optional(),
           kind: kind.optional(),
           from: day.optional(),
           to: day.optional(),
+          period: z.enum(demoCalendarPeriods).optional(),
+          offset: z
+            .int()
+            .min(-maxDemoCalendarPeriodOffset)
+            .max(maxDemoCalendarPeriodOffset)
+            .optional(),
           includeUnmonitored: z.boolean().optional(),
         })
         .refine(({ from, to }) => isDemoCalendarRange(from, to), {
           message: "Start must not be after end.",
-        }),
+        })
+        .refine(
+          ({ from, to, period, offset }) =>
+            period === undefined
+              ? offset === undefined
+              : from === undefined && to === undefined,
+          {
+            message:
+              "A period cannot combine with explicit dates, and offset requires a period.",
+          },
+        ),
       outputSchema: output,
       annotations: {
         title: "Read synthetic release and broadcast agenda",
@@ -79,14 +98,25 @@ export function registerDemoCalendar(
         openWorldHint: false,
       },
     },
-    async (filter) => {
+    async ({ period, offset, ...filter }) => {
       const observed = await read();
       if (observed === null)
         return {
           isError: true,
           content: [{ type: "text", text: "Demo calendar unavailable." }],
         };
-      const snapshot = filterDemoCalendar(observed, filter);
+      const range =
+        period === undefined
+          ? {}
+          : resolveDemoCalendarPeriod(observed.asOf, period, offset);
+      if (range === null)
+        return {
+          isError: true,
+          content: [
+            { type: "text", text: "Demo calendar period unavailable." },
+          ],
+        };
+      const snapshot = filterDemoCalendar(observed, { ...filter, ...range });
       return {
         content: [{ type: "text", text: JSON.stringify(snapshot) }],
         structuredContent: snapshot,

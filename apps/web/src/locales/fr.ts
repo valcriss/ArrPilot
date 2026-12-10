@@ -197,6 +197,18 @@ export default {
   demoCalendarTitle: "Diffusions et sorties",
   demoCalendarNote:
     "Une date annoncée ne prouve ni disponibilité commerciale ni import du fichier. Les heures ne sont pas estimées.",
+  demoCalendarPeriod: "Période de l’agenda",
+  demoCalendarAllDates: "Toutes les dates",
+  demoCalendarPeriodToday: "Aujourd’hui",
+  demoCalendarPeriodTomorrow: "Demain",
+  demoCalendarPeriodWeek: "Semaine",
+  demoCalendarPeriodMonth: "Mois",
+  demoCalendarPeriodCustom: "Personnalisée",
+  demoCalendarPreviousPeriod: "Période précédente",
+  demoCalendarNextPeriod: "Période suivante",
+  demoCalendarResetPeriod: "Revenir à la période du scénario",
+  demoCalendarNeedBounds:
+    "Renseigne au moins une des deux dates pour filtrer l’agenda.",
   demoCalendarFilters: "Filtres de l’agenda",
   demoCalendarType: "Type d’événement",
   demoCalendarFrom: "Du",
