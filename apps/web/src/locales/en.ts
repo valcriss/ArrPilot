@@ -149,6 +149,7 @@ export default {
   demoHealthUnavailable: "Unreachable",
   demoHealthZero: "Empty library",
   demoHealthCount: "Observed titles: {{value}}",
+  demoHealthSimulateFileAppearance: "Simulate file appearances",
   demoHealthSimulateCalendarShift: "Simulate a demo schedule change",
   demoHealthSimulateFailure: "Simulate the demo outage",
   demoHealthChanges: "Recent observations and transitions",
@@ -220,6 +221,9 @@ export default {
   demoCalendarNeedBounds: "Enter at least one date to filter the agenda.",
   demoCalendarFilters: "Agenda filters",
   demoCalendarRefresh: "Reload agenda",
+  demoCalendarNewFiles: "Newly observed files",
+  demoCalendarNewFilesNote:
+    "Their source now reports them present after reporting them absent. No import time is inferred.",
   demoCalendarStatsTitle: "Selection summary",
   demoCalendarStatsEvents: "Grouped events",
   demoCalendarStatsCopies: "Source copies",

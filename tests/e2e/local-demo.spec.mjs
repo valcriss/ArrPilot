@@ -3486,6 +3486,59 @@ test("the local agenda separates dates and files with the same Web and MCP scope
         .locator("dd"),
     ).toHaveText("1");
 
+    const fileAppearances = (agenda) =>
+      agenda.getByRole("region", { name: "Fichiers nouvellement observés" });
+    await expect(fileAppearances(observerPanel)).toHaveCount(0);
+    expect((await mcp({})).structuredContent.newFiles).toBeUndefined();
+    const simulateFiles = page.getByRole("button", {
+      name: "Simuler l’apparition de fichiers",
+    });
+    const filesObserved = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url() === health,
+    );
+    await simulateFiles.click();
+    expect((await filesObserved).status()).toBe(204);
+    const allNew = (await mcp({ includeUnmonitored: true })).structuredContent;
+    expect(allNew.newFiles).toEqual([
+      {
+        kind: "film",
+        source: "radarr-west",
+        mediaId: 71,
+        title: "L’Écho des dunes",
+        season: null,
+        episode: null,
+        nativeEpisodeId: null,
+      },
+      {
+        kind: "episode",
+        source: "sonarr-east",
+        mediaId: 21,
+        title: "Les Archives de l’Est",
+        season: 1,
+        episode: 4,
+        nativeEpisodeId: 2100104,
+      },
+    ]);
+    const digitalNew = (await mcp({ source: "radarr-west", kind: "digital" }))
+      .structuredContent.newFiles;
+    const theaterNew = (
+      await mcp({ source: "radarr-west", kind: "theatrical" })
+    ).structuredContent.newFiles;
+    expect(digitalNew).toEqual(allNew.newFiles.slice(0, 1));
+    expect(theaterNew).toEqual(digitalNew);
+    expect(JSON.stringify(allNew)).not.toContain("previousSchedule");
+    await observerPanel
+      .getByRole("button", { name: "Relire l’agenda" })
+      .click();
+    const visibleFiles = fileAppearances(observerPanel);
+    await expect(visibleFiles.getByRole("listitem")).toHaveCount(1);
+    await expect(visibleFiles).toContainText("Les Archives de l’Est · S01E04");
+    await expect(visibleFiles).not.toContainText("L’Écho des dunes");
+    expect((await mcp({}, observer)).structuredContent.newFiles).toEqual(
+      allNew.newFiles.slice(1),
+    );
+
     const draftApi = demo.url + "/api/v1/demo/instance-drafts";
     const { csrf } = await (await page.request.get(draftApi)).json();
     expect(
@@ -3537,6 +3590,18 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       sources: [],
       events: [],
     });
+
+    await expect(visibleFiles).toHaveCount(0);
+    expect(
+      (await mcp({}, observer)).structuredContent.newFiles,
+    ).toBeUndefined();
+    const repeatedFileCheck = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url() === health,
+    );
+    await simulateFiles.click();
+    expect((await repeatedFileCheck).status()).toBe(204);
+    expect((await mcp({})).structuredContent.newFiles).toBeUndefined();
 
     await expect(change).toHaveCount(0);
     const repeated = page.waitForResponse(

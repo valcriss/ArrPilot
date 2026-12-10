@@ -129,6 +129,7 @@ export async function readDemoFixtureSnapshot({
   recover = false,
   loseWest = false,
   calendarShifted = false,
+  filesAppeared = false,
   calendarMilestones = false,
   compareCopies = false,
   clock = Date.now,
@@ -243,7 +244,7 @@ export async function readDemoFixtureSnapshot({
               title: "L’Écho des dunes",
               year: 2022,
               monitored: true,
-              hasFile: false,
+              hasFile: filesAppeared,
               tmdbId: 900031,
               genres: ["Western"],
               minimumAvailability: "released",
@@ -477,18 +478,25 @@ export async function readDemoFixtureSnapshot({
               : [
                   ...(episodesBySeries.get(key) ?? []),
                   ...(key === "sonarr-east:21" ? milestoneEpisodes : []),
-                ].map((row) =>
-                  calendarShifted &&
-                  key === "sonarr-east:21" &&
-                  row.seasonNumber === 1 &&
-                  row.episodeNumber === 2
+                ].map((row) => {
+                  if (
+                    filesAppeared &&
+                    key === "sonarr-east:21" &&
+                    row.seasonNumber === 1 &&
+                    row.episodeNumber === 4
+                  )
+                    return { ...row, hasFile: true };
+                  return calendarShifted &&
+                    key === "sonarr-east:21" &&
+                    row.seasonNumber === 1 &&
+                    row.episodeNumber === 2
                     ? {
                         ...row,
                         airDate: "2026-12-13",
                         airDateUtc: "2026-12-13T20:30:00Z",
                       }
-                    : row,
-                );
+                    : row;
+                });
         const observed = await readLocalFixture(
           "/" + source,
           "/api/v3/episode?seriesId=" + id,

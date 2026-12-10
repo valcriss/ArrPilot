@@ -152,6 +152,7 @@ export default {
   demoHealthUnavailable: "Inaccessible",
   demoHealthZero: "Médiathèque vide",
   demoHealthCount: "Titres observés : {{value}}",
+  demoHealthSimulateFileAppearance: "Simuler l’apparition de fichiers",
   demoHealthSimulateCalendarShift: "Simuler un changement de diffusion",
   demoHealthSimulateFailure: "Simuler la panne de démonstration",
   demoHealthChanges: "Dernières observations et transitions",
@@ -226,6 +227,9 @@ export default {
     "Renseigne au moins une des deux dates pour filtrer l’agenda.",
   demoCalendarFilters: "Filtres de l’agenda",
   demoCalendarRefresh: "Relire l’agenda",
+  demoCalendarNewFiles: "Fichiers nouvellement observés",
+  demoCalendarNewFilesNote:
+    "La source les déclare présents après les avoir déclarés absents. Aucune heure d’ajout n’est déduite.",
   demoCalendarStatsTitle: "Récapitulatif de la sélection",
   demoCalendarStatsEvents: "Événements regroupés",
   demoCalendarStatsCopies: "Copies par source",

@@ -114,14 +114,24 @@ export function DemoHealthPanel({
             {t("demoHealthSimulateFailure")}
           </button>
           {calendarFixture && (
-            <button
-              type="button"
-              className="link"
-              disabled={busy}
-              onClick={() => void load(token, "calendar-shift")}
-            >
-              {t("demoHealthSimulateCalendarShift")}
-            </button>
+            <>
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => void load(token, "calendar-shift")}
+              >
+                {t("demoHealthSimulateCalendarShift")}
+              </button>
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => void load(token, "file-appearance")}
+              >
+                {t("demoHealthSimulateFileAppearance")}
+              </button>
+            </>
           )}
         </>
       )}

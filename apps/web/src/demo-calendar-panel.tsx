@@ -343,6 +343,34 @@ function Agenda({
       ) : (
         <>
           <DemoCalendarStatistics calendar={filtered} t={t} locale={locale} />
+          {filtered.newFiles !== undefined && (
+            <section
+              className="demo-calendar-day"
+              aria-labelledby="demo-calendar-new-files"
+            >
+              <h3 id="demo-calendar-new-files">{t("demoCalendarNewFiles")}</h3>
+              <p>{t("demoCalendarNewFilesNote")}</p>
+              <ul>
+                {filtered.newFiles.map(
+                  ({ title, source, kind, mediaId, season, episode }) => (
+                    <li
+                      key={[source, kind, mediaId, season, episode].join(":")}
+                    >
+                      <strong>{title}</strong>
+                      {season !== null &&
+                        episode !== null &&
+                        " · S" +
+                          String(season).padStart(2, "0") +
+                          "E" +
+                          String(episode).padStart(2, "0")}
+                      {" · "}
+                      {source} · #{mediaId}
+                    </li>
+                  ),
+                )}
+              </ul>
+            </section>
+          )}
           {filtered.sources.some(({ status }) => status !== "available") && (
             <p role="status">
               {t("demoCalendarPartial")}{" "}
