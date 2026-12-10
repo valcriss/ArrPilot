@@ -10,6 +10,10 @@ on:
       - "apps/server/src/infrastructure/local-radarr-movies-reader.ts"
       - "packages/core/src/demo-movies.ts"
       - "apps/server/test/sonarr-binary-compat.mjs"
+      - "apps/server/test/sonarr-read-parity.mjs"
+      - "apps/server/test/bootstrap-fixture.mjs"
+      - "apps/server/src/http/local-web-login-routes.ts"
+      - "apps/server/src/http/demo-series-mcp.ts"
       - "packages/core/src/demo-series.ts"
   workflow_dispatch:
 
