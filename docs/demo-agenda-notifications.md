@@ -46,6 +46,9 @@ un exemple relatif à S01E02, le même changement de date. Ouvre aussi **Histori
 `get_demo_comparison_history` avec `{"source":"sonarr-east","limit":1}` :
 la source a un horaire modifié et un fichier apparu dans ce relevé.
 Ces lectures ne marquent rien et ne simulent ni n’envoient de récapitulatif.
+Sous `--calendar-storage`, les cinq derniers résumés restent lisibles
+après réouverture de la connexion SQLite de test. L’accès à chaque
+source reste vérifié à la lecture. Arrêter la démo efface cet historique.
 
 ## Preuves et limites
 

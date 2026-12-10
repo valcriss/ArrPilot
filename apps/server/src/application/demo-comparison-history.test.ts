@@ -1,4 +1,8 @@
-import { readDemoComparisonHistory, type DemoCalendar } from "@arrpilot/core";
+import {
+  readDemoComparisonHistory,
+  type DemoCalendar,
+  type DemoComparison,
+} from "@arrpilot/core";
 import { expect, test } from "vitest";
 import { createDemoComparisonHistory } from "./demo-comparison-history.js";
 
@@ -22,6 +26,7 @@ test("keeps no calendar payload, separates null from zero and scopes each retain
     new Set(["sonarr-east", "radarr-west"]),
     new Map([["sonarr-east", 5]]),
   );
+  if (result === null) throw new Error("Missing comparison history");
   expect(result.map(({ generation }) => generation)).toEqual([6, 5, 4, 3, 2]);
   expect(result[0]?.sources).toEqual([
     { id: "sonarr-east", counts: { changes: 0, files: 0 } },
@@ -59,4 +64,29 @@ test("rejects malformed aggregates rather than treating them as zero", () => {
     ]),
   ).toBeNull();
   expect(readDemoComparisonHistory([{ ...valid, sources: [] }])).toBeNull();
+});
+
+test("an unsuccessful current write cannot expose older history as current", () => {
+  const saved: DemoComparison[] = [
+    {
+      generation: 1,
+      checkedAt: at,
+      sources: [{ id: "sonarr-east", counts: { changes: 0, files: 0 } }],
+    },
+  ];
+  const history = createDemoComparisonHistory({
+    record(entry) {
+      if (entry.generation === 2) return false;
+      saved.splice(0, saved.length, entry);
+      return true;
+    },
+    read: () => saved,
+  });
+  const read = () => history.read(new Set(["sonarr-east"]), new Map());
+  history.record(1, at, calendar);
+  expect(read()).toMatchObject([{ generation: 1 }]);
+  history.record(2, at, calendar);
+  expect(read()).toBeNull();
+  history.record(3, at, calendar);
+  expect(read()).toMatchObject([{ generation: 3 }]);
 });

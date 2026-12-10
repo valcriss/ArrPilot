@@ -625,7 +625,7 @@ Sur une démo fraîche, depuis **Instances**, l’administrateur peut
 sur le même nouveau relevé. **Notifications** affiche ensuite le
 déplacement de diffusion et les fichiers apparus, chacun une seule
 fois par copie pour son type de constat. La liste de notifications ne livre rien, et n’utilise que la dernière paire
-de relevés. **Historique des comparaisons** garde en mémoire au plus cinq
+de relevés. **Historique des comparaisons** garde par défaut en mémoire au plus cinq
 résumés, tous contenus, par source. Un zéro signifie qu’une comparaison a
 eu lieu sans changement ; une source indisponible ne donne pas de total.
 Les droits sont relus à chaque consultation. Une source réaccordée attend
@@ -757,13 +757,18 @@ récente invalide les anciens identifiants et remplace les anciennes marques
 lors du prochain marquage. Un autre compte et les lignes hors sélection
 restent inchangés. Le secret qui sert à calculer ces identifiants reste en
 mémoire ; cette démo ne promet pas la reprise après un redémarrage complet.
+L’historique conserve ici les cinq derniers résumés dans ce même fichier :
+numéro de relevé, instant UTC, sources et compteurs, sans titre ni droits
+persistés. Une connexion indisponible ne renvoie pas de faux historique vide.
 
 Un scénario Chromium dédié ferme et rouvre la connexion au fichier
 depuis le canal privé du harnais, puis vérifie dans l’Agenda les
 réglages et l’échéance, le rejet de l’ancien secret après
 remplacement, et la révocation. Le scénario vérifie aussi dans Notifications
 qu’une même échéance du compte n’est pas rejouée après réouverture et
-que seules les marques de lecture du bon compte subsistent. Il ne
+que seules les marques de lecture du bon compte subsistent. Les résumés
+restent identiques après réouverture ; les droits retirés ou réaccordés
+ne rétablissent pas les anciens résumés pour l’observateur. Il ne
 redémarre pas l’application entière. Aucune commande HTTP ou MCP de réouverture n’est exposée.
 Les tests du service vérifient aussi la concurrence entre deux
 connexions et le recul de l’horloge.
