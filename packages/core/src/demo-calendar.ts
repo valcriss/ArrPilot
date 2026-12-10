@@ -1,3 +1,8 @@
+import {
+  detectDemoCalendarFiles,
+  shownDemoCalendarFiles,
+  type DemoCalendarFileAppearance,
+} from "./demo-calendar-file-appearances.js";
 import { isDemoBroadcastInstant } from "./demo-calendar-time.js";
 import { maxDemoEpisodesPerSource } from "./demo-missing-episodes.js";
 import { isDay, type DemoFilmReleaseEvidence } from "./demo-missing-films.js";
@@ -52,6 +57,7 @@ export type DemoCalendarCopy = {
   announcedOn: string | null;
   broadcastAt: string | null;
   previousSchedule?: DemoCalendarPreviousSchedule;
+  nativeEpisodeId?: number;
   seasonPremiere?: true;
   finaleType?: DemoFinaleType;
   seasonFiles?: DemoSeasonFileState;
@@ -68,6 +74,7 @@ export type DemoCalendar = {
   asOf: string;
   sources: DemoCalendarSource[];
   events: DemoCalendarEvent[];
+  newFiles?: DemoCalendarFileAppearance[];
 };
 export type DemoCalendarFilter = {
   source?: string | undefined;
@@ -131,7 +138,7 @@ export function projectDemoCalendar(
       broadcastAt: string | null = null,
       milestones: Pick<
         DemoCalendarCopy,
-        "seasonPremiere" | "finaleType" | "seasonFiles"
+        "seasonPremiere" | "finaleType" | "seasonFiles" | "nativeEpisodeId"
       > = {},
     ) {
       // Only a known date and an unambiguous work can match other instances.
@@ -192,6 +199,9 @@ export function projectDemoCalendar(
           announcedOn,
           broadcastAt,
           {
+            ...(integer(episode.nativeId, 1)
+              ? { nativeEpisodeId: episode.nativeId }
+              : {}),
             ...(episode.season > 0 && episode.episode === 1
               ? { seasonPremiere: true }
               : {}),
@@ -296,7 +306,8 @@ export function annotateDemoCalendarChanges(
 ): DemoCalendar {
   const before = schedules(previous);
   const after = schedules(current);
-  return {
+  const newFiles = detectDemoCalendarFiles(previous, current);
+  const updated: DemoCalendar = {
     ...current,
     events: current.events.map((event) => ({
       ...event,
@@ -312,6 +323,9 @@ export function annotateDemoCalendarChanges(
       }),
     })),
   };
+  if (newFiles.length === 0) delete updated.newFiles;
+  else updated.newFiles = newFiles;
+  return updated;
 }
 
 export function isDemoCalendarRange(from?: string, to?: string): boolean {
@@ -340,7 +354,7 @@ export function filterDemoCalendar(
       (kind === undefined ||
         row.kind === (kind === "broadcast" ? "sonarr" : "radarr")),
   );
-  return {
+  const selection: DemoCalendar = {
     asOf: report.asOf,
     sources,
     events: report.events.flatMap((event) => {
@@ -362,6 +376,9 @@ export function filterDemoCalendar(
       return copies.length === 0 ? [] : [{ ...event, copies }];
     }),
   };
+  const matching = shownDemoCalendarFiles(report.newFiles ?? [], selection);
+  if (matching.length > 0) selection.newFiles = matching;
+  return selection;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -447,6 +464,7 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         announcedOn,
         broadcastAt,
         previousSchedule,
+        nativeEpisodeId,
         seasonPremiere,
         finaleType,
         seasonFiles,
@@ -455,6 +473,8 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         typeof source !== "string" ||
         used.has(source) ||
         !integer(mediaId, 1) ||
+        (nativeEpisodeId !== undefined &&
+          (kind !== "broadcast" || !integer(nativeEpisodeId, 1))) ||
         typeof title !== "string" ||
         title.length < 1 ||
         title.length > 160 ||
@@ -529,6 +549,7 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
         announcedOn,
         broadcastAt,
         ...(previous === undefined ? {} : { previousSchedule: previous }),
+        ...(integer(nativeEpisodeId, 1) ? { nativeEpisodeId } : {}),
         ...(seasonPremiere === true ? { seasonPremiere } : {}),
         ...(isDemoFinaleType(finaleType) ? { finaleType } : {}),
         ...(oneOf(seasonFiles, demoSeasonFileStates) ? { seasonFiles } : {}),
@@ -545,5 +566,58 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
       copies,
     });
   }
-  return { asOf: value.asOf, sources: [...sources.values()], events };
+  const result: DemoCalendar = {
+    asOf: value.asOf,
+    sources: [...sources.values()],
+    events,
+  };
+  if (value.newFiles !== undefined) {
+    if (
+      !Array.isArray(value.newFiles) ||
+      value.newFiles.length < 1 ||
+      value.newFiles.length > maxDemoCalendarEvents
+    )
+      return null;
+    const seen = new Set<string>();
+    const rows: DemoCalendarFileAppearance[] = [];
+    for (const raw of value.newFiles as unknown[]) {
+      if (!record(raw)) return null;
+      const { source, kind, mediaId, title, season, episode, nativeEpisodeId } =
+        raw;
+      if (
+        typeof source !== "string" ||
+        sources.get(source)?.status !== "available" ||
+        (kind !== "episode" && kind !== "film") ||
+        !integer(mediaId, 1) ||
+        typeof title !== "string" ||
+        title.length < 1 ||
+        title.length > 160 ||
+        (kind === "episode"
+          ? !integer(season, 0, 9999) ||
+            !integer(episode, 1, 9999) ||
+            !integer(nativeEpisodeId, 1)
+          : season !== null || episode !== null || nativeEpisodeId !== null)
+      )
+        return null;
+      const id = [source, kind, mediaId, season, episode, nativeEpisodeId].join(
+        ":",
+      );
+      if (seen.has(id)) return null;
+      seen.add(id);
+      rows.push({
+        source,
+        kind,
+        mediaId,
+        title,
+        nativeEpisodeId:
+          typeof nativeEpisodeId === "number" ? nativeEpisodeId : null,
+        season: typeof season === "number" ? season : null,
+        episode: typeof episode === "number" ? episode : null,
+      });
+    }
+    const matching = shownDemoCalendarFiles(rows, result);
+    if (matching.length !== rows.length) return null;
+    result.newFiles = matching;
+  }
+  return result;
 }

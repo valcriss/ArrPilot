@@ -198,6 +198,7 @@ async function serveFixture({
     });
     let previousCalendarSnapshot;
     let calendarShifted = false;
+    let filesAppeared = false;
     let healthScenario;
     const { sources } = snapshot;
     for (const id of ["sonarr-main", "radarr-main"])
@@ -549,14 +550,18 @@ async function serveFixture({
       async refresh(scenario) {
         if (refreshing) return false;
         const shifted = calendarShifted || scenario === "calendar-shift";
+        const appeared = filesAppeared || scenario === "file-appearance";
         const nextHealth =
-          scenario === "calendar-shift" ? healthScenario : scenario;
+          scenario === "restore" || scenario === "failure"
+            ? scenario
+            : healthScenario;
         refreshing = true;
         try {
           const next = await readDemoFixtureSnapshot({
             recover: nextHealth === "restore",
             loseWest: nextHealth === "failure",
             calendarShifted: shifted,
+            filesAppeared: appeared,
             calendarMilestones: calendar,
             compareCopies,
             clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
@@ -564,6 +569,7 @@ async function serveFixture({
           recordHealth(next);
           if (calendar) previousCalendarSnapshot = snapshot;
           calendarShifted = shifted;
+          filesAppeared = appeared;
           healthScenario = nextHealth;
           snapshot = next;
           return true;

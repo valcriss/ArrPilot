@@ -590,6 +590,18 @@ ou la réapparition après un échec ne constituent pas un déplacement.
 Les deux relevés sont conservés seulement en mémoire dans la démo : pas
 d’historique, de notifications ni de connexion réelle.
 
+Dans **Instances**, **Simuler l’apparition de fichiers** fait déclarer
+présent un fichier d’épisode dans Sonarr Est et un fichier de film dans
+Radarr Ouest. Dans **Agenda**, **Fichiers nouvellement observés** liste
+une seule ligne par copie, même si le film a plusieurs dates de sortie.
+Le MCP restitue les mêmes copies en `newFiles` sur `get_demo_calendar`,
+selon la sélection et les droits actuels. Un fichier ne compte que si
+la même source l’a déclaré absent puis présent dans deux relevés
+consécutifs complets. Un premier relevé, une panne, une lecture
+inchangée et une réapparition après interruption ne produisent pas de
+changement. Ce constat n’est ni une date de sortie, ni une heure
+d’acquisition ou d’import. Aucun fichier réel, téléchargement ou envoi.
+
 **Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
 droits et les observations auprès de l’API ; il n’exporte pas une ancienne
 liste affichée après une révocation. Les filtres courants sont réappliqués et
