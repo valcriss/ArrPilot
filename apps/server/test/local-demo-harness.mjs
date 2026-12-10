@@ -61,7 +61,7 @@ async function assetsForFixture() {
   };
 }
 
-async function serveFixture({ includeObserver }) {
+async function serveFixture({ includeObserver, compareCopies }) {
   const cleanup = [];
   let release;
   let login;
@@ -181,7 +181,7 @@ async function serveFixture({ includeObserver }) {
     const page = await assetsForFixture();
     const statusFixture = await startLocalArrStatusFixture();
     cleanup.push(statusFixture.close);
-    let snapshot = await readDemoFixtureSnapshot();
+    let snapshot = await readDemoFixtureSnapshot({ compareCopies });
     const { sources } = snapshot;
     for (const id of ["sonarr-main", "radarr-main"])
       if (
@@ -289,6 +289,8 @@ async function serveFixture({ includeObserver }) {
     const filmTargets = new Map([
       ["radarr-main:31", 2160],
       ["radarr-west:71", 2160],
+      ["radarr-main:38", 2160],
+      ["radarr-west:78", 2160],
     ]);
     function genresFrom(copies) {
       const byCopy = new Map(
@@ -432,6 +434,7 @@ async function serveFixture({ includeObserver }) {
           const next = await readDemoFixtureSnapshot({
             recover: scenario === "restore",
             loseWest: scenario === "failure",
+            compareCopies,
             clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
           });
           recordHealth(next);
@@ -615,10 +618,13 @@ if (args.length === 1 && args[0] === "--code") {
   process.stdout.write(fixtureCode() + "\n");
 } else if (
   args.length === 0 ||
-  (args.length === 1 && args[0] === "--observer")
+  (args.length === 1 && ["--observer", "--compare-copies"].includes(args[0]))
 ) {
   try {
-    await serveFixture({ includeObserver: args[0] === "--observer" });
+    await serveFixture({
+      includeObserver: args[0] === "--observer",
+      compareCopies: args[0] === "--compare-copies",
+    });
   } catch {
     process.stderr.write(
       "Démonstration indisponible : construire le dépôt et vérifier les fixtures.\n",
@@ -627,7 +633,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies]\n",
   );
   process.exitCode = 2;
 }

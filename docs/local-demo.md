@@ -354,3 +354,19 @@ disparue, ainsi que l’indisponibilité du banc. Cette lecture ne remplace
 aucun réglage. Même avec un profil et un dossier confirmés, le brouillon
 reste inactif : une connexion réelle et ses propres réglages devront être
 validés séparément.
+
+### Comparer deux exemplaires présents
+
+Avec les mêmes étapes de compilation et de connexion, lance :
+
+```sh
+node apps/server/test/local-demo-harness.mjs --compare-copies
+```
+
+Dans **Films**, ouvre les films manquants puis **Comparer les copies du même
+film**. Les deux exemplaires fictifs de _Les Balises du soir_ sont reliés par
+leur identifiant TMDB, mais chaque carte affiche le profil, les seuils et le
+score de sa propre instance. Le MCP expose les références dans
+`qualityComparisons` de `list_demo_missing_films` ; elles renvoient au détail
+`quality` du même résultat. La simulation de panne retire la comparaison
+lorsqu’une des deux instances n’est plus disponible.

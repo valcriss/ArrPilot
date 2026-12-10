@@ -1384,6 +1384,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       observerPage.getByText("Les Archives de l’Est", { exact: true }),
     ).toHaveCount(0);
     const observerMissing = await (await observed.get(missingPath)).json();
+    expect(observerMissing.qualityComparisons).toEqual([]);
     expect(observerMissing.qualitySummary.map(({ source }) => source)).toEqual([
       "radarr-main",
     ]);
@@ -1922,4 +1923,104 @@ test("terminal demo exposes observer credentials only on explicit opt-in", async
       : body;
     expect(JSON.parse(payload).result.structuredContent).toEqual(library);
   });
+});
+
+test("compares present copies without borrowing scores across Radarr sources", async ({
+  page,
+  request,
+}) => {
+  const child = spawn(process.execPath, [script, "--compare-copies"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const totp = page.getByLabel("Code de vérification");
+    await totp.fill(
+      execFileSync(process.execPath, [script, "--code"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByText("Ouvrir les films manquants").click();
+    const comparison = page.getByRole("region", {
+      name: "Comparer les copies du même film",
+    });
+    await expect(
+      comparison.getByRole("heading", {
+        name: "Les Balises du soir (TMDB 900078)",
+      }),
+    ).toBeVisible();
+    const main = comparison
+      .getByRole("listitem")
+      .filter({ hasText: "radarr-main" });
+    const west = comparison
+      .getByRole("listitem")
+      .filter({ hasText: "radarr-west" });
+    await expect(main).toContainText("Déclarée par Radarr : 1080p");
+    await expect(main).toContainText("Score de formats déclaré : -5");
+    await expect(west).toContainText("Déclarée par Radarr : 2160p");
+    await expect(west).toContainText("Score de formats déclaré : 99");
+    const path = demo.url + "/api/v1/demo/library/missing-films";
+    const web = await (await page.request.get(path)).json();
+    expect(web.qualityComparisons).toEqual([
+      {
+        tmdbId: 900078,
+        copies: [
+          { source: "radarr-main", filmId: 38 },
+          { source: "radarr-west", filmId: 78 },
+        ],
+      },
+    ]);
+    const mcp = await request.post(demo.mcpUrl, {
+      headers: {
+        Accept: accept,
+        Authorization: "Bearer " + demo.fixtureMcpToken,
+        "MCP-Protocol-Version": version,
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_demo_missing_films", arguments: {} },
+      },
+    });
+    expect(mcp.status()).toBe(200);
+    const body = await mcp.text();
+    const contentType = mcp.headers()["content-type"];
+    const payload = contentType?.startsWith("text/event-stream")
+      ? body
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    expect(JSON.parse(payload).result.structuredContent).toEqual(web);
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Simuler la panne de démonstration" })
+      .click();
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(path)).json()).qualityComparisons,
+      )
+      .toEqual([]);
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByText("Ouvrir les films manquants").click();
+    await expect(comparison).toHaveCount(0);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
 });

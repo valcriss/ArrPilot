@@ -28,6 +28,12 @@ import {
   type DemoFilmQualitySummary,
 } from "./demo-film-quality-summary.js";
 
+import {
+  projectDemoFilmQualityComparisons,
+  readDemoFilmQualityComparisons,
+  type DemoFilmQualityComparison,
+} from "./demo-film-quality-comparisons.js";
+
 export const demoMissingFilmsPath = "/api/v1/demo/library/missing-films";
 export const demoMissingFilmStates = [
   "eligible",
@@ -98,6 +104,7 @@ export type DemoMissingFilms = {
   works?: DemoMissingFilmWork[];
   quality: DemoFilmQuality[];
   qualitySummary?: DemoFilmQualitySummary[];
+  qualityComparisons?: DemoFilmQualityComparison[];
 };
 export type DemoFilmReleaseEvidence = {
   minimum: Minimum;
@@ -261,6 +268,19 @@ export function summarizeDemoMissingFilms(
         }),
     quality,
     qualitySummary: summarizeDemoFilmQuality(sources, quality),
+    ...(workCopies === undefined
+      ? {}
+      : {
+          qualityComparisons: projectDemoFilmQualityComparisons(
+            workCopies,
+            quality,
+            new Set(
+              sources
+                .filter(({ status }) => status === "available")
+                .map(({ id }) => id),
+            ),
+          ),
+        }),
   };
 }
 
@@ -403,6 +423,11 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
       ? readDemoFilmQualitySummary(value.qualitySummary, sources, quality)
       : undefined;
   if (qualitySummary === null) return null;
+  const qualityComparisons =
+    "qualityComparisons" in value
+      ? readDemoFilmQualityComparisons(value.qualityComparisons, quality)
+      : undefined;
+  if (qualityComparisons === null) return null;
   const sourcesWithCollections = new Set(
     collections.map(({ source }) => source),
   );
@@ -425,6 +450,7 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     collections,
     quality,
     ...(qualitySummary === undefined ? {} : { qualitySummary }),
+    ...(qualityComparisons === undefined ? {} : { qualityComparisons }),
     ...(works === undefined ? {} : { works }),
   };
 }

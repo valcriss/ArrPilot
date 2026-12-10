@@ -253,6 +253,26 @@ const missingFilmsSchema = z.strictObject({
     )
     .max(maxDemoSources * 20)
     .optional(),
+  qualityComparisons: z
+    .array(
+      z.strictObject({
+        tmdbId: z.int().positive(),
+        copies: z
+          .array(
+            z.strictObject({
+              source: sourceId,
+              filmId: z.int().positive(),
+            }),
+          )
+          .min(2)
+          .max(maxDemoSources),
+      }),
+    )
+    .max(maxDemoSources * 10)
+    .optional()
+    .describe(
+      "References to present quality rows for an unambiguous TMDB work. Compare the linked rows per source; no cross-profile ranking.",
+    ),
   qualitySummary: z
     .array(
       z.strictObject({
