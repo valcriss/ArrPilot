@@ -7,34 +7,35 @@ import {
   type DemoObservationInbox,
 } from "@arrpilot/core";
 import { createHmac, randomBytes } from "node:crypto";
+import {
+  createMemoryDemoObservationFlagStore,
+  demoObservationIdPattern,
+  type DemoObservationFlagStore,
+} from "./demo-observation-flags.js";
 
 type ObservationPair = Readonly<{
   // Supplied by the fixture when it accepts a new observation, not by a client.
   generation: number;
   calendar: DemoCalendar;
 }>;
-type Flags = { generation: number; read: Set<string> };
-const maxAccounts = 8;
-const maxFlagsPerPair = 2_048;
-const idPattern = /^[A-Za-z0-9_-]{43}$/u;
 
 /** Personal flags for the latest comparable pair in the local fixture only.
- * The owner and pair participate in every identifier. No contents or history
- * are stored, and every operation projects the caller's current scoped data.
+ * The owner and pair participate in every identifier. The key stays in this
+ * service; only reopening the fixture connection, not a process restart,
+ * preserves the identifiers. Every operation projects the caller's scope.
  */
 export function createDemoObservationReadState(
   readPair: (owner: string) => Promise<ObservationPair | null>,
+  flags: DemoObservationFlagStore = createMemoryDemoObservationFlagStore(),
 ) {
   const key = randomBytes(32);
-  const flags = new Map<string, Flags>();
   const atPair = async (owner: string) => {
     if (owner.length === 0 || owner.length > 128) return null;
     const pair = await readPair(owner);
     if (
       pair === null ||
       !Number.isSafeInteger(pair.generation) ||
-      pair.generation < 0 ||
-      pair.generation < (flags.get(owner)?.generation ?? 0)
+      pair.generation < 0
     )
       return null;
     const calendar = readDemoCalendar(pair.calendar);
@@ -74,8 +75,11 @@ export function createDemoObservationReadState(
       const pair = await atPair(owner);
       if (pair === null) return null;
       const inbox = projectDemoObservationInbox(pair.calendar, filter);
-      const current = flags.get(owner);
-      if (current !== undefined && current.generation > pair.generation)
+      const current = flags.load(owner);
+      if (
+        current === null ||
+        (current !== undefined && current.generation > pair.generation)
+      )
         return null;
       const items = inbox.items.map((item) => {
         const id = idFor(owner, pair.generation, item);
@@ -100,14 +104,11 @@ export function createDemoObservationReadState(
       const requested = new Set(ids);
       if (
         requested.size !== ids.length ||
-        ids.some((id) => !idPattern.test(id))
+        ids.some((id) => !demoObservationIdPattern.test(id))
       )
         return false;
       const pair = await atPair(owner);
       if (pair === null) return false;
-      const current = flags.get(owner);
-      if (current !== undefined && current.generation > pair.generation)
-        return false;
       const inbox = projectDemoObservationInbox(pair.calendar, {
         // Monitoring is a view filter, not an access boundary.
         includeUnmonitored: true,
@@ -117,17 +118,7 @@ export function createDemoObservationReadState(
         if (requested.size === 0) break;
       }
       if (requested.size > 0) return false;
-      if (current === undefined && flags.size >= maxAccounts) return false;
-      const state =
-        current?.generation === pair.generation
-          ? current
-          : { generation: pair.generation, read: new Set<string>() };
-      // Check the whole selection and capacity before changing any flags.
-      const unread = ids.filter((id) => !state.read.has(id));
-      if (state.read.size + unread.length > maxFlagsPerPair) return false;
-      for (const id of unread) state.read.add(id);
-      flags.set(owner, state);
-      return true;
+      return flags.mark(owner, pair.generation, ids);
     },
   };
 }

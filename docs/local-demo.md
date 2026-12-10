@@ -716,12 +716,19 @@ iCal, seule l’empreinte est enregistrée. Pour le récapitulatif, la base ne
 retient que l’identité du compte de démo et l’instant UTC : ni préférences,
 ni total, ni contenu. La comparaison et les droits sont relus avant le
 contrôle du doublon. Aucun envoi ni travail planifié n’est effectué.
+Pour les marques de lecture, seuls le compte, le numéro du dernier relevé
+comparé et les identifiants opaques cochés sont conservés. Une paire plus
+récente invalide les anciens identifiants et remplace les anciennes marques
+lors du prochain marquage. Un autre compte et les lignes hors sélection
+restent inchangés. Le secret qui sert à calculer ces identifiants reste en
+mémoire ; cette démo ne promet pas la reprise après un redémarrage complet.
 
 Un scénario Chromium dédié ferme et rouvre la connexion au fichier
 depuis le canal privé du harnais, puis vérifie dans l’Agenda les
 réglages et l’échéance, le rejet de l’ancien secret après
 remplacement, et la révocation. Le scénario vérifie aussi dans Notifications
-qu’une même échéance du compte n’est pas rejouée après réouverture. Il ne
+qu’une même échéance du compte n’est pas rejouée après réouverture et
+que seules les marques de lecture du bon compte subsistent. Il ne
 redémarre pas l’application entière. Aucune commande HTTP ou MCP de réouverture n’est exposée.
 Les tests du service vérifient aussi la concurrence entre deux
 connexions et le recul de l’horloge.

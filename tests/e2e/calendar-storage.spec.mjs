@@ -6,9 +6,10 @@ import { expect, test } from "@playwright/test";
 
 const script = "apps/server/test/local-demo-harness.mjs";
 
-test("opt-in SQLite retains digest receipts and current calendar feeds after reopening", async ({
+test("opt-in SQLite retains read flags, digest receipts and current calendar feeds after reopening", async ({
   page,
   request,
+  browser,
 }) => {
   const child = spawn(process.execPath, [script, "--calendar-storage"], {
     stdio: ["ignore", "pipe", "ignore", "ipc"],
@@ -58,6 +59,15 @@ test("opt-in SQLite retains digest receipts and current calendar feeds after reo
     await page
       .getByRole("button", { name: "Notifications", exact: true })
       .click();
+    const inbox = page.getByRole("region", { name: "Observations récentes" });
+    await expect(inbox).toContainText("Non lues dans cette vue: 3");
+    await inbox
+      .getByRole("combobox", { name: "Source" })
+      .selectOption("sonarr-east");
+    await inbox
+      .getByRole("button", { name: "Marquer les non-lues affichées (2)" })
+      .click();
+    await expect(inbox).toContainText("Non lues dans cette vue: 0");
     const settings = page.getByRole("region", {
       name: "Préférences du récapitulatif",
     });
@@ -95,6 +105,36 @@ test("opt-in SQLite retains digest receipts and current calendar feeds after reo
     await page
       .getByRole("button", { name: "Notifications", exact: true })
       .click();
+    await expect(inbox).toContainText("Non lues dans cette vue: 1");
+    await expect(
+      inbox.getByRole("button", { name: "Marquer les non-lues affichées (1)" }),
+    ).toBeVisible();
+    const observer = await browser.newContext();
+    try {
+      const limited = await observer.newPage();
+      await limited.goto(demo.url);
+      await limited
+        .getByLabel("Adresse e-mail")
+        .fill(demo.fixtureObserver.email);
+      await limited
+        .getByLabel("Mot de passe")
+        .fill(demo.fixtureObserver.password);
+      await limited.getByRole("button", { name: "Continuer" }).click();
+      await limited.getByLabel("Code de vérification").fill(
+        execFileSync(process.execPath, [script, "--code"], {
+          encoding: "utf8",
+        }).trim(),
+      );
+      await limited.getByRole("button", { name: "Continuer" }).click();
+      await limited
+        .getByRole("button", { name: "Notifications", exact: true })
+        .click();
+      await expect(
+        limited.getByRole("region", { name: "Observations récentes" }),
+      ).toContainText("Non lues dans cette vue: 2");
+    } finally {
+      await observer.close();
+    }
     await settings
       .getByRole("button", { name: "Ouvrir les préférences", exact: true })
       .click();
