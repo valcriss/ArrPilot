@@ -44,6 +44,7 @@ function view(calendar: DemoCalendar, generation = 1) {
   return {
     csrf: "",
     calendar,
+    history: null,
     marks: new Map(
       projectDemoObservationInbox(calendar, {
         includeUnmonitored: true,

@@ -248,6 +248,15 @@ export default {
     "The source reports a file in the second observation. This is not a release date.",
   demoInboxDetailScheduleBasis:
     "The source reports these dates. A changed listing does not confirm a file is available.",
+  demoHistoryTitle: "Comparison history",
+  demoHistoryNote:
+    "Up to five recent demo readings, across all content. These summaries disappear when the demo stops.",
+  demoHistoryEmpty: "No accessible readings.",
+  demoHistoryReading: "Reading",
+  demoHistoryUncompared: "Comparison unavailable",
+  demoHistoryNoChanges: "No changes observed",
+  demoHistoryChanges: "Schedules changed:",
+  demoHistoryFiles: "Files appeared:",
   demoInboxTitle: "Recent observations",
   demoInboxUnread: "Unread in this view",
   demoInboxRead: "Read",

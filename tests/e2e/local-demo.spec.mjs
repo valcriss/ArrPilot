@@ -3998,6 +3998,24 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect(adminMarks.marks).toHaveLength(3);
     expect(adminMarks.marks.every(({ read }) => read === false)).toBe(true);
     await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
+    const comparison = (target) =>
+      panel(target)
+        .locator("details")
+        .filter({ hasText: "Historique des comparaisons" });
+    await comparison(page).locator("summary").click();
+    await expect(comparison(page)).toContainText(
+      "sonarr-east: Horaires modifiés : 1 · Fichiers apparus : 1",
+    );
+    await expect(comparison(page)).toContainText(
+      "sonarr-offline: Comparaison impossible",
+    );
+    expect(adminMarks.history[0].sources).toContainEqual({
+      id: "sonarr-east",
+      counts: { changes: 1, files: 1 },
+    });
+    expect(JSON.stringify(adminMarks.history)).not.toContain(
+      "Les Archives de l’Est",
+    );
     const detailArea = (target) =>
       panel(target).getByRole("region", { name: "Détail de l’observation" });
     const agendaTarget = (target) =>
@@ -4340,6 +4358,9 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       ).status(),
     ).toBe(204);
     expect((await postMark(observerId, observerMarks.csrf)).status()).toBe(404);
+    expect(
+      (await (await limited.request.get(readPath)).json()).history,
+    ).toEqual([]);
     await agendaJump(beforeRevocation).click();
     await expect(agendaTarget(beforeRevocation)).toContainText(
       agendaUnavailable,
@@ -4446,6 +4467,41 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect(
       (await notifications({ source: "sonarr-east" })).structuredContent,
     ).toMatchObject({ coverage: "complete", items: [] });
+    await comparison(page).locator("summary").click();
+    await expect(comparison(page)).toContainText(
+      "sonarr-east: Aucun changement observé",
+    );
+    const changeGrant = () =>
+      page.request.post(demo.url + "/api/v1/demo/observer-access", {
+        headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+        data: { sourceId: "sonarr-east", expected: false, allow: true },
+      });
+    expect((await changeGrant()).status()).toBe(204);
+    const freshHistory = async () =>
+      (await (await limited.request.get(readPath)).json()).history;
+    expect(await freshHistory()).toEqual([]);
+    const capture = (scenario) =>
+      page.request.post(health, {
+        headers: {
+          Origin: demo.url,
+          "X-ArrPilot-Csrf": healthState.refreshToken,
+        },
+        data: { scenario },
+      });
+    expect((await capture("failure")).status()).toBe(204);
+    expect(await freshHistory()).toEqual([]);
+    const failedHistory = (await (await page.request.get(readPath)).json())
+      .history;
+    expect(failedHistory[0].sources).toContainEqual({
+      id: "radarr-west",
+      counts: null,
+    });
+    expect((await capture("restore")).status()).toBe(204);
+    const afterTwo = await freshHistory();
+    expect(afterTwo).toHaveLength(1);
+    expect(afterTwo[0].sources).toEqual([
+      { id: "sonarr-east", counts: { changes: 0, files: 0 } },
+    ]);
   } finally {
     if (observerContext) await observerContext.close();
     reader.close();

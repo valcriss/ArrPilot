@@ -238,3 +238,9 @@ export {
   type DemoDigestPreference,
 } from "./demo-digest-preference.js";
 export { projectDemoDigestOccurrence } from "./demo-digest-occurrence.js";
+
+export {
+  demoComparisonHistoryLimit,
+  readDemoComparisonHistory,
+  type DemoComparison,
+} from "./demo-comparison-history.js";

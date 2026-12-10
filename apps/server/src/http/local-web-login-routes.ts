@@ -16,6 +16,7 @@ import {
   demoLibraryPath,
   demoCalendarPath,
   type DemoCalendar,
+  type DemoComparison,
   demoMissingFilmsPath,
   demoMissingEpisodesPath,
   type DemoMissingEpisodes,
@@ -296,6 +297,9 @@ export function createLocalWebLoginRoutes(
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
     digestPreferences?: ReturnType<typeof createDemoDigestPreferences>;
+    readComparisonHistory?: (
+      userId: string,
+    ) => Promise<DemoComparison[] | null>;
     observationReadState?: ReturnType<typeof createDemoObservationReadState>;
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
@@ -344,6 +348,7 @@ export function createLocalWebLoginRoutes(
     calendarFeeds,
     digestPreferences,
     observationReadState,
+    readComparisonHistory,
     readMissingEpisodes,
     readReleasePage,
     drafts,
@@ -421,9 +426,11 @@ export function createLocalWebLoginRoutes(
           const data = await observationReadState.read(session.userId, {
             includeUnmonitored: true,
           });
-          return data === null
+          const history = await readComparisonHistory?.(session.userId);
+          return data === null || history === null
             ? reply(response, 403)
             : reply(response, 200, undefined, {
+                ...(history === undefined ? {} : { history }),
                 calendar: data.calendar,
                 csrf,
                 marks: data.items.map(({ id, read, item }) => ({
