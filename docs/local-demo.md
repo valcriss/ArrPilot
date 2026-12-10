@@ -546,6 +546,23 @@ sans abonnement iCal, notifications, historique des dates ni connexion réelle.
 
 ### Export ponctuel
 
+Le filtre **Étape de diffusion** isole les premières (numéro 1 d’une
+saison régulière) et les finales explicitement signalées par Sonarr. Le
+[champ natif de Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeResource.cs)
+est distinct des fichiers ; les [trois valeurs reconnues par Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/frontend/src/Episode/getFinaleTypeName.ts)
+sont conservées par copie. Une finale n’est pas devinée à partir du
+dernier épisode observé ; sa date passée ne confirme pas une diffusion
+réelle. Pour une finale de saison ou de série, les fichiers de la saison
+sont indiqués complets seulement si une même source déclare un inventaire
+sans trou ni contradiction entre l’épisode 1 et cette finale, tous
+fichiers présents. Une finale de mi-saison ne borne pas la saison.
+
+Dans les _Archives de l’Est_, comparer la S03 (finale à date passée mais
+fichiers manquants) à la S04 (fichiers complets déclarés, indépendamment
+de la date). `get_demo_calendar` applique le même filtre `milestone`
+(`premiere`, `midseason`, `season`, `series`) et retourne les mêmes
+faits par source autorisée.
+
 Dans **Instances**, un administrateur peut **Simuler un changement de
 diffusion** : l’observation fictive déplace S01E02 des _Archives de l’Est_
 du 12 décembre à 19 h UTC au 13 décembre à 20 h 30 UTC. Rouvrir **Agenda**

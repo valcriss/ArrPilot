@@ -192,7 +192,10 @@ async function serveFixture({
     const page = await assetsForFixture(calendar);
     const statusFixture = await startLocalArrStatusFixture();
     cleanup.push(statusFixture.close);
-    let snapshot = await readDemoFixtureSnapshot({ compareCopies });
+    let snapshot = await readDemoFixtureSnapshot({
+      compareCopies,
+      calendarMilestones: calendar,
+    });
     let previousCalendarSnapshot;
     let calendarShifted = false;
     let healthScenario;
@@ -554,6 +557,7 @@ async function serveFixture({
             recover: nextHealth === "restore",
             loseWest: nextHealth === "failure",
             calendarShifted: shifted,
+            calendarMilestones: calendar,
             compareCopies,
             clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
           });

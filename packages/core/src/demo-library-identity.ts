@@ -15,6 +15,8 @@ import type { DemoGenre } from "./demo-genres.js";
 import type { DemoEpisodeFacts } from "./demo-missing-episodes.js";
 import type { DemoFilmReleaseEvidence } from "./demo-missing-films.js";
 
+import type { DemoFinaleType } from "./demo-season-milestones.js";
+
 type WorkKind = "sonarr" | "radarr";
 export type DemoWorkEvidence = { canonicalId?: number; imdbId?: string };
 export type DemoWorkCopy = DemoWorkEvidence & {
@@ -28,6 +30,7 @@ export type DemoWorkCopy = DemoWorkEvidence & {
           nativeId: number;
           announcedOn?: string;
           broadcastAt?: string;
+          finaleType?: DemoFinaleType;
         })[];
       }
     | {

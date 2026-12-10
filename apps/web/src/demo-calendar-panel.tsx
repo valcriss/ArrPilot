@@ -1,6 +1,7 @@
 import { Panel } from "@arrpilot/ui";
 import {
   demoCalendarKinds,
+  demoCalendarMilestones,
   demoCalendarTimeZones,
   demoBroadcastFormatter,
   demoCalendarPeriods,
@@ -10,6 +11,7 @@ import {
   isDemoCalendarRange,
   type DemoCalendar,
   type DemoCalendarKind,
+  type DemoCalendarMilestone,
   type DemoCalendarTimeZone,
   type DemoCalendarPeriod,
   type DemoCalendarEvent,
@@ -58,6 +60,9 @@ function Agenda({
   const [timeZone, setTimeZone] =
     useState<DemoCalendarTimeZone>("Europe/Paris");
   const [kind, setKind] = useState<DemoCalendarKind | undefined>();
+  const [milestone, setMilestone] = useState<
+    DemoCalendarMilestone | undefined
+  >();
   type Mode = "all" | DemoCalendarPeriod | "custom";
   const [mode, setMode] = useState<Mode>("all");
   const [offset, setOffset] = useState(0);
@@ -75,6 +80,7 @@ function Agenda({
   const selection = {
     source: source || undefined,
     kind,
+    milestone,
     from: from || undefined,
     to: to || undefined,
     includeUnmonitored,
@@ -104,6 +110,17 @@ function Agenda({
     digital: t("demoDateSourceDigital"),
     physical: t("demoDateSourcePhysical"),
     "release-unknown": t("demoCalendarReleaseUnknown"),
+  };
+  const milestoneLabels = {
+    premiere: t("demoCalendarPremiere"),
+    midseason: t("demoCalendarMidseasonFinale"),
+    season: t("demoCalendarSeasonFinale"),
+    series: t("demoCalendarSeriesFinale"),
+  };
+  const seasonFileLabels = {
+    complete: t("demoCalendarCompleteSeason"),
+    missing: t("demoCalendarMissingSeasonFiles"),
+    unconfirmed: t("demoCalendarUnconfirmedSeasonFiles"),
   };
   const displayLocale = locale === "fr" ? "fr-FR" : "en-GB";
   const fullDate = new Intl.DateTimeFormat(displayLocale, {
@@ -239,6 +256,25 @@ function Agenda({
           </select>
         </label>
         <label>
+          {t("demoCalendarMilestone")}{" "}
+          <select
+            value={milestone ?? ""}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setMilestone(
+                demoCalendarMilestones.find((item) => item === value),
+              );
+            }}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            {demoCalendarMilestones.map((value) => (
+              <option value={value} key={value}>
+                {milestoneLabels[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           {t("demoCalendarFrom")}{" "}
           <input
             type="date"
@@ -366,6 +402,24 @@ function Agenda({
                                   </time>
                                 </>
                               )}
+                            </>
+                          )}
+                          {copy.seasonPremiere === true && (
+                            <>
+                              {" · "}
+                              {milestoneLabels.premiere}
+                            </>
+                          )}
+                          {copy.finaleType !== undefined && (
+                            <>
+                              {" · "}
+                              {milestoneLabels[copy.finaleType]}
+                            </>
+                          )}
+                          {copy.seasonFiles !== undefined && (
+                            <>
+                              {" · "}
+                              {seasonFileLabels[copy.seasonFiles]}
                             </>
                           )}
                           {copy.previousSchedule !== undefined &&

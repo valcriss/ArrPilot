@@ -401,3 +401,77 @@ test("calendar parser rejects unchanged or unconfirmed schedule claims", () => {
     expect(readDemoCalendar(claimed)).toBeNull();
   }
 });
+
+test("milestones are matched by authorized copy, with no inference from the last episode", () => {
+  const first = {
+    nativeId: 1,
+    season: 1,
+    episode: 1,
+    airedOn: "2026-03-26",
+    monitored: true,
+    hasFile: true,
+  };
+  const last = { ...first, nativeId: 2, episode: 2, airedOn: "2026-03-27" };
+  const report = projectDemoCalendar(
+    library,
+    [
+      {
+        kind: "sonarr",
+        source: "sonarr-main",
+        media: series,
+        canonicalId: 55,
+        episodeEvidence: [
+          first,
+          { ...last, finaleType: "season", hasFile: false },
+        ],
+      },
+      {
+        kind: "sonarr",
+        source: "sonarr-east",
+        media: series,
+        canonicalId: 55,
+        episodeEvidence: [first, last, { ...first, nativeId: 3, season: 0 }],
+      },
+    ],
+    "2026-03-29",
+  );
+  expect(readDemoCalendar(report)).toEqual(report);
+  const premieres = filterDemoCalendar(report, { milestone: "premiere" });
+  expect(premieres.events).toHaveLength(1);
+  expect(premieres.events[0]?.copies.map(({ source }) => source)).toEqual([
+    "sonarr-east",
+    "sonarr-main",
+  ]);
+  const finales = filterDemoCalendar(report, { milestone: "season" });
+  expect(finales.events).toHaveLength(1);
+  expect(finales.events[0]?.copies).toMatchObject([
+    {
+      source: "sonarr-main",
+      finaleType: "season",
+      seasonFiles: "missing",
+      hasFile: false,
+    },
+  ]);
+  expect(
+    filterDemoCalendar(report, { source: "sonarr-east", milestone: "season" })
+      .events,
+  ).toEqual([]);
+  expect(
+    filterDemoCalendar(report, { kind: "digital", milestone: "season" }).events,
+  ).toEqual([]);
+
+  const event = finales.events[0]!;
+  for (const override of [
+    { finaleType: undefined },
+    { finaleType: "midseason" },
+    { seasonPremiere: true },
+    { seasonFiles: undefined },
+  ]) {
+    expect(
+      readDemoCalendar({
+        ...report,
+        events: [{ ...event, copies: [{ ...event.copies[0], ...override }] }],
+      }),
+    ).toBeNull();
+  }
+});

@@ -197,3 +197,12 @@ export {
   type DemoCalendarTimeZone,
 } from "./demo-calendar-time.js";
 export { serializeDemoCalendarIcs } from "./demo-calendar-ics.js";
+
+export {
+  demoFinaleTypes,
+  demoSeasonFileStates,
+  demoCalendarMilestones,
+  isDemoFinaleType,
+  type DemoFinaleType,
+  type DemoCalendarMilestone,
+} from "./demo-season-milestones.js";
