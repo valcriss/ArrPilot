@@ -225,6 +225,20 @@ export default {
   demoCalendarNeedBounds:
     "Renseigne au moins une des deux dates pour filtrer l’agenda.",
   demoCalendarFilters: "Filtres de l’agenda",
+  demoCalendarRefresh: "Relire l’agenda",
+  demoCalendarStatsTitle: "Récapitulatif de la sélection",
+  demoCalendarStatsEvents: "Événements regroupés",
+  demoCalendarStatsCopies: "Copies par source",
+  demoCalendarStatsUpcoming: "Événements à venir",
+  demoCalendarStatsUndated: "Événements sans date",
+  demoCalendarStatsChanged: "Événements avec changement",
+  demoCalendarStatsNoSources: "Aucune source sélectionnable pour ce périmètre.",
+  demoCalendarStatsUnavailable:
+    "Sources indisponibles : aucun total calculable.",
+  demoCalendarStatsPartial:
+    "Lecture partielle : seuls les événements observés sont comptés.",
+  demoCalendarStatsBySource: "Détail par source",
+  demoCalendarStatsCopyValue: "Copies :",
   demoCalendarType: "Type d’événement",
   demoCalendarFrom: "Du",
   demoCalendarTo: "Au",

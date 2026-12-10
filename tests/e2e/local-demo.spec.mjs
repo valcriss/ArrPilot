@@ -3018,6 +3018,10 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     }
     const mcp = (args, account = demo) =>
       readCandidateTool(request, account, args, "get_demo_calendar");
+    const statistics = (args, account = demo) =>
+      readCandidateTool(request, account, args, "get_demo_calendar_statistics");
+    const recap = (agenda) =>
+      agenda.getByRole("region", { name: "Récapitulatif de la sélection" });
     const panel = await login(page, demo);
     await expect(
       panel.getByRole("status").filter({ hasText: "sonarr-offline" }),
@@ -3052,6 +3056,61 @@ test("the local agenda separates dates and files with the same Web and MCP scope
         ],
       }),
     );
+    const recapPanel = recap(panel);
+    await expect(recapPanel).toContainText(
+      "Lecture partielle : seuls les événements observés sont comptés.",
+    );
+    const initialStats = (await statistics({ includeUnmonitored: true }))
+      .structuredContent;
+    expect(initialStats).toMatchObject({
+      coverage: "partial",
+      totals: {
+        events: raw.events.length,
+        copies: raw.events.reduce((sum, event) => sum + event.copies.length, 0),
+        upcomingEvents: raw.events.filter(
+          ({ date }) => date !== null && date > raw.asOf,
+        ).length,
+        unknownDateEvents: raw.events.filter(({ date }) => date === null)
+          .length,
+        changedEvents: 0,
+      },
+    });
+    expect(initialStats.totals.copies).toBeGreaterThan(
+      initialStats.totals.events,
+    );
+    const sourceFilter = panel.getByRole("combobox", {
+      name: "Source",
+      exact: true,
+    });
+    await sourceFilter.selectOption("sonarr-offline");
+    await expect(recapPanel).toContainText(
+      "Sources indisponibles : aucun total calculable.",
+    );
+    await expect(recapPanel).not.toContainText("Événements regroupés");
+    expect(
+      (await statistics({ source: "sonarr-offline" })).structuredContent,
+    ).toEqual({
+      asOf: raw.asOf,
+      coverage: "unavailable",
+      totals: null,
+      sources: [
+        {
+          id: "sonarr-offline",
+          kind: "sonarr",
+          status: "unavailable",
+          counts: null,
+        },
+      ],
+    });
+    await sourceFilter.selectOption("");
+    const emptyStats = (
+      await statistics({ source: "sonarr-east", from: "2027-01-01" })
+    ).structuredContent;
+    expect(emptyStats).toMatchObject({
+      coverage: "complete",
+      totals: { events: 0, copies: 0, unknownDateEvents: 0 },
+    });
+    expect((await statistics({ offset: 1 })).isError).toBe(true);
     expect((await mcp({ from: "2026-12-11", to: "2026-12-10" })).isError).toBe(
       true,
     );
@@ -3249,6 +3308,29 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       from: "2026-12-09",
       to: "2026-12-09",
     });
+    const filteredStats = (
+      await statistics({
+        kind: "digital",
+        from: "2026-12-09",
+        to: "2026-12-09",
+      })
+    ).structuredContent;
+    expect(filteredStats).toMatchObject({
+      coverage: "complete",
+      totals: { events: 1, copies: 1, upcomingEvents: 0 },
+    });
+    await expect(
+      recapPanel
+        .locator("dl > div")
+        .filter({ hasText: "Événements regroupés" })
+        .locator("dd"),
+    ).toHaveText("1");
+    await expect(
+      recapPanel
+        .locator("dl > div")
+        .filter({ hasText: "Copies par source" })
+        .locator("dd"),
+    ).toHaveText("1");
     expect(digital.structuredContent.events).toMatchObject([
       {
         kind: "digital",
@@ -3392,6 +3474,18 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       (await mcp({ includeUnmonitored: true }, observer)).structuredContent,
     ).toEqual(await (await observerPage.request.get(calendar)).json());
 
+    expect((await statistics({}, observer)).structuredContent).toMatchObject({
+      coverage: "complete",
+      totals: { changedEvents: 1, changedCopies: 1 },
+      sources: [{ id: "sonarr-east", counts: { changedCopies: 1 } }],
+    });
+    await expect(
+      recap(observerPanel)
+        .locator("dl > div")
+        .filter({ hasText: "Événements avec changement" })
+        .locator("dd"),
+    ).toHaveText("1");
+
     const draftApi = demo.url + "/api/v1/demo/instance-drafts";
     const { csrf } = await (await page.request.get(draftApi)).json();
     expect(
@@ -3415,15 +3509,29 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       ),
     ).toBeVisible();
     expect(downloadsAfterRevocation).toBe(0);
-    await observerPage
-      .getByRole("button", { name: "Séries", exact: true })
+    await observerPanel
+      .getByRole("checkbox", { name: "Inclure les contenus non surveillés" })
+      .check();
+    await observerPanel
+      .getByRole("button", { name: "Relire l’agenda" })
       .click();
-    await observerPage
-      .getByRole("button", { name: "Agenda", exact: true })
-      .click();
-    await expect(observerPanel).toContainText(
-      "Aucun événement observé avec ces filtres.",
+    await expect(recap(observerPanel)).toContainText(
+      "Aucune source sélectionnable pour ce périmètre.",
     );
+    await expect(
+      observerPanel.getByRole("checkbox", {
+        name: "Inclure les contenus non surveillés",
+      }),
+    ).toBeChecked();
+    await expect(recap(observerPanel)).not.toContainText(
+      "Événements regroupés",
+    );
+    expect((await statistics({}, observer)).structuredContent).toEqual({
+      asOf: "2026-12-09",
+      coverage: "no-sources",
+      totals: null,
+      sources: [],
+    });
     expect((await mcp({}, observer)).structuredContent).toEqual({
       asOf: "2026-12-09",
       sources: [],

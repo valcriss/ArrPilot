@@ -18,30 +18,49 @@ import {
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
 import { DemoCalendarExport, fetchDemoCalendar } from "./demo-calendar-export";
+import { DemoCalendarStatistics } from "./demo-calendar-statistics";
 import type { Copy, Locale } from "./i18n";
 
 export function DemoCalendarPanel({ t, locale }: { t: Copy; locale: Locale }) {
   const [report, setReport] = useState<DemoCalendar | "error" | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    void fetchDemoCalendar(controller.signal).then(
-      (result) => {
+    async function read() {
+      try {
+        const result = await fetchDemoCalendar(controller.signal);
         if (!controller.signal.aborted) setReport(result ?? "error");
-      },
-      () => {
+      } catch {
         if (!controller.signal.aborted) setReport("error");
-      },
-    );
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void read();
     return () => controller.abort();
-  }, []);
+  }, [revision]);
   return (
     <Panel title={t("demoCalendarTitle")} note={t("demoCalendarNote")}>
-      {report === null ? (
-        <p role="status">{t("demoWorksLoading")}</p>
-      ) : report === "error" ? (
+      <button
+        type="button"
+        className="link"
+        disabled={loading}
+        onClick={() => {
+          setLoading(true);
+          setRevision((value) => value + 1);
+        }}
+      >
+        {t("demoCalendarRefresh")}
+      </button>
+      {loading && <p role="status">{t("demoWorksLoading")}</p>}
+      {!loading && report === "error" && (
         <p role="alert">{t("demoWorksError")}</p>
-      ) : (
-        <Agenda report={report} t={t} locale={locale} />
+      )}
+      {report !== null && report !== "error" && (
+        <div hidden={loading}>
+          <Agenda report={report} t={t} locale={locale} />
+        </div>
       )}
     </Panel>
   );
@@ -323,6 +342,7 @@ function Agenda({
         </p>
       ) : (
         <>
+          <DemoCalendarStatistics calendar={filtered} t={t} locale={locale} />
           {filtered.sources.some(({ status }) => status !== "available") && (
             <p role="status">
               {t("demoCalendarPartial")}{" "}
@@ -342,7 +362,10 @@ function Agenda({
                 .join(", ")}
             </p>
           )}
-          {dateGroups.size === 0 && <p>{t("demoCalendarEmpty")}</p>}
+          {dateGroups.size === 0 &&
+            filtered.sources.some(({ status }) => status !== "unavailable") && (
+              <p>{t("demoCalendarEmpty")}</p>
+            )}
           {[...dateGroups].map(([date, events]) => (
             <section key={date ?? "unknown"} className="demo-calendar-day">
               <h3>
