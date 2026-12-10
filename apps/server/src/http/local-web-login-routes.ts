@@ -28,6 +28,10 @@ import {
   type DemoReleasePage,
   type DemoReleasePageInput,
 } from "../application/demo-release-pages.js";
+import {
+  demoCalendarFeedSelectionSchema,
+  type createDemoPrivateCalendarFeeds,
+} from "../application/demo-private-calendar-feed.js";
 import { demoReleasePageInput } from "./demo-release-page-schema.js";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
@@ -59,6 +63,18 @@ type Login = Pick<
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
 const status = "/api/v1/demo/session";
+const calendarFeedsPath = "/api/v1/demo/library/calendar-feeds";
+const calendarFeedPath = "/api/v1/demo/library/calendar-feed.ics";
+const calendarFeedAction = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("issue"),
+    selection: demoCalendarFeedSelectionSchema,
+  }),
+  z.strictObject({
+    action: z.literal("revoke"),
+    id: z.string().regex(/^[a-f0-9]{32}$/u),
+  }),
+]);
 export const localDemoSeriesPath = "/api/v1/demo/series";
 const passwordInput = z.strictObject({
   email: z.string().max(254),
@@ -243,6 +259,7 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
     readReleasePage?: (
@@ -286,6 +303,7 @@ export function createLocalWebLoginRoutes(
     readWorks,
     readMissingFilms,
     readCalendar,
+    calendarFeeds,
     readMissingEpisodes,
     readReleasePage,
     drafts,
@@ -302,6 +320,13 @@ export function createLocalWebLoginRoutes(
   });
 
   const csrfKey = drafts || fixtureHealth ? randomBytes(32) : null;
+  const calendarCsrfKey = calendarFeeds ? randomBytes(32) : null;
+  const calendarCsrf = (token: string) =>
+    calendarCsrfKey === null
+      ? null
+      : createHmac("sha256", calendarCsrfKey)
+          .update(token, "utf8")
+          .digest("base64url");
   let probeRunning = false;
   const csrfFor = (token: string) =>
     csrfKey === null
@@ -330,6 +355,71 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (calendarFeeds && request.url === calendarFeedPath) {
+        if (request.method !== "GET") return reply(response, 404);
+        const secret = readCalendarBearer(request.rawHeaders);
+        const calendar =
+          secret === null ? null : await calendarFeeds.render(secret);
+        if (calendar === null) return reply(response, 404);
+        if (response.destroyed || response.headersSent) return;
+        return response
+          .writeHead(200, {
+            ...security,
+            Connection: "close",
+            "Content-Type": "text/calendar; charset=utf-8",
+            "Content-Length": Buffer.byteLength(calendar, "utf8"),
+          })
+          .end(calendar);
+      }
+      if (calendarFeeds && request.url === calendarFeedsPath) {
+        if (request.method !== "GET" && request.method !== "POST")
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = calendarCsrf(token);
+        if (csrf === null) return reply(response, 404);
+        if (request.method === "GET") {
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          return reply(response, 200, undefined, {
+            csrf,
+            feeds: await calendarFeeds.list(session.userId),
+          });
+        }
+        if (
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          calendarFeedAction,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if (response.destroyed) return;
+        if (body.value.action === "revoke")
+          return reply(
+            response,
+            calendarFeeds.revoke(session.userId, body.value.id) ? 204 : 404,
+          );
+        const feed = await calendarFeeds.issue(
+          session.userId,
+          body.value.selection,
+        );
+        // Do not leave an orphaned secret if its only delivery has already failed.
+        if (feed !== null && response.destroyed) {
+          calendarFeeds.revoke(session.userId, feed.id);
+          return;
+        }
+        return feed === null
+          ? reply(response, 409)
+          : reply(response, 201, undefined, feed);
+      }
       if (readReleasePage && request.url === demoReleasePagePath) {
         if (request.method !== "POST") return reply(response, 404);
         if (!allowsMutation(request)) return reply(response, 403);
@@ -811,6 +901,16 @@ export function createLocalWebLoginRoutes(
       return reply(response, 503);
     }
   };
+}
+
+function readCalendarBearer(headers: readonly string[]): string | null {
+  let supplied: string | undefined;
+  for (let i = 0; i < headers.length; i += 2) {
+    if (headers[i]?.toLowerCase() !== "authorization") continue;
+    if (supplied !== undefined) return null;
+    supplied = headers[i + 1];
+  }
+  return /^Bearer ([A-Za-z0-9_-]{43})$/iu.exec(supplied ?? "")?.[1] ?? null;
 }
 
 function matchesDraftCsrf(

@@ -16,7 +16,7 @@ const capacity = 40;
 const ownerCapacity = 5;
 const tokenShape = /^[A-Za-z0-9_-]{43}$/u;
 const idShape = /^[a-f0-9]{32}$/u;
-const selectionSchema = z.strictObject({
+export const demoCalendarFeedSelectionSchema = z.strictObject({
   source: z.string().regex(demoSourceIdPattern).optional(),
   kind: z.enum(demoCalendarKinds).optional(),
   includeUnmonitored: z.boolean().optional(),
@@ -28,7 +28,7 @@ const selectionSchema = z.strictObject({
   ]),
   lifetimeDays: z.int().min(1).max(365),
 });
-type Selection = z.infer<typeof selectionSchema>;
+type Selection = z.infer<typeof demoCalendarFeedSelectionSchema>;
 type Feed = {
   id: string;
   owner: string;
@@ -97,7 +97,7 @@ export function createDemoPrivateCalendarFeeds({
   return {
     async issue(owner: string, input: unknown) {
       if (!acceptedOwner(owner) || now() === null) return null;
-      const parsed = selectionSchema.safeParse(input);
+      const parsed = demoCalendarFeedSelectionSchema.safeParse(input);
       if (!parsed.success) return null;
       const selection = parsed.data;
       const report = await observe(owner);
