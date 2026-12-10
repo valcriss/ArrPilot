@@ -44,6 +44,8 @@ import {
   projectDemoMissingEpisodes,
   maxDemoCollectionMembers,
   maxDemoCollectionsPerSource,
+  demoSeasonSorts,
+  filterDemoSeasons,
   demoMissingEpisodeStates,
   demoSeriesLifecycles,
   demoEpisodeObservations,
@@ -516,6 +518,22 @@ const missingFilmsSchema = z.strictObject({
     )
     .max(maxDemoSources * 20),
 });
+const seasonCompletenessRows = z
+  .array(
+    z.strictObject({
+      source: sourceId,
+      series: mediaRow,
+      season: z.int().min(1).max(9999),
+      aired: z.int().min(0).max(maxDemoEpisodesPerSource),
+      present: z.int().min(0).max(maxDemoEpisodesPerSource),
+      monitoredAired: z.int().min(0).max(maxDemoEpisodesPerSource),
+      monitoredPresent: z.int().min(0).max(maxDemoEpisodesPerSource),
+      upcoming: z.int().min(0).max(maxDemoEpisodesPerSource),
+      unknown: z.int().min(0).max(maxDemoEpisodesPerSource),
+      holes: z.array(z.int().min(1).max(9999)).max(maxDemoEpisodesPerSource),
+    }),
+  )
+  .max(maxDemoSources * maxDemoEpisodesPerSource);
 const missingEpisodesSchema = z.strictObject({
   asOf: z.iso.date(),
   sources: z
@@ -542,22 +560,7 @@ const missingEpisodesSchema = z.strictObject({
       }),
     )
     .max(maxDemoSources * maxDemoEpisodesPerSource),
-  seasons: z
-    .array(
-      z.strictObject({
-        source: sourceId,
-        series: mediaRow,
-        season: z.int().min(1).max(9999),
-        aired: z.int().min(0).max(maxDemoEpisodesPerSource),
-        present: z.int().min(0).max(maxDemoEpisodesPerSource),
-        monitoredAired: z.int().min(0).max(maxDemoEpisodesPerSource),
-        monitoredPresent: z.int().min(0).max(maxDemoEpisodesPerSource),
-        upcoming: z.int().min(0).max(maxDemoEpisodesPerSource),
-        unknown: z.int().min(0).max(maxDemoEpisodesPerSource),
-        holes: z.array(z.int().min(1).max(9999)).max(maxDemoEpisodesPerSource),
-      }),
-    )
-    .max(maxDemoSources * maxDemoEpisodesPerSource),
+  seasons: seasonCompletenessRows,
   candidateScopes: z
     .array(
       z.strictObject({
@@ -952,6 +955,59 @@ export function createDemoSeriesMcpHandler(
         async () => {
           const snapshot = await readMissingEpisodes();
           if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    if (readMissingEpisodes !== undefined) {
+      server.registerTool(
+        "list_demo_season_completeness",
+        {
+          description:
+            "Read synthetic season counts within the authorized Sonarr scope. Sort by present files divided by known aired episodes, unknown denominators always last. Native series and season filters require a source. No searches or changes.",
+          inputSchema: z
+            .strictObject({
+              source: sourceId.optional(),
+              seriesId: z.int().positive().optional(),
+              season: z.int().min(1).max(9999).optional(),
+              sort: z.enum(demoSeasonSorts).default("observed"),
+            })
+            .refine(
+              ({ source, seriesId, season }) =>
+                source !== undefined ||
+                (seriesId === undefined && season === undefined),
+              { message: "Series and season filters require a source." },
+            ),
+          outputSchema: missingEpisodesSchema.pick({
+            asOf: true,
+            sources: true,
+            seasons: true,
+          }),
+          annotations: {
+            title: "Sort known demo season completeness",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ source, seriesId, season, sort }) => {
+          const report = await readMissingEpisodes();
+          if (report === null) return unavailable();
+          const snapshot = {
+            asOf: report.asOf,
+            sources: report.sources.filter(
+              ({ id }) => source === undefined || source === id,
+            ),
+            seasons: filterDemoSeasons(report.seasons, {
+              sort,
+              ...(source === undefined ? {} : { source }),
+              ...(seriesId === undefined ? {} : { seriesId }),
+              ...(season === undefined ? {} : { season }),
+            }),
+          };
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,

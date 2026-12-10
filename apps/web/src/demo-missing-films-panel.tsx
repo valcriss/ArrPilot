@@ -2,6 +2,9 @@ import { Panel } from "@arrpilot/ui";
 import {
   demoMissingEpisodesPath,
   demoMissingFilmsPath,
+  demoSeasonSorts,
+  filterDemoSeasons,
+  type DemoSeasonQuery,
   demoMissingEpisodeStates,
   demoMissingDecisionReasons,
   demoMissingFilmStates,
@@ -497,7 +500,15 @@ function MissingResult({
         <SeriesLifecycles rows={state.seriesStates} t={t} />
       )}
       {state.seasons !== undefined && (
-        <SeasonCompleteness seasons={state.seasons} t={t} />
+        <SeasonCompleteness
+          seasons={state.seasons}
+          scope={{
+            ...(source === "" ? {} : { source }),
+            ...(seriesId === undefined ? {} : { seriesId }),
+            ...(season === undefined ? {} : { season }),
+          }}
+          t={t}
+        />
       )}
     </div>
   );
@@ -639,20 +650,43 @@ function MissingMediaTable({
 
 function SeasonCompleteness({
   seasons,
+  scope,
   t,
 }: {
   seasons: DemoMissingEpisodes["seasons"];
+  scope: DemoSeasonQuery;
   t: Copy;
 }) {
+  const [sort, setSort] =
+    useState<(typeof demoSeasonSorts)[number]>("observed");
   const title = t("demoSeasonCompleteness");
+  const visible = filterDemoSeasons(seasons, { ...scope, sort });
   return (
     <section aria-label={title}>
       <h3>{title}</h3>
-      {seasons.length === 0 ? (
+      <label>
+        {t("demoSeasonSort")}{" "}
+        <select
+          value={sort}
+          onChange={(event) => {
+            const value = demoSeasonSorts.find(
+              (order) => order === event.target.value,
+            );
+            if (value !== undefined) setSort(value);
+          }}
+        >
+          {demoSeasonSorts.map((order) => (
+            <option value={order} key={order}>
+              {t(`demoSeasonSort-${order}`)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {visible.length === 0 ? (
         <p>{t("demoSeasonNoObservations")}</p>
       ) : (
         <ul aria-label={title}>
-          {seasons.map((row) => (
+          {visible.map((row) => (
             <li key={row.source + ":" + row.series.id + ":" + row.season}>
               <strong>
                 {row.series.title} ·{" "}

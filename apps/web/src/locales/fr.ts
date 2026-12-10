@@ -401,6 +401,10 @@ export default {
   demoEpisodeCatalogueEmpty: "Liste d’épisodes vide",
   demoEpisodeCatalogueUnavailable: "Liste d’épisodes indisponible",
   demoSeriesEndedWithGaps: "Terminée, épisodes manquants observés",
+  demoSeasonSort: "Trier les saisons par complétude",
+  "demoSeasonSort-observed": "Ordre observé",
+  "demoSeasonSort-least-complete": "Moins complètes en premier",
+  "demoSeasonSort-most-complete": "Plus complètes en premier",
   demoSeasonCompleteness: "Complétude par saison et par source",
   demoSeasonNoObservations:
     "Aucune saison observée sur les sources accessibles.",

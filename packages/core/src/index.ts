@@ -162,3 +162,9 @@ export {
   demoReleasePagePath,
   demoReleaseSessionPattern,
 } from "./demo-release-page.js";
+
+export {
+  demoSeasonSorts,
+  filterDemoSeasons,
+  type DemoSeasonQuery,
+} from "./demo-season-query.js";

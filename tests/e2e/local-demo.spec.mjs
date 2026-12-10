@@ -218,6 +218,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_missing_films",
       "list_demo_film_candidates",
       "list_demo_missing_episodes",
+      "list_demo_season_completeness",
       "search_demo_missing_media",
     ]);
     const data = await mcp(
@@ -1068,6 +1069,59 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       (await mcp("tools/call", listEpisodes, 44, observer.mcpToken)).result
         .structuredContent,
     ).toEqual(observerEpisodes);
+    const seasonSort = observerPage.getByRole("combobox", {
+      name: "Trier les saisons par complétude",
+    });
+    const readSeasons = async (args) =>
+      (
+        await mcp(
+          "tools/call",
+          { name: "list_demo_season_completeness", arguments: args },
+          560,
+          observer.mcpToken,
+        )
+      ).result;
+    const seasonItems = seasons.getByRole("listitem");
+    await seasonSort.selectOption("least-complete");
+    await expect(seasonItems.nth(0)).toContainText(
+      "0 / 1 diffusés connus avec fichier",
+    );
+    await expect(seasonItems.nth(1)).toContainText(
+      "2 / 6 diffusés connus avec fichier",
+    );
+    await expect(seasonItems.nth(2)).toContainText(
+      "Aucun épisode diffusé connu",
+    );
+    const least = (await readSeasons({ sort: "least-complete" }))
+      .structuredContent;
+    expect(least.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
+    expect(least.seasons.map(({ present, aired }) => [present, aired])).toEqual(
+      [
+        [0, 1],
+        [2, 6],
+        [0, 0],
+      ],
+    );
+    await seasonSort.selectOption("most-complete");
+    await expect(seasonItems.nth(0)).toContainText(
+      "2 / 6 diffusés connus avec fichier",
+    );
+    await expect(seasonItems.nth(2)).toContainText(
+      "Aucun épisode diffusé connu",
+    );
+    expect(
+      (await readSeasons({ sort: "most-complete" })).structuredContent.seasons,
+    ).toEqual([least.seasons[1], least.seasons[0], least.seasons[2]]);
+    expect(
+      (await readSeasons({ source: "sonarr-east", seriesId: 21, season: 2 }))
+        .structuredContent.seasons,
+    ).toEqual([least.seasons[2]]);
+    expect(
+      (await readSeasons({ source: "sonarr-main", sort: "most-complete" }))
+        .structuredContent,
+    ).toEqual({ asOf: observerEpisodes.asOf, sources: [], seasons: [] });
+    expect((await readSeasons({ season: 1 })).isError).toBe(true);
+    await seasonSort.selectOption("observed");
     expect(observerEpisodes.seriesStates).toEqual([
       expect.objectContaining({
         source: "sonarr-east",
