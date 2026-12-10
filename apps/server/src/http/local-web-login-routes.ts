@@ -71,6 +71,10 @@ const calendarFeedAction = z.discriminatedUnion("action", [
     selection: demoCalendarFeedSelectionSchema,
   }),
   z.strictObject({
+    action: z.literal("rotate"),
+    id: z.string().regex(/^[a-f0-9]{32}$/u),
+  }),
+  z.strictObject({
     action: z.literal("revoke"),
     id: z.string().regex(/^[a-f0-9]{32}$/u),
   }),
@@ -407,6 +411,17 @@ export function createLocalWebLoginRoutes(
             response,
             calendarFeeds.revoke(session.userId, body.value.id) ? 204 : 404,
           );
+        if (body.value.action === "rotate") {
+          const rotated = await calendarFeeds.rotate(
+            session.userId,
+            body.value.id,
+          );
+          // Keep the new generation if the response is lost. The owner can
+          // rotate again, but the previously invalidated secret stays invalid.
+          return rotated === null
+            ? reply(response, 404)
+            : reply(response, 200, undefined, rotated);
+        }
         const feed = await calendarFeeds.issue(
           session.userId,
           body.value.selection,

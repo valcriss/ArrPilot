@@ -3479,12 +3479,64 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       .click();
     await openFeeds();
     await expect(manageRow).toBeVisible();
+    const beforeRotation = (
+      await (await observerPage.request.get(feedsPath)).json()
+    ).feeds[0];
+    const rotateButton = manageRow.getByRole("button", {
+      name: /^Remplacer le secret du flux /u,
+    });
+    const rotationConfirmation = manageRow.getByRole("group", {
+      name: "Confirmer le remplacement du secret",
+    });
+    await rotateButton.click();
+    await expect(rotationConfirmation).toContainText(
+      "L’ancien secret cessera de fonctionner immédiatement.",
+    );
+    await rotationConfirmation
+      .getByRole("button", { name: "Annuler le remplacement" })
+      .click();
+    expect((await getFeed(localSecret)).status()).toBe(200);
+    await rotateButton.click();
+    await rotationConfirmation
+      .getByRole("button", { name: "Remplacer le secret", exact: true })
+      .click();
+    const rotatedReceipt = feedsPanel.getByRole("group", {
+      name: "Secret remplacé",
+    });
+    await expect(rotatedReceipt).toBeVisible();
+    const replacementSecret = await rotatedReceipt
+      .locator("code")
+      .textContent();
+    expect(
+      typeof replacementSecret === "string" &&
+        replacementSecret.length === 43 &&
+        replacementSecret !== localSecret,
+    ).toBe(true);
+    expect((await getFeed(localSecret)).status()).toBe(404);
+    await rotatedReceipt
+      .getByRole("button", { name: "Vérifier la lecture locale" })
+      .click();
+    await expect(rotatedReceipt).toContainText("Lecture locale confirmée.");
+    const rotatedListing = await (
+      await observerPage.request.get(feedsPath)
+    ).json();
+    expect(rotatedListing.feeds).toEqual([beforeRotation]);
+    expect(JSON.stringify(rotatedListing).includes(replacementSecret)).toBe(
+      false,
+    );
+    await rotatedReceipt
+      .getByRole("button", { name: "Masquer le secret" })
+      .click();
+    expect((await feedsPanel.textContent()).includes(replacementSecret)).toBe(
+      false,
+    );
     await manageRow
       .getByRole("button", { name: /^Révoquer le flux /u })
       .click();
     await expect(feedsPanel.getByText("Flux révoqué.")).toBeVisible();
     await expect(feedsPanel.getByText("Aucun flux accessible.")).toBeVisible();
     expect((await getFeed(localSecret)).status()).toBe(404);
+    expect((await getFeed(replacementSecret)).status()).toBe(404);
     await feedsPanel
       .getByRole("button", { name: "Fermer la gestion des flux iCal" })
       .click();
