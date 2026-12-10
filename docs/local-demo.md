@@ -503,6 +503,9 @@ de sélection ni de téléchargement.
 
 ## Consulter l’agenda Sonarr et Radarr
 
+Pour suivre une annonce modifiée de l’Agenda aux Notifications et rejouer le
+récapitulatif, voir le [parcours Agenda et Notifications](demo-agenda-notifications.md).
+
 Lance `node apps/server/test/local-demo-harness.mjs --calendar` après
 `pnpm build` (l’agenda est également disponible dans `--walkthrough`).
 Connecte-toi puis ouvre **Agenda**. La date de référence du scénario est le
