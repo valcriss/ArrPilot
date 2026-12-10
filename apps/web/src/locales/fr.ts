@@ -281,6 +281,15 @@ export default {
   demoFilmCandidateRejectedCount: "Rejetés : {{value}}",
   demoFilmCandidateUnknownCount: "Indéterminés : {{value}}",
   demoFilmCandidateFilterEmpty: "Aucun candidat observé pour ce filtre.",
+  demoFilmCandidateGiB: "{{value, number}} Gio",
+  demoFilmCandidateBytes: "{{value, number}} octets",
+  demoFilmCandidatePresentSize: "Taille déclarée du fichier : {{title}}",
+  demoFilmCandidatePresentSizeUnknown: "Taille du fichier non renseignée",
+  demoFilmCandidateAdvertisedSize: "Taille annoncée : {{title}}",
+  demoFilmCandidateAdvertisedSizeUnknown: "Taille annoncée non renseignée",
+  demoFilmCandidateSizeDelta: "Écart avec le fichier : {{title}}",
+  demoFilmCandidateReplacementNote:
+    "Une amélioration dans Arr peut remplacer le fichier présent. Cette comparaison ne fait aucun changement.",
   demoFilmCandidateComparison: "Comparer avec des candidats fictifs",
   demoFilmCandidateNote:
     "Les candidats sont des exemples de démonstration. Aucun indexeur interrogé, aucun téléchargement.",

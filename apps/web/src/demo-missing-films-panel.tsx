@@ -843,6 +843,13 @@ function FilmCollections({
   );
 }
 
+function formatCandidateSize(t: Copy, bytes: number) {
+  const scale = 1024 ** 3;
+  return bytes !== 0 && bytes % scale === 0
+    ? t("demoFilmCandidateGiB", { value: bytes / scale })
+    : t("demoFilmCandidateBytes", { value: bytes });
+}
+
 function FilmCandidateComparison({
   comparisons,
   observation,
@@ -871,6 +878,7 @@ function FilmCandidateComparison({
     <section aria-label={title}>
       <h3>{title}</h3>
       <p>{t("demoFilmCandidateNote")}</p>
+      <p>{t("demoFilmCandidateReplacementNote")}</p>
       <p role="status">
         {t(`demoFilmCandidateObservation-${observation.status}`)}
       </p>
@@ -944,6 +952,15 @@ function FilmCandidateComparison({
                     value: present.formatScore.observed,
                   })}
             </p>
+            {group.presentSizeBytes !== undefined && (
+              <p>
+                {group.presentSizeBytes === null
+                  ? t("demoFilmCandidatePresentSizeUnknown")
+                  : t("demoFilmCandidatePresentSize", {
+                      title: formatCandidateSize(t, group.presentSizeBytes),
+                    })}
+              </p>
+            )}
             <ol className="demo-film-copy-grid">
               {group.candidates.map((candidate) => (
                 <li key={candidate.id}>
@@ -966,6 +983,28 @@ function FilmCandidateComparison({
                           value: candidate.customFormatScore,
                         })}
                   </p>
+                  {candidate.advertisedSizeBytes !== undefined && (
+                    <p>
+                      {candidate.advertisedSizeBytes === null
+                        ? t("demoFilmCandidateAdvertisedSizeUnknown")
+                        : t("demoFilmCandidateAdvertisedSize", {
+                            title: formatCandidateSize(
+                              t,
+                              candidate.advertisedSizeBytes,
+                            ),
+                          })}
+                      {candidate.sizeDeltaBytes != null && (
+                        <>
+                          {" · "}
+                          {t("demoFilmCandidateSizeDelta", {
+                            title:
+                              (candidate.sizeDeltaBytes > 0 ? "+" : "") +
+                              formatCandidateSize(t, candidate.sizeDeltaBytes),
+                          })}
+                        </>
+                      )}
+                    </p>
+                  )}
                   {candidate.reasons && candidate.reasons.length > 0 && (
                     <p>
                       {candidate.reasons

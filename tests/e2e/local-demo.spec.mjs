@@ -2036,6 +2036,12 @@ test("compares present copies without borrowing scores across Radarr sources", a
     await expect(westCandidates).toHaveCount(0);
     await filter.selectOption("rejected");
     await expect(rejected).toContainText("Résolution annoncée : 2160p");
+    await expect(mainCandidates).toContainText(
+      "Taille déclarée du fichier : 4 Gio",
+    );
+    await expect(rejected).toContainText(
+      "Taille annoncée : 8 Gio · Écart avec le fichier : +4 Gio",
+    );
     await expect(rejected).toContainText(
       "Score de formats inférieur au minimum",
     );
@@ -2044,6 +2050,11 @@ test("compares present copies without borrowing scores across Radarr sources", a
     ).toHaveCount(0);
     await filter.selectOption("unknown");
     await expect(westCandidates).toContainText("décision non renseignée");
+    await expect(westCandidates).toContainText(
+      "Taille du fichier non renseignée",
+    );
+    await expect(westCandidates).toContainText("Taille annoncée : 5 Gio");
+    await expect(westCandidates).not.toContainText("Écart avec le fichier");
     await expect(mainCandidates).toHaveCount(0);
     await filter.selectOption("all");
     await expect(
@@ -2051,6 +2062,11 @@ test("compares present copies without borrowing scores across Radarr sources", a
         .getByRole("listitem")
         .filter({ hasText: "accepté dans la simulation" }),
     ).toContainText("Résolution annoncée : 1080p");
+    await expect(
+      mainCandidates
+        .getByRole("listitem")
+        .filter({ hasText: "accepté dans la simulation" }),
+    ).toContainText("Taille annoncée : 3 Gio · Écart avec le fichier : -1 Gio");
     await expect(westCandidates).toContainText("décision non renseignée");
     const path = demo.url + "/api/v1/demo/library/missing-films";
     const web = await (await page.request.get(path)).json();
@@ -2104,15 +2120,20 @@ test("compares present copies without borrowing scores across Radarr sources", a
       source: "radarr-main",
       filmId: 38,
       provenance: "synthetic-release",
+      presentSizeBytes: 4 * 1024 ** 3,
       candidates: [
         {
           resolution: 2160,
+          advertisedSizeBytes: 8 * 1024 ** 3,
+          sizeDeltaBytes: 4 * 1024 ** 3,
           customFormatScore: -40,
           decision: "rejected",
           reasons: ["minimum-score"],
         },
         {
           resolution: 1080,
+          advertisedSizeBytes: 3 * 1024 ** 3,
+          sizeDeltaBytes: -(1024 ** 3),
           customFormatScore: 25,
           decision: "approved",
           reasons: [],
@@ -2143,6 +2164,12 @@ test("compares present copies without borrowing scores across Radarr sources", a
       : body;
     expect(JSON.parse(payload).result.structuredContent).toEqual(web);
     const [mainGroup, westGroup] = web.candidateComparisons;
+    expect(westGroup).toMatchObject({
+      presentSizeBytes: null,
+      candidates: [
+        { advertisedSizeBytes: 5 * 1024 ** 3, sizeDeltaBytes: null },
+      ],
+    });
     const compatible = (await readCandidateTool(request, demo, {}))
       .structuredContent;
     expect(compatible).toEqual({

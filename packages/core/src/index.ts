@@ -147,3 +147,4 @@ export {
   filterDemoFilmCandidates,
   isDemoCandidateFilter,
 } from "./demo-candidate-filter.js";
+export { readDemoFileSize } from "./demo-file-size.js";

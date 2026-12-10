@@ -402,3 +402,11 @@ pour les candidats rejetés (y compris les rejets temporaires) et indéterminés
 Le filtre MCP `filter` accepte `compatible`, `rejected`, `unknown` ou `all`,
 avec `source` en option. Le filtre ne change ni l'ordre, ni les scores, ni
 les décisions ; l'observation conserve l'état des sources autorisées.
+
+Les tailles du fichier et d'un candidat proviennent de champs distincts des
+ressources Radarr versionnées
+[`MovieFileResource`](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/MovieFiles/MovieFileResource.cs)
+et [`ReleaseResource`](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseResource.cs).
+La démo compare des données fictives : si les deux tailles sont renseignées,
+l'écart signé vaut taille annoncée moins taille déclarée du fichier. Le MCP
+garde les octets exacts et ne déduit jamais une taille de la résolution.
