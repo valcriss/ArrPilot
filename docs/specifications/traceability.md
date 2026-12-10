@@ -1,6 +1,6 @@
 # Annexe C — Matrice de traçabilité des exigences
 
-**Statuts de suivi.** « Planifiée » n'indique aucun début de livraison ; « En revue (partiel) » désigne un travail proposé, parfois limité à une partie de l'exigence. Un lien de CI concerne uniquement la révision testée. Les groupes `AC-XX-YY` sont des critères de chapitre, pas des tests exécutés. Une PR ouverte, une validation de maquette ou une CI verte ne valent ni fusion, ni déploiement, ni validation complète.
+**Statuts de suivi.** « Planifiée » n'indique aucun début de livraison ; « En revue (partiel) » désigne un travail proposé, parfois limité à une partie de l'exigence. « Démo partielle » désigne une preuve fusionnée sur données fictives, sans acceptation complète de l’exigence. Un lien de CI concerne uniquement la révision testée. Les groupes `AC-XX-YY` sont des critères de chapitre, pas des tests exécutés. Une PR ouverte, une validation de maquette ou une CI verte ne valent ni fusion, ni déploiement, ni validation complète.
 
 Les exigences des chapitres 10 à 13 marquées par les notes de consolidation nécessitent en outre la vérification des détails non récupérés (annexe A). La roadmap post-V1 n'est pas un engagement d'implémentation V1.
 
@@ -120,16 +120,19 @@ Les exigences des chapitres 10 à 13 marquées par les notes de consolidation n�
 
 ## 09 — Calendrier, sorties et notifications personnelles
 
+[Preuves partielles sur fixtures pour #37 et #38](../demo-agenda-notifications.md#preuves-et-limites) :
+le parcours Web/MCP n’implique ni validation de l’ensemble du chapitre ni livraison en production.
+
 | Exigence | Libellé | Phase(s) | Acceptation de chapitre | Issue | PR | Tests exécutés | Statut |
 |---|---|---|---|---|---|---|---|
-| [CAL-001](09-calendar.md#cal-001) | Événements | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | — | — | Planifiée |
-| [CAL-002](09-calendar.md#cal-002) | Consultation | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | — | — | Planifiée |
-| [CAL-003](09-calendar.md#cal-003) | États | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | — | — | Planifiée |
-| [CAL-004](09-calendar.md#cal-004) | Temps | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | — | — | Planifiée |
-| [CAL-005](09-calendar.md#cal-005) | Notifications | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#38](https://github.com/valcriss/ArrPilot/issues/38) | — | — | Planifiée |
-| [CAL-006](09-calendar.md#cal-006) | iCal | P6 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | — | — | Planifiée |
-| [CAL-007](09-calendar.md#cal-007) | Collecte | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | — | — | Planifiée |
-| [CAL-008](09-calendar.md#cal-008) | Surface MCP | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | — | — | Planifiée |
+| [CAL-001](09-calendar.md#cal-001) | Événements | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | [#207](https://github.com/valcriss/ArrPilot/pull/207) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
+| [CAL-002](09-calendar.md#cal-002) | Consultation | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | [#206](https://github.com/valcriss/ArrPilot/pull/206) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
+| [CAL-003](09-calendar.md#cal-003) | États | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | [#211](https://github.com/valcriss/ArrPilot/pull/211) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
+| [CAL-004](09-calendar.md#cal-004) | Temps | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | [#207](https://github.com/valcriss/ArrPilot/pull/207) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
+| [CAL-005](09-calendar.md#cal-005) | Notifications | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#38](https://github.com/valcriss/ArrPilot/issues/38) | [#229](https://github.com/valcriss/ArrPilot/pull/229) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
+| [CAL-006](09-calendar.md#cal-006) | iCal | P6 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | [#220](https://github.com/valcriss/ArrPilot/pull/220) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
+| [CAL-007](09-calendar.md#cal-007) | Collecte | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | [#226](https://github.com/valcriss/ArrPilot/pull/226) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
+| [CAL-008](09-calendar.md#cal-008) | Surface MCP | P6/P9 | [AC-09-01 à 04](09-calendar.md#validation-de-chapitre) | [#37](https://github.com/valcriss/ArrPilot/issues/37) | [#214](https://github.com/valcriss/ArrPilot/pull/214) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
 
 ## 10 — Contenus manquants, priorités et recherches ciblées
 
@@ -225,7 +228,7 @@ Les exigences des chapitres 10 à 13 marquées par les notes de consolidation n�
 | [UI-002](16-web-interface.md#ui-002) | Navigation | P1 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#8](https://github.com/valcriss/ArrPilot/issues/8) | — | — | Planifiée |
 | [UI-003](16-web-interface.md#ui-003) | Dashboard et médiathèque | P1/P6 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#8](https://github.com/valcriss/ArrPilot/issues/8) | — | — | Planifiée |
 | [UI-004](16-web-interface.md#ui-004) | Administration | P2/P3/P4 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#17](https://github.com/valcriss/ArrPilot/issues/17) | — | — | Planifiée |
-| [UI-005](16-web-interface.md#ui-005) | Automatisations et notifications | P6/P9 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#38](https://github.com/valcriss/ArrPilot/issues/38) | — | — | Planifiée |
+| [UI-005](16-web-interface.md#ui-005) | Automatisations et notifications | P6/P9 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#38](https://github.com/valcriss/ArrPilot/issues/38) | [#229](https://github.com/valcriss/ArrPilot/pull/229) | [Preuves de démo](../demo-agenda-notifications.md#preuves-et-limites) | Démo partielle |
 | [UI-006](16-web-interface.md#ui-006) | Paramètres | P2–P10 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#17](https://github.com/valcriss/ArrPilot/issues/17) | — | — | Planifiée |
 | [UI-007](16-web-interface.md#ui-007) | Responsive et PWA | P1/P10 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#8](https://github.com/valcriss/ArrPilot/issues/8) | — | — | Planifiée |
 | [UI-008](16-web-interface.md#ui-008) | États et formulaires | P1–P11 | [AC-16-01 à 04](16-web-interface.md#validation-de-chapitre) | [#7](https://github.com/valcriss/ArrPilot/issues/7) | — | — | Planifiée |

@@ -56,10 +56,38 @@ test("opt-in SQLite retains read flags, digest receipts and current calendar fee
       })
       .click();
     expect((await changes).status()).toBe(204);
+    await page.getByRole("button", { name: "Agenda", exact: true }).click();
+    const agenda = page.getByRole("region", { name: "Diffusions et sorties" });
+    const changed = agenda
+      .getByText("Changement observé :", { exact: true })
+      .locator("..");
+    await expect(changed).toHaveCount(1);
+    await expect(changed).toContainText("12 décembre 2026");
+    await expect(changed).toContainText("13 décembre 2026");
     await page
       .getByRole("button", { name: "Notifications", exact: true })
       .click();
     const inbox = page.getByRole("region", { name: "Observations récentes" });
+    await expect(inbox).toContainText("Non lues dans cette vue: 3");
+    await inbox
+      .getByRole("list", { name: "Changements observés" })
+      .getByRole("listitem")
+      .filter({ hasText: "Horaire modifié" })
+      .getByRole("button", { name: "Voir le détail" })
+      .click();
+    await inbox
+      .getByRole("region", { name: "Détail de l’observation" })
+      .getByRole("button", { name: "Voir cette annonce dans l’Agenda" })
+      .click();
+    const exact = page.getByRole("region", { name: "Annonce de l’Agenda" });
+    await expect(exact).toContainText("Les Archives de l’Est");
+    await expect(exact).toContainText("S01E02");
+    await expect(exact).toContainText("sonarr-east");
+    await expect(exact).not.toContainText("sonarr-main");
+    await expect(exact.locator("time[datetime='2026-12-13']")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Notifications", exact: true })
+      .click();
     await expect(inbox).toContainText("Non lues dans cette vue: 3");
     await inbox
       .getByRole("combobox", { name: "Source" })
