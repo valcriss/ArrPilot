@@ -56,6 +56,7 @@ export function serializeDemoCalendarIcs(
   report: DemoCalendar,
   generatedAt: string,
   labels: Readonly<Record<DemoCalendarEvent["kind"], string>>,
+  { allowEmpty = false }: { allowEmpty?: boolean } = {},
 ): string | null {
   if (!isDemoBroadcastInstant(generatedAt)) return null;
   const lines = [
@@ -106,7 +107,7 @@ export function serializeDemoCalendarIcs(
   const sorted = [...entries]
     .filter(([uid]) => !ambiguous.has(uid))
     .sort(([a, x], [b, y]) => order(x.sortDay, y.sortDay) || order(a, b));
-  if (sorted.length === 0) return null;
+  if (sorted.length === 0 && (!allowEmpty || entries.size > 0)) return null;
   const dtstamp = "DTSTAMP:" + utcStamp(generatedAt);
   for (const [uid, { start, summary }] of sorted) {
     lines.push(

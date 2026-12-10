@@ -628,6 +628,20 @@ qu’aucun changement n’a été observé dans la couverture indiquée.
 Aucun abonnement ni récapitulatif quotidien ou hebdomadaire :
 la démo résume uniquement la dernière paire et n’envoie rien.
 
+### Contrat de démo pour un futur flux iCal privé
+
+Le prototype reste **hors transport** : aucun lien, écran, outil MCP
+ou client calendrier n’est raccordé. Les tests de
+`demo-private-calendar-feed.test.ts` exercent le parcours en mémoire :
+création sous un compte fictif, sélection bornée à 30, 90, 180 ou 365
+jours, lecture, changement de droits, révocation et expiration. Seul
+le secret émis une fois permet le rendu ; les listes et le fichier
+iCal ne le contiennent pas. Les droits sont relus à chaque rendu, sans
+ajouter les sources acquises après la création. Une lecture indisponible
+ou sans droit ne fournit pas un iCal vide ; un catalogue accessible
+et lisible sans événement correspondant en fournit un. Le prototype
+ne remplace pas un futur abonnement persistant ni ses contrôles HTTP.
+
 **Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
 droits et les observations auprès de l’API ; il n’exporte pas une ancienne
 liste affichée après une révocation. Les filtres courants sont réappliqués et
