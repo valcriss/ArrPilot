@@ -669,6 +669,15 @@ et lisible sans événement correspondant en fournit un. Les flux sont
 perdus à l’arrêt de la démo. Le test ne publie pas de lien et
 n’installe pas de véritable abonnement.
 
+Le scénario navigateur utilise encore la mémoire. Une variante SQLite
+isolée, testée directement sur le même service, ferme et rouvre le
+fichier de la fixture pour vérifier réglages, échéance, rotation et
+révocation. Seule l’empreinte du secret est enregistrée. Le test vérifie
+aussi qu’une seconde connexion ne peut pas écraser un changement déjà
+validé, et que reculer l’horloge ne rétablit pas un accès expiré.
+Cette variante n’est pas branchée au lancement normal ni à la démo
+navigateur ; aucune migration de l’installation n’est appliquée.
+
 ### Télécharger un fichier de calendrier
 
 **Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
