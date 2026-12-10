@@ -31,6 +31,7 @@ type Report = Pick<DemoMissingFilms, "asOf" | "sources"> & {
   qualitySummary?: DemoMissingFilms["qualitySummary"];
   qualityComparisons?: DemoMissingFilms["qualityComparisons"];
   candidateComparisons?: DemoMissingFilms["candidateComparisons"];
+  candidateObservation?: DemoMissingFilms["candidateObservation"];
   works?: DemoMissingFilms["works"];
 };
 
@@ -405,14 +406,17 @@ function MissingResult({
           t={t}
         />
       )}
-      {state.quality && state.candidateComparisons && (
-        <FilmCandidateComparison
-          comparisons={state.candidateComparisons}
-          rows={state.quality}
-          source={source}
-          t={t}
-        />
-      )}
+      {state.quality &&
+        state.candidateComparisons &&
+        state.candidateObservation && (
+          <FilmCandidateComparison
+            comparisons={state.candidateComparisons}
+            observation={state.candidateObservation}
+            rows={state.quality}
+            source={source}
+            t={t}
+          />
+        )}
       <p>{t("demoMissingSummariesUnfiltered")}</p>
       {unavailableCollections.length > 0 && (
         <p role="status">
@@ -837,11 +841,13 @@ function FilmCollections({
 
 function FilmCandidateComparison({
   comparisons,
+  observation,
   rows,
   source,
   t,
 }: {
   comparisons: NonNullable<DemoMissingFilms["candidateComparisons"]>;
+  observation: NonNullable<DemoMissingFilms["candidateObservation"]>;
   rows: DemoMissingFilms["quality"];
   source: string;
   t: Copy;
@@ -849,12 +855,33 @@ function FilmCandidateComparison({
   const groups = comparisons.filter(
     (group) => !source || group.source === source,
   );
-  if (groups.length === 0) return null;
+  const scoped = observation.sources.filter(
+    ({ id }) => !source || id === source,
+  );
+  if (scoped.length === 0) return null;
   const title = t("demoFilmCandidateComparison");
   return (
     <section aria-label={title}>
       <h3>{title}</h3>
       <p>{t("demoFilmCandidateNote")}</p>
+      <p role="status">
+        {t(`demoFilmCandidateObservation-${observation.status}`)}
+      </p>
+      <ul aria-label={t("demoFilmCandidateSources")}>
+        {scoped.map(({ id, status, count }) => (
+          <li key={id}>
+            {id}
+            {" · "}
+            {status === "observed" && count !== null
+              ? count === 0
+                ? t("demoFilmCandidateObservedEmpty")
+                : t("demoFilmCandidateObservedCount", { value: count })
+              : status === "expired"
+                ? t("demoFilmCandidateSourceExpired")
+                : t("demoFilmCandidateSourceUnavailable")}
+          </li>
+        ))}
+      </ul>
       {groups.map((group) => {
         const present = rows.find(
           (row) => row.source === group.source && row.film.id === group.filmId,

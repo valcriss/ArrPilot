@@ -35,10 +35,16 @@ import {
 } from "./demo-film-quality-comparisons.js";
 
 import {
-  projectDemoFilmCandidates,
   readDemoFilmCandidates,
   type DemoFilmCandidates,
 } from "./demo-film-candidates.js";
+
+import {
+  projectDemoCandidateObservation,
+  readDemoCandidateObservation,
+  type DemoCandidateFixture,
+  type DemoCandidateObservation,
+} from "./demo-candidate-observation.js";
 
 export const demoMissingFilmsPath = "/api/v1/demo/library/missing-films";
 export const demoMissingFilmStates = [
@@ -112,6 +118,7 @@ export type DemoMissingFilms = {
   qualitySummary?: DemoFilmQualitySummary[];
   qualityComparisons?: DemoFilmQualityComparison[];
   candidateComparisons?: DemoFilmCandidates[];
+  candidateObservation?: DemoCandidateObservation;
 };
 export type DemoFilmReleaseEvidence = {
   minimum: Minimum;
@@ -172,7 +179,7 @@ export function summarizeDemoMissingFilms(
   queueFor: (source: string) => DemoQueueObservation | undefined = () =>
     undefined,
   workCopies?: readonly DemoWorkCopy[],
-  candidatesFor?: (source: string, id: number) => unknown,
+  candidateFixture?: DemoCandidateFixture,
 ): DemoMissingFilms | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingFilm[] = [];
@@ -276,14 +283,9 @@ export function summarizeDemoMissingFilms(
         }),
     quality,
     qualitySummary: summarizeDemoFilmQuality(sources, quality),
-    ...(candidatesFor === undefined
+    ...(candidateFixture === undefined
       ? {}
-      : {
-          candidateComparisons: projectDemoFilmCandidates(
-            quality,
-            candidatesFor,
-          ),
-        }),
+      : projectDemoCandidateObservation(sources, quality, candidateFixture)),
     ...(workCopies === undefined
       ? {}
       : {
@@ -449,6 +451,19 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
       ? readDemoFilmCandidates(value.candidateComparisons, quality)
       : undefined;
   if (candidateComparisons === null) return null;
+  const candidateObservation =
+    "candidateObservation" in value
+      ? candidateComparisons === undefined
+        ? null
+        : readDemoCandidateObservation(
+            value.candidateObservation,
+            sources,
+            candidateComparisons,
+          )
+      : candidateComparisons === undefined
+        ? undefined
+        : null;
+  if (candidateObservation === null) return null;
   const sourcesWithCollections = new Set(
     collections.map(({ source }) => source),
   );
@@ -473,6 +488,7 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     ...(qualitySummary === undefined ? {} : { qualitySummary }),
     ...(qualityComparisons === undefined ? {} : { qualityComparisons }),
     ...(candidateComparisons === undefined ? {} : { candidateComparisons }),
+    ...(candidateObservation === undefined ? {} : { candidateObservation }),
     ...(works === undefined ? {} : { works }),
   };
 }
