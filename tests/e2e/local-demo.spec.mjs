@@ -2983,3 +2983,182 @@ test("series shortcut keeps the exact source and series across Web and MCP", asy
     }
   }
 });
+
+test("the local agenda separates dates and files with the same Web and MCP scopes", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const child = spawn(process.execPath, [script, "--calendar"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  let observerContext;
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const calendar = demo.url + "/api/v1/demo/library/calendar";
+    expect((await request.get(calendar)).status()).toBe(401);
+
+    async function login(target, user) {
+      await target.goto(demo.url);
+      await target.getByLabel("Adresse e-mail").fill(user.email);
+      await target.getByLabel("Mot de passe").fill(user.password);
+      await target.getByRole("button", { name: "Continuer" }).click();
+      await target.getByLabel("Code de vérification").fill(
+        execFileSync(process.execPath, [script, "--code"], {
+          encoding: "utf8",
+        }).trim(),
+      );
+      await target.getByRole("button", { name: "Continuer" }).click();
+      await target.getByRole("button", { name: "Agenda", exact: true }).click();
+      return target.getByRole("region", { name: "Diffusions et sorties" });
+    }
+    const mcp = (args, account = demo) =>
+      readCandidateTool(request, account, args, "get_demo_calendar");
+    const panel = await login(page, demo);
+    await expect(
+      panel.getByRole("status").filter({ hasText: "sonarr-offline" }),
+    ).toBeVisible();
+    await expect(panel).toContainText("Latitude Zéro · S01E01 · Diffusion");
+    await expect(panel).toContainText(
+      "sonarr-main · #21 · Fichier déclaré présent",
+    );
+    await expect(
+      panel.getByRole("heading", { name: "Date inconnue", exact: true }),
+    ).toBeVisible();
+
+    const raw = await (await page.request.get(calendar)).json();
+    expect((await mcp({ includeUnmonitored: true })).structuredContent).toEqual(
+      raw,
+    );
+    expect(raw.events).toContainEqual(
+      expect.objectContaining({
+        kind: "broadcast",
+        date: "2026-12-09",
+        copies: [
+          expect.objectContaining({
+            source: "sonarr-east",
+            mediaId: 44,
+            hasFile: false,
+          }),
+          expect.objectContaining({
+            source: "sonarr-main",
+            mediaId: 21,
+            hasFile: true,
+          }),
+        ],
+      }),
+    );
+    expect((await mcp({ from: "2026-12-11", to: "2026-12-10" })).isError).toBe(
+      true,
+    );
+    await panel.getByLabel("Du", { exact: true }).fill("2026-12-09");
+    await panel.getByLabel("Au", { exact: true }).fill("2026-12-09");
+    await panel
+      .getByRole("combobox", { name: "Type d’événement" })
+      .selectOption("digital");
+    await expect(panel.locator('h3 time[datetime="2026-12-09"]')).toHaveText(
+      "9 décembre 2026",
+    );
+    await expect(panel).toContainText("Un ciel de papier · Numérique");
+    await expect(panel).not.toContainText("Latitude Zéro");
+    await expect(
+      panel.getByRole("heading", { name: "Date inconnue", exact: true }),
+    ).toHaveCount(0);
+    const digital = await mcp({
+      kind: "digital",
+      from: "2026-12-09",
+      to: "2026-12-09",
+    });
+    expect(digital.structuredContent.events).toMatchObject([
+      {
+        kind: "digital",
+        date: "2026-12-09",
+        copies: [
+          { source: "radarr-main", title: "Un ciel de papier", hasFile: false },
+        ],
+      },
+    ]);
+
+    observerContext = await browser.newContext();
+    const observerPage = await observerContext.newPage();
+    const observer = {
+      ...demo,
+      fixtureMcpToken: demo.fixtureObserver.mcpToken,
+    };
+    const observerPanel = await login(observerPage, demo.fixtureObserver);
+    await expect(observerPanel).toContainText("Les Archives de l’Est");
+    await expect(observerPanel).not.toContainText("Un ciel de papier");
+    await expect(
+      observerPanel.getByText("Latitude Zéro", { exact: false }),
+    ).toHaveCount(0);
+    await observerPanel
+      .getByRole("checkbox", { name: "Inclure les contenus non surveillés" })
+      .check();
+    await expect(observerPanel).toContainText("Latitude Zéro · S01E01");
+    const observed = await (await observerPage.request.get(calendar)).json();
+    expect(
+      (await mcp({ includeUnmonitored: true }, observer)).structuredContent,
+    ).toEqual(observed);
+    expect(observed.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
+    const masked = (await mcp({ source: "radarr-main" }, observer))
+      .structuredContent;
+    expect(masked).toEqual(
+      (await mcp({ source: "unknown" }, observer)).structuredContent,
+    );
+
+    const draftApi = demo.url + "/api/v1/demo/instance-drafts";
+    const { csrf } = await (await page.request.get(draftApi)).json();
+    expect(
+      (
+        await page.request.post(demo.url + "/api/v1/demo/observer-access", {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+          data: { sourceId: "sonarr-east", expected: true, allow: false },
+        })
+      ).status(),
+    ).toBe(204);
+    await observerPage
+      .getByRole("button", { name: "Séries", exact: true })
+      .click();
+    await observerPage
+      .getByRole("button", { name: "Agenda", exact: true })
+      .click();
+    await expect(observerPanel).toContainText(
+      "Aucun événement observé avec ces filtres.",
+    );
+    expect((await mcp({}, observer)).structuredContent).toEqual({
+      asOf: "2026-12-09",
+      sources: [],
+      events: [],
+    });
+
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Simuler la panne de démonstration" })
+      .click();
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(calendar)).json()).sources.find(
+            ({ id }) => id === "sonarr-main",
+          )?.status,
+      )
+      .toBe("partial");
+    await page.getByRole("button", { name: "Agenda", exact: true }).click();
+    await expect(
+      panel
+        .getByRole("status")
+        .filter({ hasText: "sonarr-main (lecture partielle)" }),
+    ).toBeVisible();
+  } finally {
+    if (observerContext) await observerContext.close();
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

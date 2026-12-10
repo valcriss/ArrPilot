@@ -168,3 +168,16 @@ export {
   filterDemoSeasons,
   type DemoSeasonQuery,
 } from "./demo-season-query.js";
+export {
+  demoCalendarPath,
+  demoCalendarKinds,
+  demoCalendarSourceStates,
+  maxDemoCalendarEvents,
+  isDemoCalendarRange,
+  projectDemoCalendar,
+  filterDemoCalendar,
+  readDemoCalendar,
+  type DemoCalendar,
+  type DemoCalendarKind,
+  type DemoCalendarEvent,
+} from "./demo-calendar.js";

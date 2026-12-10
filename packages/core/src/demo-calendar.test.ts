@@ -1,0 +1,209 @@
+import { expect, test } from "vitest";
+import {
+  filterDemoCalendar,
+  isDemoCalendarRange,
+  projectDemoCalendar,
+  readDemoCalendar,
+} from "./demo-calendar.js";
+import type { DemoWorkCopy } from "./demo-library-identity.js";
+import type { DemoLibraryResult } from "./demo-library.js";
+
+const film = {
+  id: 21,
+  title: "L’Écho",
+  monitored: true,
+  year: 2020,
+  hasFile: true,
+};
+const series = { id: 21, title: "Latitude", monitored: true, year: 2020 };
+const library: DemoLibraryResult = {
+  sources: [
+    {
+      id: "radarr-east",
+      kind: "radarr",
+      status: "available",
+      library: { movies: [film] },
+    },
+    {
+      id: "radarr-main",
+      kind: "radarr",
+      status: "available",
+      library: { movies: [film] },
+    },
+    {
+      id: "sonarr-east",
+      kind: "sonarr",
+      status: "available",
+      library: { series: [series] },
+    },
+    {
+      id: "sonarr-main",
+      kind: "sonarr",
+      status: "available",
+      library: { series: [series] },
+    },
+    { id: "sonarr-offline", kind: "sonarr", status: "unavailable" },
+  ],
+};
+const eastDate = { theatricalOn: "2026-03-29", digitalOn: "2026-03-29" };
+const mainDate = { theatricalOn: "2026-03-29", digitalOn: "2026-03-30" };
+const observation: DemoWorkCopy[] = [
+  {
+    kind: "radarr",
+    source: "radarr-east",
+    media: film,
+    canonicalId: 55,
+    releaseEvidence: eastDate,
+  },
+  {
+    kind: "radarr",
+    source: "radarr-main",
+    media: { ...film, monitored: false, hasFile: false },
+    canonicalId: 55,
+    releaseEvidence: mainDate,
+  },
+  {
+    kind: "sonarr",
+    source: "sonarr-east",
+    media: series,
+    canonicalId: 55,
+    episodeEvidence: [
+      {
+        nativeId: 1,
+        season: 1,
+        episode: 1,
+        airedOn: "2026-03-29",
+        monitored: true,
+        hasFile: true,
+      },
+      { nativeId: 2, season: 1, episode: 2, monitored: false, hasFile: false },
+    ],
+  },
+  { kind: "sonarr", source: "sonarr-main", media: series, canonicalId: 55 },
+  {
+    kind: "radarr",
+    source: "hidden",
+    media: { ...film, title: "Not visible" },
+    canonicalId: 55,
+  },
+  {
+    kind: "sonarr",
+    source: "sonarr-offline",
+    media: { ...series, title: "Not visible" },
+  },
+];
+
+test("combines only an exact work, date and event type; keeps per-source evidence", () => {
+  const result = projectDemoCalendar(library, observation, "2026-03-29");
+  expect(readDemoCalendar(result)).toEqual(result);
+  expect(result.events).toHaveLength(5);
+  expect(result.events.find(({ kind }) => kind === "theatrical")).toMatchObject(
+    {
+      date: "2026-03-29",
+      copies: [
+        { source: "radarr-east", monitored: true, hasFile: true },
+        { source: "radarr-main", monitored: false, hasFile: false },
+      ],
+    },
+  );
+  const digital = result.events.filter(({ kind }) => kind === "digital");
+  expect(digital.map(({ date }) => date)).toEqual(["2026-03-29", "2026-03-30"]);
+  expect(digital.every(({ copies }) => copies.length === 1)).toBe(true);
+  expect(result.events.at(-1)).toMatchObject({
+    date: null,
+    kind: "broadcast",
+    episode: 2,
+  });
+  expect(result.sources).toContainEqual({
+    id: "sonarr-main",
+    kind: "sonarr",
+    status: "partial",
+  });
+  expect(result.sources).toContainEqual({
+    id: "sonarr-offline",
+    kind: "sonarr",
+    status: "unavailable",
+  });
+  expect(JSON.stringify(result)).not.toContain("Not visible");
+  expect(
+    projectDemoCalendar(library, [...observation].reverse(), "2026-03-29"),
+  ).toEqual(result);
+});
+
+test("scopes copies, preserves uncertainty and filters inclusive calendar days", () => {
+  const report = projectDemoCalendar(library, observation, "2026-03-29");
+  expect(filterDemoCalendar(report).events).toHaveLength(3);
+  const sameDay = filterDemoCalendar(report, {
+    from: "2026-03-29",
+    to: "2026-03-29",
+    includeUnmonitored: true,
+  });
+  expect(sameDay.events).toHaveLength(3);
+  const hidden = filterDemoCalendar(report, { source: "hidden" });
+  expect(hidden).toEqual({ asOf: "2026-03-29", sources: [], events: [] });
+  const main = filterDemoCalendar(report, {
+    source: "radarr-main",
+    kind: "theatrical",
+    includeUnmonitored: true,
+  });
+  expect(main.events[0]?.copies.map(({ source }) => source)).toEqual([
+    "radarr-main",
+  ]);
+  expect(
+    filterDemoCalendar(report, { kind: "broadcast" }).sources.every(
+      ({ kind }) => kind === "sonarr",
+    ),
+  ).toBe(true);
+  expect(isDemoCalendarRange("2026-03-29", "2026-03-29")).toBe(true);
+  expect(isDemoCalendarRange("2026-02-29")).toBe(false);
+  expect(isDemoCalendarRange("2026-03-30", "2026-03-29")).toBe(false);
+});
+
+test("does not collapse an ambiguous local identity or emit an unproven date", () => {
+  const ambiguous = projectDemoCalendar(
+    library,
+    [
+      ...observation,
+      {
+        kind: "radarr",
+        source: "radarr-east",
+        media: { ...film, id: 22 },
+        canonicalId: 55,
+        releaseEvidence: eastDate,
+      },
+      {
+        kind: "radarr",
+        source: "radarr-east",
+        media: { ...film, id: 23 },
+        releaseEvidence: { theatricalOn: "2026-02-30" },
+      },
+    ],
+    "2026-03-29",
+  );
+  expect(
+    ambiguous.events.filter(({ kind }) => kind === "theatrical"),
+  ).toHaveLength(3);
+  expect(
+    ambiguous.events.find(({ kind }) => kind === "release-unknown"),
+  ).toMatchObject({ date: null });
+});
+
+test("rejects malformed, crossed and unavailable source references in the Web response", () => {
+  const result = projectDemoCalendar(library, observation, "2026-03-29");
+  const row = result.events[0]!;
+  const copy = row.copies[0]!;
+  expect(readDemoCalendar({ ...result, asOf: "2026-02-30" })).toBeNull();
+  expect(readDemoCalendar({ ...result, events: [row, row] })).toBeNull();
+  expect(
+    readDemoCalendar({ ...result, events: [{ ...row, copies: [copy, copy] }] }),
+  ).toBeNull();
+  for (const source of ["hidden", "sonarr-offline", "radarr-east"]) {
+    const broadcast = result.events.find(({ kind }) => kind === "broadcast")!;
+    expect(
+      readDemoCalendar({
+        ...result,
+        events: [{ ...broadcast, copies: [{ ...copy, source }] }],
+      }),
+    ).toBeNull();
+  }
+});

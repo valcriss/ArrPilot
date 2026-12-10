@@ -84,7 +84,7 @@ test("projected release evidence retains only known calendars and never changes 
       physicalOn: "2026-12-10",
     },
     { minimum: "theatrical" },
-    undefined,
+    { theatricalOn: "2026-04-04" },
     { minimum: "released" },
   ]);
 });
