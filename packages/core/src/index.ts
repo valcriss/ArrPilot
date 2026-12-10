@@ -181,3 +181,9 @@ export {
   type DemoCalendarKind,
   type DemoCalendarEvent,
 } from "./demo-calendar.js";
+export {
+  demoCalendarPeriods,
+  maxDemoCalendarPeriodOffset,
+  resolveDemoCalendarPeriod,
+  type DemoCalendarPeriod,
+} from "./demo-calendar-periods.js";
