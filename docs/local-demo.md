@@ -711,14 +711,18 @@ n’installe pas de véritable abonnement.
 Les profils habituels restent en mémoire. Le profil de test
 `--calendar-storage` utilise une SQLite temporaire, propre à l’exécution
 de la démo et supprimée à son arrêt normal. Il ne modifie pas la base
-d’authentification de la fixture ni celle d’une installation. Seule
-l’empreinte du secret est enregistrée.
+d’authentification de la fixture ni celle d’une installation. Pour le secret
+iCal, seule l’empreinte est enregistrée. Pour le récapitulatif, la base ne
+retient que l’identité du compte de démo et l’instant UTC : ni préférences,
+ni total, ni contenu. La comparaison et les droits sont relus avant le
+contrôle du doublon. Aucun envoi ni travail planifié n’est effectué.
 
 Un scénario Chromium dédié ferme et rouvre la connexion au fichier
 depuis le canal privé du harnais, puis vérifie dans l’Agenda les
 réglages et l’échéance, le rejet de l’ancien secret après
-remplacement, et la révocation. Il ne redémarre pas l’application
-entière. Aucune commande HTTP ou MCP de réouverture n’est exposée.
+remplacement, et la révocation. Le scénario vérifie aussi dans Notifications
+qu’une même échéance du compte n’est pas rejouée après réouverture. Il ne
+redémarre pas l’application entière. Aucune commande HTTP ou MCP de réouverture n’est exposée.
 Les tests du service vérifient aussi la concurrence entre deux
 connexions et le recul de l’horloge.
 

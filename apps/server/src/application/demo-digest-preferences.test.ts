@@ -205,3 +205,24 @@ test("bounds fixture receipts without evicting an already simulated occurrence",
   now = simulated();
   expect(await run()).toMatchObject({ status: "already-simulated" });
 });
+
+test("the receipt store is not consulted without fresh scope and complete coverage", async () => {
+  let visible = comparable;
+  const claims: string[][] = [];
+  const prefs = createDemoDigestPreferences(async () => visible, simulated, {
+    claim(owner, at) {
+      claims.push([owner, at]);
+      return "unavailable";
+    },
+  });
+  await prefs.save("observer", fileSelection);
+  const run = () => prefs.simulate("observer", occurrence, fileSelection);
+  visible = calendar([east]);
+  expect(await run()).toEqual({ status: "unavailable" });
+  visible = calendar([west]);
+  expect(await run()).toEqual({ status: "unavailable" });
+  expect(claims).toEqual([]);
+  visible = comparable;
+  expect(await run()).toEqual({ status: "unavailable" });
+  expect(claims).toEqual([["observer", occurrence]]);
+});
