@@ -26,6 +26,7 @@ test("keeps an explicit empty track list separate from an unknown one", () => {
     videoCodec: null,
     videoDynamicRangeType: null,
     audioStreams: [],
+    subtitleStreams: null,
   });
 });
 
@@ -45,12 +46,67 @@ test("sanitizes fields independently without inferring codecs, HDR or channels",
   ).toEqual({
     videoCodec: "x265",
     videoDynamicRangeType: "DV HDR10",
+    subtitleStreams: null,
     audioStreams: [
-      { codec: "DTS-HD MA", channels: 7.1 },
-      { codec: null, channels: 2 },
-      { codec: null, channels: null },
-      { codec: null, channels: null },
-      { codec: "AAC", channels: null },
+      { codec: "DTS-HD MA", channels: 7.1, language: null },
+      { codec: null, channels: 2, language: null },
+      { codec: null, channels: null, language: null },
+      { codec: null, channels: null, language: null },
+      { codec: "AAC", channels: null, language: null },
     ],
   });
+});
+
+test("projects language tags and subtitle flags without inferring names or absent tracks", () => {
+  expect(
+    projectDemoFilmMediaInfo({
+      audioStreams: [
+        { language: "pt-BR", codec: "AAC" },
+        { language: "und" },
+        { language: "English" },
+        { language: "zh-Hant" },
+      ],
+      subtitleStreams: [
+        {
+          language: "eng",
+          format: "subrip",
+          forced: false,
+          hearingImpaired: true,
+          title: "private",
+        },
+        { language: "mul", forced: "true", hearingImpaired: 1 },
+      ],
+    }),
+  ).toEqual({
+    videoCodec: null,
+    videoDynamicRangeType: null,
+    audioStreams: [
+      { language: "pt-BR", codec: "AAC", channels: null },
+      { language: null, codec: null, channels: null },
+      { language: null, codec: null, channels: null },
+      { language: "zh-Hant", codec: null, channels: null },
+    ],
+    subtitleStreams: [
+      {
+        language: "eng",
+        format: "subrip",
+        forced: false,
+        hearingImpaired: true,
+      },
+      { language: null, format: null, forced: null, hearingImpaired: null },
+    ],
+  });
+  expect(
+    projectDemoFilmMediaInfo({ subtitleStreams: [] })?.subtitleStreams,
+  ).toEqual([]);
+  for (const subtitleStreams of [
+    "eng",
+    [null],
+    Array(33).fill({ language: "eng" }),
+  ]) {
+    expect(
+      projectDemoFilmMediaInfo({ subtitleStreams, videoCodec: "x265" })
+        ?.subtitleStreams,
+    ).toBeNull();
+  }
 });

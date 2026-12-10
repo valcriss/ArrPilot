@@ -18,6 +18,8 @@ import {
   maxDemoMatchedRadarrFormats,
   demoMediaLabelPattern,
   maxDemoAudioStreams,
+  maxDemoSubtitleStreams,
+  demoTrackLanguagePattern,
   filterDemoMissingRows,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
@@ -327,15 +329,33 @@ const missingFilmsSchema = z.strictObject({
                 z.strictObject({
                   codec: z.string().regex(demoMediaLabelPattern).nullable(),
                   channels: z.number().positive().max(32).nullable(),
+                  language: z
+                    .string()
+                    .regex(demoTrackLanguagePattern)
+                    .nullable(),
                 }),
               )
               .max(maxDemoAudioStreams)
+              .nullable(),
+            subtitleStreams: z
+              .array(
+                z.strictObject({
+                  language: z
+                    .string()
+                    .regex(demoTrackLanguagePattern)
+                    .nullable(),
+                  format: z.string().regex(demoMediaLabelPattern).nullable(),
+                  forced: z.boolean().nullable(),
+                  hearingImpaired: z.boolean().nullable(),
+                }),
+              )
+              .max(maxDemoSubtitleStreams)
               .nullable(),
           })
           .nullable()
           .optional()
           .describe(
-            "Radarr-declared file media labels, not independently measured. Null fields are unverified. Empty audioStreams means Radarr declared no audio streams.",
+            "Radarr-declared file media labels, not independently measured. Null fields are unverified. Empty audioStreams or subtitleStreams means Radarr listed no tracks of that type, not proof of absence from the file.",
           ),
         matchedFormats: z
           .array(

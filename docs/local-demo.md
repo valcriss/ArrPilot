@@ -370,3 +370,8 @@ score de sa propre instance. Le MCP expose les références dans
 `qualityComparisons` de `list_demo_missing_films` ; elles renvoient au détail
 `quality` du même résultat. La simulation de panne retire la comparaison
 lorsqu’une des deux instances n’est plus disponible.
+
+Les langues et les sous-titres proviennent des pistes renseignées par Radarr.
+Une liste vide signifie que Radarr n’en a signalé aucun, pas qu’une analyse du
+fichier a confirmé leur absence. Une piste sans code de langue n’est pas
+présumée être dans la même langue que les autres.

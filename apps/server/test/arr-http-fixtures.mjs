@@ -502,12 +502,31 @@ export async function readDemoFixtureSnapshot({
                           {
                             codec: "DTS-HD MA",
                             channels: 5.1,
-                            language: "private-demo-language",
+                            language: "fra",
+                            title: "private-demo-track-title",
                           },
-                          { codec: "AAC", channels: 0 },
+                          { codec: "AAC", channels: 0, language: "und" },
+                        ],
+                        subtitleStreams: [
+                          {
+                            language: "eng",
+                            format: "subrip",
+                            forced: true,
+                            hearingImpaired: false,
+                            title: "private-demo-subtitle-title",
+                          },
+                          {
+                            language: "und",
+                            format: "hdmv_pgs_subtitle",
+                            hearingImpaired: true,
+                          },
                         ],
                       }
-                    : { videoCodec: "x264", videoDynamicRangeType: "" },
+                    : {
+                        videoCodec: "x264",
+                        videoDynamicRangeType: "",
+                        subtitleStreams: [],
+                      },
                 customFormats: [{ id: 21, name: "WEB démo" }],
               },
             ]

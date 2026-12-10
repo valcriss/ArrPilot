@@ -1040,13 +1040,38 @@ function FilmQuality({
                     : t("demoFilmAudioStreams", {
                         title: row.mediaInfo.audioStreams
                           .map(
-                            ({ codec, channels }) =>
+                            ({ codec, channels, language }) =>
                               (codec ?? t("demoFilmMediaUnknown")) +
                               " (" +
                               (channels === null
                                 ? t("demoFilmChannelsUnknown")
                                 : t("demoFilmChannels", { value: channels })) +
+                              " · " +
+                              (language ?? t("demoFilmLanguageUnknown")) +
                               ")",
+                          )
+                          .join(", "),
+                      })}
+                <br />
+                {row.mediaInfo?.subtitleStreams == null
+                  ? t("demoFilmSubtitlesUnknown")
+                  : row.mediaInfo.subtitleStreams.length === 0
+                    ? t("demoFilmSubtitlesEmpty")
+                    : t("demoFilmSubtitles", {
+                        title: row.mediaInfo.subtitleStreams
+                          .map((track) =>
+                            [
+                              track.language ?? t("demoFilmLanguageUnknown"),
+                              track.format,
+                              track.forced === true
+                                ? t("demoFilmSubtitlesForced")
+                                : null,
+                              track.hearingImpaired === true
+                                ? t("demoFilmSubtitlesHearingImpaired")
+                                : null,
+                            ]
+                              .filter((part) => part !== null)
+                              .join(" · "),
                           )
                           .join(", "),
                       })}

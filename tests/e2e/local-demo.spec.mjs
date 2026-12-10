@@ -1972,11 +1972,15 @@ test("compares present copies without borrowing scores across Radarr sources", a
       "Codec vidéo déclaré : x264 · Plage dynamique : non vérifié",
     );
     await expect(main).toContainText("Pistes audio non vérifiées");
+    await expect(main).toContainText("Aucun sous-titre renseigné par Radarr");
+    await expect(west).toContainText(
+      "Sous-titres déclarés : eng · subrip · forcé, langue non vérifiée · hdmv_pgs_subtitle · malentendants",
+    );
     await expect(west).toContainText(
       "Codec vidéo déclaré : x265 · Plage dynamique : HDR10",
     );
     await expect(west).toContainText(
-      "Pistes audio déclarées : DTS-HD MA (5.1 canaux), AAC (canaux non vérifiés)",
+      "Pistes audio déclarées : DTS-HD MA (5.1 canaux · fra), AAC (canaux non vérifiés · langue non vérifiée)",
     );
     const path = demo.url + "/api/v1/demo/library/missing-films";
     const web = await (await page.request.get(path)).json();
@@ -1987,13 +1991,28 @@ test("compares present copies without borrowing scores across Radarr sources", a
           videoCodec: "x265",
           videoDynamicRangeType: "HDR10",
           audioStreams: [
-            { codec: "DTS-HD MA", channels: 5.1 },
-            { codec: "AAC", channels: null },
+            { codec: "DTS-HD MA", channels: 5.1, language: "fra" },
+            { codec: "AAC", channels: null, language: null },
+          ],
+          subtitleStreams: [
+            {
+              language: "eng",
+              format: "subrip",
+              forced: true,
+              hearingImpaired: false,
+            },
+            {
+              language: null,
+              format: "hdmv_pgs_subtitle",
+              forced: null,
+              hearingImpaired: true,
+            },
           ],
         },
       }),
     );
-    expect(JSON.stringify(web)).not.toContain("private-demo-language");
+    expect(JSON.stringify(web)).not.toContain("private-demo-track-title");
+    expect(JSON.stringify(web)).not.toContain("private-demo-subtitle-title");
     expect(web.qualityComparisons).toEqual([
       {
         tmdbId: 900078,
