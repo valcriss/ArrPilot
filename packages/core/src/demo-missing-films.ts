@@ -34,6 +34,12 @@ import {
   type DemoFilmQualityComparison,
 } from "./demo-film-quality-comparisons.js";
 
+import {
+  projectDemoFilmCandidates,
+  readDemoFilmCandidates,
+  type DemoFilmCandidates,
+} from "./demo-film-candidates.js";
+
 export const demoMissingFilmsPath = "/api/v1/demo/library/missing-films";
 export const demoMissingFilmStates = [
   "eligible",
@@ -105,6 +111,7 @@ export type DemoMissingFilms = {
   quality: DemoFilmQuality[];
   qualitySummary?: DemoFilmQualitySummary[];
   qualityComparisons?: DemoFilmQualityComparison[];
+  candidateComparisons?: DemoFilmCandidates[];
 };
 export type DemoFilmReleaseEvidence = {
   minimum: Minimum;
@@ -165,6 +172,7 @@ export function summarizeDemoMissingFilms(
   queueFor: (source: string) => DemoQueueObservation | undefined = () =>
     undefined,
   workCopies?: readonly DemoWorkCopy[],
+  candidatesFor?: (source: string, id: number) => unknown,
 ): DemoMissingFilms | null {
   if (!isDay(asOf)) return null;
   const rows: DemoMissingFilm[] = [];
@@ -268,6 +276,14 @@ export function summarizeDemoMissingFilms(
         }),
     quality,
     qualitySummary: summarizeDemoFilmQuality(sources, quality),
+    ...(candidatesFor === undefined
+      ? {}
+      : {
+          candidateComparisons: projectDemoFilmCandidates(
+            quality,
+            candidatesFor,
+          ),
+        }),
     ...(workCopies === undefined
       ? {}
       : {
@@ -428,6 +444,11 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
       ? readDemoFilmQualityComparisons(value.qualityComparisons, quality)
       : undefined;
   if (qualityComparisons === null) return null;
+  const candidateComparisons =
+    "candidateComparisons" in value
+      ? readDemoFilmCandidates(value.candidateComparisons, quality)
+      : undefined;
+  if (candidateComparisons === null) return null;
   const sourcesWithCollections = new Set(
     collections.map(({ source }) => source),
   );
@@ -451,6 +472,7 @@ export function readDemoMissingFilms(value: unknown): DemoMissingFilms | null {
     quality,
     ...(qualitySummary === undefined ? {} : { qualitySummary }),
     ...(qualityComparisons === undefined ? {} : { qualityComparisons }),
+    ...(candidateComparisons === undefined ? {} : { candidateComparisons }),
     ...(works === undefined ? {} : { works }),
   };
 }

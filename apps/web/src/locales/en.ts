@@ -254,6 +254,23 @@ export default {
   demoFilmSubtitles: "Declared subtitles: {{title}}",
   demoFilmSubtitlesForced: "forced",
   demoFilmSubtitlesHearingImpaired: "hearing impaired",
+  demoFilmCandidateComparison: "Compare with synthetic candidates",
+  demoFilmCandidateNote:
+    "Candidates are demonstration fixtures. No indexer queries or downloads.",
+  demoFilmCandidatePresent: "Present file:",
+  demoFilmCandidateUnknown: "Resolution not reported",
+  demoFilmCandidateResolution: "Advertised resolution: {{value}}p",
+  demoFilmCandidateScoreUnknown: "Custom format score not reported",
+  demoFilmCandidateScore: "Declared custom format score: {{value}}",
+  demoFilmCandidateDecision: "Candidate: {{title}}",
+  "demoFilmCandidateState-approved": "approved in the simulation",
+  "demoFilmCandidateState-rejected": "rejected in the simulation",
+  "demoFilmCandidateState-temporarily-rejected":
+    "temporarily rejected in the simulation",
+  "demoFilmCandidateState-unknown": "decision not reported",
+  "demoFilmCandidateReason-minimum-score":
+    "Custom format score below the minimum",
+  "demoFilmCandidateReason-quality-profile": "Quality excluded by the profile",
   demoFilmCopyComparison: "Compare copies of the same film",
   demoFilmCopyComparisonNote:
     "Each copy keeps its own profile, thresholds and evidence. There is no ranking across sources.",

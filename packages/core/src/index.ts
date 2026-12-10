@@ -124,6 +124,13 @@ export {
   type DemoFilmMediaInfo,
 } from "./demo-film-media-info.js";
 export {
+  demoCandidateId,
+  demoCandidateDecisions,
+  demoCandidateReasons,
+  maxDemoCandidatesPerFilm,
+  maxDemoFilmCandidateGroups,
+} from "./demo-film-candidates.js";
+export {
   demoFilmResolutions,
   demoFilmQualityStates,
   type DemoFilmQuality,

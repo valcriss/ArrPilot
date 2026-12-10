@@ -365,6 +365,38 @@ async function serveFixture({ includeObserver, compareCopies }) {
         (source) =>
           observation.queues.has(source) ? "observed" : "unavailable",
         films,
+        compareCopies
+          ? (source, id) => {
+              if (source === "radarr-main" && id === 38)
+                return [
+                  {
+                    id: "candidate-1",
+                    resolution: 2160,
+                    customFormatScore: -40,
+                    decision: "rejected",
+                    reasons: ["minimum-score"],
+                  },
+                  {
+                    id: "candidate-2",
+                    resolution: 1080,
+                    customFormatScore: 25,
+                    decision: "approved",
+                    reasons: [],
+                  },
+                ];
+              if (source === "radarr-west" && id === 78)
+                return [
+                  {
+                    id: "candidate-1",
+                    resolution: null,
+                    customFormatScore: null,
+                    decision: "unknown",
+                    reasons: null,
+                  },
+                ];
+              return undefined;
+            }
+          : undefined,
       );
     }
     const lifecycles = new Map([
