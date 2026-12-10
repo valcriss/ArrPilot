@@ -32,12 +32,48 @@ test("opt-in SQLite retains comparison summaries, read flags, digest receipts an
         headers: { Authorization: "Bearer " + secret },
         maxRedirects: 0,
       });
-    async function reopen() {
+    async function fixtureCommand(command, acknowledgment) {
       const result = once(child, "message", {
         signal: globalThis.AbortSignal.timeout(3000),
       });
-      child.send("reopen-fixture-calendar-store");
-      expect(await result).toEqual(["fixture-calendar-store-reopened"]);
+      child.send(command);
+      expect(await result).toEqual([acknowledgment]);
+    }
+    const reopen = () =>
+      fixtureCommand(
+        "reopen-fixture-calendar-store",
+        "fixture-calendar-store-reopened",
+      );
+    const pauseHistory = (pause) =>
+      fixtureCommand(
+        pause ? "pause-fixture-history" : "resume-fixture-history",
+        "fixture-history-mode-changed",
+      );
+    async function mcp(tool) {
+      const response = await request.post(demo.mcpUrl, {
+        headers: {
+          Accept: "application/json, text/event-stream",
+          Authorization: "Bearer " + demo.fixtureMcpToken,
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        data: {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: tool, arguments: {} },
+        },
+      });
+      expect(response.status()).toBe(200);
+      const body = await response.text();
+      const payload = (response.headers()["content-type"] ?? "").startsWith(
+        "text/event-stream",
+      )
+        ? body
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6)
+        : body;
+      return JSON.parse(payload).result;
     }
     await page.goto(demo.url);
     await page.getByLabel("Adresse e-mail").fill(demo.email);
@@ -147,6 +183,34 @@ test("opt-in SQLite retains comparison summaries, read flags, digest receipts an
       .click();
     await expect(inbox).toContainText("Non lues dans cette vue: 1");
     expect(await historyOf(page)).toEqual(savedHistory);
+    await pauseHistory(true);
+    await inbox
+      .getByRole("button", { name: "Relire les observations" })
+      .click();
+    await expect(
+      inbox.getByText("L’historique des comparaisons est indisponible.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(inbox).not.toContainText("Aucun relevé accessible.");
+    await expect(inbox).toContainText("Non lues dans cette vue: 1");
+    expect((await request.get(readPath)).status()).toBe(401);
+    expect(await historyOf(page)).toBeNull();
+    expect((await mcp("get_demo_comparison_history")).isError).toBe(true);
+    expect(
+      (await mcp("get_demo_notifications")).structuredContent.items,
+    ).toHaveLength(3);
+    await pauseHistory(false);
+    await inbox
+      .getByRole("button", { name: "Relire les observations" })
+      .click();
+    await expect(
+      inbox.getByText("Historique des comparaisons", { exact: true }),
+    ).toBeVisible();
+    expect(await historyOf(page)).toEqual(savedHistory);
+    expect(
+      (await mcp("get_demo_comparison_history")).structuredContent.history,
+    ).toEqual(savedHistory);
     await expect(
       inbox.getByRole("button", { name: "Marquer les non-lues affichées (1)" }),
     ).toBeVisible();

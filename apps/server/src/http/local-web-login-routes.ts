@@ -299,7 +299,7 @@ export function createLocalWebLoginRoutes(
     digestPreferences?: ReturnType<typeof createDemoDigestPreferences>;
     readComparisonHistory?: (
       userId: string,
-    ) => Promise<DemoComparison[] | null>;
+    ) => Promise<DemoComparison[] | "unavailable" | null>;
     observationReadState?: ReturnType<typeof createDemoObservationReadState>;
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
@@ -430,7 +430,9 @@ export function createLocalWebLoginRoutes(
           return data === null || history === null
             ? reply(response, 403)
             : reply(response, 200, undefined, {
-                ...(history === undefined ? {} : { history }),
+                ...(history === undefined
+                  ? {}
+                  : { history: history === "unavailable" ? null : history }),
                 calendar: data.calendar,
                 csrf,
                 marks: data.items.map(({ id, read, item }) => ({

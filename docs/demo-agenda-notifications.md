@@ -48,7 +48,10 @@ la source a un horaire modifié et un fichier apparu dans ce relevé.
 Ces lectures ne marquent rien et ne simulent ni n’envoient de récapitulatif.
 Sous `--calendar-storage`, les cinq derniers résumés restent lisibles
 après réouverture de la connexion SQLite de test. L’accès à chaque
-source reste vérifié à la lecture. Arrêter la démo efface cet historique.
+source reste vérifié à la lecture. Une panne de l’historique est signalée
+sans masquer les observations récentes autorisées ; la lecture MCP de
+l’historique indique une erreur, pas une liste vide. Arrêter la démo efface
+cet historique.
 
 ## Preuves et limites
 

@@ -254,6 +254,8 @@ export default {
   demoHistoryTitle: "Historique des comparaisons",
   demoHistoryNote:
     "Cinq derniers relevés de démo au maximum, tous contenus. Ces résumés disparaissent à l’arrêt de la démo.",
+  demoHistoryUnavailable:
+    "L’historique des comparaisons est indisponible. Les observations récentes restent visibles.",
   demoHistoryEmpty: "Aucun relevé accessible.",
   demoHistoryReading: "Relevé",
   demoHistoryUncompared: "Comparaison impossible",
