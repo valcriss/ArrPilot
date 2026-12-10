@@ -644,6 +644,15 @@ au printemps est sautée ; si l’heure se répète à l’automne, seule
 sa première occurrence compte. Le mode **Aucune** ne projette pas
 de prochaine échéance.
 
+**Simuler l’échéance enregistrée** montre quel total la dernière paire
+comparable produirait à cette échéance fictive. Ce n’est ni une prévision
+de changements futurs ni un récapitulatif effectivement envoyé. Le serveur
+relit l’échéance, les réglages enregistrés et l’accès à leur source ; une
+comparaison indisponible ou une sélection modifiée depuis l’affichage ne
+produit pas de résultat. Rejouer la même échéance pour ce compte ne
+produit pas de second total. La démo retient au plus 32 échéances par
+compte, en mémoire, et ne déclenche aucun minuteur, webhook ou e-mail.
+
 ### Vérifier le cycle d’un flux iCal privé dans la démo
 
 Le test Chromium de l’agenda vérifie un flux fictif de bout en bout

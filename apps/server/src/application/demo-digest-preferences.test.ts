@@ -84,3 +84,124 @@ test("rejects malformed or out-of-range settings and does not change a saved sel
     expect(await preferences.save("test", invalid)).toBeNull();
   expect((await preferences.read("test"))?.preference).toEqual(selection);
 });
+
+const file = {
+  source: east.id,
+  kind: "episode",
+  title: "L’Archive",
+  mediaId: 21,
+  nativeEpisodeId: 102,
+  season: 1,
+  episode: 2,
+} as const;
+const comparable: DemoCalendar = {
+  ...calendar([east, west]),
+  events: [
+    {
+      id: "archive:broadcast",
+      kind: "broadcast",
+      date: "2026-12-13",
+      season: file.season,
+      episode: file.episode,
+      copies: [
+        {
+          source: file.source,
+          mediaId: file.mediaId,
+          nativeEpisodeId: file.nativeEpisodeId,
+          title: file.title,
+          monitored: true,
+          hasFile: true,
+          announcedOn: "2026-12-13",
+          broadcastAt: null,
+        },
+      ],
+    },
+  ],
+  comparisonSources: [east.id],
+  newFiles: [file],
+};
+const fileSelection = { ...selection, kind: "file-appeared" };
+const occurrence = "2026-12-14T06:45:00.000Z";
+
+test("one simulation per fixture account and occurrence, even on concurrent replay", async () => {
+  let visible = comparable;
+  const prefs = createDemoDigestPreferences(async () => visible, simulated);
+  for (const owner of ["admin", "observer"])
+    expect(await prefs.save(owner, fileSelection)).not.toBeNull();
+  const run = (owner: string) =>
+    prefs.simulate(owner, occurrence, fileSelection);
+  expect(await Promise.all([run("admin"), run("admin")])).toEqual([
+    { status: "simulated", at: occurrence, total: 1 },
+    { status: "already-simulated", at: occurrence },
+  ]);
+  expect(await run("observer")).toEqual({
+    status: "simulated",
+    at: occurrence,
+    total: 1,
+  });
+  visible = calendar([west]);
+  expect(await run("observer")).toEqual({ status: "unavailable" });
+  visible = comparable;
+  await prefs.save("observer", selection);
+  expect(await run("observer")).toEqual({ status: "unavailable" });
+  expect(await prefs.simulate("observer", occurrence, selection)).toEqual({
+    status: "already-simulated",
+    at: occurrence,
+  });
+});
+
+test("never runs with stale or disabled settings, a bad clock, or an incomplete scoped read", async () => {
+  let visible: DemoCalendar | null = calendar([east]);
+  let now = simulated();
+  const prefs = createDemoDigestPreferences(
+    async () => visible,
+    () => now,
+  );
+  const missing = { status: "unavailable" };
+  const run = (at = occurrence, input: unknown = fileSelection) =>
+    prefs.simulate("observer", at, input);
+  expect(await run()).toEqual(missing);
+  expect(await run(occurrence, null)).toEqual(missing);
+  await prefs.save("observer", fileSelection);
+  expect(await run()).toEqual(missing); // comparison not ready
+  visible = null;
+  expect(await run()).toEqual(missing); // session or access removed upstream
+  visible = { ...calendar([east, west]), comparisonSources: [east.id] };
+  expect(await run("2026-12-13T06:45:00.000Z")).toEqual(missing);
+  now = Date.parse(occurrence);
+  expect(await run()).toEqual(missing); // strictly future from server clock
+  now = NaN;
+  expect(await run()).toEqual(missing);
+  now = simulated();
+  const off = { ...fileSelection, cadence: "off" };
+  await prefs.save("observer", off);
+  expect(await run(occurrence, off)).toEqual(missing);
+  await prefs.save("observer", fileSelection);
+  expect(await run()).toEqual({
+    status: "simulated",
+    at: occurrence,
+    total: 0,
+  });
+});
+
+test("bounds fixture receipts without evicting an already simulated occurrence", async () => {
+  let now = simulated();
+  const day = 86_400_000;
+  const prefs = createDemoDigestPreferences(
+    async () => comparable,
+    () => now,
+  );
+  const daily = { ...fileSelection, cadence: "daily" };
+  await prefs.save("observer", daily);
+  const run = async () => {
+    const data = await prefs.read("observer");
+    return prefs.simulate("observer", data?.simulation?.nextAt ?? "", daily);
+  };
+  for (let count = 0; count < 32; count++) {
+    expect(await run()).toMatchObject({ status: "simulated" });
+    now += day;
+  }
+  expect(await run()).toEqual({ status: "unavailable" });
+  now = simulated();
+  expect(await run()).toMatchObject({ status: "already-simulated" });
+});

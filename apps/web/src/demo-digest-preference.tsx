@@ -17,6 +17,30 @@ type Response = {
   selectionUnavailable: boolean;
   simulation: { referenceAt: string; nextAt: string | null } | null;
 };
+type SimulationResult =
+  | { status: "unavailable" | "already-simulated" }
+  | { status: "simulated"; total: number };
+
+function readSimulationResult(
+  value: unknown,
+  expectedAt: string,
+): SimulationResult {
+  if (typeof value !== "object" || value === null)
+    throw new Error("Missing simulation result");
+  const { status, at, total } = value as Record<string, unknown>;
+  if (status === "unavailable") return { status };
+  if (at === expectedAt) {
+    if (status === "already-simulated") return { status };
+    if (
+      status === "simulated" &&
+      typeof total === "number" &&
+      Number.isSafeInteger(total) &&
+      total >= 0
+    )
+      return { status, total };
+  }
+  throw new Error("Invalid simulation result");
+}
 
 function isoInstant(value: unknown): value is string {
   return (
@@ -130,6 +154,7 @@ function PreferenceForm({
     zone: "Europe/Paris",
   });
   const [message, setMessage] = useState<"saved" | "error" | null>(null);
+  const [outcome, setOutcome] = useState<SimulationResult | null>(null);
   const [busy, setBusy] = useState(true);
   const active = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -160,6 +185,47 @@ function PreferenceForm({
     };
   }, []);
   const parsed = readDemoDigestPreference(editable);
+  async function simulate() {
+    const at = data?.simulation?.nextAt;
+    if (
+      busy ||
+      active.current !== null ||
+      data?.preference == null ||
+      at == null
+    )
+      return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setMessage(null);
+    setOutcome(null);
+    try {
+      const response = await fetch(demoDigestPreferencePath, {
+        ...fetchOptions,
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-ArrPilot-Csrf": data.csrf,
+        },
+        body: JSON.stringify({
+          action: "simulate",
+          at,
+          expected: data.preference,
+        }),
+      });
+      if (!response.ok) throw new Error("Simulation unavailable");
+      const result = readSimulationResult(await response.json(), at);
+      if (!controller.signal.aborted) setOutcome(result);
+    } catch {
+      if (!controller.signal.aborted) setOutcome({ status: "unavailable" });
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  }
   async function save() {
     if (busy || active.current !== null || data === null || parsed === null)
       return;
@@ -167,6 +233,7 @@ function PreferenceForm({
     active.current = controller;
     setBusy(true);
     setMessage(null);
+    setOutcome(null);
     try {
       const response = await fetch(demoDigestPreferencePath, {
         ...fetchOptions,
@@ -239,6 +306,27 @@ function PreferenceForm({
               </>
             )}
           </p>
+          {projection.nextAt !== null && (
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() => void simulate()}
+            >
+              {t("demoDigestSimulate")}
+            </button>
+          )}
+          {outcome !== null && (
+            <p role="status">
+              {outcome.status === "simulated"
+                ? t("demoDigestSimulated", { total: outcome.total })
+                : t(
+                    outcome.status === "already-simulated"
+                      ? "demoDigestAlreadySimulated"
+                      : "demoDigestSimulationUnavailable",
+                  )}
+            </p>
+          )}
         </div>
       )}
       {busy && <p role="status">{t("demoWorksLoading")}</p>}
