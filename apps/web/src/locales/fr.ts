@@ -193,6 +193,15 @@ export default {
     "La série sélectionnée n’est plus accessible ou ses épisodes ne sont pas disponibles.",
   demoMissingSeriesSummaries:
     "Les récapitulatifs ci-dessous concernent cette série.",
+  demoDigestPreview: "Prévisualiser le récapitulatif",
+  demoDigestPreviewTitle: "Aperçu du récapitulatif",
+  demoDigestBasis:
+    "Dernière paire de relevés seulement, sans période historique ni envoi.",
+  demoDigestTotalUnavailable: "Aucun total calculable.",
+  demoDigestTotal: "Total observé",
+  demoDigestGroups: "Groupes d’observations",
+  demoDigestExamples: "Exemples",
+  demoDigestOmitted: "Observations sans exemple affiché",
   demoInboxNav: "Notifications",
   demoInboxIntro: "Consulte les changements observés, sans aucun envoi.",
   demoInboxTitle: "Observations récentes",

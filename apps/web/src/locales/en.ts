@@ -189,6 +189,15 @@ export default {
   demoMissingSeriesUnavailable:
     "The selected series is no longer accessible or its episodes are unavailable.",
   demoMissingSeriesSummaries: "The summaries below cover this series.",
+  demoDigestPreview: "Preview the digest",
+  demoDigestPreviewTitle: "Digest preview",
+  demoDigestBasis:
+    "Latest observation pair only, with no historical period or delivery.",
+  demoDigestTotalUnavailable: "No total can be calculated.",
+  demoDigestTotal: "Observed total",
+  demoDigestGroups: "Observation groups",
+  demoDigestExamples: "Examples",
+  demoDigestOmitted: "Observations not shown as examples",
   demoInboxNav: "Notifications",
   demoInboxIntro: "Review observed changes without sending anything.",
   demoInboxTitle: "Recent observations",

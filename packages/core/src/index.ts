@@ -219,3 +219,10 @@ export {
   projectDemoObservationInbox,
   type DemoInboxKind,
 } from "./demo-observation-inbox.js";
+
+export {
+  defaultDemoDigestExamples,
+  maxDemoDigestExamples,
+  summarizeDemoObservationDigest,
+  type DemoObservationDigest,
+} from "./demo-observation-digest.js";

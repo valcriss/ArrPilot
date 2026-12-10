@@ -2,6 +2,7 @@ import {
   demoBroadcastFormatter,
   demoInboxKinds,
   projectDemoObservationInbox,
+  summarizeDemoObservationDigest,
   type DemoCalendar,
   type DemoInboxKind,
 } from "@arrpilot/core";
@@ -20,6 +21,7 @@ export function DemoObservationInbox({
   const [calendar, setCalendar] = useState<DemoCalendar | null>(null);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [showDigest, setShowDigest] = useState(false);
   const [source, setSource] = useState("");
   const [kind, setKind] = useState<DemoInboxKind>();
   const [includeUnmonitored, setIncludeUnmonitored] = useState(false);
@@ -47,6 +49,15 @@ export function DemoObservationInbox({
           kind,
           includeUnmonitored,
         });
+  const digest =
+    showDigest && inbox !== null ? summarizeDemoObservationDigest(inbox) : null;
+  function refresh(preview: boolean) {
+    // An on-demand preview never uses a cached calendar or previous digest.
+    setShowDigest(preview);
+    setLoading(true);
+    setRevision((value) => value + 1);
+  }
+  const formatCount = new Intl.NumberFormat(locale);
   const kinds = {
     "schedule-changed": t("demoInboxSchedule"),
     "file-appeared": t("demoInboxFile"),
@@ -86,12 +97,17 @@ export function DemoObservationInbox({
         type="button"
         className="link"
         disabled={loading}
-        onClick={() => {
-          setLoading(true);
-          setRevision((value) => value + 1);
-        }}
+        onClick={() => refresh(false)}
       >
         {t("demoInboxReload")}
+      </button>
+      <button
+        type="button"
+        className="link"
+        disabled={loading}
+        onClick={() => refresh(true)}
+      >
+        {t("demoDigestPreview")}
       </button>
       {loading ? (
         <p role="status">{t("demoWorksLoading")}</p>
@@ -105,7 +121,10 @@ export function DemoObservationInbox({
               {t("demoSource")}{" "}
               <select
                 value={source}
-                onChange={(event) => setSource(event.currentTarget.value)}
+                onChange={(event) => {
+                  setShowDigest(false);
+                  setSource(event.currentTarget.value);
+                }}
               >
                 <option value="">{t("demoAllSources")}</option>
                 {source !== "" &&
@@ -124,6 +143,7 @@ export function DemoObservationInbox({
               <select
                 value={kind ?? ""}
                 onChange={(event) => {
+                  setShowDigest(false);
                   const value = event.currentTarget.value;
                   setKind(
                     demoInboxKinds.find((candidate) => candidate === value),
@@ -142,13 +162,85 @@ export function DemoObservationInbox({
               <input
                 type="checkbox"
                 checked={includeUnmonitored}
-                onChange={(event) =>
-                  setIncludeUnmonitored(event.currentTarget.checked)
-                }
+                onChange={(event) => {
+                  setShowDigest(false);
+                  setIncludeUnmonitored(event.currentTarget.checked);
+                }}
               />{" "}
               {t("demoCalendarShowUnmonitored")}
             </label>
           </fieldset>
+          {digest !== null && (
+            <section
+              className="demo-calendar-day"
+              aria-labelledby="demo-inbox-digest-title"
+            >
+              <h3 id="demo-inbox-digest-title">
+                {t("demoDigestPreviewTitle")}
+              </h3>
+              <p>{t("demoDigestBasis")}</p>
+              <p>{labels[digest.coverage]}</p>
+              {digest.total === null ? (
+                <p>{t("demoDigestTotalUnavailable")}</p>
+              ) : (
+                <>
+                  <p>
+                    {t("demoDigestTotal")}:{" "}
+                    <strong>{formatCount.format(digest.total)}</strong>
+                  </p>
+                  {digest.groups.length > 0 && (
+                    <ul aria-label={t("demoDigestGroups")}>
+                      {digest.groups.map((group) => (
+                        <li key={group.source + ":" + group.kind}>
+                          <strong>{kinds[group.kind]}</strong>
+                          {" · "}
+                          {group.source} · {formatCount.format(group.count)}
+                          {group.examples.length > 0 && (
+                            <ul aria-label={t("demoDigestExamples")}>
+                              {group.examples.map((item) => (
+                                <li
+                                  key={[
+                                    item.mediaId,
+                                    item.nativeEpisodeId,
+                                    item.season,
+                                    item.episode,
+                                    item.kind === "schedule-changed"
+                                      ? item.eventKind
+                                      : "",
+                                  ].join(":")}
+                                >
+                                  {item.title}
+                                  {item.season !== null &&
+                                    item.episode !== null &&
+                                    " · S" +
+                                      String(item.season).padStart(2, "0") +
+                                      "E" +
+                                      String(item.episode).padStart(2, "0")}
+                                  {item.kind === "schedule-changed" && (
+                                    <p>
+                                      {schedule(item.before)}
+                                      {" → "}
+                                      {schedule(item.after)}
+                                    </p>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {digest.omittedExamples > 0 && (
+                    <p>
+                      {t("demoDigestOmitted")}:{" "}
+                      {formatCount.format(digest.omittedExamples)}
+                    </p>
+                  )}
+                </>
+              )}
+            </section>
+          )}
           <p role="status">{labels[inbox.coverage]}</p>
           {inbox.sources.length > 0 && (
             <details>
