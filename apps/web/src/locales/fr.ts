@@ -197,6 +197,12 @@ export default {
   demoDigestReference: "Horloge de démo :",
   demoDigestNextOccurrence: "Prochaine échéance simulée :",
   demoDigestNoOccurrence: "Aucune échéance simulée.",
+  demoDigestSimulate: "Simuler l’échéance enregistrée",
+  demoDigestSimulated:
+    "Simulation terminée. Total observé : {{total}}. Rien n’a été envoyé.",
+  demoDigestAlreadySimulated: "Échéance déjà simulée pour ce compte.",
+  demoDigestSimulationUnavailable:
+    "Simulation indisponible. Aucun récapitulatif produit.",
   demoDigestSettings: "Préférences du récapitulatif",
   demoDigestSettingsNote:
     "Réglages propres à ce compte de démo. Aucun envoi ni horaire n’est programmé.",

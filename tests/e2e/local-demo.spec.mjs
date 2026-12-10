@@ -4146,6 +4146,27 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       await page.request.get(preferencesPath)
     ).json();
     expect(adminSettings.preference).toBeNull();
+    const simulateBody = {
+      action: "simulate",
+      at: own.simulation.nextAt,
+      expected: own.preference,
+    };
+    const simulateRequest = (csrfValue) =>
+      limited.request.post(preferencesPath, {
+        headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrfValue },
+        data: simulateBody,
+      });
+    expect(
+      (await request.post(preferencesPath, { data: simulateBody })).status(),
+    ).toBe(401);
+    expect((await simulateRequest(adminSettings.csrf)).status()).toBe(403);
+    const simulateButton = simulatedSlot.getByRole("button", {
+      name: "Simuler l’échéance enregistrée",
+    });
+    await simulateButton.click();
+    await expect(simulatedSlot.getByRole("status")).toHaveText(
+      "Simulation terminée. Total observé : 1. Rien n’a été envoyé.",
+    );
     expect(
       (
         await limited.request.post(preferencesPath, {
@@ -4169,6 +4190,10 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     await expect(
       preferences.getByRole("combobox", { name: "Fréquence souhaitée" }),
     ).toHaveValue("weekly");
+    await simulateButton.click();
+    await expect(simulatedSlot.getByRole("status")).toHaveText(
+      "Échéance déjà simulée pour ce compte.",
+    );
     await preferences
       .getByRole("button", { name: "Prévisualiser la sélection enregistrée" })
       .click();
@@ -4189,6 +4214,10 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         })
       ).status(),
     ).toBe(204);
+    await simulateButton.click();
+    await expect(simulatedSlot.getByRole("status")).toHaveText(
+      "Simulation indisponible. Aucun récapitulatif produit.",
+    );
     await preferences
       .getByRole("button", { name: "Fermer les préférences" })
       .click();

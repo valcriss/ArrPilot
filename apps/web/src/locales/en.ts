@@ -193,6 +193,13 @@ export default {
   demoDigestReference: "Demo clock:",
   demoDigestNextOccurrence: "Next simulated occurrence:",
   demoDigestNoOccurrence: "No simulated occurrence.",
+  demoDigestSimulate: "Simulate the saved occurrence",
+  demoDigestSimulated:
+    "Simulation complete. Observed total: {{total}}. Nothing was sent.",
+  demoDigestAlreadySimulated:
+    "This occurrence has already been simulated for this account.",
+  demoDigestSimulationUnavailable:
+    "Simulation unavailable. No digest was produced.",
   demoDigestSettings: "Digest preferences",
   demoDigestSettingsNote:
     "Settings for this demo account only. Nothing is scheduled or sent.",

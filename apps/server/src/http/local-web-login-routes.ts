@@ -94,6 +94,14 @@ const digestPreferenceInput = z.unknown().transform((input, ctx) => {
   ctx.addIssue({ code: "custom", message: "Invalid digest preference" });
   return z.NEVER;
 });
+const digestRequestInput = z.union([
+  z.strictObject({
+    action: z.literal("simulate"),
+    at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u),
+    expected: digestPreferenceInput,
+  }),
+  digestPreferenceInput,
+]);
 const draftInput = z.strictObject({
   kind: z.enum(["sonarr", "radarr"]),
   name: z.string().trim().min(1).max(120),
@@ -401,13 +409,21 @@ export function createLocalWebLoginRoutes(
           request.rawHeaders,
           request,
           512,
-          digestPreferenceInput,
+          digestRequestInput,
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
         const session = await resolveSession(token);
         if (session === null) return reply(response, 401);
         if (response.destroyed) return;
+        if ("action" in body.value) {
+          const outcome = await digestPreferences.simulate(
+            session.userId,
+            body.value.at,
+            body.value.expected,
+          );
+          return reply(response, 200, undefined, outcome);
+        }
         const data = await digestPreferences.save(session.userId, body.value);
         return data === null
           ? reply(response, 403)
