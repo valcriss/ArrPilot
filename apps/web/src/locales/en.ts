@@ -189,6 +189,25 @@ export default {
   demoMissingSeriesUnavailable:
     "The selected series is no longer accessible or its episodes are unavailable.",
   demoMissingSeriesSummaries: "The summaries below cover this series.",
+  demoDigestSettings: "Digest preferences",
+  demoDigestSettingsNote:
+    "Settings for this demo account only. Nothing is scheduled or sent.",
+  demoDigestSettingsOpen: "Open preferences",
+  demoDigestSettingsClose: "Close preferences",
+  demoDigestSettingsError:
+    "Preferences unavailable. Close and reopen preferences to try again.",
+  demoDigestSettingsSaved: "Demo preferences saved.",
+  demoDigestSourceLost:
+    "The saved source is no longer accessible. Choose another source.",
+  demoDigestSavedSelection: "Digest selection",
+  demoDigestChooseSource: "Choose a source",
+  demoDigestCadence: "Preferred frequency",
+  demoDigestOff: "None",
+  demoDigestDaily: "Daily",
+  demoDigestWeekly: "Weekly",
+  demoDigestHour: "Preferred time",
+  demoDigestSave: "Save preferences",
+  demoDigestUseSaved: "Preview saved selection",
   demoDigestPreview: "Preview the digest",
   demoDigestPreviewTitle: "Digest preview",
   demoDigestBasis:

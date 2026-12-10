@@ -193,6 +193,25 @@ export default {
     "La série sélectionnée n’est plus accessible ou ses épisodes ne sont pas disponibles.",
   demoMissingSeriesSummaries:
     "Les récapitulatifs ci-dessous concernent cette série.",
+  demoDigestSettings: "Préférences du récapitulatif",
+  demoDigestSettingsNote:
+    "Réglages propres à ce compte de démo. Aucun envoi ni horaire n’est programmé.",
+  demoDigestSettingsOpen: "Ouvrir les préférences",
+  demoDigestSettingsClose: "Fermer les préférences",
+  demoDigestSettingsError:
+    "Préférences indisponibles. Ferme et rouvre les préférences pour réessayer.",
+  demoDigestSettingsSaved: "Préférences de démo enregistrées.",
+  demoDigestSourceLost:
+    "La source enregistrée n’est plus accessible. Sélectionne une autre source.",
+  demoDigestSavedSelection: "Sélection du récapitulatif",
+  demoDigestChooseSource: "Choisir une source",
+  demoDigestCadence: "Fréquence souhaitée",
+  demoDigestOff: "Aucune",
+  demoDigestDaily: "Quotidienne",
+  demoDigestWeekly: "Hebdomadaire",
+  demoDigestHour: "Heure souhaitée",
+  demoDigestSave: "Enregistrer les préférences",
+  demoDigestUseSaved: "Prévisualiser la sélection enregistrée",
   demoDigestPreview: "Prévisualiser le récapitulatif",
   demoDigestPreviewTitle: "Aperçu du récapitulatif",
   demoDigestBasis:

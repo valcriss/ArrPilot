@@ -11,7 +11,11 @@ test("a started process is alive but cannot claim deployment readiness", async (
   expect(api?.status()).toBe(200);
   expect(await api?.json()).toEqual({ service: "arrpilot", apiVersion: "v1" });
 
-  for (const suffix of ["calendar-feeds", "calendar-feed.ics"]) {
+  for (const suffix of [
+    "calendar-feeds",
+    "calendar-feed.ics",
+    "digest-preference",
+  ]) {
     expect(
       (await page.request.get("/api/v1/demo/library/" + suffix)).status(),
     ).toBe(404);

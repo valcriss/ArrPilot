@@ -9,6 +9,7 @@ import {
 import { Panel } from "@arrpilot/ui";
 import { useEffect, useState } from "react";
 import { fetchDemoCalendar } from "./demo-calendar-export";
+import { DemoDigestPreferencePanel } from "./demo-digest-preference";
 import type { Copy, Locale } from "./i18n";
 
 export function DemoObservationInbox({
@@ -93,6 +94,15 @@ export function DemoObservationInbox({
   }
   return (
     <Panel title={t("demoInboxTitle")} note={t("demoInboxNote")}>
+      <DemoDigestPreferencePanel
+        t={t}
+        apply={(preference) => {
+          setSource(preference.source);
+          setKind(preference.kind === "all" ? undefined : preference.kind);
+          setIncludeUnmonitored(false);
+          refresh(true);
+        }}
+      />
       <button
         type="button"
         className="link"

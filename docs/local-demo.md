@@ -628,6 +628,16 @@ qu’aucun changement n’a été observé dans la couverture indiquée.
 Aucun abonnement ni récapitulatif quotidien ou hebdomadaire :
 la démo résume uniquement la dernière paire et n’envoie rien.
 
+Dans **Préférences du récapitulatif**, chaque compte de démo peut
+enregistrer une source à laquelle il a accès, le type d’observation,
+une fréquence souhaitée, une heure et un fuseau. Les réglages
+survivent au rechargement de la page, mais restent en mémoire côté
+serveur. **Prévisualiser la sélection enregistrée** relit les droits
+et applique le filtre sauvegardé à la dernière paire. Si la source
+n’est plus autorisée, la sélection est indiquée comme indisponible
+et l’aperçu ne s’élargit pas à d’autres sources. Ni envoi, ni
+programmation réelle, ni modification via MCP.
+
 ### Vérifier le cycle d’un flux iCal privé dans la démo
 
 Le test Chromium de l’agenda vérifie un flux fictif de bout en bout

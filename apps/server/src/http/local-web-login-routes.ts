@@ -8,6 +8,8 @@ import type {
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
+  demoDigestPreferencePath,
+  readDemoDigestPreference,
   demoLibraryPath,
   demoCalendarPath,
   type DemoCalendar,
@@ -32,6 +34,7 @@ import {
   demoCalendarFeedSelectionSchema,
   type createDemoPrivateCalendarFeeds,
 } from "../application/demo-private-calendar-feed.js";
+import type { createDemoDigestPreferences } from "../application/demo-digest-preferences.js";
 import { demoReleasePageInput } from "./demo-release-page-schema.js";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
@@ -85,6 +88,12 @@ const passwordInput = z.strictObject({
   password: z.string().max(256),
 });
 const totpInput = z.strictObject({ code: z.string().regex(/^[0-9]{6}$/u) });
+const digestPreferenceInput = z.unknown().transform((input, ctx) => {
+  const preference = readDemoDigestPreference(input);
+  if (preference !== null) return preference;
+  ctx.addIssue({ code: "custom", message: "Invalid digest preference" });
+  return z.NEVER;
+});
 const draftInput = z.strictObject({
   kind: z.enum(["sonarr", "radarr"]),
   name: z.string().trim().min(1).max(120),
@@ -263,6 +272,7 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    digestPreferences?: ReturnType<typeof createDemoDigestPreferences>;
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
@@ -308,6 +318,7 @@ export function createLocalWebLoginRoutes(
     readMissingFilms,
     readCalendar,
     calendarFeeds,
+    digestPreferences,
     readMissingEpisodes,
     readReleasePage,
     drafts,
@@ -329,6 +340,13 @@ export function createLocalWebLoginRoutes(
     calendarCsrfKey === null
       ? null
       : createHmac("sha256", calendarCsrfKey)
+          .update(token, "utf8")
+          .digest("base64url");
+  const digestCsrfKey = digestPreferences ? randomBytes(32) : null;
+  const digestCsrf = (token: string) =>
+    digestCsrfKey === null
+      ? null
+      : createHmac("sha256", digestCsrfKey)
           .update(token, "utf8")
           .digest("base64url");
   let probeRunning = false;
@@ -359,6 +377,42 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (digestPreferences && request.url === demoDigestPreferencePath) {
+        if (request.method !== "GET" && request.method !== "POST")
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = digestCsrf(token);
+        if (csrf === null) return reply(response, 404);
+        if (request.method === "GET") {
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          const data = await digestPreferences.read(session.userId);
+          return data === null
+            ? reply(response, 403)
+            : reply(response, 200, undefined, { ...data, csrf });
+        }
+        if (
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          512,
+          digestPreferenceInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if (response.destroyed) return;
+        const data = await digestPreferences.save(session.userId, body.value);
+        return data === null
+          ? reply(response, 403)
+          : reply(response, 200, undefined, { ...data, csrf });
+      }
       if (calendarFeeds && request.url === calendarFeedPath) {
         if (request.method !== "GET") return reply(response, 404);
         const secret = readCalendarBearer(request.rawHeaders);
