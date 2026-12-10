@@ -1,6 +1,7 @@
 import process from "node:process";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFile as readDownloadedFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { expect, test } from "@playwright/test";
 
@@ -3199,6 +3200,32 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       },
     ]);
 
+    const exportButton = (agenda) =>
+      agenda.getByRole("button", {
+        name: "Exporter la sélection (.ics)",
+        exact: true,
+      });
+    const filteredDownload = page.waitForEvent("download");
+    const freshRead = page.waitForResponse(calendar);
+    await exportButton(panel).click();
+    expect((await freshRead).status()).toBe(200);
+    const downloaded = await filteredDownload;
+    expect(downloaded.suggestedFilename()).toBe("arrpilot-agenda-demo.ics");
+    const file = (
+      await readDownloadedFile(await downloaded.path(), "utf8")
+    ).replaceAll("\r\n ", "");
+    expect(file.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect(file).toContain("DTSTART;VALUE=DATE:20261209\r\n");
+    expect(file).toContain(
+      "SUMMARY:Un ciel de papier · Numérique · radarr-main",
+    );
+    expect(file).not.toMatch(/Latitude Zéro|http|ATTENDEE:/u);
+    await expect(
+      panel.getByText(
+        "Téléchargement du fichier .ics lancé. Aucun calendrier n’a été modifié.",
+      ),
+    ).toBeVisible();
+
     observerContext = await browser.newContext({
       timezoneId: "America/Los_Angeles",
     });
@@ -3231,6 +3258,17 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       (await mcp({ source: "unknown" }, observer)).structuredContent,
     );
 
+    const observerDownload = observerPage.waitForEvent("download");
+    await exportButton(observerPanel).click();
+    const observerFile = (
+      await readDownloadedFile(await (await observerDownload).path(), "utf8")
+    ).replaceAll("\r\n ", "");
+    expect(observerFile).toContain("DTSTART:20261130T001500Z\r\n");
+    expect(observerFile).toContain("Les Archives de l’Est");
+    expect(observerFile).not.toMatch(
+      /sonarr-main|radarr-main|Un ciel de papier/u,
+    );
+
     const draftApi = demo.url + "/api/v1/demo/instance-drafts";
     const { csrf } = await (await page.request.get(draftApi)).json();
     expect(
@@ -3241,6 +3279,19 @@ test("the local agenda separates dates and files with the same Web and MCP scope
         })
       ).status(),
     ).toBe(204);
+    // The old authorized rows are still visible. Re-reading in the export
+    // must stop them being reused after the administrator revokes access.
+    let downloadsAfterRevocation = 0;
+    observerPage.on("download", () => downloadsAfterRevocation++);
+    const refreshed = observerPage.waitForResponse(calendar);
+    await exportButton(observerPanel).click();
+    expect((await refreshed).status()).toBe(200);
+    await expect(
+      observerPanel.getByText(
+        "Aucun événement daté accessible à exporter avec cette sélection.",
+      ),
+    ).toBeVisible();
+    expect(downloadsAfterRevocation).toBe(0);
     await observerPage
       .getByRole("button", { name: "Séries", exact: true })
       .click();

@@ -542,4 +542,21 @@ entre −120 et 120, en unités de la période). Par exemple,
 `{"period":"month","offset":1}` affiche le mois suivant. Ne combine pas un
 préréglage avec `from` ou `to`. Les droits sont relus à chaque appel d’API ou
 du MCP. Ceci reste une première vue locale avec des catalogues fictifs,
-sans iCal, notifications, historique des dates ni connexion réelle.
+sans abonnement iCal, notifications, historique des dates ni connexion réelle.
+
+### Export ponctuel
+
+**Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
+droits et les observations auprès de l’API ; il n’exporte pas une ancienne
+liste affichée après une révocation. Les filtres courants sont réappliqués et
+les entrées sans date sont omises. Le fichier contient un événement par copie
+autorisée : deux instances qui annoncent des horaires différents gardent
+chacune leur horaire, avec le nom de la source. L’identifiant stable repose
+sur la source, le média natif, le type et, pour une diffusion, la position de
+l’épisode, pas sur sa date.
+
+Les heures prouvées sont exportées en UTC ; les dates seules restent des
+événements à la journée sans heure. L’export suit la
+[RFC 5545](https://www.rfc-editor.org/rfc/rfc5545). Rien n’est envoyé ni importé
+automatiquement. Un fichier déjà téléchargé n’est pas révoqué lorsque les
+droits changent ; supprime-le si nécessaire.
