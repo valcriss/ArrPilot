@@ -27,6 +27,7 @@ import { createSqliteDemoCalendarFeedStore } from "../dist/infrastructure/demo-c
 import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private-calendar-feed.js";
 import { createDemoDigestPreferences } from "../dist/application/demo-digest-preferences.js";
 import { createSqliteDemoDigestOccurrenceStore } from "../dist/infrastructure/demo-digest-occurrence-sqlite.js";
+import { createSqliteDemoObservationFlagStore } from "../dist/infrastructure/demo-observation-flags-sqlite.js";
 import { createDemoObservationReadState } from "../dist/application/demo-observation-read-state.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
@@ -83,9 +84,11 @@ function openCalendarStorageFixture(cleanup) {
   let database;
   let activeStore;
   let activeReceipts;
+  let activeFlags;
   function close() {
     activeStore = undefined;
     activeReceipts = undefined;
+    activeFlags = undefined;
     database?.close();
     database = undefined;
   }
@@ -101,10 +104,19 @@ function openCalendarStorageFixture(cleanup) {
     database = new DatabaseSync(file);
     activeStore = createSqliteDemoCalendarFeedStore(database);
     activeReceipts = createSqliteDemoDigestOccurrenceStore(database);
+    activeFlags = createSqliteDemoObservationFlagStore(database);
   }
   reopen();
   return {
     reopen,
+    flags: {
+      load(owner) {
+        return activeFlags === undefined ? null : activeFlags.load(owner);
+      },
+      mark(owner, generation, ids) {
+        return activeFlags?.mark(owner, generation, ids) ?? false;
+      },
+    },
     receipts: {
       claim(owner, at) {
         return activeReceipts?.claim(owner, at) ?? "unavailable";
@@ -803,8 +815,10 @@ async function serveFixture({
       ...(calendar
         ? {
             readCalendar,
-            observationReadState:
-              createDemoObservationReadState(readCalendarPair),
+            observationReadState: createDemoObservationReadState(
+              readCalendarPair,
+              calendarPersistence?.flags,
+            ),
             digestPreferences: createDemoDigestPreferences(
               readCalendar,
               () => Date.UTC(2026, 11, 10, 13, 15),
