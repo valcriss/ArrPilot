@@ -1968,8 +1968,32 @@ test("compares present copies without borrowing scores across Radarr sources", a
     await expect(main).toContainText("Score de formats déclaré : -5");
     await expect(west).toContainText("Déclarée par Radarr : 2160p");
     await expect(west).toContainText("Score de formats déclaré : 99");
+    await expect(main).toContainText(
+      "Codec vidéo déclaré : x264 · Plage dynamique : non vérifié",
+    );
+    await expect(main).toContainText("Pistes audio non vérifiées");
+    await expect(west).toContainText(
+      "Codec vidéo déclaré : x265 · Plage dynamique : HDR10",
+    );
+    await expect(west).toContainText(
+      "Pistes audio déclarées : DTS-HD MA (5.1 canaux), AAC (canaux non vérifiés)",
+    );
     const path = demo.url + "/api/v1/demo/library/missing-films";
     const web = await (await page.request.get(path)).json();
+    expect(web.quality).toContainEqual(
+      expect.objectContaining({
+        source: "radarr-west",
+        mediaInfo: {
+          videoCodec: "x265",
+          videoDynamicRangeType: "HDR10",
+          audioStreams: [
+            { codec: "DTS-HD MA", channels: 5.1 },
+            { codec: "AAC", channels: null },
+          ],
+        },
+      }),
+    );
+    expect(JSON.stringify(web)).not.toContain("private-demo-language");
     expect(web.qualityComparisons).toEqual([
       {
         tmdbId: 900078,

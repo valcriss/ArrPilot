@@ -493,6 +493,21 @@ export async function readDemoFixtureSnapshot({
                       : { id: 7, resolution: 1080 },
                 },
                 customFormatScore: source === "radarr-west" ? 99 : -5,
+                mediaInfo:
+                  source === "radarr-west"
+                    ? {
+                        videoCodec: "x265",
+                        videoDynamicRangeType: "HDR10",
+                        audioStreams: [
+                          {
+                            codec: "DTS-HD MA",
+                            channels: 5.1,
+                            language: "private-demo-language",
+                          },
+                          { codec: "AAC", channels: 0 },
+                        ],
+                      }
+                    : { videoCodec: "x264", videoDynamicRangeType: "" },
                 customFormats: [{ id: 21, name: "WEB démo" }],
               },
             ]
@@ -549,6 +564,7 @@ export async function readDemoFixtureSnapshot({
           ...copy,
           ...(declaredResolution === undefined ? {} : { declaredResolution }),
           declaredFormatScore: file?.customFormatScore ?? null,
+          mediaInfo: file?.mediaInfo ?? null,
           matchedFormats: linkDemoRadarrFormatPoints(
             file?.matchedFormats,
             formatPoints,

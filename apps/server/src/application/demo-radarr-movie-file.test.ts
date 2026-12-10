@@ -110,3 +110,37 @@ test("projects only declared format identities from the same unique file", () =>
     projectDemoRadarrFile(31, [raw, { ...raw, customFormats: identities }]),
   ).toBeNull();
 });
+
+test("projects only observed media info from the uniquely linked Radarr file", () => {
+  const movie = {
+    id: 401,
+    movieId: 31,
+    sceneName: "HDR.H265",
+    mediaInfo: {
+      videoCodec: "x264",
+      videoDynamicRangeType: "",
+      audioStreams: [
+        { codec: "AAC", channels: 2, language: "private-label" },
+        { codec: "/private/path", channels: 0 },
+      ],
+      path: "/other/private",
+    },
+  };
+  expect(projectDemoRadarrFile(31, [movie])).toEqual({
+    mediaInfo: {
+      videoCodec: "x264",
+      videoDynamicRangeType: null,
+      audioStreams: [
+        { codec: "AAC", channels: 2 },
+        { codec: null, channels: null },
+      ],
+    },
+  });
+  expect(projectDemoRadarrFile(31, [{ ...movie, movieId: 32 }])).toBeNull();
+  expect(projectDemoRadarrFile(31, [movie, movie])).toBeNull();
+  expect(
+    projectDemoRadarrFile(31, [
+      { ...raw, mediaInfo: { audioCodec: "DTS", audioChannels: 2 } },
+    ]),
+  ).toEqual({ resolution: 1080 });
+});

@@ -16,6 +16,8 @@ import {
   demoFilmQualityStates,
   demoNativeQualityStates,
   maxDemoMatchedRadarrFormats,
+  demoMediaLabelPattern,
+  maxDemoAudioStreams,
   filterDemoMissingRows,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
@@ -313,6 +315,28 @@ const missingFilmsSchema = z.strictObject({
           })
           .optional(),
 
+        mediaInfo: z
+          .strictObject({
+            videoCodec: z.string().regex(demoMediaLabelPattern).nullable(),
+            videoDynamicRangeType: z
+              .string()
+              .regex(demoMediaLabelPattern)
+              .nullable(),
+            audioStreams: z
+              .array(
+                z.strictObject({
+                  codec: z.string().regex(demoMediaLabelPattern).nullable(),
+                  channels: z.number().positive().max(32).nullable(),
+                }),
+              )
+              .max(maxDemoAudioStreams)
+              .nullable(),
+          })
+          .nullable()
+          .optional()
+          .describe(
+            "Radarr-declared file media labels, not independently measured. Null fields are unverified. Empty audioStreams means Radarr declared no audio streams.",
+          ),
         matchedFormats: z
           .array(
             z.strictObject({

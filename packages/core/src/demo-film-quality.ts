@@ -9,6 +9,10 @@ import {
   readDemoReportedRadarrFormats,
   type DemoReportedRadarrFormat,
 } from "./demo-matched-radarr-formats.js";
+import {
+  projectDemoFilmMediaInfo,
+  type DemoFilmMediaInfo,
+} from "./demo-film-media-info.js";
 import { maxDemoSources, type DemoLibraryResult } from "./demo-library.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 
@@ -55,6 +59,7 @@ export type DemoFilmQualityFacts = {
   nativeQuality?: DemoNativeQuality;
   declaredFormatScore?: number | null;
   matchedFormats?: DemoReportedRadarrFormat[] | null;
+  mediaInfo?: DemoFilmMediaInfo | null;
 };
 export type DemoFilmQuality = {
   source: string;
@@ -65,6 +70,7 @@ export type DemoFilmQuality = {
   nativeQuality?: DemoNativeQuality;
   formatScore?: DemoFormatScore;
   matchedFormats?: DemoReportedRadarrFormat[] | null;
+  mediaInfo?: DemoFilmMediaInfo | null;
   state: (typeof demoFilmQualityStates)[number];
 };
 
@@ -99,6 +105,9 @@ export function projectDemoFilmQuality(
         target,
         observed,
         state: classify(target, observed),
+        ...(fact.mediaInfo === undefined
+          ? {}
+          : { mediaInfo: projectDemoFilmMediaInfo(fact.mediaInfo) }),
         ...(fact.matchedFormats === undefined
           ? {}
           : {
@@ -217,6 +226,11 @@ export function readDemoFilmQuality(
       matchedFormats === null
     )
       return null;
+    const rawMedia = "mediaInfo" in row ? row.mediaInfo : undefined;
+    const mediaInfo =
+      rawMedia === undefined ? undefined : projectDemoFilmMediaInfo(rawMedia);
+    if (rawMedia !== undefined && rawMedia !== null && mediaInfo === null)
+      return null;
     seen.add(key);
     counts.set(source, count + 1);
     result.push({
@@ -229,6 +243,7 @@ export function readDemoFilmQuality(
       ...(nativeQuality === undefined ? {} : { nativeQuality }),
       ...(formatScore === undefined ? {} : { formatScore }),
       ...(matchedFormats === undefined ? {} : { matchedFormats }),
+      ...(mediaInfo === undefined ? {} : { mediaInfo }),
     });
   }
   return result;

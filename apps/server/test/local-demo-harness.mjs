@@ -320,6 +320,7 @@ async function serveFixture({ includeObserver, compareCopies }) {
             nativeQuality,
             declaredFormatScore,
             matchedFormats,
+            mediaInfo,
           }) => [
             source + ":" + media.id,
             {
@@ -327,6 +328,7 @@ async function serveFixture({ includeObserver, compareCopies }) {
               nativeQuality,
               declaredFormatScore,
               matchedFormats,
+              mediaInfo,
             },
           ],
         ),

@@ -1020,6 +1020,38 @@ function FilmQuality({
                 {nativeStatus[row.nativeQuality.state]}
               </>
             )}
+            {row.mediaInfo !== undefined && (
+              <>
+                <br />
+                {t("demoFilmVideoCodec", {
+                  title: row.mediaInfo?.videoCodec ?? t("demoFilmMediaUnknown"),
+                })}
+                {" · "}
+                {t("demoFilmDynamicRange", {
+                  title:
+                    row.mediaInfo?.videoDynamicRangeType ??
+                    t("demoFilmMediaUnknown"),
+                })}
+                <br />
+                {row.mediaInfo?.audioStreams == null
+                  ? t("demoFilmAudioUnknown")
+                  : row.mediaInfo.audioStreams.length === 0
+                    ? t("demoFilmAudioEmpty")
+                    : t("demoFilmAudioStreams", {
+                        title: row.mediaInfo.audioStreams
+                          .map(
+                            ({ codec, channels }) =>
+                              (codec ?? t("demoFilmMediaUnknown")) +
+                              " (" +
+                              (channels === null
+                                ? t("demoFilmChannelsUnknown")
+                                : t("demoFilmChannels", { value: channels })) +
+                              ")",
+                          )
+                          .join(", "),
+                      })}
+              </>
+            )}
             {row.matchedFormats !== undefined && (
               <>
                 <br />

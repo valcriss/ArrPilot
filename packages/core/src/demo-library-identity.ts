@@ -37,6 +37,7 @@ export type DemoWorkCopy = DemoWorkEvidence & {
         nativeQuality?: DemoNativeQuality;
         nativeProfile?: DemoNativeFilmProfile | null;
         matchedFormats?: DemoFilmQualityFacts["matchedFormats"];
+        mediaInfo?: DemoFilmQualityFacts["mediaInfo"];
         declaredFormatScore?: number | null;
         declaredResolution?: NonNullable<DemoFilmQualityFacts["observed"]>;
       }
