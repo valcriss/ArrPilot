@@ -2,6 +2,7 @@ import {
   demoFilmResolutions,
   integer32,
   projectDemoFilmMediaInfo,
+  readDemoFileSize,
   readDemoMatchedRadarrFormats,
 } from "@arrpilot/core";
 
@@ -20,6 +21,7 @@ export function projectDemoRadarrFile(movieId: number, value: unknown) {
     row.movieId !== movieId
   )
     return null;
+  const fileSizeBytes = readDemoFileSize("size" in row ? row.size : null);
   const customFormatScore =
     "customFormatScore" in row && integer32(row.customFormatScore)
       ? row.customFormatScore
@@ -52,10 +54,12 @@ export function projectDemoRadarrFile(movieId: number, value: unknown) {
     qualityId === undefined &&
     customFormatScore === undefined &&
     matchedFormats === null &&
-    mediaInfo === null
+    mediaInfo === null &&
+    fileSizeBytes === null
     ? null
     : {
         ...(resolution === undefined ? {} : { resolution }),
+        ...(fileSizeBytes === null ? {} : { fileSizeBytes }),
         ...(qualityId === undefined ? {} : { qualityId }),
         ...(matchedFormats === null ? {} : { matchedFormats }),
         ...(mediaInfo === null ? {} : { mediaInfo }),

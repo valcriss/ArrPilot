@@ -325,6 +325,7 @@ async function serveFixture({
             declaredFormatScore,
             matchedFormats,
             mediaInfo,
+            fileSizeBytes,
           }) => [
             source + ":" + media.id,
             {
@@ -333,6 +334,7 @@ async function serveFixture({
               declaredFormatScore,
               matchedFormats,
               mediaInfo,
+              ...(fileSizeBytes === undefined ? {} : { fileSizeBytes }),
             },
           ],
         ),
@@ -381,6 +383,7 @@ async function serveFixture({
                   return [
                     {
                       id: "candidate-1",
+                      size: 8 * 1024 ** 3,
                       resolution: 2160,
                       customFormatScore: -40,
                       decision: "rejected",
@@ -388,6 +391,7 @@ async function serveFixture({
                     },
                     {
                       id: "candidate-2",
+                      size: 3 * 1024 ** 3,
                       resolution: 1080,
                       customFormatScore: 25,
                       decision: "approved",
@@ -398,6 +402,7 @@ async function serveFixture({
                   return [
                     {
                       id: "candidate-1",
+                      size: 5 * 1024 ** 3,
                       resolution: null,
                       customFormatScore: null,
                       decision: "unknown",

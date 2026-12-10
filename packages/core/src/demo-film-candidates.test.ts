@@ -103,3 +103,58 @@ describe("synthetic Radarr candidates", () => {
     }
   });
 });
+
+it("compares exact byte counts without changing a rejected decision or borrowing a file", () => {
+  const size = 4 * 1024 ** 3;
+  const present = quality.map((row) => ({ ...row, fileSizeBytes: size }));
+  const projected = projectDemoFilmCandidates(present, () => [
+    { ...rejected, size: size + 8, sizeDeltaBytes: 255 },
+    { ...rejected, id: "candidate-2", size: size - 4 },
+    { ...rejected, id: "candidate-3", size: size },
+    { ...rejected, id: "candidate-4", size: 0 },
+  ]);
+  expect(projected[0]).toMatchObject({
+    presentSizeBytes: size,
+    candidates: [
+      {
+        decision: "rejected",
+        advertisedSizeBytes: size + 8,
+        sizeDeltaBytes: 8,
+      },
+      {
+        decision: "rejected",
+        advertisedSizeBytes: size - 4,
+        sizeDeltaBytes: -4,
+      },
+      { decision: "rejected", advertisedSizeBytes: size, sizeDeltaBytes: 0 },
+      { decision: "rejected", advertisedSizeBytes: null, sizeDeltaBytes: null },
+    ],
+  });
+  expect(readDemoFilmCandidates(projected, present)).toEqual(projected);
+  expect(readDemoFilmCandidates(projected, quality)).toBeNull();
+  const tampered = projected.map((row) => ({
+    ...row,
+    candidates: row.candidates.map((candidate) => ({
+      ...candidate,
+      sizeDeltaBytes: 12,
+    })),
+  }));
+  expect(readDemoFilmCandidates(tampered, present)).toBeNull();
+  const invalid = projected.map((row) => ({
+    ...row,
+    candidates: row.candidates.map((candidate) => ({
+      ...candidate,
+      advertisedSizeBytes: 1.5,
+      sizeDeltaBytes: null,
+    })),
+  }));
+  expect(readDemoFilmCandidates(invalid, present)).toBeNull();
+  const unknown = projectDemoFilmCandidates(
+    quality.map((row) => ({ ...row, fileSizeBytes: null })),
+    () => [{ ...rejected, size }],
+  );
+  expect(unknown[0]).toMatchObject({
+    presentSizeBytes: null,
+    candidates: [{ advertisedSizeBytes: size, sizeDeltaBytes: null }],
+  });
+});

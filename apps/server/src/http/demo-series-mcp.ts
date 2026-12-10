@@ -226,11 +226,20 @@ const candidateGroupsSchema = z
       source: sourceId,
       filmId: z.int().positive(),
       provenance: z.literal("synthetic-release"),
+      presentSizeBytes: z.int().positive().nullable().optional(),
       candidates: z
         .array(
           z.strictObject({
             id: z.string().regex(demoCandidateId),
             resolution: z.literal(demoFilmResolutions).nullable(),
+            advertisedSizeBytes: z.int().positive().nullable().optional(),
+            sizeDeltaBytes: z
+              .int()
+              .nullable()
+              .optional()
+              .describe(
+                "Advertised minus present bytes, null if either value is unknown.",
+              ),
             customFormatScore: z
               .int()
               .min(-2147483648)
@@ -377,6 +386,7 @@ const missingFilmsSchema = z.strictObject({
             "Resolution reported by the Radarr file catalogue; not measured. Null when unavailable or ambiguous.",
           ),
         state: z.enum(demoFilmQualityStates),
+        fileSizeBytes: z.int().positive().nullable().optional(),
         nativeQuality: z
           .strictObject({
             id: z.int().min(1).max(2147483647).nullable(),

@@ -16,6 +16,8 @@ import {
 import { maxDemoSources, type DemoLibraryResult } from "./demo-library.js";
 import { readDemoMoviesResult, type DemoMovie } from "./demo-movies.js";
 
+import { readDemoFileSize } from "./demo-file-size.js";
+
 export const demoFilmResolutions = [720, 1080, 2160] as const;
 export const demoFilmQualityStates = [
   "below-target",
@@ -60,6 +62,7 @@ export type DemoFilmQualityFacts = {
   declaredFormatScore?: number | null;
   matchedFormats?: DemoReportedRadarrFormat[] | null;
   mediaInfo?: DemoFilmMediaInfo | null;
+  fileSizeBytes?: number | null;
 };
 export type DemoFilmQuality = {
   source: string;
@@ -71,6 +74,7 @@ export type DemoFilmQuality = {
   formatScore?: DemoFormatScore;
   matchedFormats?: DemoReportedRadarrFormat[] | null;
   mediaInfo?: DemoFilmMediaInfo | null;
+  fileSizeBytes?: number | null;
   state: (typeof demoFilmQualityStates)[number];
 };
 
@@ -105,6 +109,9 @@ export function projectDemoFilmQuality(
         target,
         observed,
         state: classify(target, observed),
+        ...(fact.fileSizeBytes === undefined
+          ? {}
+          : { fileSizeBytes: readDemoFileSize(fact.fileSizeBytes) }),
         ...(fact.mediaInfo === undefined
           ? {}
           : { mediaInfo: projectDemoFilmMediaInfo(fact.mediaInfo) }),
@@ -226,6 +233,11 @@ export function readDemoFilmQuality(
       matchedFormats === null
     )
       return null;
+    const rawSize = "fileSizeBytes" in row ? row.fileSizeBytes : undefined;
+    const fileSizeBytes =
+      rawSize === undefined ? undefined : readDemoFileSize(rawSize);
+    if (rawSize !== undefined && rawSize !== null && fileSizeBytes === null)
+      return null;
     const rawMedia = "mediaInfo" in row ? row.mediaInfo : undefined;
     const mediaInfo =
       rawMedia === undefined ? undefined : projectDemoFilmMediaInfo(rawMedia);
@@ -244,6 +256,7 @@ export function readDemoFilmQuality(
       ...(formatScore === undefined ? {} : { formatScore }),
       ...(matchedFormats === undefined ? {} : { matchedFormats }),
       ...(mediaInfo === undefined ? {} : { mediaInfo }),
+      ...(fileSizeBytes === undefined ? {} : { fileSizeBytes }),
     });
   }
   return result;

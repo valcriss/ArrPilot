@@ -276,6 +276,15 @@ export default {
   demoFilmCandidateRejectedCount: "Rejected: {{value}}",
   demoFilmCandidateUnknownCount: "Undetermined: {{value}}",
   demoFilmCandidateFilterEmpty: "No candidate observed for this filter.",
+  demoFilmCandidateGiB: "{{value, number}} GiB",
+  demoFilmCandidateBytes: "{{value, number}} bytes",
+  demoFilmCandidatePresentSize: "Declared file size: {{title}}",
+  demoFilmCandidatePresentSizeUnknown: "File size not reported",
+  demoFilmCandidateAdvertisedSize: "Advertised size: {{title}}",
+  demoFilmCandidateAdvertisedSizeUnknown: "Advertised size not reported",
+  demoFilmCandidateSizeDelta: "Difference from file: {{title}}",
+  demoFilmCandidateReplacementNote:
+    "An upgrade in Arr can replace the present file. This comparison makes no changes.",
   demoFilmCandidateComparison: "Compare with synthetic candidates",
   demoFilmCandidateNote:
     "Candidates are demonstration fixtures. No indexer queries or downloads.",

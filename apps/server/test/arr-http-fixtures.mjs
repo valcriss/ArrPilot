@@ -492,6 +492,7 @@ export async function readDemoFixtureSnapshot({
                       ? { id: 9, resolution: 2160 }
                       : { id: 7, resolution: 1080 },
                 },
+                ...(source === "radarr-main" ? { size: 4 * 1024 ** 3 } : {}),
                 customFormatScore: source === "radarr-west" ? 99 : -5,
                 mediaInfo:
                   source === "radarr-west"
@@ -583,6 +584,11 @@ export async function readDemoFixtureSnapshot({
           ...copy,
           ...(declaredResolution === undefined ? {} : { declaredResolution }),
           declaredFormatScore: file?.customFormatScore ?? null,
+          ...(compareCopies &&
+          ((copy.source === "radarr-main" && copy.media.id === 38) ||
+            (copy.source === "radarr-west" && copy.media.id === 78))
+            ? { fileSizeBytes: file?.fileSizeBytes ?? null }
+            : {}),
           mediaInfo: file?.mediaInfo ?? null,
           matchedFormats: linkDemoRadarrFormatPoints(
             file?.matchedFormats,

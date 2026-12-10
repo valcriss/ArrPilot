@@ -145,3 +145,26 @@ test("projects only observed media info from the uniquely linked Radarr file", (
     ]),
   ).toEqual({ resolution: 1080 });
 });
+
+test("projects only positive, safe byte counts from the exact declared file", () => {
+  const size = 4 * 1024 ** 3;
+  const sized = {
+    id: 401,
+    movieId: 31,
+    size,
+    path: "/fixture/private-size-example",
+  };
+  expect(projectDemoRadarrFile(31, [sized])).toEqual({ fileSizeBytes: size });
+  expect(projectDemoRadarrFile(32, [sized])).toBeNull();
+  expect(projectDemoRadarrFile(31, [sized, sized])).toBeNull();
+  for (const invalid of [
+    0,
+    -1,
+    1.5,
+    "12",
+    Number.MAX_SAFE_INTEGER + 1,
+    Infinity,
+  ]) {
+    expect(projectDemoRadarrFile(31, [{ ...sized, size: invalid }])).toBeNull();
+  }
+});
