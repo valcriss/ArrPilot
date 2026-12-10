@@ -3,6 +3,7 @@ import {
   demoMissingEpisodesPath,
   demoMissingFilmsPath,
   demoMissingEpisodeStates,
+  demoMissingDecisionReasons,
   demoMissingFilmStates,
   filterDemoMissingRows,
   demoCandidateFilters,
@@ -150,6 +151,16 @@ function MissingResult({
   const [selectedGenre, setSelectedGenre] = useState("");
   const [monitoring, setMonitoring] = useState("");
   const [sort, setSort] = useState("");
+  const [selectedReason, setSelectedReason] = useState("");
+  const [ageFilter, setAgeFilter] = useState("");
+  const presentReasons = new Set(state.rows.map((row) => row.reason));
+  const reasons = demoMissingDecisionReasons.filter((value) =>
+    presentReasons.has(value),
+  );
+  const reason = reasons.find((value) => value === selectedReason);
+  const ageOptions = [0, 7, 30, 90, 365];
+  const minAgeDays = ageOptions.find((value) => String(value) === ageFilter);
+  const reasonLabels = missingReasonLabels(t);
   const statuses =
     view === "films" ? demoMissingFilmStates : demoMissingEpisodeStates;
   const status = statuses.find((value) => value === selectedState);
@@ -193,6 +204,8 @@ function MissingResult({
     ...(season === undefined ? {} : { season }),
     ...(year === "" ? {} : { year: Number(year) }),
     ...(genre === undefined ? {} : { genre }),
+    ...(reason === undefined ? {} : { reason }),
+    ...(minAgeDays === undefined ? {} : { minAgeDays }),
     ...(monitoring === "" ? {} : { monitored: monitoring === "true" }),
     ...(sort === "date-asc" || sort === "date-desc" ? { sort } : {}),
     ...(!all
@@ -353,6 +366,36 @@ function MissingResult({
           </select>
         </label>
         <label>
+          {t("demoMissingCauseFilter")}{" "}
+          <select
+            value={selectedReason}
+            onChange={(event) => setSelectedReason(event.target.value)}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            {reasons.map((value) => (
+              <option value={value} key={value}>
+                {reasonLabels[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("demoMissingAgeFilter")}{" "}
+          <select
+            value={ageFilter}
+            onChange={(event) => setAgeFilter(event.target.value)}
+          >
+            <option value="">{t("demoMissingAny")}</option>
+            {ageOptions.map((value) => (
+              <option value={value} key={value}>
+                {value === 0
+                  ? t("demoMissingAgeKnown")
+                  : t("demoMissingAgeAtLeast", { value })}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           {t("demoMissingSortFilter")}{" "}
           <select
             value={sort}
@@ -464,6 +507,21 @@ function genreLabel(genre: DemoGenre, t: Copy): string {
   return t(`demoGenre.${genre}`);
 }
 
+function missingReasonLabels(t: Copy): Record<Row["reason"], string> {
+  return {
+    "eligible-date-reached": t("demoReasonDateReached"),
+    "file-in-transfer": t("demoReasonFileInTransfer"),
+    "transfer-not-verified": t("demoMissingTransferUnknown"),
+    "date-not-reached": t("demoReasonDateNotReached"),
+    "no-title-monitoring": t("demoReasonTitleNotMonitored"),
+    "no-episode-monitoring": t("demoReasonEpisodeNotMonitored"),
+    "special-episode": t("demoReasonSpecialEpisode"),
+    "no-release-policy": t("demoReasonReleasePolicyUnknown"),
+    "no-date-for-policy": t("demoReasonReleaseDateUnknown"),
+    "no-broadcast-date": t("demoReasonAirDateUnknown"),
+  };
+}
+
 function MissingMediaTable({
   rows,
   title,
@@ -477,18 +535,7 @@ function MissingMediaTable({
   labels: Record<Row["state"], string>;
   t: Copy;
 }) {
-  const reasonLabels: Record<Row["reason"], string> = {
-    "eligible-date-reached": t("demoReasonDateReached"),
-    "file-in-transfer": t("demoReasonFileInTransfer"),
-    "transfer-not-verified": t("demoMissingTransferUnknown"),
-    "date-not-reached": t("demoReasonDateNotReached"),
-    "no-title-monitoring": t("demoReasonTitleNotMonitored"),
-    "no-episode-monitoring": t("demoReasonEpisodeNotMonitored"),
-    "special-episode": t("demoReasonSpecialEpisode"),
-    "no-release-policy": t("demoReasonReleasePolicyUnknown"),
-    "no-date-for-policy": t("demoReasonReleaseDateUnknown"),
-    "no-broadcast-date": t("demoReasonAirDateUnknown"),
-  };
+  const reasonLabels = missingReasonLabels(t);
   const dateLabels: Record<Row["dateSources"][number], string> = {
     theatrical: t("demoDateSourceTheatrical"),
     digital: t("demoDateSourceDigital"),

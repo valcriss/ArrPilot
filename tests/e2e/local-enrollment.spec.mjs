@@ -111,7 +111,7 @@ for (const locale of ["fr-FR", "en-GB"]) {
         expect(factor().secret_envelope).not.toContain(seed);
         await page.locator("#totp-code").fill(currentCode(seed));
         await page.locator("#confirmation button").click();
-        await expect(page.getByRole("status")).toHaveText(
+        await expect(page.locator("p#status[role=status]")).toHaveText(
           fr
             ? "Double authentification activée. Tu peux fermer cet écran."
             : "Two-factor authentication enabled. You can close this screen.",

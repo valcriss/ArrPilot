@@ -96,6 +96,7 @@ export {
   filterDemoMissingRows,
   demoMissingDateSources,
   demoMissingDecisionReasons,
+  maxDemoMissingAgeDays,
   projectDemoMissingFilms,
   projectDemoMissingEpisodes,
   type DemoMissingSearchQuery,

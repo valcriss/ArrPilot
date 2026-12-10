@@ -254,3 +254,55 @@ test("calendar days count from supplied dates only, never from title year or fut
   });
   expect(episodes.map((row) => row.daysSinceKnownDate)).toEqual([null, 1]);
 });
+
+test("combines observed reason and inclusive known age without counting unknown or future dates", () => {
+  const film = { ...series, monitored: true, hasFile: false };
+  const make = (
+    id: number,
+    source: string,
+    state: "in-progress" | "eligible" | "unknown" | "upcoming",
+    eligibleOn: string | null,
+  ) => ({
+    source,
+    film: { ...film, id },
+    state,
+    eligibleOn,
+    minimum: "released" as const,
+    genres: null,
+    dateSources: eligibleOn === null ? [] : ["digital" as const],
+  });
+  const rows = projectDemoMissingFilms({
+    asOf,
+    sources: [],
+    collections: [],
+    quality: [],
+    rows: [
+      make(1, "main", "in-progress", "2026-12-02"),
+      make(2, "west", "in-progress", "2026-10-01"),
+      make(3, "main", "eligible", "2026-12-02"),
+      make(4, "main", "in-progress", "2026-12-04"),
+      make(5, "main", "unknown", null),
+      make(6, "main", "upcoming", "2026-12-10"),
+      make(7, "main", "eligible", asOf),
+      make(8, "main", "in-progress", "2026-11-18"),
+    ],
+  });
+  expect(
+    filterDemoMissingRows(rows, {
+      source: "main",
+      reason: "file-in-transfer",
+      minAgeDays: 7,
+      sort: "date-asc",
+    }).map((row) => row.mediaId),
+  ).toEqual([8, 1]);
+  expect(
+    filterDemoMissingRows(rows, { reason: "no-date-for-policy" }).map(
+      (row) => row.mediaId,
+    ),
+  ).toEqual([5]);
+  expect(
+    filterDemoMissingRows(rows, { minAgeDays: 0 }).map((row) => row.mediaId),
+  ).toEqual([1, 2, 3, 4, 7, 8]);
+  for (const minAgeDays of [-1, 0.1, 365_001, Number.POSITIVE_INFINITY])
+    expect(filterDemoMissingRows(rows, { minAgeDays })).toEqual([]);
+});

@@ -418,6 +418,65 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         reason: "no-date-for-policy",
       }),
     ]);
+    const cause = filmFilters.getByRole("combobox", { name: "Cause observée" });
+    const age = filmFilters.getByRole("combobox", {
+      name: "Jours depuis la date connue",
+    });
+    await cause.selectOption("no-date-for-policy");
+    await expect(missingList.locator("tbody tr")).toHaveCount(1);
+    await age.selectOption("0");
+    await expect(missingList.locator("tbody tr")).toHaveCount(0);
+    const unknownWithAge = await mcp(
+      "tools/call",
+      searchMissing({
+        kind: "film",
+        source: "radarr-west",
+        reason: "no-date-for-policy",
+        minAgeDays: 0,
+      }),
+      509,
+    );
+    expect(unknownWithAge.result.structuredContent.rows).toEqual([]);
+
+    await filmFilters
+      .getByRole("combobox", { name: "Statut", exact: true })
+      .selectOption("in-progress");
+    await cause.selectOption("file-in-transfer");
+    await age.selectOption("90");
+    await expect(missingList.locator("tbody tr")).toHaveCount(1);
+    const byCauseAndAge = await mcp(
+      "tools/call",
+      searchMissing({
+        kind: "film",
+        source: "radarr-west",
+        state: "in-progress",
+        year: 2026,
+        monitored: true,
+        reason: "file-in-transfer",
+        minAgeDays: 90,
+        sort: "date-desc",
+      }),
+      510,
+    );
+    const matched = byCauseAndAge.result.structuredContent.rows;
+    expect(matched).toMatchObject([
+      {
+        title: "Fenêtre sur l’orage",
+        reason: "file-in-transfer",
+        daysSinceKnownDate: 222,
+      },
+    ]);
+    await expect(missingList.locator("tbody tr")).toContainText(
+      matched[0].title,
+    );
+    await age.selectOption("365");
+    await expect(missingList.locator("tbody tr")).toHaveCount(0);
+    const invalidAge = await mcp(
+      "tools/call",
+      searchMissing({ kind: "film", minAgeDays: -1 }),
+      511,
+    );
+    expect(invalidAge.result.isError).toBe(true);
     await page.getByText("Ouvrir les films manquants").click();
     const listMissing = { name: "list_demo_missing_films", arguments: {} };
     const webMissing = await (await page.request.get(missingPath)).json();

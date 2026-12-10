@@ -228,6 +228,10 @@ export default {
   demoMissingAirDate: "Date de diffusion",
   demoMissingDaysSinceDate: "Jours depuis cette date",
   demoMissingNoTableDate: "Inconnue",
+  demoMissingCauseFilter: "Cause observée",
+  demoMissingAgeFilter: "Jours depuis la date connue",
+  demoMissingAgeKnown: "Date atteinte et connue",
+  demoMissingAgeAtLeast: "Au moins {{value}} jours",
   demoMissingAgeUnavailable: "Non calculé",
   demoMissingAgeNote:
     "Le nombre de jours part de la date indiquée, pas de la date de disparition du fichier. Sur petit écran, fais défiler le tableau latéralement.",
