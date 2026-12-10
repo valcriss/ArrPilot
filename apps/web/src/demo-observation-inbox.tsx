@@ -17,6 +17,9 @@ import {
 } from "./demo-observation-read-client";
 import type { Copy, Locale } from "./i18n";
 
+type Detail =
+  { status: "loading" | "unavailable" } | { status: "open"; id: string };
+
 export function DemoObservationInbox({
   t,
   locale,
@@ -30,13 +33,21 @@ export function DemoObservationInbox({
   const [marking, setMarking] = useState(false);
   const [markError, setMarkError] = useState(false);
   const activeMark = useRef<AbortController | null>(null);
+  const activeDetail = useRef<AbortController | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
   const [revision, setRevision] = useState(0);
   const [showDigest, setShowDigest] = useState(false);
   const [source, setSource] = useState("");
   const [kind, setKind] = useState<DemoInboxKind>();
   const [includeUnmonitored, setIncludeUnmonitored] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
-  useEffect(() => () => activeMark.current?.abort(), []);
+  useEffect(
+    () => () => {
+      activeMark.current?.abort();
+      activeDetail.current?.abort();
+    },
+    [],
+  );
   useEffect(() => {
     const controller = new AbortController();
     async function read() {
@@ -63,7 +74,50 @@ export function DemoObservationInbox({
         });
   const digest =
     showDigest && inbox !== null ? summarizeDemoObservationDigest(inbox) : null;
+  function closeDetail() {
+    activeDetail.current?.abort();
+    activeDetail.current = null;
+    setDetail(null);
+  }
+  async function openDetail(id: string) {
+    if (activeDetail.current !== null || loading || marking || view === null)
+      return;
+    if (detail?.status === "open" && detail.id === id) {
+      closeDetail();
+      return;
+    }
+    const controller = new AbortController();
+    activeDetail.current = controller;
+    setDetail({ status: "loading" });
+    setShowDigest(false);
+    try {
+      const current = await fetchDemoObservationReadView(controller.signal);
+      if (controller.signal.aborted) return;
+      // Only a current mark for the very same account and pair can select
+      // the detail. A similar row or matching title is not a substitute.
+      const stillVisible = projectDemoObservationInbox(current.calendar, {
+        source: source || undefined,
+        kind,
+        includeUnmonitored,
+      }).items.some((item) => {
+        const mark = current.marks.get(demoInboxItemKey(item));
+        return mark?.id === id && (!unreadOnly || !mark.read);
+      });
+      setView(current);
+      setDetail(
+        stillVisible ? { status: "open", id } : { status: "unavailable" },
+      );
+    } catch {
+      if (!controller.signal.aborted) {
+        setView(null);
+        setDetail({ status: "unavailable" });
+      }
+    } finally {
+      if (activeDetail.current === controller) activeDetail.current = null;
+    }
+  }
   function refresh(preview: boolean) {
+    closeDetail();
     // An on-demand preview never uses a cached calendar or previous digest.
     setShowDigest(preview);
     setLoading(true);
@@ -78,6 +132,7 @@ export function DemoObservationInbox({
       ids.length > maxDemoInboxReadBatch
     )
       return;
+    closeDetail();
     const controller = new AbortController();
     activeMark.current = controller;
     setMarking(true);
@@ -167,6 +222,12 @@ export function DemoObservationInbox({
       >
         {t("demoDigestPreview")}
       </button>
+      {detail?.status === "loading" && (
+        <p role="status">{t("demoInboxDetailChecking")}</p>
+      )}
+      {detail?.status === "unavailable" && (
+        <p role="status">{t("demoInboxDetailUnavailable")}</p>
+      )}
       {loading ? (
         <p role="status">{t("demoWorksLoading")}</p>
       ) : inbox === null ? (
@@ -180,6 +241,7 @@ export function DemoObservationInbox({
               <select
                 value={source}
                 onChange={(event) => {
+                  closeDetail();
                   setShowDigest(false);
                   setSource(event.currentTarget.value);
                 }}
@@ -201,6 +263,7 @@ export function DemoObservationInbox({
               <select
                 value={kind ?? ""}
                 onChange={(event) => {
+                  closeDetail();
                   setShowDigest(false);
                   const value = event.currentTarget.value;
                   setKind(
@@ -221,6 +284,7 @@ export function DemoObservationInbox({
                 type="checkbox"
                 checked={includeUnmonitored}
                 onChange={(event) => {
+                  closeDetail();
                   setShowDigest(false);
                   setIncludeUnmonitored(event.currentTarget.checked);
                 }}
@@ -232,6 +296,7 @@ export function DemoObservationInbox({
                 type="checkbox"
                 checked={unreadOnly}
                 onChange={(event) => {
+                  closeDetail();
                   setShowDigest(false);
                   setUnreadOnly(event.currentTarget.checked);
                 }}
@@ -382,6 +447,59 @@ export function DemoObservationInbox({
                         {schedule(item.after)}
                       </p>
                     )}
+                    {state !== undefined && (
+                      <button
+                        type="button"
+                        className="link"
+                        aria-expanded={
+                          detail?.status === "open" && detail.id === state.id
+                        }
+                        disabled={marking || detail?.status === "loading"}
+                        onClick={() => void openDetail(state.id)}
+                      >
+                        {detail?.status === "open" && detail.id === state.id
+                          ? t("demoInboxDetailClose")
+                          : t("demoInboxDetailOpen")}
+                      </button>
+                    )}
+                    {state !== undefined &&
+                      detail?.status === "open" &&
+                      detail.id === state.id && (
+                        <section
+                          className="demo-calendar-day"
+                          aria-label={t("demoInboxDetailTitle")}
+                        >
+                          <h3>{item.title}</h3>
+                          <dl>
+                            <dt>{t("demoSource")}</dt>
+                            <dd>{item.source}</dd>
+                            {item.season !== null && item.episode !== null && (
+                              <>
+                                <dt>{t("demoInboxDetailEpisode")}</dt>
+                                <dd>
+                                  S{String(item.season).padStart(2, "0")}E
+                                  {String(item.episode).padStart(2, "0")}
+                                </dd>
+                              </>
+                            )}
+                            <dt>{t("demoInboxType")}</dt>
+                            <dd>{kinds[item.kind]}</dd>
+                            {item.kind === "schedule-changed" && (
+                              <>
+                                <dt>{t("demoInboxDetailBefore")}</dt>
+                                <dd>{schedule(item.before)}</dd>
+                                <dt>{t("demoInboxDetailAfter")}</dt>
+                                <dd>{schedule(item.after)}</dd>
+                              </>
+                            )}
+                          </dl>
+                          <p>
+                            {item.kind === "file-appeared"
+                              ? t("demoInboxDetailFileBasis")
+                              : t("demoInboxDetailScheduleBasis")}
+                          </p>
+                        </section>
+                      )}
                     {state !== undefined &&
                       (state.read ? (
                         <p>{t("demoInboxRead")}</p>

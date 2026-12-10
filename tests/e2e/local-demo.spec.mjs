@@ -3998,6 +3998,38 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     expect(adminMarks.marks).toHaveLength(3);
     expect(adminMarks.marks.every(({ read }) => read === false)).toBe(true);
     await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
+    const detailArea = (target) =>
+      panel(target).getByRole("region", { name: "Détail de l’observation" });
+    const detailsUnavailable =
+      "Ce détail n’est plus disponible dans le dernier relevé.";
+    const detailsButton = (target, rowKind) =>
+      items(target)
+        .filter({ hasText: rowKind })
+        .getByRole("button", { name: "Voir le détail" });
+    const checkedDetail = page.waitForResponse(
+      (response) =>
+        response.url() === readPath && response.request().method() === "GET",
+    );
+    await detailsButton(page, "Horaire modifié").click();
+    expect((await checkedDetail).status()).toBe(200);
+    await expect(detailArea(page)).toContainText("Annonce précédente");
+    await expect(detailArea(page)).toContainText("Nouvelle annonce");
+    await expect(detailArea(page)).toContainText("sonarr-east");
+    await expect(detailArea(page)).toContainText("S01E02");
+    await expect(
+      detailArea(page).locator("time[datetime='2026-12-13']"),
+    ).toBeVisible();
+    await expect(panel(page)).toContainText("Non lues dans cette vue: 3");
+    await expect(
+      items(page)
+        .filter({ hasText: "Horaire modifié" })
+        .getByRole("button", { name: "Fermer le détail" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await items(page)
+      .filter({ hasText: "Horaire modifié" })
+      .getByRole("button", { name: "Fermer le détail" })
+      .click();
+    await expect(detailArea(page)).toHaveCount(0);
     const filterSource = panel(page).getByRole("combobox", { name: "Source" });
     const onlyUnread = panel(page).getByRole("checkbox", {
       name: "Non lues seulement",
@@ -4273,6 +4305,12 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       ).status(),
     ).toBe(204);
     expect((await postMark(observerId, observerMarks.csrf)).status()).toBe(404);
+    await detailsButton(limited, "Horaire modifié").click();
+    await expect(
+      panel(limited).getByText(detailsUnavailable, { exact: true }),
+    ).toBeVisible();
+    await expect(detailArea(limited)).toHaveCount(0);
+    await expect(items(limited)).toHaveCount(0);
     await simulateButton.click();
     await expect(simulatedSlot.getByRole("status")).toHaveText(
       "Simulation indisponible. Aucun récapitulatif produit.",
@@ -4327,14 +4365,24 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       items: [],
     });
 
-    await nav(page, "Instances").click();
-    const repeated = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" && response.url() === health,
-    );
-    await nav(page, "Simuler un relevé avec changements").click();
-    expect((await repeated).status()).toBe(204);
-    await nav(page, "Notifications").click();
+    const healthState = await (await page.request.get(health)).json();
+    expect(
+      (
+        await page.request.post(health, {
+          headers: {
+            Origin: demo.url,
+            "X-ArrPilot-Csrf": healthState.refreshToken,
+          },
+          data: { scenario: "calendar-inbox" },
+        })
+      ).status(),
+    ).toBe(204);
+    // The old row is still on screen after another request advances the pair.
+    await detailsButton(page, "Horaire modifié").click();
+    await expect(
+      panel(page).getByText(detailsUnavailable, { exact: true }),
+    ).toBeVisible();
+    await expect(detailArea(page)).toHaveCount(0);
     await panel(page)
       .getByRole("combobox", { name: "Source" })
       .selectOption("sonarr-east");
