@@ -7,15 +7,19 @@ import {
   type DemoCalendar,
   type DemoDigestPreference,
 } from "@arrpilot/core";
+import {
+  createMemoryDemoDigestOccurrenceStore,
+  demoDigestOwnerCapacity,
+  type DemoDigestOccurrenceStore,
+} from "./demo-digest-occurrence-store.js";
 
 /** Ephemeral fixture preferences. There is deliberately no scheduling contract. */
 export function createDemoDigestPreferences(
   readCalendar: (owner: string) => Promise<DemoCalendar | null>,
   simulationClock: () => number,
+  receipts: DemoDigestOccurrenceStore = createMemoryDemoDigestOccurrenceStore(),
 ) {
   const values = new Map<string, DemoDigestPreference>();
-  // Keep only occurrence identities, not the contents of any recap.
-  const simulated = new Map<string, Set<string>>();
   async function calendarFor(owner: string) {
     if (owner.length === 0 || owner.length > 128) return null;
     return readDemoCalendar(await readCalendar(owner));
@@ -45,15 +49,13 @@ export function createDemoDigestPreferences(
       });
       if (inbox.coverage !== "complete")
         return { status: "unavailable" } as const;
-      const slots = simulated.get(owner) ?? new Set<string>();
       const at = projection.nextAt;
-      if (slots.has(at)) return { status: "already-simulated", at } as const;
-      // The fixture is finite. Do not evict a receipt and allow a replay.
-      if (slots.size >= 32) return { status: "unavailable" } as const;
       const { total } = summarizeDemoObservationDigest(inbox, 0);
       if (total === null) return { status: "unavailable" } as const;
-      slots.add(at);
-      simulated.set(owner, slots);
+      const receipt = receipts.claim(owner, at);
+      if (receipt === "already-simulated")
+        return { status: receipt, at } as const;
+      if (receipt === "unavailable") return { status: receipt } as const;
       return { status: "simulated", at, total } as const;
     },
     async read(owner: string) {
@@ -81,7 +83,7 @@ export function createDemoDigestPreferences(
       if (
         sources === null ||
         !sources.includes(preference.source) ||
-        (values.size >= 8 && !values.has(owner))
+        (values.size >= demoDigestOwnerCapacity && !values.has(owner))
       )
         return null;
       values.set(owner, preference);

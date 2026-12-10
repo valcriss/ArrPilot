@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 
 const script = "apps/server/test/local-demo-harness.mjs";
 
-test("the opt-in SQLite calendar demo retains only current feeds after reopening", async ({
+test("opt-in SQLite retains digest receipts and current calendar feeds after reopening", async ({
   page,
   request,
 }) => {
@@ -32,10 +32,9 @@ test("the opt-in SQLite calendar demo retains only current feeds after reopening
       child.send("reopen-fixture-calendar-store");
       expect(await result).toEqual(["fixture-calendar-store-reopened"]);
     }
-    const observer = demo.fixtureObserver;
     await page.goto(demo.url);
-    await page.getByLabel("Adresse e-mail").fill(observer.email);
-    await page.getByLabel("Mot de passe").fill(observer.password);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
     await page.getByRole("button", { name: "Continuer" }).click();
     await page.getByLabel("Code de vérification").fill(
       execFileSync(process.execPath, [script, "--code"], {
@@ -43,6 +42,66 @@ test("the opt-in SQLite calendar demo retains only current feeds after reopening
       }).trim(),
     );
     await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    const changes = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url() === demo.url + "/api/v1/demo/library/health",
+    );
+    await page
+      .getByRole("button", {
+        name: "Simuler un relevé avec changements",
+        exact: true,
+      })
+      .click();
+    expect((await changes).status()).toBe(204);
+    await page
+      .getByRole("button", { name: "Notifications", exact: true })
+      .click();
+    const settings = page.getByRole("region", {
+      name: "Préférences du récapitulatif",
+    });
+    await settings
+      .getByRole("button", { name: "Ouvrir les préférences", exact: true })
+      .click();
+    await settings
+      .getByRole("combobox", { name: "Source" })
+      .selectOption("sonarr-east");
+    await settings
+      .getByRole("combobox", { name: "Type d’observation" })
+      .selectOption("schedule-changed");
+    await settings
+      .getByRole("combobox", { name: "Fréquence souhaitée" })
+      .selectOption("weekly");
+    await settings.getByLabel("Heure souhaitée").fill("07:45");
+    await settings
+      .getByRole("combobox", { name: "Fuseau des heures" })
+      .selectOption("UTC");
+    await settings
+      .getByRole("button", { name: "Enregistrer les préférences" })
+      .click();
+    const slot = settings.getByRole("group", {
+      name: "Échéance simulée du récapitulatif",
+    });
+    const simulate = slot.getByRole("button", {
+      name: "Simuler l’échéance enregistrée",
+    });
+    await simulate.click();
+    await expect(slot.getByRole("status")).toHaveText(
+      "Simulation terminée. Total observé : 1. Rien n’a été envoyé.",
+    );
+    await reopen();
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Notifications", exact: true })
+      .click();
+    await settings
+      .getByRole("button", { name: "Ouvrir les préférences", exact: true })
+      .click();
+    await simulate.click();
+    await expect(slot.getByRole("status")).toHaveText(
+      "Échéance déjà simulée pour ce compte.",
+    );
     await page.getByRole("button", { name: "Agenda", exact: true }).click();
 
     const panel = page.getByRole("region", { name: "Flux iCal de démo" });
@@ -52,6 +111,9 @@ test("the opt-in SQLite calendar demo retains only current feeds after reopening
         .click();
     const row = panel.getByRole("listitem").filter({ hasText: "sonarr-east" });
     await open();
+    await panel
+      .getByRole("combobox", { name: "Source" })
+      .selectOption("sonarr-east");
     await panel
       .getByRole("combobox", { name: "Horizon (jours)" })
       .selectOption("180");

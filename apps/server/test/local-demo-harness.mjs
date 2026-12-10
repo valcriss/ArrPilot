@@ -26,6 +26,7 @@ import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createSqliteDemoCalendarFeedStore } from "../dist/infrastructure/demo-calendar-feed-sqlite.js";
 import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private-calendar-feed.js";
 import { createDemoDigestPreferences } from "../dist/application/demo-digest-preferences.js";
+import { createSqliteDemoDigestOccurrenceStore } from "../dist/infrastructure/demo-digest-occurrence-sqlite.js";
 import { createDemoObservationReadState } from "../dist/application/demo-observation-read-state.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
@@ -81,8 +82,10 @@ function openCalendarStorageFixture(cleanup) {
   const file = join(directory, "feeds.sqlite");
   let database;
   let activeStore;
+  let activeReceipts;
   function close() {
     activeStore = undefined;
+    activeReceipts = undefined;
     database?.close();
     database = undefined;
   }
@@ -97,10 +100,16 @@ function openCalendarStorageFixture(cleanup) {
     close();
     database = new DatabaseSync(file);
     activeStore = createSqliteDemoCalendarFeedStore(database);
+    activeReceipts = createSqliteDemoDigestOccurrenceStore(database);
   }
   reopen();
   return {
     reopen,
+    receipts: {
+      claim(owner, at) {
+        return activeReceipts?.claim(owner, at) ?? "unavailable";
+      },
+    },
     store: {
       transact(raw, operation) {
         if (activeStore === undefined)
@@ -796,8 +805,10 @@ async function serveFixture({
             readCalendar,
             observationReadState:
               createDemoObservationReadState(readCalendarPair),
-            digestPreferences: createDemoDigestPreferences(readCalendar, () =>
-              Date.UTC(2026, 11, 10, 13, 15),
+            digestPreferences: createDemoDigestPreferences(
+              readCalendar,
+              () => Date.UTC(2026, 11, 10, 13, 15),
+              calendarPersistence?.receipts,
             ),
             calendarFeeds: createDemoPrivateCalendarFeeds({
               readCalendar,
