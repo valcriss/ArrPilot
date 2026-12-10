@@ -8,6 +8,7 @@ import {
   resolveDemoCalendarPeriod,
   maxDemoCalendarPeriodOffset,
   filterDemoCalendar,
+  listDemoCalendarSeries,
   isDemoCalendarRange,
   type DemoCalendar,
   type DemoCalendarKind,
@@ -16,7 +17,7 @@ import {
   type DemoCalendarPeriod,
   type DemoCalendarEvent,
 } from "@arrpilot/core";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DemoCalendarExport, fetchDemoCalendar } from "./demo-calendar-export";
 import { DemoCalendarFeeds } from "./demo-calendar-feeds";
 import { DemoCalendarStatistics } from "./demo-calendar-statistics";
@@ -80,6 +81,8 @@ function Agenda({
   locale: Locale;
 }) {
   const [source, setSource] = useState("");
+  const [series, setSeries] = useState<{ source: string; mediaId: number }>();
+  const seriesCatalog = useMemo(() => listDemoCalendarSeries(report), [report]);
   const [timeZone, setTimeZone] =
     useState<DemoCalendarTimeZone>("Europe/Paris");
   const [kind, setKind] = useState<DemoCalendarKind | undefined>();
@@ -100,8 +103,17 @@ function Agenda({
     calendarPeriod ?? (mode === "custom" ? custom : { from: "", to: "" });
   const invalidRange = !isDemoCalendarRange(from || undefined, to || undefined);
   const missingDates = mode === "custom" && from === "" && to === "";
+  const seriesOptions = seriesCatalog.filter(
+    (option) =>
+      (source === "" || option.source === source) &&
+      (includeUnmonitored || option.monitored),
+  );
+  const seriesKey = (option: { source: string; mediaId: number }) =>
+    option.source + ":" + option.mediaId;
+  const selectedSeries = series === undefined ? "" : seriesKey(series);
   const selection = {
-    source: source || undefined,
+    source: series?.source ?? (source || undefined),
+    seriesId: series?.mediaId,
     kind,
     milestone,
     from: from || undefined,
@@ -253,9 +265,20 @@ function Agenda({
           {t("demoSource")}{" "}
           <select
             value={source}
-            onChange={(event) => setSource(event.currentTarget.value)}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              setSource(next);
+              if (series !== undefined && next !== "" && next !== series.source)
+                setSeries(undefined);
+            }}
           >
             <option value="">{t("demoAllSources")}</option>
+            {source !== "" &&
+              !report.sources.some(({ id }) => id === source) && (
+                <option value={source}>
+                  {t("demoInboxSourceUnavailable")}
+                </option>
+              )}
             {report.sources.map(({ id }) => (
               <option key={id}>{id}</option>
             ))}
@@ -268,6 +291,7 @@ function Agenda({
             onChange={(event) => {
               const value = event.currentTarget.value;
               setKind(demoCalendarKinds.find((item) => item === value));
+              if (value !== "" && value !== "broadcast") setSeries(undefined);
             }}
           >
             <option value="">{t("demoMissingAny")}</option>
@@ -278,6 +302,40 @@ function Agenda({
             ))}
           </select>
         </label>
+        {(kind === undefined || kind === "broadcast") && (
+          <label>
+            {t("demoCalendarSeries")}{" "}
+            <select
+              value={selectedSeries}
+              onChange={(event) => {
+                const id = event.currentTarget.value;
+                const found = seriesOptions.find(
+                  (option) => seriesKey(option) === id,
+                );
+                setSeries(
+                  found === undefined
+                    ? undefined
+                    : { source: found.source, mediaId: found.mediaId },
+                );
+              }}
+            >
+              <option value="">{t("demoCalendarAllSeries")}</option>
+              {selectedSeries !== "" &&
+                !seriesOptions.some(
+                  (option) => seriesKey(option) === selectedSeries,
+                ) && (
+                  <option value={selectedSeries}>
+                    {t("demoCalendarSeriesUnavailable")}
+                  </option>
+                )}
+              {seriesOptions.map((option) => (
+                <option key={seriesKey(option)} value={seriesKey(option)}>
+                  {option.title} ({option.source} · #{option.mediaId})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           {t("demoCalendarMilestone")}{" "}
           <select

@@ -110,6 +110,7 @@ const output = z.strictObject({
 const query = z
   .strictObject({
     source: source.optional(),
+    seriesId: z.int().positive().max(2_147_483_647).optional(),
     kind: kind.optional(),
     milestone: z.enum(demoCalendarMilestones).optional(),
     from: day.optional(),
@@ -122,6 +123,15 @@ const query = z
       .optional(),
     includeUnmonitored: z.boolean().optional(),
   })
+  .refine(
+    ({ source, seriesId, kind }) =>
+      seriesId === undefined ||
+      (source !== undefined && (kind === undefined || kind === "broadcast")),
+    {
+      message:
+        "A native seriesId requires its Sonarr source and a compatible event kind.",
+    },
+  )
   .refine(({ from, to }) => isDemoCalendarRange(from, to), {
     message: "Start must not be after end.",
   })
@@ -288,7 +298,7 @@ export function registerDemoCalendar(
     "get_demo_calendar",
     {
       description:
-        "Read dated synthetic Sonarr broadcasts and Radarr releases visible to the account, with per-instance file and monitoring states. The date filter uses the announced day or an observed UTC day as fallback, not a local clock conversion. Broadcast UTC hour and announced day are separate per-instance evidence. Undated observations have a null date and do not match a date range. Period presets are relative to asOf (weeks start Monday); offset moves by that period unit. Do not mix a preset with from/to. Only monitored copies appear by default. A copy may include previousSchedule when its date or explicit UTC time changed between the last two consecutive complete observations. No last-known value is used across a gap. Filter milestone by premiere or explicit Sonarr finale type. seasonFiles is a separate single-instance inventory result; a past scheduled finale is not proof of actual transmission or of any file. Optional newFiles lists confirmed absent-to-present edges on the last pair of complete reads for visible copies. This is not a release date or download time. No real services or writes.",
+        "Read dated synthetic Sonarr broadcasts and Radarr releases visible to the account, with per-instance file and monitoring states. The date filter uses the announced day or an observed UTC day as fallback, not a local clock conversion. Broadcast UTC hour and announced day are separate per-instance evidence. Undated observations have a null date and do not match a date range. Period presets are relative to asOf (weeks start Monday); offset moves by that period unit. Do not mix a preset with from/to. Only monitored copies appear by default. A native seriesId selects broadcasts only from the required Sonarr source. A copy may include previousSchedule when its date or explicit UTC time changed between the last two consecutive complete observations. No last-known value is used across a gap. Filter milestone by premiere or explicit Sonarr finale type. seasonFiles is a separate single-instance inventory result; a past scheduled finale is not proof of actual transmission or of any file. Optional newFiles lists confirmed absent-to-present edges on the last pair of complete reads for visible copies. This is not a release date or download time. No real services or writes.",
       inputSchema: query,
       outputSchema: output,
       annotations: {

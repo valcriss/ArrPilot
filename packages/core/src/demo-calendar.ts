@@ -79,6 +79,7 @@ export type DemoCalendar = {
 };
 export type DemoCalendarFilter = {
   source?: string | undefined;
+  seriesId?: number | undefined;
   kind?: DemoCalendarKind | undefined;
   milestone?: DemoCalendarMilestone | undefined;
   from?: string | undefined;
@@ -337,20 +338,76 @@ export function isDemoCalendarRange(from?: string, to?: string): boolean {
   );
 }
 
+type CalendarSeries = {
+  source: string;
+  mediaId: number;
+  title: string;
+  monitored: boolean;
+};
+
+/** A native series number is meaningful only on its own Sonarr instance.
+ * Reject conflicting labels for the same pair rather than choosing a row. */
+export function listDemoCalendarSeries(report: DemoCalendar): CalendarSeries[] {
+  const available = new Set(
+    report.sources
+      .filter(({ kind, status }) => kind === "sonarr" && status === "available")
+      .map(({ id }) => id),
+  );
+  const options = new Map<string, CalendarSeries | null>();
+  for (const event of report.events) {
+    if (event.kind !== "broadcast") continue;
+    for (const { source, mediaId, title, monitored } of event.copies) {
+      if (!available.has(source)) continue;
+      const key = source + ":" + mediaId;
+      const existing = options.get(key);
+      if (existing?.title === title) existing.monitored ||= monitored;
+      else
+        options.set(
+          key,
+          existing === undefined ? { source, mediaId, title, monitored } : null,
+        );
+    }
+  }
+  return [...options.values()]
+    .flatMap((value) => (value === null ? [] : [value]))
+    .sort(
+      (a, b) =>
+        order(a.title, b.title) ||
+        order(a.source, b.source) ||
+        a.mediaId - b.mediaId,
+    );
+}
+
 export function filterDemoCalendar(
   report: DemoCalendar,
   {
     source,
     kind,
+    seriesId,
     milestone,
     from,
     to,
     includeUnmonitored,
   }: DemoCalendarFilter = {},
 ): DemoCalendar {
+  if (
+    seriesId !== undefined &&
+    (source === undefined ||
+      !integer(seriesId, 1, 2_147_483_647) ||
+      (kind !== undefined && kind !== "broadcast"))
+  )
+    return { asOf: report.asOf, sources: [], events: [] };
+  const knownSeries =
+    seriesId === undefined ||
+    listDemoCalendarSeries(report).some(
+      (option) => option.source === source && option.mediaId === seriesId,
+    );
   const sources = report.sources.filter(
     (row) =>
       (source === undefined || row.id === source) &&
+      (seriesId === undefined ||
+        (row.kind === "sonarr" &&
+          (knownSeries || row.status !== "available"))) &&
       (milestone === undefined || row.kind === "sonarr") &&
       (kind === undefined ||
         row.kind === (kind === "broadcast" ? "sonarr" : "radarr")),
@@ -361,6 +418,8 @@ export function filterDemoCalendar(
     events: report.events.flatMap((event) => {
       if (
         (kind !== undefined && event.kind !== kind) ||
+        (seriesId !== undefined &&
+          (!knownSeries || event.kind !== "broadcast")) ||
         (from !== undefined && (event.date === null || event.date < from)) ||
         (to !== undefined && (event.date === null || event.date > to))
       )
@@ -368,6 +427,7 @@ export function filterDemoCalendar(
       const copies = event.copies.filter(
         (copy) =>
           (source === undefined || copy.source === source) &&
+          (seriesId === undefined || copy.mediaId === seriesId) &&
           (includeUnmonitored === true || copy.monitored) &&
           (milestone === undefined ||
             (milestone === "premiere"

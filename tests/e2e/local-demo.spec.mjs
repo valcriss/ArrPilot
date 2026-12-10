@@ -3378,6 +3378,61 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       ),
     ).toBeVisible();
 
+    await panel
+      .getByRole("combobox", { name: "Type d’événement" })
+      .selectOption("");
+    await period
+      .getByRole("button", { name: "Toutes les dates", exact: true })
+      .click();
+    const seriesChoice = (agenda) =>
+      agenda.getByRole("combobox", { name: "Série", exact: true });
+    await seriesChoice(panel).selectOption("sonarr-east:21");
+    const scopedSeries = { source: "sonarr-east", seriesId: 21 };
+    const exactSeries = (await mcp(scopedSeries)).structuredContent;
+    expect(exactSeries.events.length).toBeGreaterThan(0);
+    expect(
+      exactSeries.events
+        .flatMap(({ copies }) => copies)
+        .every(
+          (copy) =>
+            copy.source === "sonarr-east" &&
+            copy.mediaId === 21 &&
+            copy.title === "Les Archives de l’Est",
+        ),
+    ).toBe(true);
+    const sameNumber = (await mcp({ ...scopedSeries, source: "sonarr-main" }))
+      .structuredContent;
+    expect(sameNumber.events.flatMap(({ copies }) => copies)).toContainEqual(
+      expect.objectContaining({
+        source: "sonarr-main",
+        mediaId: 21,
+        title: "Latitude Zéro",
+      }),
+    );
+    expect(
+      (await statistics(scopedSeries)).structuredContent.totals.events,
+    ).toBe(exactSeries.events.length);
+    await expect(
+      recapPanel
+        .locator("dl > div")
+        .filter({ hasText: "Événements regroupés" })
+        .locator("dd"),
+    ).toHaveText(String(exactSeries.events.length));
+    const seriesDownload = page.waitForEvent("download");
+    await exportButton(panel).click();
+    const seriesFile = (
+      await readDownloadedFile(await (await seriesDownload).path(), "utf8")
+    ).replaceAll("\r\n ", "");
+    expect(seriesFile).toContain("Les Archives de l’Est");
+    expect(seriesFile).not.toMatch(/sonarr-main|Latitude Zéro|radarr/u);
+    for (const bad of [
+      { seriesId: 21 },
+      { ...scopedSeries, kind: "digital" },
+      { ...scopedSeries, seriesId: 0 },
+    ])
+      expect((await mcp(bad))?.structuredContent).toBeUndefined();
+    await seriesChoice(panel).selectOption("");
+
     observerContext = await browser.newContext({
       timezoneId: "America/Los_Angeles",
     });
@@ -3812,6 +3867,10 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       allNew.newFiles.slice(1),
     );
 
+    await seriesChoice(observerPanel).selectOption("sonarr-east:21");
+    expect(
+      (await mcp(scopedSeries, observer)).structuredContent.events.length,
+    ).toBeGreaterThan(0);
     const draftApi = demo.url + "/api/v1/demo/instance-drafts";
     const { csrf } = await (await page.request.get(draftApi)).json();
     expect(
@@ -3858,6 +3917,19 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     await expect(recap(observerPanel)).not.toContainText(
       "Événements regroupés",
     );
+    await expect(seriesChoice(observerPanel)).toHaveValue("sonarr-east:21");
+    await expect(
+      seriesChoice(observerPanel).getByRole("option", {
+        name: "Série indisponible dans cette vue",
+        exact: true,
+      }),
+    ).toHaveCount(1);
+    expect((await mcp(scopedSeries, observer)).structuredContent).toEqual({
+      asOf: "2026-12-09",
+      sources: [],
+      events: [],
+    });
+
     expect((await statistics({}, observer)).structuredContent).toEqual({
       asOf: "2026-12-09",
       coverage: "no-sources",

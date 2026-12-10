@@ -3,10 +3,12 @@ import {
   annotateDemoCalendarChanges,
   filterDemoCalendar,
   isDemoCalendarRange,
+  listDemoCalendarSeries,
   projectDemoCalendar,
   readDemoCalendar,
   type DemoCalendar,
 } from "./demo-calendar.js";
+import { summarizeDemoCalendar } from "./demo-calendar-statistics.js";
 import type { DemoWorkCopy } from "./demo-library-identity.js";
 import type { DemoLibraryResult } from "./demo-library.js";
 
@@ -474,4 +476,80 @@ test("milestones are matched by authorized copy, with no inference from the last
       }),
     ).toBeNull();
   }
+});
+
+test("an agenda series is selected by source and native number, never a film or another copy", () => {
+  const snapshot = projectDemoCalendar(library, observation, "2026-03-29");
+  expect(listDemoCalendarSeries(snapshot)).toContainEqual({
+    source: "sonarr-east",
+    mediaId: 21,
+    title: "Latitude",
+    monitored: true,
+  });
+  const result = filterDemoCalendar(snapshot, {
+    source: "sonarr-east",
+    seriesId: 21,
+  });
+  expect(result.events).toHaveLength(1);
+  expect(result.events[0]?.copies.map(({ source }) => source)).toEqual([
+    "sonarr-east",
+  ]);
+  expect(result.events[0]?.kind).toBe("broadcast");
+  const emptyRange = filterDemoCalendar(snapshot, {
+    source: "sonarr-east",
+    seriesId: 21,
+    from: "2026-03-30",
+  });
+  expect(summarizeDemoCalendar(emptyRange)).toMatchObject({
+    coverage: "complete",
+    totals: { events: 0 },
+  });
+  const unavailable = filterDemoCalendar(snapshot, {
+    source: "sonarr-offline",
+    seriesId: 21,
+  });
+  expect(summarizeDemoCalendar(unavailable)).toMatchObject({
+    coverage: "unavailable",
+    totals: null,
+  });
+  for (const selection of [
+    { seriesId: 21 },
+    { source: "sonarr-east", seriesId: 0 },
+    { source: "sonarr-east", seriesId: 99 },
+    { source: "radarr-east", seriesId: 21 },
+    { source: "sonarr-east", seriesId: 21, kind: "digital" as const },
+  ])
+    expect(filterDemoCalendar(snapshot, selection)).toEqual({
+      asOf: snapshot.asOf,
+      sources: [],
+      events: [],
+    });
+});
+
+test("conflicting titles for one native series omit its option and refuse selection", () => {
+  const snapshot = projectDemoCalendar(library, observation, "2026-03-29");
+  const east = snapshot.events
+    .flatMap(({ copies }) => copies)
+    .find(({ source }) => source === "sonarr-east");
+  if (east === undefined) throw new Error("Missing series fixture");
+  snapshot.events.push({
+    id: "conflict",
+    kind: "broadcast",
+    date: "2026-03-31",
+    season: 1,
+    episode: 3,
+    copies: [{ ...east, title: "Autre titre" }],
+  });
+  expect(
+    listDemoCalendarSeries(snapshot).some(
+      ({ source }) => source === "sonarr-east",
+    ),
+  ).toBe(false);
+  expect(
+    filterDemoCalendar(snapshot, { source: "sonarr-east", seriesId: 21 }),
+  ).toEqual({
+    asOf: snapshot.asOf,
+    sources: [],
+    events: [],
+  });
 });
