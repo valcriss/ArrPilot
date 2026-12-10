@@ -10,6 +10,8 @@ import {
   demoScheduleDateOrigins,
   demoSourceIdPattern,
   filterDemoCalendar,
+  demoCalendarCoverageStates,
+  summarizeDemoCalendar,
   isDay,
   isDemoBroadcastInstant,
   isDemoCalendarRange,
@@ -80,74 +82,141 @@ const output = z.strictObject({
     .max(maxDemoCalendarEvents),
 });
 
+const query = z
+  .strictObject({
+    source: source.optional(),
+    kind: kind.optional(),
+    milestone: z.enum(demoCalendarMilestones).optional(),
+    from: day.optional(),
+    to: day.optional(),
+    period: z.enum(demoCalendarPeriods).optional(),
+    offset: z
+      .int()
+      .min(-maxDemoCalendarPeriodOffset)
+      .max(maxDemoCalendarPeriodOffset)
+      .optional(),
+    includeUnmonitored: z.boolean().optional(),
+  })
+  .refine(({ from, to }) => isDemoCalendarRange(from, to), {
+    message: "Start must not be after end.",
+  })
+  .refine(
+    ({ from, to, period, offset }) =>
+      period === undefined
+        ? offset === undefined
+        : from === undefined && to === undefined,
+    {
+      message:
+        "A period cannot combine with explicit dates, and offset requires a period.",
+    },
+  );
+
+const count = z.int().nonnegative();
+const statsOutput = z.strictObject({
+  asOf: day,
+  coverage: z.enum(demoCalendarCoverageStates),
+  totals: z
+    .strictObject({
+      events: count,
+      copies: count,
+      upcomingEvents: count,
+      unknownDateEvents: count,
+      changedEvents: count,
+      changedCopies: count,
+    })
+    .nullable(),
+  sources: z
+    .array(
+      z.strictObject({
+        id: source,
+        kind: z.enum(["sonarr", "radarr"]),
+        status: z.enum(demoCalendarSourceStates),
+        counts: z
+          .strictObject({
+            copies: count,
+            upcomingCopies: count,
+            unknownDateCopies: count,
+            changedCopies: count,
+          })
+          .nullable(),
+      }),
+    )
+    .max(maxDemoSources),
+});
+
+function toolError(text: string) {
+  return { isError: true, content: [{ type: "text" as const, text }] };
+}
+function asResult<T extends Record<string, unknown>>(value: T) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(value) }],
+    structuredContent: value,
+  };
+}
+
 export function registerDemoCalendar(
   server: McpServer,
   read: () => DemoCalendar | null | Promise<DemoCalendar | null>,
 ) {
+  async function selected({
+    period,
+    offset,
+    ...filter
+  }: z.infer<typeof query>) {
+    const observed = await read();
+    if (observed === null)
+      return { error: "Demo calendar unavailable." } as const;
+    const range =
+      period === undefined
+        ? {}
+        : resolveDemoCalendarPeriod(observed.asOf, period, offset);
+    if (range === null)
+      return { error: "Demo calendar period unavailable." } as const;
+    return {
+      snapshot: filterDemoCalendar(observed, { ...filter, ...range }),
+    } as const;
+  }
+  const annotations = {
+    readOnlyHint: true,
+    destructiveHint: false,
+    openWorldHint: false,
+  };
   server.registerTool(
     "get_demo_calendar",
     {
       description:
         "Read dated synthetic Sonarr broadcasts and Radarr releases visible to the account, with per-instance file and monitoring states. The date filter uses the announced day or an observed UTC day as fallback, not a local clock conversion. Broadcast UTC hour and announced day are separate per-instance evidence. Undated observations have a null date and do not match a date range. Period presets are relative to asOf (weeks start Monday); offset moves by that period unit. Do not mix a preset with from/to. Only monitored copies appear by default. A copy may include previousSchedule when its date or explicit UTC time changed between the last two consecutive complete observations. No last-known value is used across a gap. Filter milestone by premiere or explicit Sonarr finale type. seasonFiles is a separate single-instance inventory result; a past scheduled finale is not proof of actual transmission or of any file. No real services or writes.",
-      inputSchema: z
-        .strictObject({
-          source: source.optional(),
-          kind: kind.optional(),
-          milestone: z.enum(demoCalendarMilestones).optional(),
-          from: day.optional(),
-          to: day.optional(),
-          period: z.enum(demoCalendarPeriods).optional(),
-          offset: z
-            .int()
-            .min(-maxDemoCalendarPeriodOffset)
-            .max(maxDemoCalendarPeriodOffset)
-            .optional(),
-          includeUnmonitored: z.boolean().optional(),
-        })
-        .refine(({ from, to }) => isDemoCalendarRange(from, to), {
-          message: "Start must not be after end.",
-        })
-        .refine(
-          ({ from, to, period, offset }) =>
-            period === undefined
-              ? offset === undefined
-              : from === undefined && to === undefined,
-          {
-            message:
-              "A period cannot combine with explicit dates, and offset requires a period.",
-          },
-        ),
+      inputSchema: query,
       outputSchema: output,
       annotations: {
+        ...annotations,
         title: "Read synthetic release and broadcast agenda",
-        readOnlyHint: true,
-        destructiveHint: false,
-        openWorldHint: false,
       },
     },
-    async ({ period, offset, ...filter }) => {
-      const observed = await read();
-      if (observed === null)
-        return {
-          isError: true,
-          content: [{ type: "text", text: "Demo calendar unavailable." }],
-        };
-      const range =
-        period === undefined
-          ? {}
-          : resolveDemoCalendarPeriod(observed.asOf, period, offset);
-      if (range === null)
-        return {
-          isError: true,
-          content: [
-            { type: "text", text: "Demo calendar period unavailable." },
-          ],
-        };
-      const snapshot = filterDemoCalendar(observed, { ...filter, ...range });
-      return {
-        content: [{ type: "text", text: JSON.stringify(snapshot) }],
-        structuredContent: snapshot,
-      };
+    async (input) => {
+      const result = await selected(input);
+      return result.snapshot === undefined
+        ? toolError(result.error)
+        : asResult(result.snapshot);
+    },
+  );
+  server.registerTool(
+    "get_demo_calendar_statistics",
+    {
+      description:
+        "Summarize the same authorized, filtered synthetic agenda as get_demo_calendar. Events are grouped rows; copies count source rows. Upcoming means a calendar day strictly after asOf. Unknown dates only count if included in the selection. Changes are observations in the last two complete reads, not lifetime history. Partial coverage reports observed counts only; unavailable sources and a selection with no readable sources report null, not zero. No real services or writes.",
+      inputSchema: query,
+      outputSchema: statsOutput,
+      annotations: {
+        ...annotations,
+        title: "Summarize the synthetic agenda selection",
+      },
+    },
+    async (input) => {
+      const result = await selected(input);
+      return result.snapshot === undefined
+        ? toolError(result.error)
+        : asResult(summarizeDemoCalendar(result.snapshot));
     },
   );
 }

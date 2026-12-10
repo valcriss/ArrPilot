@@ -546,6 +546,20 @@ sans abonnement iCal, notifications, historique des dates ni connexion réelle.
 
 ### Export ponctuel
 
+Le **Récapitulatif de la sélection** suit les mêmes filtres que l’agenda.
+Un événement regroupé compte une fois, même si plusieurs sources le
+déclarent. Une copie est la ligne d’une source pour cet événement, pas
+un fichier. « À venir » signifie après le jour du scénario ; une date
+inconnue ne compte que si la sélection l’inclut. Les changements
+comptés sont ceux observés entre les deux derniers relevés complets,
+pas un cumul. Le détail par source distingue un zéro quand la lecture
+est disponible d’une valeur indisponible. Toute lecture partielle est
+signalée ; sans source lisible, aucun total n’est calculé.
+
+**Relire l’agenda** renouvelle l’observation et les droits en conservant
+les filtres. En MCP, `get_demo_calendar_statistics` relit les droits à
+chaque appel et accepte exactement les filtres de `get_demo_calendar`.
+
 Le filtre **Étape de diffusion** isole les premières (numéro 1 d’une
 saison régulière) et les finales explicitement signalées par Sonarr. Le
 [champ natif de Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeResource.cs)

@@ -206,3 +206,9 @@ export {
   type DemoFinaleType,
   type DemoCalendarMilestone,
 } from "./demo-season-milestones.js";
+
+export {
+  demoCalendarCoverageStates,
+  summarizeDemoCalendar,
+  type DemoCalendarStatistics,
+} from "./demo-calendar-statistics.js";
