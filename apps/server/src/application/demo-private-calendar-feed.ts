@@ -151,6 +151,32 @@ export function createDemoPrivateCalendarFeeds({
       drop(feed);
       return true;
     },
+    async rotate(owner: string, id: string) {
+      if (!acceptedOwner(owner) || !idShape.test(id) || now() === null)
+        return null;
+      const feed = identities.get(id);
+      if (feed?.owner !== owner) return null;
+      const report = await observe(owner);
+      if (report === null || now() === null || identities.get(id) !== feed)
+        return null;
+      const sources = intersects(feed, report);
+      if (
+        sources.length === 0 ||
+        sources.some(({ status }) => status !== "available")
+      )
+        return null;
+
+      const secret = randomBytes(32).toString("base64url");
+      const digest = hash(secret);
+      if (credentials.has(digest)) return null;
+      // Swap synchronously after revalidating the old generation. An in-flight
+      // render or another concurrent rotation still holds the old object.
+      const replacement = { ...feed, digest };
+      credentials.delete(feed.digest);
+      credentials.set(digest, replacement);
+      identities.set(id, replacement);
+      return { ...metadata(replacement), secret };
+    },
     async render(secret: string) {
       if (
         typeof secret !== "string" ||

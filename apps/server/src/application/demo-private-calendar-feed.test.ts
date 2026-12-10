@@ -233,3 +233,83 @@ test("bounds fixture memory across concurrent issuance and reclaims expired slot
   expect(await feeds.list("owner-0")).toEqual([]);
   expect(await feeds.issue("owner-0", options)).not.toBeNull();
 });
+
+test("rotation keeps the original scope and deadline and invalidates concurrent old reads and replacements", async () => {
+  const waiters: Array<(value: DemoCalendar) => void> = [];
+  let block = false;
+  let snapshot = base;
+  let time = start;
+  const feeds = createDemoPrivateCalendarFeeds({
+    clock: () => time,
+    readCalendar: () =>
+      block ? new Promise((resolve) => waiters.push(resolve)) : snapshot,
+  });
+  const first = (await feeds.issue("owner", options))!;
+  expect(await feeds.rotate("other", first.id)).toBeNull();
+
+  time += 800;
+  snapshot = scoped([east, fresh], [...base.events, later]);
+  block = true;
+  const pendingRead = feeds.render(first.secret);
+  const rotate = feeds.rotate("owner", first.id);
+  const concurrent = feeds.rotate("owner", first.id);
+  expect(waiters).toHaveLength(3);
+  waiters[1]!(snapshot);
+  const replacement = (await rotate)!;
+  waiters[2]!(snapshot);
+  waiters[0]!(snapshot);
+  expect(await concurrent).toBeNull();
+  expect(await pendingRead).toBeNull();
+  block = false;
+
+  expect(replacement.secret === first.secret).toBe(false);
+  expect(replacement.id).toBe(first.id);
+  expect(replacement.selection).toEqual(first.selection);
+  expect(replacement.expiresAt).toBe(first.expiresAt);
+  expect(await feeds.render(first.secret)).toBeNull();
+  const accessible = await feeds.render(replacement.secret);
+  expect(accessible).toContain("L’Archive");
+  expect(accessible).not.toMatch(/Film Ouest|Film sous nouveau droit/u);
+  const listed = await feeds.list("owner");
+  expect(listed).toEqual([
+    { id: first.id, selection: options, expiresAt: start + day },
+  ]);
+  expect(JSON.stringify(listed).includes(replacement.secret)).toBe(false);
+  time = start + day;
+  expect(await feeds.render(replacement.secret)).toBeNull();
+  expect(await feeds.rotate("owner", first.id)).toBeNull();
+});
+
+test("rotation refuses if current access is lost or revocation or expiry wins while checking it", async () => {
+  let snapshot: DemoCalendar | null = base;
+  let delayed: Promise<DemoCalendar> | undefined;
+  let resume!: (value: DemoCalendar) => void;
+  let time = start;
+  const feeds = createDemoPrivateCalendarFeeds({
+    clock: () => time,
+    readCalendar: () => delayed ?? snapshot,
+  });
+  const revoked = (await feeds.issue("owner", options))!;
+  const expiring = (await feeds.issue("owner", options))!;
+  snapshot = scoped([fresh], [later]);
+  expect(await feeds.rotate("owner", revoked.id)).toBeNull();
+  snapshot = scoped([{ ...east, status: "unavailable" }, west]);
+  expect(await feeds.rotate("owner", revoked.id)).toBeNull();
+  snapshot = null;
+  expect(await feeds.rotate("owner", revoked.id)).toBeNull();
+  snapshot = base;
+  expect(await feeds.render(revoked.secret)).toContain("BEGIN:VCALENDAR");
+
+  delayed = new Promise((resolve) => {
+    resume = resolve;
+  });
+  const lost = feeds.rotate("owner", revoked.id);
+  const expired = feeds.rotate("owner", expiring.id);
+  expect(feeds.revoke("owner", revoked.id)).toBe(true);
+  time += day;
+  resume(base);
+  expect(await lost).toBeNull();
+  expect(await expired).toBeNull();
+  delayed = undefined;
+  expect(await feeds.list("owner")).toEqual([]);
+});

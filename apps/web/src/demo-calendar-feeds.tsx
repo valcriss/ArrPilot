@@ -129,7 +129,11 @@ function FeedManager({
   const [source, setSource] = useState("");
   const [horizon, setHorizon] = useState<Selection["horizonDays"]>(30);
   const [lifetime, setLifetime] = useState("1");
-  const [issued, setIssued] = useState<string | null>(null);
+  const [issued, setIssued] = useState<{
+    secret: string;
+    kind: "issue" | "rotate";
+  } | null>(null);
+  const [pendingRotation, setPendingRotation] = useState<string | null>(null);
   const [status, setStatus] = useState<"checked" | "revoked" | "error" | null>(
     null,
   );
@@ -176,6 +180,7 @@ function FeedManager({
     action:
       | { action: "issue"; selection: Selection }
       | { action: "revoke"; id: string }
+      | { action: "rotate"; id: string }
       | { action: "check" },
   ) {
     if (
@@ -188,6 +193,7 @@ function FeedManager({
     active.current = controller;
     setBusy(true);
     setStatus(null);
+    setPendingRotation(null);
     if (action.action !== "check") setIssued(null);
     try {
       if (action.action === "check") {
@@ -196,7 +202,7 @@ function FeedManager({
           ...noStore,
           credentials: "omit",
           signal: controller.signal,
-          headers: { Authorization: "Bearer " + issued },
+          headers: { Authorization: "Bearer " + issued.secret },
         });
         if (
           !response.ok ||
@@ -220,19 +226,31 @@ function FeedManager({
         body: JSON.stringify(action),
       });
       if (controller.signal.aborted) return;
-      if (action.action === "issue" && response.status === 201) {
+      if (
+        (action.action === "issue" && response.status === 201) ||
+        (action.action === "rotate" && response.status === 200)
+      ) {
         const value = fields(await response.json());
         const feed = readFeed(value);
         const secret = value?.secret;
         if (
           feed === null ||
+          (action.action === "rotate" && feed.id !== action.id) ||
           typeof secret !== "string" ||
           !tokenPattern.test(secret)
         )
           throw new Error("Invalid feed result");
         if (!controller.signal.aborted) {
-          setIssued(secret);
-          setListing({ ...listing, feeds: [...listing.feeds, feed] });
+          setIssued({ secret, kind: action.action });
+          setListing({
+            ...listing,
+            feeds:
+              action.action === "issue"
+                ? [...listing.feeds, feed]
+                : listing.feeds.map((item) =>
+                    item.id === feed.id ? feed : item,
+                  ),
+          });
         }
       } else if (action.action === "revoke" && response.status === 204) {
         setListing({
@@ -329,10 +347,17 @@ function FeedManager({
             <div
               className="demo-calendar-feed-receipt"
               role="group"
-              aria-label={t("demoFeedsCreated")}
+              aria-label={t(
+                issued.kind === "issue"
+                  ? "demoFeedsCreated"
+                  : "demoFeedsRotated",
+              )}
             >
+              {issued.kind === "rotate" && (
+                <p role="status">{t("demoFeedsRotatedNotice")}</p>
+              )}
               <p>{t("demoFeedsSecretOnce")}</p>
-              <code aria-label={t("demoFeedsSecret")}>{issued}</code>
+              <code aria-label={t("demoFeedsSecret")}>{issued.secret}</code>
               <div>
                 <button
                   type="button"
@@ -378,11 +403,47 @@ function FeedManager({
                   <button
                     type="button"
                     className="link"
+                    aria-expanded={pendingRotation === id}
+                    disabled={busy}
+                    onClick={() =>
+                      setPendingRotation(pendingRotation === id ? null : id)
+                    }
+                  >
+                    {t("demoFeedsRotate", { title: id.slice(0, 8) })}
+                  </button>
+                  <button
+                    type="button"
+                    className="link"
                     disabled={busy}
                     onClick={() => void act({ action: "revoke", id })}
                   >
                     {t("demoFeedsRevoke", { title: id.slice(0, 8) })}
                   </button>
+                  {pendingRotation === id && (
+                    <div
+                      className="demo-calendar-feed-receipt"
+                      role="group"
+                      aria-label={t("demoFeedsRotationConfirm")}
+                    >
+                      <p>{t("demoFeedsRotateWarning")}</p>
+                      <div>
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => void act({ action: "rotate", id })}
+                        >
+                          {t("demoFeedsRotateApply")}
+                        </button>
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => setPendingRotation(null)}
+                        >
+                          {t("demoFeedsRotateCancel")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

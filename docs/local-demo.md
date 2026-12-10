@@ -636,10 +636,14 @@ ou `--walkthrough`. Les routes suivantes sont absentes du serveur normal.
 Dans **Agenda**, ouvrir **Gérer les flux iCal**, sélectionner une
 source lisible et régler l’horizon et la durée de validité. Après création,
 **Vérifier la lecture locale** confirme l’accès sans télécharger de fichier ;
-le résultat de création est le seul endroit où le secret fictif apparaît.
+seuls les résultats de création ou de remplacement affichent le secret fictif.
 Fermer la gestion, changer de page ou masquer le résultat l’efface de la vue.
 **Mes flux** conserve les métadonnées et permet de révoquer un flux : une
-nouvelle lecture n’est alors plus possible. Aucun outil MCP ni client
+nouvelle lecture n’est alors plus possible. Pour garder le flux mais changer
+son secret, **Remplacer le secret du flux** demande une confirmation.
+Le résultat ne réaffiche que le nouveau secret ; l’ancien ne répond plus,
+même si une lecture n’avait pas encore terminé. L’identifiant, la sélection,
+les droits initiaux et la date d’expiration sont inchangés. Aucun outil MCP ni client
 calendrier externe ne gère le flux.
 
 Contrat HTTP testé par la démo :
@@ -648,10 +652,11 @@ Contrat HTTP testé par la démo :
   flux visibles du compte connecté et fournit un jeton CSRF propre à ces routes.
 - Un `POST` sur ce chemin demande la création avec `action: "issue"`
   et une `selection` (par exemple `source: "sonarr-east"`,
-  `horizonDays: 30`, `lifetimeDays: 1`), ou la révocation avec
-  `action: "revoke"` et l’`id`. Il faut la session, l’origine locale
-  exacte et l’en-tête `X-ArrPilot-Csrf`. Le secret n’est remis qu’à la
-  création et n’apparaît pas dans la liste.
+  `horizonDays: 30`, `lifetimeDays: 1`), le remplacement avec
+  `action: "rotate"` et l’`id`, ou la révocation avec `action: "revoke"`
+  et l’`id`. Il faut la session, l’origine locale exacte et l’en-tête
+  `X-ArrPilot-Csrf`. Le secret n’est remis qu’à la création ou au
+  remplacement, et n’apparaît pas dans la liste.
 - `GET /api/v1/demo/library/calendar-feed.ics` attend exclusivement
   `Authorization: Bearer <secret>`. Pas de secret dans l’URL ni le cookie.
   La réponse autorisée est un calendrier avec `Cache-Control: no-store`.
