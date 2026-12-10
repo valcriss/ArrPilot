@@ -3417,6 +3417,82 @@ test("the local agenda separates dates and files with the same Web and MCP scope
         headers: { Authorization: "Bearer " + secret },
         maxRedirects: 0,
       });
+    const feedsPanel = observerPanel.getByRole("region", {
+      name: "Flux iCal de démo",
+    });
+    const openFeeds = () =>
+      feedsPanel.getByRole("button", { name: "Gérer les flux iCal" }).click();
+    await openFeeds();
+    await expect(feedsPanel.getByText("Aucun flux accessible.")).toBeVisible();
+    const availableSources = feedsPanel.getByRole("combobox", {
+      name: "Source",
+    });
+    await expect(availableSources.getByRole("option")).toHaveCount(1);
+    await expect(availableSources).toHaveValue("sonarr-east");
+    await feedsPanel
+      .getByRole("combobox", { name: "Horizon (jours)" })
+      .selectOption("90");
+    await feedsPanel
+      .getByRole("spinbutton", { name: "Validité (jours)" })
+      .fill("2");
+    await feedsPanel.getByRole("button", { name: "Créer le flux" }).click();
+    const receipt = feedsPanel.getByRole("group", { name: "Flux créé" });
+    await expect(receipt).toBeVisible();
+    const secretCode = receipt.locator("code");
+    const localSecret = await secretCode.textContent();
+    expect(typeof localSecret === "string" && localSecret.length === 43).toBe(
+      true,
+    );
+    await receipt
+      .getByRole("button", { name: "Vérifier la lecture locale" })
+      .click();
+    await expect(receipt).toContainText(
+      "Lecture locale confirmée. Aucun fichier téléchargé.",
+    );
+    expect((await getFeed(localSecret)).status()).toBe(200);
+    await feedsPanel
+      .getByRole("button", { name: "Fermer la gestion des flux iCal" })
+      .click();
+    await expect(receipt).toHaveCount(0);
+    await openFeeds();
+    const manageRow = feedsPanel
+      .getByRole("listitem")
+      .filter({ hasText: "sonarr-east" });
+    await expect(manageRow).toContainText("Horizon (jours): 90");
+    expect((await feedsPanel.textContent()).includes(localSecret)).toBe(false);
+    expect(observerPage.url().includes(localSecret)).toBe(false);
+    expect(
+      await observerPage.evaluate(
+        (secret) =>
+          [globalThis.localStorage, globalThis.sessionStorage].some((store) =>
+            Object.values(store).some((value) => value.includes(secret)),
+          ),
+        localSecret,
+      ),
+    ).toBe(false);
+    await observerPage
+      .getByRole("button", { name: "Notifications", exact: true })
+      .click();
+    await expect(feedsPanel).toHaveCount(0);
+    await observerPage
+      .getByRole("button", { name: "Agenda", exact: true })
+      .click();
+    await openFeeds();
+    await expect(manageRow).toBeVisible();
+    await manageRow
+      .getByRole("button", { name: /^Révoquer le flux /u })
+      .click();
+    await expect(feedsPanel.getByText("Flux révoqué.")).toBeVisible();
+    await expect(feedsPanel.getByText("Aucun flux accessible.")).toBeVisible();
+    expect((await getFeed(localSecret)).status()).toBe(404);
+    await feedsPanel
+      .getByRole("button", { name: "Fermer la gestion des flux iCal" })
+      .click();
+    // Navigating away intentionally clears the agenda filters as well.
+    await observerPanel
+      .getByRole("checkbox", { name: "Inclure les contenus non surveillés" })
+      .check();
+
     const selection = {
       source: "sonarr-east",
       horizonDays: 30,

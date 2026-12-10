@@ -231,6 +231,32 @@ export default {
   demoCalendarTitle: "Diffusions et sorties",
   demoCalendarNote:
     "Une date annoncée ne prouve ni disponibilité commerciale ni import du fichier. Seules les heures observées sont affichées.",
+  demoFeedsTitle: "Flux iCal de démo",
+  demoFeedsNote:
+    "Uniquement sur ce serveur de démo. Aucun abonnement externe n’est créé.",
+  demoFeedsOpen: "Gérer les flux iCal",
+  demoFeedsClose: "Fermer la gestion des flux iCal",
+  demoFeedsNew: "Nouveau flux privé",
+  demoFeedsHorizon: "Horizon (jours)",
+  demoFeedsLifetime: "Validité (jours)",
+  demoFeedsCreate: "Créer le flux",
+  demoFeedsUnavailable: "Aucune source lisible pour créer un flux.",
+  demoFeedsBusy: "Vérification du flux de démo…",
+  demoFeedsError:
+    "Opération impossible. Ferme puis rouvre la gestion pour relire l’état.",
+  demoFeedsMine: "Mes flux",
+  demoFeedsEmpty: "Aucun flux accessible.",
+  demoFeedsGeneral: "Sélection générale",
+  demoFeedsExpires: "Expire le",
+  demoFeedsRevoke: "Révoquer le flux {{title}}",
+  demoFeedsRevoked: "Flux révoqué.",
+  demoFeedsCreated: "Flux créé",
+  demoFeedsSecret: "Secret du flux de démo",
+  demoFeedsSecretOnce:
+    "Ce secret fictif n’est affiché qu’ici, juste après la création. Fermer cette vue le masque définitivement.",
+  demoFeedsCheck: "Vérifier la lecture locale",
+  demoFeedsHideSecret: "Masquer le secret",
+  demoFeedsChecked: "Lecture locale confirmée. Aucun fichier téléchargé.",
   demoCalendarExport: "Exporter la sélection (.ics)",
   demoCalendarExportChecking: "Vérification des droits avant l’export…",
   demoCalendarExportStarted:
