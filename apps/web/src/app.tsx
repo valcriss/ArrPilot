@@ -13,7 +13,10 @@ import {
 import { DemoMissingMediaPanel } from "./demo-missing-films-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
-import { DemoCataloguePanel } from "./demo-series-panel";
+import {
+  DemoCataloguePanel,
+  type DemoSeriesSelection,
+} from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
 
 const pages = {
@@ -129,6 +132,10 @@ export function App({
   const [scenario, setScenario] = useState<Scenario>("normal");
   const [instance, setInstance] = useState("all");
   const [query, setQuery] = useState("");
+  const [episodeShortcut, setEpisodeShortcut] = useState<{
+    selection: DemoSeriesSelection;
+    revision: number;
+  }>();
   const content = useRef<HTMLElement>(null);
   const fixtureSeriesPage = sonarrFixture && page === "series";
   const fixtureMoviesPage = radarrFixture && page === "movies";
@@ -147,6 +154,7 @@ export function App({
   function go(next: Page) {
     setPage(next);
     setQuery("");
+    if (next !== page) setEpisodeShortcut(undefined);
     content.current?.focus();
   }
   function nav(caption: string, links: Page[]) {
@@ -395,7 +403,8 @@ export function App({
               )}
               {missingEpisodesFixture && fixtureSeriesPage && (
                 <DemoMissingMediaPanel
-                  key="missing-episodes"
+                  key={episodeShortcut?.revision ?? "missing-episodes"}
+                  initialSeries={episodeShortcut?.selection}
                   view="episodes"
                   t={t}
                 />
@@ -414,6 +423,17 @@ export function App({
                   kind={fixtureMoviesPage ? "movies" : "series"}
                   t={t}
                   query={query}
+                  onMissingEpisodes={
+                    missingEpisodesFixture &&
+                    fixtureSeriesPage &&
+                    libraryFixture
+                      ? (selection) =>
+                          setEpisodeShortcut((previous) => ({
+                            selection,
+                            revision: (previous?.revision ?? 0) + 1,
+                          }))
+                      : undefined
+                  }
                 />
               ) : (
                 <Panel

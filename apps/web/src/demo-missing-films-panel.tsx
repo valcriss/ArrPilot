@@ -24,8 +24,9 @@ import {
   type DemoMissingEpisodes,
   type DemoMissingFilms,
 } from "@arrpilot/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DemoReleasePages } from "./demo-release-pages";
+import type { DemoSeriesSelection } from "./demo-series-panel";
 import type { Copy } from "./i18n";
 
 type View = "films" | "episodes";
@@ -64,22 +65,58 @@ function rowTitle(row: Row): string {
         String(row.episode).padStart(2, "0");
 }
 
-export function DemoMissingMediaPanel({ t, view }: { t: Copy; view: View }) {
-  const [open, setOpen] = useState(false);
+export function DemoMissingMediaPanel({
+  t,
+  view,
+  initialSeries,
+}: {
+  t: Copy;
+  view: View;
+  initialSeries?: DemoSeriesSelection | undefined;
+}) {
+  const [series, setSeries] = useState(initialSeries);
+  const [open, setOpen] = useState(series !== undefined);
+  const summary = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (initialSeries !== undefined) summary.current?.focus();
+  }, [initialSeries]);
+
   return (
     <details
       className="demo-works"
+      open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary ref={summary}>
         {t(view === "films" ? "demoMissingOpen" : "demoMissingEpisodesOpen")}
       </summary>
-      {open && <MissingDetails view={view} t={t} />}
+      {open && (
+        <MissingDetails
+          key={series === undefined ? "all" : "series"}
+          view={view}
+          t={t}
+          series={series}
+          clearSeries={() => {
+            summary.current?.focus();
+            setSeries(undefined);
+          }}
+        />
+      )}
     </details>
   );
 }
 
-function MissingDetails({ t, view }: { t: Copy; view: View }) {
+function MissingDetails({
+  t,
+  view,
+  series,
+  clearSeries,
+}: {
+  t: Copy;
+  view: View;
+  series: DemoSeriesSelection | undefined;
+  clearSeries: () => void;
+}) {
   const [state, setState] = useState<Report | "error" | null>(null);
   const title = t(
     view === "films" ? "demoMissingTitle" : "demoMissingEpisodesTitle",
@@ -113,19 +150,73 @@ function MissingDetails({ t, view }: { t: Copy; view: View }) {
     "transfer-unknown": t("demoMissingTransferUnknown"),
     special: t("demoMissingSpecial"),
   };
+  const scopedSeries =
+    state && state !== "error" && series !== undefined
+      ? state.seriesStates?.find(
+          (entry) =>
+            entry.source === series.source &&
+            entry.series.id === series.seriesId &&
+            entry.episodesObservation !== "unavailable",
+        )
+      : undefined;
+  let report = state;
+  if (state && state !== "error" && series !== undefined) {
+    // Resolve both identifiers against the newly authorized report. Never
+    // broaden a stale selection to every series on that or another source.
+    report = scopedSeries
+      ? {
+          asOf: state.asOf,
+          sources: state.sources.filter(({ id }) => id === series.source),
+          rows: state.rows.filter(
+            (row) =>
+              row.source === series.source && row.mediaId === series.seriesId,
+          ),
+          seasons: (state.seasons ?? []).filter(
+            (row) =>
+              row.source === series.source && row.series.id === series.seriesId,
+          ),
+          seriesStates: [scopedSeries],
+          candidateScopes: (state.candidateScopes ?? []).filter(
+            (row) =>
+              row.source === series.source && row.seriesId === series.seriesId,
+          ),
+        }
+      : "error";
+  }
+
   return (
     <Panel title={title} note={t("demoMissingNote")}>
-      {state === null ? (
+      {series !== undefined && (
+        <div className="demo-shortcut-scope">
+          {scopedSeries && (
+            <strong>
+              {scopedSeries.series.title} · {scopedSeries.source} · #
+              {scopedSeries.series.id}
+            </strong>
+          )}
+          <button type="button" className="link" onClick={clearSeries}>
+            {t("demoMissingSeriesClear")}
+          </button>
+        </div>
+      )}
+      {report === null ? (
         <p role="status">{t("demoWorksLoading")}</p>
-      ) : state === "error" ? (
-        <p role="alert">{t("demoWorksError")}</p>
+      ) : report === "error" ? (
+        <p role="alert">
+          {t(
+            series === undefined
+              ? "demoWorksError"
+              : "demoMissingSeriesUnavailable",
+          )}
+        </p>
       ) : (
         <MissingResult
-          state={state}
+          state={report}
           labels={labels}
           view={view}
           t={t}
           title={title}
+          series={series}
         />
       )}
     </Panel>
@@ -138,16 +229,20 @@ function MissingResult({
   view,
   t,
   title,
+  series,
 }: {
   state: Report;
   labels: Record<Row["state"], string>;
   view: View;
   t: Copy;
   title: string;
+  series: DemoSeriesSelection | undefined;
 }) {
-  const [all, setAll] = useState(false);
-  const [source, setSource] = useState("");
-  const [seriesFilter, setSeriesFilter] = useState("");
+  const [all, setAll] = useState(series !== undefined);
+  const [source, setSource] = useState(series?.source ?? "");
+  const [seriesFilter, setSeriesFilter] = useState(
+    series === undefined ? "" : String(series.seriesId),
+  );
   const [seasonFilter, setSeasonFilter] = useState("");
   const [selectedState, setSelectedState] = useState("");
   const [year, setYear] = useState("");
@@ -259,6 +354,7 @@ function MissingResult({
         <label>
           {t("demoMissingSourceFilter")}{" "}
           <select
+            disabled={series !== undefined}
             value={source}
             onChange={(event) => {
               setSource(event.target.value);
@@ -278,7 +374,11 @@ function MissingResult({
             <label>
               {t("demoMissingSeriesFilter")}{" "}
               <select
-                disabled={!episodeScope || seriesOptions.length === 0}
+                disabled={
+                  series !== undefined ||
+                  !episodeScope ||
+                  seriesOptions.length === 0
+                }
                 value={seriesId ?? ""}
                 onChange={(event) => {
                   setSeriesFilter(event.target.value);
@@ -476,7 +576,13 @@ function MissingResult({
             t={t}
           />
         )}
-      <p>{t("demoMissingSummariesUnfiltered")}</p>
+      <p>
+        {t(
+          series === undefined
+            ? "demoMissingSummariesUnfiltered"
+            : "demoMissingSeriesSummaries",
+        )}
+      </p>
       {unavailableCollections.length > 0 && (
         <p role="status">
           {t("demoMissingCollectionsUnavailable")}{" "}

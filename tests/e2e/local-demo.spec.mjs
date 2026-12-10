@@ -2702,10 +2702,12 @@ test("walkthrough connects library, missing episodes and paged film candidates i
     );
 
     const episodesPath = libraryPath + "/missing-episodes";
-    await page.getByText("Ouvrir les épisodes manquants").click();
     await page
-      .getByRole("checkbox", { name: "Inclure les copies non éligibles" })
-      .check();
+      .getByRole("button", {
+        name: "Voir les épisodes manquants : Après la brume · sonarr-main · #23",
+        exact: true,
+      })
+      .click();
     const episodeCandidates = page.getByRole("region", {
       name: "Périmètre des candidats Sonarr fictifs",
     });
@@ -2819,6 +2821,160 @@ test("walkthrough connects library, missing episodes and paged film candidates i
       }),
     ).toEqual({ status: "unavailable" });
   } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("series shortcut keeps the exact source and series across Web and MCP", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const child = spawn(process.execPath, [script, "--observer"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  let observerContext;
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const code = () =>
+      execFileSync(process.execPath, [script, "--code"], {
+        encoding: "utf8",
+      }).trim();
+    async function login(target, account) {
+      await target.goto(demo.url);
+      await target.getByLabel("Adresse e-mail").fill(account.email);
+      await target.getByLabel("Mot de passe").fill(account.password);
+      await target.getByRole("button", { name: "Continuer" }).click();
+      await target.getByLabel("Code de vérification").fill(code());
+      await target.getByRole("button", { name: "Continuer" }).click();
+      await target
+        .getByRole("searchbox", { name: "Filtrer les titres" })
+        .fill("Latitude Zéro");
+    }
+    const observer = {
+      ...demo,
+      fixtureMcpToken: demo.fixtureObserver.mcpToken,
+    };
+    const sourceMain = { source: "sonarr-main", seriesId: 21 };
+    const sourceEast = { source: "sonarr-east", seriesId: 44 };
+    const shortcut = (target, { source, seriesId }) =>
+      target.getByRole("button", {
+        name:
+          "Voir les épisodes manquants : Latitude Zéro · " +
+          source +
+          " · #" +
+          seriesId,
+        exact: true,
+      });
+    const section = (target) =>
+      target.locator("details").filter({
+        has: target.getByText("Ouvrir les épisodes manquants", { exact: true }),
+      });
+    const table = (target) =>
+      section(target).getByRole("table", {
+        name: "Épisodes manquants par source",
+      });
+    const search = (scope, account = demo) =>
+      readCandidateTool(
+        request,
+        account,
+        { kind: "episode", ...scope },
+        "search_demo_missing_media",
+      );
+
+    await login(page, demo);
+    await shortcut(page, sourceMain).focus();
+    await shortcut(page, sourceMain).press("Enter");
+    await expect(section(page).locator("summary")).toBeFocused();
+    const filters = section(page).getByRole("group", {
+      name: "Filtres des manquants",
+    });
+    await expect(
+      filters.getByRole("combobox", { name: "Source", exact: true }),
+    ).toHaveValue("sonarr-main");
+    await expect(
+      filters.getByRole("combobox", { name: "Série", exact: true }),
+    ).toHaveValue("21");
+    await expect(
+      section(page).getByText("Aucune copie dans cette sélection."),
+    ).toBeVisible();
+    expect((await search(sourceMain)).structuredContent.rows).toEqual([]);
+
+    await shortcut(page, sourceEast).click();
+    await expect(
+      filters.getByRole("combobox", { name: "Source", exact: true }),
+    ).toHaveValue("sonarr-east");
+    await expect(
+      filters.getByRole("combobox", { name: "Série", exact: true }),
+    ).toHaveValue("44");
+    await expect(table(page).locator("tbody tr")).toHaveCount(1);
+    await expect(table(page)).toContainText("Latitude Zéro · S01E01");
+    await expect(table(page)).toContainText("Non surveillé");
+    await expect(section(page)).not.toContainText("Les Archives de l’Est");
+    await expect(section(page)).not.toContainText("sonarr-main");
+    const east = (await search(sourceEast)).structuredContent.rows;
+    expect(east).toMatchObject([
+      {
+        source: "sonarr-east",
+        mediaId: 44,
+        season: 1,
+        episode: 1,
+        state: "unmonitored",
+      },
+    ]);
+
+    await section(page)
+      .getByRole("button", { name: "Retirer le filtre de la série" })
+      .click();
+    await expect(
+      filters.getByRole("combobox", { name: "Source", exact: true }),
+    ).toHaveValue("");
+    await expect(
+      filters.getByRole("combobox", { name: "Source", exact: true }),
+    ).toBeEnabled();
+
+    observerContext = await browser.newContext();
+    const observerPage = await observerContext.newPage();
+    await login(observerPage, demo.fixtureObserver);
+    await shortcut(observerPage, sourceEast).click();
+    await expect(table(observerPage).locator("tbody tr")).toHaveCount(1);
+    await expect(shortcut(observerPage, sourceMain)).toHaveCount(0);
+    expect((await search(sourceEast, observer)).structuredContent.rows).toEqual(
+      east,
+    );
+    expect((await search(sourceMain, observer)).structuredContent.rows).toEqual(
+      [],
+    );
+
+    const draftApi = demo.url + "/api/v1/demo/instance-drafts";
+    const accessUrl = demo.url + "/api/v1/demo/observer-access";
+    const { csrf } = await (await page.request.get(draftApi)).json();
+    const revoke = await page.request.post(accessUrl, {
+      headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+      data: { sourceId: "sonarr-east", expected: true, allow: false },
+    });
+    expect(revoke.status()).toBe(204);
+    // The old row is still on screen. Clicking it again must re-read rights
+    // and must not reopen an unrestricted catalogue in its place.
+    await shortcut(observerPage, sourceEast).click();
+    await expect(section(observerPage).getByRole("alert")).toHaveText(
+      "La série sélectionnée n’est plus accessible ou ses épisodes ne sont pas disponibles.",
+    );
+    await expect(table(observerPage)).toHaveCount(0);
+    await expect(section(observerPage).getByRole("group")).toHaveCount(0);
+    expect((await search(sourceEast, observer)).structuredContent.rows).toEqual(
+      [],
+    );
+  } finally {
+    if (observerContext) await observerContext.close();
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
       const stopped = once(child, "exit");

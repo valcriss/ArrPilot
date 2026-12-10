@@ -181,6 +181,12 @@ export default {
   demoMissingQueueUnavailable: "Transfer queue unavailable:",
   demoMissingTransferring: "Transfer or import in progress",
   demoMissingEmpty: "No copies in this selection.",
+  demoMissingSeriesShortcut: "View missing episodes",
+  demoMissingSeriesShortcutLabel: "View missing episodes: {{title}}",
+  demoMissingSeriesClear: "Clear series filter",
+  demoMissingSeriesUnavailable:
+    "The selected series is no longer accessible or its episodes are unavailable.",
+  demoMissingSeriesSummaries: "The summaries below cover this series.",
   demoMissingEpisodesOpen: "Open missing episodes",
   demoMissingEpisodesTitle: "Missing episodes by source",
   demoMissingAirDateUnknown: "Air date unknown",
