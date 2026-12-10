@@ -226,3 +226,9 @@ export {
   summarizeDemoObservationDigest,
   type DemoObservationDigest,
 } from "./demo-observation-digest.js";
+export {
+  demoDigestModes,
+  demoDigestPreferencePath,
+  readDemoDigestPreference,
+  type DemoDigestPreference,
+} from "./demo-digest-preference.js";

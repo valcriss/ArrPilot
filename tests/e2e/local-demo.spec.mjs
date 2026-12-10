@@ -4091,6 +4091,81 @@ test("the internal demo inbox shows only comparable and currently authorized obs
     await previewButton(limited).click();
     await expect(digestPanel(limited)).toContainText("Total observé: 2");
     await expect(digestPanel(limited)).not.toContainText("radarr-west");
+    const preferencesPath = demo.url + "/api/v1/demo/library/digest-preference";
+    expect((await request.get(preferencesPath)).status()).toBe(401);
+    const preferences = limited.getByRole("region", {
+      name: "Préférences du récapitulatif",
+    });
+    const openPreferences = () =>
+      preferences
+        .getByRole("button", { name: "Ouvrir les préférences", exact: true })
+        .click();
+    await openPreferences();
+    const settingsSource = preferences.getByRole("combobox", {
+      name: "Source",
+    });
+    await expect(settingsSource.getByRole("option")).toHaveCount(2);
+    await settingsSource.selectOption("sonarr-east");
+    await preferences
+      .getByRole("combobox", { name: "Type d’observation" })
+      .selectOption("schedule-changed");
+    await preferences
+      .getByRole("combobox", { name: "Fréquence souhaitée" })
+      .selectOption("weekly");
+    await preferences.getByLabel("Heure souhaitée").fill("07:45");
+    await preferences
+      .getByRole("combobox", { name: "Fuseau des heures" })
+      .selectOption("UTC");
+    await preferences
+      .getByRole("button", { name: "Enregistrer les préférences" })
+      .click();
+    await expect(
+      preferences.getByText("Préférences de démo enregistrées."),
+    ).toBeVisible();
+    const own = await (await limited.request.get(preferencesPath)).json();
+    expect(own.preference).toEqual({
+      source: "sonarr-east",
+      kind: "schedule-changed",
+      cadence: "weekly",
+      time: "07:45",
+      zone: "UTC",
+    });
+    const adminSettings = await (
+      await page.request.get(preferencesPath)
+    ).json();
+    expect(adminSettings.preference).toBeNull();
+    expect(
+      (
+        await limited.request.post(preferencesPath, {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": adminSettings.csrf },
+          data: own.preference,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await limited.request.post(preferencesPath, {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": own.csrf },
+          data: { ...own.preference, source: "radarr-west" },
+        })
+      ).status(),
+    ).toBe(403);
+    await limited.reload();
+    await nav(limited, "Notifications").click();
+    await openPreferences();
+    await expect(settingsSource).toHaveValue("sonarr-east");
+    await expect(
+      preferences.getByRole("combobox", { name: "Fréquence souhaitée" }),
+    ).toHaveValue("weekly");
+    await preferences
+      .getByRole("button", { name: "Prévisualiser la sélection enregistrée" })
+      .click();
+    await expect(digestPanel(limited)).toContainText("Total observé: 1");
+    await expect(digestPanel(limited)).toContainText("Horaire modifié");
+    await expect(digestPanel(limited)).not.toContainText(
+      "Fichier nouvellement observé",
+    );
+
     const { csrf } = await (
       await page.request.get(demo.url + "/api/v1/demo/instance-drafts")
     ).json();
@@ -4102,6 +4177,27 @@ test("the internal demo inbox shows only comparable and currently authorized obs
         })
       ).status(),
     ).toBe(204);
+    await preferences
+      .getByRole("button", { name: "Fermer les préférences" })
+      .click();
+    await openPreferences();
+    await expect(
+      preferences.getByText("La source enregistrée n’est plus accessible.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      preferences.getByRole("button", {
+        name: "Prévisualiser la sélection enregistrée",
+      }),
+    ).toBeDisabled();
+    const afterLoss = await (await limited.request.get(preferencesPath)).json();
+    expect(afterLoss).toMatchObject({
+      sources: [],
+      preference: null,
+      selectionUnavailable: true,
+    });
+    expect(JSON.stringify(afterLoss)).not.toContain("sonarr-east");
     // The preview and list were already on screen before the rights change.
     const rechecked = limited.waitForResponse(
       demo.url + "/api/v1/demo/library/calendar",

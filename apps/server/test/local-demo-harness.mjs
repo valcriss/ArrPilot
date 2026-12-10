@@ -25,6 +25,7 @@ import { createPrivateWebLogin } from "../dist/application/private-web-login.js"
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createSqliteDemoCalendarFeedStore } from "../dist/infrastructure/demo-calendar-feed-sqlite.js";
 import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private-calendar-feed.js";
+import { createDemoDigestPreferences } from "../dist/application/demo-digest-preferences.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
@@ -781,6 +782,7 @@ async function serveFixture({
       ...(calendar
         ? {
             readCalendar,
+            digestPreferences: createDemoDigestPreferences(readCalendar),
             calendarFeeds: createDemoPrivateCalendarFeeds({
               readCalendar,
               ...(calendarPersistence

@@ -1,0 +1,292 @@
+import {
+  demoCalendarTimeZones,
+  demoDigestModes,
+  demoDigestPreferencePath,
+  demoInboxKinds,
+  demoSourceIdPattern,
+  readDemoDigestPreference,
+  type DemoDigestPreference,
+} from "@arrpilot/core";
+import { useEffect, useRef, useState } from "react";
+import type { Copy } from "./i18n";
+
+type Response = {
+  csrf: string;
+  sources: string[];
+  preference: DemoDigestPreference | null;
+  selectionUnavailable: boolean;
+};
+
+function readResponse(value: unknown): Response {
+  if (typeof value !== "object" || value === null)
+    throw new Error("Missing preference");
+  const { csrf, sources, preference, selectionUnavailable } = value as Record<
+    string,
+    unknown
+  >;
+  const parsed = readDemoDigestPreference(preference);
+  if (
+    typeof csrf !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/u.test(csrf) ||
+    !Array.isArray(sources) ||
+    !sources.every(
+      (id: unknown): id is string =>
+        typeof id === "string" && demoSourceIdPattern.test(id),
+    ) ||
+    typeof selectionUnavailable !== "boolean" ||
+    (preference !== null &&
+      (parsed === null || !sources.includes(parsed.source))) ||
+    (selectionUnavailable && parsed !== null)
+  )
+    throw new Error("Invalid preference");
+  return { csrf, sources, preference: parsed, selectionUnavailable };
+}
+
+const fetchOptions = {
+  credentials: "same-origin",
+  cache: "no-store",
+  redirect: "error",
+  mode: "same-origin",
+} as const;
+
+export function DemoDigestPreferencePanel({
+  t,
+  apply,
+}: {
+  t: Copy;
+  apply: (preference: DemoDigestPreference) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section
+      className="demo-calendar-day"
+      aria-labelledby="demo-digest-settings"
+    >
+      <h3 id="demo-digest-settings">{t("demoDigestSettings")}</h3>
+      <p>{t("demoDigestSettingsNote")}</p>
+      <button
+        type="button"
+        className="link"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {t(open ? "demoDigestSettingsClose" : "demoDigestSettingsOpen")}
+      </button>
+      {open && <PreferenceForm t={t} apply={apply} />}
+    </section>
+  );
+}
+
+function PreferenceForm({
+  t,
+  apply,
+}: {
+  t: Copy;
+  apply: (preference: DemoDigestPreference) => void;
+}) {
+  const [data, setData] = useState<Response | null>(null);
+  const [editable, setEditable] = useState<DemoDigestPreference>({
+    source: "",
+    kind: "all",
+    cadence: "off",
+    time: "09:00",
+    zone: "Europe/Paris",
+  });
+  const [message, setMessage] = useState<"saved" | "error" | null>(null);
+  const [busy, setBusy] = useState(true);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function read() {
+      try {
+        const response = await fetch(demoDigestPreferencePath, {
+          ...fetchOptions,
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Preferences unavailable");
+        const result = readResponse(await response.json());
+        if (!controller.signal.aborted) {
+          setData(result);
+          if (result.preference !== null) setEditable(result.preference);
+        }
+      } catch {
+        if (!controller.signal.aborted) setMessage("error");
+      } finally {
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    }
+    void read();
+    return () => {
+      controller.abort();
+      active.current?.abort();
+      active.current = null;
+    };
+  }, []);
+  const parsed = readDemoDigestPreference(editable);
+  async function save() {
+    if (busy || active.current !== null || data === null || parsed === null)
+      return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch(demoDigestPreferencePath, {
+        ...fetchOptions,
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-ArrPilot-Csrf": data.csrf,
+        },
+        body: JSON.stringify(parsed),
+      });
+      if (!response.ok) throw new Error("Save unavailable");
+      const result = readResponse(await response.json());
+      if (result.preference === null) throw new Error("Save not confirmed");
+      if (!controller.signal.aborted) {
+        setData(result);
+        setEditable(result.preference);
+        setMessage("saved");
+      }
+    } catch {
+      if (!controller.signal.aborted) setMessage("error");
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  const modes = {
+    off: t("demoDigestOff"),
+    daily: t("demoDigestDaily"),
+    weekly: t("demoDigestWeekly"),
+  };
+  const labels = {
+    all: t("demoMissingAny"),
+    "schedule-changed": t("demoInboxSchedule"),
+    "file-appeared": t("demoInboxFile"),
+  };
+  return (
+    <>
+      {busy && <p role="status">{t("demoWorksLoading")}</p>}
+      {message === "error" && (
+        <p role="alert">{t("demoDigestSettingsError")}</p>
+      )}
+      {message === "saved" && (
+        <p role="status">{t("demoDigestSettingsSaved")}</p>
+      )}
+      {data?.selectionUnavailable && (
+        <p role="status">{t("demoDigestSourceLost")}</p>
+      )}
+      {data !== null && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <fieldset className="demo-missing-filters" disabled={busy}>
+            <legend>{t("demoDigestSavedSelection")}</legend>
+            <label>
+              {t("demoSource")}
+              <select
+                value={editable.source}
+                required
+                onChange={(event) =>
+                  setEditable({
+                    ...editable,
+                    source: event.currentTarget.value,
+                  })
+                }
+              >
+                <option value="">{t("demoDigestChooseSource")}</option>
+                {data.sources.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("demoInboxType")}
+              <select
+                value={editable.kind}
+                onChange={(event) => {
+                  const kind = (["all", ...demoInboxKinds] as const).find(
+                    (value) => value === event.currentTarget.value,
+                  );
+                  if (kind !== undefined) setEditable({ ...editable, kind });
+                }}
+              >
+                {(["all", ...demoInboxKinds] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {labels[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("demoDigestCadence")}
+              <select
+                value={editable.cadence}
+                onChange={(event) => {
+                  const cadence = demoDigestModes.find(
+                    (value) => value === event.currentTarget.value,
+                  );
+                  if (cadence !== undefined)
+                    setEditable({ ...editable, cadence });
+                }}
+              >
+                {demoDigestModes.map((value) => (
+                  <option key={value} value={value}>
+                    {modes[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("demoDigestHour")}
+              <input
+                type="time"
+                required
+                value={editable.time}
+                onChange={(event) =>
+                  setEditable({ ...editable, time: event.currentTarget.value })
+                }
+              />
+            </label>
+            <label>
+              {t("demoCalendarClockZone")}
+              <select
+                value={editable.zone}
+                onChange={(event) => {
+                  const zone = demoCalendarTimeZones.find(
+                    (value) => value === event.currentTarget.value,
+                  );
+                  if (zone !== undefined) setEditable({ ...editable, zone });
+                }}
+              >
+                {demoCalendarTimeZones.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" className="link" disabled={parsed === null}>
+              {t("demoDigestSave")}
+            </button>
+            <button
+              type="button"
+              className="link"
+              disabled={data.preference === null}
+              onClick={() => {
+                if (data.preference !== null) apply(data.preference);
+              }}
+            >
+              {t("demoDigestUseSaved")}
+            </button>
+          </fieldset>
+        </form>
+      )}
+    </>
+  );
+}
