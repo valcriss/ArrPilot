@@ -602,6 +602,21 @@ inchangée et une réapparition après interruption ne produisent pas de
 changement. Ce constat n’est ni une date de sortie, ni une heure
 d’acquisition ou d’import. Aucun fichier réel, téléchargement ou envoi.
 
+### Lire les observations internes de démo
+
+Sur une démo fraîche, depuis **Instances**, l’administrateur peut
+**Simuler un relevé avec changements**, qui combine les deux scénarios
+sur le même nouveau relevé. **Notifications** affiche ensuite le
+déplacement de diffusion et les fichiers apparus, chacun une seule
+fois par copie pour son type de constat. La vue ne livre et ne marque
+aucune notification ; seule la dernière paire de relevés est utilisée.
+Le détail par source distingue l’absence de comparaison, une lecture
+partielle et une comparaison complète sans changement. La liste
+peut être filtrée par source ou type et **Relire les observations**
+vérifie de nouveau les droits. `get_demo_notifications` effectue
+la même lecture avec `source`, `kind` (`schedule-changed` ou
+`file-appeared`) et `includeUnmonitored`.
+
 **Exporter la sélection (.ics)** télécharge un fichier local. Le clic relit les
 droits et les observations auprès de l’API ; il n’exporte pas une ancienne
 liste affichée après une révocation. Les filtres courants sont réappliqués et

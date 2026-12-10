@@ -1,5 +1,8 @@
 import {
   demoCalendarKinds,
+  demoInboxKinds,
+  demoInboxCoverageStates,
+  projectDemoObservationInbox,
   demoCalendarMilestones,
   demoFinaleTypes,
   demoSeasonFileStates,
@@ -36,6 +39,7 @@ const output = z.strictObject({
       }),
     )
     .max(maxDemoSources),
+  comparisonSources: z.array(source).min(1).max(maxDemoSources).optional(),
   newFiles: z
     .array(
       z.strictObject({
@@ -160,6 +164,44 @@ const statsOutput = z.strictObject({
     .max(maxDemoSources),
 });
 
+const inboxMedia = {
+  source,
+  mediaId: z.int().positive(),
+  nativeEpisodeId: z.int().positive().nullable(),
+  title: z.string().min(1).max(160),
+  season: z.int().min(0).max(9999).nullable(),
+  episode: z.int().min(1).max(9999).nullable(),
+};
+const schedule = z.strictObject({
+  date: day,
+  broadcastAt: z.string().refine(isDemoBroadcastInstant).nullable(),
+});
+const inboxOutput = z.strictObject({
+  coverage: z.enum(demoInboxCoverageStates),
+  sources: z
+    .array(
+      z.strictObject({
+        id: source,
+        kind: z.enum(["sonarr", "radarr"]),
+        status: z.enum(demoCalendarSourceStates),
+        compared: z.boolean(),
+      }),
+    )
+    .max(maxDemoSources),
+  items: z.array(
+    z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("file-appeared"), ...inboxMedia }),
+      z.strictObject({
+        kind: z.literal("schedule-changed"),
+        ...inboxMedia,
+        eventKind: kind,
+        before: schedule,
+        after: schedule,
+      }),
+    ]),
+  ),
+});
+
 function toolError(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
 }
@@ -233,6 +275,29 @@ export function registerDemoCalendar(
       return result.snapshot === undefined
         ? toolError(result.error)
         : asResult(summarizeDemoCalendar(result.snapshot));
+    },
+  );
+  server.registerTool(
+    "get_demo_notifications",
+    {
+      description:
+        "Read internal notices derived only from the last two complete, authorized synthetic observations for each source. Schedule changes and newly observed files are distinct, deduplicated and not delivered. Filters are source, notice kind, and optional unmonitored items. Sources may be awaiting a second complete observation, partial, unavailable, or outside the selected scope; an empty selection is not evidence that unavailable sources had no changes. No marks, history, schedules or sends.",
+      inputSchema: z.strictObject({
+        source: source.optional(),
+        kind: z.enum(demoInboxKinds).optional(),
+        includeUnmonitored: z.boolean().optional(),
+      }),
+      outputSchema: inboxOutput,
+      annotations: {
+        ...annotations,
+        title: "Read synthetic observation notices",
+      },
+    },
+    async (filter) => {
+      const current = await read();
+      return current === null
+        ? toolError("Demo notifications unavailable.")
+        : asResult(projectDemoObservationInbox(current, filter));
     },
   );
 }

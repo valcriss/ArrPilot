@@ -131,6 +131,14 @@ export function DemoHealthPanel({
               >
                 {t("demoHealthSimulateFileAppearance")}
               </button>
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => void load(token, "calendar-inbox")}
+              >
+                {t("demoInboxSimulate")}
+              </button>
             </>
           )}
         </>

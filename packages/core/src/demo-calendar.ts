@@ -75,6 +75,7 @@ export type DemoCalendar = {
   sources: DemoCalendarSource[];
   events: DemoCalendarEvent[];
   newFiles?: DemoCalendarFileAppearance[];
+  comparisonSources?: string[];
 };
 export type DemoCalendarFilter = {
   source?: string | undefined;
@@ -378,6 +379,11 @@ export function filterDemoCalendar(
   };
   const matching = shownDemoCalendarFiles(report.newFiles ?? [], selection);
   if (matching.length > 0) selection.newFiles = matching;
+  const visible = new Set(
+    sources.filter(({ status }) => status === "available").map(({ id }) => id),
+  );
+  const comparable = report.comparisonSources?.filter((id) => visible.has(id));
+  if (comparable?.length) selection.comparisonSources = comparable;
   return selection;
 }
 
@@ -571,6 +577,25 @@ export function readDemoCalendar(value: unknown): DemoCalendar | null {
     sources: [...sources.values()],
     events,
   };
+  if (value.comparisonSources !== undefined) {
+    if (
+      !Array.isArray(value.comparisonSources) ||
+      value.comparisonSources.length < 1 ||
+      value.comparisonSources.length > maxDemoSources
+    )
+      return null;
+    const ids = new Set<string>();
+    for (const id of value.comparisonSources as unknown[]) {
+      if (
+        typeof id !== "string" ||
+        ids.has(id) ||
+        sources.get(id)?.status !== "available"
+      )
+        return null;
+      ids.add(id);
+    }
+    result.comparisonSources = [...ids];
+  }
   if (value.newFiles !== undefined) {
     if (
       !Array.isArray(value.newFiles) ||

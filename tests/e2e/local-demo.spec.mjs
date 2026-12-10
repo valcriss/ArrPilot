@@ -3640,3 +3640,159 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     }
   }
 });
+
+test("the internal demo inbox shows only comparable and currently authorized observations", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const child = spawn(process.execPath, [script, "--calendar"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  let observerContext;
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const observer = {
+      ...demo,
+      fixtureMcpToken: demo.fixtureObserver.mcpToken,
+    };
+    const notifications = (args, account = demo) =>
+      readCandidateTool(request, account, args, "get_demo_notifications");
+    async function login(target, user) {
+      await target.goto(demo.url);
+      await target.getByLabel("Adresse e-mail").fill(user.email);
+      await target.getByLabel("Mot de passe").fill(user.password);
+      await target.getByRole("button", { name: "Continuer" }).click();
+      await target.getByLabel("Code de vérification").fill(
+        execFileSync(process.execPath, [script, "--code"], {
+          encoding: "utf8",
+        }).trim(),
+      );
+      await target.getByRole("button", { name: "Continuer" }).click();
+    }
+    const nav = (target, name) =>
+      target.getByRole("button", { name, exact: true });
+    const panel = (target) =>
+      target.getByRole("region", { name: "Observations récentes" });
+    const items = (target) =>
+      panel(target)
+        .getByRole("list", { name: "Changements observés" })
+        .getByRole("listitem");
+    await login(page, demo);
+    await nav(page, "Notifications").click();
+    await expect(panel(page)).toContainText(
+      "En attente de deux relevés complets.",
+    );
+    expect((await notifications({})).structuredContent).toMatchObject({
+      coverage: "pending",
+      items: [],
+    });
+
+    await nav(page, "Instances").click();
+    const health = demo.url + "/api/v1/demo/library/health";
+    const post = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url() === health,
+    );
+    await nav(page, "Simuler un relevé avec changements").click();
+    expect((await post).status()).toBe(204);
+    await nav(page, "Notifications").click();
+    await expect(panel(page)).toContainText("Comparaison partielle");
+    await expect(items(page)).toHaveCount(3);
+    await expect(
+      items(page).filter({ hasText: "L’Écho des dunes" }),
+    ).toHaveCount(1);
+    await expect(
+      items(page).filter({ hasText: "Horaire modifié" }),
+    ).toContainText("20:30");
+    expect((await notifications({})).structuredContent.items).toMatchObject([
+      { kind: "file-appeared", source: "radarr-west", mediaId: 71 },
+      { kind: "file-appeared", source: "sonarr-east", episode: 4 },
+      {
+        kind: "schedule-changed",
+        source: "sonarr-east",
+        episode: 2,
+        before: { date: "2026-12-12" },
+        after: { date: "2026-12-13" },
+      },
+    ]);
+    const source = panel(page).getByRole("combobox", { name: "Source" });
+    await source.selectOption("sonarr-offline");
+    await expect(panel(page)).toContainText("Comparaison indisponible");
+    await expect(items(page)).toHaveCount(0);
+    expect(
+      (await notifications({ source: "sonarr-offline" })).structuredContent,
+    ).toMatchObject({ coverage: "unavailable", items: [] });
+    await source.selectOption("sonarr-east");
+    const kind = panel(page).getByRole("combobox", {
+      name: "Type d’observation",
+    });
+    await kind.selectOption("schedule-changed");
+    await expect(items(page)).toHaveCount(1);
+    await expect(items(page)).toContainText("Horaire modifié");
+    expect(
+      (await notifications({ source: "sonarr-east", kind: "schedule-changed" }))
+        .structuredContent.items,
+    ).toMatchObject([{ kind: "schedule-changed", source: "sonarr-east" }]);
+
+    observerContext = await browser.newContext();
+    const limited = await observerContext.newPage();
+    await login(limited, demo.fixtureObserver);
+    await nav(limited, "Notifications").click();
+    await expect(items(limited)).toHaveCount(2);
+    expect(
+      (await notifications({ source: "radarr-west" }, observer))
+        .structuredContent,
+    ).toEqual({ coverage: "no-sources", sources: [], items: [] });
+    const { csrf } = await (
+      await page.request.get(demo.url + "/api/v1/demo/instance-drafts")
+    ).json();
+    expect(
+      (
+        await page.request.post(demo.url + "/api/v1/demo/observer-access", {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+          data: { sourceId: "sonarr-east", expected: true, allow: false },
+        })
+      ).status(),
+    ).toBe(204);
+    await nav(limited, "Relire les observations").click();
+    await expect(items(limited)).toHaveCount(0);
+    await expect(panel(limited)).toContainText(
+      "Aucune source dans la sélection.",
+    );
+    expect((await notifications({}, observer)).structuredContent).toEqual({
+      coverage: "no-sources",
+      sources: [],
+      items: [],
+    });
+
+    await nav(page, "Instances").click();
+    const repeated = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url() === health,
+    );
+    await nav(page, "Simuler un relevé avec changements").click();
+    expect((await repeated).status()).toBe(204);
+    await nav(page, "Notifications").click();
+    await panel(page)
+      .getByRole("combobox", { name: "Source" })
+      .selectOption("sonarr-east");
+    await expect(panel(page)).toContainText(
+      "Aucun changement observé dans la sélection.",
+    );
+    expect(
+      (await notifications({ source: "sonarr-east" })).structuredContent,
+    ).toMatchObject({ coverage: "complete", items: [] });
+  } finally {
+    if (observerContext) await observerContext.close();
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
