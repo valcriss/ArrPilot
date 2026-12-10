@@ -28,6 +28,7 @@ import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private
 import { createDemoDigestPreferences } from "../dist/application/demo-digest-preferences.js";
 import { createSqliteDemoDigestOccurrenceStore } from "../dist/infrastructure/demo-digest-occurrence-sqlite.js";
 import { createSqliteDemoObservationFlagStore } from "../dist/infrastructure/demo-observation-flags-sqlite.js";
+import { createSqliteDemoComparisonHistoryStore } from "../dist/infrastructure/demo-comparison-history-sqlite.js";
 import { createDemoComparisonHistory } from "../dist/application/demo-comparison-history.js";
 import { createDemoObservationReadState } from "../dist/application/demo-observation-read-state.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
@@ -86,10 +87,12 @@ function openCalendarStorageFixture(cleanup) {
   let activeStore;
   let activeReceipts;
   let activeFlags;
+  let activeHistory;
   function close() {
     activeStore = undefined;
     activeReceipts = undefined;
     activeFlags = undefined;
+    activeHistory = undefined;
     database?.close();
     database = undefined;
   }
@@ -106,10 +109,19 @@ function openCalendarStorageFixture(cleanup) {
     activeStore = createSqliteDemoCalendarFeedStore(database);
     activeReceipts = createSqliteDemoDigestOccurrenceStore(database);
     activeFlags = createSqliteDemoObservationFlagStore(database);
+    activeHistory = createSqliteDemoComparisonHistoryStore(database);
   }
   reopen();
   return {
     reopen,
+    history: {
+      record(entry) {
+        return activeHistory?.record(entry) ?? false;
+      },
+      read() {
+        return activeHistory?.read() ?? null;
+      },
+    },
     flags: {
       load(owner) {
         return activeFlags === undefined ? null : activeFlags.load(owner);
@@ -266,7 +278,12 @@ async function serveFixture({
     });
     let previousCalendarSnapshot;
     let calendarGeneration = 0;
-    const comparisonHistory = createDemoComparisonHistory();
+    const calendarPersistence = calendarStorage
+      ? openCalendarStorageFixture(cleanup)
+      : undefined;
+    const comparisonHistory = createDemoComparisonHistory(
+      calendarPersistence?.history,
+    );
     const observerHistorySince = new Map();
     let observerAccessRevision = 0;
     let calendarShifted = false;
@@ -779,9 +796,6 @@ async function serveFixture({
           }
         }),
     };
-    const calendarPersistence = calendarStorage
-      ? openCalendarStorageFixture(cleanup)
-      : undefined;
     if (typeof process.send === "function") {
       process.on("message", (message) => {
         if (

@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 
 const script = "apps/server/test/local-demo-harness.mjs";
 
-test("opt-in SQLite retains read flags, digest receipts and current calendar feeds after reopening", async ({
+test("opt-in SQLite retains comparison summaries, read flags, digest receipts and current calendar feeds after reopening", async ({
   page,
   request,
   browser,
@@ -21,6 +21,12 @@ test("opt-in SQLite retains read flags, digest receipts and current calendar fee
     const demo = JSON.parse(ready.value);
     const feed = demo.url + "/api/v1/demo/library/calendar-feed.ics";
     const manage = demo.url + "/api/v1/demo/library/calendar-feeds";
+    const readPath = demo.url + "/api/v1/demo/library/observation-read-state";
+    const historyOf = async (target) => {
+      const result = await target.request.get(readPath);
+      expect(result.status()).toBe(200);
+      return (await result.json()).history;
+    };
     const access = (secret) =>
       request.get(feed, {
         headers: { Authorization: "Bearer " + secret },
@@ -69,6 +75,12 @@ test("opt-in SQLite retains read flags, digest receipts and current calendar fee
       .click();
     const inbox = page.getByRole("region", { name: "Observations récentes" });
     await expect(inbox).toContainText("Non lues dans cette vue: 3");
+    const savedHistory = await historyOf(page);
+    expect(savedHistory).toHaveLength(1);
+    expect(savedHistory[0].sources).toContainEqual({
+      id: "sonarr-east",
+      counts: { changes: 1, files: 1 },
+    });
     await inbox
       .getByRole("list", { name: "Changements observés" })
       .getByRole("listitem")
@@ -134,6 +146,7 @@ test("opt-in SQLite retains read flags, digest receipts and current calendar fee
       .getByRole("button", { name: "Notifications", exact: true })
       .click();
     await expect(inbox).toContainText("Non lues dans cette vue: 1");
+    expect(await historyOf(page)).toEqual(savedHistory);
     await expect(
       inbox.getByRole("button", { name: "Marquer les non-lues affichées (1)" }),
     ).toBeVisible();
@@ -160,6 +173,31 @@ test("opt-in SQLite retains read flags, digest receipts and current calendar fee
       await expect(
         limited.getByRole("region", { name: "Observations récentes" }),
       ).toContainText("Non lues dans cette vue: 2");
+      expect(await historyOf(limited)).toEqual([
+        {
+          ...savedHistory[0],
+          sources: [{ id: "sonarr-east", counts: { changes: 1, files: 1 } }],
+        },
+      ]);
+      const { csrf } = await (
+        await page.request.get(demo.url + "/api/v1/demo/instance-drafts")
+      ).json();
+      async function changeAccess(allow) {
+        const response = await page.request.post(
+          demo.url + "/api/v1/demo/observer-access",
+          {
+            headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+            data: { sourceId: "sonarr-east", expected: !allow, allow },
+          },
+        );
+        expect(response.status()).toBe(204);
+      }
+      await changeAccess(false);
+      await reopen();
+      expect(await historyOf(limited)).toEqual([]);
+      await changeAccess(true);
+      expect(await historyOf(limited)).toEqual([]);
+      expect(await historyOf(page)).toEqual(savedHistory);
     } finally {
       await observer.close();
     }
