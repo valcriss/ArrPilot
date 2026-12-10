@@ -640,6 +640,10 @@ le contenu du récapitulatif. **Marquer les non-lues affichées** applique
 le marquage à la sélection courante, jusqu’à 128 lignes, sans toucher
 aux observations masquées par les filtres. Si une ligne a changé de
 relevé ou n’est plus autorisée, aucune ligne du groupe n’est marquée.
+**Voir le détail** relit la comparaison avec les droits du compte au clic.
+Le détail indique la source, le média et, pour une annonce modifiée, les
+valeurs avant et après. Une observation périmée ou retirée affiche un état
+indisponible sans proposer une autre copie. Ouvrir le détail ne marque rien.
 
 Dans **Préférences du récapitulatif**, chaque compte de démo peut
 enregistrer une source à laquelle il a accès, le type d’observation,

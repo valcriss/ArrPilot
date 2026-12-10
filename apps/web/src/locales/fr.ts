@@ -233,6 +233,19 @@ export default {
   demoDigestOmitted: "Observations sans exemple affiché",
   demoInboxNav: "Notifications",
   demoInboxIntro: "Consulte les changements observés, sans aucun envoi.",
+  demoInboxDetailOpen: "Voir le détail",
+  demoInboxDetailClose: "Fermer le détail",
+  demoInboxDetailTitle: "Détail de l’observation",
+  demoInboxDetailChecking: "Vérification du détail dans le dernier relevé…",
+  demoInboxDetailUnavailable:
+    "Ce détail n’est plus disponible dans le dernier relevé.",
+  demoInboxDetailEpisode: "Épisode",
+  demoInboxDetailBefore: "Annonce précédente",
+  demoInboxDetailAfter: "Nouvelle annonce",
+  demoInboxDetailFileBasis:
+    "La source signale un fichier dans le second relevé. Ce n’est pas une date de sortie.",
+  demoInboxDetailScheduleBasis:
+    "Ces dates sont déclarées par la source. Une nouvelle annonce ne confirme pas la disponibilité d’un fichier.",
   demoInboxTitle: "Observations récentes",
   demoInboxUnread: "Non lues dans cette vue",
   demoInboxRead: "Lue",

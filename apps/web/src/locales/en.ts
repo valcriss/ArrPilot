@@ -230,6 +230,19 @@ export default {
   demoDigestOmitted: "Observations not shown as examples",
   demoInboxNav: "Notifications",
   demoInboxIntro: "Review observed changes without sending anything.",
+  demoInboxDetailOpen: "View details",
+  demoInboxDetailClose: "Close details",
+  demoInboxDetailTitle: "Observation details",
+  demoInboxDetailChecking: "Checking the latest observation…",
+  demoInboxDetailUnavailable:
+    "These details are no longer available in the latest observation.",
+  demoInboxDetailEpisode: "Episode",
+  demoInboxDetailBefore: "Previous listing",
+  demoInboxDetailAfter: "New listing",
+  demoInboxDetailFileBasis:
+    "The source reports a file in the second observation. This is not a release date.",
+  demoInboxDetailScheduleBasis:
+    "The source reports these dates. A changed listing does not confirm a file is available.",
   demoInboxTitle: "Recent observations",
   demoInboxUnread: "Unread in this view",
   demoInboxRead: "Read",
