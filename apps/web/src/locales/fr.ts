@@ -253,6 +253,12 @@ export default {
   demoFilmAudioStreams: "Pistes audio déclarées : {{title}}",
   demoFilmChannelsUnknown: "canaux non vérifiés",
   demoFilmChannels: "{{value}} canaux",
+  demoFilmLanguageUnknown: "langue non vérifiée",
+  demoFilmSubtitlesUnknown: "Sous-titres non vérifiés",
+  demoFilmSubtitlesEmpty: "Aucun sous-titre renseigné par Radarr",
+  demoFilmSubtitles: "Sous-titres déclarés : {{title}}",
+  demoFilmSubtitlesForced: "forcé",
+  demoFilmSubtitlesHearingImpaired: "malentendants",
   demoFilmCopyComparison: "Comparer les copies du même film",
   demoFilmCopyComparisonNote:
     "Chaque copie garde son profil, ses seuils et ses preuves. Aucun classement entre instances.",

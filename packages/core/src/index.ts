@@ -118,6 +118,8 @@ export {
 export {
   demoMediaLabelPattern,
   maxDemoAudioStreams,
+  maxDemoSubtitleStreams,
+  demoTrackLanguagePattern,
   projectDemoFilmMediaInfo,
   type DemoFilmMediaInfo,
 } from "./demo-film-media-info.js";

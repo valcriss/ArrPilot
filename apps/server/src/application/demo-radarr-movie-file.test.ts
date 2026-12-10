@@ -130,9 +130,10 @@ test("projects only observed media info from the uniquely linked Radarr file", (
     mediaInfo: {
       videoCodec: "x264",
       videoDynamicRangeType: null,
+      subtitleStreams: null,
       audioStreams: [
-        { codec: "AAC", channels: 2 },
-        { codec: null, channels: null },
+        { codec: "AAC", channels: 2, language: null },
+        { codec: null, channels: null, language: null },
       ],
     },
   });
