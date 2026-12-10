@@ -2,8 +2,12 @@ import { Buffer } from "node:buffer";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { URL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -19,6 +23,7 @@ import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 import { createPrivateWebLogin } from "../dist/application/private-web-login.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
+import { createSqliteDemoCalendarFeedStore } from "../dist/infrastructure/demo-calendar-feed-sqlite.js";
 import { createDemoPrivateCalendarFeeds } from "../dist/application/demo-private-calendar-feed.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
@@ -67,9 +72,47 @@ async function assetsForFixture(calendar) {
   };
 }
 
+function openCalendarStorageFixture(cleanup) {
+  // Always generated per invocation: no caller-supplied path, no reuse of
+  // the separate fixture account database or of an installation database.
+  const directory = mkdtempSync(join(tmpdir(), "arrpilot-calendar-profile-"));
+  const file = join(directory, "feeds.sqlite");
+  let database;
+  let activeStore;
+  function close() {
+    activeStore = undefined;
+    database?.close();
+    database = undefined;
+  }
+  cleanup.push(() => {
+    try {
+      close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  function reopen() {
+    close();
+    database = new DatabaseSync(file);
+    activeStore = createSqliteDemoCalendarFeedStore(database);
+  }
+  reopen();
+  return {
+    reopen,
+    store: {
+      transact(raw, operation) {
+        if (activeStore === undefined)
+          throw new Error("Fixture calendar unavailable");
+        return activeStore.transact(raw, operation);
+      },
+    },
+  };
+}
+
 async function serveFixture({
   includeObserver,
   calendar,
+  calendarStorage,
   compareCopies,
   expiredCandidates,
   episodeCandidates,
@@ -670,8 +713,22 @@ async function serveFixture({
           }
         }),
     };
+    const calendarPersistence = calendarStorage
+      ? openCalendarStorageFixture(cleanup)
+      : undefined;
     if (typeof process.send === "function") {
       process.on("message", (message) => {
+        if (
+          message === "reopen-fixture-calendar-store" &&
+          calendarPersistence
+        ) {
+          try {
+            calendarPersistence.reopen();
+            process.send("fixture-calendar-store-reopened");
+          } catch {
+            process.send("fixture-calendar-store-unavailable");
+          }
+        }
         if (message === "disable-fixture-observer") {
           withDb((db) =>
             db
@@ -724,7 +781,12 @@ async function serveFixture({
       ...(calendar
         ? {
             readCalendar,
-            calendarFeeds: createDemoPrivateCalendarFeeds({ readCalendar }),
+            calendarFeeds: createDemoPrivateCalendarFeeds({
+              readCalendar,
+              ...(calendarPersistence
+                ? { store: calendarPersistence.store }
+                : {}),
+            }),
           }
         : {}),
       fixtureObserverAccess,
@@ -788,14 +850,21 @@ if (args.length === 1 && args[0] === "--code") {
       "--episode-candidates",
       "--walkthrough",
       "--calendar",
+      "--calendar-storage",
     ].includes(args[0]))
 ) {
   try {
     await serveFixture({
-      includeObserver: ["--observer", "--walkthrough", "--calendar"].includes(
+      includeObserver: [
+        "--observer",
+        "--walkthrough",
+        "--calendar",
+        "--calendar-storage",
+      ].includes(args[0]),
+      calendar: ["--calendar", "--walkthrough", "--calendar-storage"].includes(
         args[0],
       ),
-      calendar: args[0] === "--calendar" || args[0] === "--walkthrough",
+      calendarStorage: args[0] === "--calendar-storage",
       compareCopies:
         args[0] === "--compare-copies" ||
         args[0] === "--expired-candidates" ||
@@ -812,7 +881,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
   );
   process.exitCode = 2;
 }
