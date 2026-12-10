@@ -117,6 +117,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       page.getByText("Les Archives de l’Est", { exact: true }),
     ).toHaveCount(0);
     const filter = page.getByRole("searchbox", { name: "Filtrer les titres" });
+    await expect(
+      page.getByRole("button", { name: /^Voir dans l’Agenda :/u }),
+    ).toHaveCount(0);
     await filter.fill("LATITUDE zero");
     await expect(page.getByRole("table").getByRole("row")).toHaveCount(2);
     await expect(
@@ -3433,6 +3436,40 @@ test("the local agenda separates dates and files with the same Web and MCP scope
       expect((await mcp(bad))?.structuredContent).toBeUndefined();
     await seriesChoice(panel).selectOption("");
 
+    const seriesShortcut = (target, title, source) =>
+      target.getByRole("button", {
+        name: "Voir dans l’Agenda : " + title + " · " + source + " · #21",
+        exact: true,
+      });
+    const targetSeries = [
+      { source: "sonarr-east", title: "Les Archives de l’Est" },
+      { source: "sonarr-main", title: "Latitude Zéro" },
+    ];
+    for (const { source, title } of targetSeries) {
+      await page.getByRole("button", { name: "Séries", exact: true }).click();
+      await page
+        .getByRole("searchbox", { name: "Filtrer les titres" })
+        .fill(title);
+      const readOnArrival = page.waitForResponse(calendar);
+      const beforeShortcut = page.url();
+      await seriesShortcut(page, title, source).click();
+      expect((await readOnArrival).status()).toBe(200);
+      await expect(seriesChoice(panel)).toHaveValue(source + ":21");
+      const scoped = (await mcp({ source, seriesId: 21 })).structuredContent;
+      await expect(
+        recapPanel
+          .locator("dl > div")
+          .filter({ hasText: "Événements regroupés" })
+          .locator("dd"),
+      ).toHaveText(String(scoped.events.length));
+      expect(
+        scoped.events.flatMap(({ copies }) => copies).map((copy) => copy.title),
+      ).toEqual(scoped.events.map(() => title));
+      expect(page.url()).toBe(beforeShortcut);
+    }
+    await page.getByRole("button", { name: "Agenda", exact: true }).click();
+    await expect(seriesChoice(panel)).toHaveValue("");
+
     observerContext = await browser.newContext({
       timezoneId: "America/Los_Angeles",
     });
@@ -3871,6 +3908,17 @@ test("the local agenda separates dates and files with the same Web and MCP scope
     expect(
       (await mcp(scopedSeries, observer)).structuredContent.events.length,
     ).toBeGreaterThan(0);
+    const staleCatalogue = await observerContext.newPage();
+    await staleCatalogue.goto(demo.url);
+    await staleCatalogue
+      .getByRole("searchbox", { name: "Filtrer les titres" })
+      .fill("Les Archives de l’Est");
+    const staleShortcut = seriesShortcut(
+      staleCatalogue,
+      "Les Archives de l’Est",
+      "sonarr-east",
+    );
+    await expect(staleShortcut).toBeVisible();
     const draftApi = demo.url + "/api/v1/demo/instance-drafts";
     const { csrf } = await (await page.request.get(draftApi)).json();
     expect(
@@ -3881,6 +3929,22 @@ test("the local agenda separates dates and files with the same Web and MCP scope
         })
       ).status(),
     ).toBe(204);
+    const staleRead = staleCatalogue.waitForResponse(calendar);
+    await staleShortcut.click();
+    expect((await staleRead).status()).toBe(200);
+    const staleAgenda = staleCatalogue.getByRole("region", {
+      name: "Diffusions et sorties",
+    });
+    await expect(seriesChoice(staleAgenda)).toHaveValue("sonarr-east:21");
+    await expect(
+      seriesChoice(staleAgenda).getByRole("option", {
+        name: "Série indisponible dans cette vue",
+        exact: true,
+      }),
+    ).toHaveCount(1);
+    await expect(staleAgenda).not.toContainText("Les Archives de l’Est");
+    await expect(exportButton(staleAgenda)).toBeDisabled();
+    await staleCatalogue.close();
     const deniedAfterGrantChange = await getFeed(observerFeedSecret);
     expect(deniedAfterGrantChange.status()).toBe(404);
     expect(await deniedAfterGrantChange.text()).toBe("");

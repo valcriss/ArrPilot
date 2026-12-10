@@ -138,6 +138,7 @@ export function App({
   }, [locale]);
   const [page, setPage] = useState<Page>(sonarrFixture ? "series" : "overview");
   const [agendaObservation, setAgendaObservation] = useState<string>();
+  const [agendaSeries, setAgendaSeries] = useState<DemoSeriesSelection>();
   const [dark, setDark] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("normal");
   const [instance, setInstance] = useState("all");
@@ -164,6 +165,7 @@ export function App({
   function go(next: Page) {
     setPage(next);
     setAgendaObservation(undefined);
+    setAgendaSeries(undefined);
     setQuery("");
     if (next !== page) setEpisodeShortcut(undefined);
     content.current?.focus();
@@ -415,7 +417,19 @@ export function App({
           {calendarFixture &&
             page === "calendar" &&
             (agendaObservation === undefined ? (
-              <DemoCalendarPanel t={t} locale={locale} />
+              <DemoCalendarPanel
+                key={
+                  agendaSeries === undefined
+                    ? "agenda"
+                    : "agenda:" +
+                      agendaSeries.source +
+                      ":" +
+                      agendaSeries.seriesId
+                }
+                t={t}
+                locale={locale}
+                initialSeries={agendaSeries}
+              />
             ) : (
               <DemoObservationAgenda
                 key={agendaObservation}
@@ -475,6 +489,14 @@ export function App({
                   kind={fixtureMoviesPage ? "movies" : "series"}
                   t={t}
                   query={query}
+                  onOpenAgenda={
+                    calendarFixture && fixtureSeriesPage && libraryFixture
+                      ? ({ source, seriesId }) => {
+                          go("calendar");
+                          setAgendaSeries({ source, seriesId });
+                        }
+                      : undefined
+                  }
                   onMissingEpisodes={
                     missingEpisodesFixture &&
                     fixtureSeriesPage &&

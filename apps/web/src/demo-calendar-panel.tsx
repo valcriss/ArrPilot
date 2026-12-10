@@ -21,9 +21,18 @@ import { useEffect, useMemo, useState } from "react";
 import { DemoCalendarExport, fetchDemoCalendar } from "./demo-calendar-export";
 import { DemoCalendarFeeds } from "./demo-calendar-feeds";
 import { DemoCalendarStatistics } from "./demo-calendar-statistics";
+import type { DemoSeriesSelection } from "./demo-series-panel";
 import type { Copy, Locale } from "./i18n";
 
-export function DemoCalendarPanel({ t, locale }: { t: Copy; locale: Locale }) {
+export function DemoCalendarPanel({
+  t,
+  locale,
+  initialSeries,
+}: {
+  t: Copy;
+  locale: Locale;
+  initialSeries?: DemoSeriesSelection | undefined;
+}) {
   const [report, setReport] = useState<DemoCalendar | "error" | null>(null);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -64,7 +73,12 @@ export function DemoCalendarPanel({ t, locale }: { t: Copy; locale: Locale }) {
           {!loading && (
             <DemoCalendarFeeds sources={report.sources} t={t} locale={locale} />
           )}
-          <Agenda report={report} t={t} locale={locale} />
+          <Agenda
+            report={report}
+            t={t}
+            locale={locale}
+            initialSeries={initialSeries}
+          />
         </div>
       )}
     </Panel>
@@ -75,13 +89,21 @@ function Agenda({
   report,
   t,
   locale,
+  initialSeries,
 }: {
   report: DemoCalendar;
   t: Copy;
   locale: Locale;
+  initialSeries: DemoSeriesSelection | undefined;
 }) {
   const [source, setSource] = useState("");
-  const [series, setSeries] = useState<{ source: string; mediaId: number }>();
+  const [series, setSeries] = useState<
+    { source: string; mediaId: number } | undefined
+  >(
+    initialSeries === undefined
+      ? undefined
+      : { source: initialSeries.source, mediaId: initialSeries.seriesId },
+  );
   const seriesCatalog = useMemo(() => listDemoCalendarSeries(report), [report]);
   const [timeZone, setTimeZone] =
     useState<DemoCalendarTimeZone>("Europe/Paris");

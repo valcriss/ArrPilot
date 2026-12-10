@@ -369,6 +369,8 @@ export default {
   demoCalendarType: "Event type",
   demoCalendarFrom: "From",
   demoCalendarTo: "To",
+  demoCalendarSeriesShortcut: "View in agenda",
+  demoCalendarSeriesShortcutLabel: "View in agenda: {{title}}",
   demoCalendarSeries: "Series",
   demoCalendarAllSeries: "All series",
   demoCalendarSeriesUnavailable: "Series unavailable in this view",
