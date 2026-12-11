@@ -290,12 +290,70 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(destination.getByRole("status")).toHaveText(
         "Destination : sonarr-main (Défaut de l’installation)",
       );
+      const settings = destination.getByRole("group", {
+        name: "Réglages fictifs de cette instance",
+      });
+      const profile = settings.getByLabel("Profil demandé");
+      const folder = settings.getByLabel("Dossier demandé");
+      await expect(
+        settings.getByText("HD · sonarr-main (Défaut de l’instance)", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await settings
+        .getByLabel("Simuler une préférence pour ces réglages")
+        .check();
+      await expect(
+        settings.getByText("UHD · sonarr-main (Préférence utilisateur)", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        settings.getByText(
+          "/demo/sonarr-main/archive (Préférence utilisateur)",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await profile.selectOption("11");
+      await folder.selectOption("31");
+      await expect(
+        settings.getByText("HD · sonarr-main (Choix explicite)", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        settings.getByText("/demo/sonarr-main/media (Choix explicite)", {
+          exact: true,
+        }),
+      ).toBeVisible();
       await destination
         .getByLabel("Préférence utilisateur")
         .selectOption("sonarr-east");
       await expect(destination.getByRole("status")).toHaveText(
         "Destination : sonarr-east (Préférence utilisateur)",
       );
+      await expect(profile).toHaveValue("");
+      await expect(folder).toHaveValue("");
+      await expect(
+        settings.getByLabel("Simuler une préférence pour ces réglages"),
+      ).not.toBeChecked();
+      await expect(profile.locator('option[value="11"]')).toHaveText(
+        "HD · sonarr-east",
+      );
+      await expect(folder.locator('option[value="31"]')).toHaveText(
+        "/demo/sonarr-east/media",
+      );
+      await expect(
+        settings.getByText("HD · sonarr-east (Défaut de l’instance)", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        settings.getByText("/demo/sonarr-east/media (Défaut de l’instance)", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(settings).not.toContainText("sonarr-main");
       await destination
         .getByLabel("Instance demandée")
         .selectOption("sonarr-main");
@@ -308,6 +366,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(destination.getByRole("status")).toHaveText(
         "L’instance demandée n’est pas disponible pour ce choix. Aucune autre instance sélectionnée.",
       );
+      await expect(settings).toHaveCount(0);
       expect(checks).toEqual([]);
       const web = await (await page.request.get(healthPath)).json();
       const mcp = await readMcp(
