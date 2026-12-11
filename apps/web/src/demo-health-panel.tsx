@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   demoHealthPath,
   readDemoHealth,
+  selectDemoHealthSource,
   type DemoHealthResult,
 } from "@arrpilot/core";
 import { Panel, StatusBadge } from "@arrpilot/ui";
@@ -17,6 +18,7 @@ export function DemoHealthPanel({
   calendarFixture: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<DemoHealthResult | null>(null);
+  const [source, setSource] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -76,6 +78,9 @@ export function DemoHealthPanel({
     return () => request.current?.abort();
   }, []);
 
+  const visible =
+    snapshot && selectDemoHealthSource(snapshot, source || undefined);
+  const selectionMissing = Boolean(source && visible?.sources.length === 0);
   const labels = {
     unknown: t("demoHealthUnknown"),
     available: t("demoHealthAvailable"),
@@ -145,10 +150,37 @@ export function DemoHealthPanel({
       )}
       {busy && <p role="status">{t("demoHealthLoading")}</p>}
       {failed && <p role="alert">{t("demoHealthError")}</p>}
-      {snapshot?.sources.length === 0 && (
-        <p role="status">{t("demoHealthNone")}</p>
+      {snapshot !== null && (snapshot.sources.length > 0 || source !== "") && (
+        <label>
+          {t("demoHealthSource")}
+          <select
+            value={selectionMissing ? ":hidden" : source}
+            disabled={busy}
+            onChange={(event) => setSource(event.currentTarget.value)}
+          >
+            <option value="">{t("demoHealthAllSources")}</option>
+            {selectionMissing && (
+              <option value=":hidden" disabled>
+                {t("demoHealthSourceNotVisible")}
+              </option>
+            )}
+            {snapshot.sources.map(({ id }) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
-      {snapshot?.sources.map(
+      {!busy && selectionMissing ? (
+        <p role="status">{t("demoHealthSourceNotVisible")}</p>
+      ) : (
+        !busy &&
+        snapshot?.sources.length === 0 && (
+          <p role="status">{t("demoHealthNone")}</p>
+        )
+      )}
+      {visible?.sources.map(
         ({ id, state, checkedAt, itemCount, changes, diagnostic }) => (
           <div className="line" key={id} role="group" aria-label={id}>
             <div>

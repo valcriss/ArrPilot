@@ -10,6 +10,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import {
   demoSourceIdPattern,
+  selectDemoHealthSource,
   demoMissingFilmStates,
   demoFilmMinimums,
   demoGenres,
@@ -836,8 +837,8 @@ export function createDemoSeriesMcpHandler(
         "list_demo_source_health",
         {
           description:
-            "Read the last check of each authorized synthetic source. No refresh, writes, or real instance connectivity.",
-          inputSchema: z.strictObject({}),
+            "Read the last check of authorized synthetic sources, or filter by exact source ID. Unlisted and unauthorized IDs both return an empty list. No refresh, writes, or real instance connectivity.",
+          inputSchema: z.strictObject({ source: sourceId.optional() }),
           outputSchema: healthSchema,
           annotations: {
             title: "List demo source health",
@@ -846,12 +847,13 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async () => {
+        async ({ source }) => {
           const snapshot = await readHealth();
           if (snapshot === null) return unavailable();
+          const selected = selectDemoHealthSource(snapshot, source);
           return {
-            content: [{ type: "text", text: JSON.stringify(snapshot) }],
-            structuredContent: snapshot,
+            content: [{ type: "text", text: JSON.stringify(selected) }],
+            structuredContent: selected,
           };
         },
       );

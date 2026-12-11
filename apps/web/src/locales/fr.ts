@@ -140,6 +140,9 @@ export default {
   offline: "Inaccessible",
   lastSeen: "Dernière observation simulée : 09 h 42.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
+  demoHealthSource: "Source du diagnostic",
+  demoHealthAllSources: "Toutes les sources",
+  demoHealthSourceNotVisible: "Source non visible",
   demoHealthRead: "Relire les états",
   demoHealthRefresh: "Rafraîchir les sources de démonstration",
   demoHealthInfo:

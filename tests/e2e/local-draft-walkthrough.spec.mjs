@@ -25,9 +25,7 @@ async function login(page, demo, account) {
   await expect(page).toHaveURL(demo.url + "/");
 }
 
-async function libraryFor(page, request, demo, token) {
-  const web = await page.request.get(demo.url + "/api/v1/demo/library");
-  expect(web.status()).toBe(200);
+async function readMcp(request, demo, token, name, args = {}) {
   const mcp = await request.post(demo.mcpUrl, {
     headers: {
       Accept: "application/json, text/event-stream",
@@ -38,7 +36,7 @@ async function libraryFor(page, request, demo, token) {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "list_demo_library_sources", arguments: {} },
+      params: { name, arguments: args },
     },
   });
   expect(mcp.status()).toBe(200);
@@ -50,8 +48,16 @@ async function libraryFor(page, request, demo, token) {
         ?.slice(6)
     : body;
   expect(data).toBeTruthy();
+  return JSON.parse(data).result.structuredContent;
+}
+
+async function libraryFor(page, request, demo, token) {
+  const web = await page.request.get(demo.url + "/api/v1/demo/library");
+  expect(web.status()).toBe(200);
   const webLibrary = await web.json();
-  expect(JSON.parse(data).result.structuredContent).toEqual(webLibrary);
+  expect(
+    await readMcp(request, demo, token, "list_demo_library_sources"),
+  ).toEqual(webLibrary);
   return webLibrary;
 }
 
@@ -137,6 +143,42 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         await libraryFor(page, request, demo, demo.fixtureMcpToken),
       ).toEqual(original);
     });
+    await test.step("Filtrer une source en panne sans recalculer la santé", async () => {
+      await page.goto(demo.url);
+      await page
+        .getByRole("button", { name: "Instances", exact: true })
+        .click();
+      const healthPath = demo.url + "/api/v1/demo/library/health";
+      const choice = page.getByLabel("Source du diagnostic");
+      await expect(
+        choice.locator('option[value="sonarr-offline"]'),
+      ).toHaveCount(1);
+      const checks = [];
+      page.on("request", (req) => {
+        if (req.url() === healthPath) checks.push(req.method());
+      });
+      await choice.selectOption("sonarr-offline");
+      await expect(
+        page.getByRole("group", { name: "sonarr-offline", exact: true }),
+      ).toContainText("Inaccessible");
+      await expect(
+        page.getByRole("group", { name: "sonarr-main", exact: true }),
+      ).toHaveCount(0);
+      expect(checks).toEqual([]);
+      const web = await (await page.request.get(healthPath)).json();
+      const mcp = await readMcp(
+        request,
+        demo,
+        demo.fixtureMcpToken,
+        "list_demo_source_health",
+        { source: "sonarr-offline" },
+      );
+      expect(mcp.sources).toStrictEqual(
+        web.sources.filter(({ id }) => id === "sonarr-offline"),
+      );
+      expect(mcp.sources[0].state).toBe("unavailable");
+      await page.goto(demo.url + "/configuration/instances");
+    });
     await test.step("Vérifier puis retirer le droit de lecture de l’observateur", async () => {
       observerContext = await browser.newContext({
         viewport: page.viewportSize(),
@@ -154,6 +196,28 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         demo.fixtureObserver.mcpToken,
       );
       expect(observed.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
+      await observer
+        .getByRole("button", { name: "Instances", exact: true })
+        .click();
+      const filter = observer.getByLabel("Source du diagnostic");
+      await filter.selectOption("sonarr-east");
+      await expect(
+        observer.getByRole("group", { name: "sonarr-east", exact: true }),
+      ).toBeVisible();
+      const observerHealth = (source) =>
+        readMcp(
+          request,
+          demo,
+          demo.fixtureObserver.mcpToken,
+          "list_demo_source_health",
+          { source },
+        );
+      expect(await observerHealth("sonarr-main")).toStrictEqual({
+        sources: [],
+      });
+      expect(await observerHealth("unknown-source")).toStrictEqual({
+        sources: [],
+      });
       await page
         .getByRole("button", { name: "Retirer l’accès : Sonarr Est" })
         .click();
@@ -165,6 +229,19 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(
         page.getByRole("button", { name: "Accorder l’accès : Sonarr Est" }),
       ).toBeVisible();
+      await observer.getByRole("button", { name: "Relire les états" }).click();
+      await expect(
+        observer.getByRole("status").filter({ hasText: "Source non visible" }),
+      ).toBeVisible();
+      await expect(filter.locator('option[value="sonarr-east"]')).toHaveCount(
+        0,
+      );
+      await expect(
+        observer.getByRole("group", { name: "sonarr-east", exact: true }),
+      ).toHaveCount(0);
+      expect(await observerHealth("sonarr-east")).toStrictEqual({
+        sources: [],
+      });
       await observer.reload();
       await expect(
         observer.getByText("Les Archives de l’Est", { exact: true }),

@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { readDemoHealth, recordDemoHealthChange } from "./demo-health.js";
+import {
+  readDemoHealth,
+  recordDemoHealthChange,
+  selectDemoHealthSource,
+} from "./demo-health.js";
 
 test("distinguishes unobserved, unavailable and empty fixtures", () => {
   const checkedAt = "2026-12-09T08:45:00.000Z";
@@ -109,4 +113,27 @@ test("only accepts finite diagnostic codes on reachable sources", () => {
   expect(
     readDemoHealth({ sources: [{ ...base, diagnostic: null }] }),
   ).toBeNull();
+});
+
+test("filters only previously authorized health observations", () => {
+  const snapshot = readDemoHealth({
+    sources: [
+      {
+        id: "east",
+        kind: "sonarr",
+        state: "unknown",
+        checkedAt: null,
+        itemCount: null,
+        diagnostic: null,
+        changes: [],
+      },
+    ],
+  });
+  expect(snapshot).not.toBeNull();
+  if (snapshot === null) return;
+  expect(selectDemoHealthSource(snapshot, undefined)).toBe(snapshot);
+  expect(selectDemoHealthSource(snapshot, "east")).toStrictEqual(snapshot);
+  expect(selectDemoHealthSource(snapshot, "unlisted-or-hidden")).toStrictEqual({
+    sources: [],
+  });
 });
