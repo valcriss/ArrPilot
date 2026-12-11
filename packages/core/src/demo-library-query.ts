@@ -11,6 +11,7 @@ export type DemoLibraryQuery = {
   kind: MediaKind;
   source?: string;
   title?: string;
+  year?: number;
   after?: string;
   limit?: number;
 };
@@ -44,12 +45,14 @@ function rowKey(row: DemoLibraryRow): string {
  * that is unavailable remains visible even when its rows cannot be read. */
 export function queryDemoLibrary(
   snapshot: DemoLibraryResult,
-  { kind, source, title = "", after, limit = 20 }: DemoLibraryQuery,
+  { kind, source, title = "", year, after, limit = 20 }: DemoLibraryQuery,
 ): DemoLibraryPage | null {
   if (
     (kind !== "sonarr" && kind !== "radarr") ||
     (source !== undefined && !demoSourceIdPattern.test(source)) ||
     title.length > 160 ||
+    (year !== undefined &&
+      (!Number.isSafeInteger(year) || year < 1000 || year > 9999)) ||
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
     limit > 100 ||
@@ -68,11 +71,17 @@ export function queryDemoLibrary(
       continue;
     if (candidate.kind === "sonarr") {
       for (const media of candidate.library.series)
-        if (normalized(media.title).includes(match))
+        if (
+          normalized(media.title).includes(match) &&
+          (year === undefined || media.year === year)
+        )
           rows.push({ kind: "sonarr", source: id, media });
     } else {
       for (const media of candidate.library.movies)
-        if (normalized(media.title).includes(match))
+        if (
+          normalized(media.title).includes(match) &&
+          (year === undefined || media.year === year)
+        )
           rows.push({ kind: "radarr", source: id, media });
     }
   }

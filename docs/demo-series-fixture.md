@@ -24,3 +24,7 @@ local host may opt the panel in through the `#root` marker and serve the shared
 result to its same-origin API. The unmounted MCP handler does not implement
 host security or authorization. The normal server still exposes neither
 demo endpoint.
+
+## Identifier une série puis consulter ses saisons
+
+Dans le catalogue Sonarr de démonstration, filtrer le titre (partiel, insensible aux accents) et éventuellement l'année exacte. « Voir les saisons » ne se déclenche qu'après le choix d'une ligne. En MCP local, utiliser `search_demo_library` avec `kind: "sonarr"`, puis transmettre `source`, `seriesId` (l'identifiant de la ligne), `title` et `year` à `list_demo_series_seasons`. Les saisons proviennent exclusivement de cet exemplaire, y compris S00 si observée. La source et ses droits sont revérifiés à chaque lecture ; une liste vide n'est pas une lecture indisponible. Aucun ajout, surveillance, téléchargement ou choix de saison n'est appliqué.

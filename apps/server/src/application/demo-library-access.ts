@@ -1,6 +1,8 @@
 import type { DemoRadarrCollection } from "./demo-radarr-collections.js";
 import {
   summarizeDemoWorks,
+  projectDemoSeriesSeasons,
+  type DemoSeriesSelection,
   type DemoLibraryResult,
   type DemoMoviesResult,
   type DemoSeriesResult,
@@ -88,6 +90,12 @@ export function createDemoLibraryAccess({
   return {
     libraryFor,
     observationFor,
+    async seriesSeasonsFor(userId: string, selection: DemoSeriesSelection) {
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoSeriesSeasons(observation, selection);
+    },
     async seriesFor(userId: string): Promise<DemoSeriesResult | null> {
       const row = (await libraryFor(userId))?.sources.find(
         ({ id }) => id === "sonarr-main",

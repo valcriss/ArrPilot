@@ -286,3 +286,10 @@ export {
   describeDemoMovieIntent,
   type DemoMovieIntent,
 } from "./demo-movie-intent.js";
+export {
+  demoSeriesSeasonsPath,
+  projectDemoSeriesSeasons,
+  readDemoSeriesSeasons,
+  type DemoSeriesSelection,
+  type DemoSeriesSeasons,
+} from "./demo-series-seasons.js";

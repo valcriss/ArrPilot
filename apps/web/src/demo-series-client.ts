@@ -1,5 +1,8 @@
 import {
   demoLibrarySearchPath,
+  demoSeriesSeasonsPath,
+  readDemoSeriesSeasons,
+  type DemoSeriesSelection,
   demoLibraryWorksPath,
   readDemoWorksResult,
   demoMoviesPath,
@@ -49,6 +52,7 @@ export async function searchDemoLibrary(
   const values = new URLSearchParams({ kind: input.kind });
   if (input.source !== undefined) values.set("source", input.source);
   if (input.title !== undefined) values.set("title", input.title);
+  if (input.year !== undefined) values.set("year", String(input.year));
   if (input.after !== undefined) values.set("after", input.after);
   if (input.limit !== undefined) values.set("limit", String(input.limit));
   const result = readDemoLibraryPage(
@@ -62,6 +66,7 @@ export async function searchDemoLibrary(
     result.rows.some(
       (row) =>
         row.kind !== input.kind ||
+        (input.year !== undefined && row.media.year !== input.year) ||
         (input.source !== undefined && row.source !== input.source),
     )
   )
@@ -74,5 +79,24 @@ export async function fetchDemoWorks(signal: AbortSignal) {
     await readDemoCatalogue(demoLibraryWorksPath, signal),
   );
   if (result === null) throw new Error("Invalid demo works response");
+  return result;
+}
+
+export async function fetchDemoSeriesSeasons(
+  selection: DemoSeriesSelection,
+  signal: AbortSignal,
+) {
+  const values = new URLSearchParams({
+    ...selection,
+    seriesId: String(selection.seriesId),
+    year: String(selection.year),
+  });
+  const result = readDemoSeriesSeasons(
+    await readDemoCatalogue(
+      demoSeriesSeasonsPath + "?" + values.toString(),
+      signal,
+    ),
+  );
+  if (result === null) throw new Error("Invalid demo series seasons response");
   return result;
 }
