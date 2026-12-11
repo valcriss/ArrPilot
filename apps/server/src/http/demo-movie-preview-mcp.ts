@@ -1,4 +1,5 @@
 import {
+  demoFilmMinimums,
   demoMovieIntents,
   demoSourceIdPattern,
   maxDemoSources,
@@ -7,6 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import type { DemoMoviePreviewReader } from "../application/demo-movie-preview.js";
 
+const minimumAvailabilityMode = z.enum(demoFilmMinimums);
 const intentMode = z.enum(demoMovieIntents);
 const sourceId = z.string().regex(demoSourceIdPattern);
 const movieId = z
@@ -36,6 +38,11 @@ export function registerDemoMoviePreview(
         movieId,
         source: sourceId.optional(),
         intent: intentMode.optional(),
+        minimumAvailability: minimumAvailabilityMode
+          .optional()
+          .describe(
+            "Fictional requested release threshold; not evidence of a date, file, or candidate. Omit if not specified.",
+          ),
       }),
       outputSchema: z.strictObject({
         demo: z.literal(true),
@@ -68,6 +75,7 @@ export function registerDemoMoviePreview(
             destination: sourceId,
             profile: setting,
             folder: setting,
+            minimumAvailability: minimumAvailabilityMode.nullable(),
             intent: z
               .strictObject({
                 mode: intentMode,
@@ -85,11 +93,12 @@ export function registerDemoMoviePreview(
         openWorldHint: false,
       },
     },
-    async ({ movieId, source, intent }) => {
+    async ({ movieId, source, intent, minimumAvailability }) => {
       const preview = await read({
         movieId,
         ...(source === undefined ? {} : { source }),
         ...(intent === undefined ? {} : { intent }),
+        ...(minimumAvailability === undefined ? {} : { minimumAvailability }),
       }).catch(() => null);
       if (preview === null)
         return {

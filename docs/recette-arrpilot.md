@@ -112,6 +112,13 @@ n’est choisi, sinon le mode et les deux indications `monitored` et
 sans recherche initiale ; Radarr peut donc encore rechercher
 automatiquement plus tard. Rien n’est lancé dans cette recette.
 
+Le seuil de disponibilité se choisit indépendamment du mode : sortie en
+salle (`theatrical`) ou sortie numérique ou physique (`released`). Le Web
+n’en présélectionne aucun et l’efface quand le film ou la recherche change.
+Dans l’aperçu complet du MCP, `minimumAvailability` reprend le choix
+explicite ou vaut `null` s’il est absent. Ce seuil est une intention de
+préparation, ni une date confirmée, ni une preuve de fichier ou de candidat.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

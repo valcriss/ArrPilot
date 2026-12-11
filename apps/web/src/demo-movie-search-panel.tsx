@@ -1,4 +1,5 @@
 import {
+  demoFilmMinimums,
   demoHealthPath,
   demoMovieIntents,
   demoMovieSearchTitleLimit,
@@ -107,6 +108,11 @@ const intentLabels = {
   unmonitored: "demoFilmUnmonitored",
 } as const satisfies Record<DemoMovieIntent, Message>;
 
+const minimumLabels = {
+  theatrical: "demoFilmMinimumTheatrical",
+  released: "demoFilmMinimumReleased",
+} as const satisfies Record<(typeof demoFilmMinimums)[number], Message>;
+
 function DemoMoviePreparation({
   selection,
   t,
@@ -119,6 +125,8 @@ function DemoMoviePreparation({
   const [mode, setMode] = useState<DemoMovieIntent>();
   const intent = describeDemoMovieIntent(mode);
   const explanationId = useId();
+  const minimumHelpId = useId();
+  const [minimum, setMinimum] = useState<(typeof demoFilmMinimums)[number]>();
   useEffect(() => {
     const current = new AbortController();
     async function read() {
@@ -165,6 +173,26 @@ function DemoMoviePreparation({
           ? " " + t("demoFilmFutureSearch")
           : ""}
       </p>
+      <label className="demo-film-intent">
+        {t("demoFilmMinimum")}
+        <select
+          value={minimum ?? ""}
+          aria-describedby={minimumHelpId}
+          onChange={({ currentTarget: { value } }) =>
+            setMinimum(
+              demoFilmMinimums.find((candidate) => candidate === value),
+            )
+          }
+        >
+          <option value="">{t("demoFilmIntentUnset")}</option>
+          {demoFilmMinimums.map((option) => (
+            <option key={option} value={option}>
+              {t(minimumLabels[option])}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id={minimumHelpId}>{t("demoFilmMinimumHelp")}</p>
       {failed ? (
         <p role="alert">{t("demoMovieSearchSourcesUnavailable")}</p>
       ) : health === null ? (

@@ -197,6 +197,11 @@ export default {
     "Ce choix sert seulement à l’aperçu. Il ne modifie rien et ne lance aucune recherche.",
   demoFilmFutureSearch:
     "Avec la surveillance, Radarr peut encore lancer des recherches automatiques plus tard.",
+  demoFilmMinimum: "Seuil de disponibilité",
+  demoFilmMinimumTheatrical: "Sortie en salle",
+  demoFilmMinimumReleased: "Sortie numérique ou physique",
+  demoFilmMinimumHelp:
+    "Un seuil demandé, pas une date confirmée ni la preuve qu’un fichier est disponible.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

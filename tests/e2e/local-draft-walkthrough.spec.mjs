@@ -601,14 +601,17 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
 
         const previewTool = "preview_demo_movie_preparation";
         const selectedFilm = results.matches[1];
-        const prepareAs = (token, source, intent) =>
+        const prepareAs = (token, source, intent, minimumAvailability) =>
           readMcp(request, demo, token, previewTool, {
             movieId: selectedFilm.id,
             ...(source === undefined ? {} : { source }),
             ...(intent === undefined ? {} : { intent }),
+            ...(minimumAvailability === undefined
+              ? {}
+              : { minimumAvailability }),
           });
-        const previewAdmin = (source, intent) =>
-          prepareAs(demo.fixtureMcpToken, source, intent);
+        const previewAdmin = (source, intent, minimumAvailability) =>
+          prepareAs(demo.fixtureMcpToken, source, intent, minimumAvailability);
         expect(await previewAdmin()).toEqual({
           demo: true,
           preview: {
@@ -626,6 +629,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             profile: { id: 11, label: "HD · radarr-main" },
             folder: { id: 31, label: "/demo/radarr-main/media" },
             intent: null,
+            minimumAvailability: null,
           },
         });
         expect(await previewAdmin("sonarr-main")).toEqual({
@@ -683,6 +687,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             demo.fixtureObserver.mcpToken,
             "radarr-main",
             "monitor-and-search",
+            "released",
           ),
         ).toEqual({
           demo: true,
@@ -765,6 +770,58 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         expect(invalidIntent.isError).toBe(true);
         expect(invalidIntent.structuredContent).toBeUndefined();
 
+        const minimumField = panel.getByLabel("Seuil de disponibilité");
+        await expect(minimumField).toHaveValue("");
+        await expect(
+          panel.getByText(
+            "Un seuil demandé, pas une date confirmée ni la preuve qu’un fichier est disponible.",
+            { exact: true },
+          ),
+        ).toBeVisible();
+        for (const [minimumAvailability, label] of [
+          ["theatrical", "Sortie en salle"],
+          ["released", "Sortie numérique ou physique"],
+        ]) {
+          await minimumField.selectOption({ label });
+          await expect(minimumField).toHaveValue(minimumAvailability);
+          await expect(intentField).toHaveValue("unmonitored");
+          expect(
+            await previewAdmin(
+              "radarr-main",
+              "unmonitored",
+              minimumAvailability,
+            ),
+          ).toEqual({
+            demo: true,
+            preview: {
+              ...initialPreview.preview,
+              minimumAvailability,
+              intent: {
+                mode: "unmonitored",
+                monitored: false,
+                initialSearch: false,
+              },
+            },
+          });
+          await expect(profile.locator('option[value="11"]')).toHaveText(
+            "HD · radarr-main",
+          );
+        }
+        expect(await previewAdmin("radarr-main")).toEqual(initialPreview);
+        const invalidMinimum = await callMcp(
+          request,
+          demo,
+          demo.fixtureMcpToken,
+          previewTool,
+          {
+            movieId: selectedFilm.id,
+            source: "radarr-main",
+            minimumAvailability: "today",
+          },
+        );
+        expect(invalidMinimum.isError).toBe(true);
+        expect(invalidMinimum.structuredContent).toBeUndefined();
+
         await newer.check();
         await expect(
           panel.getByText("Film sélectionné : Le Signal d’Ambre (2025)", {
@@ -775,9 +832,12 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         await expect(profile).toHaveCount(0);
         await expect(intentField).toHaveValue("");
         await intentField.selectOption("monitor-only");
+        await expect(minimumField).toHaveValue("");
+        await minimumField.selectOption("theatrical");
 
         await year.fill("1989");
         await expect(intentField).toHaveCount(0);
+        await expect(minimumField).toHaveCount(0);
         await expect(preparation).toHaveCount(0);
         await expect(panel.getByRole("radio")).toHaveCount(0);
         await find.click();
