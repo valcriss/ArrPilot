@@ -139,6 +139,23 @@ export default {
   unknownInstance: "Instance inconnue",
   offline: "Inaccessible",
   lastSeen: "Dernière observation simulée : 09 h 42.",
+
+  demoDestinationTitle: "Aperçu de la destination",
+  demoDestinationNote:
+    "Simulation d’après le dernier état des sources autorisées. Aucun réglage enregistré, aucune action sur Sonarr ou Radarr.",
+  demoDestinationInputs: "Choix simulés",
+  demoDestinationKind: "Type de destination",
+  demoDestinationExplicit: "Instance demandée",
+  demoDestinationPreference: "Préférence utilisateur",
+  demoDestinationDefault: "Défaut de l’installation",
+  demoDestinationUnspecified: "Non renseigné",
+  demoDestinationOnly: "Seule instance compatible",
+  demoDestinationSelected: "Destination : {{title}}",
+  demoDestinationBlocked:
+    "L’instance demandée n’est pas disponible pour ce choix. Aucune autre instance sélectionnée.",
+  demoDestinationChoose:
+    "Plusieurs instances sont disponibles. Choisis la destination.",
+  demoDestinationNone: "Aucune instance compatible disponible.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

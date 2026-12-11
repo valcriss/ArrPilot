@@ -7,6 +7,7 @@ import {
 } from "@arrpilot/core";
 import { Panel, StatusBadge } from "@arrpilot/ui";
 import type { Copy, Locale } from "./i18n";
+import { DemoDestinationPreview } from "./demo-destination-preview";
 
 export function DemoHealthPanel({
   t,
@@ -180,6 +181,7 @@ export function DemoHealthPanel({
           <p role="status">{t("demoHealthNone")}</p>
         )
       )}
+      <DemoDestinationPreview t={t} snapshot={busy ? null : snapshot} />
       {visible?.sources.map(
         ({ id, state, checkedAt, itemCount, changes, diagnostic }) => (
           <div className="line" key={id} role="group" aria-label={id}>

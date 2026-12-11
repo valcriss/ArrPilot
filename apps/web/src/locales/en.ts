@@ -136,6 +136,23 @@ export default {
   unknownInstance: "Unknown instance",
   offline: "Unreachable",
   lastSeen: "Last simulated observation: 09:42.",
+
+  demoDestinationTitle: "Destination preview",
+  demoDestinationNote:
+    "Simulation based on the latest state of authorized sources. No settings are saved and no action is taken in Sonarr or Radarr.",
+  demoDestinationInputs: "Simulated choices",
+  demoDestinationKind: "Destination type",
+  demoDestinationExplicit: "Requested instance",
+  demoDestinationPreference: "User preference",
+  demoDestinationDefault: "Installation default",
+  demoDestinationUnspecified: "Not specified",
+  demoDestinationOnly: "Only compatible instance",
+  demoDestinationSelected: "Destination: {{title}}",
+  demoDestinationBlocked:
+    "The requested instance is unavailable for this choice. No other instance was selected.",
+  demoDestinationChoose:
+    "Several instances are available. Choose a destination.",
+  demoDestinationNone: "No compatible instance is available.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",

@@ -754,6 +754,15 @@ select {
   margin-block-end: 1rem;
 }
 
+.demo-destination {
+  margin-block: 0.75rem;
+}
+
+.demo-destination summary {
+  cursor: pointer;
+}
+
+.demo-destination fieldset,
 .demo-calendar-feed-manager fieldset,
 .demo-calendar-feed-receipt {
   display: grid;
@@ -762,6 +771,7 @@ select {
   margin-block: 0.75rem;
 }
 
+.demo-destination fieldset label,
 .demo-calendar-feed-manager fieldset label {
   display: flex;
   align-items: center;

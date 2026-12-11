@@ -34,6 +34,13 @@ exemple `{"source":"sonarr-east"}`. Après le retrait, relis les états dans
 le navigateur : la source n’est plus visible. Côté MCP, un identifiant
 inconnu et une source sans droit renvoient tous deux une liste vide.
 
+Dans **Aperçu de la destination**, compare l’instance demandée, la préférence
+utilisateur et le défaut de l’installation. À défaut, l’unique source
+compatible est proposée ; si plusieurs restent possibles, l’écran demande
+un choix. Une demande explicite indisponible ne choisit jamais une autre instance.
+L’aperçu se sert du dernier état autorisé : il ne lance aucun contrôle, ne
+mémorise pas les réglages et ne permet aucune action sur un média.
+
 Pour rejouer les contrôles sur Chromium ordinateur et mobile :
 
 ```sh
