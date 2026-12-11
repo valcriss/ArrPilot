@@ -41,6 +41,12 @@ un choix. Une demande explicite indisponible ne choisit jamais une autre instanc
 L’aperçu se sert du dernier état autorisé : il ne lance aucun contrôle, ne
 mémorise pas les réglages et ne permet aucune action sur un média.
 
+**Réglages fictifs de cette instance** propose un profil et un dossier selon
+le choix explicite, puis la préférence simulée, puis le défaut de l’instance.
+Les identifiants sont propres à l’instance, même quand deux instances de test
+utilisent les mêmes nombres : changer d’instance efface les choix précédents.
+Ces profils et chemins sont générés pour la recette, pas lus sur un serveur.
+
 Pour rejouer les contrôles sur Chromium ordinateur et mobile :
 
 ```sh

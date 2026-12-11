@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { previewDemoDestination, type DemoHealthResult } from "@arrpilot/core";
 import type { Copy, Message } from "./i18n";
+import { DemoDestinationSettings } from "./demo-destination-settings";
 
 export function DemoDestinationPreview({
   snapshot,
@@ -99,6 +100,9 @@ export function DemoDestinationPreview({
               ")"
             : t(outcomes[preview.state])}
         </p>
+      )}
+      {preview?.state === "selected" && (
+        <DemoDestinationSettings key={preview.id} source={preview.id} t={t} />
       )}
     </details>
   );

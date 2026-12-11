@@ -248,3 +248,7 @@ export {
 } from "./demo-comparison-history.js";
 
 export { previewDemoDestination } from "./demo-destination.js";
+export {
+  previewDemoDestinationSettings,
+  type DemoDestinationCatalog,
+} from "./demo-destination-settings.js";

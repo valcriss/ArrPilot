@@ -156,6 +156,18 @@ export default {
   demoDestinationChoose:
     "Plusieurs instances sont disponibles. Choisis la destination.",
   demoDestinationNone: "Aucune instance compatible disponible.",
+  demoDestinationSettings: "Réglages fictifs de cette instance",
+  demoDestinationSettingUsePreference:
+    "Simuler une préférence pour ces réglages",
+  demoDestinationSettingProfile: "Profil demandé",
+  demoDestinationSettingFolder: "Dossier demandé",
+  demoDestinationSettingProfileResult: "Profil proposé",
+  demoDestinationSettingFolderResult: "Dossier proposé",
+  demoDestinationSettingExplicit: "Choix explicite",
+  demoDestinationSettingDefault: "Défaut de l’instance",
+  demoDestinationSettingMissing: "Aucun réglage valide pour cette instance.",
+  demoDestinationSettingBlocked:
+    "Ce choix n’est pas disponible pour cette instance.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

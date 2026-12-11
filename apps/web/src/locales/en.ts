@@ -153,6 +153,18 @@ export default {
   demoDestinationChoose:
     "Several instances are available. Choose a destination.",
   demoDestinationNone: "No compatible instance is available.",
+  demoDestinationSettings: "Fictional settings for this instance",
+  demoDestinationSettingUsePreference:
+    "Simulate a preference for these settings",
+  demoDestinationSettingProfile: "Requested profile",
+  demoDestinationSettingFolder: "Requested root folder",
+  demoDestinationSettingProfileResult: "Suggested profile",
+  demoDestinationSettingFolderResult: "Suggested root folder",
+  demoDestinationSettingExplicit: "Explicit choice",
+  demoDestinationSettingDefault: "Instance default",
+  demoDestinationSettingMissing: "No valid setting for this instance.",
+  demoDestinationSettingBlocked:
+    "This choice is not available for this instance.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",
