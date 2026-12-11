@@ -246,3 +246,5 @@ export {
   readDemoComparisonHistory,
   type DemoComparison,
 } from "./demo-comparison-history.js";
+
+export { previewDemoDestination } from "./demo-destination.js";

@@ -279,6 +279,35 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(
         page.getByRole("group", { name: "sonarr-main", exact: true }),
       ).toHaveCount(0);
+      const destination = page.locator("details.demo-destination");
+      await destination.getByText("Aperçu de la destination").click();
+      await expect(destination.getByRole("status")).toHaveText(
+        "Plusieurs instances sont disponibles. Choisis la destination.",
+      );
+      await destination
+        .getByLabel("Défaut de l’installation")
+        .selectOption("sonarr-main");
+      await expect(destination.getByRole("status")).toHaveText(
+        "Destination : sonarr-main (Défaut de l’installation)",
+      );
+      await destination
+        .getByLabel("Préférence utilisateur")
+        .selectOption("sonarr-east");
+      await expect(destination.getByRole("status")).toHaveText(
+        "Destination : sonarr-east (Préférence utilisateur)",
+      );
+      await destination
+        .getByLabel("Instance demandée")
+        .selectOption("sonarr-main");
+      await expect(destination.getByRole("status")).toHaveText(
+        "Destination : sonarr-main (Instance demandée)",
+      );
+      await destination
+        .getByLabel("Instance demandée")
+        .selectOption("sonarr-offline");
+      await expect(destination.getByRole("status")).toHaveText(
+        "L’instance demandée n’est pas disponible pour ce choix. Aucune autre instance sélectionnée.",
+      );
       expect(checks).toEqual([]);
       const web = await (await page.request.get(healthPath)).json();
       const mcp = await readMcp(
@@ -319,6 +348,16 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(
         observer.getByRole("group", { name: "sonarr-east", exact: true }),
       ).toBeVisible();
+      const destination = observer.locator("details.demo-destination");
+      await destination.getByText("Aperçu de la destination").click();
+      await expect(destination.getByRole("status")).toHaveText(
+        "Destination : sonarr-east (Seule instance compatible)",
+      );
+      const explicit = destination.getByLabel("Instance demandée");
+      await expect(explicit.locator('option[value="sonarr-main"]')).toHaveCount(
+        0,
+      );
+      await explicit.selectOption("sonarr-east");
       const observerHealth = (source) =>
         readMcp(
           request,
@@ -354,6 +393,12 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(
         observer.getByRole("group", { name: "sonarr-east", exact: true }),
       ).toHaveCount(0);
+      await expect(destination.getByRole("status")).toHaveText(
+        "L’instance demandée n’est pas disponible pour ce choix. Aucune autre instance sélectionnée.",
+      );
+      await expect(explicit.locator('option[value="sonarr-east"]')).toHaveCount(
+        0,
+      );
       expect(await observerHealth("sonarr-east")).toStrictEqual({
         sources: [],
       });
