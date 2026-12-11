@@ -210,22 +210,15 @@ function DemoMoviePreparation({
           snapshot={health}
           t={t}
           renderSourceDetail={(source, settings) => (
-            <>
-              <MovieRegistration
-                key={source}
-                source={source}
-                movieId={selection.id}
-                settings={settings}
-                hasIntent={intent !== null}
-                hasMinimum={minimum !== undefined}
-                t={t}
-              />
-              <DemoMovieTagPreview
-                key={source + ":tags"}
-                source={source}
-                t={t}
-              />
-            </>
+            <MovieRegistration
+              key={source}
+              source={source}
+              movieId={selection.id}
+              settings={settings}
+              hasIntent={intent !== null}
+              hasMinimum={minimum !== undefined}
+              t={t}
+            />
           )}
         />
       )}
@@ -328,6 +321,9 @@ function MovieRegistration({
       >
         {t("demoFilmRegistrationReload")}
       </Button>
+      {result !== null && (
+        <DemoMovieTagPreview key={source} source={source} t={t} />
+      )}
     </div>
   );
 }

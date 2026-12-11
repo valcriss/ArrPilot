@@ -64,11 +64,13 @@ export function createDemoMoviePreview(
     }
     const selected = summarize(before);
     if (selected.state !== "selected") return selected;
-    const [raw, registration, rawTags] = await Promise.all([
+    const [raw, registration] = await Promise.all([
       readReferences(selected.id).catch(() => null),
       readRegistration?.(movie.id, selected.id).catch(() => null),
-      readTags?.(selected.id).catch(() => null),
     ]);
+    // The local account lease admits one read at a time. The registration
+    // and tag readers must not compete for it.
+    const rawTags = await readTags?.(selected.id).catch(() => null);
     const after = await readHealth().catch(() => null);
     if (after === null) return null;
     const confirmed = summarize(after);

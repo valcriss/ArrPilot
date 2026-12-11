@@ -1139,6 +1139,11 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(tag).not.toBeChecked();
       await destination.selectOption("radarr-west");
 
+      await expect(
+        tags.getByText(
+          "Aucune étiquette proposée par cette destination de démo.",
+        ),
+      ).toBeVisible();
       const healthUrl = demo.url + "/api/v1/demo/library/health";
       const { refreshToken } = await (await page.request.get(healthUrl)).json();
       async function changeHealth(scenario) {
@@ -1171,6 +1176,9 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         await expect(summary.getByRole("status")).toHaveText(
           "Le contrôle du doublon n’a pas abouti.",
         );
+        await expect(
+          tags.getByText("Liste des étiquettes indisponible."),
+        ).toBeVisible();
         const unavailable = (
           await previewAs(demo.fixtureMcpToken, "radarr-west")
         ).preview;
