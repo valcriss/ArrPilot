@@ -37,9 +37,12 @@ export async function checkSonarrReadParity({
   stop,
   populate,
   readEpisodes,
+  readQueue,
+  preparePartialQueue,
 }) {
   const asOf = "2026-12-10";
   let rejectEpisodes = false;
+  let rejectQueue = false;
   const cleanup = [];
   let server;
   let mcp;
@@ -105,7 +108,9 @@ export async function checkSonarrReadParity({
       if (library === null) return null;
       const source = library.sources[0];
       const episodeFacts = new Map();
+      let queue;
       if (source?.status === "available") {
+        queue = await readQueue?.(rejectQueue).catch(() => undefined);
         for (const { id } of source.library.series) {
           const episodes = await readEpisodes(id, rejectEpisodes).catch(
             () => undefined,
@@ -113,7 +118,10 @@ export async function checkSonarrReadParity({
           if (episodes !== undefined)
             episodeFacts.set(
               id,
-              episodes.map((item) => ({ ...item, inProgress: false })),
+              episodes.map((item) => ({
+                ...item,
+                inProgress: queue?.has(id + ":" + item.nativeId) ?? false,
+              })),
             );
         }
         const scope = await lease.readArrReadScope(subject);
@@ -132,7 +140,7 @@ export async function checkSonarrReadParity({
           id === sourceId ? episodeFacts.get(seriesId) : undefined,
         undefined,
         undefined,
-        () => "unavailable",
+        () => (queue === undefined ? "unavailable" : "observed"),
       );
     }
     let routes;
@@ -292,26 +300,47 @@ export async function checkSonarrReadParity({
       await verifyAvailable(library);
       if (readEpisodes !== undefined) {
         const series = library.series[0];
-        await verifyEpisodes(({ seriesStates, rows, seasons }) => {
-          assert.equal(seriesStates.length, 1);
-          assert.equal(seriesStates[0].episodesObservation, "observed");
-          assert.deepEqual(rows, [
-            {
-              source: sourceId,
-              series,
-              genres: null,
-              season: 1,
-              episode: 1,
-              monitored: true,
-              inProgress: false,
-              airedOn: "2024-01-02",
-              state: "transfer-unknown",
-            },
-          ]);
-          assert.equal(seasons.length, 1);
-          assert.equal(seasons[0].aired, 1);
-          assert.equal(seasons[0].present, 0);
-        });
+        const verifyEpisodeWithoutFile = (queueObservation) =>
+          verifyEpisodes(({ sources, seriesStates, rows, seasons }) => {
+            assert.equal(sources[0].queueObservation, queueObservation);
+            assert.equal(seriesStates.length, 1);
+            assert.equal(seriesStates[0].episodesObservation, "observed");
+            assert.deepEqual(rows, [
+              {
+                source: sourceId,
+                series,
+                genres: null,
+                season: 1,
+                episode: 1,
+                monitored: true,
+                inProgress: false,
+                airedOn: "2024-01-02",
+                state:
+                  queueObservation === "observed"
+                    ? "eligible"
+                    : "transfer-unknown",
+              },
+            ]);
+            assert.equal(seasons.length, 1);
+            assert.equal(seasons[0].aired, 1);
+            assert.equal(seasons[0].present, 0);
+          });
+        await verifyEpisodeWithoutFile(
+          readQueue === undefined ? "unavailable" : "observed",
+        );
+        if (readQueue !== undefined) {
+          rejectQueue = true;
+          await verifyEpisodeWithoutFile("unavailable");
+          rejectQueue = false;
+          if (preparePartialQueue !== undefined) {
+            const restoreQueue = preparePartialQueue();
+            try {
+              await verifyEpisodeWithoutFile("unavailable");
+            } finally {
+              restoreQueue();
+            }
+          }
+        }
         rejectEpisodes = true;
         await verifyEpisodes(({ sources, seriesStates, rows, seasons }) => {
           assert.equal(sources[0].status, "available");

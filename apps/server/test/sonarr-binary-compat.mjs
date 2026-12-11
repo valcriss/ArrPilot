@@ -1,4 +1,5 @@
 import {
+  createLocalArrQueueFixture,
   createLocalRadarrNativeProfileFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
@@ -18,6 +19,7 @@ import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-co
 import { createLocalArrStatusFixture } from "../dist/infrastructure/local-arr-status-fixture.js";
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
+import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { checkSonarrReadParity } from "./sonarr-read-parity.mjs";
 
@@ -233,6 +235,24 @@ async function run(kind, binary, version) {
               basePath: "/compat",
             },
           )(),
+        readQueue: (reject) =>
+          createLocalArrQueueFixture(
+            "Sonarr",
+            (raw) => {
+              const queue = projectDemoArrQueue("sonarr", raw);
+              assert.deepEqual(
+                queue,
+                new Set(),
+                "The isolated queue must be empty",
+              );
+              return queue;
+            },
+            {
+              port,
+              key: reject ? "invalid-test-key-not-from-user" : key,
+              basePath: "/compat",
+            },
+          )(),
         populate: async () => {
           await stopChild(child);
           assert.ok(
@@ -246,7 +266,7 @@ async function run(kind, binary, version) {
         },
       });
       process.stdout.write(
-        "Authenticated Web and MCP handler agree on catalogue and missing episode cases, including rejected episode reads and revocation.\n",
+        "Authenticated Web and MCP handler agree on catalogue and missing episode cases, including empty and unavailable queues, rejected episode reads, and revocation.\n",
       );
     }
     if (kind === "radarr") {

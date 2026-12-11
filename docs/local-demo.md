@@ -373,8 +373,12 @@ départ, puis série fictive ajoutée hors ligne à la base jetable entre deux
 démarrages. Le retrait du droit masque cette série alors que Sonarr répond
 toujours. Le banc compare aussi un épisode surveillé sans fichier dans les
 réponses Web/MCP. Si le GET des épisodes est refusé, la série reste connue
-mais le catalogue d’épisodes est indisponible, sans faux total. L’état des
-transferts n’est pas supposé connu. Après réattribution, arrêter Sonarr
+mais le catalogue d’épisodes est indisponible, sans faux total. La file
+naturellement vide de ce Sonarr jetable permet de constater qu’aucun transfert
+n’y est signalé. Si la lecture de la file est refusée, les deux réponses
+conservent l’épisode observé, mais indiquent que son état de transfert est
+inconnu. Une page partielle, vérifiée sur fixture HTTP, ne prouve pas une file
+vide. Aucun téléchargement n’est lancé. Après réattribution, arrêter Sonarr
 rend la source indisponible. Ce test n’ouvre pas de serveur MCP externe et ne pilote pas un
 navigateur. Les fixtures HTTP de la démo couvrent les listes non vides et leur
 affichage. Ce contrôle ne valide pas les autres versions, l’usage en
