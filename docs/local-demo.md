@@ -385,8 +385,10 @@ film fictif sans fichier après ajout hors ligne à la base jetable entre deux
 démarrages. Le retrait du droit masque cette fiche alors que Radarr répond ;
 après réattribution, arrêter Radarr rend la source indisponible, pas vide.
 La vue des films manquants affiche aussi la fiche, avec les dates de sortie
-observées. L’état du transfert reste inconnu tant que la file Radarr n’est
-pas lue. Le banc n’ouvre pas
+observées. Une lecture complète de la file Radarr naturellement vide
+indique qu’aucun transfert n’y est signalé. Une lecture refusée laisse
+l’état du transfert inconnu, tout comme une page partielle sur la
+fixture HTTP. Dans les deux cas, la fiche du film reste visible. Le banc n’ouvre pas
 de serveur MCP externe et ne pilote pas de navigateur. Les fixtures HTTP
 de la démo couvrent les catalogues non vides et leur affichage. Ce contrôle
 ne valide ni d’autres versions, ni la production, ni les scénarios

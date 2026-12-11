@@ -161,6 +161,8 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
   const key = "test-fixture-radarr-key";
   const requests = [];
   let library = [];
+  let queueTotal = 0;
+  const queuePath = "/compat/api/v3/queue?page=1&pageSize=25";
   const visible = {
     id: 21,
     title: "L'Île en papier",
@@ -170,12 +172,32 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
   };
   const server = createServer((request, response) => {
     requests.push([request.method, request.url, request.headers["x-api-key"]]);
+    if (request.headers["x-api-key"] !== key) {
+      response.writeHead(401, { Connection: "close" }).end();
+      return;
+    }
+    const body =
+      request.url === queuePath
+        ? {
+            page: 1,
+            pageSize: 25,
+            totalRecords: queueTotal,
+            records: Array.from(
+              { length: Math.min(queueTotal, 25) },
+              (_, index) => ({
+                id: index + 1,
+                status: "completed",
+                trackedDownloadState: "imported",
+              }),
+            ),
+          }
+        : library;
     response
       .writeHead(200, {
         "Content-Type": "application/json",
         Connection: "close",
       })
-      .end(JSON.stringify(library));
+      .end(JSON.stringify(body));
   });
   const ready = once(server, "listening");
   server.listen(0, "127.0.0.1");
@@ -194,6 +216,22 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
           (raw) => projectDemoRadarrWorks(source, raw),
           { port, key, basePath: "/compat" },
         )(),
+      readQueue: (reject) =>
+        createLocalArrQueueFixture(
+          "Radarr",
+          (raw) => projectDemoArrQueue("radarr", raw),
+          {
+            port,
+            key: reject ? "invalid-test-key-not-from-user" : key,
+            basePath: "/compat",
+          },
+        )(),
+      preparePartialQueue: () => {
+        queueTotal = 26;
+        return () => {
+          queueTotal = 0;
+        };
+      },
       stop,
       populate: async () => {
         library = [
@@ -209,11 +247,30 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
       },
     });
     // The three accessible snapshots (empty, populated, regranted) each
-    // cause six GETs; signed-out and revoked reads never call Radarr.
+    // cause six film GETs, plus four for the unavailable and partial cases.
+    // Signed-out and revoked reads never call Radarr.
+    const filmReads = requests.filter(([, path]) => path.endsWith("/movie"));
+    const queueReads = requests.filter(([, path]) => path === queuePath);
     assert.deepEqual(
-      requests,
-      Array.from({ length: 18 }, () => ["GET", "/compat/api/v3/movie", key]),
+      filmReads,
+      Array.from({ length: 22 }, () => ["GET", "/compat/api/v3/movie", key]),
     );
+    assert.deepEqual(
+      queueReads,
+      [
+        key,
+        key,
+        key,
+        key,
+        "invalid-test-key-not-from-user",
+        "invalid-test-key-not-from-user",
+        key,
+        key,
+        key,
+        key,
+      ].map((observedKey) => ["GET", queuePath, observedKey]),
+    );
+    assert.equal(requests.length, filmReads.length + queueReads.length);
   } finally {
     await stop();
   }
