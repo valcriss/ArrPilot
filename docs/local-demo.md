@@ -1,5 +1,7 @@
 # Lancer la démo locale
 
+Pour une prise en main ciblée, suis la [recette locale des brouillons et des droits Web/MCP](recette-arrpilot.md).
+
 Depuis la racine du dépôt, utilise les versions de Node.js et de pnpm indiquées
 dans `.node-version` et `package.json`, ainsi qu’OpenSSL disponible dans le terminal.
 Sur un premier lancement, installe les dépendances avec `pnpm install --frozen-lockfile`.
