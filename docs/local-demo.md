@@ -441,8 +441,11 @@ Après un test réussi, choisir le profil qualité et le dossier racine
 proposés par le serveur HTTPS de démonstration. La vérification relit
 les références du type choisi. Un identifiant non disponible est refusé
 sans sélection de remplacement. La vérification seule affiche un aperçu.
-Pour conserver les choix, sélectionner un brouillon du même type et cliquer
-sur **Enregistrer les réglages de démonstration**. Les deux références sont
+Pour éviter de changer le mauvais brouillon, **Préparer les réglages**
+sur sa ligne sélectionne son type et sa destination, sans lancer de test
+ni modifier le formulaire de création. Le bouton de test reste à cliquer.
+En mode libre, sélectionner un brouillon du même type. Dans les deux cas,
+cliquer sur **Enregistrer les réglages de démonstration** pour conserver les choix. Les deux références sont
 relues avant la sauvegarde et s’affichent sur le brouillon après rechargement.
 Elles portent une provenance de fixture et ne créent aucun dossier, ne
 modifient pas Sonarr ou Radarr et n’activent jamais le brouillon.

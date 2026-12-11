@@ -28,21 +28,48 @@ const defaultsStatus = document.querySelector("#defaults-status");
 const draftTarget = document.querySelector("#defaults-target");
 const save = document.querySelector("#save-defaults");
 const saveSection = document.querySelector("#save-section");
+const guidedStatus = document.querySelector("#guided-draft");
+const cancelGuide = document.querySelector("#cancel-guide");
 let localDrafts = [];
 let canSave = false;
+let guidedDraftId = "";
+let fixtureBusy = false;
+let fixtureRevision = 0;
+const guidedDraft = () => localDrafts.find((draft) =>
+  draft.id === guidedDraftId && draft.baseUrl && draft.hasApiKey);
+function showGuidedDraft() {
+  const target = guidedDraft();
+  guidedStatus.hidden = !guidedDraftId;
+  cancelGuide.hidden = !guidedDraftId;
+  cancelGuide.disabled = fixtureBusy;
+  guidedStatus.textContent = target
+    ? "Réglages pour : " + target.name + " (" + (target.kind === "radarr" ? "Radarr" : "Sonarr") + ")."
+    : "Ce brouillon n’est plus disponible pour les réglages. Choisis-en un autre.";
+}
 function updateTargets() {
-  const prior = draftTarget.value;
+  const prior = guidedDraftId || draftTarget.value;
   draftTarget.replaceChildren(new Option("Choisir un brouillon", ""));
-  for (const draft of localDrafts.filter((item) => item.kind === referencesKind))
+  for (const draft of localDrafts.filter((item) =>
+    item.kind === referencesKind && (!guidedDraftId || item.id === guidedDraft()?.id)))
     draftTarget.add(new Option(draft.name, draft.id));
   if (Array.from(draftTarget.options).some((item) => item.value === prior))
     draftTarget.value = prior;
   saveSection.hidden = !canSave;
+  showGuidedDraft();
   updateButtons();
 }
 function updateButtons() {
-  preview.disabled = !referencesKind || !profileField.value || !folderField.value;
-  save.disabled = preview.disabled || !canSave || !draftTarget.value;
+  const unavailable = Boolean(guidedDraftId) && !guidedDraft();
+  probe.disabled = fixtureBusy || unavailable;
+  cancelGuide.disabled = fixtureBusy;
+  for (const button of rows.querySelectorAll(".guide-defaults")) button.disabled = fixtureBusy;
+  draftTarget.disabled = fixtureBusy || Boolean(guidedDraftId);
+  profileField.disabled = fixtureBusy || unavailable;
+  folderField.disabled = fixtureBusy || unavailable;
+  preview.disabled = fixtureBusy || unavailable || !referencesKind ||
+    !profileField.value || !folderField.value;
+  save.disabled = preview.disabled || !canSave || !draftTarget.value ||
+    (Boolean(guidedDraftId) && draftTarget.value !== guidedDraftId);
 }
 draftTarget.addEventListener("change", updateButtons);
 let referencesKind = "";
@@ -64,7 +91,25 @@ function updatePreview() {
   updateButtons();
   defaultsStatus.textContent = "";
 }
-kindField.addEventListener("change", () => { clearReferences(); probeStatus.textContent = ""; });
+function resetFixtureSelection() {
+  fixtureRevision++;
+  clearReferences();
+  probeStatus.textContent = "";
+  updateTargets();
+}
+function selectGuide(id) {
+  if (fixtureBusy) return;
+  guidedDraftId = id;
+  resetFixtureSelection();
+  if (id) probe.focus();
+}
+cancelGuide.addEventListener("click", () => {
+  selectGuide("");
+  probe.focus();
+});
+kindField.addEventListener("change", () => {
+  if (!guidedDraftId) resetFixtureSelection();
+});
 profileField.addEventListener("change", updatePreview);
 folderField.addEventListener("change", updatePreview);
 const key = document.querySelector("#api-key");
@@ -369,6 +414,16 @@ async function load() {
       controls.append(button, output);
       row.append(controls);
     }
+    if (payload.canSaveDemoDefaults && item.baseUrl && item.hasApiKey) {
+      const guide = document.createElement("button");
+      guide.type = "button";
+      guide.className = "guide-defaults";
+      guide.disabled = fixtureBusy;
+      guide.textContent = "Préparer les réglages";
+      guide.setAttribute("aria-label", "Préparer les réglages : " + item.name);
+      guide.addEventListener("click", () => selectGuide(item.id));
+      row.append(guide);
+    }
     if (payload.canRename) attachDraftEdit(row, item);
     if (payload.canChangeAddress) attachDraftEdit(row, item, true);
     if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);
@@ -411,8 +466,7 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     form.reset();
-    clearReferences();
-    probeStatus.textContent = "";
+    if (!guidedDraftId) resetFixtureSelection();
     status.textContent = "Brouillon enregistré.";
     await load().catch(() => {
       status.textContent = "Brouillon enregistré. Recharge la page pour actualiser la liste.";
@@ -426,10 +480,12 @@ form.addEventListener("submit", async (event) => {
 });
 probe.addEventListener("click", async () => {
   if (!csrf || probe.disabled) return;
-  const kind = kindField.value;
+  const kind = guidedDraft()?.kind ?? kindField.value;
+  const revision = fixtureRevision;
   const label = kind === "radarr" ? "Radarr" : "Sonarr";
-  probe.disabled = true;
+  fixtureBusy = true;
   clearReferences();
+  updateButtons();
   probeStatus.textContent = "Vérification de la connexion de test…";
   try {
     const result = await fetch("${localArrDraftProbePath}", {
@@ -439,7 +495,7 @@ probe.addEventListener("click", async () => {
     });
     if (!result.ok) throw new Error("unavailable");
     const payload = await result.json();
-    if (kindField.value !== kind) return;
+    if (fixtureRevision !== revision || (guidedDraftId && !guidedDraft())) return;
     if (payload.state === "reachable" && payload.references) {
       populate(profileField, payload.references.profiles, "Choisir un profil", "name");
       populate(folderField, payload.references.folders, "Choisir un dossier", "path");
@@ -454,9 +510,10 @@ probe.addEventListener("click", async () => {
       ? "Connexion de test " + label + " réussie (version fictive " + payload.version + ")."
       : "Connexion de test " + label + " indisponible.";
   } catch {
-    probeStatus.textContent = "Le test de connexion est indisponible.";
+    if (fixtureRevision === revision) probeStatus.textContent = "Le test de connexion est indisponible.";
   } finally {
-    probe.disabled = false;
+    fixtureBusy = false;
+    updateButtons();
   }
 });
 
@@ -466,20 +523,18 @@ async function confirmDefaults(saving) {
   const folderId = Number(folderField.value);
   const draftId = draftTarget.value;
   const button = saving ? save : preview;
-  if (!csrf || !kind || !profileId || !folderId || button.disabled) return;
-  preview.disabled = true;
-  save.disabled = true;
-  probe.disabled = true;
-  draftTarget.disabled = true;
-  profileField.disabled = true;
-  folderField.disabled = true;
+  const revision = fixtureRevision;
+  if (!csrf || !kind || !profileId || !folderId || button.disabled ||
+      (guidedDraftId && (!guidedDraft() || draftId !== guidedDraftId))) return;
+  fixtureBusy = true;
+  updateButtons();
   try {
     const response = await fetch("${localArrDraftProbePath}", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
       body: JSON.stringify({ kind, profileId, folderId, ...(saving ? { draftId } : {}) }),
     });
-    if (referencesKind !== kind) return;
+    if (referencesKind !== kind || fixtureRevision !== revision) return;
     if (!response.ok) {
       const problem = await response.json().catch(() => null);
       defaultsStatus.textContent = problem && problem.state === "reference-unavailable"
@@ -490,7 +545,7 @@ async function confirmDefaults(saving) {
       return;
     }
     const result = await response.json();
-    if (referencesKind !== kind) return;
+    if (referencesKind !== kind || fixtureRevision !== revision) return;
     if (saving) {
       defaultsStatus.textContent = "Réglages de démonstration enregistrés sur le brouillon.";
       await load().catch(() => {
@@ -501,13 +556,10 @@ async function confirmDefaults(saving) {
         result.folder.path + ". Aucun réglage enregistré.";
     }
   } catch {
-    if (referencesKind === kind) defaultsStatus.textContent =
+    if (referencesKind === kind && fixtureRevision === revision) defaultsStatus.textContent =
       "Résultat non confirmé. Recharge la liste avant de réessayer.";
   } finally {
-    probe.disabled = false;
-    draftTarget.disabled = false;
-    profileField.disabled = false;
-    folderField.disabled = false;
+    fixtureBusy = false;
     updateButtons();
   }
 }
@@ -551,7 +603,9 @@ export const localArrDraftPage = `<!doctype html>
 </form>
 <section id="probe-section" hidden>
 <h2>Connexion de démonstration</h2>
-<p>Seul le type sélectionné est utilisé. L’adresse et la clé du brouillon ne sont jamais envoyées au banc de test.</p>
+<p id="guided-draft" role="status" hidden></p>
+<button type="button" id="cancel-guide" hidden>Quitter ce brouillon</button>
+<p>Le test utilise le type du brouillon choisi, sinon le type du formulaire. L’adresse et la clé du brouillon ne sont jamais envoyées au banc de test.</p>
 <button type="button" id="probe">Tester la connexion de démonstration</button>
 <p id="probe-status" role="status" aria-live="polite"></p>
 <div id="default-references" hidden>
