@@ -2,6 +2,8 @@ import type { DemoRadarrCollection } from "./demo-radarr-collections.js";
 import {
   summarizeDemoWorks,
   projectDemoSeriesSeasons,
+  projectDemoSeriesEpisodes,
+  type DemoEpisodePosition,
   type DemoSeriesSelection,
   type DemoLibraryResult,
   type DemoMoviesResult,
@@ -95,6 +97,16 @@ export function createDemoLibraryAccess({
       return observation === null
         ? null
         : projectDemoSeriesSeasons(observation, selection);
+    },
+    async seriesEpisodesFor(
+      userId: string,
+      selection: DemoSeriesSelection,
+      positions?: readonly DemoEpisodePosition[],
+    ) {
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoSeriesEpisodes(observation, selection, positions);
     },
     async seriesFor(userId: string): Promise<DemoSeriesResult | null> {
       const row = (await libraryFor(userId))?.sources.find(

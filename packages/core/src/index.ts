@@ -302,3 +302,13 @@ export {
   type DemoSeasonChoice,
   type DemoSeasonScope,
 } from "./demo-season-scope.js";
+export {
+  demoSeriesEpisodesPath,
+  demoEpisodePreviewStates,
+  demoEpisodePositionKey,
+  maxDemoEpisodeChoice,
+  projectDemoSeriesEpisodes,
+  readDemoSeriesEpisodes,
+  type DemoEpisodePosition,
+  type DemoSeriesEpisodes,
+} from "./demo-series-episodes.js";

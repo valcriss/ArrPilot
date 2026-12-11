@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   fetchDemoSeries,
   fetchDemoSeriesSeasons,
+  fetchDemoSeriesEpisodes,
   fetchDemoSeasonScope,
   searchDemoLibrary,
 } from "./demo-series-client";
@@ -134,4 +135,36 @@ test("series search refuses a response from another source or year", async () =>
   await expect(
     searchDemoLibrary({ ...input, source: "sonarr-main" }, signal),
   ).rejects.toThrow("Invalid demo library response");
+});
+
+test("exact episode preview rereads the selected instance and rejects a different episode number", async () => {
+  const positions = [{ season: 1, episode: 2 }];
+  const base = { observation: "observed", episodes: positions };
+  const preview = { state: "resolved", positions };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(base))
+    .mockResolvedValueOnce(Response.json({ ...base, preview }))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...base,
+        preview: { ...preview, positions: [{ season: 2, episode: 2 }] },
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  await expect(fetchDemoSeriesEpisodes(selected, signal)).resolves.toEqual(
+    base,
+  );
+  await expect(
+    fetchDemoSeriesEpisodes(selected, signal, positions),
+  ).resolves.toEqual({ ...base, preview });
+  const [path] = fetch.mock.calls[1] as [string];
+  const url = new URL(path, "http://localhost");
+  expect(url.pathname).toBe("/api/v1/demo/library/series-episodes");
+  expect(url.searchParams.get("source")).toBe(selected.source);
+  expect(url.searchParams.get("positions")).toBe(JSON.stringify(positions));
+  await expect(
+    fetchDemoSeriesEpisodes(selected, signal, positions),
+  ).rejects.toThrow("Invalid demo series episode response");
 });

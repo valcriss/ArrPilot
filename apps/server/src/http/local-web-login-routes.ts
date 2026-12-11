@@ -1,6 +1,12 @@
-import { demoSeriesSeasonInput } from "./demo-series-seasons-schema.js";
+import {
+  demoSeriesEpisodeInput,
+  demoSeriesSeasonInput,
+} from "./demo-series-seasons-schema.js";
 import {
   demoSeriesSeasonsPath,
+  demoSeriesEpisodesPath,
+  type DemoSeriesEpisodes,
+  type DemoEpisodePosition,
   previewDemoSeasonScope,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
@@ -343,6 +349,11 @@ export function createLocalWebLoginRoutes(
         input: z.infer<typeof draftInput>,
       ) => Promise<ArrDraft | null>;
     }>;
+    readSeriesEpisodes?: (
+      userId: string,
+      selection: DemoSeriesSelection,
+      positions?: readonly DemoEpisodePosition[],
+    ) => Promise<DemoSeriesEpisodes | null>;
     readSeriesSeasons?: (
       userId: string,
       selection: DemoSeriesSelection,
@@ -404,6 +415,7 @@ export function createLocalWebLoginRoutes(
     readMovies,
     readLibrary,
     readSeriesSeasons,
+    readSeriesEpisodes,
     readWorks,
     readMissingFilms,
     readCalendar,
@@ -1223,15 +1235,22 @@ export function createLocalWebLoginRoutes(
             .end(page.html);
         }
       }
-      if (
-        readSeriesSeasons &&
-        request.url?.startsWith(demoSeriesSeasonsPath + "?")
-      ) {
+      const episodeRequest =
+        readSeriesEpisodes !== undefined &&
+        request.url?.startsWith(demoSeriesEpisodesPath + "?");
+      const seasonRequest =
+        readSeriesSeasons !== undefined &&
+        request.url?.startsWith(demoSeriesSeasonsPath + "?");
+      if (episodeRequest || seasonRequest) {
         if (request.method !== "GET") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
         const session = token === null ? null : await resolveSession(token);
         if (session === null) return reply(response, 401);
-        const query = request.url.slice(demoSeriesSeasonsPath.length + 1);
+        const query =
+          request.url?.slice(
+            (episodeRequest ? demoSeriesEpisodesPath : demoSeriesSeasonsPath)
+              .length + 1,
+          ) ?? "";
         if (query.length > 2400) return reply(response, 400);
         const values = new URLSearchParams(query);
         for (const [key] of values)
@@ -1242,20 +1261,36 @@ export function createLocalWebLoginRoutes(
           !/^[1-9][0-9]{3}$/.test(data.year ?? "")
         )
           return reply(response, 400);
-        let choice: unknown;
-        if (data.choice !== undefined) {
+        let options: unknown;
+        const key = episodeRequest ? "positions" : "choice";
+        if (data[key] !== undefined) {
           try {
-            choice = JSON.parse(data.choice) as unknown;
+            options = JSON.parse(data[key]) as unknown;
           } catch {
             return reply(response, 400);
           }
         }
-        const parsed = demoSeriesSeasonInput.safeParse({
+        const input = {
           ...data,
           seriesId: Number(data.seriesId),
           year: Number(data.year),
-          choice,
-        });
+          [key]: options,
+        };
+        if (episodeRequest && readSeriesEpisodes) {
+          const parsed = demoSeriesEpisodeInput.safeParse(input);
+          if (!parsed.success) return reply(response, 400);
+          const { positions, ...selection } = parsed.data;
+          const result = await readSeriesEpisodes(
+            session.userId,
+            selection,
+            positions,
+          );
+          return result === null
+            ? reply(response, 404)
+            : reply(response, 200, undefined, result);
+        }
+        if (!readSeriesSeasons) return reply(response, 404);
+        const parsed = demoSeriesSeasonInput.safeParse(input);
         if (!parsed.success) return reply(response, 400);
         const { choice: requested, ...selection } = parsed.data;
         const result = await readSeriesSeasons(session.userId, selection);

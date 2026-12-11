@@ -55,6 +55,17 @@ export default {
   demoSeasonScopeTooFew: "Not enough seasons were observed for this choice.",
   demoSeasonScopeUnknown: "A requested season number was not observed.",
   demoSeasonScopeNoMatch: "No observed seasons match this choice.",
+  demoEpisodeScopeOpen: "Choose exact episodes",
+  demoEpisodeScopeReturn: "Return to season selection",
+  demoEpisodeScopeForm: "Preview episode selection",
+  demoEpisodeScopeLegend: "Observed episodes",
+  demoEpisodeScopeEmpty: "No episodes observed.",
+  demoEpisodeScopeUnavailable: "Episodes could not be verified.",
+  demoEpisodeScopeUnknown:
+    "A requested episode was not observed. Nothing was selected.",
+  demoEpisodeScopeResolved:
+    "Selected episodes: {{episodes}}. Nothing will change.",
+  demoEpisodeScopeSpecial: "{{title}} (special)",
   sonarrFixtureNote: "Synthetic data, shared with the MCP tool.",
   sonarrFixtureLoading: "Loading test series…",
   sonarrFixtureError: "The test series are not available.",

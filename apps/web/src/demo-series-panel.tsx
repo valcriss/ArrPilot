@@ -6,7 +6,7 @@ import type {
   DemoSeriesSeasons,
   DemoSeriesSelection as ExactSeries,
 } from "@arrpilot/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   searchDemoLibrary,
   fetchDemoSeriesSeasons,
@@ -14,6 +14,7 @@ import {
   fetchDemoSeries,
 } from "./demo-series-client";
 import { DemoSeasonScopeForm } from "./demo-season-scope-form";
+import { DemoEpisodeScopeForm } from "./demo-episode-scope-form";
 import type { Copy } from "./i18n";
 
 export type DemoSeriesSelection = { source: string; seriesId: number };
@@ -346,6 +347,9 @@ export function DemoCataloguePanel({
 
 function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
   const [result, setResult] = useState<DemoSeriesSeasons | "hidden">();
+  const [episodes, setEpisodes] = useState(false);
+  const onEpisodeHidden = useCallback(() => setResult("hidden"), []);
+
   useEffect(() => {
     const controller = new AbortController();
     void fetchDemoSeriesSeasons(selection, controller.signal).then(
@@ -399,11 +403,29 @@ function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
       {result !== undefined &&
         result !== "hidden" &&
         result.observation === "observed" && (
-          <DemoSeasonScopeForm
-            t={t}
-            selection={selection}
-            onSnapshot={setResult}
-          />
+          <>
+            <button
+              type="button"
+              className="link"
+              aria-expanded={episodes}
+              onClick={() => setEpisodes((visible) => !visible)}
+            >
+              {t(episodes ? "demoEpisodeScopeReturn" : "demoEpisodeScopeOpen")}
+            </button>
+            {episodes ? (
+              <DemoEpisodeScopeForm
+                t={t}
+                selection={selection}
+                onHidden={onEpisodeHidden}
+              />
+            ) : (
+              <DemoSeasonScopeForm
+                t={t}
+                selection={selection}
+                onSnapshot={setResult}
+              />
+            )}
+          </>
         )}
     </>
   );

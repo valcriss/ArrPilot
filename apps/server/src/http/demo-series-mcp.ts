@@ -1,9 +1,13 @@
 import {
+  demoSeriesEpisodeInput,
+  demoSeriesEpisodeOutput,
   demoSeriesSeasonInput,
   demoSeriesSeasonOutput,
 } from "./demo-series-seasons-schema.js";
 import {
   previewDemoSeasonScope,
+  type DemoSeriesEpisodes,
+  type DemoEpisodePosition,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
@@ -700,6 +704,10 @@ export function createDemoSeriesMcpHandler(
   fixtureCapabilities?: Readonly<{
     canSearchMovieCatalogue?: () => Promise<boolean>;
     previewMovie?: DemoMoviePreviewReader;
+    readSeriesEpisodes?: (
+      selection: DemoSeriesSelection,
+      positions?: readonly DemoEpisodePosition[],
+    ) => Promise<DemoSeriesEpisodes | null>;
     readSeriesSeasons?: (
       selection: DemoSeriesSelection,
     ) => Promise<DemoSeriesSeasons | null>;
@@ -1046,6 +1054,32 @@ export function createDemoSeriesMcpHandler(
             content: [{ type: "text", text: JSON.stringify(response) }],
             structuredContent: response,
           };
+        },
+      );
+    }
+    const readSeriesEpisodes = fixtureCapabilities?.readSeriesEpisodes;
+    if (readSeriesEpisodes !== undefined) {
+      server.registerTool(
+        "list_demo_series_episodes",
+        {
+          description:
+            "Read explicit season/episode numbers for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). No partial match, addition, monitoring, search or download.",
+          inputSchema: demoSeriesEpisodeInput,
+          outputSchema: demoSeriesEpisodeOutput,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ positions, ...selection }) => {
+          const result = await readSeriesEpisodes(selection, positions);
+          return result === null
+            ? unavailable()
+            : {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
         },
       );
     }

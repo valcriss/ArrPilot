@@ -129,7 +129,38 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(scope.getByRole("status")).toContainText(
       "Saisons retenues : S00, S02.",
     );
+    await page
+      .getByRole("button", { name: "Choisir des épisodes précis" })
+      .click();
+    const episodeForm = page.getByRole("form", {
+      name: "Prévisualiser le choix d’épisodes",
+    });
+    const exactButton = episodeForm.getByRole("button", {
+      name: "Prévisualiser",
+      exact: true,
+    });
+    const regular = episodeForm.getByRole("checkbox", {
+      name: "S02E01",
+      exact: true,
+    });
+    const special = episodeForm.getByRole("checkbox", {
+      name: "S00E01 (spécial)",
+      exact: true,
+    });
+    await expect(regular).not.toBeChecked();
+    await expect(special).not.toBeChecked();
+    await expect(exactButton).toBeDisabled();
+    await regular.check();
+    await special.check();
+    await exactButton.click();
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "Épisodes retenus : S00E01, S02E01.",
+    );
+    await special.uncheck();
+    await expect(episodeForm.getByRole("status")).toHaveCount(0);
+    await expect(regular).toBeChecked();
     await yearFilter.fill("");
+    await expect(episodeForm).toHaveCount(0);
     await expect(scope).toHaveCount(0);
     await expect(page.getByText("Épisodes spéciaux (S00)")).toHaveCount(0);
     await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
@@ -281,6 +312,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_missing_films",
       "list_demo_film_candidates",
       "list_demo_series_seasons",
+      "list_demo_series_episodes",
       "list_demo_missing_episodes",
       "list_demo_season_completeness",
       "search_demo_missing_media",
@@ -749,6 +781,58 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       (await mcp("tools/call", unknownPreview, 611)).result.structuredContent
         .preview,
     ).toEqual({ state: "unknown-season", numbers: null });
+    const exactEpisodes = exactSeries.replace(
+      "/series-seasons?",
+      "/series-episodes?",
+    );
+    expect((await request.get(exactEpisodes)).status()).toBe(401);
+    const requestedPositions = [
+      { season: 2, episode: 1 },
+      { season: 0, episode: 1 },
+    ];
+    const episodePreviewUrl =
+      exactEpisodes +
+      "&positions=" +
+      encodeURIComponent(JSON.stringify(requestedPositions));
+    const episodePreview = await (
+      await page.request.get(episodePreviewUrl)
+    ).json();
+    expect(episodePreview).toMatchObject({
+      observation: "observed",
+      preview: {
+        state: "resolved",
+        positions: [...requestedPositions].reverse(),
+      },
+    });
+    const episodeCall = {
+      name: "list_demo_series_episodes",
+      arguments: { ...eastSelection, positions: requestedPositions },
+    };
+    expect(
+      (await mcp("tools/call", episodeCall, 621)).result.structuredContent,
+    ).toEqual(episodePreview);
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          {
+            ...episodeCall,
+            arguments: {
+              ...eastSelection,
+              positions: [...requestedPositions, { season: 2, episode: 9 }],
+            },
+          },
+          622,
+        )
+      ).result.structuredContent.preview,
+    ).toEqual({ state: "unknown-episode", positions: null });
+    expect(
+      (
+        await page.request.get(
+          episodePreviewUrl.replace("sonarr-east", "sonarr-main"),
+        )
+      ).status(),
+    ).toBe(404);
     expect(
       (
         await page.request.get(
@@ -1618,6 +1702,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await updateAccess("Sonarr Est", false);
     expect((await observed.get(exactSeries)).status()).toBe(404);
     expect((await observed.get(exactPreview)).status()).toBe(404);
+    expect((await observed.get(episodePreviewUrl)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", episodeCall, 623, observer.mcpToken)).result
+        .isError,
+    ).toBe(true);
     expect(
       (await mcp("tools/call", previewCall, 612, observer.mcpToken)).result
         .isError,
