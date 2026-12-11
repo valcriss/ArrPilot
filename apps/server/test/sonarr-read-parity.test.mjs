@@ -7,6 +7,7 @@ import { URL } from "node:url";
 import {
   createLocalArrReadFixture,
   createLocalArrQueueFixture,
+  createLocalRadarrMovieFileFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
@@ -14,6 +15,7 @@ import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episo
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
+import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 
@@ -550,5 +552,89 @@ test("the Radarr file reader distinguishes an authorized empty list from a denie
     ]);
   } finally {
     await fixture.stop();
+  }
+});
+
+test("one declared Radarr file resolution appears on the same film in the Web and MCP", async () => {
+  const key = "test-fictional-radarr-metadata";
+  const movie = {
+    id: 21,
+    title: "Métadonnées fictives",
+    year: 2024,
+    monitored: true,
+    hasFile: false,
+  };
+  let catalogue = [];
+  let files = [];
+  const server = createServer((request, response) => {
+    const route = request.url;
+    if (request.method !== "GET" || request.headers["x-api-key"] !== key) {
+      response.writeHead(401).end();
+      return;
+    }
+    const payload =
+      route === "/compat/api/v3/movie"
+        ? catalogue
+        : route === "/compat/api/v3/moviefile?movieId=21"
+          ? files
+          : null;
+    if (payload === null) {
+      response.writeHead(404).end();
+      return;
+    }
+    response
+      .writeHead(200, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(JSON.stringify(payload));
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await ready;
+  const options = { port: server.address().port, key, basePath: "/compat" };
+  const stop = async () => {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+  };
+  try {
+    await checkArrReadParity({
+      kind: "radarr",
+      read: createLocalRadarrMoviesReader(options),
+      stop,
+      populate: async () => {
+        catalogue = [
+          {
+            ...movie,
+            minimumAvailability: "released",
+            digitalRelease: "2024-01-02",
+            physicalRelease: "2024-01-02",
+          },
+        ];
+        return { movies: [movie] };
+      },
+      readFilmWorks: (source) =>
+        createLocalArrReadFixture(
+          "Radarr",
+          (raw) => projectDemoRadarrWorks(source, raw),
+          options,
+        )(),
+      prepareFilmMetadata: async () => {
+        catalogue = [{ ...catalogue[0], hasFile: true }];
+        files = [
+          { id: 7, movieId: 21, quality: { quality: { resolution: 1080 } } },
+        ];
+        return { movies: [{ ...movie, hasFile: true }] };
+      },
+      readFilmResolution: async (movieId) => {
+        const observation = await createLocalRadarrMovieFileFixture(
+          movieId,
+          (raw) => projectDemoRadarrFile(movieId, raw),
+          options,
+        )();
+        return observation.resolution;
+      },
+    });
+  } finally {
+    await stop();
   }
 });
