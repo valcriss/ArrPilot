@@ -80,6 +80,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
+      /** Internal address change for a disabled local draft. */
+      readonly changeArrDraftAddress: (
+        actorId: unknown,
+        candidate: unknown,
+      ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
       /** Redacted local draft list for an already authenticated administrator. */
       readonly listArrDrafts: (
         actorId: unknown,

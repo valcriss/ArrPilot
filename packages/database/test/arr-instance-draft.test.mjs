@@ -175,6 +175,65 @@ test("creates disabled drafts under the verified lease without exposing API keys
       .name,
     "Séries famille",
   );
+  const readFreshAddress = () => {
+    const current = new DatabaseSync(file, { readOnly: true });
+    try {
+      return current
+        .prepare(
+          "SELECT i.is_enabled AS enabled, d.base_url AS url, d.api_key_envelope AS key FROM arr_instances i JOIN arr_instance_drafts d ON i.id=d.instance_id WHERE i.id=?",
+        )
+        .get(a.id);
+    } finally {
+      current.close();
+    }
+  };
+  const address = {
+    draftId: a.id,
+    expectedBaseUrl: candidate.baseUrl,
+    baseUrl: "https://sonarr-new.example.invalid/",
+  };
+  for (const actor of ["observer", "inactive", "unknown"])
+    assert.equal(
+      await lease.changeArrDraftAddress(actor, address),
+      "forbidden",
+    );
+  for (const baseUrl of [
+    "https://user:password@sonarr-new.example.invalid/",
+    "https://sonarr-new.example.invalid/?query=yes",
+    "file:///test",
+  ])
+    assert.equal(
+      await lease.changeArrDraftAddress("admin", { ...address, baseUrl }),
+      "invalid",
+    );
+  assert.equal(
+    await lease.changeArrDraftAddress("admin", {
+      ...address,
+      baseUrl: " HTTPS://SONARR.EXAMPLE.INVALID:443/custom/subpath/ ",
+    }),
+    "changed",
+  );
+  assert.deepEqual(readFreshAddress(), row);
+  assert.equal(await lease.changeArrDraftAddress("admin", address), "changed");
+  assert.equal(
+    await lease.changeArrDraftAddress("admin", {
+      ...address,
+      baseUrl: "https://stale.example.invalid/",
+    }),
+    "stale",
+  );
+  assert.deepEqual(
+    { ...readFreshAddress() },
+    { enabled: 0, url: address.baseUrl, key: null },
+  );
+  assert.equal(
+    await lease.changeArrDraftAddress("admin", {
+      draftId: b.id,
+      expectedBaseUrl: null,
+      baseUrl: "https://radarr.example.invalid",
+    }),
+    "changed",
+  );
   db.prepare("UPDATE arr_instances SET is_enabled=1 WHERE id=?").run(a.id);
   db.prepare(
     "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES ('admin',?,'read')",
@@ -186,6 +245,21 @@ test("creates disabled drafts under the verified lease without exposing API keys
     await lease.renameArrDraft("admin", {
       ...rename,
       expectedName: "Séries famille",
+    }),
+    "stale",
+  );
+  assert.equal(
+    await lease.changeArrDraftAddress("admin", {
+      ...address,
+      expectedBaseUrl: address.baseUrl,
+      baseUrl: "",
+    }),
+    "stale",
+  );
+  assert.equal(
+    await lease.changeArrDraftAddress("admin", {
+      ...address,
+      draftId: "arr-00000000-0000-0000-0000-000000000000",
     }),
     "stale",
   );
@@ -206,9 +280,11 @@ test("creates disabled drafts under the verified lease without exposing API keys
   const reopenedDb = new DatabaseSync(file, { readOnly: true });
   try {
     const stored = reopenedDb.prepare(
-      "SELECT api_key_envelope AS key FROM arr_instance_drafts WHERE instance_id=?",
+      "SELECT api_key_envelope AS key, base_url AS url FROM arr_instance_drafts WHERE instance_id=?",
     );
-    assert.equal(stored.get(a.id).key, row.key);
+    assert.equal(stored.get(a.id).key, null);
+    assert.equal(stored.get(a.id).url, address.baseUrl);
+    assert.equal(stored.get(b.id).url, "https://radarr.example.invalid/");
     assert.deepEqual(await reopened.readArrReadScope("admin"), []);
     assert.deepEqual(
       (await reopened.listArrDrafts("admin")).items.find(

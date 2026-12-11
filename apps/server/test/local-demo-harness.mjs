@@ -907,6 +907,7 @@ async function serveFixture({
         probe: statusFixture.probe,
         references: statusFixture.references,
         rename: lease.renameArrDraft,
+        changeAddress: lease.changeArrDraftAddress,
         saveDemoDefaults: lease.saveArrDemoDefaults,
         create: (userId, draft) => lease.createArrDraft(userId, draft, vault),
       },
