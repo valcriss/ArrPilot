@@ -3,6 +3,10 @@ import { Buffer } from "node:buffer";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import {
+  demoMissingEpisodesPath,
+  summarizeDemoMissingEpisodes,
+} from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope } from "@arrpilot/security";
 import { fixture } from "./bootstrap-fixture.mjs";
@@ -28,7 +32,14 @@ function code() {
 
 /** Compatibility proof using real session verification and the SDK MCP handler.
  * Only the Web HTTP listener is bound, on loopback. No MCP endpoint is exposed. */
-export async function checkSonarrReadParity({ read, stop, populate }) {
+export async function checkSonarrReadParity({
+  read,
+  stop,
+  populate,
+  readEpisodes,
+}) {
+  const asOf = "2026-12-10";
+  let rejectEpisodes = false;
   const cleanup = [];
   let server;
   let mcp;
@@ -89,6 +100,41 @@ export async function checkSonarrReadParity({ read, stop, populate }) {
       const source = (await readLibrary(subject))?.sources[0];
       return source?.status === "available" ? source.library : null;
     }
+    async function readMissingEpisodes(subject) {
+      const library = await readLibrary(subject);
+      if (library === null) return null;
+      const source = library.sources[0];
+      const episodeFacts = new Map();
+      if (source?.status === "available") {
+        for (const { id } of source.library.series) {
+          const episodes = await readEpisodes(id, rejectEpisodes).catch(
+            () => undefined,
+          );
+          if (episodes !== undefined)
+            episodeFacts.set(
+              id,
+              episodes.map((item) => ({ ...item, inProgress: false })),
+            );
+        }
+        const scope = await lease.readArrReadScope(subject);
+        if (scope === null) return null;
+        if (!scope.includes(sourceId))
+          return summarizeDemoMissingEpisodes(
+            { sources: [] },
+            asOf,
+            () => undefined,
+          );
+      }
+      return summarizeDemoMissingEpisodes(
+        library,
+        asOf,
+        (id, seriesId) =>
+          id === sourceId ? episodeFacts.get(seriesId) : undefined,
+        undefined,
+        undefined,
+        () => "unavailable",
+      );
+    }
     let routes;
     server = createServer(
       (request, response) => void routes(request, response),
@@ -103,6 +149,7 @@ export async function checkSonarrReadParity({ read, stop, populate }) {
       login,
       readLibrary,
       readSeries,
+      ...(readEpisodes === undefined ? {} : { readMissingEpisodes }),
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });
@@ -110,6 +157,12 @@ export async function checkSonarrReadParity({ read, stop, populate }) {
       () => readSeries(admin.id),
       undefined,
       () => readLibrary(admin.id),
+      undefined,
+      undefined,
+      undefined,
+      readEpisodes === undefined
+        ? undefined
+        : () => readMissingEpisodes(admin.id),
     );
     const request = (path, options) =>
       globalThis.fetch(origin + path, {
@@ -218,6 +271,16 @@ export async function checkSonarrReadParity({ read, stop, populate }) {
       assert.equal(error.isError, true);
       assert.equal(error.structuredContent, undefined);
     }
+    async function verifyEpisodes(assertSnapshot) {
+      const response = await web(demoMissingEpisodesPath);
+      assert.equal(response.status, 200);
+      const snapshot = await response.json();
+      assert.deepEqual(
+        (await tool("list_demo_missing_episodes")).structuredContent,
+        snapshot,
+      );
+      assertSnapshot(snapshot);
+    }
     await verifyAvailable({ series: [] });
     if (populate !== undefined) {
       const library = await populate();
@@ -227,9 +290,46 @@ export async function checkSonarrReadParity({ read, stop, populate }) {
         "The fixture must produce one expected row",
       );
       await verifyAvailable(library);
+      if (readEpisodes !== undefined) {
+        const series = library.series[0];
+        await verifyEpisodes(({ seriesStates, rows, seasons }) => {
+          assert.equal(seriesStates.length, 1);
+          assert.equal(seriesStates[0].episodesObservation, "observed");
+          assert.deepEqual(rows, [
+            {
+              source: sourceId,
+              series,
+              genres: null,
+              season: 1,
+              episode: 1,
+              monitored: true,
+              inProgress: false,
+              airedOn: "2024-01-02",
+              state: "transfer-unknown",
+            },
+          ]);
+          assert.equal(seasons.length, 1);
+          assert.equal(seasons[0].aired, 1);
+          assert.equal(seasons[0].present, 0);
+        });
+        rejectEpisodes = true;
+        await verifyEpisodes(({ sources, seriesStates, rows, seasons }) => {
+          assert.equal(sources[0].status, "available");
+          assert.equal(seriesStates[0].episodesObservation, "unavailable");
+          assert.deepEqual(rows, []);
+          assert.deepEqual(seasons, []);
+        });
+        rejectEpisodes = false;
+      }
       revoke();
       await verifyLibrary({ sources: [] });
       await verifyNoSeries();
+      if (readEpisodes !== undefined)
+        await verifyEpisodes(({ sources, seriesStates, rows }) => {
+          assert.deepEqual(sources, []);
+          assert.deepEqual(seriesStates, []);
+          assert.deepEqual(rows, []);
+        });
       withDb((db) =>
         db
           .prepare(

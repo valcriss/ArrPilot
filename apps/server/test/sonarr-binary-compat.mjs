@@ -1,4 +1,7 @@
-import { createLocalRadarrNativeProfileFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
+import {
+  createLocalRadarrNativeProfileFixture,
+  createLocalSonarrEpisodeFixture,
+} from "../dist/infrastructure/local-arr-read-fixture.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -15,6 +18,7 @@ import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-co
 import { createLocalArrStatusFixture } from "../dist/infrastructure/local-arr-status-fixture.js";
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
+import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { checkSonarrReadParity } from "./sonarr-read-parity.mjs";
 
 async function requireIsolation() {
@@ -124,6 +128,18 @@ async function seedSyntheticSeries(data) {
     assert.equal(created.changes, 1);
     const id = Number(created.lastInsertRowid);
     assert.ok(Number.isSafeInteger(id) && id > 0);
+    const episode = database
+      .prepare(
+        `
+      INSERT INTO Episodes (
+        SeriesId, SeasonNumber, EpisodeNumber, Title, Overview, EpisodeFileId,
+        Monitored, AirDate, AirDateUtc, TvdbId, Runtime, UnverifiedSceneNumbering
+      ) VALUES (?, 1, 1, 'La lumière de papier', '', 0, 1,
+                '2024-01-02', '2024-01-02T20:00:00Z', 2000000002, 42, 0)
+    `,
+      )
+      .run(id);
+    assert.equal(episode.changes, 1);
     database.exec("COMMIT");
     return { series: [{ id, title, year, monitored: true }] };
   } finally {
@@ -207,6 +223,16 @@ async function run(kind, binary, version) {
       await checkSonarrReadParity({
         read,
         stop: () => stopChild(child),
+        readEpisodes: (id, reject) =>
+          createLocalSonarrEpisodeFixture(
+            id,
+            (raw) => projectDemoSonarrEpisodes(id, raw),
+            {
+              port,
+              key: reject ? "invalid-test-key-not-from-user" : key,
+              basePath: "/compat",
+            },
+          )(),
         populate: async () => {
           await stopChild(child);
           assert.ok(
@@ -220,7 +246,7 @@ async function run(kind, binary, version) {
         },
       });
       process.stdout.write(
-        "Authenticated Web and MCP handler agree on empty, populated, revoked and unavailable Sonarr reads.\n",
+        "Authenticated Web and MCP handler agree on catalogue and missing episode cases, including rejected episode reads and revocation.\n",
       );
     }
     if (kind === "radarr") {
