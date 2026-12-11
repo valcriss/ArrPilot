@@ -194,6 +194,11 @@ export default {
     "This choice only changes the preview. It changes no settings and starts no search.",
   demoFilmFutureSearch:
     "If the film is monitored, Radarr can still search automatically later.",
+  demoFilmMinimum: "Minimum availability",
+  demoFilmMinimumTheatrical: "Theatrical release",
+  demoFilmMinimumReleased: "Digital or physical release",
+  demoFilmMinimumHelp:
+    "A requested threshold, not a confirmed date or evidence that a file is available.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",
