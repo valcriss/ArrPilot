@@ -199,6 +199,15 @@ export default {
   demoFilmMinimumReleased: "Digital or physical release",
   demoFilmMinimumHelp:
     "A requested threshold, not a confirmed date or evidence that a file is available.",
+  demoFilmRegistrationLoading: "Checking the demo destination…",
+  demoFilmRegisteredWithFile:
+    "Film already registered. The demo reports a file.",
+  demoFilmRegisteredNoFile:
+    "Film already registered, with no file in the demo.",
+  demoFilmNotRegistered: "Film not registered in this demo destination.",
+  demoFilmRegistrationUnknown:
+    "Unable to verify whether the film is registered.",
+  demoFilmRegistrationReload: "Check this destination again",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",

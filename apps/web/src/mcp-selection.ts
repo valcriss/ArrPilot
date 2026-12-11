@@ -6,13 +6,12 @@ const displaySource = {
   "demo-ambre-2025": { instance: "radarrUHD", source: "mcpSourceUhd" },
   "demo-ambre-1989": { instance: "radarrHD", source: "mcpSourceHd" },
 } satisfies Record<
-  DemoMovieMatch["id"],
+  Exclude<DemoMovieMatch["id"], "demo-ciel-papier-2025">,
   { instance: Message; source: Message }
 >;
-const matches = demoMovieMatches.map((match) => ({
-  ...match,
-  ...displaySource[match.id],
-}));
+const matches = demoMovieMatches
+  .filter((match) => match.id !== "demo-ciel-papier-2025")
+  .map((match) => ({ ...match, ...displaySource[match.id] }));
 type Match = (typeof matches)[number];
 
 export function previewSearch(state: SearchState) {

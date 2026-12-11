@@ -23,6 +23,11 @@ import {
   type DemoMissingFilms,
   demoHealthPath,
   demoDestinationSettingsPath,
+  demoMovieIdPattern,
+  demoMovieMatches,
+  demoMovieRegistrationPath,
+  type DemoMovieMatch,
+  type DemoMovieRegistration,
   demoSourceIdPattern,
   type DemoHealthResult,
   demoLibraryWorksPath,
@@ -351,6 +356,11 @@ export function createLocalWebLoginRoutes(
           | "calendar-inbox",
       ) => Promise<boolean>;
     }>;
+    readFixtureMovieRegistration?: (
+      userId: string,
+      movieId: DemoMovieMatch["id"],
+      source: string,
+    ) => Promise<DemoMovieRegistration | null>;
     readFixtureDestinationReferences?: (source: string) => Promise<unknown>;
     fixtureObserverAccess?: Readonly<{
       list: (actor: string) => readonly DemoAccessRow[] | null;
@@ -388,6 +398,7 @@ export function createLocalWebLoginRoutes(
     fixtureObserverAccess,
     fixtureHealth,
     readFixtureDestinationReferences,
+    readFixtureMovieRegistration,
     page,
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -638,6 +649,53 @@ export function createLocalWebLoginRoutes(
           undefined,
           await readReleasePage(session.userId, body.value),
         );
+      }
+      if (
+        readFixtureMovieRegistration &&
+        request.url?.startsWith(demoMovieRegistrationPath + "?")
+      ) {
+        if (request.method !== "GET") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null || token === null) return reply(response, 401);
+        const rawQuery = request.url.slice(
+          demoMovieRegistrationPath.length + 1,
+        );
+        if (rawQuery.length > 140) return reply(response, 400);
+        const query = new URLSearchParams(rawQuery);
+        const movieId = query.get("movieId");
+        const source = query.get("source");
+        if (
+          query.size !== 2 ||
+          source === null ||
+          !demoSourceIdPattern.test(source) ||
+          movieId === null ||
+          !demoMovieIdPattern.test(movieId)
+        )
+          return reply(response, 400);
+        const film = demoMovieMatches.find(({ id }) => id === movieId);
+        if (film === undefined) return reply(response, 404);
+        // The fixture reader checks the active account's exact source grant
+        // and projects synchronously from one snapshot. Re-resolve the Web
+        // session before asking it for the result to return.
+        if (
+          (await readFixtureMovieRegistration(
+            session.userId,
+            film.id,
+            source,
+          )) === null
+        )
+          return reply(response, 404);
+        const confirmed = await resolveSession(token);
+        if (confirmed?.userId !== session.userId) return reply(response, 401);
+        const result = await readFixtureMovieRegistration(
+          confirmed.userId,
+          film.id,
+          source,
+        );
+        return result === null
+          ? reply(response, 404)
+          : reply(response, 200, undefined, result);
       }
       if (
         fixtureHealth &&

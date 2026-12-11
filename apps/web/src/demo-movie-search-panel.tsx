@@ -2,6 +2,9 @@ import {
   demoFilmMinimums,
   demoHealthPath,
   demoMovieIntents,
+  demoMovieRegistrationPath,
+  readDemoMovieRegistration,
+  type DemoMovieRegistration,
   demoMovieSearchTitleLimit,
   describeDemoMovieIntent,
   type DemoMovieIntent,
@@ -198,8 +201,77 @@ function DemoMoviePreparation({
       ) : health === null ? (
         <p>{t("demoHealthLoading")}</p>
       ) : (
-        <DemoDestinationPreview fixedKind="radarr" snapshot={health} t={t} />
+        <DemoDestinationPreview
+          fixedKind="radarr"
+          snapshot={health}
+          t={t}
+          renderSourceDetail={(source) => (
+            <MovieRegistration
+              key={source}
+              source={source}
+              movieId={selection.id}
+              t={t}
+            />
+          )}
+        />
       )}
+    </div>
+  );
+}
+
+function MovieRegistration({
+  movieId,
+  source,
+  t,
+}: {
+  movieId: DemoMovieMatch["id"];
+  source: string;
+  t: Copy;
+}) {
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<DemoMovieRegistration | null>(null);
+  useEffect(() => {
+    const current = new AbortController();
+    const query = new URLSearchParams({ movieId, source });
+    void fetch(demoMovieRegistrationPath + "?" + query, {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal: current.signal,
+    })
+      .then(async (response) =>
+        response.ok ? readDemoMovieRegistration(await response.json()) : null,
+      )
+      .catch(() => null)
+      .then((value) => {
+        if (!current.signal.aborted)
+          setResult(value ?? { state: "unverified" });
+      });
+    return () => current.abort();
+  }, [movieId, source, revision]);
+  const label =
+    result === null
+      ? "demoFilmRegistrationLoading"
+      : result.state === "registered"
+        ? result.hasFile
+          ? "demoFilmRegisteredWithFile"
+          : "demoFilmRegisteredNoFile"
+        : result.state === "not-registered"
+          ? "demoFilmNotRegistered"
+          : "demoFilmRegistrationUnknown";
+  return (
+    <div>
+      <p role="status">{t(label)}</p>
+      <Button
+        type="button"
+        disabled={result === null}
+        onClick={() => {
+          setResult(null);
+          setRevision((value) => value + 1);
+        }}
+      >
+        {t("demoFilmRegistrationReload")}
+      </Button>
     </div>
   );
 }

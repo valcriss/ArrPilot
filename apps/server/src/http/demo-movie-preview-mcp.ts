@@ -1,6 +1,7 @@
 import {
   demoFilmMinimums,
   demoMovieIntents,
+  demoMovieIdPattern,
   demoSourceIdPattern,
   maxDemoSources,
 } from "@arrpilot/core";
@@ -11,15 +12,19 @@ import type { DemoMoviePreviewReader } from "../application/demo-movie-preview.j
 const minimumAvailabilityMode = z.enum(demoFilmMinimums);
 const intentMode = z.enum(demoMovieIntents);
 const sourceId = z.string().regex(demoSourceIdPattern);
-const movieId = z
-  .string()
-  .max(64)
-  .regex(/^demo-[a-z0-9-]+$/u);
+const movieId = z.string().max(64).regex(demoMovieIdPattern);
 const movie = z.strictObject({
   id: movieId,
   title: z.string().min(1).max(160),
   year: z.int().min(1000).max(9999),
 });
+const registration = z
+  .discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("registered"), hasFile: z.boolean() }),
+    z.strictObject({ state: z.literal("not-registered") }),
+    z.strictObject({ state: z.literal("unverified") }),
+  ])
+  .optional();
 const setting = z.strictObject({
   id: z.int().min(1).max(2_147_483_647),
   label: z.string().min(1).max(256),
@@ -61,11 +66,13 @@ export function registerDemoMoviePreview(
             state: z.literal("settings-unavailable"),
             movie,
             destination: sourceId,
+            registration,
           }),
           z.strictObject({
             state: z.literal("settings-incomplete"),
             movie,
             destination: sourceId,
+            registration,
             profile: setting.nullable(),
             folder: setting.nullable(),
           }),
@@ -73,6 +80,7 @@ export function registerDemoMoviePreview(
             state: z.literal("preview"),
             movie,
             destination: sourceId,
+            registration,
             profile: setting,
             folder: setting,
             minimumAvailability: minimumAvailabilityMode.nullable(),

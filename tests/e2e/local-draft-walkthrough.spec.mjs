@@ -2,6 +2,7 @@ import process from "node:process";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import { URLSearchParams } from "node:url";
 import { expect, test } from "@playwright/test";
 
 const script = "apps/server/test/local-demo-harness.mjs";
@@ -630,6 +631,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             folder: { id: 31, label: "/demo/radarr-main/media" },
             intent: null,
             minimumAvailability: null,
+            registration: { state: "not-registered" },
           },
         });
         expect(await previewAdmin("sonarr-main")).toEqual({
@@ -973,6 +975,133 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       expect(
         await libraryFor(page, request, demo, demo.fixtureMcpToken),
       ).toEqual(original);
+    });
+    await test.step("Vérifier une inscription sans fichier sur la seule destination choisie", async () => {
+      await page.goto(demo.url);
+      await page.getByRole("button", { name: "Films", exact: true }).click();
+      const registrationPath = "/api/v1/demo/movie-registration";
+      const movieId = "demo-ciel-papier-2025";
+      const previewTool = "preview_demo_movie_preparation";
+      const panel = page.getByRole("region", {
+        name: "Rechercher un film fictif",
+      });
+      await panel.getByLabel("Titre à rechercher").fill("ciel de papier");
+      await panel.getByLabel("Année (facultative)").fill("");
+      await panel
+        .getByRole("button", { name: "Rechercher dans la démo" })
+        .click();
+      await panel
+        .getByRole("radio", { name: "Un ciel de papier (2025)" })
+        .check();
+      const destination = panel.getByLabel("Instance demandée");
+      const previewAs = (token, source) =>
+        readMcp(request, demo, token, previewTool, { movieId, source });
+      const registrationUrl = (source) =>
+        demo.url +
+        registrationPath +
+        "?" +
+        new URLSearchParams({ movieId, source });
+      await destination.selectOption("radarr-main");
+      await expect(
+        panel.getByText("Film déjà enregistré, sans fichier dans la démo.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      const main = (await previewAs(demo.fixtureMcpToken, "radarr-main"))
+        .preview;
+      expect(main.registration).toEqual({
+        state: "registered",
+        hasFile: false,
+      });
+      expect(
+        await (await page.request.get(registrationUrl("radarr-main"))).json(),
+      ).toEqual(main.registration);
+      await destination.selectOption("radarr-west");
+      await expect(
+        panel.getByText("Film déjà enregistré, sans fichier dans la démo.", {
+          exact: true,
+        }),
+      ).toHaveCount(0);
+      await expect(
+        panel.getByText("Film non enregistré dans cette destination de démo.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      expect(
+        (await previewAs(demo.fixtureMcpToken, "radarr-west")).preview
+          .registration,
+      ).toEqual({ state: "not-registered" });
+
+      const healthUrl = demo.url + "/api/v1/demo/library/health";
+      const { refreshToken } = await (await page.request.get(healthUrl)).json();
+      async function changeHealth(scenario) {
+        const response = await page.request.post(healthUrl, {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": refreshToken },
+          data: { scenario },
+        });
+        expect(response.status()).toBe(204);
+      }
+      await changeHealth("failure");
+      try {
+        await panel
+          .getByRole("button", {
+            name: "Revérifier le film dans cette destination",
+          })
+          .click();
+        await expect(
+          panel.getByText(
+            "Impossible de vérifier si le film est déjà enregistré.",
+            { exact: true },
+          ),
+        ).toBeVisible();
+        const unavailable = (
+          await previewAs(demo.fixtureMcpToken, "radarr-west")
+        ).preview;
+        expect(unavailable).toEqual({
+          state: "destination-unavailable",
+          movie: main.movie,
+        });
+      } finally {
+        await changeHealth("restore");
+      }
+      const [observer] = observerContext.pages();
+      const { csrf } = await (await page.request.get(draftApi)).json();
+      async function grant(allow) {
+        expect(
+          (
+            await page.request.post(demo.url + "/api/v1/demo/observer-access", {
+              headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+              data: { sourceId: "radarr-main", expected: !allow, allow },
+            })
+          ).status(),
+        ).toBe(204);
+      }
+      expect(
+        (await observer.request.get(registrationUrl("radarr-main"))).status(),
+      ).toBe(404);
+      await grant(true);
+      try {
+        expect(
+          await (
+            await observer.request.get(registrationUrl("radarr-main"))
+          ).json(),
+        ).toEqual(main.registration);
+        expect(
+          (await previewAs(demo.fixtureObserver.mcpToken, "radarr-main"))
+            .preview.registration,
+        ).toEqual(main.registration);
+        expect(
+          (await observer.request.get(registrationUrl("radarr-west"))).status(),
+        ).toBe(404);
+      } finally {
+        await grant(false);
+      }
+      expect(
+        (await observer.request.get(registrationUrl("radarr-main"))).status(),
+      ).toBe(404);
+      expect(
+        (await previewAs(demo.fixtureObserver.mcpToken, "radarr-main")).preview,
+      ).toEqual({ state: "destination-unavailable", movie: main.movie });
     });
   } finally {
     await observerContext?.close();
