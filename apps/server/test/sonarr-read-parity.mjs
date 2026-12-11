@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import {
   demoMissingEpisodesPath,
+  demoMoviesPath,
   summarizeDemoMissingEpisodes,
 } from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
@@ -16,7 +17,6 @@ import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 
-const sourceId = "sonarr-main";
 const libraryPath = "/api/v1/demo/library";
 const seriesPath = "/api/v1/demo/series";
 const seed = Buffer.from("12345678901234567890", "ascii"); // public TOTP test vector
@@ -32,7 +32,8 @@ function code() {
 
 /** Compatibility proof using real session verification and the SDK MCP handler.
  * Only the Web HTTP listener is bound, on loopback. No MCP endpoint is exposed. */
-export async function checkSonarrReadParity({
+export async function checkArrReadParity({
+  kind = "sonarr",
   read,
   stop,
   populate,
@@ -40,6 +41,15 @@ export async function checkSonarrReadParity({
   readQueue,
   preparePartialQueue,
 }) {
+  assert.ok(kind === "sonarr" || kind === "radarr");
+  assert.ok(kind === "sonarr" || readEpisodes === undefined);
+  const isSonarr = kind === "sonarr";
+  const sourceId = kind + "-main";
+  const name = isSonarr ? "Isolated Sonarr" : "Isolated Radarr";
+  const cataloguePath = isSonarr ? seriesPath : demoMoviesPath;
+  const catalogueTool = isSonarr
+    ? "list_library_series"
+    : "list_library_movies";
   const asOf = "2026-12-10";
   let rejectEpisodes = false;
   let rejectQueue = false;
@@ -72,8 +82,8 @@ export async function checkSonarrReadParity({
         Math.floor(enrolledAt / 30_000),
       );
       db.prepare(
-        "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,'sonarr','Isolated Sonarr',1)",
-      ).run(sourceId);
+        "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,?,?,1)",
+      ).run(sourceId, kind, name);
       db.prepare(
         "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
       ).run(admin.id, sourceId);
@@ -94,12 +104,12 @@ export async function checkSonarrReadParity({
       return {
         sources: [
           library === null
-            ? { id: sourceId, kind: "sonarr", status: "unavailable" }
-            : { id: sourceId, kind: "sonarr", status: "available", library },
+            ? { id: sourceId, kind, status: "unavailable" }
+            : { id: sourceId, kind, status: "available", library },
         ],
       };
     }
-    async function readSeries(subject) {
+    async function readCatalogue(subject) {
       const source = (await readLibrary(subject))?.sources[0];
       return source?.status === "available" ? source.library : null;
     }
@@ -156,14 +166,16 @@ export async function checkSonarrReadParity({
       port,
       login,
       readLibrary,
-      readSeries,
+      ...(isSonarr
+        ? { readSeries: readCatalogue }
+        : { readMovies: readCatalogue }),
       ...(readEpisodes === undefined ? {} : { readMissingEpisodes }),
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });
     mcp = createDemoSeriesMcpHandler(
-      () => readSeries(admin.id),
-      undefined,
+      isSonarr ? () => readCatalogue(admin.id) : () => null,
+      isSonarr ? undefined : () => readCatalogue(admin.id),
       () => readLibrary(admin.id),
       undefined,
       undefined,
@@ -178,9 +190,11 @@ export async function checkSonarrReadParity({
         signal: globalThis.AbortSignal.timeout(6000),
         ...options,
       });
-    const signedOut = await request(libraryPath);
-    assert.equal(signedOut.status, 401);
-    await signedOut.body?.cancel();
+    for (const path of [libraryPath, cataloguePath]) {
+      const signedOut = await request(path);
+      assert.equal(signedOut.status, 401);
+      await signedOut.body?.cancel();
+    }
 
     const post = (path, data, cookie) =>
       request(path, {
@@ -251,17 +265,12 @@ export async function checkSonarrReadParity({
     }
     async function verifyAvailable(library) {
       await verifyLibrary({
-        sources: [
-          { id: sourceId, kind: "sonarr", status: "available", library },
-        ],
+        sources: [{ id: sourceId, kind, status: "available", library }],
       });
-      const response = await web(seriesPath);
+      const response = await web(cataloguePath);
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), library);
-      assert.deepEqual(
-        (await tool("list_library_series")).structuredContent,
-        library,
-      );
+      assert.deepEqual((await tool(catalogueTool)).structuredContent, library);
     }
     const revoke = () =>
       withDb((db) =>
@@ -271,11 +280,11 @@ export async function checkSonarrReadParity({
           )
           .run(admin.id, sourceId),
       );
-    async function verifyNoSeries() {
-      const unavailable = await web(seriesPath);
+    async function verifyNoCatalogue() {
+      const unavailable = await web(cataloguePath);
       assert.equal(unavailable.status, 404);
       await unavailable.body?.cancel();
-      const error = await tool("list_library_series");
+      const error = await tool(catalogueTool);
       assert.equal(error.isError, true);
       assert.equal(error.structuredContent, undefined);
     }
@@ -289,11 +298,12 @@ export async function checkSonarrReadParity({
       );
       assertSnapshot(snapshot);
     }
-    await verifyAvailable({ series: [] });
+    let library = isSonarr ? { series: [] } : { movies: [] };
+    await verifyAvailable(library);
     if (populate !== undefined) {
-      const library = await populate();
+      library = await populate();
       assert.equal(
-        library.series.length,
+        (isSonarr ? library.series : library.movies).length,
         1,
         "The fixture must produce one expected row",
       );
@@ -350,9 +360,11 @@ export async function checkSonarrReadParity({
         });
         rejectEpisodes = false;
       }
+    }
+    if (populate !== undefined || !isSonarr) {
       revoke();
       await verifyLibrary({ sources: [] });
-      await verifyNoSeries();
+      await verifyNoCatalogue();
       if (readEpisodes !== undefined)
         await verifyEpisodes(({ sources, seriesStates, rows }) => {
           assert.deepEqual(sources, []);
@@ -371,9 +383,9 @@ export async function checkSonarrReadParity({
 
     await stop();
     await verifyLibrary({
-      sources: [{ id: sourceId, kind: "sonarr", status: "unavailable" }],
+      sources: [{ id: sourceId, kind, status: "unavailable" }],
     });
-    await verifyNoSeries();
+    await verifyNoCatalogue();
     revoke();
     await verifyLibrary({ sources: [] });
   } finally {
