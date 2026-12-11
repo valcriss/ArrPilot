@@ -415,6 +415,15 @@ uniquement une adresse et une clé fictives : l’écran n’essaie pas de les
 joindre et ne permet pas l’activation. Les brouillons restent absents de la
 médiathèque et du MCP.
 
+Dans la liste, **Prochaine étape** indique l’action utile à partir de ce qui
+est enregistré : renseigner une adresse, ajouter une clé de test, choisir
+un profil et un dossier, ou vérifier ces deux réglages sur le serveur de test.
+**Modifier l’adresse** ne lance aucune connexion. Si l’adresse normalisée
+change, la clé précédente est retirée. **Ajouter une clé** enregistre une
+clé fictive pour cette adresse, sans en remplacer une déjà enregistrée.
+Le résultat de vérification est visible sur la page en cours, sans devenir
+un statut permanent ni une preuve de connexion réelle.
+
 La vérification de compatibilité interroge aussi le statut de la version
 officielle de Sonarr ou Radarr dans le réseau de test isolé. C’est le banc de
 test qui choisit la destination locale, pas une adresse saisie dans l’écran.

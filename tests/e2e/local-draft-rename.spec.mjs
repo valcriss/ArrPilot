@@ -83,6 +83,9 @@ test("an administrator can edit a local draft without changing unrelated setting
       .getByRole("button", { name: "Annuler" })
       .click();
     await expect(edit).toBeVisible();
+    await expect(page.locator("#draft-rows .draft-next-step")).toHaveText(
+      "Prochaine étape : Vérifier le profil et le dossier sur le serveur de test.",
+    );
     await edit.click();
     await page.getByLabel("Nouveau nom").fill(" Films famille ");
     await page.getByRole("button", { name: "Enregistrer le nom" }).click();
@@ -255,6 +258,83 @@ test("an administrator can edit a local draft without changing unrelated setting
     expect(reloaded.items).toStrictEqual([
       { ...renamed.items[0], baseUrl: changeAddress.baseUrl, hasApiKey: true },
     ]);
+    const emptyDraft = await page.request.post(draftApi, {
+      headers,
+      data: { kind: "radarr", name: "Autre brouillon" },
+    });
+    expect(emptyDraft.status()).toBe(201);
+    const { id: emptyId } = await emptyDraft.json();
+    await page.reload();
+    const emptyRow = page
+      .locator("#draft-rows > li")
+      .filter({ hasText: "Autre brouillon · Radarr" });
+    const next = emptyRow.locator(".draft-next-step");
+    await expect(next).toHaveText(
+      "Prochaine étape : Renseigner l’adresse du brouillon.",
+    );
+    const secondUrl = "https://other.example.invalid/";
+    expect(
+      (
+        await page.request.post(addressPath, {
+          headers,
+          data: { draftId: emptyId, expectedBaseUrl: null, baseUrl: secondUrl },
+        })
+      ).status(),
+    ).toBe(204);
+    await page.reload();
+    await expect(next).toHaveText(
+      "Prochaine étape : Ajouter une clé de test pour cette adresse.",
+    );
+    expect(
+      (
+        await page.request.post(keyPath, {
+          headers,
+          data: {
+            draftId: emptyId,
+            expectedBaseUrl: secondUrl,
+            apiKey: "other-fixture-key",
+          },
+        })
+      ).status(),
+    ).toBe(204);
+    await page.reload();
+    await expect(next).toHaveText(
+      "Prochaine étape : Choisir un profil et un dossier avec le test de démonstration.",
+    );
+    expect(
+      (
+        await page.request.post(draftApi + "/test-connection", {
+          headers,
+          data: {
+            draftId: emptyId,
+            kind: "radarr",
+            profileId: 21,
+            folderId: 42,
+          },
+        })
+      ).status(),
+    ).toBe(200);
+    await page.reload();
+    await expect(next).toHaveText(
+      "Prochaine étape : Vérifier le profil et le dossier sur le serveur de test.",
+    );
+    await expect(emptyRow).toContainText(
+      "Réglages de démonstration à vérifier.",
+    );
+    await emptyRow
+      .getByRole("button", {
+        name: "Vérifier la préparation : Autre brouillon",
+      })
+      .click();
+    await expect(emptyRow.getByRole("status")).toHaveText(
+      "Profil et dossier vérifiés sur le serveur de test. L’instance réelle n’a pas été vérifiée.",
+    );
+    await expect(next).toBeHidden();
+    await page.reload();
+    await expect(next).toBeVisible();
+    await expect(emptyRow.getByRole("status")).toHaveText(
+      "Réglages de démonstration à vérifier.",
+    );
     observerContext = await browser.newContext();
     const observer = await observerContext.newPage();
     await login(observer, demo.fixtureObserver);
