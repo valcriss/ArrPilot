@@ -383,8 +383,10 @@ rend la source indisponible. Le même banc vérifie que le Web et le MCP
 renvoient un catalogue vide pour un Radarr officiel neuf, puis le même
 film fictif sans fichier après ajout hors ligne à la base jetable entre deux
 démarrages. Le retrait du droit masque cette fiche alors que Radarr répond ;
-après réattribution,
-arrêter Radarr rend la source indisponible, pas vide. Le banc n’ouvre pas
+après réattribution, arrêter Radarr rend la source indisponible, pas vide.
+La vue des films manquants affiche aussi la fiche, avec les dates de sortie
+observées. L’état du transfert reste inconnu tant que la file Radarr n’est
+pas lue. Le banc n’ouvre pas
 de serveur MCP externe et ne pilote pas de navigateur. Les fixtures HTTP
 de la démo couvrent les catalogues non vides et leur affichage. Ce contrôle
 ne valide ni d’autres versions, ni la production, ni les scénarios
