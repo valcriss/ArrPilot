@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  demoDestinationSettingsPath,
   previewDemoDestinationSettings,
+  readDemoDestinationCatalog,
   type DemoDestinationCatalog,
 } from "@arrpilot/core";
 import type { Copy, Message } from "./i18n";
@@ -15,19 +17,31 @@ export function DemoDestinationSettings({
   const [profile, setProfile] = useState("");
   const [folder, setFolder] = useState("");
   const [preferred, setPreferred] = useState(false);
-  // Fabricated solely for the selected visible fixture. Same native IDs in
-  // every instance, with intentionally distinct labels. Never reads a path.
-  const catalog: DemoDestinationCatalog = {
-    source,
-    profiles: [
-      { id: 11, label: "HD · " + source },
-      { id: 12, label: "UHD · " + source },
-    ],
-    folders: [
-      { id: 31, label: "/demo/" + source + "/media" },
-      { id: 32, label: "/demo/" + source + "/archive" },
-    ],
-  };
+  const [catalog, setCatalog] = useState<DemoDestinationCatalog | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const current = new AbortController();
+    async function read() {
+      try {
+        const response = await fetch(
+          demoDestinationSettingsPath + "?source=" + encodeURIComponent(source),
+          { cache: "no-store", signal: current.signal },
+        );
+        if (!response.ok) throw new Error("unavailable");
+        const refs = readDemoDestinationCatalog(await response.json());
+        if (refs?.source !== source) throw new Error("unavailable");
+        if (!current.signal.aborted) setCatalog(refs);
+      } catch {
+        if (!current.signal.aborted) setFailed(true);
+      }
+    }
+    void read();
+    return () => current.abort();
+  }, [source]);
+  if (failed)
+    return <p role="alert">{t("demoDestinationCatalogUnavailable")}</p>;
+  if (catalog?.source !== source)
+    return <p>{t("demoDestinationCatalogLoading")}</p>;
   const priorities = (
     selected: string,
     instanceDefault: number,

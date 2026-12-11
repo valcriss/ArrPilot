@@ -367,6 +367,36 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         "L’instance demandée n’est pas disponible pour ce choix. Aucune autre instance sélectionnée.",
       );
       await expect(settings).toHaveCount(0);
+      // Delay a legitimate old response while switching to another destination.
+      const mainCatalogUrl =
+        demo.url + "/api/v1/demo/destination-settings?source=sonarr-main";
+      const reached = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      await page.route(mainCatalogUrl, async (route) => {
+        const originalCatalog = await route.fetch();
+        reached.resolve(originalCatalog.status());
+        await release.promise;
+        // The browser may already have canceled the request on switching.
+        await route
+          .fulfill({ response: originalCatalog })
+          .catch(() => undefined);
+      });
+      try {
+        await destination
+          .getByLabel("Instance demandée")
+          .selectOption("sonarr-main");
+        expect(await reached.promise).toBe(200);
+        await destination
+          .getByLabel("Instance demandée")
+          .selectOption("sonarr-east");
+        await expect(profile.locator('option[value="11"]')).toHaveText(
+          "HD · sonarr-east",
+        );
+      } finally {
+        release.resolve();
+        await page.unroute(mainCatalogUrl);
+      }
+      await expect(settings).not.toContainText("sonarr-main");
       expect(checks).toEqual([]);
       const web = await (await page.request.get(healthPath)).json();
       const mcp = await readMcp(
@@ -417,6 +447,14 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         0,
       );
       await explicit.selectOption("sonarr-east");
+      const settingsPath =
+        demo.url + "/api/v1/demo/destination-settings?source=";
+      expect(
+        (await observer.request.get(settingsPath + "sonarr-main")).status(),
+      ).toBe(404);
+      expect(
+        (await observer.request.get(settingsPath + "unknown-source")).status(),
+      ).toBe(404);
       const observerHealth = (source) =>
         readMcp(
           request,
@@ -458,6 +496,9 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await expect(explicit.locator('option[value="sonarr-east"]')).toHaveCount(
         0,
       );
+      expect(
+        (await observer.request.get(settingsPath + "sonarr-east")).status(),
+      ).toBe(404);
       expect(await observerHealth("sonarr-east")).toStrictEqual({
         sources: [],
       });

@@ -271,7 +271,49 @@ test("local draft configuration requires a live admin and a same-session CSRF to
             ? ("changed" as const)
             : ("conflict" as const),
     );
+    const catalogUrl = origin + "/api/v1/demo/destination-settings?source=";
+    let signalRead!: () => void;
+    let releaseRead!: () => void;
+    const readStarted = new Promise<void>((resolve) => {
+      signalRead = resolve;
+    });
+    const readReleased = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let observerAllowed = true;
+    const readFixtureDestinationReferences = vi.fn(async () => {
+      signalRead();
+      await readReleased;
+      return {
+        profiles: [
+          { id: 11, name: "Profil fictif", ignored: "not-for-browser" },
+        ],
+        folders: [{ id: 31, path: "/demo/east" }],
+      };
+    });
+    const fixtureHealth = {
+      read: async (userId: string) => ({
+        sources:
+          userId === "observer" && !observerAllowed
+            ? []
+            : [
+                {
+                  id: "sonarr-east",
+                  kind: "sonarr" as const,
+                  state: "available" as const,
+                  checkedAt: "2026-01-01T12:00:00.000Z",
+                  changes: [],
+                  diagnostic: "unobserved" as const,
+                  itemCount: 0,
+                },
+              ],
+      }),
+      refresh: async () => false,
+    };
     handle = createLocalWebLoginRoutes(options);
+    expect(
+      (await fetch(catalogUrl + "sonarr-east", { headers: admin })).status,
+    ).toBe(404);
     expect((await fetch(accessPath, { headers: admin })).status).toBe(404);
     expect((await fetch(api, { headers: admin })).status).toBe(404);
 
@@ -279,7 +321,45 @@ test("local draft configuration requires a live admin and a same-session CSRF to
       ...options,
       drafts: { list, create, probe, references, saveDemoDefaults },
       fixtureObserverAccess: { list: listAccess, change: changeAccess },
+      fixtureHealth,
+      readFixtureDestinationReferences,
     });
+    expect((await fetch(catalogUrl + "sonarr-east")).status).toBe(401);
+    expect(
+      (await fetch(catalogUrl + "sonarr-east&extra=1", { headers: admin }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(catalogUrl + "sonarr-east", {
+          headers: admin,
+          method: "POST",
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (await fetch(catalogUrl + "sonarr-main", { headers: observer })).status,
+    ).toBe(404);
+    expect(readFixtureDestinationReferences).not.toHaveBeenCalled();
+    const pendingCatalog = fetch(catalogUrl + "sonarr-east", {
+      headers: observer,
+    });
+    await readStarted;
+    observerAllowed = false;
+    releaseRead();
+    expect((await pendingCatalog).status).toBe(404);
+    const catalog = await fetch(catalogUrl + "sonarr-east", { headers: admin });
+    expect(catalog.status).toBe(200);
+    expect(catalog.headers.get("cache-control")).toBe("no-store");
+    expect(await catalog.json()).toStrictEqual({
+      source: "sonarr-east",
+      profiles: [{ id: 11, label: "Profil fictif" }],
+      folders: [{ id: 31, label: "/demo/east" }],
+    });
+    expect(readFixtureDestinationReferences.mock.calls).toEqual([
+      ["sonarr-east"],
+      ["sonarr-east"],
+    ]);
     expect((await fetch(api)).status).toBe(401);
     expect((await fetch(screen)).status).toBe(401);
     expect((await fetch(screen, { headers: observer })).status).toBe(403);

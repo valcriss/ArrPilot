@@ -168,6 +168,9 @@ export default {
   demoDestinationSettingMissing: "Aucun réglage valide pour cette instance.",
   demoDestinationSettingBlocked:
     "Ce choix n’est pas disponible pour cette instance.",
+  demoDestinationCatalogLoading: "Lecture des profils et dossiers de test…",
+  demoDestinationCatalogUnavailable:
+    "Impossible de relire les profils et dossiers de cette instance de test.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

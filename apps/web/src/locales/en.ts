@@ -165,6 +165,9 @@ export default {
   demoDestinationSettingMissing: "No valid setting for this instance.",
   demoDestinationSettingBlocked:
     "This choice is not available for this instance.",
+  demoDestinationCatalogLoading: "Reading test profiles and root folders…",
+  demoDestinationCatalogUnavailable:
+    "Could not read the profiles and root folders for this test instance.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",
