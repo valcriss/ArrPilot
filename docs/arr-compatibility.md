@@ -13,3 +13,22 @@ du runner avant la rédaction du résumé peut empêcher son affichage : consult
 La lecture se déroule sur des données jetables, sans autre interface réseau que la boucle locale.
 Elle ne valide ni une autre version, ni des identifiants ou instances réels, ni le MCP distant, ni
 les écritures Arr ou les téléchargements de médias.
+
+## Matrice des preuves
+
+La [matrice versionnée](../apps/server/test/arr-compatibility-matrix.json) sépare la version
+de l’application testée de l’API utilisée (préfixe `/api/v3`). La surface ArrPilot est
+l’adaptateur local de recette en lecture seule, pas une déclaration de prise en charge
+de toute l’API v3. Les chemins listés concernent les scénarios individuels ; un chemin
+listé n’implique pas que tous ses paramètres ou toutes ses réponses soient vérifiés.
+
+- **Sonarr seul** : état, séries, épisode surveillé sans fichier et file vide ou indisponible.
+- **Radarr seul** : état, films et film fictif sans fichier, profils par défaut, collections
+  vides et file vide ou indisponible.
+- **Ensemble** : un identifiant natif identique ne mélange pas série et film. Radarr reste
+  visible si Sonarr s’arrête ou si son droit de lecture est retiré. Ce scénario ne rejoue
+  pas tous les contrôles individuels.
+
+Le banc isolé lit les versions prévues dans cette matrice, vérifie les versions fournies
+par la CI avant de lancer les processus, puis les compare à celles renvoyées par
+les binaires. Une vérification OpenAPI complète reste à faire.
