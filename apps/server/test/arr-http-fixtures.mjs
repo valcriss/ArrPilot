@@ -15,7 +15,7 @@ import {
   createLocalArrReadFixture,
   createLocalRadarrMovieFileFixture,
   createLocalRadarrCollectionFixture,
-  createLocalRadarrNativeProfileFixture,
+  createLocalArrNativeProfileFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import {
@@ -450,7 +450,8 @@ export async function readDemoFixtureSnapshot({
           "/api/v3/qualityprofile",
           payload,
           (options) =>
-            createLocalRadarrNativeProfileFixture(
+            createLocalArrNativeProfileFixture(
+              "Radarr",
               projectDemoRadarrNativeProfiles,
               { ...options, timeoutMs: 500 },
             ),

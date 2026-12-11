@@ -18,6 +18,7 @@ import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
+import { checkArrReferenceLists } from "./arr-reference-read-proof.mjs";
 
 const queryContract = JSON.parse(
   readFileSync(
@@ -638,5 +639,58 @@ test("the Web and MCP retain the Radarr film when resolution is refused, then re
     });
   } finally {
     await stop();
+  }
+});
+
+test("Sonarr and Radarr read native profiles and distinguish an empty root list from refused access", async () => {
+  const key = "test-fictional-arr-references";
+  const requests = [];
+  const profilePath = "/compat/api/v3/qualityprofile";
+  const folderPath = "/compat/api/v3/rootfolder";
+  const server = createServer((request, response) => {
+    const allowed = request.headers["x-api-key"] === key;
+    requests.push([request.method, request.url, allowed]);
+    if (request.method !== "GET" || !allowed) {
+      response.writeHead(401).end();
+      return;
+    }
+    const rows =
+      request.url === profilePath
+        ? [{ id: 5, name: "Profil fictif" }]
+        : request.url === folderPath
+          ? []
+          : null;
+    if (rows === null) {
+      response.writeHead(404).end();
+      return;
+    }
+    response
+      .writeHead(200, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(JSON.stringify(rows));
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await ready;
+  try {
+    for (const kind of ["Sonarr", "Radarr"]) {
+      await checkArrReferenceLists(kind, {
+        port: server.address().port,
+        key,
+        basePath: "/compat",
+      });
+      assert.deepEqual(requests.splice(0), [
+        ["GET", profilePath, true],
+        ["GET", folderPath, true],
+        ["GET", profilePath, false],
+        ["GET", folderPath, false],
+        ["GET", profilePath, true],
+        ["GET", folderPath, true],
+      ]);
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });

@@ -110,18 +110,35 @@ export function createLocalRadarrMovieFileFixture<T>(
   );
 }
 
-/** GET the native quality profiles of an isolated Radarr fixture. */
-export function createLocalRadarrNativeProfileFixture<T>(
+/** GET native quality profiles from an isolated fixture. */
+export function createLocalArrNativeProfileFixture<T>(
+  kind: "Sonarr" | "Radarr",
   project: (value: unknown) => T | null,
   options: LocalArrOptions,
 ): (signal?: AbortSignal) => Promise<T> {
   return createLoopbackReader(
-    "Radarr",
+    kind,
     "/api/v3/qualityprofile",
     project,
     options,
     maxBytes,
-    "Local Radarr quality profiles unavailable",
+    "Local fixture quality profiles unavailable",
+  );
+}
+
+/** GET configured root folders without creating or accessing any files. */
+export function createLocalArrRootFolderFixture<T>(
+  kind: "Sonarr" | "Radarr",
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    kind,
+    "/api/v3/rootfolder",
+    project,
+    options,
+    maxBytes,
+    "Local fixture root folders unavailable",
   );
 }
 
@@ -197,6 +214,7 @@ function createLoopbackReader<T>(
     | "/api/v3/movie"
     | "/api/v3/collection"
     | "/api/v3/qualityprofile"
+    | "/api/v3/rootfolder"
     | "/api/v3/health"
     | "/api/v3/queue?page=1&pageSize=25"
     | `/api/v3/episode?seriesId=${number}`
