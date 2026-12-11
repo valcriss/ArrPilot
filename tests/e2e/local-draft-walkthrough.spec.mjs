@@ -127,6 +127,79 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         );
       });
     }
+    await test.step("Refuser le profil Sonarr retiré, puis choisir explicitement son remplaçant", async () => {
+      const title = "Séries de recette";
+      const row = page.locator("#draft-rows > li").filter({ hasText: title });
+      const readDrafts = async () => {
+        const response = await page.request.get(draftApi);
+        expect(response.status()).toBe(200);
+        return (await response.json()).items;
+      };
+      const before = await readDrafts();
+      const saved = before.find((item) => item.name === title);
+      expect(saved.demoDefaults.profile.id).toBe(11);
+      await row
+        .getByRole("button", { name: "Préparer les réglages : " + title })
+        .click();
+      const probe = page.getByRole("button", {
+        name: "Tester la connexion de démonstration",
+      });
+      const profile = page.getByLabel("Profil de qualité de test");
+      const folder = page.getByLabel("Dossier racine de test");
+      const save = page.getByRole("button", {
+        name: "Enregistrer les réglages de démonstration",
+      });
+      await probe.click();
+      await profile.selectOption("11");
+      await folder.selectOption("31");
+
+      const omitted = once(child, "message");
+      child.send("omit-fixture-sonarr-hd-profile");
+      expect(await omitted).toEqual(["fixture-sonarr-hd-profile-omitted"]);
+      await save.click();
+      await expect(
+        page.getByText(
+          "Un réglage n’est plus disponible. Relance le test avant de choisir.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+
+      const verify = row.getByRole("button", {
+        name: "Vérifier la préparation : " + title,
+      });
+      await verify.click();
+      await expect(row.getByRole("status")).toHaveText(
+        "Un réglage enregistré a disparu du serveur de test. Relance le test et choisis un nouveau réglage.",
+      );
+      expect(await readDrafts()).toEqual(before);
+
+      await probe.click();
+      await expect(profile.locator('option[value="12"]')).toHaveText(
+        "Séries UHD",
+      );
+      await expect(profile.locator('option[value="11"]')).toHaveCount(0);
+      await expect(profile).toHaveValue("");
+      await expect(save).toBeDisabled();
+      await profile.selectOption("12");
+      await folder.selectOption("31");
+      await save.click();
+      await expect(row).toContainText("Réglages de démo : Séries UHD");
+      await verify.click();
+      await expect(row.getByRole("status")).toHaveText(
+        "Profil et dossier vérifiés sur le serveur de test. L’instance réelle n’a pas été vérifiée.",
+      );
+      const after = await readDrafts();
+      expect(after.find((item) => item.id === saved.id)).toMatchObject({
+        state: "draft",
+        demoDefaults: {
+          profile: { id: 12, name: "Séries UHD" },
+          folder: saved.demoDefaults.folder,
+        },
+      });
+      expect(after.filter((item) => item.id !== saved.id)).toEqual(
+        before.filter((item) => item.id !== saved.id),
+      );
+    });
     await test.step("Vérifier que les brouillons n’ajoutent aucune source à la médiathèque", async () => {
       await page.reload();
       const saved = await (await page.request.get(draftApi)).json();

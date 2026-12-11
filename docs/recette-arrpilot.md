@@ -44,6 +44,11 @@ pnpm test:e2e tests/e2e/local-draft-walkthrough.spec.mjs
 Le test démarre et arrête sa propre démo locale. N’utilise les identifiants
 et jetons affichés que pour la session fictive sur ton poste.
 
+Le test retire aussi le profil Sonarr sélectionné sur le serveur fictif. Il vérifie
+que l’ancien choix est refusé avec un message explicite, qu’aucun autre profil
+n’est choisi automatiquement et que seul le nouveau choix enregistré par
+l’administrateur modifie le brouillon. Le brouillon Radarr reste inchangé.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse
