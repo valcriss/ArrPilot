@@ -293,3 +293,12 @@ export {
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "./demo-series-seasons.js";
+export {
+  demoSeasonScopeStates,
+  maxDemoSeasonChoice,
+  previewDemoSeasonScope,
+  readDemoSeasonScope,
+  readExactDemoSeasonNumbers,
+  type DemoSeasonChoice,
+  type DemoSeasonScope,
+} from "./demo-season-scope.js";

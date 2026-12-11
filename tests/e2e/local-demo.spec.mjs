@@ -105,7 +105,32 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       .click();
     await expect(page.getByText("Épisodes spéciaux (S00)")).toBeVisible();
     await expect(page.getByText("Saison 2", { exact: true })).toBeVisible();
+    const scope = page.getByRole("form", {
+      name: "Prévisualiser le choix de saisons",
+    });
+    const mode = scope.getByRole("combobox", { name: "Périmètre des saisons" });
+    const previewButton = scope.getByRole("button", {
+      name: "Prévisualiser",
+      exact: true,
+    });
+    await expect(mode).toHaveValue("");
+    await expect(previewButton).toBeDisabled();
+    await mode.selectOption("latest");
+    await scope.getByRole("textbox", { name: "Nombre de saisons" }).fill("1");
+    await previewButton.click();
+    await expect(scope.getByRole("status")).toContainText(
+      "Saisons retenues : S02.",
+    );
+    await scope
+      .getByRole("checkbox", { name: "Inclure les épisodes spéciaux (S00)" })
+      .check();
+    await expect(scope.getByRole("status")).toHaveCount(0);
+    await previewButton.click();
+    await expect(scope.getByRole("status")).toContainText(
+      "Saisons retenues : S00, S02.",
+    );
     await yearFilter.fill("");
+    await expect(scope).toHaveCount(0);
     await expect(page.getByText("Épisodes spéciaux (S00)")).toHaveCount(0);
     await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
     const libraryResponse = await page.request.get(libraryPath);
@@ -693,6 +718,37 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       observation: "observed",
       seasons: [0, 1, 2],
     });
+    const previewLatest = { mode: "latest", count: 1, includeSpecials: true };
+    const exactPreview =
+      exactSeries +
+      "&choice=" +
+      encodeURIComponent(JSON.stringify(previewLatest));
+    const expectLatest = {
+      observation: "observed",
+      seasons: [0, 1, 2],
+      preview: { state: "resolved", numbers: [0, 2] },
+    };
+    expect(await (await page.request.get(exactPreview)).json()).toEqual(
+      expectLatest,
+    );
+    const previewCall = {
+      ...listExactSeasons,
+      arguments: { ...eastSelection, choice: previewLatest },
+    };
+    expect(
+      (await mcp("tools/call", previewCall, 610)).result.structuredContent,
+    ).toEqual(expectLatest);
+    const unknownPreview = {
+      ...listExactSeasons,
+      arguments: {
+        ...eastSelection,
+        choice: { mode: "exact", numbers: [1, 18] },
+      },
+    };
+    expect(
+      (await mcp("tools/call", unknownPreview, 611)).result.structuredContent
+        .preview,
+    ).toEqual({ state: "unknown-season", numbers: null });
     expect(
       (
         await page.request.get(
@@ -1561,6 +1617,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await observed.get(exactSeries)).status()).toBe(200);
     await updateAccess("Sonarr Est", false);
     expect((await observed.get(exactSeries)).status()).toBe(404);
+    expect((await observed.get(exactPreview)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", previewCall, 612, observer.mcpToken)).result
+        .isError,
+    ).toBe(true);
     expect(
       (await mcp("tools/call", listExactSeasons, 609, observer.mcpToken)).result
         .isError,

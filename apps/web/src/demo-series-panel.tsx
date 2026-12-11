@@ -13,6 +13,7 @@ import {
   fetchDemoMovies,
   fetchDemoSeries,
 } from "./demo-series-client";
+import { DemoSeasonScopeForm } from "./demo-season-scope-form";
 import type { Copy } from "./i18n";
 
 export type DemoSeriesSelection = { source: string; seriesId: number };
@@ -358,41 +359,52 @@ function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
     return () => controller.abort();
   }, [selection]);
   return (
-    <div role="status">
-      {result === undefined ? (
-        t("sonarrFixtureLoading")
-      ) : result === "hidden" ? (
-        t("demoSeriesSelectionNoLongerAvailable")
-      ) : (
-        <>
-          <strong>
-            {t("demoSeriesSeasonsFor", {
-              title: selection.title,
-              year: selection.year,
-              source: selection.source,
-            })}
-          </strong>
-          {result.observation === "observed" ? (
-            <ul>
-              {result.seasons.map((number) => (
-                <li key={number}>
-                  {number === 0
-                    ? t("demoSeriesSpecials")
-                    : t("demoSeriesSeasonNumber", { number })}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>
-              {t(
-                result.observation === "empty"
-                  ? "demoSeriesNoSeasons"
-                  : "demoSeriesSeasonsUnavailable",
-              )}
-            </p>
-          )}
-        </>
-      )}
-    </div>
+    <>
+      <div role="status">
+        {result === undefined ? (
+          t("sonarrFixtureLoading")
+        ) : result === "hidden" ? (
+          t("demoSeriesSelectionNoLongerAvailable")
+        ) : (
+          <>
+            <strong>
+              {t("demoSeriesSeasonsFor", {
+                title: selection.title,
+                year: selection.year,
+                source: selection.source,
+              })}
+            </strong>
+            {result.observation === "observed" ? (
+              <ul>
+                {result.seasons.map((number) => (
+                  <li key={number}>
+                    {number === 0
+                      ? t("demoSeriesSpecials")
+                      : t("demoSeriesSeasonNumber", { number })}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>
+                {t(
+                  result.observation === "empty"
+                    ? "demoSeriesNoSeasons"
+                    : "demoSeriesSeasonsUnavailable",
+                )}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {result !== undefined &&
+        result !== "hidden" &&
+        result.observation === "observed" && (
+          <DemoSeasonScopeForm
+            t={t}
+            selection={selection}
+            onSnapshot={setResult}
+          />
+        )}
+    </>
   );
 }

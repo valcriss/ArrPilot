@@ -1,8 +1,9 @@
 import {
-  demoSeriesSelectionSchema,
-  demoSeriesSeasonsSchema,
+  demoSeriesSeasonInput,
+  demoSeriesSeasonOutput,
 } from "./demo-series-seasons-schema.js";
 import {
+  previewDemoSeasonScope,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
@@ -1025,23 +1026,26 @@ export function createDemoSeriesMcpHandler(
         "list_demo_series_seasons",
         {
           description:
-            "Read observed seasons for one exact authorized Sonarr fixture result selected from search_demo_library. Pass its source, seriesId, title and year. Season 0 is specials. Distinguishes empty and unavailable. Does not select, add, monitor, or download anything.",
-          inputSchema: demoSeriesSelectionSchema,
-          outputSchema: demoSeriesSeasonsSchema,
+            "Read observed seasons for one exact authorized Sonarr fixture result selected from search_demo_library. Pass its source, seriesId, title and year. Optional choice previews all observed, latest N regular seasons, or exact numbers. Specials (0) require explicit inclusion. Distinguishes empty and unavailable. Adds, monitors, and downloads nothing.",
+          inputSchema: demoSeriesSeasonInput,
+          outputSchema: demoSeriesSeasonOutput,
           annotations: {
             readOnlyHint: true,
             destructiveHint: false,
             openWorldHint: false,
           },
         },
-        async (input) => {
-          const result = await readSeriesSeasons(input);
-          return result === null
-            ? unavailable()
-            : {
-                content: [{ type: "text", text: JSON.stringify(result) }],
-                structuredContent: result,
-              };
+        async ({ choice, ...selection }) => {
+          const result = await readSeriesSeasons(selection);
+          if (result === null) return unavailable();
+          const response =
+            choice === undefined
+              ? result
+              : { ...result, preview: previewDemoSeasonScope(result, choice) };
+          return {
+            content: [{ type: "text", text: JSON.stringify(response) }],
+            structuredContent: response,
+          };
         },
       );
     }
