@@ -217,7 +217,14 @@ async function seedSyntheticMovie(data) {
   }
 }
 
-async function run(kind, binary, version) {
+const pinned = { sonarr: "4.0.20.3014", radarr: "7.0.3.10918" };
+
+async function withVendor(kind, binary, version, run) {
+  assert.equal(
+    version,
+    pinned[kind],
+    "Synthetic seed requires a pinned schema",
+  );
   await requireIsolation();
   const data = await mkdtemp(join(tmpdir(), "arrpilot-arr-compat-"));
   const key = randomBytes(16).toString("hex");
@@ -284,134 +291,25 @@ async function run(kind, binary, version) {
       kind === "sonarr" ? { series: [] } : { movies: [] },
       "Fresh isolated library must be empty",
     );
-    if (kind === "sonarr") {
-      assert.equal(
-        version,
-        "4.0.20.3014",
-        "Synthetic seed requires this Sonarr schema",
-      );
-      await checkArrReadParity({
-        read,
-        stop: () => stopChild(child),
-        readEpisodes: (id, reject) =>
-          createLocalSonarrEpisodeFixture(
-            id,
-            (raw) => projectDemoSonarrEpisodes(id, raw),
-            {
-              port,
-              key: reject ? "invalid-test-key-not-from-user" : key,
-              basePath: "/compat",
-            },
-          )(),
-        readQueue: (reject) =>
-          createLocalArrQueueFixture(
-            "Sonarr",
-            (raw) => {
-              const queue = projectDemoArrQueue("sonarr", raw);
-              assert.deepEqual(
-                queue,
-                new Set(),
-                "The isolated queue must be empty",
-              );
-              return queue;
-            },
-            {
-              port,
-              key: reject ? "invalid-test-key-not-from-user" : key,
-              basePath: "/compat",
-            },
-          )(),
-        populate: async () => {
-          await stopChild(child);
-          assert.ok(
-            child.exitCode === 0 || child.signalCode === "SIGTERM",
-            "Sonarr must exit normally or on SIGTERM before offline seeding",
-          );
-          const expected = await seedSyntheticSeries(data);
-          await startChild();
-          await waitForStatus(child, probe, version);
-          return expected;
-        },
-      });
-      process.stdout.write(
-        "Authenticated Web and MCP handler agree on catalogue and missing episode cases, including empty and unavailable queues, rejected episode reads, and revocation.\n",
-      );
-    }
-    if (kind === "radarr") {
-      assert.equal(
-        version,
-        "7.0.3.10918",
-        "Synthetic seed requires this Radarr schema",
-      );
-      const readProfiles = createLocalRadarrNativeProfileFixture(
-        (value) =>
-          Array.isArray(value) && value.length > 0 ? value.length : null,
-        { port, key, basePath: "/compat" },
-      );
-      assert.ok(
-        (await readProfiles()) > 0,
-        "Isolated Radarr must return its default profiles",
-      );
-      const readCollections = createLocalRadarrCollectionFixture(
-        (value) => projectDemoRadarrCollections("isolated-radarr", [], value),
-        { port, key, basePath: "/compat" },
-      );
-      assert.deepEqual(
-        await readCollections(),
-        [],
-        "Fresh isolated Radarr collection catalogue must be empty",
-      );
-      await checkArrReadParity({
-        kind,
-        read,
-        readQueue: (reject) =>
-          createLocalArrQueueFixture(
-            "Radarr",
-            (raw) => {
-              const queue = projectDemoArrQueue("radarr", raw);
-              assert.deepEqual(
-                queue,
-                new Set(),
-                "The isolated Radarr queue must be empty",
-              );
-              return queue;
-            },
-            {
-              port,
-              key: reject ? "invalid-test-key-not-from-user" : key,
-              basePath: "/compat",
-            },
-          )(),
-        readFilmWorks: (source) =>
-          createLocalArrReadFixture(
-            "Radarr",
-            (raw) => projectDemoRadarrWorks(source, raw),
-            { port, key, basePath: "/compat" },
-          )(),
-        stop: () => stopChild(child),
-        populate: async () => {
-          await stopChild(child);
-          assert.ok(
-            child.exitCode === 0 || child.signalCode === "SIGTERM",
-            "Radarr must exit normally or on SIGTERM before offline seeding",
-          );
-          const expected = await seedSyntheticMovie(data);
-          await startChild();
-          await waitForStatus(child, probe, version);
-          return expected;
-        },
-      });
-      process.stdout.write(
-        "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including one synthetic movie without a file, empty or unavailable queue, revocation and unavailability.\n",
-      );
-    }
-    process.stdout.write(
-      "Isolated status and read-only compatibility verified with " +
-        kind +
-        " " +
-        version +
-        "\n",
-    );
+    await run({
+      read,
+      port,
+      key,
+      stop: () => stopChild(child),
+      populate: async () => {
+        await stopChild(child);
+        assert.ok(
+          child.exitCode === 0 || child.signalCode === "SIGTERM",
+          "Media server must exit normally or on SIGTERM before offline seeding",
+        );
+        const expected = await (kind === "sonarr"
+          ? seedSyntheticSeries(data)
+          : seedSyntheticMovie(data));
+        await startChild();
+        await waitForStatus(child, probe, version);
+        return expected;
+      },
+    });
   } finally {
     try {
       if (child?.pid) await stopChild(child);
@@ -420,13 +318,152 @@ async function run(kind, binary, version) {
     }
   }
 }
+async function runSingle(kind, binary, version) {
+  await withVendor(
+    kind,
+    binary,
+    version,
+    async ({ read, port, key, stop, populate }) => {
+      if (kind === "sonarr") {
+        await checkArrReadParity({
+          read,
+          stop,
+          readEpisodes: (id, reject) =>
+            createLocalSonarrEpisodeFixture(
+              id,
+              (raw) => projectDemoSonarrEpisodes(id, raw),
+              {
+                port,
+                key: reject ? "invalid-test-key-not-from-user" : key,
+                basePath: "/compat",
+              },
+            )(),
+          readQueue: (reject) =>
+            createLocalArrQueueFixture(
+              "Sonarr",
+              (raw) => {
+                const queue = projectDemoArrQueue("sonarr", raw);
+                assert.deepEqual(
+                  queue,
+                  new Set(),
+                  "The isolated queue must be empty",
+                );
+                return queue;
+              },
+              {
+                port,
+                key: reject ? "invalid-test-key-not-from-user" : key,
+                basePath: "/compat",
+              },
+            )(),
+          populate,
+        });
+        process.stdout.write(
+          "Authenticated Web and MCP handler agree on catalogue and missing episode cases, including empty and unavailable queues, rejected episode reads, and revocation.\n",
+        );
+      }
+      if (kind === "radarr") {
+        const readProfiles = createLocalRadarrNativeProfileFixture(
+          (value) =>
+            Array.isArray(value) && value.length > 0 ? value.length : null,
+          { port, key, basePath: "/compat" },
+        );
+        assert.ok(
+          (await readProfiles()) > 0,
+          "Isolated Radarr must return its default profiles",
+        );
+        const readCollections = createLocalRadarrCollectionFixture(
+          (value) => projectDemoRadarrCollections("isolated-radarr", [], value),
+          { port, key, basePath: "/compat" },
+        );
+        assert.deepEqual(
+          await readCollections(),
+          [],
+          "Fresh isolated Radarr collection catalogue must be empty",
+        );
+        await checkArrReadParity({
+          kind,
+          read,
+          readQueue: (reject) =>
+            createLocalArrQueueFixture(
+              "Radarr",
+              (raw) => {
+                const queue = projectDemoArrQueue("radarr", raw);
+                assert.deepEqual(
+                  queue,
+                  new Set(),
+                  "The isolated Radarr queue must be empty",
+                );
+                return queue;
+              },
+              {
+                port,
+                key: reject ? "invalid-test-key-not-from-user" : key,
+                basePath: "/compat",
+              },
+            )(),
+          readFilmWorks: (source) =>
+            createLocalArrReadFixture(
+              "Radarr",
+              (raw) => projectDemoRadarrWorks(source, raw),
+              { port, key, basePath: "/compat" },
+            )(),
+          stop,
+          populate,
+        });
+        process.stdout.write(
+          "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including one synthetic movie without a file, empty or unavailable queue, revocation and unavailability.\n",
+        );
+      }
+      process.stdout.write(
+        "Isolated status and read-only compatibility verified with " +
+          kind +
+          " " +
+          version +
+          "\n",
+      );
+    },
+  );
+}
 
-const [binary, version, kind = "sonarr"] = process.argv.slice(2);
-if (
-  !binary ||
-  !version ||
-  !/^\d+\.\d+\.\d+\.\d+$/.test(version) ||
-  (kind !== "sonarr" && kind !== "radarr")
-)
-  throw new Error("Pass the explicit local binary path and pinned version");
-await run(kind, binary, version);
+async function runMixed(
+  sonarrBinary,
+  sonarrVersion,
+  radarrBinary,
+  radarrVersion,
+) {
+  await withVendor("radarr", radarrBinary, radarrVersion, async (radarr) => {
+    const movies = await radarr.populate();
+    await withVendor("sonarr", sonarrBinary, sonarrVersion, async (sonarr) => {
+      await checkArrReadParity({
+        read: sonarr.read,
+        stop: sonarr.stop,
+        peer: { read: radarr.read, library: movies },
+        populate: async () => {
+          const series = await sonarr.populate();
+          assert.equal(series.series[0].id, movies.movies[0].id);
+          return series;
+        },
+      });
+    });
+  });
+  process.stdout.write(
+    "Authenticated Web and MCP agree with both pinned binaries running, a shared native ID, withdrawal of Sonarr rights and a Sonarr-only outage.\n",
+  );
+}
+
+const [binary, version, kind = "sonarr", peerBinary, peerVersion, ...extra] =
+  process.argv.slice(2);
+if (extra.length > 0) throw new Error("Unexpected compatibility arguments");
+if (kind === "mixed") {
+  assert.ok(binary && peerBinary && binary !== peerBinary);
+  assert.equal(version, pinned.sonarr);
+  assert.equal(peerVersion, pinned.radarr);
+  await runMixed(binary, version, peerBinary, peerVersion);
+} else {
+  assert.ok(binary && (kind === "sonarr" || kind === "radarr"));
+  assert.equal(version, pinned[kind]);
+  assert.equal(peerBinary, undefined);
+  assert.equal(peerVersion, undefined);
+  await runSingle(kind, binary, version);
+}
