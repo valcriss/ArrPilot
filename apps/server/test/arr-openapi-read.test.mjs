@@ -29,6 +29,17 @@ function compareMatrix(coverage, snapshot) {
     assert.ok(paths.length > 0);
     assert.equal(new Set(paths).size, paths.length, "Duplicate read path");
     assert.deepEqual(source.get200, paths.sort(), kind + " GET coverage drift");
+    assert.ok(
+      paths.includes(source.catalogue.path),
+      "Catalogue path not in GET coverage",
+    );
+    assert.ok(Object.keys(source.catalogue.fields).length > 0);
+    for (const type of Object.values(source.catalogue.fields)) {
+      assert.ok(
+        ["integer", "string", "boolean"].includes(type),
+        "Unsupported field type",
+      );
+    }
     assert.ok(Object.keys(source.integerQuery).length > 0);
     for (const [path, names] of Object.entries(source.integerQuery)) {
       assert.ok(
@@ -63,6 +74,8 @@ function compareOriginal(bytes, source) {
       "GET 200 missing: " + path,
     );
   }
+  if (source.catalogue !== undefined)
+    compareCatalogue(document, source.catalogue);
   for (const [path, names] of Object.entries(source.integerQuery)) {
     const parameters = document.paths?.[path]?.get?.parameters ?? [];
     for (const name of names) {
@@ -80,6 +93,31 @@ function compareOriginal(bytes, source) {
         "Query parameter type changed: " + path + " " + name,
       );
     }
+  }
+}
+
+function compareCatalogue(document, { path, itemSchema, fields }) {
+  const shape =
+    document.paths?.[path]?.get?.responses?.["200"]?.content?.[
+      "application/json"
+    ]?.schema;
+  assert.equal(shape?.type, "array", path + " must return a JSON array");
+  assert.equal(
+    shape.items?.$ref,
+    "#/components/schemas/" + itemSchema,
+    path + " catalogue item schema changed",
+  );
+  const properties = document.components?.schemas?.[itemSchema]?.properties;
+  for (const [name, type] of Object.entries(fields)) {
+    assert.ok(
+      properties && Object.hasOwn(properties, name),
+      path + " catalogue field missing: " + name,
+    );
+    assert.equal(
+      properties[name].type,
+      type,
+      path + " catalogue field type changed: " + name,
+    );
   }
 }
 
@@ -152,6 +190,49 @@ test("source replay detects missing, moved and changed query parameters", () => 
   assert.throws(
     () => replay([{ ...page, schema: { type: "string" } }]),
     /Query parameter type changed/u,
+  );
+});
+
+test("catalogue replay detects a changed array, reference, field or type", () => {
+  const catalogue = {
+    path: "/api/v3/demo",
+    itemSchema: "Demo",
+    fields: { id: "integer" },
+  };
+  const schema = {
+    type: "array",
+    items: { $ref: "#/components/schemas/Demo" },
+  };
+  const properties = { id: { type: "integer" }, extra: { type: "string" } };
+  const original = {
+    paths: {
+      [catalogue.path]: {
+        get: {
+          responses: { 200: { content: { "application/json": { schema } } } },
+        },
+      },
+    },
+    components: { schemas: { Demo: { properties } } },
+  };
+  compareCatalogue(original, catalogue);
+  schema.type = "object";
+  assert.throws(() => compareCatalogue(original, catalogue), /JSON array/u);
+  schema.type = "array";
+  schema.items.$ref = "#/components/schemas/Other";
+  assert.throws(
+    () => compareCatalogue(original, catalogue),
+    /item schema changed/u,
+  );
+  schema.items.$ref = "#/components/schemas/Demo";
+  properties.id.type = "number";
+  assert.throws(
+    () => compareCatalogue(original, catalogue),
+    /field type changed: id/u,
+  );
+  delete properties.id;
+  assert.throws(
+    () => compareCatalogue(original, catalogue),
+    /field missing: id/u,
   );
 });
 
