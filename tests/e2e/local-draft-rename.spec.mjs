@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 
 const script = "apps/server/test/local-demo-harness.mjs";
 
-test("an administrator can rename a local draft without changing other settings", async ({
+test("an administrator can edit a local draft without changing unrelated settings", async ({
   page,
   request,
   browser,
@@ -110,6 +110,79 @@ test("an administrator can rename a local draft without changing other settings"
     const renamed = await (await page.request.get(draftApi)).json();
     expect(renamed.items).toStrictEqual([
       { ...before.items[0], name: "Films famille" },
+    ]);
+    const addressPath = draftApi + "/address";
+    const changeAddress = {
+      draftId,
+      expectedBaseUrl: renamed.items[0].baseUrl,
+      baseUrl: "https://radarr-new.example.invalid/",
+    };
+    expect(
+      (await request.post(addressPath, { data: changeAddress })).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(addressPath, {
+          headers: { Origin: demo.url },
+          data: changeAddress,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(addressPath, {
+          headers,
+          data: { ...changeAddress, apiKey: "not-allowed" },
+        })
+      ).status(),
+    ).toBe(400);
+    const change = page.getByRole("button", {
+      name: "Modifier l’adresse : Films famille",
+    });
+    await change.click();
+    await expect(
+      page.getByText(
+        "Si l’adresse change, la clé enregistrée sera retirée. Aucune connexion ne sera lancée.",
+      ),
+    ).toBeVisible();
+    await page
+      .getByLabel("Nouvelle adresse")
+      .fill("https://unused.example.invalid/");
+    await page
+      .locator("#draft-rows")
+      .getByRole("button", { name: "Annuler" })
+      .click();
+    await change.click();
+    await expect(page.getByLabel("Nouvelle adresse")).toHaveValue(
+      changeAddress.expectedBaseUrl,
+    );
+    await page.getByLabel("Nouvelle adresse").fill(changeAddress.baseUrl);
+    await page.getByRole("button", { name: "Enregistrer l’adresse" }).click();
+    await expect(
+      page.getByText("Adresse du brouillon enregistrée."),
+    ).toBeVisible();
+    expect(
+      (
+        await page.request.post(addressPath, {
+          headers,
+          data: {
+            ...changeAddress,
+            baseUrl: "https://stale.example.invalid/",
+          },
+        })
+      ).status(),
+    ).toBe(409);
+    await page.reload();
+    await expect(page.locator("#draft-rows")).toContainText(
+      changeAddress.baseUrl,
+    );
+    await expect(page.locator("#draft-rows")).not.toContainText(
+      "Clé enregistrée",
+    );
+    expect(
+      (await (await page.request.get(draftApi)).json()).items,
+    ).toStrictEqual([
+      { ...renamed.items[0], baseUrl: changeAddress.baseUrl, hasApiKey: false },
     ]);
     observerContext = await browser.newContext();
     const observer = await observerContext.newPage();

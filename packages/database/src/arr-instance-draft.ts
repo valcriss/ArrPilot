@@ -169,6 +169,66 @@ export async function renameArrDraftUnderStartupLease(
   );
 }
 
+/** Changes a stored draft address only. A changed destination loses its key
+ * in the same transaction, without contacting either address. */
+export async function changeArrDraftAddressUnderStartupLease(
+  canonical: string,
+  actorId: unknown,
+  candidate: unknown,
+): Promise<"changed" | "stale" | "forbidden" | "invalid"> {
+  if (
+    typeof actorId !== "string" ||
+    actorId.length < 1 ||
+    actorId.length > 128 ||
+    typeof candidate !== "object" ||
+    candidate === null
+  )
+    return "invalid";
+  const {
+    draftId,
+    expectedBaseUrl,
+    baseUrl: raw,
+  } = candidate as Record<string, unknown>;
+  if (
+    typeof draftId !== "string" ||
+    !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(draftId) ||
+    (expectedBaseUrl !== null &&
+      (typeof expectedBaseUrl !== "string" || expectedBaseUrl.length > 2048)) ||
+    typeof raw !== "string"
+  )
+    return "invalid";
+  const baseUrl = normalizeBaseUrl(raw.trim());
+  if (baseUrl === undefined) return "invalid";
+
+  return runTransactionUnderVerifiedLease(
+    canonical,
+    "DATABASE_ARR_DRAFT_WRITE_FAILED",
+    async (tx) => {
+      const admin = await tx.userAccount.findFirst({
+        where: {
+          id: actorId,
+          isActive: true,
+          role: { key: "administrator", isBuiltin: true },
+        },
+        select: { id: true },
+      });
+      if (!admin) return "forbidden";
+      const outcome = await tx.arrInstanceDraft.updateMany({
+        where: {
+          instanceId: draftId,
+          baseUrl: expectedBaseUrl,
+          instance: { isEnabled: false },
+        },
+        data:
+          baseUrl === expectedBaseUrl
+            ? { baseUrl }
+            : { baseUrl, apiKeyEnvelope: null },
+      });
+      return outcome.count === 1 ? "changed" : "stale";
+    },
+  );
+}
+
 /** Single read-only statement: authorization and returned rows share one snapshot.
  * An eligible admin without drafts is distinct from an ineligible account. */
 export async function listArrDraftsUnderStartupLease(

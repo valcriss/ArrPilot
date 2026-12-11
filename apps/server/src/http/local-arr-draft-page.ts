@@ -5,6 +5,7 @@ export const localArrDraftApiPath = "/api/v1/demo/instance-drafts";
 export const localArrDraftProbePath =
   "/api/v1/demo/instance-drafts/test-connection";
 
+export const localArrDraftAddressPath = "/api/v1/demo/instance-drafts/address";
 export const localArrDraftRenamePath = "/api/v1/demo/instance-drafts/rename";
 
 export const localDemoObserverAccessPath = "/api/v1/demo/observer-access";
@@ -157,23 +158,25 @@ async function loadAccess() {
 }
 const renameStatus = document.querySelector("#rename-status");
 let renameBusy = false;
-function attachRename(row, item) {
+function attachDraftEdit(row, item, address = false) {
+  const prior = address ? item.baseUrl ?? "" : item.name;
+  const title = address ? "Modifier l’adresse" : "Renommer";
   const edit = document.createElement("button");
   edit.type = "button";
-  edit.textContent = "Renommer";
-  edit.setAttribute("aria-label", "Renommer : " + item.name);
+  edit.textContent = title;
+  edit.setAttribute("aria-label", title + " : " + item.name);
   const renameForm = document.createElement("form");
   renameForm.hidden = true;
   const label = document.createElement("label");
-  label.textContent = "Nouveau nom";
+  label.textContent = address ? "Nouvelle adresse" : "Nouveau nom";
   const input = document.createElement("input");
-  input.value = item.name;
-  input.maxLength = 120;
-  input.required = true;
+  input.value = prior;
+  input.maxLength = address ? 2048 : 120;
+  input.required = !address;
   label.append(input);
   const submitRename = document.createElement("button");
   submitRename.type = "submit";
-  submitRename.textContent = "Enregistrer le nom";
+  submitRename.textContent = address ? "Enregistrer l’adresse" : "Enregistrer le nom";
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.textContent = "Annuler";
@@ -185,33 +188,39 @@ function attachRename(row, item) {
     input.select();
   });
   cancel.addEventListener("click", () => {
-    input.value = item.name;
+    input.value = prior;
     renameForm.hidden = true;
     edit.hidden = false;
     edit.focus();
   });
   renameForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (renameBusy || !csrf || !input.value.trim()) return;
+    if (renameBusy || !csrf || (!address && !input.value.trim())) return;
     renameBusy = true;
     submitRename.disabled = true;
     cancel.disabled = true;
     try {
-      const response = await fetch("${localArrDraftRenamePath}", {
+      const response = await fetch(address ? "${localArrDraftAddressPath}" : "${localArrDraftRenamePath}", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify({
+        body: JSON.stringify(address ? {
+          draftId: item.id, expectedBaseUrl: item.baseUrl, baseUrl: input.value.trim(),
+        } : {
           draftId: item.id, expectedName: item.name, name: input.value.trim(),
         }),
       });
       if (response.status === 204 || response.status === 409) {
         await load();
         renameStatus.textContent = response.status === 204
-          ? "Nom du brouillon mis à jour."
-          : "Le brouillon a changé. Vérifie le nom affiché avant de réessayer.";
+          ? (address ? "Adresse du brouillon enregistrée." : "Nom du brouillon mis à jour.")
+          : (address
+            ? "Le brouillon a changé. Vérifie l’adresse affichée avant de réessayer."
+            : "Le brouillon a changé. Vérifie le nom affiché avant de réessayer.");
         renameStatus.focus();
       } else {
-        renameStatus.textContent = "Nom non enregistré. Vérifie le nom ou recharge la page.";
+        renameStatus.textContent = address
+          ? "Adresse non enregistrée. Vérifie l’adresse ou recharge la page."
+          : "Nom non enregistré. Vérifie le nom ou recharge la page.";
       }
     } catch {
       renameStatus.textContent = "Résultat non confirmé. Recharge la page pour relire le brouillon.";
@@ -221,7 +230,13 @@ function attachRename(row, item) {
       renameBusy = false;
     }
   });
-  renameForm.append(label, submitRename, cancel);
+  renameForm.append(label);
+  if (address) {
+    const hint = document.createElement("p");
+    hint.textContent = "Si l’adresse change, la clé enregistrée sera retirée. Aucune connexion ne sera lancée.";
+    renameForm.append(hint);
+  }
+  renameForm.append(submitRename, cancel);
   row.append(document.createElement("br"), edit, renameForm);
 }
 async function load() {
@@ -257,7 +272,8 @@ async function load() {
       controls.append(button, output);
       row.append(controls);
     }
-    if (payload.canRename) attachRename(row, item);
+    if (payload.canRename) attachDraftEdit(row, item);
+    if (payload.canChangeAddress) attachDraftEdit(row, item, true);
     rows.append(row);
   }
   accessSection.hidden = !payload.fixtureObserverAccessAvailable;
