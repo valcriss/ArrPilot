@@ -1,0 +1,46 @@
+# Recette locale : du brouillon aux droits Web et MCP
+
+Ce parcours se joue avec des données fictives, sans connecter tes instances.
+Il vérifie la connexion en deux étapes, les réglages de deux brouillons et
+la cohérence des droits entre le navigateur et le MCP.
+
+## Rejouer le parcours
+
+1. Suis les [prérequis de la démo locale](local-demo.md), puis lance
+   `node apps/server/test/local-demo-harness.mjs --observer`. Ouvre l’URL locale
+   affichée et connecte l’administrateur. Pour le code du second facteur, utilise
+   `node apps/server/test/local-demo-harness.mjs --code` dans un autre terminal.
+2. Ouvre **Configurer une instance** et crée **Séries de recette** (Sonarr)
+   et **Films de recette** (Radarr). Utilise des adresses fictives comme
+   `https://sonarr.example.invalid/` et `https://radarr.example.invalid/`,
+   et une clé fictive pour chaque brouillon. Ne saisis pas de clé réelle.
+3. Pour chacun, clique sur **Préparer les réglages**, puis sur
+   **Tester la connexion de démonstration**. Vérifie que le bon brouillon est
+   désigné, choisis un profil et un dossier, puis **Enregistrer les réglages de
+   démonstration** et **Vérifier la préparation**. Les deux restent des
+   brouillons. Rien de nouveau n’apparaît dans la médiathèque.
+4. Dans un autre profil ou une fenêtre privée, connecte l’observateur fictif
+   avec un code généré juste avant sa connexion. Il voit **Les Archives de
+   l’Est** mais ne peut pas gérer les brouillons. Dans ton client MCP local,
+   appelle `list_demo_library_sources` sur `mcpUrl` avec le Bearer
+   `fixtureObserver.mcpToken` : seule la source `sonarr-east` est listée.
+5. Côté administrateur, retire l’accès **Sonarr Est** et confirme. Recharge
+   la fenêtre de l’observateur et refais le même appel MCP : la source disparaît
+   des deux côtés. Le catalogue de l’administrateur reste inchangé.
+
+Pour rejouer les contrôles sur Chromium ordinateur et mobile :
+
+```sh
+pnpm build
+pnpm test:e2e tests/e2e/local-draft-walkthrough.spec.mjs
+```
+
+Le test démarre et arrête sa propre démo locale. N’utilise les identifiants
+et jetons affichés que pour la session fictive sur ton poste.
+
+## Ce que cette recette ne valide pas
+
+La vérification porte sur les références du banc de test, pas sur l’adresse
+ni la clé du brouillon. Elle n’active rien. La connexion à une instance réelle,
+l’accès MCP distant par OAuth et les actions d’écriture restent hors de ce
+parcours.
