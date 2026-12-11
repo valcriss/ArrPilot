@@ -805,6 +805,10 @@ async function serveFixture({
     };
     if (typeof process.send === "function") {
       process.on("message", (message) => {
+        if (message === "omit-fixture-sonarr-hd-profile") {
+          statusFixture.omitSonarrHdProfile();
+          process.send("fixture-sonarr-hd-profile-omitted");
+        }
         if (
           message === "reopen-fixture-calendar-store" &&
           calendarPersistence

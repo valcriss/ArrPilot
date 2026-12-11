@@ -146,6 +146,7 @@ export async function startLocalArrStatusFixture() {
     ["sonarr", { appName: "Sonarr", version: "4.0.0.1" }],
     ["radarr", { appName: "Radarr", version: "7.0.0.1" }],
   ]);
+  let omitDemoSonarrHdProfile = false;
   const references = {
     sonarr: {
       profiles: [
@@ -178,7 +179,12 @@ export async function startLocalArrStatusFixture() {
         const fixtureReferences = references[matched[1]];
         const payload =
           matched[2] === "qualityprofile"
-            ? fixtureReferences.profiles
+            ? fixtureReferences.profiles.filter(
+                ({ id }) =>
+                  matched[1] !== "sonarr" ||
+                  !omitDemoSonarrHdProfile ||
+                  id !== 11,
+              )
             : matched[2] === "rootfolder"
               ? fixtureReferences.folders
               : fixture;
@@ -201,6 +207,9 @@ export async function startLocalArrStatusFixture() {
       new Promise((done, fail) =>
         server.close((error) => (error ? fail(error) : done())),
       ),
+    omitSonarrHdProfile() {
+      omitDemoSonarrHdProfile = true;
+    },
     async probe(product) {
       return run(product, createVerifiedArrStatus);
     },
