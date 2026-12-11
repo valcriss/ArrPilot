@@ -919,6 +919,7 @@ async function serveFixture({
         : {}),
       fixtureObserverAccess,
       fixtureHealth,
+      readFixtureDestinationReferences: statusFixture.destinationReferences,
       drafts: {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,

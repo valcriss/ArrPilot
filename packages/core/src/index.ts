@@ -249,6 +249,8 @@ export {
 
 export { previewDemoDestination } from "./demo-destination.js";
 export {
+  demoDestinationSettingsPath,
   previewDemoDestinationSettings,
+  readDemoDestinationCatalog,
   type DemoDestinationCatalog,
 } from "./demo-destination-settings.js";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   previewDemoDestinationSettings,
+  readDemoDestinationCatalog,
   type DemoDestinationCatalog,
 } from "./demo-destination-settings.js";
 
@@ -95,4 +96,32 @@ describe("scoped demo destination settings", () => {
       }),
     ).toStrictEqual({ state: "catalog-unavailable" });
   });
+});
+
+it("projects bounded native references without exposing extra fields", () => {
+  expect(
+    readDemoDestinationCatalog({
+      ...catalog,
+      profiles: [{ id: 11, label: "HD est", ignored: true }],
+    }),
+  ).toStrictEqual({
+    source,
+    profiles: [{ id: 11, label: "HD est" }],
+    folders: catalog.folders,
+  });
+  expect(
+    readDemoDestinationCatalog({
+      ...catalog,
+      profiles: [catalog.profiles[0], catalog.profiles[0]],
+    }),
+  ).toBeNull();
+  expect(
+    readDemoDestinationCatalog({ ...catalog, source: "../sonarr-east" }),
+  ).toBeNull();
+  expect(
+    readDemoDestinationCatalog({
+      ...catalog,
+      folders: [{ id: 1, label: " " }],
+    }),
+  ).toBeNull();
 });

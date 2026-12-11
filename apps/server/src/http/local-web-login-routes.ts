@@ -22,6 +22,8 @@ import {
   type DemoMissingEpisodes,
   type DemoMissingFilms,
   demoHealthPath,
+  demoDestinationSettingsPath,
+  demoSourceIdPattern,
   type DemoHealthResult,
   demoLibraryWorksPath,
   type DemoWorksResult,
@@ -349,6 +351,7 @@ export function createLocalWebLoginRoutes(
           | "calendar-inbox",
       ) => Promise<boolean>;
     }>;
+    readFixtureDestinationReferences?: (source: string) => Promise<unknown>;
     fixtureObserverAccess?: Readonly<{
       list: (actor: string) => readonly DemoAccessRow[] | null;
       change: (
@@ -384,6 +387,7 @@ export function createLocalWebLoginRoutes(
     drafts,
     fixtureObserverAccess,
     fixtureHealth,
+    readFixtureDestinationReferences,
     page,
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -634,6 +638,39 @@ export function createLocalWebLoginRoutes(
           undefined,
           await readReleasePage(session.userId, body.value),
         );
+      }
+      if (
+        fixtureHealth &&
+        readFixtureDestinationReferences &&
+        request.url?.startsWith(demoDestinationSettingsPath + "?")
+      ) {
+        if (request.method !== "GET") return reply(response, 404);
+        const query = request.url.slice(demoDestinationSettingsPath.length + 1);
+        const source = query.startsWith("source=") ? query.slice(7) : "";
+        if (!demoSourceIdPattern.test(source)) return reply(response, 400);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const allowed = async () =>
+          (await fixtureHealth.read(session.userId))?.sources.some(
+            (row) => row.id === source && row.state === "available",
+          ) === true;
+        if (!(await allowed())) return reply(response, 404);
+        if (response.destroyed) return;
+        const refs = projectArrDefaultReferences(
+          await readFixtureDestinationReferences(source),
+        );
+        if (response.destroyed) return;
+        const confirmed = await resolveSession(token);
+        if (confirmed?.userId !== session.userId) return reply(response, 401);
+        if (!(await allowed())) return reply(response, 404);
+        if (refs === null) return reply(response, 503);
+        return reply(response, 200, undefined, {
+          source,
+          profiles: refs.profiles.map(({ id, name }) => ({ id, label: name })),
+          folders: refs.folders.map(({ id, path }) => ({ id, label: path })),
+        });
       }
       if (fixtureHealth && request.url === demoHealthPath) {
         const token = cookies.read("session", request.rawHeaders);

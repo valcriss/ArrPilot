@@ -165,11 +165,32 @@ export async function startLocalArrStatusFixture() {
       ],
     },
   };
+  const destinations = new Map([
+    ["sonarr-main", "sonarr"],
+    ["sonarr-east", "sonarr"],
+    ["sonarr-offline", "sonarr"],
+    ["radarr-main", "radarr"],
+    ["radarr-west", "radarr"],
+  ]);
+  const destinationRefs = new Map();
+  for (const [source, kind] of destinations) {
+    services.set(source, services.get(kind));
+    destinationRefs.set(source, {
+      profiles: [
+        { id: 11, name: "HD · " + source },
+        { id: 12, name: "UHD · " + source },
+      ],
+      folders: [
+        { id: 31, path: "/demo/" + source + "/media" },
+        { id: 32, path: "/demo/" + source + "/archive" },
+      ],
+    });
+  }
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
       const matched =
-        /^\/fixture\/(sonarr|radarr)\/api\/v3\/(system\/status|qualityprofile|rootfolder)$/u.exec(
+        /^\/fixture\/([a-z-]+)\/api\/v3\/(system\/status|qualityprofile|rootfolder)$/u.exec(
           req.url ?? "",
         );
       const fixture = matched ? services.get(matched[1]) : undefined;
@@ -184,7 +205,8 @@ export async function startLocalArrStatusFixture() {
       ) {
         res.writeHead(503, { Connection: "close" }).end();
       } else {
-        const fixtureReferences = references[matched[1]];
+        const fixtureReferences =
+          destinationRefs.get(matched[1]) ?? references[matched[1]];
         const payload =
           matched[2] === "qualityprofile"
             ? fixtureReferences.profiles.filter(
@@ -231,6 +253,11 @@ export async function startLocalArrStatusFixture() {
     },
     async probe(product) {
       return run(product, createVerifiedArrStatus);
+    },
+    async destinationReferences(source) {
+      return destinations.has(source)
+        ? run(source, createVerifiedArrReferences)
+        : null;
     },
     async references(product) {
       return run(product, createVerifiedArrReferences);
