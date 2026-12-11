@@ -25,6 +25,9 @@ listé n’implique pas que tous ses paramètres ou toutes ses réponses soient 
 - **Sonarr seul** : état, séries, épisode surveillé sans fichier et file vide ou indisponible.
 - **Radarr seul** : état, films et film fictif sans fichier, profils par défaut, collections
   vides et file vide ou indisponible.
+- **Références (Sonarr et Radarr)** : profils natifs valides, liste de dossiers racines
+  effectivement vide après installation neuve, et lectures refusées qui ne sont pas
+  interprétées comme des listes vides. Aucun dossier n’est ajouté, aucun chemin réel lu.
 - **Ensemble** : un identifiant natif identique ne mélange pas série et film. Radarr reste
   visible si Sonarr s’arrête ou si son droit de lecture est retiré. Ce scénario ne rejoue
   pas tous les contrôles individuels.
@@ -36,7 +39,7 @@ les binaires. Une vérification OpenAPI complète reste à faire.
 ## Contrôle OpenAPI ciblé
 
 Le [relevé versionné](../apps/server/test/arr-openapi-read-lock.json) indique les fichiers
-officiels, leurs licences et leurs empreintes Git, ainsi que les dix lectures pour
+officiels, leurs licences et leurs empreintes Git, ainsi que les treize lectures pour
 lesquelles une méthode GET avec réponse 200 est documentée. Il ne contient pas les
 spécifications intégrales.
 

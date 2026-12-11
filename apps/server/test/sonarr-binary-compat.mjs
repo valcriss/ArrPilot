@@ -2,7 +2,6 @@ import {
   createLocalArrReadFixture,
   createLocalRadarrMovieFileFixture,
   createLocalArrQueueFixture,
-  createLocalRadarrNativeProfileFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import assert from "node:assert/strict";
@@ -28,6 +27,7 @@ import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
+import { checkArrReferenceLists } from "./arr-reference-read-proof.mjs";
 
 async function requireIsolation() {
   const net = await readFile("/proc/net/dev", "utf8");
@@ -443,6 +443,14 @@ async function runSingle(kind, binary, version) {
     binary,
     version,
     async ({ read, port, key, stop, populate, addFilmMetadata }) => {
+      await checkArrReferenceLists(kind === "sonarr" ? "Sonarr" : "Radarr", {
+        port,
+        key,
+        basePath: "/compat",
+      });
+      process.stdout.write(
+        "Isolated profiles are valid and no root folders are configured; refused references are not treated as empty lists.\n",
+      );
       if (kind === "sonarr") {
         await checkArrReadParity({
           read,
@@ -482,15 +490,6 @@ async function runSingle(kind, binary, version) {
         );
       }
       if (kind === "radarr") {
-        const readProfiles = createLocalRadarrNativeProfileFixture(
-          (value) =>
-            Array.isArray(value) && value.length > 0 ? value.length : null,
-          { port, key, basePath: "/compat" },
-        );
-        assert.ok(
-          (await readProfiles()) > 0,
-          "Isolated Radarr must return its default profiles",
-        );
         const readCollections = createLocalRadarrCollectionFixture(
           (value) => projectDemoRadarrCollections("isolated-radarr", [], value),
           { port, key, basePath: "/compat" },

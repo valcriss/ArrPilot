@@ -9,7 +9,9 @@
       "openapiVersion": "3.0.1",
       "get200": [
         "/api/v3/episode",
+        "/api/v3/qualityprofile",
         "/api/v3/queue",
+        "/api/v3/rootfolder",
         "/api/v3/series",
         "/api/v3/system/status"
       ],
@@ -87,6 +89,7 @@
         "/api/v3/moviefile",
         "/api/v3/qualityprofile",
         "/api/v3/queue",
+        "/api/v3/rootfolder",
         "/api/v3/system/status"
       ],
       "integerQuery": {
