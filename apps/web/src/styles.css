@@ -508,6 +508,14 @@ select {
 .selection-controls select {
   max-width: 100%;
 }
+.selection-controls input {
+  max-inline-size: 100%;
+}
+
+.demo-film-preparation {
+  padding-inline: 15px;
+}
+
 .selection-message {
   margin: 0;
   padding: 12px 15px 0;

@@ -493,6 +493,107 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       expect(mcp.sources[0].state).toBe("unavailable");
       await page.goto(demo.url + "/configuration/instances");
     });
+    await test.step("Chercher un titre homonyme et prévisualiser seulement le film choisi", async () => {
+      await page.goto(demo.url);
+      await page.getByRole("button", { name: "Films", exact: true }).click();
+      const panel = page.getByRole("region", {
+        name: "Rechercher un film fictif",
+      });
+      const title = panel.getByLabel("Titre à rechercher");
+      const year = panel.getByLabel("Année (facultative)");
+      const find = panel.getByRole("button", {
+        name: "Rechercher dans la démo",
+      });
+      const preparation = panel.locator("details.demo-destination");
+      const reads = [];
+      const track = (request) => {
+        if (
+          request.url().startsWith(demo.url + "/api/v1/demo/library/health") ||
+          request
+            .url()
+            .startsWith(demo.url + "/api/v1/demo/destination-settings") ||
+          request.method() !== "GET"
+        ) {
+          reads.push([request.method(), request.url()]);
+        }
+      };
+      page.on("request", track);
+      try {
+        await expect(find).toBeDisabled();
+        await title.fill("signal d'ambre");
+        await find.click();
+        const older = panel.getByRole("radio", {
+          name: "Le Signal d’Ambre (1989)",
+        });
+        const newer = panel.getByRole("radio", {
+          name: "Le Signal d’Ambre (2025)",
+        });
+        await expect(older).not.toBeChecked();
+        await expect(newer).not.toBeChecked();
+        await expect(preparation).toHaveCount(0);
+        expect(reads).toEqual([]);
+
+        await older.check();
+        await expect(
+          panel.getByText("Film sélectionné : Le Signal d’Ambre (1989)", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        const requested = preparation.getByLabel("Instance demandée");
+        await expect(preparation.getByRole("status")).toHaveText(
+          "Plusieurs instances sont disponibles. Choisis la destination.",
+        );
+        await expect(
+          requested.locator('option[value="sonarr-main"]'),
+        ).toHaveCount(0);
+        await requested.selectOption("radarr-main");
+        const profile = preparation.getByLabel("Profil demandé");
+        await expect(profile.locator('option[value="11"]')).toHaveText(
+          "HD · radarr-main",
+        );
+        await expect(
+          preparation
+            .getByLabel("Dossier demandé")
+            .locator('option[value="31"]'),
+        ).toHaveText("/demo/radarr-main/media");
+
+        await newer.check();
+        await expect(
+          panel.getByText("Film sélectionné : Le Signal d’Ambre (2025)", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(requested).toHaveValue("");
+        await expect(profile).toHaveCount(0);
+
+        await year.fill("1989");
+        await expect(preparation).toHaveCount(0);
+        await expect(panel.getByRole("radio")).toHaveCount(0);
+        await find.click();
+        await expect(panel.getByRole("radio")).toHaveCount(1);
+        await expect(older).not.toBeChecked();
+        await expect(newer).toHaveCount(0);
+        await year.fill("1998");
+        await find.click();
+        await expect(
+          panel.getByText("Aucun titre fictif ne correspond.", { exact: true }),
+        ).toBeVisible();
+
+        expect(reads).toEqual([
+          ["GET", demo.url + "/api/v1/demo/library/health"],
+          [
+            "GET",
+            demo.url + "/api/v1/demo/destination-settings?source=radarr-main",
+          ],
+          ["GET", demo.url + "/api/v1/demo/library/health"],
+        ]);
+        expect(
+          await libraryFor(page, request, demo, demo.fixtureMcpToken),
+        ).toEqual(original);
+      } finally {
+        page.off("request", track);
+      }
+    });
     await test.step("Vérifier puis retirer le droit de lecture de l’observateur", async () => {
       observerContext = await browser.newContext({
         viewport: page.viewportSize(),
@@ -550,6 +651,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       expect(await observerHealth("unknown-source")).toStrictEqual({
         sources: [],
       });
+      await page.goto(demo.url + "/configuration/instances");
       await page
         .getByRole("button", { name: "Retirer l’accès : Sonarr Est" })
         .click();

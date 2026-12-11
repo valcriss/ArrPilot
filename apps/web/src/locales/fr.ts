@@ -176,6 +176,17 @@ export default {
   demoDestinationNoFolders: "Aucun dossier racine configuré",
   demoDestinationSettingsIncomplete:
     "Il faut un profil et un dossier racine pour compléter cet aperçu.",
+  demoMovieSearchTitle: "Rechercher un film fictif",
+  demoMovieSearchNote:
+    "Catalogue de démonstration. Essaie « Le Signal d’Ambre ». Aucun film n’est ajouté et aucun téléchargement n’est lancé.",
+  demoMovieSearchQuery: "Titre à rechercher",
+  demoMovieSearchYear: "Année (facultative)",
+  demoMovieSearchSubmit: "Rechercher dans la démo",
+  demoMovieSearchEmpty: "Aucun titre fictif ne correspond.",
+  demoMovieSearchChoose: "Choisir le film à prévisualiser",
+  demoMovieSearchSelected: "Film sélectionné : {{title}}",
+  demoMovieSearchSourcesUnavailable:
+    "Les destinations de test sont indisponibles. L’aperçu ne propose aucun réglage.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

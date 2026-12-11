@@ -21,6 +21,7 @@ import {
   type DemoSeriesSelection,
 } from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
+import { DemoMovieSearchPanel } from "./demo-movie-search-panel";
 
 const pages = {
   overview: ["overview", "overviewNote"],
@@ -464,6 +465,9 @@ export function App({
                   />
                 </label>
               </div>
+              {fixtureMoviesPage && healthFixture && (
+                <DemoMovieSearchPanel t={t} />
+              )}
               {missingFilmsFixture && fixtureMoviesPage && (
                 <DemoMissingMediaPanel key="missing-films" view="films" t={t} />
               )}
