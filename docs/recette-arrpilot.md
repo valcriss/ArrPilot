@@ -28,6 +28,12 @@ la cohérence des droits entre le navigateur et le MCP.
    la fenêtre de l’observateur et refais le même appel MCP : la source disparaît
    des deux côtés. Le catalogue de l’administrateur reste inchangé.
 
+Dans **Instances**, **Source du diagnostic** filtre le dernier état chargé
+sans relancer de contrôle. L’appel MCP `list_demo_source_health` accepte par
+exemple `{"source":"sonarr-east"}`. Après le retrait, relis les états dans
+le navigateur : la source n’est plus visible. Côté MCP, un identifiant
+inconnu et une source sans droit renvoient tous deux une liste vide.
+
 Pour rejouer les contrôles sur Chromium ordinateur et mobile :
 
 ```sh

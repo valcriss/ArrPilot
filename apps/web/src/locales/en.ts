@@ -137,6 +137,9 @@ export default {
   offline: "Unreachable",
   lastSeen: "Last simulated observation: 09:42.",
   demoHealthTitle: "Latest demo source check",
+  demoHealthSource: "Diagnostic source",
+  demoHealthAllSources: "All sources",
+  demoHealthSourceNotVisible: "Source not visible",
   demoHealthRead: "Reload source status",
   demoHealthRefresh: "Refresh demo sources",
   demoHealthInfo:

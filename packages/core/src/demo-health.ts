@@ -37,6 +37,16 @@ export type DemoHealthRow = Identity &
   );
 export type DemoHealthResult = { sources: DemoHealthRow[] };
 
+/** Filter an already authorized snapshot. Missing and hidden IDs look alike. */
+export function selectDemoHealthSource(
+  snapshot: DemoHealthResult,
+  source: string | undefined,
+): DemoHealthResult {
+  return source === undefined
+    ? snapshot
+    : { sources: snapshot.sources.filter(({ id }) => id === source) };
+}
+
 function iso(value: unknown): value is string {
   if (
     typeof value !== "string" ||

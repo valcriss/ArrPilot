@@ -51,6 +51,7 @@ export {
   type DemoHealthChange,
   recordDemoHealthChange,
   readDemoHealth,
+  selectDemoHealthSource,
   type DemoHealthResult,
 } from "./demo-health.js";
 export {
