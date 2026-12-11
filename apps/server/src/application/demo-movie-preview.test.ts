@@ -57,6 +57,7 @@ test("a specific film and source must not silently fall back", async () => {
     destination: b.id,
     profile: { id: 11, label: "Profil fictif" },
     folder: { id: 31, label: "/demo/root" },
+    intent: null,
   });
   expect(read.mock.calls).toEqual([[b.id]]);
 });
@@ -92,7 +93,7 @@ test("a mid-read rights change suppresses results and never switches targets", a
     return settled.promise;
   });
   const preview = createDemoMoviePreview(async () => snapshot, read);
-  const pending = preview({ movieId });
+  const pending = preview({ movieId, intent: "monitor-and-search" });
   await reached.promise;
   snapshot = { sources: [b] };
   settled.resolve(refs);

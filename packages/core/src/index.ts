@@ -262,3 +262,8 @@ export {
   searchDemoMovies,
   type DemoMovieMatch,
 } from "./demo-movie-search.js";
+export {
+  demoMovieIntents,
+  describeDemoMovieIntent,
+  type DemoMovieIntent,
+} from "./demo-movie-intent.js";

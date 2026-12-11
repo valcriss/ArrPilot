@@ -1,6 +1,9 @@
 import {
   demoHealthPath,
+  demoMovieIntents,
   demoMovieSearchTitleLimit,
+  describeDemoMovieIntent,
+  type DemoMovieIntent,
   searchDemoMovies,
   type DemoMovieMatch,
   readDemoHealth,
@@ -9,7 +12,7 @@ import {
 import { Button, Panel } from "@arrpilot/ui";
 import { useEffect, useId, useState } from "react";
 import { DemoDestinationPreview } from "./demo-destination-preview";
-import type { Copy } from "./i18n";
+import type { Copy, Message } from "./i18n";
 
 export function DemoMovieSearchPanel({ t }: { t: Copy }) {
   const group = useId();
@@ -97,6 +100,13 @@ export function DemoMovieSearchPanel({ t }: { t: Copy }) {
   );
 }
 
+const intentLabels = {
+  "monitor-and-search": "demoFilmMonitorAndSearch",
+  "manual-later": "demoFilmManualLater",
+  "monitor-only": "demoFilmMonitorOnly",
+  unmonitored: "demoFilmUnmonitored",
+} as const satisfies Record<DemoMovieIntent, Message>;
+
 function DemoMoviePreparation({
   selection,
   t,
@@ -106,6 +116,9 @@ function DemoMoviePreparation({
 }) {
   const [health, setHealth] = useState<DemoHealthResult | null>(null);
   const [failed, setFailed] = useState(false);
+  const [mode, setMode] = useState<DemoMovieIntent>();
+  const intent = describeDemoMovieIntent(mode);
+  const explanationId = useId();
   useEffect(() => {
     const current = new AbortController();
     async function read() {
@@ -129,6 +142,29 @@ function DemoMoviePreparation({
   return (
     <div className="demo-film-preparation">
       <p role="status">{t("demoMovieSearchSelected", { title })}</p>
+      <label className="demo-film-intent">
+        {t("demoFilmIntent")}
+        <select
+          value={mode ?? ""}
+          aria-describedby={explanationId}
+          onChange={({ currentTarget: { value } }) =>
+            setMode(demoMovieIntents.find((candidate) => candidate === value))
+          }
+        >
+          <option value="">{t("demoFilmIntentUnset")}</option>
+          {demoMovieIntents.map((intent) => (
+            <option key={intent} value={intent}>
+              {t(intentLabels[intent])}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id={explanationId}>
+        {t("demoFilmIntentPreview")}
+        {intent?.monitored && !intent.initialSearch
+          ? " " + t("demoFilmFutureSearch")
+          : ""}
+      </p>
       {failed ? (
         <p role="alert">{t("demoMovieSearchSourcesUnavailable")}</p>
       ) : health === null ? (

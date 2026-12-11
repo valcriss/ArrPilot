@@ -184,6 +184,16 @@ export default {
   demoMovieSearchSelected: "Selected film: {{title}}",
   demoMovieSearchSourcesUnavailable:
     "Test destinations are unavailable. No settings are proposed.",
+  demoFilmIntent: "Monitoring and search mode",
+  demoFilmIntentUnset: "Not specified",
+  demoFilmMonitorAndSearch: "Monitor and search initially",
+  demoFilmManualLater: "Search manually later",
+  demoFilmMonitorOnly: "Monitor only",
+  demoFilmUnmonitored: "Unmonitored",
+  demoFilmIntentPreview:
+    "This choice only changes the preview. It changes no settings and starts no search.",
+  demoFilmFutureSearch:
+    "If the film is monitored, Radarr can still search automatically later.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",

@@ -101,6 +101,17 @@ destination demandée mais indisponible n’est jamais remplacée. L’aperçu
 relit les droits après avoir obtenu les réglages et différencie un défaut
 manquant d’une lecture indisponible. Il ne valide ni ne déclenche un ajout.
 
+Le Web et le MCP distinguent quatre intentions : surveillance avec
+recherche initiale (`monitor-and-search`), recherche manuelle plus tard
+(`manual-later`), surveillance seule (`monitor-only`) ou non surveillé
+(`unmonitored`). Le Web n’en sélectionne aucune par défaut et efface le
+choix si le film ou la recherche change. Dans le MCP, `intent` est
+facultatif : un aperçu complet renvoie `intent: null` tant qu’aucun mode
+n’est choisi, sinon le mode et les deux indications `monitored` et
+`initialSearch`. Les deux modes intermédiaires gardent la surveillance
+sans recherche initiale ; Radarr peut donc encore rechercher
+automatiquement plus tard. Rien n’est lancé dans cette recette.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse
