@@ -69,9 +69,10 @@ profileField.addEventListener("change", updatePreview);
 folderField.addEventListener("change", updatePreview);
 const key = document.querySelector("#api-key");
 let csrf = "";
-async function checkReadiness(item, button, output) {
+async function checkReadiness(item, button, output, nextVerification) {
   if (!csrf || button.disabled) return;
   button.disabled = true;
+  if (nextVerification) nextVerification.hidden = false;
   output.textContent = "Vérification des réglages enregistrés…";
   try {
     const response = await fetch("${localArrDraftProbePath}", {
@@ -89,6 +90,7 @@ async function checkReadiness(item, button, output) {
       unavailable: "Serveur de test indisponible. Les réglages enregistrés n’ont pas été modifiés.",
     };
     output.textContent = messages[result.state] || "Vérification non confirmée. Réessaie.";
+    if (nextVerification && result.state === "fixture-verified") nextVerification.hidden = true;
   } catch {
     output.textContent = "Vérification non confirmée. Recharge la page et réessaie.";
   } finally {
@@ -313,6 +315,26 @@ function attachDraftKey(row, item) {
   localForm.append(hint, label, save, cancel);
   row.append(document.createElement("br"), button, localForm);
 }
+function appendDraftNextStep(row, item, capabilities) {
+  let instruction;
+  if (!item.baseUrl && capabilities.canChangeAddress) {
+    instruction = "Renseigner l’adresse du brouillon.";
+  } else if (item.baseUrl && !item.hasApiKey && capabilities.canAddKey) {
+    instruction = "Ajouter une clé de test pour cette adresse.";
+  } else if (item.baseUrl && item.hasApiKey && !item.demoDefaults && capabilities.canSaveDemoDefaults) {
+    instruction = "Choisir un profil et un dossier avec le test de démonstration.";
+  } else if (item.baseUrl && item.hasApiKey && item.demoDefaults && capabilities.canCheckDemoReadiness) {
+    instruction = "Vérifier le profil et le dossier sur le serveur de test.";
+  }
+  if (!instruction) return;
+  const next = document.createElement("p");
+  next.className = "draft-next-step";
+  const label = document.createElement("strong");
+  label.textContent = "Prochaine étape : ";
+  next.append(label, instruction);
+  row.append(next);
+  return item.baseUrl && item.hasApiKey && item.demoDefaults ? next : null;
+}
 async function load() {
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
   if (!result.ok) throw new Error("unavailable");
@@ -331,6 +353,7 @@ async function load() {
       (item.hasApiKey ? " · Clé enregistrée" : "") +
       (item.demoDefaults ? " · Réglages de démo : " + item.demoDefaults.profile.name +
         " · " + item.demoDefaults.folder.path : "");
+    const nextVerification = appendDraftNextStep(row, item, payload);
     if (payload.canCheckDemoReadiness) {
       const controls = document.createElement("div");
       const button = document.createElement("button");
@@ -342,7 +365,7 @@ async function load() {
       output.textContent = item.demoDefaults
         ? "Réglages de démonstration à vérifier."
         : "Aucun réglage de démonstration enregistré.";
-      button.addEventListener("click", () => checkReadiness(item, button, output));
+      button.addEventListener("click", () => checkReadiness(item, button, output, nextVerification));
       controls.append(button, output);
       row.append(controls);
     }
@@ -500,6 +523,7 @@ label, input, select { display: block; }
 input, select { box-sizing: border-box; width: 100%; margin: .25rem 0 1rem; }
 input, select, button { font: inherit; padding: .5rem; }
 li { overflow-wrap: anywhere; margin: .4rem 0; }
+.draft-next-step { margin: .4rem 0; }
 `;
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("base64");
