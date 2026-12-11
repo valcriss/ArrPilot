@@ -369,8 +369,9 @@ répertoire neuf et une clé éphémère. Le test vérifie l’accès refusé sa
 et la lecture de la médiathèque vide avec l’adaptateur. Pour Sonarr, le
 contrôle compare aussi la réponse HTTP du Web, après une connexion à deux
 facteurs, et le résultat du gestionnaire MCP local : catalogue vide au
-départ, source indisponible après arrêt, puis source invisible après retrait
-du droit. Ce test n’ouvre pas de serveur MCP externe et ne pilote pas un
+départ, puis série fictive ajoutée hors ligne à la base jetable entre deux
+démarrages. Le retrait du droit masque cette série alors que Sonarr répond
+toujours. Après réattribution, arrêter Sonarr rend la source indisponible. Ce test n’ouvre pas de serveur MCP externe et ne pilote pas un
 navigateur. Les fixtures HTTP de la démo couvrent les listes non vides et leur
 affichage. Ce contrôle ne valide pas les autres versions, l’usage en
 production ni les qualifications multi-instances.
