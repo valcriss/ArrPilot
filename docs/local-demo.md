@@ -362,7 +362,7 @@ validation de bibliothèques réelles ni d’une installation en production.
 
 Le workflow séparé `Arr compatibility` démarre [Sonarr 4.0.20.3014](https://github.com/Sonarr/Sonarr/releases/tag/v4.0.20.3014)
 et [Radarr 7.0.3.10918](https://github.com/Radarr/Radarr/releases/tag/v7.0.3.10918)
-sur deux runners jetables. Il vérifie l’empreinte SHA‑256 des distributions
+sur des runners jetables, séparément et ensemble. Il vérifie l’empreinte SHA‑256 des distributions
 officielles, puis isole les processus dans des espaces réseau distincts, sans
 route externe et avec la seule interface loopback. Chaque instance utilise un
 répertoire neuf et une clé éphémère. Le test vérifie l’accès refusé sans clé
@@ -388,15 +388,19 @@ La vue des films manquants affiche aussi la fiche, avec les dates de sortie
 observées. Une lecture complète de la file Radarr naturellement vide
 indique qu’aucun transfert n’y est signalé. Une lecture refusée laisse
 l’état du transfert inconnu, tout comme une page partielle sur la
-fixture HTTP. Dans les deux cas, la fiche du film reste visible. Le banc n’ouvre pas
-de serveur MCP externe et ne pilote pas de navigateur. Un test dédié réunit
+fixture HTTP. Dans les deux cas, la fiche du film reste visible. Le banc
+n’ouvre pas de serveur MCP externe et ne pilote pas de navigateur.
+
+Un test dédié réunit
 deux serveurs HTTP simulés : le Web et le MCP conservent le film Radarr
 quand Sonarr est arrêté ou n’est plus autorisé, même avec des identifiants
-natifs identiques. Ce n’est pas encore un test simultané des deux binaires.
-Les fixtures HTTP
-de la démo couvrent les catalogues non vides et leur affichage. Ce contrôle
-ne valide ni d’autres versions, ni la production, ni les scénarios
-multi-instances.
+natifs identiques. Un troisième job rejoue ce scénario avec les deux
+binaires officiels dans le même espace réseau isolé. Leurs bases et leurs
+clés éphémères restent distinctes. Radarr continue de répondre quand
+Sonarr est arrêté, sans qu’ArrPilot lance de téléchargement.
+Les fixtures HTTP de la démo couvrent les catalogues non vides et leur
+affichage. Ce contrôle ne valide ni d’autres versions, ni la production,
+ni les scénarios avec plusieurs instances d’un même type.
 
 ### Brouillons d’instance
 
