@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { test } from "node:test";
 import { URL } from "node:url";
 import { Buffer } from "node:buffer";
+import {
+  blobSha,
+  compareOriginal,
+  compareCatalogue,
+  compareQueue,
+} from "./arr-openapi-read-contract.mjs";
 
 function readJson(name) {
   return JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -63,130 +68,6 @@ function compareMatrix(coverage, snapshot) {
         names,
         [...new Set(names)].sort(),
         "Invalid query parameter list",
-      );
-    }
-  }
-}
-
-function blobSha(bytes) {
-  return createHash("sha1")
-    .update("blob " + bytes.length + "\0")
-    .update(bytes)
-    .digest("hex");
-}
-
-function compareOriginal(bytes, source) {
-  assert.equal(blobSha(bytes), source.blobSha, "Unexpected upstream Git blob");
-  const document = JSON.parse(bytes.toString("utf8"));
-  assert.equal(document.openapi, source.openapiVersion);
-  for (const path of source.get200) {
-    const responses = document.paths?.[path]?.get?.responses;
-    assert.ok(
-      responses && Object.hasOwn(responses, "200"),
-      "GET 200 missing: " + path,
-    );
-  }
-  if (source.episodes !== undefined)
-    compareCatalogue(document, source.episodes);
-  if (source.queue !== undefined) compareQueue(document, source.queue);
-  if (source.catalogue !== undefined)
-    compareCatalogue(document, source.catalogue);
-  for (const [path, names] of Object.entries(source.integerQuery)) {
-    const parameters = document.paths?.[path]?.get?.parameters ?? [];
-    for (const name of names) {
-      const match = parameters.filter(
-        (parameter) => parameter.in === "query" && parameter.name === name,
-      );
-      assert.equal(
-        match.length,
-        1,
-        "Query parameter missing or duplicated: " + path + " " + name,
-      );
-      assert.equal(
-        match[0].schema?.type,
-        "integer",
-        "Query parameter type changed: " + path + " " + name,
-      );
-    }
-  }
-}
-
-function compareCatalogue(document, { path, itemSchema, fields }) {
-  const shape =
-    document.paths?.[path]?.get?.responses?.["200"]?.content?.[
-      "application/json"
-    ]?.schema;
-  assert.equal(shape?.type, "array", path + " must return a JSON array");
-  assert.equal(
-    shape.items?.$ref,
-    "#/components/schemas/" + itemSchema,
-    path + " catalogue item schema changed",
-  );
-  const properties = document.components?.schemas?.[itemSchema]?.properties;
-  for (const [name, type] of Object.entries(fields)) {
-    assert.ok(
-      properties && Object.hasOwn(properties, name),
-      path + " catalogue field missing: " + name,
-    );
-    assert.equal(
-      properties[name].type,
-      type,
-      path + " catalogue field type changed: " + name,
-    );
-  }
-}
-
-function compareQueue(
-  document,
-  { path, pageSchema, itemSchema, pageFields, itemFields, states },
-) {
-  const shape =
-    document.paths?.[path]?.get?.responses?.["200"]?.content?.[
-      "application/json"
-    ]?.schema;
-  const schemas = document.components?.schemas;
-  assert.equal(
-    shape?.$ref,
-    "#/components/schemas/" + pageSchema,
-    "Queue page schema changed",
-  );
-  const page = schemas?.[pageSchema]?.properties;
-  for (const [field, type] of Object.entries(pageFields)) {
-    assert.equal(
-      page?.[field]?.type,
-      type,
-      "Queue page field missing or type changed: " + field,
-    );
-  }
-  assert.equal(
-    page?.records?.items?.$ref,
-    "#/components/schemas/" + itemSchema,
-    "Queue item schema changed",
-  );
-  const item = schemas?.[itemSchema]?.properties;
-  for (const [field, type] of Object.entries(itemFields)) {
-    assert.equal(
-      item?.[field]?.type,
-      type,
-      "Queue item field missing or type changed: " + field,
-    );
-  }
-  for (const [field, { schema, values }] of Object.entries(states)) {
-    assert.equal(
-      item?.[field]?.$ref,
-      "#/components/schemas/" + schema,
-      "Queue state reference changed: " + field,
-    );
-    const definition = schemas?.[schema];
-    assert.equal(
-      definition?.type,
-      "string",
-      "Queue state type changed: " + field,
-    );
-    for (const value of values) {
-      assert.ok(
-        Array.isArray(definition.enum) && definition.enum.includes(value),
-        "Queue state missing: " + field + " " + value,
       );
     }
   }

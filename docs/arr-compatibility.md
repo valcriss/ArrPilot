@@ -71,3 +71,22 @@ des files Sonarr et Radarr. Il vérifie les champs et états utilisés par le le
 tous ceux décrits par OpenAPI. Une file complète et vide confirme l’absence de transfert ;
 une file partielle, un état inconnu ou un transfert sans identifiant exploitable ne permet
 pas cette conclusion. Les tests ne déclenchent aucun transfert.
+
+## Examiner un fichier OpenAPI candidat
+
+Depuis la racine du dépôt, sur un fichier JSON déjà présent sur ta machine :
+
+```bash
+node apps/server/test/arr-openapi-candidate.mjs sonarr /chemin/sonarr-candidat.json
+```
+
+Remplacer `sonarr` par `radarr` pour l’autre application. Le rapport JSON distingue :
+
+- `no-difference-found` (0) : aucun écart détecté sur les lectures couvertes ;
+- `review-needed` (1) : vérifier les chemins, paramètres ou formes de réponse signalés ;
+- `not-analyzed` (2) : fichier local illisible, JSON invalide ou mauvais argument.
+
+Un changement de référence de schéma est signalé pour examen, même si les champs sont
+identiques. Une comparaison sans écart ne vaut pas validation du logiciel candidat :
+la commande ne télécharge rien, ne contacte aucune instance et ne lance aucun binaire.
+Le contrôle des originaux épinglés conserve la vérification stricte de leur empreinte.
