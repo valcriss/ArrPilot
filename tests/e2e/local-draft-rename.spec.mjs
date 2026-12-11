@@ -335,6 +335,104 @@ test("an administrator can edit a local draft without changing unrelated setting
     await expect(emptyRow.getByRole("status")).toHaveText(
       "Réglages de démonstration à vérifier.",
     );
+    const sonarrDraft = await page.request.post(draftApi, {
+      headers,
+      data: {
+        kind: "sonarr",
+        name: "Séries guidées",
+        baseUrl: "https://series.example.invalid/",
+        apiKey: "sonarr-guide-test-key",
+      },
+    });
+    expect(sonarrDraft.status()).toBe(201);
+    await page.reload();
+    const probe = page.getByRole("button", {
+      name: "Tester la connexion de démonstration",
+    });
+    const creationKind = page.getByLabel("Type", { exact: true });
+    const destination = page.getByLabel("Brouillon de destination");
+    const saveGuide = page.getByRole("button", {
+      name: "Enregistrer les réglages de démonstration",
+    });
+    const calls = [];
+    page.on("request", (req) => {
+      if (
+        req.method() === "POST" &&
+        req.url() === draftApi + "/test-connection"
+      )
+        calls.push(req.postDataJSON());
+    });
+    await emptyRow
+      .getByRole("button", { name: "Préparer les réglages : Autre brouillon" })
+      .click();
+    await expect(page.locator("#guided-draft")).toHaveText(
+      "Réglages pour : Autre brouillon (Radarr).",
+    );
+    await expect(creationKind).toHaveValue("sonarr");
+    await expect(probe).toBeFocused();
+    expect(calls).toStrictEqual([]);
+    await probe.click();
+    await expect(destination).toHaveValue(emptyId);
+    await expect(destination).toBeDisabled();
+    await expect(destination.locator("option")).toHaveCount(2);
+    expect(calls).toStrictEqual([{ kind: "radarr" }]);
+    await page.getByLabel("Profil de qualité de test").selectOption("21");
+    await page.getByLabel("Dossier racine de test").selectOption("42");
+    await saveGuide.click();
+    await expect(
+      page.getByText("Réglages de démonstration enregistrés sur le brouillon."),
+    ).toBeVisible();
+    expect(calls.at(-1)).toStrictEqual({
+      kind: "radarr",
+      profileId: 21,
+      folderId: 42,
+      draftId: emptyId,
+    });
+    const afterGuide = await (await page.request.get(draftApi)).json();
+    expect(
+      afterGuide.items.find((item) => item.name === "Séries guidées")
+        .demoDefaults,
+    ).toBeUndefined();
+    await page
+      .getByRole("button", { name: "Préparer les réglages : Séries guidées" })
+      .click();
+    await expect(page.locator("#guided-draft")).toHaveText(
+      "Réglages pour : Séries guidées (Sonarr).",
+    );
+    expect(calls).toHaveLength(2);
+    await probe.click();
+    const series = afterGuide.items.find(
+      (item) => item.name === "Séries guidées",
+    );
+    await expect(destination).toHaveValue(series.id);
+    expect(calls.at(-1)).toStrictEqual({ kind: "sonarr" });
+    expect(
+      (
+        await page.request.post(addressPath, {
+          headers,
+          data: {
+            draftId: series.id,
+            expectedBaseUrl: series.baseUrl,
+            baseUrl: "https://new-series.example.invalid/",
+          },
+        })
+      ).status(),
+    ).toBe(204);
+    await emptyRow
+      .getByRole("button", { name: "Renommer : Autre brouillon" })
+      .click();
+    await emptyRow.getByLabel("Nouveau nom").fill("Brouillon renommé");
+    await emptyRow.getByRole("button", { name: "Enregistrer le nom" }).click();
+    await expect(page.locator("#guided-draft")).toHaveText(
+      "Ce brouillon n’est plus disponible pour les réglages. Choisis-en un autre.",
+    );
+    await expect(probe).toBeDisabled();
+    await expect(saveGuide).toBeDisabled();
+    await expect(destination).toHaveValue("");
+    expect(calls).toHaveLength(3);
+    await page.getByRole("button", { name: "Quitter ce brouillon" }).click();
+    await expect(probe).toBeEnabled();
+    await expect(page.locator("#guided-draft")).toBeHidden();
     observerContext = await browser.newContext();
     const observer = await observerContext.newPage();
     await login(observer, demo.fixtureObserver);
