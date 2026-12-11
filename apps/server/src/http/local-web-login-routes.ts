@@ -44,7 +44,7 @@ import { demoReleasePageInput } from "./demo-release-page-schema.js";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
 import {
-  pickArrDefaults,
+  inspectArrDefaults,
   projectArrDefaultReferences,
 } from "../application/arr-default-references.js";
 import { readBoundedLocalJson } from "./local-bootstrap-json.js";
@@ -951,12 +951,12 @@ export function createLocalWebLoginRoutes(
               )
                 return reply(response, 409);
               if (references === null) return result("unavailable");
-              const choices = pickArrDefaults(
+              const choices = inspectArrDefaults(
                 references,
                 saved.profile.id,
                 saved.folder.id,
               );
-              if (choices === null) return result("reference-unavailable");
+              if (choices.state !== "available") return result(choices.state);
               if (
                 choices.profile.name !== saved.profile.name ||
                 choices.folder.path !== saved.folder.path
@@ -970,20 +970,25 @@ export function createLocalWebLoginRoutes(
               const refs = projectArrDefaultReferences(
                 await drafts.references(kind),
               );
-              if (refs === null) return reply(response, 503);
-              const choices = pickArrDefaults(
+              if (refs === null)
+                return reply(response, 503, undefined, {
+                  state: "unavailable",
+                });
+              const choices = inspectArrDefaults(
                 refs,
                 input.value.profileId,
                 input.value.folderId,
               );
-              if (choices === null)
+              if (choices.state !== "available")
                 return reply(response, 409, undefined, {
-                  state: "reference-unavailable",
+                  state: choices.state,
                 });
+              const { profile, folder } = choices;
               if (!("draftId" in input.value))
                 return reply(response, 200, undefined, {
                   state: "defaults-preview",
-                  ...choices,
+                  profile,
+                  folder,
                 });
               if (drafts.saveDemoDefaults === undefined)
                 return reply(response, 404);
@@ -997,10 +1002,10 @@ export function createLocalWebLoginRoutes(
               const saved = await drafts.saveDemoDefaults(current.userId, {
                 draftId: input.value.draftId,
                 kind,
-                profileId: choices.profile.id,
-                profileName: choices.profile.name,
-                folderId: choices.folder.id,
-                folderPath: choices.folder.path,
+                profileId: profile.id,
+                profileName: profile.name,
+                folderId: folder.id,
+                folderPath: folder.path,
               });
               return saved === null
                 ? reply(response, 409, undefined, {

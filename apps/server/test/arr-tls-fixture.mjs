@@ -147,6 +147,8 @@ export async function startLocalArrStatusFixture() {
     ["radarr", { appName: "Radarr", version: "7.0.0.1" }],
   ]);
   let omitDemoSonarrHdProfile = false;
+  let omitDemoRadarrFamilyFolder = false;
+  let pauseDemoSonarrProfiles = false;
   const references = {
     sonarr: {
       profiles: [
@@ -175,6 +177,12 @@ export async function startLocalArrStatusFixture() {
         res.writeHead(404, { Connection: "close" }).end();
       } else if (req.headers["x-api-key"] !== apiKey) {
         res.writeHead(401, { Connection: "close" }).end();
+      } else if (
+        matched[1] === "sonarr" &&
+        matched[2] === "qualityprofile" &&
+        pauseDemoSonarrProfiles
+      ) {
+        res.writeHead(503, { Connection: "close" }).end();
       } else {
         const fixtureReferences = references[matched[1]];
         const payload =
@@ -186,7 +194,12 @@ export async function startLocalArrStatusFixture() {
                   id !== 11,
               )
             : matched[2] === "rootfolder"
-              ? fixtureReferences.folders
+              ? fixtureReferences.folders.filter(
+                  ({ id }) =>
+                    matched[1] !== "radarr" ||
+                    !omitDemoRadarrFamilyFolder ||
+                    id !== 42,
+                )
               : fixture;
         res
           .writeHead(200, {
@@ -209,6 +222,12 @@ export async function startLocalArrStatusFixture() {
       ),
     omitSonarrHdProfile() {
       omitDemoSonarrHdProfile = true;
+    },
+    omitRadarrFamilyFolder() {
+      omitDemoRadarrFamilyFolder = true;
+    },
+    pauseSonarrProfiles(paused) {
+      pauseDemoSonarrProfiles = paused;
     },
     async probe(product) {
       return run(product, createVerifiedArrStatus);

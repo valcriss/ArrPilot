@@ -159,7 +159,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await save.click();
       await expect(
         page.getByText(
-          "Un réglage n’est plus disponible. Relance le test avant de choisir.",
+          "Le profil de qualité n’est plus disponible. Relance le test et choisis un autre profil.",
           { exact: true },
         ),
       ).toBeVisible();
@@ -169,7 +169,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       });
       await verify.click();
       await expect(row.getByRole("status")).toHaveText(
-        "Un réglage enregistré a disparu du serveur de test. Relance le test et choisis un nouveau réglage.",
+        "Le profil de qualité n’est plus disponible. Relance le test et choisis un autre profil.",
       );
       expect(await readDrafts()).toEqual(before);
 
@@ -199,6 +199,48 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       expect(after.filter((item) => item.id !== saved.id)).toEqual(
         before.filter((item) => item.id !== saved.id),
       );
+    });
+    await test.step("Distinguer le dossier retiré de la lecture indisponible", async () => {
+      async function changeFixture(command, acknowledgement) {
+        const pending = once(child, "message");
+        child.send(command);
+        expect(await pending).toEqual([acknowledgement]);
+      }
+      const before = (await (await page.request.get(draftApi)).json()).items;
+      async function verify(title, message) {
+        const row = page.locator("#draft-rows > li").filter({ hasText: title });
+        await row
+          .getByRole("button", { name: "Vérifier la préparation : " + title })
+          .click();
+        await expect(row.getByRole("status")).toHaveText(message);
+      }
+      await changeFixture(
+        "omit-fixture-radarr-family-folder",
+        "fixture-radarr-family-folder-omitted",
+      );
+      await verify(
+        "Films de recette",
+        "Le dossier racine n’est plus disponible. Relance le test et choisis un autre dossier.",
+      );
+      await changeFixture(
+        "pause-fixture-sonarr-profiles",
+        "fixture-sonarr-profiles-mode-changed",
+      );
+      await verify(
+        "Séries de recette",
+        "Serveur de test indisponible. Les réglages enregistrés n’ont pas été modifiés.",
+      );
+      await changeFixture(
+        "resume-fixture-sonarr-profiles",
+        "fixture-sonarr-profiles-mode-changed",
+      );
+      await verify(
+        "Séries de recette",
+        "Profil et dossier vérifiés sur le serveur de test. L’instance réelle n’a pas été vérifiée.",
+      );
+      const after = await page.request.get(draftApi);
+      expect(after.status()).toBe(200);
+      expect((await after.json()).items).toEqual(before);
     });
     await test.step("Vérifier que les brouillons n’ajoutent aucune source à la médiathèque", async () => {
       await page.reload();

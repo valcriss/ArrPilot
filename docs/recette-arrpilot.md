@@ -47,7 +47,9 @@ et jetons affichés que pour la session fictive sur ton poste.
 Le test retire aussi le profil Sonarr sélectionné sur le serveur fictif. Il vérifie
 que l’ancien choix est refusé avec un message explicite, qu’aucun autre profil
 n’est choisi automatiquement et que seul le nouveau choix enregistré par
-l’administrateur modifie le brouillon. Le brouillon Radarr reste inchangé.
+l’administrateur modifie le brouillon. La vérification distingue ensuite un dossier
+Radarr retiré d’une lecture Sonarr indisponible. Ces deux vérifications laissent
+les brouillons enregistrés intacts.
 
 ## Ce que cette recette ne valide pas
 

@@ -51,14 +51,19 @@ export function projectArrDefaultReferences(
     : null;
 }
 
-export function pickArrDefaults(
+export function inspectArrDefaults(
   data: ArrDefaultReferences,
   profileId: number,
   folderId: number,
 ) {
   const profile = data.profiles.find((item) => item.id === profileId);
   const folder = data.folders.find((item) => item.id === folderId);
-  return profile === undefined || folder === undefined
-    ? null
-    : { profile, folder };
+  if (profile === undefined) {
+    return {
+      state:
+        folder === undefined ? "reference-unavailable" : "profile-unavailable",
+    } as const;
+  }
+  if (folder === undefined) return { state: "folder-unavailable" } as const;
+  return { state: "available", profile, folder } as const;
 }

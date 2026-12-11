@@ -758,7 +758,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     });
     expect(wrongSelection.status()).toBe(409);
     expect(await wrongSelection.json()).toEqual({
-      state: "reference-unavailable",
+      state: "profile-unavailable",
     });
     await expect(page.getByText("Aucun brouillon.")).toBeVisible();
     await page.getByLabel("Type", { exact: true }).selectOption("radarr");
@@ -877,7 +877,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     });
     expect(unavailable.status()).toBe(409);
     expect(await unavailable.json()).toStrictEqual({
-      state: "reference-unavailable",
+      state: "profile-unavailable",
     });
     await page.reload();
     await expect(

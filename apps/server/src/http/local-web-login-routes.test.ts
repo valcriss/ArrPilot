@@ -185,6 +185,7 @@ test("local draft configuration requires a live admin and a same-session CSRF to
         : null,
   );
   let choicesPresent = true;
+  let foldersPresent = true;
   let profileName = "Séries";
   let fixtureAvailable = true;
   const references = vi.fn(async () =>
@@ -193,7 +194,9 @@ test("local draft configuration requires a live admin and a same-session CSRF to
           profiles: choicesPresent
             ? [{ id: 11, name: profileName, hidden: true }]
             : [],
-          folders: [{ id: 51, path: "/demo/series", hidden: true }],
+          folders: foldersPresent
+            ? [{ id: 51, path: "/demo/series", hidden: true }]
+            : [],
         }
       : null,
   );
@@ -435,7 +438,7 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     const rejectedDefaults = await probePost(selection);
     expect(rejectedDefaults.status).toBe(409);
     expect(await rejectedDefaults.json()).toStrictEqual({
-      state: "reference-unavailable",
+      state: "profile-unavailable",
     });
     expect(references.mock.calls).toHaveLength(5);
 
@@ -465,14 +468,28 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     await check("incomplete");
     expect(references).not.toHaveBeenCalled();
     applied = storedDefaults;
+    await check("profile-unavailable");
+    foldersPresent = false;
     await check("reference-unavailable");
     choicesPresent = true;
+    await check("folder-unavailable");
+    const rejectedFolder = await probePost({ ...selection, draftId });
+    expect(rejectedFolder.status).toBe(409);
+    expect(await rejectedFolder.json()).toStrictEqual({
+      state: "folder-unavailable",
+    });
+    foldersPresent = true;
     profileName = "Nouveau nom";
     await check("reference-changed");
     profileName = storedDefaults.profile.name;
     await check("fixture-verified");
     fixtureAvailable = false;
     await check("unavailable");
+    const unavailableDefaults = await probePost({ ...selection, draftId });
+    expect(unavailableDefaults.status).toBe(503);
+    expect(await unavailableDefaults.json()).toStrictEqual({
+      state: "unavailable",
+    });
     expect(saveDemoDefaults).toHaveBeenCalledTimes(2);
     expect(
       (await (await fetch(api, { headers: admin })).json()).items[0]
