@@ -149,6 +149,72 @@ async function seedSyntheticSeries(data) {
   }
 }
 
+// Radarr stores its catalogue across Movies and MovieMetadata since migration
+// 207. Both rows are fixture-only and are committed before restarting Radarr.
+// https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Datastore/Migration/207_movie_metadata.cs
+async function seedSyntheticMovie(data) {
+  const file = join(data, "radarr.db");
+  const metadata = await lstat(file);
+  assert.ok(
+    metadata.isFile() &&
+      metadata.nlink === 1 &&
+      metadata.uid === process.getuid(),
+  );
+  using database = new DatabaseSync(file);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    for (const table of ["Movies", "MovieMetadata", "MovieFiles"]) {
+      assert.equal(
+        database.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get()
+          .count,
+        0,
+      );
+    }
+    const profile = database
+      .prepare("SELECT Id AS id FROM QualityProfiles ORDER BY Id LIMIT 1")
+      .get();
+    assert.ok(
+      Number.isSafeInteger(profile?.id) && profile.id > 0,
+      "Default Radarr quality profile required",
+    );
+    const title = "L’Île en papier";
+    const year = 2024;
+    const createdMetadata = database
+      .prepare(
+        `
+        INSERT INTO MovieMetadata (
+          TmdbId, Title, CleanTitle, SortTitle, OriginalTitle, CleanOriginalTitle,
+          OriginalLanguage, Status, Runtime, Year, Images, Genres, Recommendations,
+          PhysicalRelease, DigitalRelease
+        ) VALUES (2000000003, ?, 'lileenpapier', 'ile en papier', ?,
+                  'lileenpapier', 2, 3, 92, ?, '[]', '[]', '[]',
+                  '2024-01-02', '2024-01-02')
+      `,
+      )
+      .run(title, title, year);
+    assert.equal(createdMetadata.changes, 1);
+    const metadataId = Number(createdMetadata.lastInsertRowid);
+    assert.ok(Number.isSafeInteger(metadataId) && metadataId > 0);
+    const created = database
+      .prepare(
+        `
+        INSERT INTO Movies (
+          MovieMetadataId, Path, Monitored, QualityProfileId, MinimumAvailability,
+          Added, Tags, MovieFileId
+        ) VALUES (?, ?, 1, ?, 3, '2024-01-03T00:00:00Z', '[]', 0)
+      `,
+      )
+      .run(metadataId, join(data, "fictional-movie"), profile.id);
+    assert.equal(created.changes, 1);
+    const id = Number(created.lastInsertRowid);
+    assert.ok(Number.isSafeInteger(id) && id > 0);
+    database.exec("COMMIT");
+    return { movies: [{ id, title, year, monitored: true, hasFile: false }] };
+  } finally {
+    if (database.isTransaction) database.exec("ROLLBACK");
+  }
+}
+
 async function run(kind, binary, version) {
   await requireIsolation();
   const data = await mkdtemp(join(tmpdir(), "arrpilot-arr-compat-"));
@@ -270,6 +336,11 @@ async function run(kind, binary, version) {
       );
     }
     if (kind === "radarr") {
+      assert.equal(
+        version,
+        "7.0.3.10918",
+        "Synthetic seed requires this Radarr schema",
+      );
       const readProfiles = createLocalRadarrNativeProfileFixture(
         (value) =>
           Array.isArray(value) && value.length > 0 ? value.length : null,
@@ -292,9 +363,20 @@ async function run(kind, binary, version) {
         kind,
         read,
         stop: () => stopChild(child),
+        populate: async () => {
+          await stopChild(child);
+          assert.ok(
+            child.exitCode === 0 || child.signalCode === "SIGTERM",
+            "Radarr must exit normally or on SIGTERM before offline seeding",
+          );
+          const expected = await seedSyntheticMovie(data);
+          await startChild();
+          await waitForStatus(child, probe, version);
+          return expected;
+        },
       });
       process.stdout.write(
-        "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including empty, revoked and unavailable cases.\n",
+        "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including one synthetic movie without a file, revocation and unavailability.\n",
       );
     }
     process.stdout.write(
