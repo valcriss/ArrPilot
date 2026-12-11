@@ -321,3 +321,14 @@ export {
   type DemoFuturePolicyPreview,
   type DemoSeriesScopeRequest,
 } from "./demo-future-season-policy.js";
+export { exactDemoSeriesStatus } from "./demo-series-seasons.js";
+export {
+  demoSeriesSettingsPath,
+  demoSeriesTypes,
+  demoSeriesSettingStates,
+  previewDemoSeriesSettings,
+  readDemoSeriesSettings,
+  type DemoSeriesSettingsChoice,
+  type DemoSeriesSettingsPreview,
+  type DemoSeriesType,
+} from "./demo-series-settings.js";

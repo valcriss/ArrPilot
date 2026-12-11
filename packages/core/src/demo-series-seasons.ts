@@ -23,35 +23,46 @@ function ordinal(n: unknown): n is number {
   return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 9999;
 }
 
-/** Resolve one exact copy from a fresh authorized snapshot. Never supplement
- * its seasons from another source, even if the series has the same TVDB ID. */
-export function exactDemoEpisodeEvidence(
-  snapshot: DemoSeriesSnapshot,
+const matchesDemoSeries = (
+  { id, title, year }: { id: number; title: string; year: number },
+  selection: DemoSeriesSelection,
+) =>
+  id === selection.seriesId &&
+  title === selection.title &&
+  year === selection.year;
+
+export function exactDemoSeriesStatus(
+  library: DemoLibraryResult,
   selection: DemoSeriesSelection,
 ) {
-  const { source, seriesId, title, year } = selection;
+  const { source, seriesId } = selection;
   if (
     !demoSourceIdPattern.test(source) ||
     !Number.isSafeInteger(seriesId) ||
     seriesId < 1
   )
     return null;
-  const row = snapshot.library.sources.find(({ id }) => id === source);
+  const row = library.sources.find(({ id }) => id === source);
   if (row?.kind !== "sonarr") return null;
-  if (row.status === "unavailable") return undefined;
-  const expected = ({
-    id,
-    title: currentTitle,
-    year: currentYear,
-  }: {
-    id: number;
-    title: string;
-    year: number;
-  }) => id === seriesId && currentTitle === title && currentYear === year;
-  if (!row.library.series.some(expected)) return null;
+  if (row.status === "unavailable") return "unavailable" as const;
+  return row.library.series.some((media) => matchesDemoSeries(media, selection))
+    ? ("available" as const)
+    : null;
+}
+
+/** Never supplement evidence from another source, even with the same TVDB ID. */
+export function exactDemoEpisodeEvidence(
+  snapshot: DemoSeriesSnapshot,
+  selection: DemoSeriesSelection,
+) {
+  const status = exactDemoSeriesStatus(snapshot.library, selection);
+  if (status === null) return null;
+  if (status === "unavailable") return undefined;
   const copies = snapshot.copies.filter(
     (copy) =>
-      copy.kind === "sonarr" && copy.source === source && expected(copy.media),
+      copy.kind === "sonarr" &&
+      copy.source === selection.source &&
+      matchesDemoSeries(copy.media, selection),
   );
   const copy = copies.length === 1 ? copies[0] : undefined;
   return copy?.kind === "sonarr" ? copy.episodeEvidence : undefined;

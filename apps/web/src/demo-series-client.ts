@@ -2,6 +2,9 @@ import {
   demoLibrarySearchPath,
   demoSeriesSeasonsPath,
   demoSeriesEpisodesPath,
+  demoSeriesSettingsPath,
+  readDemoSeriesSettings,
+  type DemoSeriesSettingsChoice,
   readDemoSeriesEpisodes,
   type DemoEpisodePosition,
   readDemoSeriesSeasons,
@@ -145,5 +148,29 @@ export async function fetchDemoSeriesEpisodes(
     positions,
   );
   if (result === null) throw new Error("Invalid demo series episode response");
+  return result;
+}
+
+export async function fetchDemoSeriesSettings(
+  selection: DemoSeriesSelection,
+  signal: AbortSignal,
+  choice: DemoSeriesSettingsChoice = {},
+) {
+  const values = seriesQuery(selection);
+  if (choice.seriesType !== undefined)
+    values.set("seriesType", choice.seriesType);
+  if (choice.profileId !== undefined)
+    values.set("profileId", String(choice.profileId));
+  if (choice.folderId !== undefined)
+    values.set("folderId", String(choice.folderId));
+  const result = readDemoSeriesSettings(
+    await readDemoCatalogue(
+      demoSeriesSettingsPath + "?" + values.toString(),
+      signal,
+    ),
+    selection.source,
+    choice,
+  );
+  if (result === null) throw new Error("Invalid demo series settings response");
   return result;
 }

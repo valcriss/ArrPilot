@@ -152,6 +152,37 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "Saisons retenues",
     );
     await page
+      .getByRole("button", { name: "Réglages Sonarr", exact: true })
+      .click();
+    const settings = page.getByRole("form", {
+      name: "Prévisualiser les réglages Sonarr",
+    });
+    const kind = settings.getByRole("combobox", { name: "Type demandé" });
+    const profile = settings.getByRole("combobox", { name: "Profil demandé" });
+    const folder = settings.getByRole("combobox", { name: "Dossier demandé" });
+    await expect(kind).toHaveValue("");
+    await expect(
+      profile.getByRole("option", { name: "HD · sonarr-east", exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      profile.getByRole("option", { name: "HD · sonarr-main", exact: true }),
+    ).toHaveCount(0);
+    await expect(profile).toHaveValue("");
+    await expect(folder).toHaveValue("");
+    await kind.selectOption("anime");
+    await profile.selectOption("11");
+    await folder.selectOption("31");
+    await settings
+      .getByRole("button", { name: "Prévisualiser", exact: true })
+      .click();
+    await expect(settings.getByRole("status")).toContainText(
+      "Type demandé : Anime",
+    );
+    await expect(settings.getByRole("status")).toContainText(
+      "/demo/sonarr-east/media",
+    );
+    await expect(settings.getByText("Type observé : inconnu")).toBeVisible();
+    await page
       .getByRole("button", { name: "Choisir des épisodes précis" })
       .click();
     const episodeForm = page.getByRole("form", {
@@ -333,6 +364,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_source_health",
       "list_demo_missing_films",
       "list_demo_film_candidates",
+      "preview_demo_series_settings",
       "list_demo_series_seasons",
       "list_demo_series_episodes",
       "list_demo_missing_episodes",
@@ -792,6 +824,38 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", previewCall, 610)).result.structuredContent,
     ).toEqual(expectLatest);
+    const settingsUrl =
+      exactSeries.replace("/series-seasons?", "/series-settings?") +
+      "&seriesType=anime&profileId=11&folderId=99";
+    expect((await request.get(settingsUrl)).status()).toBe(401);
+    const settingsPreview = await (await page.request.get(settingsUrl)).json();
+    expect(settingsPreview).toMatchObject({
+      source: "sonarr-east",
+      observedType: null,
+      requestedType: "anime",
+      profile: "selected",
+      folder: "not-observed",
+      catalogue: { source: "sonarr-east" },
+    });
+    const settingsCall = {
+      name: "preview_demo_series_settings",
+      arguments: {
+        ...eastSelection,
+        seriesType: "anime",
+        profileId: 11,
+        folderId: 99,
+      },
+    };
+    expect(
+      (await mcp("tools/call", settingsCall, 641)).result.structuredContent,
+    ).toEqual(settingsPreview);
+    expect(
+      (
+        await page.request.get(
+          settingsUrl.replace("sonarr-east", "sonarr-main"),
+        )
+      ).status(),
+    ).toBe(404);
     const noFutureUrl = exactPreview + "&future=exclude";
     const combined = {
       ...expectLatest,
@@ -1764,6 +1828,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await observed.get(exactSeries)).status()).toBe(404);
     expect((await observed.get(exactPreview)).status()).toBe(404);
     expect((await observed.get(noFutureUrl)).status()).toBe(404);
+    expect((await observed.get(settingsUrl)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", settingsCall, 642, observer.mcpToken)).result
+        .isError,
+    ).toBe(true);
     expect((await observed.get(episodePreviewUrl)).status()).toBe(404);
     expect(
       (await mcp("tools/call", episodeCall, 623, observer.mcpToken)).result

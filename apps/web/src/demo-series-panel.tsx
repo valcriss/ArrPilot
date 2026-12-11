@@ -15,6 +15,7 @@ import {
 } from "./demo-series-client";
 import { DemoSeasonScopeForm } from "./demo-season-scope-form";
 import { DemoEpisodeScopeForm } from "./demo-episode-scope-form";
+import { DemoSeriesSettingsForm } from "./demo-series-settings-form";
 import type { Copy } from "./i18n";
 
 export type DemoSeriesSelection = { source: string; seriesId: number };
@@ -347,7 +348,10 @@ export function DemoCataloguePanel({
 
 function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
   const [result, setResult] = useState<DemoSeriesSeasons | "hidden">();
-  const [episodes, setEpisodes] = useState(false);
+  const [panel, setPanel] = useState<"seasons" | "episodes" | "settings">(
+    "seasons",
+  );
+  const episodes = panel === "episodes";
   const onEpisodeHidden = useCallback(() => setResult("hidden"), []);
 
   useEffect(() => {
@@ -407,12 +411,32 @@ function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
               type="button"
               className="link"
               aria-expanded={episodes}
-              onClick={() => setEpisodes((visible) => !visible)}
+              onClick={() => setPanel(episodes ? "seasons" : "episodes")}
             >
               {t(episodes ? "demoEpisodeScopeReturn" : "demoEpisodeScopeOpen")}
             </button>
           )}
-          {episodes && result.observation === "observed" ? (
+          <button
+            type="button"
+            className="link"
+            aria-expanded={panel === "settings"}
+            onClick={() =>
+              setPanel(panel === "settings" ? "seasons" : "settings")
+            }
+          >
+            {t(
+              panel === "settings"
+                ? "demoEpisodeScopeReturn"
+                : "demoSeriesSettingsOpen",
+            )}
+          </button>
+          {panel === "settings" ? (
+            <DemoSeriesSettingsForm
+              t={t}
+              selection={selection}
+              onHidden={onEpisodeHidden}
+            />
+          ) : episodes && result.observation === "observed" ? (
             <DemoEpisodeScopeForm
               t={t}
               selection={selection}

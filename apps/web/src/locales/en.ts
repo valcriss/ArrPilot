@@ -77,6 +77,17 @@ export default {
     "Source evidence is unavailable. Monitoring will not be enabled.",
   demoFutureScopePreview:
     "Intent: {{title}}. Sonarr capability not verified. Monitoring will not be enabled.",
+  demoSeriesSettingsOpen: "Sonarr settings",
+  demoSeriesSettingsForm: "Preview Sonarr settings",
+  demoSeriesSettingsType: "Requested type",
+  demoSeriesSettingsObserved: "Observed type: unknown",
+  demoSeriesSettingsStandard: "Standard",
+  demoSeriesSettingsAnime: "Anime",
+  demoSeriesSettingsDaily: "Daily",
+  demoSeriesSettingsChosen: "Requested type: {{title}}",
+  demoSeriesSettingsUnknown:
+    "This choice is no longer observed for this destination.",
+  demoSeriesSettingsNoWrite: "No settings were applied.",
   sonarrFixtureNote: "Synthetic data, shared with the MCP tool.",
   sonarrFixtureLoading: "Loading test series…",
   sonarrFixtureError: "The test series are not available.",

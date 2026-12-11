@@ -34,6 +34,7 @@ import { createDemoObservationReadState } from "../dist/application/demo-observa
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
 import { projectDemoMovieRegistration } from "../dist/application/demo-movie-registration.js";
+import { createDemoSeriesSettings } from "../dist/application/demo-series-settings.js";
 import { createDemoMoviePreview } from "../dist/application/demo-movie-preview.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
@@ -885,6 +886,10 @@ async function serveFixture({
     const readReleasePageSnapshot = createDemoReleasePages();
     const readReleasePage = async (userId, input) =>
       readReleasePageSnapshot(userId, await readMissingFilms(userId), input);
+    const readSeriesSettings = createDemoSeriesSettings(
+      access.libraryFor,
+      statusFixture.destinationReferences,
+    );
     login = createPrivateWebLogin(lease, vault.open);
     for (const [role, userId] of [
       ["administrator", admin.id],
@@ -911,6 +916,8 @@ async function serveFixture({
           {
             readSeriesEpisodes: (selection, positions) =>
               access.seriesEpisodesFor(userId, selection, positions),
+            readSeriesSettings: (selection, choice) =>
+              readSeriesSettings(userId, selection, choice),
             readSeriesSeasons: (selection) =>
               access.seriesSeasonsFor(userId, selection),
             previewMovie: createDemoMoviePreview(
@@ -947,6 +954,7 @@ async function serveFixture({
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
       readSeriesSeasons: access.seriesSeasonsFor,
+      readSeriesSettings,
       readSeriesEpisodes: access.seriesEpisodesFor,
       readMissingFilms,
       readMissingEpisodes,

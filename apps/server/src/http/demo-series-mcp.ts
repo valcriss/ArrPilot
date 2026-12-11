@@ -2,11 +2,15 @@ import {
   demoSeriesEpisodeInput,
   demoSeriesEpisodeOutput,
   demoSeriesSeasonInput,
+  demoSeriesSettingsInput,
+  demoSeriesSettingsOutput,
   demoSeriesSeasonOutput,
 } from "./demo-series-seasons-schema.js";
 import {
   previewDemoSeriesScope,
   type DemoSeriesEpisodes,
+  type DemoSeriesSettingsChoice,
+  type DemoSeriesSettingsPreview,
   type DemoEpisodePosition,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
@@ -708,6 +712,10 @@ export function createDemoSeriesMcpHandler(
       selection: DemoSeriesSelection,
       positions?: readonly DemoEpisodePosition[],
     ) => Promise<DemoSeriesEpisodes | null>;
+    readSeriesSettings?: (
+      selection: DemoSeriesSelection,
+      choice: DemoSeriesSettingsChoice,
+    ) => Promise<DemoSeriesSettingsPreview | null>;
     readSeriesSeasons?: (
       selection: DemoSeriesSelection,
     ) => Promise<DemoSeriesSeasons | null>;
@@ -1025,6 +1033,36 @@ export function createDemoSeriesMcpHandler(
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,
           };
+        },
+      );
+    }
+    const readSeriesSettings = fixtureCapabilities?.readSeriesSettings;
+    if (readSeriesSettings !== undefined) {
+      server.registerTool(
+        "preview_demo_series_settings",
+        {
+          description:
+            "Read profiles and root folders for the exact authorized Sonarr fixture copy. Optional explicit seriesType (standard, anime, daily), profileId and folderId are previewed without defaults. Current series type was not observed. Never applies settings.",
+          inputSchema: demoSeriesSettingsInput,
+          outputSchema: demoSeriesSettingsOutput,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ seriesType, profileId, folderId, ...selection }) => {
+          const result = await readSeriesSettings(selection, {
+            seriesType,
+            profileId,
+            folderId,
+          });
+          return result === null
+            ? unavailable()
+            : {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
         },
       );
     }

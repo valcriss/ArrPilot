@@ -6,6 +6,8 @@ import {
   demoEpisodePositionKey,
   maxDemoEpisodeChoice,
   demoSourceIdPattern,
+  demoSeriesTypes,
+  demoSeriesSettingStates,
   maxDemoSeasonChoice,
 } from "@arrpilot/core";
 import { z } from "zod/v4";
@@ -87,4 +89,39 @@ export const demoSeriesEpisodeOutput = z.strictObject({
         .nullable(),
     })
     .optional(),
+});
+
+const demoSettingId = z.int().positive().max(2_147_483_647);
+export const demoSeriesSettingsInput = demoSeriesSelectionSchema.extend({
+  seriesType: z.enum(demoSeriesTypes).optional(),
+  profileId: demoSettingId.optional(),
+  folderId: demoSettingId.optional(),
+});
+export const demoSeriesSettingsOutput = z.strictObject({
+  source: z.string().regex(demoSourceIdPattern),
+  observedType: z.null(),
+  requestedType: z.enum(demoSeriesTypes).nullable(),
+  catalogue: z
+    .strictObject({
+      source: z.string().regex(demoSourceIdPattern),
+      profiles: z
+        .array(
+          z.strictObject({
+            id: demoSettingId,
+            label: z.string().min(1).max(120),
+          }),
+        )
+        .max(64),
+      folders: z
+        .array(
+          z.strictObject({
+            id: demoSettingId,
+            label: z.string().min(1).max(256),
+          }),
+        )
+        .max(64),
+    })
+    .nullable(),
+  profile: z.enum(demoSeriesSettingStates),
+  folder: z.enum(demoSeriesSettingStates),
 });

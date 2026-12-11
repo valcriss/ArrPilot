@@ -3,6 +3,7 @@ import {
   fetchDemoSeries,
   fetchDemoSeriesSeasons,
   fetchDemoSeriesEpisodes,
+  fetchDemoSeriesSettings,
   fetchDemoSeasonScope,
   searchDemoLibrary,
 } from "./demo-series-client";
@@ -193,4 +194,49 @@ test("future-only preview sends no implicit observed choice and drops unsupporte
   await expect(
     fetchDemoSeasonScope(selected, { future: "only" }, signal),
   ).rejects.toThrow("Invalid demo season scope response");
+});
+
+test("series settings do not infer a type or accept a catalogue from another destination", async () => {
+  const preview = {
+    source: selected.source,
+    observedType: null,
+    requestedType: "anime",
+    catalogue: {
+      source: selected.source,
+      profiles: [{ id: 11, label: "HD" }],
+      folders: [{ id: 31, label: "/demo/series" }],
+    },
+    profile: "selected",
+    folder: "not-requested",
+  };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...preview,
+        catalogue: { ...preview.catalogue, source: "sonarr-main" },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ ...preview, observedType: "anime" }))
+    .mockResolvedValueOnce(
+      Response.json({ ...preview, profile: "not-observed" }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  const choice = { seriesType: "anime", profileId: 11 } as const;
+  await expect(
+    fetchDemoSeriesSettings(selected, signal, choice),
+  ).resolves.toEqual(preview);
+  const [path] = fetch.mock.calls[0] as [string];
+  const url = new URL(path, "http://localhost");
+  expect(url.pathname).toBe("/api/v1/demo/library/series-settings");
+  expect(url.searchParams.get("source")).toBe(selected.source);
+  expect(url.searchParams.get("seriesType")).toBe("anime");
+  expect(url.searchParams.get("profileId")).toBe("11");
+  expect(url.searchParams.has("folderId")).toBe(false);
+  for (let i = 0; i < 3; i++)
+    await expect(
+      fetchDemoSeriesSettings(selected, signal, choice),
+    ).rejects.toThrow("Invalid demo series settings response");
 });
