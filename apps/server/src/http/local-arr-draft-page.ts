@@ -114,6 +114,15 @@ profileField.addEventListener("change", updatePreview);
 folderField.addEventListener("change", updatePreview);
 const key = document.querySelector("#api-key");
 let csrf = "";
+function referenceMessage(state) {
+  switch (state) {
+    case "profile-unavailable": return "Le profil de qualité n’est plus disponible. Relance le test et choisis un autre profil.";
+    case "folder-unavailable": return "Le dossier racine n’est plus disponible. Relance le test et choisis un autre dossier.";
+    case "reference-unavailable": return "Le profil et le dossier ne sont plus disponibles. Relance le test et choisis de nouveaux réglages.";
+    case "unavailable": return "Serveur de test indisponible. Les réglages enregistrés n’ont pas été modifiés.";
+    default: return "";
+  }
+}
 async function checkReadiness(item, button, output, nextVerification) {
   if (!csrf || button.disabled) return;
   button.disabled = true;
@@ -130,11 +139,9 @@ async function checkReadiness(item, button, output, nextVerification) {
     const messages = {
       incomplete: "Aucun réglage de démonstration enregistré. Choisis un profil et un dossier.",
       "fixture-verified": "Profil et dossier vérifiés sur le serveur de test. L’instance réelle n’a pas été vérifiée.",
-      "reference-unavailable": "Un réglage enregistré a disparu du serveur de test. Relance le test et choisis un nouveau réglage.",
       "reference-changed": "Un réglage enregistré a changé sur le serveur de test. Relance le test et vérifie ton choix.",
-      unavailable: "Serveur de test indisponible. Les réglages enregistrés n’ont pas été modifiés.",
     };
-    output.textContent = messages[result.state] || "Vérification non confirmée. Réessaie.";
+    output.textContent = referenceMessage(result.state) || messages[result.state] || "Vérification non confirmée. Réessaie.";
     if (nextVerification && result.state === "fixture-verified") nextVerification.hidden = true;
   } catch {
     output.textContent = "Vérification non confirmée. Recharge la page et réessaie.";
@@ -537,11 +544,10 @@ async function confirmDefaults(saving) {
     if (referencesKind !== kind || fixtureRevision !== revision) return;
     if (!response.ok) {
       const problem = await response.json().catch(() => null);
-      defaultsStatus.textContent = problem && problem.state === "reference-unavailable"
-        ? "Un réglage n’est plus disponible. Relance le test avant de choisir."
-        : problem && problem.state === "draft-unavailable"
+      defaultsStatus.textContent = referenceMessage(problem?.state) ||
+        (problem?.state === "draft-unavailable"
           ? "Ce brouillon n’est plus disponible pour les réglages de démonstration."
-          : "Impossible de vérifier les réglages de démonstration.";
+          : "Impossible de vérifier les réglages de démonstration.");
       return;
     }
     const result = await response.json();

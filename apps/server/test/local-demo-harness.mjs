@@ -809,6 +809,19 @@ async function serveFixture({
           statusFixture.omitSonarrHdProfile();
           process.send("fixture-sonarr-hd-profile-omitted");
         }
+        if (message === "omit-fixture-radarr-family-folder") {
+          statusFixture.omitRadarrFamilyFolder();
+          process.send("fixture-radarr-family-folder-omitted");
+        }
+        if (
+          message === "pause-fixture-sonarr-profiles" ||
+          message === "resume-fixture-sonarr-profiles"
+        ) {
+          statusFixture.pauseSonarrProfiles(
+            message === "pause-fixture-sonarr-profiles",
+          );
+          process.send("fixture-sonarr-profiles-mode-changed");
+        }
         if (
           message === "reopen-fixture-calendar-store" &&
           calendarPersistence
