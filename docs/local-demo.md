@@ -371,7 +371,11 @@ contrôle compare aussi la réponse HTTP du Web, après une connexion à deux
 facteurs, et le résultat du gestionnaire MCP local : catalogue vide au
 départ, puis série fictive ajoutée hors ligne à la base jetable entre deux
 démarrages. Le retrait du droit masque cette série alors que Sonarr répond
-toujours. Après réattribution, arrêter Sonarr rend la source indisponible. Ce test n’ouvre pas de serveur MCP externe et ne pilote pas un
+toujours. Le banc compare aussi un épisode surveillé sans fichier dans les
+réponses Web/MCP. Si le GET des épisodes est refusé, la série reste connue
+mais le catalogue d’épisodes est indisponible, sans faux total. L’état des
+transferts n’est pas supposé connu. Après réattribution, arrêter Sonarr
+rend la source indisponible. Ce test n’ouvre pas de serveur MCP externe et ne pilote pas un
 navigateur. Les fixtures HTTP de la démo couvrent les listes non vides et leur
 affichage. Ce contrôle ne valide pas les autres versions, l’usage en
 production ni les qualifications multi-instances.
