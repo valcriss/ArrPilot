@@ -113,3 +113,21 @@ test("a mid-read rights change suppresses results and never switches targets", a
   snapshot = null;
   expect(await preview({ movieId, source: a.id })).toBeNull();
 });
+
+test("the summary names a missing folder but does not permit an add", async () => {
+  const preview = createDemoMoviePreview(
+    async () => ({ sources: [a] }),
+    async () => ({ ...refs, folders: [] }),
+    async () => ({ state: "not-registered" }),
+  );
+  expect(
+    await preview({
+      movieId,
+      intent: "unmonitored",
+      minimumAvailability: "released",
+    }),
+  ).toMatchObject({
+    state: "settings-incomplete",
+    summary: { state: "missing-choices", missing: ["folder"] },
+  });
+});

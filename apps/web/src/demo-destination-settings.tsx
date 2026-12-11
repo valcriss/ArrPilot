@@ -1,19 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   demoDestinationSettingsPath,
   demoDestinationFixtureDefaults,
   previewDemoDestinationSettings,
   readDemoDestinationCatalog,
   type DemoDestinationCatalog,
+  type DemoMovieSettingsFacts,
 } from "@arrpilot/core";
 import type { Copy, Message } from "./i18n";
 
 export function DemoDestinationSettings({
   source,
   t,
+  renderDetail,
 }: {
   source: string;
   t: Copy;
+  renderDetail?: ((settings: DemoMovieSettingsFacts) => ReactNode) | undefined;
 }) {
   const [profile, setProfile] = useState("");
   const [folder, setFolder] = useState("");
@@ -53,6 +56,7 @@ export function DemoDestinationSettings({
         >
           {t("demoDestinationCatalogRetry")}
         </button>
+        {renderDetail?.(null)}
       </div>
     );
   if (catalog?.source !== source)
@@ -72,7 +76,12 @@ export function DemoDestinationSettings({
     folder: priorities(folder, defaults.folder, defaults.alternateFolder),
   });
   if (result.state !== "preview")
-    return <p>{t("demoDestinationSettingMissing")}</p>;
+    return (
+      <div>
+        <p>{t("demoDestinationSettingMissing")}</p>
+        {renderDetail?.(null)}
+      </div>
+    );
   const reasons = {
     explicit: "demoDestinationSettingExplicit",
     preference: "demoDestinationPreference",
@@ -116,48 +125,54 @@ export function DemoDestinationSettings({
     );
   }
   return (
-    <fieldset>
-      <legend>{t("demoDestinationSettings")}</legend>
-      <label>
-        <input
-          type="checkbox"
-          checked={preferred}
-          onChange={(event) => setPreferred(event.currentTarget.checked)}
-        />
-        {t("demoDestinationSettingUsePreference")}
-      </label>
-      {input(
-        "demoDestinationSettingProfile",
-        catalog.profiles,
-        profile,
-        setProfile,
-        "demoDestinationNoProfiles",
-      )}
-      {input(
-        "demoDestinationSettingFolder",
-        catalog.folders,
-        folder,
-        setFolder,
-        "demoDestinationNoFolders",
-      )}
-      <dl aria-live="polite">
-        <dt>{t("demoDestinationSettingProfileResult")}</dt>
-        <dd>
-          {catalog.profiles.length === 0
-            ? t("demoDestinationNoProfiles")
-            : display(profileDecision)}
-        </dd>
-        <dt>{t("demoDestinationSettingFolderResult")}</dt>
-        <dd>
-          {catalog.folders.length === 0
-            ? t("demoDestinationNoFolders")
-            : display(folderDecision)}
-        </dd>
-      </dl>
-      {profileDecision.state !== "selected" ||
-      folderDecision.state !== "selected" ? (
-        <p>{t("demoDestinationSettingsIncomplete")}</p>
-      ) : null}
-    </fieldset>
+    <>
+      <fieldset>
+        <legend>{t("demoDestinationSettings")}</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={preferred}
+            onChange={(event) => setPreferred(event.currentTarget.checked)}
+          />
+          {t("demoDestinationSettingUsePreference")}
+        </label>
+        {input(
+          "demoDestinationSettingProfile",
+          catalog.profiles,
+          profile,
+          setProfile,
+          "demoDestinationNoProfiles",
+        )}
+        {input(
+          "demoDestinationSettingFolder",
+          catalog.folders,
+          folder,
+          setFolder,
+          "demoDestinationNoFolders",
+        )}
+        <dl aria-live="polite">
+          <dt>{t("demoDestinationSettingProfileResult")}</dt>
+          <dd>
+            {catalog.profiles.length === 0
+              ? t("demoDestinationNoProfiles")
+              : display(profileDecision)}
+          </dd>
+          <dt>{t("demoDestinationSettingFolderResult")}</dt>
+          <dd>
+            {catalog.folders.length === 0
+              ? t("demoDestinationNoFolders")
+              : display(folderDecision)}
+          </dd>
+        </dl>
+        {profileDecision.state !== "selected" ||
+        folderDecision.state !== "selected" ? (
+          <p>{t("demoDestinationSettingsIncomplete")}</p>
+        ) : null}
+      </fieldset>
+      {renderDetail?.({
+        profile: profileDecision.state === "selected",
+        folder: folderDecision.state === "selected",
+      })}
+    </>
   );
 }

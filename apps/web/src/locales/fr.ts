@@ -210,6 +210,17 @@ export default {
   demoFilmRegistrationUnknown:
     "Impossible de vérifier si le film est déjà enregistré.",
   demoFilmRegistrationReload: "Revérifier le film dans cette destination",
+  demoFilmSummaryLabel: "Bilan de la préparation",
+  demoFilmSummaryAlready:
+    "Ce film est déjà enregistré ici. Aucun nouvel ajout n’est proposé.",
+  demoFilmSummaryUnverified: "Le contrôle du doublon n’a pas abouti.",
+  demoFilmSummaryUnavailable:
+    "Les réglages de la destination n’ont pas pu être lus.",
+  demoFilmSummaryMissing: "Choix encore manquants :",
+  demoFilmSummaryConsultative:
+    "Réglages renseignés pour l’aperçu. Aucun ajout n’est autorisé ni lancé.",
+  demoFilmSummaryProfile: "Profil de qualité",
+  demoFilmSummaryFolder: "Dossier racine",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

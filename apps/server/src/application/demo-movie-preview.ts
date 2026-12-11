@@ -7,6 +7,8 @@ import {
   previewDemoDestination,
   previewDemoDestinationSettings,
   type DemoHealthResult,
+  summarizeDemoMoviePreparation,
+  type DemoMovieSettingsFacts,
 } from "@arrpilot/core";
 import type { DemoMovieRegistrationReader } from "./demo-movie-registration.js";
 import { projectArrDefaultReferences } from "./arr-default-references.js";
@@ -66,15 +68,26 @@ export function createDemoMoviePreview(
     if (registration === null)
       return { state: "destination-unavailable", movie } as const;
     const destination = selected.id;
-    const registrationField =
-      registration === undefined ? {} : { registration };
+    function summaryFields(settings: DemoMovieSettingsFacts) {
+      return registration == null
+        ? {}
+        : {
+            registration,
+            summary: summarizeDemoMoviePreparation({
+              registration,
+              settings,
+              intent: intent !== undefined,
+              minimumAvailability: minimumAvailability !== undefined,
+            }),
+          };
+    }
     const refs = projectArrDefaultReferences(raw);
     if (refs === null)
       return {
         state: "settings-unavailable",
         movie,
         destination,
-        ...registrationField,
+        ...summaryFields(null),
       } as const;
     const defaults = demoDestinationFixtureDefaults;
     const decisions = previewDemoDestinationSettings(
@@ -98,7 +111,7 @@ export function createDemoMoviePreview(
         state: "settings-unavailable",
         movie,
         destination,
-        ...registrationField,
+        ...summaryFields(null),
       } as const;
     const profile =
       decisions.profile.state === "selected" ? decisions.profile.option : null;
@@ -111,7 +124,10 @@ export function createDemoMoviePreview(
         destination,
         profile,
         folder,
-        ...registrationField,
+        ...summaryFields({
+          profile: profile !== null,
+          folder: folder !== null,
+        }),
       } as const;
     return {
       state: "preview",
@@ -121,7 +137,7 @@ export function createDemoMoviePreview(
       folder,
       intent: describeDemoMovieIntent(intent),
       minimumAvailability: minimumAvailability ?? null,
-      ...registrationField,
+      ...summaryFields({ profile: true, folder: true }),
     } as const;
   };
 }

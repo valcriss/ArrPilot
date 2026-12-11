@@ -1,6 +1,7 @@
 import {
   demoFilmMinimums,
   demoMovieIntents,
+  demoMoviePreparationFields,
   demoMovieIdPattern,
   demoSourceIdPattern,
   maxDemoSources,
@@ -23,6 +24,18 @@ const registration = z
     z.strictObject({ state: z.literal("registered"), hasFile: z.boolean() }),
     z.strictObject({ state: z.literal("not-registered") }),
     z.strictObject({ state: z.literal("unverified") }),
+  ])
+  .optional();
+const summary = z
+  .discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("already-registered") }),
+    z.strictObject({ state: z.literal("registration-unverified") }),
+    z.strictObject({ state: z.literal("settings-unavailable") }),
+    z.strictObject({
+      state: z.literal("missing-choices"),
+      missing: z.array(z.enum(demoMoviePreparationFields)).min(1).max(4),
+    }),
+    z.strictObject({ state: z.literal("consultative-only") }),
   ])
   .optional();
 const setting = z.strictObject({
@@ -67,12 +80,14 @@ export function registerDemoMoviePreview(
             movie,
             destination: sourceId,
             registration,
+            summary,
           }),
           z.strictObject({
             state: z.literal("settings-incomplete"),
             movie,
             destination: sourceId,
             registration,
+            summary,
             profile: setting.nullable(),
             folder: setting.nullable(),
           }),
@@ -81,6 +96,7 @@ export function registerDemoMoviePreview(
             movie,
             destination: sourceId,
             registration,
+            summary,
             profile: setting,
             folder: setting,
             minimumAvailability: minimumAvailabilityMode.nullable(),

@@ -5,6 +5,9 @@ import {
   demoMovieRegistrationPath,
   readDemoMovieRegistration,
   type DemoMovieRegistration,
+  type DemoMovieSettingsFacts,
+  type DemoMoviePreparationField,
+  summarizeDemoMoviePreparation,
   demoMovieSearchTitleLimit,
   describeDemoMovieIntent,
   type DemoMovieIntent,
@@ -205,11 +208,14 @@ function DemoMoviePreparation({
           fixedKind="radarr"
           snapshot={health}
           t={t}
-          renderSourceDetail={(source) => (
+          renderSourceDetail={(source, settings) => (
             <MovieRegistration
               key={source}
               source={source}
               movieId={selection.id}
+              settings={settings}
+              hasIntent={intent !== null}
+              hasMinimum={minimum !== undefined}
               t={t}
             />
           )}
@@ -219,13 +225,26 @@ function DemoMoviePreparation({
   );
 }
 
+const missingChoiceLabels = {
+  profile: "demoFilmSummaryProfile",
+  folder: "demoFilmSummaryFolder",
+  intent: "demoFilmIntent",
+  minimumAvailability: "demoFilmMinimum",
+} as const satisfies Record<DemoMoviePreparationField, Message>;
+
 function MovieRegistration({
   movieId,
   source,
+  settings,
+  hasIntent,
+  hasMinimum,
   t,
 }: {
   movieId: DemoMovieMatch["id"];
   source: string;
+  settings: DemoMovieSettingsFacts;
+  hasIntent: boolean;
+  hasMinimum: boolean;
   t: Copy;
 }) {
   const [revision, setRevision] = useState(0);
@@ -259,9 +278,37 @@ function MovieRegistration({
         : result.state === "not-registered"
           ? "demoFilmNotRegistered"
           : "demoFilmRegistrationUnknown";
+  const summary =
+    result === null
+      ? null
+      : summarizeDemoMoviePreparation({
+          registration: result,
+          settings,
+          intent: hasIntent,
+          minimumAvailability: hasMinimum,
+        });
+  const summaryLabels = {
+    "already-registered": "demoFilmSummaryAlready",
+    "registration-unverified": "demoFilmSummaryUnverified",
+    "settings-unavailable": "demoFilmSummaryUnavailable",
+    "missing-choices": "demoFilmSummaryMissing",
+    "consultative-only": "demoFilmSummaryConsultative",
+  } satisfies Record<NonNullable<typeof summary>["state"], Message>;
   return (
     <div>
       <p role="status">{t(label)}</p>
+      {summary && (
+        <section aria-label={t("demoFilmSummaryLabel")}>
+          <p role="status">{t(summaryLabels[summary.state])}</p>
+          {summary.state === "missing-choices" && (
+            <ul>
+              {summary.missing.map((field) => (
+                <li key={field}>{t(missingChoiceLabels[field])}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       <Button
         type="button"
         disabled={result === null}
