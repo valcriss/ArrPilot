@@ -2,6 +2,14 @@ import { demoSourceIdPattern } from "./demo-library.js";
 
 export const demoDestinationSettingsPath = "/api/v1/demo/destination-settings";
 
+// IDs used solely in the opt-in destination fixtures.
+export const demoDestinationFixtureDefaults = {
+  profile: 11,
+  alternateProfile: 12,
+  folder: 31,
+  alternateFolder: 32,
+} as const;
+
 type NativeReference = Readonly<{ source: string; id: number }>;
 type Priorities = Readonly<{
   explicit?: NativeReference;

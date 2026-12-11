@@ -5,6 +5,8 @@ import {
   type DemoReleasePageInput,
 } from "../application/demo-release-pages.js";
 import { demoReleasePageInput } from "./demo-release-page-schema.js";
+import { registerDemoMoviePreview } from "./demo-movie-preview-mcp.js";
+import type { DemoMoviePreviewReader } from "../application/demo-movie-preview.js";
 import { registerDemoCalendar } from "./demo-calendar-mcp.js";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
@@ -688,6 +690,7 @@ export function createDemoSeriesMcpHandler(
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
     canSearchMovieCatalogue?: () => Promise<boolean>;
+    previewMovie?: DemoMoviePreviewReader;
   }>,
 ) {
   return createMcpHandler(() => {
@@ -865,6 +868,8 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
+    if (fixtureCapabilities?.previewMovie !== undefined)
+      registerDemoMoviePreview(server, fixtureCapabilities.previewMovie);
     if (readWorks !== undefined) {
       server.registerTool(
         "list_demo_library_works",

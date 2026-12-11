@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   demoDestinationSettingsPath,
+  demoDestinationFixtureDefaults,
   previewDemoDestinationSettings,
   readDemoDestinationCatalog,
   type DemoDestinationCatalog,
@@ -65,9 +66,10 @@ export function DemoDestinationSettings({
     ...(preferred ? { preference: { source, id: alternate } } : {}),
     instanceDefault: { source, id: instanceDefault },
   });
+  const defaults = demoDestinationFixtureDefaults;
   const result = previewDemoDestinationSettings(source, catalog, {
-    profile: priorities(profile, 11, 12),
-    folder: priorities(folder, 31, 32),
+    profile: priorities(profile, defaults.profile, defaults.alternateProfile),
+    folder: priorities(folder, defaults.folder, defaults.alternateFolder),
   });
   if (result.state !== "preview")
     return <p>{t("demoDestinationSettingMissing")}</p>;

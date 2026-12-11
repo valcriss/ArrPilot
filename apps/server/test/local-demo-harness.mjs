@@ -33,6 +33,7 @@ import { createDemoComparisonHistory } from "../dist/application/demo-comparison
 import { createDemoObservationReadState } from "../dist/application/demo-observation-read-state.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
+import { createDemoMoviePreview } from "../dist/application/demo-movie-preview.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { fixture } from "./bootstrap-fixture.mjs";
@@ -878,6 +879,10 @@ async function serveFixture({
               }
             : undefined,
           {
+            previewMovie: createDemoMoviePreview(
+              () => fixtureHealth.read(userId),
+              statusFixture.destinationReferences,
+            ),
             canSearchMovieCatalogue: async () => {
               const scope = await lease.readArrReadScope(userId);
               return (
