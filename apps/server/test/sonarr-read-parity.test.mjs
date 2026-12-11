@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import {
+  createLocalArrReadFixture,
   createLocalArrQueueFixture,
   createLocalSonarrEpisodeFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
@@ -10,6 +11,7 @@ import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
+import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 
 test("the authenticated web and MCP handler share a read-only Sonarr projection", async () => {
@@ -186,17 +188,31 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
     await checkArrReadParity({
       kind: "radarr",
       read: createLocalRadarrMoviesReader({ port, key, basePath: "/compat" }),
+      readFilmWorks: (source) =>
+        createLocalArrReadFixture(
+          "Radarr",
+          (raw) => projectDemoRadarrWorks(source, raw),
+          { port, key, basePath: "/compat" },
+        )(),
       stop,
       populate: async () => {
-        library = [{ ...visible, overview: "Payload excluded from ArrPilot" }];
+        library = [
+          {
+            ...visible,
+            overview: "Payload excluded from ArrPilot",
+            minimumAvailability: "released",
+            digitalRelease: "2024-01-02",
+            physicalRelease: "2024-01-02",
+          },
+        ];
         return { movies: [visible] };
       },
     });
     // The three accessible snapshots (empty, populated, regranted) each
-    // cause four GETs; signed-out and revoked reads never call Radarr.
+    // cause six GETs; signed-out and revoked reads never call Radarr.
     assert.deepEqual(
       requests,
-      Array.from({ length: 12 }, () => ["GET", "/compat/api/v3/movie", key]),
+      Array.from({ length: 18 }, () => ["GET", "/compat/api/v3/movie", key]),
     );
   } finally {
     await stop();

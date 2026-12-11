@@ -5,8 +5,10 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import {
   demoMissingEpisodesPath,
+  demoMissingFilmsPath,
   demoMoviesPath,
   summarizeDemoMissingEpisodes,
+  summarizeDemoMissingFilms,
 } from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope } from "@arrpilot/security";
@@ -38,12 +40,14 @@ export async function checkArrReadParity({
   stop,
   populate,
   readEpisodes,
+  readFilmWorks,
   readQueue,
   preparePartialQueue,
 }) {
   assert.ok(kind === "sonarr" || kind === "radarr");
   assert.ok(kind === "sonarr" || readEpisodes === undefined);
   const isSonarr = kind === "sonarr";
+  assert.ok(!isSonarr || readFilmWorks === undefined);
   const sourceId = kind + "-main";
   const name = isSonarr ? "Isolated Sonarr" : "Isolated Radarr";
   const cataloguePath = isSonarr ? seriesPath : demoMoviesPath;
@@ -93,11 +97,11 @@ export async function checkArrReadParity({
     lease = result;
     login = createPrivateWebLogin(lease, vault.open);
 
-    async function readLibrary(subject) {
+    async function readLibrary(subject, load = read) {
       const current = await lease.readArrReadScope(subject);
       if (current === null) return null;
       if (!current.includes(sourceId)) return { sources: [] };
-      const library = await read().catch(() => null);
+      const library = await load().catch(() => null);
       const confirmed = await lease.readArrReadScope(subject);
       if (confirmed === null) return null;
       if (!confirmed.includes(sourceId)) return { sources: [] };
@@ -153,6 +157,29 @@ export async function checkArrReadParity({
         () => (queue === undefined ? "unavailable" : "observed"),
       );
     }
+    async function readMissingFilms(subject) {
+      let observations;
+      const library = await readLibrary(subject, async () => {
+        observations = await readFilmWorks(sourceId);
+        return observations.catalogue;
+      });
+      if (library === null) return null;
+      const facts = new Map(
+        observations?.copies.map((copy) => [
+          copy.media.id,
+          copy.releaseEvidence,
+        ]),
+      );
+      return summarizeDemoMissingFilms(
+        library,
+        asOf,
+        (source, id) => (source === sourceId ? facts.get(id) : undefined),
+        undefined,
+        undefined,
+        undefined,
+        () => "unavailable",
+      );
+    }
     let routes;
     server = createServer(
       (request, response) => void routes(request, response),
@@ -170,6 +197,7 @@ export async function checkArrReadParity({
         ? { readSeries: readCatalogue }
         : { readMovies: readCatalogue }),
       ...(readEpisodes === undefined ? {} : { readMissingEpisodes }),
+      ...(readFilmWorks === undefined ? {} : { readMissingFilms }),
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });
@@ -179,7 +207,9 @@ export async function checkArrReadParity({
       () => readLibrary(admin.id),
       undefined,
       undefined,
-      undefined,
+      readFilmWorks === undefined
+        ? undefined
+        : () => readMissingFilms(admin.id),
       readEpisodes === undefined
         ? undefined
         : () => readMissingEpisodes(admin.id),
@@ -190,7 +220,11 @@ export async function checkArrReadParity({
         signal: globalThis.AbortSignal.timeout(6000),
         ...options,
       });
-    for (const path of [libraryPath, cataloguePath]) {
+    for (const path of [
+      libraryPath,
+      cataloguePath,
+      ...(readFilmWorks === undefined ? [] : [demoMissingFilmsPath]),
+    ]) {
       const signedOut = await request(path);
       assert.equal(signedOut.status, 401);
       await signedOut.body?.cancel();
@@ -298,8 +332,48 @@ export async function checkArrReadParity({
       );
       assertSnapshot(snapshot);
     }
+    async function verifyMissingFilms(status, film) {
+      const response = await web(demoMissingFilmsPath);
+      assert.equal(response.status, 200);
+      const snapshot = await response.json();
+      assert.deepEqual(
+        (await tool("list_demo_missing_films")).structuredContent,
+        snapshot,
+      );
+      assert.deepEqual(
+        snapshot.sources,
+        status === "revoked"
+          ? []
+          : [
+              {
+                id: sourceId,
+                status,
+                ...(status === "available"
+                  ? { queueObservation: "unavailable" }
+                  : {}),
+              },
+            ],
+      );
+      assert.deepEqual(
+        snapshot.rows,
+        film === undefined
+          ? []
+          : [
+              {
+                source: sourceId,
+                film,
+                genres: null,
+                state: "transfer-unknown",
+                minimum: "released",
+                eligibleOn: "2024-01-02",
+                dateSources: ["digital", "physical"],
+              },
+            ],
+      );
+    }
     let library = isSonarr ? { series: [] } : { movies: [] };
     await verifyAvailable(library);
+    if (readFilmWorks !== undefined) await verifyMissingFilms("available");
     if (populate !== undefined) {
       library = await populate();
       assert.equal(
@@ -308,6 +382,8 @@ export async function checkArrReadParity({
         "The fixture must produce one expected row",
       );
       await verifyAvailable(library);
+      if (readFilmWorks !== undefined)
+        await verifyMissingFilms("available", library.movies[0]);
       if (readEpisodes !== undefined) {
         const series = library.series[0];
         const verifyEpisodeWithoutFile = (queueObservation) =>
@@ -365,6 +441,7 @@ export async function checkArrReadParity({
       revoke();
       await verifyLibrary({ sources: [] });
       await verifyNoCatalogue();
+      if (readFilmWorks !== undefined) await verifyMissingFilms("revoked");
       if (readEpisodes !== undefined)
         await verifyEpisodes(({ sources, seriesStates, rows }) => {
           assert.deepEqual(sources, []);
@@ -379,6 +456,8 @@ export async function checkArrReadParity({
           .run(admin.id, sourceId),
       );
       await verifyAvailable(library);
+      if (readFilmWorks !== undefined)
+        await verifyMissingFilms("available", library.movies[0]);
     }
 
     await stop();
@@ -386,6 +465,7 @@ export async function checkArrReadParity({
       sources: [{ id: sourceId, kind, status: "unavailable" }],
     });
     await verifyNoCatalogue();
+    if (readFilmWorks !== undefined) await verifyMissingFilms("unavailable");
     revoke();
     await verifyLibrary({ sources: [] });
   } finally {

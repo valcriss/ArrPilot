@@ -1,4 +1,5 @@
 import {
+  createLocalArrReadFixture,
   createLocalArrQueueFixture,
   createLocalRadarrNativeProfileFixture,
   createLocalSonarrEpisodeFixture,
@@ -21,6 +22,7 @@ import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-rada
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
+import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 
 async function requireIsolation() {
@@ -362,6 +364,12 @@ async function run(kind, binary, version) {
       await checkArrReadParity({
         kind,
         read,
+        readFilmWorks: (source) =>
+          createLocalArrReadFixture(
+            "Radarr",
+            (raw) => projectDemoRadarrWorks(source, raw),
+            { port, key, basePath: "/compat" },
+          )(),
         stop: () => stopChild(child),
         populate: async () => {
           await stopChild(child);
