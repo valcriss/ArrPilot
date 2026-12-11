@@ -529,11 +529,15 @@ async function runSingle(kind, binary, version) {
             )(),
           stop,
           prepareFilmMetadata: addFilmMetadata,
-          readFilmResolution: async (movieId) => {
+          readFilmResolution: async (movieId, reject) => {
             const file = await createLocalRadarrMovieFileFixture(
               movieId,
               (raw) => projectDemoRadarrFile(movieId, raw),
-              { port, key, basePath: "/compat" },
+              {
+                port,
+                key: reject ? "invalid-test-key-not-from-user" : key,
+                basePath: "/compat",
+              },
             )();
             return file.resolution;
           },

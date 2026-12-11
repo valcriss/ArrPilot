@@ -102,3 +102,6 @@ le banc ajoute une seule ligne de métadonnées fictives à sa base SQLite jetab
 la relit. Le Web et le MCP doivent associer la résolution déclarée (1080p) au même film,
 sans le compter comme manquant, et ne plus la montrer après retrait du droit. Le chemin
 fictif ne désigne aucun fichier créé ; la résolution n’est pas une mesure du contenu.
+Si seule la lecture de la liste de fichiers est refusée, les deux interfaces gardent ce
+film présent et affichent une qualité inconnue, sans réutiliser le 1080p précédent. La
+lecture suivante avec la bonne clé de test retrouve le 1080p déclaré.
