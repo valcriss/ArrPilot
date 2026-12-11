@@ -480,3 +480,55 @@ test("the catalogue readers enforce the projected field types without exposing e
     }
   }
 });
+
+test("episode and queue projections keep verified absence distinct from uncertainty", () => {
+  const episode = {
+    id: 2,
+    seriesId: 21,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    monitored: true,
+    hasFile: false,
+  };
+  const [missing] = projectDemoSonarrEpisodes(21, [episode]);
+  assert.equal(missing.monitored, true);
+  assert.equal(missing.hasFile, false);
+  assert.deepEqual(projectDemoSonarrEpisodes(21, []), []);
+  assert.equal(
+    projectDemoSonarrEpisodes(21, [{ ...episode, seriesId: 22 }]),
+    null,
+  );
+  assert.equal(
+    projectDemoSonarrEpisodes(21, [{ ...episode, hasFile: "false" }]),
+    null,
+  );
+  for (const [kind, binding, expected] of [
+    ["sonarr", { seriesId: 21, episodeId: 2 }, "21:2"],
+    ["radarr", { movieId: 21 }, "21"],
+  ]) {
+    const empty = { page: 1, pageSize: 25, totalRecords: 0, records: [] };
+    const download = { id: 7, status: "downloading", ...binding };
+    const active = { ...empty, totalRecords: 1, records: [download] };
+    assert.deepEqual(projectDemoArrQueue(kind, empty), new Set());
+    assert.deepEqual(projectDemoArrQueue(kind, active), new Set([expected]));
+    assert.equal(
+      projectDemoArrQueue(kind, { ...active, totalRecords: 2 }),
+      null,
+    );
+    assert.equal(
+      projectDemoArrQueue(kind, {
+        ...active,
+        records: [{ id: 7, status: "downloading" }],
+      }),
+      null,
+    );
+    assert.equal(
+      projectDemoArrQueue(kind, {
+        ...active,
+        records: [{ ...download, status: "unknownNewState" }],
+      }),
+      null,
+    );
+    assert.equal(projectDemoArrQueue(kind, { ...empty, records: null }), null);
+  }
+});

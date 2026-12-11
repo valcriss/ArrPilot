@@ -26,6 +26,53 @@
           "year": "integer",
           "monitored": "boolean"
         }
+      },
+      "episodes": {
+        "path": "/api/v3/episode",
+        "itemSchema": "EpisodeResource",
+        "fields": {
+          "id": "integer",
+          "seriesId": "integer",
+          "seasonNumber": "integer",
+          "episodeNumber": "integer",
+          "monitored": "boolean",
+          "hasFile": "boolean",
+          "airDate": "string",
+          "airDateUtc": "string",
+          "finaleType": "string"
+        }
+      },
+      "queue": {
+        "path": "/api/v3/queue",
+        "pageSchema": "QueueResourcePagingResource",
+        "itemSchema": "QueueResource",
+        "pageFields": {
+          "page": "integer",
+          "pageSize": "integer",
+          "totalRecords": "integer",
+          "records": "array"
+        },
+        "itemFields": {
+          "id": "integer",
+          "seriesId": "integer",
+          "episodeId": "integer"
+        },
+        "states": {
+          "status": {
+            "schema": "QueueStatus",
+            "values": ["completed", "downloading", "failed"]
+          },
+          "trackedDownloadState": {
+            "schema": "TrackedDownloadState",
+            "values": [
+              "downloading",
+              "failed",
+              "importPending",
+              "imported",
+              "importing"
+            ]
+          }
+        }
       }
     },
     "radarr": {
@@ -53,6 +100,37 @@
           "year": "integer",
           "monitored": "boolean",
           "hasFile": "boolean"
+        }
+      },
+      "queue": {
+        "path": "/api/v3/queue",
+        "pageSchema": "QueueResourcePagingResource",
+        "itemSchema": "QueueResource",
+        "pageFields": {
+          "page": "integer",
+          "pageSize": "integer",
+          "totalRecords": "integer",
+          "records": "array"
+        },
+        "itemFields": {
+          "id": "integer",
+          "movieId": "integer"
+        },
+        "states": {
+          "status": {
+            "schema": "QueueStatus",
+            "values": ["completed", "downloading", "failed"]
+          },
+          "trackedDownloadState": {
+            "schema": "TrackedDownloadState",
+            "values": [
+              "downloading",
+              "failed",
+              "importPending",
+              "imported",
+              "importing"
+            ]
+          }
         }
       }
     }
