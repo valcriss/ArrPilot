@@ -5,6 +5,8 @@ export const localArrDraftApiPath = "/api/v1/demo/instance-drafts";
 export const localArrDraftProbePath =
   "/api/v1/demo/instance-drafts/test-connection";
 
+export const localArrDraftRenamePath = "/api/v1/demo/instance-drafts/rename";
+
 export const localDemoObserverAccessPath = "/api/v1/demo/observer-access";
 
 const script = `
@@ -153,6 +155,75 @@ async function loadAccess() {
   if (!result.ok) throw new Error("unavailable");
   showAccess((await result.json()).items);
 }
+const renameStatus = document.querySelector("#rename-status");
+let renameBusy = false;
+function attachRename(row, item) {
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.textContent = "Renommer";
+  edit.setAttribute("aria-label", "Renommer : " + item.name);
+  const renameForm = document.createElement("form");
+  renameForm.hidden = true;
+  const label = document.createElement("label");
+  label.textContent = "Nouveau nom";
+  const input = document.createElement("input");
+  input.value = item.name;
+  input.maxLength = 120;
+  input.required = true;
+  label.append(input);
+  const submitRename = document.createElement("button");
+  submitRename.type = "submit";
+  submitRename.textContent = "Enregistrer le nom";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Annuler";
+  edit.addEventListener("click", () => {
+    renameStatus.textContent = "";
+    edit.hidden = true;
+    renameForm.hidden = false;
+    input.focus();
+    input.select();
+  });
+  cancel.addEventListener("click", () => {
+    input.value = item.name;
+    renameForm.hidden = true;
+    edit.hidden = false;
+    edit.focus();
+  });
+  renameForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (renameBusy || !csrf || !input.value.trim()) return;
+    renameBusy = true;
+    submitRename.disabled = true;
+    cancel.disabled = true;
+    try {
+      const response = await fetch("${localArrDraftRenamePath}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({
+          draftId: item.id, expectedName: item.name, name: input.value.trim(),
+        }),
+      });
+      if (response.status === 204 || response.status === 409) {
+        await load();
+        renameStatus.textContent = response.status === 204
+          ? "Nom du brouillon mis à jour."
+          : "Le brouillon a changé. Vérifie le nom affiché avant de réessayer.";
+        renameStatus.focus();
+      } else {
+        renameStatus.textContent = "Nom non enregistré. Vérifie le nom ou recharge la page.";
+      }
+    } catch {
+      renameStatus.textContent = "Résultat non confirmé. Recharge la page pour relire le brouillon.";
+    } finally {
+      submitRename.disabled = false;
+      cancel.disabled = false;
+      renameBusy = false;
+    }
+  });
+  renameForm.append(label, submitRename, cancel);
+  row.append(document.createElement("br"), edit, renameForm);
+}
 async function load() {
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
   if (!result.ok) throw new Error("unavailable");
@@ -186,6 +257,7 @@ async function load() {
       controls.append(button, output);
       row.append(controls);
     }
+    if (payload.canRename) attachRename(row, item);
     rows.append(row);
   }
   accessSection.hidden = !payload.fixtureObserverAccessAvailable;
@@ -382,7 +454,7 @@ export const localArrDraftPage = `<!doctype html>
 </section>
 <h2>Brouillons enregistrés</h2>
 <p>L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.</p>
-<p id="summary"></p><ul id="draft-rows"></ul>
+<p id="summary"></p><p id="rename-status" role="status" tabindex="-1"></p><ul id="draft-rows"></ul>
 <section id="observer-access" hidden>
 <h2>Accès de l’observateur de démonstration</h2>
 <p>Ces droits sont en lecture seule et ne concernent que les sources fictives de cette session.</p>

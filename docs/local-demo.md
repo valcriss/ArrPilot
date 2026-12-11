@@ -407,7 +407,10 @@ ni les scénarios avec plusieurs instances d’un même type.
 Le lien **Configurer une instance** ouvre un écran local réservé à
 l’administrateur connecté avec le second facteur. Il permet de créer un
 brouillon Sonarr/Radarr, de relire son nom et son adresse, et de voir si une
-clé a été enregistrée. La valeur de la clé n’est jamais renvoyée. Utiliser
+clé a été enregistrée. Le bouton **Renommer** change uniquement le nom du
+brouillon, sans toucher à son adresse, à sa clé ou à ses réglages de démo.
+Si un autre onglet change déjà le nom, la page relit la nouvelle valeur
+au lieu de l’écraser. La valeur de la clé n’est jamais renvoyée. Utiliser
 uniquement une adresse et une clé fictives : l’écran n’essaie pas de les
 joindre et ne permet pas l’activation. Les brouillons restent absents de la
 médiathèque et du MCP.

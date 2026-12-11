@@ -58,6 +58,7 @@ import {
   localArrDraftPage,
   localArrDraftPagePath,
   localArrDraftProbePath,
+  localArrDraftRenamePath,
   localArrDraftPagePolicy,
 } from "./local-arr-draft-page.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
@@ -133,6 +134,11 @@ type DemoAccessRow = Readonly<{ id: string; label: string; allowed: boolean }>;
 const productInput = z.enum(["sonarr", "radarr"]);
 const demoReference = z.number().int().positive().max(2_147_483_647);
 const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
+const renameDraftInput = z.strictObject({
+  draftId: demoDraftId,
+  expectedName: z.string().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
+});
 const probeInput = z.union([
   z.strictObject({ action: z.literal("readiness"), draftId: demoDraftId }),
   z.strictObject({ kind: productInput }),
@@ -273,6 +279,10 @@ export function createLocalWebLoginRoutes(
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
+      rename?: (
+        userId: string,
+        value: z.infer<typeof renameDraftInput>,
+      ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
       saveDemoDefaults?: (
         userId: string,
         value: Readonly<{
@@ -737,9 +747,13 @@ export function createLocalWebLoginRoutes(
       if (
         drafts !== undefined &&
         (request.url === localArrDraftApiPath ||
-          request.url === localArrDraftProbePath)
+          request.url === localArrDraftProbePath ||
+          request.url === localArrDraftRenamePath)
       ) {
         const testing = request.url === localArrDraftProbePath;
+        const renaming = request.url === localArrDraftRenamePath;
+        if (renaming && (!drafts.rename || request.method !== "POST"))
+          return reply(response, 404);
         if (testing && (!drafts.probe || request.method !== "POST"))
           return reply(response, 404);
         if (request.method !== "GET" && request.method !== "POST")
@@ -764,6 +778,7 @@ export function createLocalWebLoginRoutes(
             truncated: data.truncated,
             probeAvailable: drafts.probe !== undefined,
             fixtureObserverAccessAvailable: fixtureObserverAccess !== undefined,
+            canRename: drafts.rename !== undefined,
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
@@ -775,6 +790,32 @@ export function createLocalWebLoginRoutes(
           !matchesDraftCsrf(request.rawHeaders, csrf)
         )
           return reply(response, 403);
+        if (renaming && drafts.rename !== undefined) {
+          const input = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            2048,
+            renameDraftInput,
+          );
+          if (input.kind !== "ok")
+            return reply(response, bodyStatus(input.kind));
+          if (response.destroyed) return;
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          if (response.destroyed) return;
+          const result = await drafts.rename(session.userId, input.value);
+          const code =
+            result === "changed"
+              ? 204
+              : result === "forbidden"
+                ? 403
+                : result === "stale"
+                  ? 409
+                  : result === "invalid"
+                    ? 400
+                    : 503;
+          return reply(response, code);
+        }
         if (testing && drafts.probe !== undefined) {
           const input = await readBoundedLocalJson(
             request.rawHeaders,

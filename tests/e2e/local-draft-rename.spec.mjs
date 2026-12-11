@@ -1,0 +1,131 @@
+import process from "node:process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { expect, test } from "@playwright/test";
+
+const script = "apps/server/test/local-demo-harness.mjs";
+
+test("an administrator can rename a local draft without changing other settings", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const child = spawn(process.execPath, [script], {
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  let observerContext;
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const draftApi = demo.url + "/api/v1/demo/instance-drafts";
+    const renamePath = draftApi + "/rename";
+    async function login(target, user) {
+      await target.goto(demo.url);
+      await target.getByLabel("Adresse e-mail").fill(user.email);
+      await target.getByLabel("Mot de passe").fill(user.password);
+      await target.getByRole("button", { name: "Continuer" }).click();
+      const totp = target.getByLabel("Code de vérification");
+      await expect(totp).toBeVisible();
+      await totp.fill(
+        execFileSync(process.execPath, [script, "--code"], {
+          encoding: "utf8",
+        }).trim(),
+      );
+      await target.getByRole("button", { name: "Continuer" }).click();
+      await expect(target).toHaveURL(demo.url + "/");
+    }
+    await login(page, demo);
+    const { csrf } = await (await page.request.get(draftApi)).json();
+    const headers = { Origin: demo.url, "X-ArrPilot-Csrf": csrf };
+    const draftName = "Films de recette";
+    const created = await page.request.post(draftApi, {
+      headers,
+      data: {
+        kind: "radarr",
+        name: draftName,
+        apiKey: "fixture-not-a-real-key",
+        baseUrl: "https://radarr.example.invalid/arr/",
+      },
+    });
+    expect(created.status()).toBe(201);
+    const { id: draftId } = await created.json();
+    const saved = await page.request.post(draftApi + "/test-connection", {
+      headers,
+      data: { draftId, kind: "radarr", profileId: 21, folderId: 42 },
+    });
+    expect(saved.status()).toBe(200);
+    const before = await (await page.request.get(draftApi)).json();
+    const renameData = {
+      draftId,
+      expectedName: draftName,
+      name: "Films famille",
+    };
+    expect(
+      (await request.post(renamePath, { data: renameData })).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(renamePath, {
+          headers: { Origin: demo.url },
+          data: renameData,
+        })
+      ).status(),
+    ).toBe(403);
+    await page.goto(demo.url + "/configuration/instances");
+    const edit = page.getByRole("button", { name: "Renommer : " + draftName });
+    await edit.click();
+    await page.getByLabel("Nouveau nom").fill("Ne pas enregistrer");
+    await page
+      .locator("#draft-rows")
+      .getByRole("button", { name: "Annuler" })
+      .click();
+    await expect(edit).toBeVisible();
+    await edit.click();
+    await page.getByLabel("Nouveau nom").fill(" Films famille ");
+    await page.getByRole("button", { name: "Enregistrer le nom" }).click();
+    await expect(page.getByText("Nom du brouillon mis à jour.")).toBeVisible();
+    expect(
+      (
+        await page.request.post(renamePath, {
+          headers,
+          data: { ...renameData, apiKey: "not-allowed" },
+        })
+      ).status(),
+    ).toBe(400);
+    expect(
+      (
+        await page.request.post(renamePath, {
+          headers,
+          data: { ...renameData, name: "Nom obsolète" },
+        })
+      ).status(),
+    ).toBe(409);
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Renommer : Films famille" }),
+    ).toBeVisible();
+    const renamed = await (await page.request.get(draftApi)).json();
+    expect(renamed.items).toStrictEqual([
+      { ...before.items[0], name: "Films famille" },
+    ]);
+    observerContext = await browser.newContext();
+    const observer = await observerContext.newPage();
+    await login(observer, demo.fixtureObserver);
+    expect(
+      (
+        await observer.request.post(renamePath, { headers, data: renameData })
+      ).status(),
+    ).toBe(403);
+  } finally {
+    await observerContext?.close();
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
+  }
+});
