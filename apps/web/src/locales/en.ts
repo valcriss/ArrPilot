@@ -168,6 +168,11 @@ export default {
   demoDestinationCatalogLoading: "Reading test profiles and root folders…",
   demoDestinationCatalogUnavailable:
     "Could not read the profiles and root folders for this test instance.",
+  demoDestinationCatalogRetry: "Retry reading settings",
+  demoDestinationNoProfiles: "No quality profiles configured",
+  demoDestinationNoFolders: "No root folders configured",
+  demoDestinationSettingsIncomplete:
+    "A quality profile and a root folder are needed to complete this preview.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",
