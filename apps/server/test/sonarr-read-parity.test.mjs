@@ -405,3 +405,78 @@ test("two local HTTP sources remain independent in the Web and MCP", async () =>
     await sonarr.stop();
   }
 });
+
+test("the catalogue readers enforce the projected field types without exposing extra fields", async () => {
+  const common = {
+    id: 21,
+    title: "Catalogue fictif",
+    year: 2024,
+    monitored: false,
+  };
+  const cases = [
+    {
+      kind: "sonarr",
+      bucket: "series",
+      row: common,
+      createReader: createLocalSonarrSeriesReader,
+    },
+    {
+      kind: "radarr",
+      bucket: "movies",
+      row: { ...common, hasFile: false },
+      createReader: createLocalRadarrMoviesReader,
+    },
+  ];
+  for (const { kind, bucket, row, createReader } of cases) {
+    const { path, fields } = queryContract.sources[kind].catalogue;
+    assert.deepEqual(Object.keys(fields).sort(), Object.keys(row).sort(), kind);
+    const key = "test-catalogue-" + kind;
+    const unavailable =
+      kind === "sonarr"
+        ? "Local Sonarr series unavailable"
+        : "Local Radarr movies unavailable";
+    let payload = [{ ...row, overview: "Excluded from the projection" }];
+    const fixture = await openCatalogueFixture(
+      "/compat" + path,
+      key,
+      () => payload,
+    );
+    try {
+      const read = createReader({
+        port: fixture.port,
+        key,
+        basePath: "/compat",
+      });
+      assert.deepEqual(await read(), { [bucket]: [row] });
+      payload = { results: [row] };
+      await assert.rejects(
+        read,
+        { message: unavailable },
+        kind + " rejects a non-array response",
+      );
+      for (const field of Object.keys(row)) {
+        const incomplete = { ...row };
+        delete incomplete[field];
+        payload = [incomplete];
+        await assert.rejects(
+          read,
+          { message: unavailable },
+          kind + " missing " + field,
+        );
+        payload = [
+          {
+            ...row,
+            [field]: typeof row[field] === "string" ? 42 : String(row[field]),
+          },
+        ];
+        await assert.rejects(
+          read,
+          { message: unavailable },
+          kind + " wrong type for " + field,
+        );
+      }
+    } finally {
+      await fixture.stop();
+    }
+  }
+});

@@ -16,6 +16,16 @@
       "integerQuery": {
         "/api/v3/episode": ["seriesId"],
         "/api/v3/queue": ["page", "pageSize"]
+      },
+      "catalogue": {
+        "path": "/api/v3/series",
+        "itemSchema": "SeriesResource",
+        "fields": {
+          "id": "integer",
+          "title": "string",
+          "year": "integer",
+          "monitored": "boolean"
+        }
       }
     },
     "radarr": {
@@ -33,6 +43,17 @@
       ],
       "integerQuery": {
         "/api/v3/queue": ["page", "pageSize"]
+      },
+      "catalogue": {
+        "path": "/api/v3/movie",
+        "itemSchema": "MovieResource",
+        "fields": {
+          "id": "integer",
+          "title": "string",
+          "year": "integer",
+          "monitored": "boolean",
+          "hasFile": "boolean"
+        }
       }
     }
   }

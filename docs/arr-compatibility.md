@@ -58,3 +58,10 @@ Pour les lectures qui utilisent des paramètres de requête, le relevé couvre �
 relecture des originaux vérifie que ces paramètres sont déclarés dans la requête et de
 type entier ; la recette HTTP locale vérifie les noms et les valeurs effectivement émis.
 Cela ne valide pas les paramètres que l’adaptateur n’utilise pas.
+
+Le relevé couvre aussi les tableaux JSON des catalogues et les types des champs utilisés
+par ArrPilot : `id`, `title`, `year` et `monitored` pour les séries et les films,
+plus `hasFile` pour les films. Les fixtures locales vérifient qu’un champ de cette
+projection manquant ou mal typé rend la lecture indisponible, tandis qu’un champ
+supplémentaire est ignoré. Ce sont des exigences d’ArrPilot, pas une affirmation que
+les spécifications officielles rendent tous ces champs obligatoires.
