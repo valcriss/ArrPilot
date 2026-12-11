@@ -65,3 +65,9 @@ plus `hasFile` pour les films. Les fixtures locales vérifient qu’un champ de 
 projection manquant ou mal typé rend la lecture indisponible, tandis qu’un champ
 supplémentaire est ignoré. Ce sont des exigences d’ArrPilot, pas une affirmation que
 les spécifications officielles rendent tous ces champs obligatoires.
+
+Le même contrôle couvre le tableau des épisodes Sonarr, ainsi que la page et les lignes
+des files Sonarr et Radarr. Il vérifie les champs et états utilisés par le lecteur, pas
+tous ceux décrits par OpenAPI. Une file complète et vide confirme l’absence de transfert ;
+une file partielle, un état inconnu ou un transfert sans identifiant exploitable ne permet
+pas cette conclusion. Les tests ne déclenchent aucun transfert.

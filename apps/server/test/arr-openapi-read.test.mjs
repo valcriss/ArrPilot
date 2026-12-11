@@ -30,6 +30,18 @@ function compareMatrix(coverage, snapshot) {
     assert.equal(new Set(paths).size, paths.length, "Duplicate read path");
     assert.deepEqual(source.get200, paths.sort(), kind + " GET coverage drift");
     assert.ok(
+      paths.includes(source.queue.path),
+      "Queue path not in GET coverage",
+    );
+    if (kind === "sonarr") {
+      assert.ok(
+        paths.includes(source.episodes.path),
+        "Episode path not in GET coverage",
+      );
+    } else {
+      assert.equal(source.episodes, undefined);
+    }
+    assert.ok(
       paths.includes(source.catalogue.path),
       "Catalogue path not in GET coverage",
     );
@@ -74,6 +86,9 @@ function compareOriginal(bytes, source) {
       "GET 200 missing: " + path,
     );
   }
+  if (source.episodes !== undefined)
+    compareCatalogue(document, source.episodes);
+  if (source.queue !== undefined) compareQueue(document, source.queue);
   if (source.catalogue !== undefined)
     compareCatalogue(document, source.catalogue);
   for (const [path, names] of Object.entries(source.integerQuery)) {
@@ -118,6 +133,62 @@ function compareCatalogue(document, { path, itemSchema, fields }) {
       type,
       path + " catalogue field type changed: " + name,
     );
+  }
+}
+
+function compareQueue(
+  document,
+  { path, pageSchema, itemSchema, pageFields, itemFields, states },
+) {
+  const shape =
+    document.paths?.[path]?.get?.responses?.["200"]?.content?.[
+      "application/json"
+    ]?.schema;
+  const schemas = document.components?.schemas;
+  assert.equal(
+    shape?.$ref,
+    "#/components/schemas/" + pageSchema,
+    "Queue page schema changed",
+  );
+  const page = schemas?.[pageSchema]?.properties;
+  for (const [field, type] of Object.entries(pageFields)) {
+    assert.equal(
+      page?.[field]?.type,
+      type,
+      "Queue page field missing or type changed: " + field,
+    );
+  }
+  assert.equal(
+    page?.records?.items?.$ref,
+    "#/components/schemas/" + itemSchema,
+    "Queue item schema changed",
+  );
+  const item = schemas?.[itemSchema]?.properties;
+  for (const [field, type] of Object.entries(itemFields)) {
+    assert.equal(
+      item?.[field]?.type,
+      type,
+      "Queue item field missing or type changed: " + field,
+    );
+  }
+  for (const [field, { schema, values }] of Object.entries(states)) {
+    assert.equal(
+      item?.[field]?.$ref,
+      "#/components/schemas/" + schema,
+      "Queue state reference changed: " + field,
+    );
+    const definition = schemas?.[schema];
+    assert.equal(
+      definition?.type,
+      "string",
+      "Queue state type changed: " + field,
+    );
+    for (const value of values) {
+      assert.ok(
+        Array.isArray(definition.enum) && definition.enum.includes(value),
+        "Queue state missing: " + field + " " + value,
+      );
+    }
   }
 }
 
@@ -234,6 +305,52 @@ test("catalogue replay detects a changed array, reference, field or type", () =>
     () => compareCatalogue(original, catalogue),
     /field missing: id/u,
   );
+});
+
+test("queue replay checks page completeness fields and only the states the reader uses", () => {
+  const path = "/api/v3/queue";
+  const page = {
+    totalRecords: { type: "integer" },
+    records: { type: "array", items: { $ref: "#/components/schemas/Item" } },
+  };
+  const content = {
+    "application/json": { schema: { $ref: "#/components/schemas/Page" } },
+  };
+  const doc = {
+    paths: { [path]: { get: { responses: { 200: { content } } } } },
+    components: {
+      schemas: {
+        Page: { properties: page },
+        Item: {
+          properties: {
+            id: { type: "integer" },
+            state: { $ref: "#/components/schemas/State" },
+          },
+        },
+        State: { type: "string", enum: ["done", "unknownNewState"] },
+      },
+    },
+  };
+  const source = {
+    path,
+    pageSchema: "Page",
+    itemSchema: "Item",
+    pageFields: { totalRecords: "integer", records: "array" },
+    itemFields: { id: "integer" },
+    states: { state: { schema: "State", values: ["done"] } },
+  };
+  compareQueue(doc, source);
+  page.totalRecords.type = "string";
+  assert.throws(
+    () => compareQueue(doc, source),
+    /page field missing or type changed: totalRecords/u,
+  );
+  page.totalRecords.type = "integer";
+  page.records.items.$ref = "#/components/schemas/Other";
+  assert.throws(() => compareQueue(doc, source), /item schema changed/u);
+  page.records.items.$ref = "#/components/schemas/Item";
+  doc.components.schemas.State.enum = ["unknownNewState"];
+  assert.throws(() => compareQueue(doc, source), /state missing: state done/u);
 });
 
 const sonarr = process.env.ARR_SONARR_OPENAPI;
