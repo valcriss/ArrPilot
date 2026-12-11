@@ -136,6 +136,14 @@ choix manquants. Profil et dossier peuvent être renseignés par un défaut
 autorisé ; mode et seuil restent des choix explicites. Quand tout est
 renseigné, le bilan reste `consultative-only`. Il ne permet aucun ajout.
 
+La section « Étiquettes facultatives » montre uniquement les étiquettes
+fictives de la destination choisie. Rien n’est présélectionné ; changer
+d’instance ou de film efface le choix. Le MCP expose le catalogue et l’état
+dans `tagPreview`. Pour prévisualiser une sélection, `tagChoice` contient
+la source d’origine et des IDs uniques issus de sa liste. Une liste vide
+n’est pas une source indisponible et laisser les étiquettes de côté ne
+bloque pas le bilan. Aucun ajout ni création d’étiquette n’est effectué.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

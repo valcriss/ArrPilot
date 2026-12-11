@@ -632,6 +632,13 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             intent: null,
             minimumAvailability: null,
             registration: { state: "not-registered" },
+            tagPreview: {
+              state: "not-requested",
+              options: [
+                { id: 81, label: "Découverte" },
+                { id: 82, label: "À revoir" },
+              ],
+            },
             summary: {
               state: "missing-choices",
               missing: ["intent", "minimumAvailability"],
@@ -1016,8 +1023,13 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         .getByRole("radio", { name: "Un ciel de papier (2025)" })
         .check();
       const destination = panel.getByLabel("Instance demandée");
-      const previewAs = (token, source) =>
-        readMcp(request, demo, token, previewTool, { movieId, source });
+      const requestedTags = [{ id: 81, label: "Découverte" }];
+      const previewAs = (token, source, tagChoice) =>
+        readMcp(request, demo, token, previewTool, {
+          movieId,
+          source,
+          ...(tagChoice === undefined ? {} : { tagChoice }),
+        });
       const registrationUrl = (source) =>
         demo.url +
         registrationPath +
@@ -1038,6 +1050,50 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         "Ce film est déjà enregistré ici. Aucun nouvel ajout n’est proposé.",
       );
       expect(main.summary).toEqual({ state: "already-registered" });
+      const tags = panel.getByRole("group", {
+        name: "Étiquettes facultatives",
+      });
+      const tag = tags.getByRole("checkbox", { name: "Découverte" });
+      await expect(tag).toBeVisible();
+      await expect(tag).not.toBeChecked();
+      await expect(tags.getByText("Aucune étiquette demandée.")).toBeVisible();
+      await tag.check();
+      await expect(
+        tags.getByText("Étiquettes retenues dans l’aperçu : Découverte."),
+      ).toBeVisible();
+      expect(
+        (
+          await previewAs(demo.fixtureMcpToken, "radarr-main", {
+            source: "radarr-main",
+            ids: [81],
+          })
+        ).preview.tagPreview,
+      ).toEqual({
+        ...main.tagPreview,
+        state: "selected",
+        selected: requestedTags,
+      });
+      expect(
+        (
+          await previewAs(demo.fixtureMcpToken, "radarr-main", {
+            source: "radarr-main",
+            ids: [99],
+          })
+        ).preview.tagPreview,
+      ).toEqual({ ...main.tagPreview, state: "unknown-tag" });
+      const duplicate = await callMcp(
+        request,
+        demo,
+        demo.fixtureMcpToken,
+        previewTool,
+        {
+          movieId,
+          source: "radarr-main",
+          tagChoice: { source: "radarr-main", ids: [81, 81] },
+        },
+      );
+      expect(duplicate.isError).toBe(true);
+      expect(duplicate.structuredContent).toBeUndefined();
       expect(main.registration).toEqual({
         state: "registered",
         hasFile: false,
@@ -1061,6 +1117,33 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
           .registration,
       ).toEqual({ state: "not-registered" });
 
+      await expect(tag).toHaveCount(0);
+      await expect(
+        tags.getByText(
+          "Aucune étiquette proposée par cette destination de démo.",
+        ),
+      ).toBeVisible();
+      const misplaced = (
+        await previewAs(demo.fixtureMcpToken, "radarr-west", {
+          source: "radarr-main",
+          ids: [81],
+        })
+      ).preview;
+      expect(misplaced.tagPreview).toEqual({
+        state: "wrong-destination",
+        options: [],
+      });
+      expect(misplaced.summary).toEqual({ state: "tag-choice-unresolved" });
+      await destination.selectOption("radarr-main");
+      await expect(tag).toBeVisible();
+      await expect(tag).not.toBeChecked();
+      await destination.selectOption("radarr-west");
+
+      await expect(
+        tags.getByText(
+          "Aucune étiquette proposée par cette destination de démo.",
+        ),
+      ).toBeVisible();
       const healthUrl = demo.url + "/api/v1/demo/library/health";
       const { refreshToken } = await (await page.request.get(healthUrl)).json();
       async function changeHealth(scenario) {
@@ -1072,6 +1155,13 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       }
       await changeHealth("failure");
       try {
+        expect(
+          (
+            await page.request.get(
+              demo.url + "/api/v1/demo/movie-tags?source=radarr-west",
+            )
+          ).status(),
+        ).toBe(503);
         await panel
           .getByRole("button", {
             name: "Revérifier le film dans cette destination",
@@ -1086,6 +1176,9 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         await expect(summary.getByRole("status")).toHaveText(
           "Le contrôle du doublon n’a pas abouti.",
         );
+        await expect(
+          tags.getByText("Liste des étiquettes indisponible."),
+        ).toBeVisible();
         const unavailable = (
           await previewAs(demo.fixtureMcpToken, "radarr-west")
         ).preview;
@@ -1114,6 +1207,20 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       await grant(true);
       try {
         expect(
+          (
+            await observer.request.get(
+              demo.url + "/api/v1/demo/movie-tags?source=radarr-main",
+            )
+          ).status(),
+        ).toBe(200);
+        expect(
+          (
+            await observer.request.get(
+              demo.url + "/api/v1/demo/movie-tags?source=radarr-west",
+            )
+          ).status(),
+        ).toBe(404);
+        expect(
           await (
             await observer.request.get(registrationUrl("radarr-main"))
           ).json(),
@@ -1130,6 +1237,13 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       }
       expect(
         (await observer.request.get(registrationUrl("radarr-main"))).status(),
+      ).toBe(404);
+      expect(
+        (
+          await observer.request.get(
+            demo.url + "/api/v1/demo/movie-tags?source=radarr-main",
+          )
+        ).status(),
       ).toBe(404);
       expect(
         (await previewAs(demo.fixtureObserver.mcpToken, "radarr-main")).preview,

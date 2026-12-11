@@ -275,6 +275,13 @@ export {
   type DemoMovieSettingsFacts,
 } from "./demo-movie-summary.js";
 export {
+  demoMovieTagsPath,
+  maxDemoMovieTags,
+  readDemoMovieTagCatalogue,
+  previewDemoMovieTags,
+  type DemoMovieTagChoice,
+} from "./demo-movie-tags.js";
+export {
   demoMovieIntents,
   describeDemoMovieIntent,
   type DemoMovieIntent,

@@ -4,6 +4,8 @@ import {
   demoMovieMatches,
   describeDemoMovieIntent,
   type DemoMovieIntent,
+  type DemoMovieTagChoice,
+  previewDemoMovieTags,
   previewDemoDestination,
   previewDemoDestinationSettings,
   type DemoHealthResult,
@@ -18,6 +20,7 @@ type Choice = {
   source?: string;
   intent?: DemoMovieIntent;
   minimumAvailability?: (typeof demoFilmMinimums)[number];
+  tagChoice?: DemoMovieTagChoice;
 };
 
 /** Read-only over an account-filtered demo snapshot and an exact fixture source.
@@ -26,8 +29,15 @@ export function createDemoMoviePreview(
   readHealth: () => Promise<DemoHealthResult | null>,
   readReferences: (source: string) => Promise<unknown>,
   readRegistration?: DemoMovieRegistrationReader,
+  readTags?: (source: string) => Promise<unknown>,
 ) {
-  return async ({ movieId, source, intent, minimumAvailability }: Choice) => {
+  return async ({
+    movieId,
+    source,
+    intent,
+    minimumAvailability,
+    tagChoice,
+  }: Choice) => {
     const before = await readHealth().catch(() => null);
     if (before === null) return null;
     const movie = demoMovieMatches.find(({ id }) => id === movieId);
@@ -58,6 +68,9 @@ export function createDemoMoviePreview(
       readReferences(selected.id).catch(() => null),
       readRegistration?.(movie.id, selected.id).catch(() => null),
     ]);
+    // The local account lease admits one read at a time. The registration
+    // and tag readers must not compete for it.
+    const rawTags = await readTags?.(selected.id).catch(() => null);
     const after = await readHealth().catch(() => null);
     if (after === null) return null;
     const confirmed = summarize(after);
@@ -68,6 +81,11 @@ export function createDemoMoviePreview(
     if (registration === null)
       return { state: "destination-unavailable", movie } as const;
     const destination = selected.id;
+    const tagPreview =
+      readTags === undefined && tagChoice === undefined
+        ? undefined
+        : previewDemoMovieTags(destination, rawTags, tagChoice);
+    const tagFields = tagPreview === undefined ? {} : { tagPreview };
     function summaryFields(settings: DemoMovieSettingsFacts) {
       return registration == null
         ? {}
@@ -78,6 +96,10 @@ export function createDemoMoviePreview(
               settings,
               intent: intent !== undefined,
               minimumAvailability: minimumAvailability !== undefined,
+              tagsResolved:
+                tagPreview === undefined ||
+                tagPreview.state === "not-requested" ||
+                tagPreview.state === "selected",
             }),
           };
     }
@@ -88,6 +110,7 @@ export function createDemoMoviePreview(
         movie,
         destination,
         ...summaryFields(null),
+        ...tagFields,
       } as const;
     const defaults = demoDestinationFixtureDefaults;
     const decisions = previewDemoDestinationSettings(
@@ -112,6 +135,7 @@ export function createDemoMoviePreview(
         movie,
         destination,
         ...summaryFields(null),
+        ...tagFields,
       } as const;
     const profile =
       decisions.profile.state === "selected" ? decisions.profile.option : null;
@@ -124,6 +148,7 @@ export function createDemoMoviePreview(
         destination,
         profile,
         folder,
+        ...tagFields,
         ...summaryFields({
           profile: profile !== null,
           folder: folder !== null,
@@ -138,6 +163,7 @@ export function createDemoMoviePreview(
       intent: describeDemoMovieIntent(intent),
       minimumAvailability: minimumAvailability ?? null,
       ...summaryFields({ profile: true, folder: true }),
+      ...tagFields,
     } as const;
   };
 }

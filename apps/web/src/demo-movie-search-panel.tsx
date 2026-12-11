@@ -18,6 +18,7 @@ import {
 } from "@arrpilot/core";
 import { Button, Panel } from "@arrpilot/ui";
 import { useEffect, useId, useState } from "react";
+import { DemoMovieTagPreview } from "./demo-movie-tag-preview";
 import { DemoDestinationPreview } from "./demo-destination-preview";
 import type { Copy, Message } from "./i18n";
 
@@ -291,6 +292,7 @@ function MovieRegistration({
     "already-registered": "demoFilmSummaryAlready",
     "registration-unverified": "demoFilmSummaryUnverified",
     "settings-unavailable": "demoFilmSummaryUnavailable",
+    "tag-choice-unresolved": "demoFilmTagsUnresolved",
     "missing-choices": "demoFilmSummaryMissing",
     "consultative-only": "demoFilmSummaryConsultative",
   } satisfies Record<NonNullable<typeof summary>["state"], Message>;
@@ -319,6 +321,9 @@ function MovieRegistration({
       >
         {t("demoFilmRegistrationReload")}
       </Button>
+      {result !== null && (
+        <DemoMovieTagPreview key={source} source={source} t={t} />
+      )}
     </div>
   );
 }
