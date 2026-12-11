@@ -1,7 +1,7 @@
 import type { Copy, Message } from "./i18n";
 
 export type SearchState = "ambiguous" | "partial" | "expired";
-const matches = [
+export const demoMovieMatches = [
   {
     id: "demo-ambre-2025",
     title: "Le Signal d’Ambre",
@@ -23,7 +23,7 @@ const matches = [
   instance: Message;
   source: Message;
 }[];
-type Match = (typeof matches)[number];
+type Match = (typeof demoMovieMatches)[number];
 
 export function previewSearch(state: SearchState) {
   return {
@@ -33,8 +33,8 @@ export function previewSearch(state: SearchState) {
         state === "expired"
           ? []
           : state === "partial"
-            ? matches.slice(1)
-            : matches,
+            ? demoMovieMatches.slice(1)
+            : demoMovieMatches,
     },
     code: {
       ambiguous: "AMBIGUOUS_SELECTION",

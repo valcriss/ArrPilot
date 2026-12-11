@@ -78,6 +78,16 @@ Un refus du fournisseur n’est pas assimilé à une liste vide, et une source
 révoquée ou arrêtée ne donne plus accès à ses réglages. Le test ne crée ni
 dossier média ni fichier.
 
+## Rechercher un film fictif et préparer son aperçu
+
+Dans **Films**, saisis « Le Signal d’Ambre » dans le catalogue de démo.
+Les œuvres de 1989 et 2025 restent séparées : choisis celle que tu veux
+prévisualiser. Tu peux aussi filtrer par année. Le panneau affiche
+seulement les destinations Radarr autorisées dans la démo ; il ne valide
+rien à ta place. Modifier la recherche ou choisir une autre œuvre
+efface les anciens réglages proposés. Aucun film n’est ajouté et aucun
+téléchargement ni recherche externe ne démarre.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

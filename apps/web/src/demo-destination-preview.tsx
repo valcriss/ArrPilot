@@ -6,11 +6,14 @@ import { DemoDestinationSettings } from "./demo-destination-settings";
 export function DemoDestinationPreview({
   snapshot,
   t,
+  fixedKind,
 }: {
   snapshot: DemoHealthResult | null;
   t: Copy;
+  fixedKind?: "radarr" | "sonarr";
 }) {
-  const [kind, setKind] = useState<"sonarr" | "radarr">("sonarr");
+  const [draftKind, setKind] = useState<"sonarr" | "radarr">("sonarr");
+  const kind = fixedKind ?? draftKind;
   const [explicit, setExplicit] = useState("");
   const [preference, setPreference] = useState("");
   const [installationDefault, setInstallationDefault] = useState("");
@@ -61,28 +64,33 @@ export function DemoDestinationPreview({
   }
 
   return (
-    <details className="demo-destination">
+    <details
+      className="demo-destination"
+      open={fixedKind !== undefined || undefined}
+    >
       <summary>{t("demoDestinationTitle")}</summary>
       <p>{t("demoDestinationNote")}</p>
       <fieldset disabled={snapshot === null}>
         <legend>{t("demoDestinationInputs")}</legend>
-        <label>
-          {t("demoDestinationKind")}
-          <select
-            value={kind}
-            onChange={(event) => {
-              setKind(
-                event.currentTarget.value === "radarr" ? "radarr" : "sonarr",
-              );
-              setExplicit("");
-              setPreference("");
-              setInstallationDefault("");
-            }}
-          >
-            <option value="sonarr">Sonarr</option>
-            <option value="radarr">Radarr</option>
-          </select>
-        </label>
+        {fixedKind === undefined && (
+          <label>
+            {t("demoDestinationKind")}
+            <select
+              value={kind}
+              onChange={(event) => {
+                setKind(
+                  event.currentTarget.value === "radarr" ? "radarr" : "sonarr",
+                );
+                setExplicit("");
+                setPreference("");
+                setInstallationDefault("");
+              }}
+            >
+              <option value="sonarr">Sonarr</option>
+              <option value="radarr">Radarr</option>
+            </select>
+          </label>
+        )}
         {input("demoDestinationExplicit", explicit, setExplicit)}
         {input("demoDestinationPreference", preference, setPreference)}
         {input(

@@ -173,6 +173,17 @@ export default {
   demoDestinationNoFolders: "No root folders configured",
   demoDestinationSettingsIncomplete:
     "A quality profile and a root folder are needed to complete this preview.",
+  demoMovieSearchTitle: "Find a fictional film",
+  demoMovieSearchNote:
+    "Demo catalogue. Try “Le Signal d’Ambre”. No film is added and no download starts.",
+  demoMovieSearchQuery: "Film title to search",
+  demoMovieSearchYear: "Year (optional)",
+  demoMovieSearchSubmit: "Search the demo",
+  demoMovieSearchEmpty: "No fictional title matches.",
+  demoMovieSearchChoose: "Choose a film to preview",
+  demoMovieSearchSelected: "Selected film: {{title}}",
+  demoMovieSearchSourcesUnavailable:
+    "Test destinations are unavailable. No settings are proposed.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",

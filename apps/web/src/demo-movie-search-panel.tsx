@@ -1,0 +1,137 @@
+import {
+  demoHealthPath,
+  readDemoHealth,
+  type DemoHealthResult,
+} from "@arrpilot/core";
+import { Button, Panel } from "@arrpilot/ui";
+import { useEffect, useId, useState } from "react";
+import { DemoDestinationPreview } from "./demo-destination-preview";
+import { searchDemoMovies, type DemoMovieMatch } from "./demo-movie-search";
+import type { Copy } from "./i18n";
+
+export function DemoMovieSearchPanel({ t }: { t: Copy }) {
+  const group = useId();
+  const [title, setTitle] = useState("");
+  const [year, setYear] = useState("");
+  const [matches, setMatches] = useState<readonly DemoMovieMatch[] | null>(
+    null,
+  );
+  const [selectedId, setSelectedId] = useState<string>();
+  const selected = matches?.find(({ id }) => id === selectedId);
+  function invalidate() {
+    setMatches(null);
+    setSelectedId(undefined);
+  }
+  return (
+    <Panel title={t("demoMovieSearchTitle")} note={t("demoMovieSearchNote")}>
+      <form
+        className="selection-controls"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSelectedId(undefined);
+          setMatches(searchDemoMovies(title, year));
+        }}
+      >
+        <label>
+          {t("demoMovieSearchQuery")}
+          <input
+            type="search"
+            autoComplete="off"
+            maxLength={120}
+            required
+            value={title}
+            onChange={(event) => {
+              setTitle(event.currentTarget.value);
+              invalidate();
+            }}
+          />
+        </label>
+        <label>
+          {t("demoMovieSearchYear")}
+          <input
+            inputMode="numeric"
+            pattern="[0-9]{4}"
+            maxLength={4}
+            value={year}
+            onChange={(event) => {
+              setYear(event.currentTarget.value);
+              invalidate();
+            }}
+          />
+        </label>
+        <Button type="submit" disabled={!title.trim()}>
+          {t("demoMovieSearchSubmit")}
+        </Button>
+      </form>
+      <div className="selection">
+        {matches?.length === 0 && (
+          <p role="status">{t("demoMovieSearchEmpty")}</p>
+        )}
+        {matches && matches.length > 0 && (
+          <fieldset>
+            <legend>{t("demoMovieSearchChoose")}</legend>
+            {matches.map(({ id, title, year }) => (
+              <label className="line" key={id}>
+                <input
+                  type="radio"
+                  name={group}
+                  checked={selectedId === id}
+                  onChange={() => setSelectedId(id)}
+                />
+                <span>
+                  {title} ({year})
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+      </div>
+      {selected && (
+        <DemoMoviePreparation key={selected.id} selection={selected} t={t} />
+      )}
+    </Panel>
+  );
+}
+
+function DemoMoviePreparation({
+  selection,
+  t,
+}: {
+  selection: DemoMovieMatch;
+  t: Copy;
+}) {
+  const [health, setHealth] = useState<DemoHealthResult | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const current = new AbortController();
+    async function read() {
+      try {
+        const response = await fetch(demoHealthPath, {
+          cache: "no-store",
+          signal: current.signal,
+        });
+        if (!response.ok) throw new Error("unavailable");
+        const snapshot = readDemoHealth(await response.json());
+        if (!snapshot) throw new Error("unavailable");
+        if (!current.signal.aborted) setHealth(snapshot);
+      } catch {
+        if (!current.signal.aborted) setFailed(true);
+      }
+    }
+    void read();
+    return () => current.abort();
+  }, []);
+  const title = selection.title + " (" + selection.year + ")";
+  return (
+    <div className="demo-film-preparation">
+      <p role="status">{t("demoMovieSearchSelected", { title })}</p>
+      {failed ? (
+        <p role="alert">{t("demoMovieSearchSourcesUnavailable")}</p>
+      ) : health === null ? (
+        <p>{t("demoHealthLoading")}</p>
+      ) : (
+        <DemoDestinationPreview fixedKind="radarr" snapshot={health} t={t} />
+      )}
+    </div>
+  );
+}
