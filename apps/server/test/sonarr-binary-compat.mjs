@@ -21,7 +21,7 @@ import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-rada
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
-import { checkSonarrReadParity } from "./sonarr-read-parity.mjs";
+import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 
 async function requireIsolation() {
   const net = await readFile("/proc/net/dev", "utf8");
@@ -222,7 +222,7 @@ async function run(kind, binary, version) {
         "4.0.20.3014",
         "Synthetic seed requires this Sonarr schema",
       );
-      await checkSonarrReadParity({
+      await checkArrReadParity({
         read,
         stop: () => stopChild(child),
         readEpisodes: (id, reject) =>
@@ -287,6 +287,14 @@ async function run(kind, binary, version) {
         await readCollections(),
         [],
         "Fresh isolated Radarr collection catalogue must be empty",
+      );
+      await checkArrReadParity({
+        kind,
+        read,
+        stop: () => stopChild(child),
+      });
+      process.stdout.write(
+        "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including empty, revoked and unavailable cases.\n",
       );
     }
     process.stdout.write(

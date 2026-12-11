@@ -379,10 +379,14 @@ n’y est signalé. Si la lecture de la file est refusée, les deux réponses
 conservent l’épisode observé, mais indiquent que son état de transfert est
 inconnu. Une page partielle, vérifiée sur fixture HTTP, ne prouve pas une file
 vide. Aucun téléchargement n’est lancé. Après réattribution, arrêter Sonarr
-rend la source indisponible. Ce test n’ouvre pas de serveur MCP externe et ne pilote pas un
-navigateur. Les fixtures HTTP de la démo couvrent les listes non vides et leur
-affichage. Ce contrôle ne valide pas les autres versions, l’usage en
-production ni les qualifications multi-instances.
+rend la source indisponible. Le même banc vérifie que le Web et le MCP
+renvoient un catalogue vide pour un Radarr officiel neuf. Le retrait du
+droit masque la source alors que Radarr répond ; après réattribution,
+arrêter Radarr rend la source indisponible, pas vide. Le banc n’ouvre pas
+de serveur MCP externe et ne pilote pas de navigateur. Les fixtures HTTP
+de la démo couvrent les catalogues non vides et leur affichage. Ce contrôle
+ne valide ni d’autres versions, ni la production, ni les scénarios
+multi-instances.
 
 ### Brouillons d’instance
 

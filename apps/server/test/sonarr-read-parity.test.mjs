@@ -8,8 +8,9 @@ import {
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
+import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-radarr-movies-reader.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
-import { checkSonarrReadParity } from "./sonarr-read-parity.mjs";
+import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 
 test("the authenticated web and MCP handler share a read-only Sonarr projection", async () => {
   const key = "test-fixture-sonarr-key";
@@ -72,7 +73,7 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
     if (server.listening) await new Promise((resolve) => server.close(resolve));
   }
   try {
-    await checkSonarrReadParity({
+    await checkArrReadParity({
       read: createLocalSonarrSeriesReader({ port, key, basePath: "/compat" }),
       stop,
       readEpisodes: (id, reject) =>
@@ -148,6 +149,54 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
     assert.equal(
       requests.length,
       seriesReads.length + episodeReads.length + queueReads.length,
+    );
+  } finally {
+    await stop();
+  }
+});
+
+test("the authenticated web and MCP handler share a read-only Radarr projection", async () => {
+  const key = "test-fixture-radarr-key";
+  const requests = [];
+  let library = [];
+  const visible = {
+    id: 21,
+    title: "L'Île en papier",
+    year: 2024,
+    monitored: true,
+    hasFile: false,
+  };
+  const server = createServer((request, response) => {
+    requests.push([request.method, request.url, request.headers["x-api-key"]]);
+    response
+      .writeHead(200, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(JSON.stringify(library));
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await ready;
+  const { port } = server.address();
+  async function stop() {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+  }
+  try {
+    await checkArrReadParity({
+      kind: "radarr",
+      read: createLocalRadarrMoviesReader({ port, key, basePath: "/compat" }),
+      stop,
+      populate: async () => {
+        library = [{ ...visible, overview: "Payload excluded from ArrPilot" }];
+        return { movies: [visible] };
+      },
+    });
+    // The three accessible snapshots (empty, populated, regranted) each
+    // cause four GETs; signed-out and revoked reads never call Radarr.
+    assert.deepEqual(
+      requests,
+      Array.from({ length: 12 }, () => ["GET", "/compat/api/v3/movie", key]),
     );
   } finally {
     await stop();
