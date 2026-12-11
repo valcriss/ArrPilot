@@ -1,5 +1,7 @@
 import {
   demoSeasonScopeStates,
+  demoFutureSeasonPolicies,
+  demoFuturePolicyStates,
   demoEpisodePreviewStates,
   demoEpisodePositionKey,
   maxDemoEpisodeChoice,
@@ -41,8 +43,15 @@ const demoSeasonChoiceSchema = z.discriminatedUnion("mode", [
 ]);
 export const demoSeriesSeasonInput = demoSeriesSelectionSchema.extend({
   choice: demoSeasonChoiceSchema.optional(),
+  future: z.enum(demoFutureSeasonPolicies).optional(),
 });
 export const demoSeriesSeasonOutput = demoSeriesSeasonsSchema.extend({
+  futurePreview: z
+    .strictObject({
+      intent: z.enum(demoFutureSeasonPolicies),
+      state: z.enum(demoFuturePolicyStates),
+    })
+    .optional(),
   preview: z
     .strictObject({
       state: z.enum(demoSeasonScopeStates),

@@ -1,8 +1,10 @@
 import {
   maxDemoSeasonChoice,
+  demoFutureSeasonPolicies,
+  type DemoFutureSeasonPolicy,
+  type DemoSeriesScopeRequest,
   readExactDemoSeasonNumbers,
   type DemoSeasonChoice,
-  type DemoSeasonScope,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
@@ -14,17 +16,21 @@ export function DemoSeasonScopeForm({
   t,
   selection,
   onSnapshot,
+  canChooseObserved,
 }: {
   t: Copy;
   selection: DemoSeriesSelection;
   onSnapshot: (snapshot: DemoSeriesSeasons | "hidden") => void;
+  canChooseObserved: boolean;
 }) {
   const [mode, setMode] = useState<DemoSeasonChoice["mode"] | "">("");
   const [countText, setCountText] = useState("");
   const [numbersText, setNumbersText] = useState("");
   const [specials, setSpecials] = useState(false);
-  const [submitted, setSubmitted] = useState<DemoSeasonChoice>();
-  const [preview, setPreview] = useState<DemoSeasonScope>();
+  const [future, setFuture] = useState<DemoFutureSeasonPolicy>();
+  const [submitted, setSubmitted] = useState<DemoSeriesScopeRequest>();
+  const [preview, setPreview] =
+    useState<Awaited<ReturnType<typeof fetchDemoSeasonScope>>>();
 
   const count = /^[1-9][0-9]?$/.test(countText) ? Number(countText) : 0;
   const numbers = readExactDemoSeasonNumbers(numbersText);
@@ -34,14 +40,17 @@ export function DemoSeasonScopeForm({
     choice = { mode, count, includeSpecials: specials };
   if (mode === "exact" && numbers !== null) choice = { mode, numbers };
 
+  const ready =
+    (mode === "" || (canChooseObserved && choice !== undefined)) &&
+    (choice !== undefined || future !== undefined);
   useEffect(() => {
     if (submitted === undefined) return;
     const controller = new AbortController();
     void fetchDemoSeasonScope(selection, submitted, controller.signal).then(
-      ({ snapshot, preview }) => {
+      (result) => {
         if (controller.signal.aborted) return;
-        onSnapshot(snapshot);
-        setPreview(preview);
+        onSnapshot(result.snapshot);
+        setPreview(result);
       },
       () => {
         if (!controller.signal.aborted) onSnapshot("hidden");
@@ -54,19 +63,20 @@ export function DemoSeasonScopeForm({
     setSubmitted(undefined);
     setPreview(undefined);
   }
-  const label =
-    typeof preview?.numbers === "object" && preview.numbers !== null
-      ? preview.numbers.map((n) => "S" + String(n).padStart(2, "0")).join(", ")
-      : null;
+  const selected = preview?.preview;
+  const futureResult = preview?.futurePreview;
+  const label = selected?.numbers
+    ? selected.numbers.map((n) => "S" + String(n).padStart(2, "0")).join(", ")
+    : null;
   return (
     <form
       className="demo-source-filter"
       aria-label={t("demoSeasonScopeHeading")}
       onSubmit={(event) => {
         event.preventDefault();
-        if (choice === undefined) return;
+        if (!ready) return;
         setPreview(undefined);
-        setSubmitted(choice);
+        setSubmitted({ choice, future });
       }}
     >
       <label>
@@ -88,9 +98,15 @@ export function DemoSeasonScopeForm({
           }}
         >
           <option value="">{t("demoSeasonScopePlaceholder")}</option>
-          <option value="all">{t("demoSeasonScopeAll")}</option>
-          <option value="latest">{t("demoSeasonScopeLatest")}</option>
-          <option value="exact">{t("demoSeasonScopeExact")}</option>
+          <option value="all" disabled={!canChooseObserved}>
+            {t("demoSeasonScopeAll")}
+          </option>
+          <option value="latest" disabled={!canChooseObserved}>
+            {t("demoSeasonScopeLatest")}
+          </option>
+          <option value="exact" disabled={!canChooseObserved}>
+            {t("demoSeasonScopeExact")}
+          </option>
         </select>
       </label>
       {mode === "latest" && (
@@ -135,31 +151,67 @@ export function DemoSeasonScopeForm({
           {t("demoSeasonScopeSpecials")}
         </label>
       )}
+      <label>
+        {t("demoFutureScopeLabel")}{" "}
+        <select
+          value={future ?? ""}
+          onChange={(event) => {
+            setFuture(
+              demoFutureSeasonPolicies.find(
+                (candidate) => candidate === event.target.value,
+              ),
+            );
+            clearPreview();
+          }}
+        >
+          <option value="">{t("demoFutureScopeUnspecified")}</option>
+          <option value="include">{t("demoFutureScopeInclude")}</option>
+          <option value="exclude">{t("demoFutureScopeExclude")}</option>
+          <option value="only">{t("demoFutureScopeOnly")}</option>
+        </select>
+      </label>
       <button
         type="submit"
-        disabled={
-          choice === undefined ||
-          (submitted !== undefined && preview === undefined)
-        }
+        disabled={!ready || (submitted !== undefined && preview === undefined)}
       >
         {t("demoSeasonScopeSubmit")}
       </button>
       {submitted !== undefined && (
-        <p role="status">
-          {preview === undefined
-            ? t("sonarrFixtureLoading")
-            : label !== null
-              ? t("demoSeasonScopeResolved", { episodes: label })
-              : t(
-                  preview.state === "unknown-season"
-                    ? "demoSeasonScopeUnknown"
-                    : preview.state === "not-enough-seasons"
-                      ? "demoSeasonScopeTooFew"
-                      : preview.state === "unavailable"
-                        ? "demoSeriesSeasonsUnavailable"
-                        : "demoSeasonScopeNoMatch",
-                )}
-        </p>
+        <div role="status">
+          {preview === undefined && t("sonarrFixtureLoading")}
+          {selected !== undefined && (
+            <p>
+              {label !== null
+                ? t("demoSeasonScopeResolved", { episodes: label })
+                : t(
+                    selected.state === "unknown-season"
+                      ? "demoSeasonScopeUnknown"
+                      : selected.state === "not-enough-seasons"
+                        ? "demoSeasonScopeTooFew"
+                        : selected.state === "unavailable"
+                          ? "demoSeriesSeasonsUnavailable"
+                          : "demoSeasonScopeNoMatch",
+                  )}
+            </p>
+          )}
+          {futureResult !== undefined && (
+            <p>
+              {futureResult.state === "conflict"
+                ? t("demoFutureScopeConflict")
+                : futureResult.state === "unavailable"
+                  ? t("demoFutureScopeUnavailable")
+                  : t("demoFutureScopePreview", {
+                      title: t(
+                        futureResult.intent === "only"
+                          ? "demoFutureScopeOnly"
+                          : futureResult.intent === "include"
+                            ? "demoFutureScopeInclude"
+                            : "demoFutureScopeExclude",
+                      ),
+                    })}
+            </p>
+          )}
+        </div>
       )}
     </form>
   );

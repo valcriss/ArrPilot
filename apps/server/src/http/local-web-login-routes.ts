@@ -7,7 +7,7 @@ import {
   demoSeriesEpisodesPath,
   type DemoSeriesEpisodes,
   type DemoEpisodePosition,
-  previewDemoSeasonScope,
+  previewDemoSeriesScope,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
@@ -1292,20 +1292,15 @@ export function createLocalWebLoginRoutes(
         if (!readSeriesSeasons) return reply(response, 404);
         const parsed = demoSeriesSeasonInput.safeParse(input);
         if (!parsed.success) return reply(response, 400);
-        const { choice: requested, ...selection } = parsed.data;
+        const { choice, future, ...selection } = parsed.data;
         const result = await readSeriesSeasons(session.userId, selection);
-        return result == null
+        return result === null
           ? reply(response, 404)
           : reply(
               response,
               200,
               undefined,
-              requested === undefined
-                ? result
-                : {
-                    ...result,
-                    preview: previewDemoSeasonScope(result, requested),
-                  },
+              previewDemoSeriesScope(result, { choice, future }),
             );
       }
       if (

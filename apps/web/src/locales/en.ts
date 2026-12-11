@@ -66,6 +66,17 @@ export default {
   demoEpisodeScopeResolved:
     "Selected episodes: {{episodes}}. Nothing will change.",
   demoEpisodeScopeSpecial: "{{title}} (special)",
+  demoFutureScopeLabel: "Future seasons",
+  demoFutureScopeUnspecified: "Not specified",
+  demoFutureScopeInclude: "Include future seasons",
+  demoFutureScopeExclude: "Exclude future seasons",
+  demoFutureScopeOnly: "Future seasons only",
+  demoFutureScopeConflict:
+    "Future seasons only cannot be combined with a selection of observed seasons.",
+  demoFutureScopeUnavailable:
+    "Source evidence is unavailable. Monitoring will not be enabled.",
+  demoFutureScopePreview:
+    "Intent: {{title}}. Sonarr capability not verified. Monitoring will not be enabled.",
   sonarrFixtureNote: "Synthetic data, shared with the MCP tool.",
   sonarrFixtureLoading: "Loading test series…",
   sonarrFixtureError: "The test series are not available.",

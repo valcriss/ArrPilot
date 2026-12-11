@@ -312,3 +312,12 @@ export {
   type DemoEpisodePosition,
   type DemoSeriesEpisodes,
 } from "./demo-series-episodes.js";
+export {
+  demoFutureSeasonPolicies,
+  demoFuturePolicyStates,
+  previewDemoSeriesScope,
+  readDemoSeriesScope,
+  type DemoFutureSeasonPolicy,
+  type DemoFuturePolicyPreview,
+  type DemoSeriesScopeRequest,
+} from "./demo-future-season-policy.js";

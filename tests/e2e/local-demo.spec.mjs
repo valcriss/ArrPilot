@@ -129,6 +129,28 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(scope.getByRole("status")).toContainText(
       "Saisons retenues : S00, S02.",
     );
+    const future = scope.getByRole("combobox", {
+      name: "Saisons futures",
+      exact: true,
+    });
+    await expect(future).toHaveValue("");
+    await future.selectOption("only");
+    await previewButton.click();
+    await expect(scope.getByRole("status")).toContainText(
+      "est incompatible avec une sélection",
+    );
+    await expect(scope.getByRole("status")).not.toContainText(
+      "Saisons retenues",
+    );
+    await mode.selectOption("");
+    await expect(scope.getByRole("status")).toHaveCount(0);
+    await previewButton.click();
+    await expect(scope.getByRole("status")).toContainText(
+      "Capacité Sonarr non vérifiée",
+    );
+    await expect(scope.getByRole("status")).not.toContainText(
+      "Saisons retenues",
+    );
     await page
       .getByRole("button", { name: "Choisir des épisodes précis" })
       .click();
@@ -770,6 +792,45 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", previewCall, 610)).result.structuredContent,
     ).toEqual(expectLatest);
+    const noFutureUrl = exactPreview + "&future=exclude";
+    const combined = {
+      ...expectLatest,
+      futurePreview: { intent: "exclude", state: "unverified" },
+    };
+    expect(await (await page.request.get(noFutureUrl)).json()).toEqual(
+      combined,
+    );
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          {
+            ...previewCall,
+            arguments: { ...previewCall.arguments, future: "exclude" },
+          },
+          631,
+        )
+      ).result.structuredContent,
+    ).toEqual(combined);
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          {
+            ...previewCall,
+            arguments: { ...previewCall.arguments, future: "only" },
+          },
+          632,
+        )
+      ).result.structuredContent,
+    ).toEqual({
+      observation: "observed",
+      seasons: [0, 1, 2],
+      futurePreview: { intent: "only", state: "conflict" },
+    });
+    expect(
+      (await page.request.get(exactSeries + "&future=verified")).status(),
+    ).toBe(400);
     const unknownPreview = {
       ...listExactSeasons,
       arguments: {
@@ -1702,6 +1763,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await updateAccess("Sonarr Est", false);
     expect((await observed.get(exactSeries)).status()).toBe(404);
     expect((await observed.get(exactPreview)).status()).toBe(404);
+    expect((await observed.get(noFutureUrl)).status()).toBe(404);
     expect((await observed.get(episodePreviewUrl)).status()).toBe(404);
     expect(
       (await mcp("tools/call", episodeCall, 623, observer.mcpToken)).result
