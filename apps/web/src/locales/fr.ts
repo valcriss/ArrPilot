@@ -187,6 +187,16 @@ export default {
   demoMovieSearchSelected: "Film sélectionné : {{title}}",
   demoMovieSearchSourcesUnavailable:
     "Les destinations de test sont indisponibles. L’aperçu ne propose aucun réglage.",
+  demoFilmIntent: "Mode de surveillance et de recherche",
+  demoFilmIntentUnset: "Non renseigné",
+  demoFilmMonitorAndSearch: "Surveillance et recherche initiale",
+  demoFilmManualLater: "Recherche manuelle plus tard",
+  demoFilmMonitorOnly: "Surveillance seule",
+  demoFilmUnmonitored: "Non surveillé",
+  demoFilmIntentPreview:
+    "Ce choix sert seulement à l’aperçu. Il ne modifie rien et ne lance aucune recherche.",
+  demoFilmFutureSearch:
+    "Avec la surveillance, Radarr peut encore lancer des recherches automatiques plus tard.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

@@ -1,8 +1,13 @@
-import { demoSourceIdPattern, maxDemoSources } from "@arrpilot/core";
+import {
+  demoMovieIntents,
+  demoSourceIdPattern,
+  maxDemoSources,
+} from "@arrpilot/core";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import type { DemoMoviePreviewReader } from "../application/demo-movie-preview.js";
 
+const intentMode = z.enum(demoMovieIntents);
 const sourceId = z.string().regex(demoSourceIdPattern);
 const movieId = z
   .string()
@@ -26,8 +31,12 @@ export function registerDemoMoviePreview(
     "preview_demo_movie_preparation",
     {
       description:
-        "Preview fictional settings for the exact movie ID from the demo title catalogue. Only visible Radarr fixtures are eligible. An unavailable explicit source is never substituted. Consultative only; nothing is approved, added, searched for, or downloaded.",
-      inputSchema: z.strictObject({ movieId, source: sourceId.optional() }),
+        "Preview fictional settings for the exact movie ID from the demo title catalogue. Only visible Radarr fixtures are eligible. An unavailable explicit source is never substituted. Consultative only; nothing is approved, added, searched for, or downloaded. Intent is optional and never assumed. For a monitored movie, no initial search does not prevent future automatic Radarr searches.",
+      inputSchema: z.strictObject({
+        movieId,
+        source: sourceId.optional(),
+        intent: intentMode.optional(),
+      }),
       outputSchema: z.strictObject({
         demo: z.literal(true),
         preview: z.discriminatedUnion("state", [
@@ -59,6 +68,13 @@ export function registerDemoMoviePreview(
             destination: sourceId,
             profile: setting,
             folder: setting,
+            intent: z
+              .strictObject({
+                mode: intentMode,
+                monitored: z.boolean(),
+                initialSearch: z.boolean(),
+              })
+              .nullable(),
           }),
         ]),
       }),
@@ -69,10 +85,11 @@ export function registerDemoMoviePreview(
         openWorldHint: false,
       },
     },
-    async ({ movieId, source }) => {
+    async ({ movieId, source, intent }) => {
       const preview = await read({
         movieId,
         ...(source === undefined ? {} : { source }),
+        ...(intent === undefined ? {} : { intent }),
       }).catch(() => null);
       if (preview === null)
         return {

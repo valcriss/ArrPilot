@@ -1,13 +1,15 @@
 import {
   demoDestinationFixtureDefaults,
   demoMovieMatches,
+  describeDemoMovieIntent,
+  type DemoMovieIntent,
   previewDemoDestination,
   previewDemoDestinationSettings,
   type DemoHealthResult,
 } from "@arrpilot/core";
 import { projectArrDefaultReferences } from "./arr-default-references.js";
 
-type Choice = { movieId: string; source?: string };
+type Choice = { movieId: string; source?: string; intent?: DemoMovieIntent };
 
 /** Read-only over an account-filtered demo snapshot and an exact fixture source.
  * Provides no approval, mutation, provider lookup, or executable payload. */
@@ -15,7 +17,7 @@ export function createDemoMoviePreview(
   readHealth: () => Promise<DemoHealthResult | null>,
   readReferences: (source: string) => Promise<unknown>,
 ) {
-  return async ({ movieId, source }: Choice) => {
+  return async ({ movieId, source, intent }: Choice) => {
     const before = await readHealth().catch(() => null);
     if (before === null) return null;
     const movie = demoMovieMatches.find(({ id }) => id === movieId);
@@ -85,7 +87,14 @@ export function createDemoMoviePreview(
         profile,
         folder,
       } as const;
-    return { state: "preview", movie, destination, profile, folder } as const;
+    return {
+      state: "preview",
+      movie,
+      destination,
+      profile,
+      folder,
+      intent: describeDemoMovieIntent(intent),
+    } as const;
   };
 }
 

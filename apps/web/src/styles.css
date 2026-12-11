@@ -516,6 +516,17 @@ select {
   padding-inline: 15px;
 }
 
+.demo-film-intent {
+  display: grid;
+  gap: 4px;
+  max-inline-size: max-content;
+}
+
+.demo-film-intent select {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
 .selection-message {
   margin: 0;
   padding: 12px 15px 0;
