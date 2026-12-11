@@ -18,6 +18,7 @@ import {
 } from "@arrpilot/core";
 import { Button, Panel } from "@arrpilot/ui";
 import { useEffect, useId, useState } from "react";
+import { DemoMovieTagPreview } from "./demo-movie-tag-preview";
 import { DemoDestinationPreview } from "./demo-destination-preview";
 import type { Copy, Message } from "./i18n";
 
@@ -209,15 +210,22 @@ function DemoMoviePreparation({
           snapshot={health}
           t={t}
           renderSourceDetail={(source, settings) => (
-            <MovieRegistration
-              key={source}
-              source={source}
-              movieId={selection.id}
-              settings={settings}
-              hasIntent={intent !== null}
-              hasMinimum={minimum !== undefined}
-              t={t}
-            />
+            <>
+              <MovieRegistration
+                key={source}
+                source={source}
+                movieId={selection.id}
+                settings={settings}
+                hasIntent={intent !== null}
+                hasMinimum={minimum !== undefined}
+                t={t}
+              />
+              <DemoMovieTagPreview
+                key={source + ":tags"}
+                source={source}
+                t={t}
+              />
+            </>
           )}
         />
       )}
@@ -291,6 +299,7 @@ function MovieRegistration({
     "already-registered": "demoFilmSummaryAlready",
     "registration-unverified": "demoFilmSummaryUnverified",
     "settings-unavailable": "demoFilmSummaryUnavailable",
+    "tag-choice-unresolved": "demoFilmTagsUnresolved",
     "missing-choices": "demoFilmSummaryMissing",
     "consultative-only": "demoFilmSummaryConsultative",
   } satisfies Record<NonNullable<typeof summary>["state"], Message>;

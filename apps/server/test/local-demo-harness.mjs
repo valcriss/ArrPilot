@@ -395,6 +395,24 @@ async function serveFixture({
         ? null
         : projectDemoMovieRegistration(movieId, library, current.copies);
     }
+    async function readMovieTags(userId, source) {
+      const scope = await lease.readArrReadScope(userId);
+      if (scope === null || !scope.includes(source)) return null;
+      const row = snapshot.sources.find(
+        ({ id, kind }) => id === source && kind === "radarr",
+      );
+      if (row === undefined) return null;
+      const options =
+        row.status === "unavailable"
+          ? null
+          : source === "radarr-main"
+            ? [
+                { id: 81, label: "Découverte" },
+                { id: 82, label: "À revoir" },
+              ]
+            : [];
+      return { source, options };
+    }
     const healthHistory = new Map();
     function recordHealth(observation) {
       for (const row of observation.sources) {
@@ -896,6 +914,7 @@ async function serveFixture({
               statusFixture.destinationReferences,
               (movieId, source) =>
                 readMovieRegistration(userId, movieId, source),
+              (source) => readMovieTags(userId, source),
             ),
             canSearchMovieCatalogue: async () => {
               const scope = await lease.readArrReadScope(userId);
@@ -951,6 +970,7 @@ async function serveFixture({
       fixtureHealth,
       readFixtureDestinationReferences: statusFixture.destinationReferences,
       readFixtureMovieRegistration: readMovieRegistration,
+      readFixtureMovieTags: readMovieTags,
       drafts: {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,

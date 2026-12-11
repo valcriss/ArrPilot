@@ -18,6 +18,7 @@ type PreparationSummary =
   | { state: "already-registered" }
   | { state: "registration-unverified" }
   | { state: "settings-unavailable" }
+  | { state: "tag-choice-unresolved" }
   | { state: "missing-choices"; missing: readonly DemoMoviePreparationField[] }
   | { state: "consultative-only" };
 
@@ -27,17 +28,20 @@ export function summarizeDemoMoviePreparation({
   settings,
   intent,
   minimumAvailability,
+  tagsResolved = true,
 }: {
   registration: DemoMovieRegistration;
   settings: DemoMovieSettingsFacts;
   intent: boolean;
   minimumAvailability: boolean;
+  tagsResolved?: boolean;
 }): PreparationSummary {
   if (registration.state === "registered")
     return { state: "already-registered" };
   if (registration.state !== "not-registered")
     return { state: "registration-unverified" };
   if (settings === null) return { state: "settings-unavailable" };
+  if (!tagsResolved) return { state: "tag-choice-unresolved" };
   const declared = { ...settings, intent, minimumAvailability };
   const missing = demoMoviePreparationFields.filter(
     (field) => !declared[field],

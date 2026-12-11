@@ -26,6 +26,8 @@ import {
   demoMovieIdPattern,
   demoMovieMatches,
   demoMovieRegistrationPath,
+  demoMovieTagsPath,
+  readDemoMovieTagCatalogue,
   type DemoMovieMatch,
   type DemoMovieRegistration,
   demoSourceIdPattern,
@@ -356,6 +358,7 @@ export function createLocalWebLoginRoutes(
           | "calendar-inbox",
       ) => Promise<boolean>;
     }>;
+    readFixtureMovieTags?: (userId: string, source: string) => Promise<unknown>;
     readFixtureMovieRegistration?: (
       userId: string,
       movieId: DemoMovieMatch["id"],
@@ -399,6 +402,7 @@ export function createLocalWebLoginRoutes(
     fixtureHealth,
     readFixtureDestinationReferences,
     readFixtureMovieRegistration,
+    readFixtureMovieTags,
     page,
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -649,6 +653,24 @@ export function createLocalWebLoginRoutes(
           undefined,
           await readReleasePage(session.userId, body.value),
         );
+      }
+      if (
+        readFixtureMovieTags &&
+        request.url?.startsWith(demoMovieTagsPath + "?")
+      ) {
+        if (request.method !== "GET") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const query = request.url.slice(demoMovieTagsPath.length + 1);
+        const source = query.startsWith("source=") ? query.slice(7) : "";
+        if (!demoSourceIdPattern.test(source)) return reply(response, 400);
+        const raw = await readFixtureMovieTags(session.userId, source);
+        if (raw === null) return reply(response, 404);
+        const catalogue = readDemoMovieTagCatalogue(raw);
+        return catalogue?.source === source
+          ? reply(response, 200, undefined, catalogue)
+          : reply(response, 503);
       }
       if (
         readFixtureMovieRegistration &&

@@ -5,6 +5,7 @@ import {
   demoMovieIdPattern,
   demoSourceIdPattern,
   maxDemoSources,
+  maxDemoMovieTags,
 } from "@arrpilot/core";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
@@ -31,6 +32,7 @@ const summary = z
     z.strictObject({ state: z.literal("already-registered") }),
     z.strictObject({ state: z.literal("registration-unverified") }),
     z.strictObject({ state: z.literal("settings-unavailable") }),
+    z.strictObject({ state: z.literal("tag-choice-unresolved") }),
     z.strictObject({
       state: z.literal("missing-choices"),
       missing: z.array(z.enum(demoMoviePreparationFields)).min(1).max(4),
@@ -42,6 +44,38 @@ const setting = z.strictObject({
   id: z.int().min(1).max(2_147_483_647),
   label: z.string().min(1).max(256),
 });
+
+const tagId = z.int().min(1).max(2_147_483_647);
+const tag = z.strictObject({ id: tagId, label: z.string().min(1).max(120) });
+const tagOptions = z.array(tag).max(maxDemoMovieTags);
+const tagPreview = z
+  .discriminatedUnion("state", [
+    z.strictObject({
+      state: z.enum([
+        "not-requested",
+        "wrong-destination",
+        "catalogue-unavailable",
+        "unknown-tag",
+      ]),
+      options: tagOptions.nullable(),
+    }),
+    z.strictObject({
+      state: z.literal("selected"),
+      options: tagOptions,
+      selected: tagOptions.min(1),
+    }),
+  ])
+  .optional();
+const tagChoice = z
+  .strictObject({
+    source: sourceId,
+    ids: z
+      .array(tagId)
+      .min(1)
+      .max(maxDemoMovieTags)
+      .refine((ids) => new Set(ids).size === ids.length, "Duplicate tag IDs"),
+  })
+  .optional();
 
 export function registerDemoMoviePreview(
   server: McpServer,
@@ -56,6 +90,7 @@ export function registerDemoMoviePreview(
         movieId,
         source: sourceId.optional(),
         intent: intentMode.optional(),
+        tagChoice,
         minimumAvailability: minimumAvailabilityMode
           .optional()
           .describe(
@@ -81,6 +116,7 @@ export function registerDemoMoviePreview(
             destination: sourceId,
             registration,
             summary,
+            tagPreview,
           }),
           z.strictObject({
             state: z.literal("settings-incomplete"),
@@ -88,6 +124,7 @@ export function registerDemoMoviePreview(
             destination: sourceId,
             registration,
             summary,
+            tagPreview,
             profile: setting.nullable(),
             folder: setting.nullable(),
           }),
@@ -97,6 +134,7 @@ export function registerDemoMoviePreview(
             destination: sourceId,
             registration,
             summary,
+            tagPreview,
             profile: setting,
             folder: setting,
             minimumAvailability: minimumAvailabilityMode.nullable(),
@@ -117,12 +155,13 @@ export function registerDemoMoviePreview(
         openWorldHint: false,
       },
     },
-    async ({ movieId, source, intent, minimumAvailability }) => {
+    async ({ movieId, source, intent, minimumAvailability, tagChoice }) => {
       const preview = await read({
         movieId,
         ...(source === undefined ? {} : { source }),
         ...(intent === undefined ? {} : { intent }),
         ...(minimumAvailability === undefined ? {} : { minimumAvailability }),
+        ...(tagChoice === undefined ? {} : { tagChoice }),
       }).catch(() => null);
       if (preview === null)
         return {
