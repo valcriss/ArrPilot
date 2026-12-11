@@ -909,6 +909,8 @@ async function serveFixture({
               }
             : undefined,
           {
+            readSeriesSeasons: (selection) =>
+              access.seriesSeasonsFor(userId, selection),
             previewMovie: createDemoMoviePreview(
               () => fixtureHealth.read(userId),
               statusFixture.destinationReferences,
@@ -942,6 +944,7 @@ async function serveFixture({
       readMovies: access.moviesFor,
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
+      readSeriesSeasons: access.seriesSeasonsFor,
       readMissingFilms,
       readMissingEpisodes,
       ...(compareCopies ? { readReleasePage } : {}),

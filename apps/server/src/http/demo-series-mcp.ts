@@ -1,3 +1,11 @@
+import {
+  demoSeriesSelectionSchema,
+  demoSeriesSeasonsSchema,
+} from "./demo-series-seasons-schema.js";
+import {
+  type DemoSeriesSelection,
+  type DemoSeriesSeasons,
+} from "@arrpilot/core";
 import { demoReleaseSessionPattern } from "@arrpilot/core";
 import {
   demoReleasePageMaximum,
@@ -691,6 +699,9 @@ export function createDemoSeriesMcpHandler(
   fixtureCapabilities?: Readonly<{
     canSearchMovieCatalogue?: () => Promise<boolean>;
     previewMovie?: DemoMoviePreviewReader;
+    readSeriesSeasons?: (
+      selection: DemoSeriesSelection,
+    ) => Promise<DemoSeriesSeasons | null>;
   }>,
 ) {
   return createMcpHandler(() => {
@@ -779,7 +790,7 @@ export function createDemoSeriesMcpHandler(
         "search_demo_library",
         {
           description:
-            "Search the authorized synthetic snapshot by kind, title and optional source. Reuse nextCursor with the same filters. An unavailable source is not an empty library.",
+            "Search the authorized synthetic snapshot by kind, title, optional exact year and source. Reuse nextCursor with the same filters. An unavailable source is not an empty library.",
           inputSchema: demoLibraryQuerySchema,
           outputSchema: libraryPageSchema,
           annotations: {
@@ -789,13 +800,14 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ kind, source, title, after, limit }) => {
+        async ({ kind, source, title, year, after, limit }) => {
           const library = await readLibrary();
           if (library === null) return unavailable();
           const snapshot = queryDemoLibrary(library, {
             kind,
             ...(source === undefined ? {} : { source }),
             ...(title === undefined ? {} : { title }),
+            ...(year === undefined ? {} : { year }),
             ...(after === undefined ? {} : { after }),
             ...(limit === undefined ? {} : { limit }),
           });
@@ -1004,6 +1016,32 @@ export function createDemoSeriesMcpHandler(
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,
           };
+        },
+      );
+    }
+    const readSeriesSeasons = fixtureCapabilities?.readSeriesSeasons;
+    if (readSeriesSeasons !== undefined) {
+      server.registerTool(
+        "list_demo_series_seasons",
+        {
+          description:
+            "Read observed seasons for one exact authorized Sonarr fixture result selected from search_demo_library. Pass its source, seriesId, title and year. Season 0 is specials. Distinguishes empty and unavailable. Does not select, add, monitor, or download anything.",
+          inputSchema: demoSeriesSelectionSchema,
+          outputSchema: demoSeriesSeasonsSchema,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readSeriesSeasons(input);
+          return result === null
+            ? unavailable()
+            : {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
         },
       );
     }

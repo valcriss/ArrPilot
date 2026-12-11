@@ -1,3 +1,9 @@
+import { demoSeriesSelectionSchema } from "./demo-series-seasons-schema.js";
+import {
+  demoSeriesSeasonsPath,
+  type DemoSeriesSelection,
+  type DemoSeriesSeasons,
+} from "@arrpilot/core";
 import { demoReleasePagePath } from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type {
@@ -252,7 +258,7 @@ function originForRead(request: IncomingMessage, authority: string): boolean {
 function demoLibrarySearch(rawQuery: string, snapshot: DemoLibraryResult) {
   if (rawQuery.length > 2400) return null;
   const values = new URLSearchParams(rawQuery);
-  const known = ["kind", "source", "title", "after", "limit"] as const;
+  const known = ["kind", "source", "title", "year", "after", "limit"] as const;
   for (const [key] of values) {
     if (
       !known.some((expected) => key === expected) ||
@@ -266,19 +272,23 @@ function demoLibrarySearch(rawQuery: string, snapshot: DemoLibraryResult) {
     title: values.get("title") ?? undefined,
     after: values.get("after") ?? undefined,
     limit: values.get("limit"),
+    year: values.get("year"),
   };
   if (input.limit !== null && !/^[1-9][0-9]{0,2}$/.test(input.limit))
     return null;
+  if (input.year !== null && !/^[1-9][0-9]{3}$/.test(input.year)) return null;
   const parsed = demoLibraryQuerySchema.safeParse({
     ...input,
+    year: input.year === null ? undefined : Number(input.year),
     limit: input.limit === null ? undefined : Number(input.limit),
   });
   if (!parsed.success) return null;
-  const { kind, source, title, after, limit } = parsed.data;
+  const { kind, source, title, year, after, limit } = parsed.data;
   return queryDemoLibrary(snapshot, {
     kind,
     ...(source === undefined ? {} : { source }),
     ...(title === undefined ? {} : { title }),
+    ...(year === undefined ? {} : { year }),
     ...(after === undefined ? {} : { after }),
     ...(limit === undefined ? {} : { limit }),
   });
@@ -332,6 +342,10 @@ export function createLocalWebLoginRoutes(
         input: z.infer<typeof draftInput>,
       ) => Promise<ArrDraft | null>;
     }>;
+    readSeriesSeasons?: (
+      userId: string,
+      selection: DemoSeriesSelection,
+    ) => Promise<DemoSeriesSeasons | null>;
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
@@ -388,6 +402,7 @@ export function createLocalWebLoginRoutes(
     readSeries,
     readMovies,
     readLibrary,
+    readSeriesSeasons,
     readWorks,
     readMissingFilms,
     readCalendar,
@@ -1206,6 +1221,36 @@ export function createLocalWebLoginRoutes(
             })
             .end(page.html);
         }
+      }
+      if (
+        readSeriesSeasons &&
+        request.url?.startsWith(demoSeriesSeasonsPath + "?")
+      ) {
+        if (request.method !== "GET") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const query = request.url.slice(demoSeriesSeasonsPath.length + 1);
+        if (query.length > 2400) return reply(response, 400);
+        const values = new URLSearchParams(query);
+        for (const [key] of values)
+          if (values.getAll(key).length !== 1) return reply(response, 400);
+        const data = Object.fromEntries(values);
+        if (
+          !/^[1-9][0-9]{0,15}$/.test(data.seriesId ?? "") ||
+          !/^[1-9][0-9]{3}$/.test(data.year ?? "")
+        )
+          return reply(response, 400);
+        const parsed = demoSeriesSelectionSchema.safeParse({
+          ...data,
+          seriesId: Number(data.seriesId),
+          year: Number(data.year),
+        });
+        if (!parsed.success) return reply(response, 400);
+        const result = await readSeriesSeasons(session.userId, parsed.data);
+        return result == null
+          ? reply(response, 404)
+          : reply(response, 200, undefined, result);
       }
       if (
         request.method === "GET" &&

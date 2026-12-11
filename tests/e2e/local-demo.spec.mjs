@@ -46,6 +46,18 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await request.get(worksPath)).status()).toBe(401);
     const searchPath = libraryPath + "/search";
     expect((await request.get(searchPath + "?kind=sonarr")).status()).toBe(401);
+    const seriesSeasonsPath = libraryPath + "/series-seasons";
+    const eastSelection = {
+      source: "sonarr-east",
+      seriesId: 21,
+      title: "Les Archives de l’Est",
+      year: 2023,
+    };
+    const exactSeries =
+      seriesSeasonsPath +
+      "?source=sonarr-east&seriesId=21&year=2023&title=" +
+      encodeURIComponent(eastSelection.title);
+    expect((await request.get(exactSeries)).status()).toBe(401);
     const moviesPath = demo.url + "/api/v1/demo/movies";
     expect((await request.get(path)).status()).toBe(401);
     expect((await request.get(moviesPath)).status()).toBe(401);
@@ -82,6 +94,20 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         .filter({ hasText: "Latitude Zéro" })
         .filter({ hasText: "sonarr-main" }),
     ).toContainText("sonarr-main");
+    const yearFilter = page.getByRole("textbox", { name: "Année de la série" });
+    await yearFilter.fill("2023");
+    await expect(page.getByRole("table").getByRole("row")).toHaveCount(2);
+    await expect(page.getByText("Épisodes spéciaux (S00)")).toHaveCount(0);
+    await page
+      .getByRole("button", {
+        name: /^Voir les saisons de Les Archives de l’Est/,
+      })
+      .click();
+    await expect(page.getByText("Épisodes spéciaux (S00)")).toBeVisible();
+    await expect(page.getByText("Saison 2", { exact: true })).toBeVisible();
+    await yearFilter.fill("");
+    await expect(page.getByText("Épisodes spéciaux (S00)")).toHaveCount(0);
+    await expect(page.getByRole("table").getByRole("row")).toHaveCount(4);
     const libraryResponse = await page.request.get(libraryPath);
     expect(libraryResponse.status()).toBe(200);
     const webLibrary = await libraryResponse.json();
@@ -229,6 +255,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_source_health",
       "list_demo_missing_films",
       "list_demo_film_candidates",
+      "list_demo_series_seasons",
       "list_demo_missing_episodes",
       "list_demo_season_completeness",
       "search_demo_missing_media",
@@ -639,6 +666,40 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       6,
     );
     expect(searched.result.structuredContent).toEqual(firstPage);
+    const yearSearch = await page.request.get(
+      searchPath + "?kind=sonarr&title=archives&year=2023",
+    );
+    expect(yearSearch.status()).toBe(200);
+    expect((await yearSearch.json()).rows).toEqual(firstPage.rows);
+    const searchByYear = await mcp(
+      "tools/call",
+      {
+        name: "search_demo_library",
+        arguments: { kind: "sonarr", title: "archives", year: 2023 },
+      },
+      607,
+    );
+    expect(searchByYear.result.structuredContent).toEqual(
+      await yearSearch.json(),
+    );
+    const listExactSeasons = {
+      name: "list_demo_series_seasons",
+      arguments: eastSelection,
+    };
+    expect(
+      (await mcp("tools/call", listExactSeasons, 608)).result.structuredContent,
+    ).toEqual({ observation: "observed", seasons: [0, 1, 2] });
+    expect(await (await page.request.get(exactSeries)).json()).toEqual({
+      observation: "observed",
+      seasons: [0, 1, 2],
+    });
+    expect(
+      (
+        await page.request.get(
+          exactSeries.replace("sonarr-east", "sonarr-main"),
+        )
+      ).status(),
+    ).toBe(404);
     const nextSearch = await page.request.get(
       searchPath +
         "?kind=sonarr&limit=1&after=" +
@@ -1497,7 +1558,13 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ),
     ).toEqual(["sonarr-east"]);
     await updateAccess("Radarr principal", true);
+    expect((await observed.get(exactSeries)).status()).toBe(200);
     await updateAccess("Sonarr Est", false);
+    expect((await observed.get(exactSeries)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", listExactSeasons, 609, observer.mcpToken)).result
+        .isError,
+    ).toBe(true);
     await page.reload();
     await expect(
       page.getByRole("button", { name: "Accorder l’accès : Sonarr Est" }),

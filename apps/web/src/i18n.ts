@@ -26,6 +26,8 @@ export type Copy = (
     value?: number;
     title?: string;
     year?: number;
+    source?: string;
+    number?: number;
     present?: number;
     total?: number;
     upcoming?: number;
