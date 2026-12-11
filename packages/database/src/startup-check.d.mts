@@ -75,6 +75,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         candidate: unknown,
         envelope: Pick<ReturnType<typeof createSecretEnvelope>, "seal">,
       ) => Promise<ArrDraft | null>;
+      /** Bind a fresh encrypted key to an inactive draft's current address. */
+      readonly addArrDraftKey: (
+        actorId: unknown,
+        candidate: unknown,
+        envelope: Pick<ReturnType<typeof createSecretEnvelope>, "seal">,
+      ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
       /** Internal display-name change for a disabled local draft. */
       readonly renameArrDraft: (
         actorId: unknown,

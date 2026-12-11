@@ -184,6 +184,77 @@ test("an administrator can edit a local draft without changing unrelated setting
     ).toStrictEqual([
       { ...renamed.items[0], baseUrl: changeAddress.baseUrl, hasApiKey: false },
     ]);
+    const keyPath = draftApi + "/key";
+    const keyData = {
+      draftId,
+      expectedBaseUrl: changeAddress.baseUrl,
+      apiKey: "new-browser-fixture-key",
+    };
+    expect((await request.post(keyPath, { data: keyData })).status()).toBe(401);
+    expect(
+      (
+        await page.request.post(keyPath, {
+          headers: { Origin: demo.url },
+          data: keyData,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(keyPath, {
+          headers,
+          data: { ...keyData, expectedBaseUrl: changeAddress.expectedBaseUrl },
+        })
+      ).status(),
+    ).toBe(409);
+    expect(
+      (
+        await page.request.post(keyPath, {
+          headers,
+          data: { ...keyData, apiKey: "not a valid key" },
+        })
+      ).status(),
+    ).toBe(400);
+    const addKey = page.getByRole("button", {
+      name: "Ajouter une clé : Films famille",
+    });
+    await addKey.click();
+    await expect(
+      page.getByText("Adresse du brouillon : " + changeAddress.baseUrl, {
+        exact: false,
+      }),
+    ).toBeVisible();
+    const keyInput = page.getByLabel("Nouvelle clé de test");
+    await expect(keyInput).toHaveAttribute("type", "password");
+    await keyInput.fill("cancelled-key");
+    await page
+      .locator("#draft-rows")
+      .getByRole("button", { name: "Annuler" })
+      .click();
+    await addKey.click();
+    await expect(keyInput).toHaveValue("");
+    await keyInput.fill(keyData.apiKey);
+    const receipt = page.waitForResponse(keyPath);
+    await page.getByRole("button", { name: "Enregistrer la clé" }).click();
+    const response = await receipt;
+    expect(response.status()).toBe(204);
+    expect(await response.text()).toBe("");
+    await expect(page.getByText("Clé de brouillon enregistrée.")).toBeVisible();
+    await expect(addKey).toHaveCount(0);
+    expect(
+      (
+        await page.request.post(keyPath, {
+          headers,
+          data: { ...keyData, apiKey: "stale-key" },
+        })
+      ).status(),
+    ).toBe(409);
+    await page.reload();
+    await expect(page.locator("#draft-rows")).toContainText("Clé enregistrée");
+    const reloaded = await (await page.request.get(draftApi)).json();
+    expect(reloaded.items).toStrictEqual([
+      { ...renamed.items[0], baseUrl: changeAddress.baseUrl, hasApiKey: true },
+    ]);
     observerContext = await browser.newContext();
     const observer = await observerContext.newPage();
     await login(observer, demo.fixtureObserver);

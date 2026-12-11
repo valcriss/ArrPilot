@@ -5,6 +5,7 @@ export const localArrDraftApiPath = "/api/v1/demo/instance-drafts";
 export const localArrDraftProbePath =
   "/api/v1/demo/instance-drafts/test-connection";
 
+export const localArrDraftKeyPath = "/api/v1/demo/instance-drafts/key";
 export const localArrDraftAddressPath = "/api/v1/demo/instance-drafts/address";
 export const localArrDraftRenamePath = "/api/v1/demo/instance-drafts/rename";
 
@@ -239,6 +240,79 @@ function attachDraftEdit(row, item, address = false) {
   renameForm.append(submitRename, cancel);
   row.append(document.createElement("br"), edit, renameForm);
 }
+function attachDraftKey(row, item) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Ajouter une clé";
+  button.setAttribute("aria-label", "Ajouter une clé : " + item.name);
+  const localForm = document.createElement("form");
+  localForm.hidden = true;
+  const hint = document.createElement("p");
+  hint.textContent = "Adresse du brouillon : " + item.baseUrl +
+    ". Utilise une clé fictive : aucune connexion ne sera lancée.";
+  const label = document.createElement("label");
+  label.textContent = "Nouvelle clé de test";
+  const input = document.createElement("input");
+  input.type = "password";
+  input.autocomplete = "new-password";
+  input.maxLength = 256;
+  input.required = true;
+  label.append(input);
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "Enregistrer la clé";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Annuler";
+  button.addEventListener("click", () => {
+    renameStatus.textContent = "";
+    button.hidden = true;
+    localForm.hidden = false;
+    input.focus();
+  });
+  cancel.addEventListener("click", () => {
+    input.value = "";
+    localForm.hidden = true;
+    button.hidden = false;
+    button.focus();
+  });
+  localForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (renameBusy || !csrf || !input.value) return;
+    renameBusy = true;
+    save.disabled = true;
+    cancel.disabled = true;
+    try {
+      const pending = fetch("${localArrDraftKeyPath}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({
+          draftId: item.id, expectedBaseUrl: item.baseUrl, apiKey: input.value,
+        }),
+      });
+      input.value = "";
+      const result = await pending;
+      if (result.status === 204 || result.status === 409) {
+        await load();
+        renameStatus.textContent = result.status === 204
+          ? "Clé de brouillon enregistrée."
+          : "Le brouillon a changé. Vérifie son adresse et l’état de sa clé.";
+        renameStatus.focus();
+      } else {
+        renameStatus.textContent = "Clé non enregistrée. Vérifie la saisie ou recharge la page.";
+      }
+    } catch {
+      renameStatus.textContent = "Résultat non confirmé. Recharge la page pour relire le brouillon.";
+    } finally {
+      input.value = "";
+      save.disabled = false;
+      cancel.disabled = false;
+      renameBusy = false;
+    }
+  });
+  localForm.append(hint, label, save, cancel);
+  row.append(document.createElement("br"), button, localForm);
+}
 async function load() {
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
   if (!result.ok) throw new Error("unavailable");
@@ -274,6 +348,7 @@ async function load() {
     }
     if (payload.canRename) attachDraftEdit(row, item);
     if (payload.canChangeAddress) attachDraftEdit(row, item, true);
+    if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);
     rows.append(row);
   }
   accessSection.hidden = !payload.fixtureObserverAccessAvailable;

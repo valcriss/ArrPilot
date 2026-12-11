@@ -60,6 +60,7 @@ import {
   localArrDraftProbePath,
   localArrDraftRenamePath,
   localArrDraftAddressPath,
+  localArrDraftKeyPath,
   localArrDraftPagePolicy,
 } from "./local-arr-draft-page.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
@@ -144,6 +145,11 @@ const changeDraftAddressInput = z.strictObject({
   draftId: demoDraftId,
   expectedBaseUrl: z.string().max(2048).nullable(),
   baseUrl: z.string().max(2048),
+});
+const addDraftKeyInput = z.strictObject({
+  draftId: demoDraftId,
+  expectedBaseUrl: z.string().min(1).max(2048),
+  apiKey: z.string().regex(/^[!-~]{1,256}$/u),
 });
 const probeInput = z.union([
   z.strictObject({ action: z.literal("readiness"), draftId: demoDraftId }),
@@ -292,6 +298,10 @@ export function createLocalWebLoginRoutes(
       changeAddress?: (
         userId: string,
         value: z.infer<typeof changeDraftAddressInput>,
+      ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
+      addKey?: (
+        userId: string,
+        value: z.infer<typeof addDraftKeyInput>,
       ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
       saveDemoDefaults?: (
         userId: string,
@@ -759,10 +769,14 @@ export function createLocalWebLoginRoutes(
         (request.url === localArrDraftApiPath ||
           request.url === localArrDraftProbePath ||
           request.url === localArrDraftRenamePath ||
-          request.url === localArrDraftAddressPath)
+          request.url === localArrDraftAddressPath ||
+          request.url === localArrDraftKeyPath)
       ) {
         const testing = request.url === localArrDraftProbePath;
         const renaming = request.url === localArrDraftRenamePath;
+        const addingKey = request.url === localArrDraftKeyPath;
+        if (addingKey && (!drafts.addKey || request.method !== "POST"))
+          return reply(response, 404);
         const changingAddress = request.url === localArrDraftAddressPath;
         if (
           changingAddress &&
@@ -797,6 +811,7 @@ export function createLocalWebLoginRoutes(
             fixtureObserverAccessAvailable: fixtureObserverAccess !== undefined,
             canRename: drafts.rename !== undefined,
             canChangeAddress: drafts.changeAddress !== undefined,
+            canAddKey: drafts.addKey !== undefined,
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
@@ -851,6 +866,32 @@ export function createLocalWebLoginRoutes(
             session.userId,
             input.value,
           );
+          const code =
+            result === "changed"
+              ? 204
+              : result === "forbidden"
+                ? 403
+                : result === "stale"
+                  ? 409
+                  : result === "invalid"
+                    ? 400
+                    : 503;
+          return reply(response, code);
+        }
+        if (addingKey && drafts.addKey !== undefined) {
+          const input = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            16384,
+            addDraftKeyInput,
+          );
+          if (input.kind !== "ok")
+            return reply(response, bodyStatus(input.kind));
+          if (response.destroyed) return;
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          if (response.destroyed) return;
+          const result = await drafts.addKey(session.userId, input.value);
           const code =
             result === "changed"
               ? 204
