@@ -269,6 +269,12 @@ export {
   type DemoMovieRegistration,
 } from "./demo-movie-registration.js";
 export {
+  demoMoviePreparationFields,
+  summarizeDemoMoviePreparation,
+  type DemoMoviePreparationField,
+  type DemoMovieSettingsFacts,
+} from "./demo-movie-summary.js";
+export {
   demoMovieIntents,
   describeDemoMovieIntent,
   type DemoMovieIntent,

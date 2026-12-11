@@ -208,6 +208,16 @@ export default {
   demoFilmRegistrationUnknown:
     "Unable to verify whether the film is registered.",
   demoFilmRegistrationReload: "Check this destination again",
+  demoFilmSummaryLabel: "Preparation summary",
+  demoFilmSummaryAlready:
+    "This film is already registered here. No new addition is proposed.",
+  demoFilmSummaryUnverified: "The duplicate check could not be completed.",
+  demoFilmSummaryUnavailable: "Destination settings could not be read.",
+  demoFilmSummaryMissing: "Choices still needed:",
+  demoFilmSummaryConsultative:
+    "Preview settings are filled in. No addition is authorized or started.",
+  demoFilmSummaryProfile: "Quality profile",
+  demoFilmSummaryFolder: "Root folder",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",

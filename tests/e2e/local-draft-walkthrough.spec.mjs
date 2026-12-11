@@ -632,6 +632,10 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             intent: null,
             minimumAvailability: null,
             registration: { state: "not-registered" },
+            summary: {
+              state: "missing-choices",
+              missing: ["intent", "minimumAvailability"],
+            },
           },
         });
         expect(await previewAdmin("sonarr-main")).toEqual({
@@ -729,6 +733,13 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
           { exact: false },
         );
         const initialPreview = await previewAdmin("radarr-main");
+        const summary = panel.getByRole("region", {
+          name: "Bilan de la préparation",
+        });
+        await expect(summary.getByRole("listitem")).toHaveText([
+          "Mode de surveillance et de recherche",
+          "Seuil de disponibilité",
+        ]);
         for (const [mode, label, monitored, initialSearch] of [
           [
             "monitor-and-search",
@@ -747,8 +758,15 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             preview: {
               ...initialPreview.preview,
               intent: { mode, monitored, initialSearch },
+              summary: {
+                state: "missing-choices",
+                missing: ["minimumAvailability"],
+              },
             },
           });
+          await expect(summary.getByRole("listitem")).toHaveText([
+            "Seuil de disponibilité",
+          ]);
           if (monitored && !initialSearch) {
             await expect(futureSearch).toBeVisible();
           } else {
@@ -786,6 +804,9 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         ]) {
           await minimumField.selectOption({ label });
           await expect(minimumField).toHaveValue(minimumAvailability);
+          await expect(summary.getByRole("status")).toHaveText(
+            "Réglages renseignés pour l’aperçu. Aucun ajout n’est autorisé ni lancé.",
+          );
           await expect(intentField).toHaveValue("unmonitored");
           expect(
             await previewAdmin(
@@ -798,6 +819,7 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             preview: {
               ...initialPreview.preview,
               minimumAvailability,
+              summary: { state: "consultative-only" },
               intent: {
                 mode: "unmonitored",
                 monitored: false,
@@ -1009,6 +1031,13 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
       ).toBeVisible();
       const main = (await previewAs(demo.fixtureMcpToken, "radarr-main"))
         .preview;
+      const summary = panel.getByRole("region", {
+        name: "Bilan de la préparation",
+      });
+      await expect(summary.getByRole("status")).toHaveText(
+        "Ce film est déjà enregistré ici. Aucun nouvel ajout n’est proposé.",
+      );
+      expect(main.summary).toEqual({ state: "already-registered" });
       expect(main.registration).toEqual({
         state: "registered",
         hasFile: false,
@@ -1054,6 +1083,9 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
             { exact: true },
           ),
         ).toBeVisible();
+        await expect(summary.getByRole("status")).toHaveText(
+          "Le contrôle du doublon n’a pas abouti.",
+        );
         const unavailable = (
           await previewAs(demo.fixtureMcpToken, "radarr-west")
         ).preview;

@@ -129,6 +129,13 @@ donne l’état de la destination confirmée et sépare inscription et fichier.
 Le bouton Web « Revérifier » relit le droit et l’inventaire sans déclencher
 de recherche de fichiers. Le résultat ne décrit pas une instance réelle.
 
+Le « Bilan de la préparation » donne la même priorité au blocage dans le
+Web et dans le champ `summary` du MCP de recette : film déjà enregistré,
+inscription non vérifiable, réglages non lisibles, puis liste exacte des
+choix manquants. Profil et dossier peuvent être renseignés par un défaut
+autorisé ; mode et seuil restent des choix explicites. Quand tout est
+renseigné, le bilan reste `consultative-only`. Il ne permet aucun ajout.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse
