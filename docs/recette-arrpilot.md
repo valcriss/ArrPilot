@@ -50,3 +50,6 @@ La vérification porte sur les références du banc de test, pas sur l’adresse
 ni la clé du brouillon. Elle n’active rien. La connexion à une instance réelle,
 l’accès MCP distant par OAuth et les actions d’écriture restent hors de ce
 parcours.
+
+Pour vérifier les versions épinglées et les résultats des tests isolés, consulte
+[le guide des rapports Arr dans GitHub Actions](arr-compatibility.md).

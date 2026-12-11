@@ -61,9 +61,12 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: npm install --global "$(node -p "require('./package.json').packageManager")"
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec turbo run build --filter=@arrpilot/server...
+      - id: install
+        run: pnpm install --frozen-lockfile
+      - id: build
+        run: pnpm exec turbo run build --filter=@arrpilot/server...
       - name: Fetch and verify the pinned official binary
+        id: verify_binary
         env:
           ARR_URL: ${{ matrix.url }}
           ARR_SHA256: ${{ matrix.sha256 }}
@@ -85,6 +88,7 @@ jobs:
             fetch_pinned "$ARR_PEER_URL" "$ARR_PEER_SHA256" arr-peer
           fi
       - name: Read through the adapter with no network beyond loopback
+        id: isolated_read
         env:
           ARR_BINARY: ${{ matrix.binary || matrix.name }}
           ARR_KIND: ${{ matrix.kind }}
@@ -105,3 +109,39 @@ jobs:
             exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs \
               env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "$@"
           ' bash "$(id -u)" "$(id -g)" "$(command -v node)" "${args[@]}"
+      - name: Summarize pinned Arr compatibility
+        if: always()
+        shell: bash
+        env:
+          ARR_LABEL: ${{ matrix.binary || matrix.name }}
+          ARR_VERSION: ${{ matrix.version }}
+          ARR_PEER_VERSION: ${{ matrix.peer_version }}
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify_binary.outcome }}
+          READ_OUTCOME: ${{ steps.isolated_read.outcome }}
+        run: |
+          set -euo pipefail
+          outcome_label() {
+            case "$1" in
+              success) printf 'Passed' ;;
+              failure) printf 'Failed' ;;
+              cancelled) printf 'Cancelled' ;;
+              skipped|"") printf 'Not run' ;;
+              *) printf 'Unknown' ;;
+            esac
+          }
+          {
+            printf '### Arr compatibility\n\n'
+            printf -- '- Pinned binary: %s `%s`\n' "$ARR_LABEL" "$ARR_VERSION"
+            if [[ -n "$ARR_PEER_VERSION" ]]; then
+              printf -- '- Pinned peer: Radarr `%s`\n' "$ARR_PEER_VERSION"
+            fi
+            printf '\nScenario: read-only adapter, loopback-only process network, disposable data.\n\n'
+            printf '| Step | Outcome |\n| --- | --- |\n'
+            printf '| Install dependencies | %s |\n' "$(outcome_label "$INSTALL_OUTCOME")"
+            printf '| Build server | %s |\n' "$(outcome_label "$BUILD_OUTCOME")"
+            printf '| Fetch and verify pinned binaries | %s |\n' "$(outcome_label "$VERIFY_OUTCOME")"
+            printf '| Isolated adapter read | %s |\n' "$(outcome_label "$READ_OUTCOME")"
+            printf '\nNot covered: other versions, real instances or credentials, remote MCP, write actions and media downloads.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
