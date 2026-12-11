@@ -29,6 +29,19 @@ function compareMatrix(coverage, snapshot) {
     assert.ok(paths.length > 0);
     assert.equal(new Set(paths).size, paths.length, "Duplicate read path");
     assert.deepEqual(source.get200, paths.sort(), kind + " GET coverage drift");
+    assert.ok(Object.keys(source.integerQuery).length > 0);
+    for (const [path, names] of Object.entries(source.integerQuery)) {
+      assert.ok(
+        paths.includes(path),
+        "Query path not in GET coverage: " + path,
+      );
+      assert.ok(names.length > 0);
+      assert.deepEqual(
+        names,
+        [...new Set(names)].sort(),
+        "Invalid query parameter list",
+      );
+    }
   }
 }
 
@@ -49,6 +62,24 @@ function compareOriginal(bytes, source) {
       responses && Object.hasOwn(responses, "200"),
       "GET 200 missing: " + path,
     );
+  }
+  for (const [path, names] of Object.entries(source.integerQuery)) {
+    const parameters = document.paths?.[path]?.get?.parameters ?? [];
+    for (const name of names) {
+      const match = parameters.filter(
+        (parameter) => parameter.in === "query" && parameter.name === name,
+      );
+      assert.equal(
+        match.length,
+        1,
+        "Query parameter missing or duplicated: " + path + " " + name,
+      );
+      assert.equal(
+        match[0].schema?.type,
+        "integer",
+        "Query parameter type changed: " + path + " " + name,
+      );
+    }
   }
 }
 
@@ -76,6 +107,7 @@ test("source replay requires an exact blob and a documented GET 200", () => {
     blobSha: blobSha(bytes),
     openapiVersion: "3.0.1",
     get200: ["/api/v3/demo"],
+    integerQuery: {},
   };
   compareOriginal(bytes, source);
   assert.throws(
@@ -87,6 +119,39 @@ test("source replay requires an exact blob and a documented GET 200", () => {
   assert.throws(
     () => compareOriginal(changed, { ...source, blobSha: blobSha(changed) }),
     /GET 200 missing/u,
+  );
+});
+
+test("source replay detects missing, moved and changed query parameters", () => {
+  const path = "/api/v3/demo";
+  function replay(parameters) {
+    const bytes = Buffer.from(
+      JSON.stringify({
+        openapi: "3.0.1",
+        paths: { [path]: { get: { responses: { 200: {} }, parameters } } },
+      }),
+    );
+    compareOriginal(bytes, {
+      blobSha: blobSha(bytes),
+      openapiVersion: "3.0.1",
+      get200: [path],
+      integerQuery: { [path]: ["page"] },
+    });
+  }
+  const page = { in: "query", name: "page", schema: { type: "integer" } };
+  replay([page, { ...page, name: "unused" }]);
+  assert.throws(() => replay([]), /Query parameter missing/u);
+  assert.throws(
+    () => replay([{ ...page, in: "header" }]),
+    /Query parameter missing/u,
+  );
+  assert.throws(
+    () => replay([page, page]),
+    /Query parameter missing or duplicated/u,
+  );
+  assert.throws(
+    () => replay([{ ...page, schema: { type: "string" } }]),
+    /Query parameter type changed/u,
   );
 });
 

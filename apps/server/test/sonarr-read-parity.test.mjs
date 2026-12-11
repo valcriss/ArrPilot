@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { URL } from "node:url";
 import {
   createLocalArrReadFixture,
   createLocalArrQueueFixture,
@@ -13,6 +15,33 @@ import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-rada
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
+
+const queryContract = JSON.parse(
+  readFileSync(
+    new URL("./arr-openapi-read-lock.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+function assertQueriesMatchOpenApi(kind, requests) {
+  const expected = queryContract.sources[kind].integerQuery;
+  const seen = new Set();
+  for (const [method, target] of requests) {
+    const url = new URL(target, "http://127.0.0.1");
+    assert.ok(url.pathname.startsWith("/compat/"));
+    const path = url.pathname.slice("/compat".length);
+    if (!url.search && !Object.hasOwn(expected, path)) continue;
+    assert.equal(method, "GET");
+    assert.ok(Object.hasOwn(expected, path), "Undeclared query path: " + path);
+    assert.deepEqual([...url.searchParams.keys()].sort(), expected[path], path);
+    for (const [, value] of url.searchParams) {
+      assert.match(value, /^-?\d+$/u);
+      assert.ok(Number.isSafeInteger(Number(value)));
+    }
+    seen.add(path);
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(expected).sort());
+}
 
 test("the authenticated web and MCP handler share a read-only Sonarr projection", async () => {
   const key = "test-fixture-sonarr-key";
@@ -109,6 +138,7 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
         return { series: [visible] };
       },
     });
+    assertQueriesMatchOpenApi("sonarr", requests);
     const episodeReads = requests.filter(([, path]) =>
       path.includes("/episode?"),
     );
@@ -249,6 +279,7 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
     // The three accessible snapshots (empty, populated, regranted) each
     // cause six film GETs, plus four for the unavailable and partial cases.
     // Signed-out and revoked reads never call Radarr.
+    assertQueriesMatchOpenApi("radarr", requests);
     const filmReads = requests.filter(([, path]) => path.endsWith("/movie"));
     const queueReads = requests.filter(([, path]) => path === queuePath);
     assert.deepEqual(
