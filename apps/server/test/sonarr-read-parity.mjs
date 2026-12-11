@@ -39,6 +39,7 @@ export async function checkArrReadParity({
   read,
   stop,
   populate,
+  peer,
   readEpisodes,
   readFilmWorks,
   readQueue,
@@ -50,6 +51,16 @@ export async function checkArrReadParity({
   assert.ok(!isSonarr || readFilmWorks === undefined);
   const sourceId = kind + "-main";
   const name = isSonarr ? "Isolated Sonarr" : "Isolated Radarr";
+  const primary = { id: sourceId, kind, name, read };
+  const secondary =
+    peer === undefined
+      ? undefined
+      : {
+          id: isSonarr ? "radarr-peer" : "sonarr-peer",
+          kind: isSonarr ? "radarr" : "sonarr",
+          name: isSonarr ? "Isolated Radarr peer" : "Isolated Sonarr peer",
+          read: peer.read,
+        };
   const cataloguePath = isSonarr ? seriesPath : demoMoviesPath;
   const catalogueTool = isSonarr
     ? "list_library_series"
@@ -85,38 +96,73 @@ export async function checkArrReadParity({
         enrolledAt,
         Math.floor(enrolledAt / 30_000),
       );
-      db.prepare(
-        "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,?,?,1)",
-      ).run(sourceId, kind, name);
-      db.prepare(
-        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
-      ).run(admin.id, sourceId);
+      for (const source of [primary, secondary]) {
+        if (source === undefined) continue;
+        db.prepare(
+          "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,?,?,1)",
+        ).run(source.id, source.kind, source.name);
+        db.prepare(
+          "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+        ).run(admin.id, source.id);
+      }
     });
     const result = await acquireStartupDatabase(file);
     assert.equal(result.status, "verified");
     lease = result;
     login = createPrivateWebLogin(lease, vault.open);
 
-    async function readLibrary(subject, load = read) {
+    async function readLibrary(subject, load = primary.read, source = primary) {
       const current = await lease.readArrReadScope(subject);
       if (current === null) return null;
-      if (!current.includes(sourceId)) return { sources: [] };
+      if (!current.includes(source.id)) return { sources: [] };
       const library = await load().catch(() => null);
       const confirmed = await lease.readArrReadScope(subject);
       if (confirmed === null) return null;
-      if (!confirmed.includes(sourceId)) return { sources: [] };
+      if (!confirmed.includes(source.id)) return { sources: [] };
       return {
         sources: [
           library === null
-            ? { id: sourceId, kind, status: "unavailable" }
-            : { id: sourceId, kind, status: "available", library },
+            ? { id: source.id, kind: source.kind, status: "unavailable" }
+            : {
+                id: source.id,
+                kind: source.kind,
+                status: "available",
+                library,
+              },
         ],
       };
     }
-    async function readCatalogue(subject) {
-      const source = (await readLibrary(subject))?.sources[0];
-      return source?.status === "available" ? source.library : null;
+    async function readCombinedLibrary(subject) {
+      if (secondary === undefined) return readLibrary(subject);
+      const current = await lease.readArrReadScope(subject);
+      if (current === null) return null;
+      const snapshots = await Promise.all(
+        [primary, secondary]
+          .filter(({ id }) => current.includes(id))
+          .map(async ({ id, kind: sourceKind, read: readSource }) => {
+            const library = await readSource().catch(() => null);
+            return library === null
+              ? { id, kind: sourceKind, status: "unavailable" }
+              : { id, kind: sourceKind, status: "available", library };
+          }),
+      );
+      // The database lease admits one operation at a time; only the network
+      // reads fan out. Recheck all grants in one statement before publishing.
+      const confirmed = await lease.readArrReadScope(subject);
+      return confirmed === null
+        ? null
+        : { sources: snapshots.filter(({ id }) => confirmed.includes(id)) };
     }
+    async function readCatalogue(subject, source) {
+      if (source === undefined) return null;
+      const snapshot = (await readLibrary(subject, source.read, source))
+        ?.sources[0];
+      return snapshot?.status === "available" ? snapshot.library : null;
+    }
+    const readSeries = (subject) =>
+      readCatalogue(subject, isSonarr ? primary : secondary);
+    const readMovies = (subject) =>
+      readCatalogue(subject, isSonarr ? secondary : primary);
     async function readMissingEpisodes(subject) {
       const library = await readLibrary(subject);
       if (library === null) return null;
@@ -197,19 +243,20 @@ export async function checkArrReadParity({
     routes = createLocalWebLoginRoutes({
       port,
       login,
-      readLibrary,
-      ...(isSonarr
-        ? { readSeries: readCatalogue }
-        : { readMovies: readCatalogue }),
+      readLibrary: readCombinedLibrary,
+      ...(isSonarr || secondary !== undefined ? { readSeries } : {}),
+      ...(!isSonarr || secondary !== undefined ? { readMovies } : {}),
       ...(readEpisodes === undefined ? {} : { readMissingEpisodes }),
       ...(readFilmWorks === undefined ? {} : { readMissingFilms }),
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });
     mcp = createDemoSeriesMcpHandler(
-      isSonarr ? () => readCatalogue(admin.id) : () => null,
-      isSonarr ? undefined : () => readCatalogue(admin.id),
-      () => readLibrary(admin.id),
+      () => readSeries(admin.id),
+      !isSonarr || secondary !== undefined
+        ? () => readMovies(admin.id)
+        : undefined,
+      () => readCombinedLibrary(admin.id),
       undefined,
       undefined,
       readFilmWorks === undefined
@@ -293,7 +340,21 @@ export async function checkArrReadParity({
         : body;
       return JSON.parse(json).result;
     }
-    async function verifyLibrary(expected) {
+    async function verifyLibrary(primarySnapshot) {
+      const expected =
+        secondary === undefined
+          ? primarySnapshot
+          : {
+              sources: [
+                ...primarySnapshot.sources,
+                {
+                  id: secondary.id,
+                  kind: secondary.kind,
+                  status: "available",
+                  library: peer.library,
+                },
+              ],
+            };
       const response = await web(libraryPath);
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), expected);
@@ -492,6 +553,16 @@ export async function checkArrReadParity({
       sources: [{ id: sourceId, kind, status: "unavailable" }],
     });
     await verifyNoCatalogue();
+    if (secondary !== undefined) {
+      const response = await web(isSonarr ? demoMoviesPath : seriesPath);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), peer.library);
+      assert.deepEqual(
+        (await tool(isSonarr ? "list_library_movies" : "list_library_series"))
+          .structuredContent,
+        peer.library,
+      );
+    }
     if (readFilmWorks !== undefined) await verifyMissingFilms("unavailable");
     revoke();
     await verifyLibrary({ sources: [] });

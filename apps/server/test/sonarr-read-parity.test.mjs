@@ -275,3 +275,102 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
     await stop();
   }
 });
+
+async function openCatalogueFixture(path, key, readBody) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push([request.method, request.url, request.headers["x-api-key"]]);
+    if (
+      request.method !== "GET" ||
+      request.url !== path ||
+      request.headers["x-api-key"] !== key
+    ) {
+      response.writeHead(401, { Connection: "close" }).end();
+      return;
+    }
+    response
+      .writeHead(200, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(JSON.stringify(readBody()));
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await ready;
+  return {
+    requests,
+    port: server.address().port,
+    async stop() {
+      if (server.listening)
+        await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test("two local HTTP sources remain independent in the Web and MCP", async () => {
+  const series = {
+    id: 21,
+    title: "Le Phare en carton",
+    year: 2024,
+    monitored: true,
+  };
+  const movie = {
+    id: 21,
+    title: "L’Île en papier",
+    year: 2024,
+    monitored: true,
+    hasFile: false,
+  };
+  let seriesRows = [];
+  const sonarrKey = "mixed-test-sonarr";
+  const radarrKey = "mixed-test-radarr";
+  const sonarrPath = "/compat/api/v3/series";
+  const radarrPath = "/compat/api/v3/movie";
+  const sonarr = await openCatalogueFixture(
+    sonarrPath,
+    sonarrKey,
+    () => seriesRows,
+  );
+  try {
+    const radarr = await openCatalogueFixture(radarrPath, radarrKey, () => [
+      movie,
+    ]);
+    try {
+      await checkArrReadParity({
+        read: createLocalSonarrSeriesReader({
+          port: sonarr.port,
+          key: sonarrKey,
+          basePath: "/compat",
+        }),
+        peer: {
+          read: createLocalRadarrMoviesReader({
+            port: radarr.port,
+            key: radarrKey,
+            basePath: "/compat",
+          }),
+          library: { movies: [movie] },
+        },
+        populate: async () => {
+          seriesRows = [series];
+          return { series: [series] };
+        },
+        stop: () => sonarr.stop(),
+      });
+      // Shared native IDs are scoped to their source. All calls to the
+      // revoked primary are suppressed while the peer remains accessible.
+      assert.deepEqual(
+        sonarr.requests,
+        Array.from({ length: 12 }, () => ["GET", sonarrPath, sonarrKey]),
+      );
+      assert.deepEqual(
+        radarr.requests,
+        Array.from({ length: 14 }, () => ["GET", radarrPath, radarrKey]),
+      );
+    } finally {
+      await radarr.stop();
+    }
+  } finally {
+    await sonarr.stop();
+  }
+});

@@ -389,7 +389,11 @@ observées. Une lecture complète de la file Radarr naturellement vide
 indique qu’aucun transfert n’y est signalé. Une lecture refusée laisse
 l’état du transfert inconnu, tout comme une page partielle sur la
 fixture HTTP. Dans les deux cas, la fiche du film reste visible. Le banc n’ouvre pas
-de serveur MCP externe et ne pilote pas de navigateur. Les fixtures HTTP
+de serveur MCP externe et ne pilote pas de navigateur. Un test dédié réunit
+deux serveurs HTTP simulés : le Web et le MCP conservent le film Radarr
+quand Sonarr est arrêté ou n’est plus autorisé, même avec des identifiants
+natifs identiques. Ce n’est pas encore un test simultané des deux binaires.
+Les fixtures HTTP
 de la démo couvrent les catalogues non vides et leur affichage. Ce contrôle
 ne valide ni d’autres versions, ni la production, ni les scénarios
 multi-instances.
