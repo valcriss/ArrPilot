@@ -254,3 +254,10 @@ export {
   readDemoDestinationCatalog,
   type DemoDestinationCatalog,
 } from "./demo-destination-settings.js";
+
+export {
+  demoMovieMatches,
+  demoMovieSearchTitleLimit,
+  searchDemoMovies,
+  type DemoMovieMatch,
+} from "./demo-movie-search.js";

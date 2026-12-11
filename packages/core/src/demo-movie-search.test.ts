@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { searchDemoMovies } from "./demo-movie-search";
+import { searchDemoMovies } from "./demo-movie-search.js";
 
 describe("fictional film catalogue", () => {
   it("preserves both same-title works with distinct identities", () => {
     expect(
-      searchDemoMovies("  signal d'ÂMBRE ", "").map(({ id, year }) => ({
+      searchDemoMovies("  signal d'ÂMBRE ").map(({ id, year }) => ({
         id,
         year,
       })),
@@ -15,15 +15,15 @@ describe("fictional film catalogue", () => {
   });
 
   it("uses an exact year and never falls back to another film", () => {
-    expect(searchDemoMovies("ambre", "1989").map(({ id }) => id)).toEqual([
+    expect(searchDemoMovies("ambre", 1989).map(({ id }) => id)).toEqual([
       "demo-ambre-1989",
     ]);
-    expect(searchDemoMovies("ambre", "1998")).toEqual([]);
-    expect(searchDemoMovies("ambre", "89")).toEqual([]);
+    expect(searchDemoMovies("ambre", 1998)).toEqual([]);
+    expect(searchDemoMovies("ambre", 89)).toEqual([]);
   });
 
   it("rejects empty or oversized queries without listing the catalogue", () => {
-    expect(searchDemoMovies(" … ", "")).toEqual([]);
-    expect(searchDemoMovies("x".repeat(121), "")).toEqual([]);
+    expect(searchDemoMovies(" … ")).toEqual([]);
+    expect(searchDemoMovies("x".repeat(121))).toEqual([]);
   });
 });

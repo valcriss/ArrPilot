@@ -877,6 +877,17 @@ async function serveFixture({
                 return history === "unavailable" ? null : history;
               }
             : undefined,
+          {
+            canSearchMovieCatalogue: async () => {
+              const scope = await lease.readArrReadScope(userId);
+              return (
+                scope !== null &&
+                sources.some(
+                  ({ kind, id }) => kind === "radarr" && scope.includes(id),
+                )
+              );
+            },
+          },
         ),
       );
     }

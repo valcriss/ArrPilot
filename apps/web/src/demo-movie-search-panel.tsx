@@ -1,12 +1,14 @@
 import {
   demoHealthPath,
+  demoMovieSearchTitleLimit,
+  searchDemoMovies,
+  type DemoMovieMatch,
   readDemoHealth,
   type DemoHealthResult,
 } from "@arrpilot/core";
 import { Button, Panel } from "@arrpilot/ui";
 import { useEffect, useId, useState } from "react";
 import { DemoDestinationPreview } from "./demo-destination-preview";
-import { searchDemoMovies, type DemoMovieMatch } from "./demo-movie-search";
 import type { Copy } from "./i18n";
 
 export function DemoMovieSearchPanel({ t }: { t: Copy }) {
@@ -29,7 +31,9 @@ export function DemoMovieSearchPanel({ t }: { t: Copy }) {
         onSubmit={(event) => {
           event.preventDefault();
           setSelectedId(undefined);
-          setMatches(searchDemoMovies(title, year));
+          setMatches(
+            searchDemoMovies(title, year === "" ? undefined : Number(year)),
+          );
         }}
       >
         <label>
@@ -37,7 +41,7 @@ export function DemoMovieSearchPanel({ t }: { t: Copy }) {
           <input
             type="search"
             autoComplete="off"
-            maxLength={120}
+            maxLength={demoMovieSearchTitleLimit}
             required
             value={title}
             onChange={(event) => {

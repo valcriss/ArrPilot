@@ -1,29 +1,19 @@
+import { demoMovieMatches, type DemoMovieMatch } from "@arrpilot/core";
 import type { Copy, Message } from "./i18n";
 
 export type SearchState = "ambiguous" | "partial" | "expired";
-export const demoMovieMatches = [
-  {
-    id: "demo-ambre-2025",
-    title: "Le Signal d’Ambre",
-    year: 2025,
-    instance: "radarrUHD",
-    source: "mcpSourceUhd",
-  },
-  {
-    id: "demo-ambre-1989",
-    title: "Le Signal d’Ambre",
-    year: 1989,
-    instance: "radarrHD",
-    source: "mcpSourceHd",
-  },
-] as const satisfies readonly {
-  id: string;
-  title: string;
-  year: number;
-  instance: Message;
-  source: Message;
-}[];
-type Match = (typeof demoMovieMatches)[number];
+const displaySource = {
+  "demo-ambre-2025": { instance: "radarrUHD", source: "mcpSourceUhd" },
+  "demo-ambre-1989": { instance: "radarrHD", source: "mcpSourceHd" },
+} satisfies Record<
+  DemoMovieMatch["id"],
+  { instance: Message; source: Message }
+>;
+const matches = demoMovieMatches.map((match) => ({
+  ...match,
+  ...displaySource[match.id],
+}));
+type Match = (typeof matches)[number];
 
 export function previewSearch(state: SearchState) {
   return {
@@ -33,8 +23,8 @@ export function previewSearch(state: SearchState) {
         state === "expired"
           ? []
           : state === "partial"
-            ? demoMovieMatches.slice(1)
-            : demoMovieMatches,
+            ? matches.slice(1)
+            : matches,
     },
     code: {
       ambiguous: "AMBIGUOUS_SELECTION",

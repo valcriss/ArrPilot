@@ -88,6 +88,12 @@ rien à ta place. Modifier la recherche ou choisir une autre œuvre
 efface les anciens réglages proposés. Aucun film n’est ajouté et aucun
 téléchargement ni recherche externe ne démarre.
 
+Dans le MCP local de recette, `search_demo_movie_catalogue` retrouve les
+mêmes titres. L’année est un entier facultatif. Le résultat ne choisit pas
+un film et n’indique aucune copie présente ni aucun candidat de fichier.
+Un compte sans droit de lecture Radarr ne peut pas appeler cet outil
+avec succès, et le démarrage standard ne l’expose pas.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse
