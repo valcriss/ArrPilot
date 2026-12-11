@@ -94,6 +94,13 @@ un film et n’indique aucune copie présente ni aucun candidat de fichier.
 Un compte sans droit de lecture Radarr ne peut pas appeler cet outil
 avec succès, et le démarrage standard ne l’expose pas.
 
+L’outil `preview_demo_movie_preparation` accepte l’identifiant fictif exact
+renvoyé par cette recherche, par exemple `demo-ambre-1989`. Il propose de
+choisir une destination s’il voit plusieurs Radarr autorisés. Une
+destination demandée mais indisponible n’est jamais remplacée. L’aperçu
+relit les droits après avoir obtenu les réglages et différencie un défaut
+manquant d’une lecture indisponible. Il ne valide ni ne déclenche un ajout.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

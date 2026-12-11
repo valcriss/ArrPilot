@@ -250,6 +250,7 @@ export {
 export { previewDemoDestination } from "./demo-destination.js";
 export {
   demoDestinationSettingsPath,
+  demoDestinationFixtureDefaults,
   previewDemoDestinationSettings,
   readDemoDestinationCatalog,
   type DemoDestinationCatalog,

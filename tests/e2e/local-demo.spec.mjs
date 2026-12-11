@@ -224,6 +224,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_library_sources",
       "search_demo_library",
       "search_demo_movie_catalogue",
+      "preview_demo_movie_preparation",
       "list_demo_library_works",
       "list_demo_source_health",
       "list_demo_missing_films",

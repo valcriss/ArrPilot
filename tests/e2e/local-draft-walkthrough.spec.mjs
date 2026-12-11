@@ -599,6 +599,45 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         });
         expect(unauthenticated.status()).toBe(401);
 
+        const previewTool = "preview_demo_movie_preparation";
+        const selectedFilm = results.matches[1];
+        const prepareAs = (token, source) =>
+          readMcp(request, demo, token, previewTool, {
+            movieId: selectedFilm.id,
+            ...(source === undefined ? {} : { source }),
+          });
+        const previewAdmin = (source) =>
+          prepareAs(demo.fixtureMcpToken, source);
+        expect(await previewAdmin()).toEqual({
+          demo: true,
+          preview: {
+            state: "choose-destination",
+            movie: selectedFilm,
+            choices: ["radarr-main", "radarr-west"],
+          },
+        });
+        expect(await previewAdmin("radarr-main")).toEqual({
+          demo: true,
+          preview: {
+            state: "preview",
+            movie: selectedFilm,
+            destination: "radarr-main",
+            profile: { id: 11, label: "HD · radarr-main" },
+            folder: { id: 31, label: "/demo/radarr-main/media" },
+          },
+        });
+        expect(await previewAdmin("sonarr-main")).toEqual({
+          demo: true,
+          preview: { state: "destination-unavailable", movie: selectedFilm },
+        });
+        expect(
+          await readMcp(request, demo, demo.fixtureMcpToken, previewTool, {
+            movieId: "demo-unknown",
+          }),
+        ).toEqual({
+          demo: true,
+          preview: { state: "unknown-film" },
+        });
         const readAsObserver = () =>
           callMcp(
             request,
@@ -624,10 +663,25 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         await grantRadarr(true);
         try {
           expect((await readAsObserver()).structuredContent).toEqual(results);
+          expect(
+            await prepareAs(demo.fixtureObserver.mcpToken, "radarr-west"),
+          ).toEqual({
+            demo: true,
+            preview: { state: "destination-unavailable", movie: selectedFilm },
+          });
+          expect(await prepareAs(demo.fixtureObserver.mcpToken)).toEqual(
+            await previewAdmin("radarr-main"),
+          );
         } finally {
           await grantRadarr(false);
         }
         expect(await readAsObserver()).toEqual(denied);
+        expect(
+          await prepareAs(demo.fixtureObserver.mcpToken, "radarr-main"),
+        ).toEqual({
+          demo: true,
+          preview: { state: "destination-unavailable", movie: selectedFilm },
+        });
 
         await older.check();
         await expect(
