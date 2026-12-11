@@ -1,6 +1,7 @@
-import { demoSeriesSelectionSchema } from "./demo-series-seasons-schema.js";
+import { demoSeriesSeasonInput } from "./demo-series-seasons-schema.js";
 import {
   demoSeriesSeasonsPath,
+  previewDemoSeasonScope,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
@@ -1241,16 +1242,36 @@ export function createLocalWebLoginRoutes(
           !/^[1-9][0-9]{3}$/.test(data.year ?? "")
         )
           return reply(response, 400);
-        const parsed = demoSeriesSelectionSchema.safeParse({
+        let choice: unknown;
+        if (data.choice !== undefined) {
+          try {
+            choice = JSON.parse(data.choice) as unknown;
+          } catch {
+            return reply(response, 400);
+          }
+        }
+        const parsed = demoSeriesSeasonInput.safeParse({
           ...data,
           seriesId: Number(data.seriesId),
           year: Number(data.year),
+          choice,
         });
         if (!parsed.success) return reply(response, 400);
-        const result = await readSeriesSeasons(session.userId, parsed.data);
+        const { choice: requested, ...selection } = parsed.data;
+        const result = await readSeriesSeasons(session.userId, selection);
         return result == null
           ? reply(response, 404)
-          : reply(response, 200, undefined, result);
+          : reply(
+              response,
+              200,
+              undefined,
+              requested === undefined
+                ? result
+                : {
+                    ...result,
+                    preview: previewDemoSeasonScope(result, requested),
+                  },
+            );
       }
       if (
         request.method === "GET" &&

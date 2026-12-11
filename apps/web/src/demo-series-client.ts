@@ -2,6 +2,8 @@ import {
   demoLibrarySearchPath,
   demoSeriesSeasonsPath,
   readDemoSeriesSeasons,
+  readDemoSeasonScope,
+  type DemoSeasonChoice,
   type DemoSeriesSelection,
   demoLibraryWorksPath,
   readDemoWorksResult,
@@ -82,21 +84,38 @@ export async function fetchDemoWorks(signal: AbortSignal) {
   return result;
 }
 
-export async function fetchDemoSeriesSeasons(
+function exactSeriesUrl(
   selection: DemoSeriesSelection,
-  signal: AbortSignal,
+  choice?: DemoSeasonChoice,
 ) {
   const values = new URLSearchParams({
     ...selection,
     seriesId: String(selection.seriesId),
     year: String(selection.year),
   });
+  if (choice !== undefined) values.set("choice", JSON.stringify(choice));
+  return demoSeriesSeasonsPath + "?" + values.toString();
+}
+export async function fetchDemoSeriesSeasons(
+  selection: DemoSeriesSelection,
+  signal: AbortSignal,
+) {
   const result = readDemoSeriesSeasons(
-    await readDemoCatalogue(
-      demoSeriesSeasonsPath + "?" + values.toString(),
-      signal,
-    ),
+    await readDemoCatalogue(exactSeriesUrl(selection), signal),
   );
   if (result === null) throw new Error("Invalid demo series seasons response");
+  return result;
+}
+
+export async function fetchDemoSeasonScope(
+  selection: DemoSeriesSelection,
+  choice: DemoSeasonChoice,
+  signal: AbortSignal,
+) {
+  const result = readDemoSeasonScope(
+    await readDemoCatalogue(exactSeriesUrl(selection, choice), signal),
+    choice,
+  );
+  if (result === null) throw new Error("Invalid demo season scope response");
   return result;
 }
