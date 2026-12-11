@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "adapters": {
+    "sonarr": {
+      "applicationVersion": "4.0.20.3014",
+      "apiPathPrefix": "/api/v3",
+      "adapterSurface": "local fixture reader",
+      "isolatedReadPaths": ["/system/status", "/series", "/episode", "/queue"]
+    },
+    "radarr": {
+      "applicationVersion": "7.0.3.10918",
+      "apiPathPrefix": "/api/v3",
+      "adapterSurface": "local fixture reader",
+      "isolatedReadPaths": [
+        "/system/status",
+        "/movie",
+        "/qualityprofile",
+        "/collection",
+        "/queue"
+      ]
+    }
+  }
+}

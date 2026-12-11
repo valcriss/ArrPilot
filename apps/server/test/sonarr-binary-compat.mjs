@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { URL } from "node:url";
 import { createLocalRadarrCollectionFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
 import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
 import { createLocalArrStatusFixture } from "../dist/infrastructure/local-arr-status-fixture.js";
@@ -217,7 +218,21 @@ async function seedSyntheticMovie(data) {
   }
 }
 
-const pinned = { sonarr: "4.0.20.3014", radarr: "7.0.3.10918" };
+const matrix = JSON.parse(
+  await readFile(
+    new URL("./arr-compatibility-matrix.json", import.meta.url),
+    "utf8",
+  ),
+);
+assert.equal(
+  matrix.schemaVersion,
+  1,
+  "Unsupported compatibility matrix schema",
+);
+const pinned = {
+  sonarr: matrix.adapters.sonarr.applicationVersion,
+  radarr: matrix.adapters.radarr.applicationVersion,
+};
 
 async function withVendor(kind, binary, version, run) {
   assert.equal(
