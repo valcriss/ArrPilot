@@ -4,6 +4,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import {
+  demoDestinationSettingsPath,
   demoMissingEpisodesPath,
   demoMissingFilmsPath,
   demoMoviesPath,
@@ -46,6 +47,7 @@ export async function checkArrReadParity({
   preparePartialQueue,
   prepareFilmMetadata,
   readFilmResolution,
+  destinationReferences,
 }) {
   assert.ok(kind === "sonarr" || kind === "radarr");
   assert.ok(kind === "sonarr" || readEpisodes === undefined);
@@ -78,6 +80,9 @@ export async function checkArrReadParity({
   const asOf = "2026-12-10";
   let rejectEpisodes = false;
   let rejectQueue = false;
+  let destinationReads = 0;
+  let rejectFolders = false;
+  const destinationPath = demoDestinationSettingsPath + "?source=" + sourceId;
   const cleanup = [];
   let server;
   let mcp;
@@ -269,6 +274,28 @@ export async function checkArrReadParity({
       port,
       login,
       readLibrary: readCombinedLibrary,
+      ...(destinationReferences === undefined
+        ? {}
+        : {
+            fixtureHealth: {
+              read: async (subject) => {
+                const snapshot = await readLibrary(subject);
+                if (snapshot === null) return null;
+                return {
+                  sources: snapshot.sources.map(({ id, status }) => ({
+                    id,
+                    state: status,
+                  })),
+                };
+              },
+              refresh: async () => false,
+            },
+            readFixtureDestinationReferences: async (id) => {
+              assert.equal(id, sourceId);
+              destinationReads++;
+              return destinationReferences.read(rejectFolders);
+            },
+          }),
       ...(isSonarr || secondary !== undefined ? { readSeries } : {}),
       ...(!isSonarr || secondary !== undefined ? { readMovies } : {}),
       ...(readEpisodes === undefined ? {} : { readMissingEpisodes }),
@@ -300,6 +327,7 @@ export async function checkArrReadParity({
     for (const path of [
       libraryPath,
       cataloguePath,
+      ...(destinationReferences === undefined ? [] : [destinationPath]),
       ...(readFilmWorks === undefined ? [] : [demoMissingFilmsPath]),
     ]) {
       const signedOut = await request(path);
@@ -336,6 +364,24 @@ export async function checkArrReadParity({
       ?.split(";")[0];
     assert.ok(cookie);
     const web = (path) => request(path, { headers: { Cookie: cookie } });
+    async function expectDestinationStatus(status, path = destinationPath) {
+      const response = await web(path);
+      assert.equal(response.status, status);
+      return response.text();
+    }
+    async function verifyDestination() {
+      const response = await web(destinationPath);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await response.json(), {
+        source: sourceId,
+        profiles: destinationReferences.profiles.map(({ id, name }) => ({
+          id,
+          label: name,
+        })),
+        folders: [],
+      });
+    }
     async function tool(name) {
       const response = await mcp.fetch(
         new globalThis.Request(origin + "/mcp", {
@@ -490,6 +536,31 @@ export async function checkArrReadParity({
     let library = isSonarr ? { series: [] } : { movies: [] };
     await verifyAvailable(library);
     if (readFilmWorks !== undefined) await verifyMissingFilms("available");
+    let unknownDestination;
+    if (destinationReferences === undefined) {
+      await expectDestinationStatus(404);
+    } else {
+      assert.equal(
+        destinationReads,
+        0,
+        "Signed-out request did not read references",
+      );
+      unknownDestination = await expectDestinationStatus(
+        404,
+        demoDestinationSettingsPath + "?source=unknown-source",
+      );
+      assert.equal(
+        destinationReads,
+        0,
+        "Unknown source did not read references",
+      );
+      await verifyDestination();
+      rejectFolders = true;
+      await expectDestinationStatus(503);
+      rejectFolders = false;
+      await verifyDestination();
+      assert.equal(destinationReads, 3);
+    }
     if (populate !== undefined) {
       library = await populate();
       assert.equal(
@@ -602,11 +673,23 @@ export async function checkArrReadParity({
         rejectEpisodes = false;
       }
     }
-    if (populate !== undefined || !isSonarr) {
+    if (
+      populate !== undefined ||
+      !isSonarr ||
+      destinationReferences !== undefined
+    ) {
       revoke();
       const readsBeforeRevocationCheck = filmResolutionReads;
       await verifyLibrary({ sources: [] });
       await verifyNoCatalogue();
+      if (destinationReferences !== undefined) {
+        assert.equal(await expectDestinationStatus(404), unknownDestination);
+        assert.equal(
+          destinationReads,
+          3,
+          "Revoked grant did not read references",
+        );
+      }
       if (readFilmWorks !== undefined) await verifyMissingFilms("revoked");
       assert.equal(filmResolutionReads, readsBeforeRevocationCheck);
       if (readEpisodes !== undefined)
@@ -623,6 +706,7 @@ export async function checkArrReadParity({
           .run(admin.id, sourceId),
       );
       await verifyAvailable(library);
+      if (destinationReferences !== undefined) await verifyDestination();
       if (readFilmWorks !== undefined)
         await verifyMissingFilms("available", library.movies[0]);
     }
@@ -632,6 +716,14 @@ export async function checkArrReadParity({
       sources: [{ id: sourceId, kind, status: "unavailable" }],
     });
     await verifyNoCatalogue();
+    if (destinationReferences !== undefined) {
+      assert.equal(await expectDestinationStatus(404), unknownDestination);
+      assert.equal(
+        destinationReads,
+        4,
+        "Stopped vendor did not read references",
+      );
+    }
     if (secondary !== undefined) {
       const response = await web(isSonarr ? demoMoviesPath : seriesPath);
       assert.equal(response.status, 200);

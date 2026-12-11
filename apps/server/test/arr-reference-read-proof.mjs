@@ -5,18 +5,46 @@ import {
   createLocalArrRootFolderFixture,
 } from "../dist/infrastructure/local-arr-read-fixture.js";
 
-export async function checkArrReferenceLists(kind, options) {
-  function projectProfiles(profiles) {
-    return (
-      projectArrDefaultReferences({ profiles, folders: [] })?.profiles ?? null
-    );
-  }
-  function projectFolders(folders) {
-    return (
-      projectArrDefaultReferences({ profiles: [], folders })?.folders ?? null
-    );
-  }
+function projectProfiles(profiles) {
+  return (
+    projectArrDefaultReferences({ profiles, folders: [] })?.profiles ?? null
+  );
+}
 
+function projectFolders(folders) {
+  return (
+    projectArrDefaultReferences({ profiles: [], folders })?.folders ?? null
+  );
+}
+
+export function createArrReferenceReader(kind, options) {
+  const profiles = createLocalArrNativeProfileFixture(
+    kind,
+    projectProfiles,
+    options,
+  );
+  const folders = createLocalArrRootFolderFixture(
+    kind,
+    projectFolders,
+    options,
+  );
+  const refusedFolders = createLocalArrRootFolderFixture(kind, projectFolders, {
+    ...options,
+    key: "invalid-test-key-not-from-user",
+  });
+  return async (rejectFolders) => {
+    try {
+      return {
+        profiles: await profiles(),
+        folders: await (rejectFolders ? refusedFolders : folders)(),
+      };
+    } catch {
+      return null;
+    }
+  };
+}
+
+export async function checkArrReferenceLists(kind, options) {
   const profiles = createLocalArrNativeProfileFixture(
     kind,
     projectProfiles,
@@ -56,4 +84,5 @@ export async function checkArrReferenceLists(kind, options) {
 
   assert.deepEqual(await profiles(), availableProfiles);
   assert.deepEqual(await folders(), []);
+  return availableProfiles;
 }
