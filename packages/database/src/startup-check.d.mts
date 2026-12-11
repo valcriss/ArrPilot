@@ -75,6 +75,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         candidate: unknown,
         envelope: Pick<ReturnType<typeof createSecretEnvelope>, "seal">,
       ) => Promise<ArrDraft | null>;
+      /** Internal display-name change for a disabled local draft. */
+      readonly renameArrDraft: (
+        actorId: unknown,
+        candidate: unknown,
+      ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
       /** Redacted local draft list for an already authenticated administrator. */
       readonly listArrDrafts: (
         actorId: unknown,

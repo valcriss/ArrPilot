@@ -84,6 +84,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      renameArrDraft: (actorId, candidate) =>
+        scope
+          .run(async () => {
+            const { renameArrDraftUnderStartupLease } =
+              await import("./arr-instance-draft.js");
+            return renameArrDraftUnderStartupLease(
+              lease.database,
+              actorId,
+              candidate,
+            );
+          })
+          .catch(() => null),
       saveArrDemoDefaults: (actorId, candidate) =>
         scope
           .run(async () => {

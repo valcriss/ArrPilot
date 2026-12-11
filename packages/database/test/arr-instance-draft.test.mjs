@@ -153,6 +153,28 @@ test("creates disabled drafts under the verified lease without exposing API keys
         .run(b.id),
     /CHECK/,
   );
+  const rename = {
+    draftId: a.id,
+    expectedName: "Séries",
+    name: " Séries famille ",
+  };
+  for (const actor of ["observer", "inactive", "unknown"])
+    assert.equal(await lease.renameArrDraft(actor, rename), "forbidden");
+  assert.equal(
+    await lease.renameArrDraft("admin", { ...rename, name: " " }),
+    "invalid",
+  );
+  assert.equal(await lease.renameArrDraft("admin", rename), "changed");
+  assert.equal(
+    await lease.renameArrDraft("admin", { ...rename, name: "Écrasement" }),
+    "stale",
+  );
+  assert.deepEqual(read.get(a.id), row);
+  assert.equal(
+    (await lease.listArrDrafts("admin")).items.find(({ id }) => id === a.id)
+      .name,
+    "Séries famille",
+  );
   db.prepare("UPDATE arr_instances SET is_enabled=1 WHERE id=?").run(a.id);
   db.prepare(
     "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES ('admin',?,'read')",
@@ -160,6 +182,13 @@ test("creates disabled drafts under the verified lease without exposing API keys
   // Close the fixture writer before handing its committed WAL changes to Prisma.
   db.close();
   assert.deepEqual(await lease.readArrReadScope("admin"), []);
+  assert.equal(
+    await lease.renameArrDraft("admin", {
+      ...rename,
+      expectedName: "Séries famille",
+    }),
+    "stale",
+  );
   assert.equal(
     await lease.saveArrDemoDefaults("admin", {
       ...selection,

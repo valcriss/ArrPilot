@@ -103,6 +103,72 @@ export async function createArrDraftUnderStartupLease(
   );
 }
 
+/** Changes the display name only; no credentials, address or grants are read. */
+export async function renameArrDraftUnderStartupLease(
+  canonical: string,
+  actorId: unknown,
+  candidate: unknown,
+): Promise<"changed" | "stale" | "forbidden" | "invalid"> {
+  if (
+    typeof actorId !== "string" ||
+    actorId.length < 1 ||
+    actorId.length > 128 ||
+    typeof candidate !== "object" ||
+    candidate === null
+  )
+    return "invalid";
+  const {
+    draftId,
+    expectedName,
+    name: raw,
+  } = candidate as Record<string, unknown>;
+  if (
+    typeof draftId !== "string" ||
+    !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(draftId) ||
+    typeof expectedName !== "string" ||
+    expectedName.length < 1 ||
+    expectedName.length > 120 ||
+    typeof raw !== "string"
+  )
+    return "invalid";
+  const name = raw.trim();
+  if (
+    !name ||
+    name.length > 120 ||
+    [...name].some((char) => {
+      const code = char.charCodeAt(0);
+      return code < 32 || code === 127;
+    })
+  )
+    return "invalid";
+
+  return runTransactionUnderVerifiedLease(
+    canonical,
+    "DATABASE_ARR_DRAFT_WRITE_FAILED",
+    async (tx) => {
+      const admin = await tx.userAccount.findFirst({
+        where: {
+          id: actorId,
+          isActive: true,
+          role: { key: "administrator", isBuiltin: true },
+        },
+        select: { id: true },
+      });
+      if (!admin) return "forbidden";
+      const outcome = await tx.arrInstance.updateMany({
+        where: {
+          id: draftId,
+          isEnabled: false,
+          name: expectedName,
+          draft: { isNot: null },
+        },
+        data: { name },
+      });
+      return outcome.count === 1 ? "changed" : "stale";
+    },
+  );
+}
+
 /** Single read-only statement: authorization and returned rows share one snapshot.
  * An eligible admin without drafts is distinct from an ineligible account. */
 export async function listArrDraftsUnderStartupLease(
