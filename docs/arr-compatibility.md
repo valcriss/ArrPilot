@@ -32,3 +32,23 @@ listé n’implique pas que tous ses paramètres ou toutes ses réponses soient 
 Le banc isolé lit les versions prévues dans cette matrice, vérifie les versions fournies
 par la CI avant de lancer les processus, puis les compare à celles renvoyées par
 les binaires. Une vérification OpenAPI complète reste à faire.
+
+## Contrôle OpenAPI ciblé
+
+Le [relevé versionné](../apps/server/test/arr-openapi-read-lock.json) indique les fichiers
+officiels, leurs licences et leurs empreintes Git, ainsi que les neuf lectures pour
+lesquelles une méthode GET avec réponse 200 est documentée. Il ne contient pas les
+spécifications intégrales.
+
+La CI compare le relevé à la matrice sans télécharger les spécifications. Pour rejouer
+le contrôle sur les originaux, télécharger les deux fichiers depuis les liens du relevé
+(bouton **Raw**, sans convertir la fin des lignes), puis lancer depuis la racine :
+
+```bash
+ARR_SONARR_OPENAPI=/chemin/sonarr.json ARR_RADARR_OPENAPI=/chemin/radarr.json \
+  node --test apps/server/test/arr-openapi-read.test.mjs
+```
+
+Le test vérifie les empreintes exactes, la version OpenAPI et la présence de chaque GET 200.
+Il n’ouvre aucune connexion ; il ne valide ni le détail des schémas de réponse, ni une
+version non épinglée. Les tests isolés sur binaires restent la preuve du comportement.
