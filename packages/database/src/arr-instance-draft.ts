@@ -229,6 +229,83 @@ export async function changeArrDraftAddressUnderStartupLease(
   );
 }
 
+/** Attach a key to an unkeyed, inactive draft with the exact displayed address.
+ * The envelope is never returned, and the draft is never a network target. */
+export async function addArrDraftKeyUnderStartupLease(
+  canonical: string,
+  actorId: unknown,
+  candidate: unknown,
+  envelope: Envelope,
+): Promise<"changed" | "stale" | "forbidden" | "invalid" | null> {
+  if (
+    typeof actorId !== "string" ||
+    actorId.length < 1 ||
+    actorId.length > 128 ||
+    typeof candidate !== "object" ||
+    candidate === null
+  )
+    return "invalid";
+  const { draftId, expectedBaseUrl, apiKey } = candidate as Record<
+    string,
+    unknown
+  >;
+  if (
+    typeof draftId !== "string" ||
+    !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(draftId) ||
+    typeof expectedBaseUrl !== "string" ||
+    !expectedBaseUrl ||
+    normalizeBaseUrl(expectedBaseUrl) !== expectedBaseUrl ||
+    typeof apiKey !== "string" ||
+    !/^[!-~]{1,256}$/u.test(apiKey)
+  )
+    return "invalid";
+
+  return runTransactionUnderVerifiedLease(
+    canonical,
+    "DATABASE_ARR_DRAFT_WRITE_FAILED",
+    async (tx) => {
+      const admin = await tx.userAccount.findFirst({
+        where: {
+          id: actorId,
+          isActive: true,
+          role: { key: "administrator", isBuiltin: true },
+        },
+        select: { id: true },
+      });
+      if (!admin) return "forbidden";
+      const where = {
+        instanceId: draftId,
+        baseUrl: expectedBaseUrl,
+        apiKeyEnvelope: null,
+        instance: { isEnabled: false },
+      };
+      if (
+        !(await tx.arrInstanceDraft.findFirst({
+          where,
+          select: { instanceId: true },
+        }))
+      )
+        return "stale";
+      const bytes = Buffer.from(apiKey, "ascii");
+      try {
+        const apiKeyEnvelope = envelope.seal(bytes, {
+          purpose: "arr-api-key",
+          ownerId: "arrpilot-instance",
+          recordId: draftId,
+        });
+        if (apiKeyEnvelope === null) return null;
+        const outcome = await tx.arrInstanceDraft.updateMany({
+          where,
+          data: { apiKeyEnvelope },
+        });
+        return outcome.count === 1 ? "changed" : "stale";
+      } finally {
+        bytes.fill(0);
+      }
+    },
+  );
+}
+
 /** Single read-only statement: authorization and returned rows share one snapshot.
  * An eligible admin without drafts is distinct from an ineligible account. */
 export async function listArrDraftsUnderStartupLease(

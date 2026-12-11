@@ -234,6 +234,67 @@ test("creates disabled drafts under the verified lease without exposing API keys
     }),
     "changed",
   );
+  const addKey = {
+    draftId: b.id,
+    expectedBaseUrl: "https://radarr.example.invalid/",
+    apiKey: "new-fixture-key",
+  };
+  for (const actor of ["observer", "inactive", "unknown"])
+    assert.equal(
+      await lease.addArrDraftKey(actor, addKey, envelope),
+      "forbidden",
+    );
+  assert.equal(
+    await lease.addArrDraftKey("admin", { ...addKey, apiKey: " " }, envelope),
+    "invalid",
+  );
+  assert.equal(
+    await lease.addArrDraftKey(
+      "admin",
+      { ...addKey, expectedBaseUrl: "" },
+      envelope,
+    ),
+    "invalid",
+  );
+  assert.equal(
+    await lease.addArrDraftKey(
+      "admin",
+      {
+        ...addKey,
+        expectedBaseUrl: "https://old.example.invalid/",
+      },
+      envelope,
+    ),
+    "stale",
+  );
+  assert.equal(
+    await lease.addArrDraftKey("admin", addKey, { seal: () => null }),
+    null,
+  );
+  assert.equal(
+    await lease.addArrDraftKey("admin", addKey, envelope),
+    "changed",
+  );
+  assert.equal(
+    await lease.addArrDraftKey(
+      "admin",
+      {
+        ...addKey,
+        apiKey: "stale-tab-must-not-overwrite",
+      },
+      envelope,
+    ),
+    "stale",
+  );
+  const keyedDraft = (await lease.listArrDrafts("admin")).items.find(
+    ({ id }) => id === b.id,
+  );
+  assert.deepEqual(keyedDraft, {
+    ...b,
+    baseUrl: addKey.expectedBaseUrl,
+    hasApiKey: true,
+    demoDefaults: expectedDefaults,
+  });
   db.prepare("UPDATE arr_instances SET is_enabled=1 WHERE id=?").run(a.id);
   db.prepare(
     "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES ('admin',?,'read')",
@@ -271,6 +332,18 @@ test("creates disabled drafts under the verified lease without exposing API keys
     }),
     null,
   );
+  assert.equal(
+    await lease.addArrDraftKey(
+      "admin",
+      {
+        draftId: a.id,
+        expectedBaseUrl: address.baseUrl,
+        apiKey: addKey.apiKey,
+      },
+      envelope,
+    ),
+    "stale",
+  );
   await lease.release();
   assert.equal(await lease.saveArrDemoDefaults("admin", selection), null);
   assert.equal(await lease.createArrDraft("admin", candidate, envelope), null);
@@ -284,7 +357,14 @@ test("creates disabled drafts under the verified lease without exposing API keys
     );
     assert.equal(stored.get(a.id).key, null);
     assert.equal(stored.get(a.id).url, address.baseUrl);
-    assert.equal(stored.get(b.id).url, "https://radarr.example.invalid/");
+    const keyed = stored.get(b.id);
+    assert.equal(keyed.url, addKey.expectedBaseUrl);
+    assert.notEqual(keyed.key, addKey.apiKey);
+    assert.equal(
+      envelope.open(keyed.key, context(b.id)).toString(),
+      addKey.apiKey,
+    );
+    assert.equal(envelope.open(keyed.key, context(a.id)), null);
     assert.deepEqual(await reopened.readArrReadScope("admin"), []);
     assert.deepEqual(
       (await reopened.listArrDrafts("admin")).items.find(
