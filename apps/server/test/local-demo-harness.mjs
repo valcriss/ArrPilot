@@ -909,6 +909,8 @@ async function serveFixture({
               }
             : undefined,
           {
+            readSeriesEpisodes: (selection, positions) =>
+              access.seriesEpisodesFor(userId, selection, positions),
             readSeriesSeasons: (selection) =>
               access.seriesSeasonsFor(userId, selection),
             previewMovie: createDemoMoviePreview(
@@ -945,6 +947,7 @@ async function serveFixture({
       readLibrary: access.libraryFor,
       readWorks: access.worksFor,
       readSeriesSeasons: access.seriesSeasonsFor,
+      readSeriesEpisodes: access.seriesEpisodesFor,
       readMissingFilms,
       readMissingEpisodes,
       ...(compareCopies ? { readReleasePage } : {}),

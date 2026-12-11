@@ -3,6 +3,11 @@ import type { DemoWorkCopy } from "./demo-library-identity.js";
 
 export const demoSeriesSeasonsPath = "/api/v1/demo/library/series-seasons";
 
+export type DemoSeriesSnapshot = {
+  library: DemoLibraryResult;
+  copies: readonly DemoWorkCopy[];
+};
+
 export type DemoSeriesSelection = {
   source: string;
   seriesId: number;
@@ -20,10 +25,10 @@ function ordinal(n: unknown): n is number {
 
 /** Resolve one exact copy from a fresh authorized snapshot. Never supplement
  * its seasons from another source, even if the series has the same TVDB ID. */
-export function projectDemoSeriesSeasons(
-  snapshot: { library: DemoLibraryResult; copies: readonly DemoWorkCopy[] },
+export function exactDemoEpisodeEvidence(
+  snapshot: DemoSeriesSnapshot,
   selection: DemoSeriesSelection,
-): DemoSeriesSeasons | null {
+) {
   const { source, seriesId, title, year } = selection;
   if (
     !demoSourceIdPattern.test(source) ||
@@ -33,8 +38,7 @@ export function projectDemoSeriesSeasons(
     return null;
   const row = snapshot.library.sources.find(({ id }) => id === source);
   if (row?.kind !== "sonarr") return null;
-  if (row.status === "unavailable")
-    return { observation: "unavailable", seasons: null };
+  if (row.status === "unavailable") return undefined;
   const expected = ({
     id,
     title: currentTitle,
@@ -50,11 +54,20 @@ export function projectDemoSeriesSeasons(
       copy.kind === "sonarr" && copy.source === source && expected(copy.media),
   );
   const copy = copies.length === 1 ? copies[0] : undefined;
-  if (copy?.kind !== "sonarr" || copy.episodeEvidence === undefined)
+  return copy?.kind === "sonarr" ? copy.episodeEvidence : undefined;
+}
+
+export function projectDemoSeriesSeasons(
+  snapshot: DemoSeriesSnapshot,
+  selection: DemoSeriesSelection,
+): DemoSeriesSeasons | null {
+  const episodes = exactDemoEpisodeEvidence(snapshot, selection);
+  if (episodes === null) return null;
+  if (episodes === undefined)
     return { observation: "unavailable", seasons: null };
-  const seasons = [
-    ...new Set(copy.episodeEvidence.map(({ season }) => season)),
-  ].sort((a, b) => a - b);
+  const seasons = [...new Set(episodes.map(({ season }) => season))].sort(
+    (a, b) => a - b,
+  );
   if (!seasons.every(ordinal))
     return { observation: "unavailable", seasons: null };
   return { observation: seasons.length === 0 ? "empty" : "observed", seasons };
