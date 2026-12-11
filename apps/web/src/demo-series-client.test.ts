@@ -70,9 +70,9 @@ test("season preview issues a fresh read bound to the exact series and rejects u
   await expect(fetchDemoSeriesSeasons(selected, signal)).resolves.toEqual(
     snapshot,
   );
-  await expect(fetchDemoSeasonScope(selected, choice, signal)).resolves.toEqual(
-    { snapshot, preview },
-  );
+  await expect(
+    fetchDemoSeasonScope(selected, { choice }, signal),
+  ).resolves.toEqual({ snapshot, preview });
   const [url, options] = fetch.mock.calls[1] as [string, RequestInit];
   const request = new URL(url, "http://localhost");
   expect(request.pathname).toBe("/api/v1/demo/library/series-seasons");
@@ -88,12 +88,12 @@ test("season preview issues a fresh read bound to the exact series and rejects u
     credentials: "same-origin",
     signal,
   });
-  await expect(fetchDemoSeasonScope(selected, choice, signal)).rejects.toThrow(
-    "Invalid demo season scope response",
-  );
-  await expect(fetchDemoSeasonScope(selected, choice, signal)).rejects.toThrow(
-    "Unable to load demo catalogue",
-  );
+  await expect(
+    fetchDemoSeasonScope(selected, { choice }, signal),
+  ).rejects.toThrow("Invalid demo season scope response");
+  await expect(
+    fetchDemoSeasonScope(selected, { choice }, signal),
+  ).rejects.toThrow("Unable to load demo catalogue");
   await expect(fetchDemoSeriesSeasons(selected, signal)).rejects.toThrow(
     "Invalid demo series seasons response",
   );
@@ -167,4 +167,30 @@ test("exact episode preview rereads the selected instance and rejects a differen
   await expect(
     fetchDemoSeriesEpisodes(selected, signal, positions),
   ).rejects.toThrow("Invalid demo series episode response");
+});
+
+test("future-only preview sends no implicit observed choice and drops unsupported acceptance", async () => {
+  const snapshot = { observation: "observed", seasons: [0, 1, 2] };
+  const futurePreview = { intent: "only", state: "unverified" };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, futurePreview }))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...snapshot,
+        futurePreview: { ...futurePreview, state: "verified" },
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  await expect(
+    fetchDemoSeasonScope(selected, { future: "only" }, signal),
+  ).resolves.toEqual({ snapshot, preview: undefined, futurePreview });
+  const [path] = fetch.mock.calls[0] as [string];
+  const query = new URL(path, "http://localhost").searchParams;
+  expect(query.get("future")).toBe("only");
+  expect(query.has("choice")).toBe(false);
+  await expect(
+    fetchDemoSeasonScope(selected, { future: "only" }, signal),
+  ).rejects.toThrow("Invalid demo season scope response");
 });

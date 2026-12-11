@@ -400,10 +400,9 @@ function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
           </>
         )}
       </div>
-      {result !== undefined &&
-        result !== "hidden" &&
-        result.observation === "observed" && (
-          <>
+      {result !== undefined && result !== "hidden" && (
+        <>
+          {result.observation === "observed" && (
             <button
               type="button"
               className="link"
@@ -412,21 +411,23 @@ function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
             >
               {t(episodes ? "demoEpisodeScopeReturn" : "demoEpisodeScopeOpen")}
             </button>
-            {episodes ? (
-              <DemoEpisodeScopeForm
-                t={t}
-                selection={selection}
-                onHidden={onEpisodeHidden}
-              />
-            ) : (
-              <DemoSeasonScopeForm
-                t={t}
-                selection={selection}
-                onSnapshot={setResult}
-              />
-            )}
-          </>
-        )}
+          )}
+          {episodes && result.observation === "observed" ? (
+            <DemoEpisodeScopeForm
+              t={t}
+              selection={selection}
+              onHidden={onEpisodeHidden}
+            />
+          ) : (
+            <DemoSeasonScopeForm
+              t={t}
+              selection={selection}
+              canChooseObserved={result.observation === "observed"}
+              onSnapshot={setResult}
+            />
+          )}
+        </>
+      )}
     </>
   );
 }

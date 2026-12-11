@@ -5,7 +5,7 @@ import {
   demoSeriesSeasonOutput,
 } from "./demo-series-seasons-schema.js";
 import {
-  previewDemoSeasonScope,
+  previewDemoSeriesScope,
   type DemoSeriesEpisodes,
   type DemoEpisodePosition,
   type DemoSeriesSelection,
@@ -1034,7 +1034,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_series_seasons",
         {
           description:
-            "Read observed seasons for one exact authorized Sonarr fixture result selected from search_demo_library. Pass its source, seriesId, title and year. Optional choice previews all observed, latest N regular seasons, or exact numbers. Specials (0) require explicit inclusion. Distinguishes empty and unavailable. Adds, monitors, and downloads nothing.",
+            "Read observed seasons for one exact authorized Sonarr fixture result selected from search_demo_library. Pass its source, seriesId, title and year. Optional choice previews all observed, latest N regular seasons, or exact numbers. Specials (0) require explicit inclusion. Optional future is include, exclude or only; only conflicts with an observed season choice. The actual capability is unverified. Distinguishes empty and unavailable. Adds, monitors, and downloads nothing.",
           inputSchema: demoSeriesSeasonInput,
           outputSchema: demoSeriesSeasonOutput,
           annotations: {
@@ -1043,13 +1043,10 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ choice, ...selection }) => {
+        async ({ choice, future, ...selection }) => {
           const result = await readSeriesSeasons(selection);
           if (result === null) return unavailable();
-          const response =
-            choice === undefined
-              ? result
-              : { ...result, preview: previewDemoSeasonScope(result, choice) };
+          const response = previewDemoSeriesScope(result, { choice, future });
           return {
             content: [{ type: "text", text: JSON.stringify(response) }],
             structuredContent: response,

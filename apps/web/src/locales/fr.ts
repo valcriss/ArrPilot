@@ -67,6 +67,17 @@ export default {
   demoEpisodeScopeResolved:
     "Épisodes retenus : {{episodes}}. Rien ne sera modifié.",
   demoEpisodeScopeSpecial: "{{title}} (spécial)",
+  demoFutureScopeLabel: "Saisons futures",
+  demoFutureScopeUnspecified: "Non précisé",
+  demoFutureScopeInclude: "Inclure les saisons futures",
+  demoFutureScopeExclude: "Exclure les saisons futures",
+  demoFutureScopeOnly: "Uniquement les saisons futures",
+  demoFutureScopeConflict:
+    "« Uniquement les saisons futures » est incompatible avec une sélection de saisons déjà observées.",
+  demoFutureScopeUnavailable:
+    "Les données de la source ne peuvent pas être vérifiées. Aucun suivi ne sera activé.",
+  demoFutureScopePreview:
+    "Intention : {{title}}. Capacité Sonarr non vérifiée. Aucun suivi ne sera activé.",
   sonarrFixtureNote: "Données fictives, identiques à celles de l’outil MCP.",
   sonarrFixtureLoading: "Chargement des séries de test…",
   sonarrFixtureError: "Les séries de test ne sont pas disponibles.",
