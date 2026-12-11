@@ -44,11 +44,19 @@ export async function checkArrReadParity({
   readFilmWorks,
   readQueue,
   preparePartialQueue,
+  prepareFilmMetadata,
+  readFilmResolution,
 }) {
   assert.ok(kind === "sonarr" || kind === "radarr");
   assert.ok(kind === "sonarr" || readEpisodes === undefined);
   const isSonarr = kind === "sonarr";
   assert.ok(!isSonarr || readFilmWorks === undefined);
+  assert.equal(
+    prepareFilmMetadata === undefined,
+    readFilmResolution === undefined,
+  );
+  assert.ok(prepareFilmMetadata === undefined || (!isSonarr && readFilmWorks));
+  let filmResolutionReads = 0;
   const sourceId = kind + "-main";
   const name = isSonarr ? "Isolated Sonarr" : "Isolated Radarr";
   const primary = { id: sourceId, kind, name, read };
@@ -206,9 +214,20 @@ export async function checkArrReadParity({
     async function readMissingFilms(subject) {
       let observations;
       let queue;
+      const quality = new Map();
       const library = await readLibrary(subject, async () => {
         observations = await readFilmWorks(sourceId);
         queue = await readQueue?.(rejectQueue).catch(() => undefined);
+        if (readFilmResolution !== undefined) {
+          for (const movie of observations.catalogue.movies) {
+            if (!movie.hasFile) continue;
+            filmResolutionReads++;
+            const observed = await readFilmResolution(movie.id).catch(
+              () => undefined,
+            );
+            quality.set(movie.id, { target: 2160, observed });
+          }
+        }
         return observations.catalogue;
       });
       if (library === null) return null;
@@ -226,7 +245,7 @@ export async function checkArrReadParity({
             ? { ...facts.get(id), inProgress: queue?.has(String(id)) ?? false }
             : undefined,
         undefined,
-        undefined,
+        (source, id) => (source === sourceId ? quality.get(id) : undefined),
         undefined,
         () => (queue === undefined ? "unavailable" : "observed"),
       );
@@ -426,7 +445,7 @@ export async function checkArrReadParity({
       );
       assert.deepEqual(
         snapshot.rows,
-        film === undefined
+        film === undefined || film.hasFile
           ? []
           : [
               {
@@ -443,6 +462,22 @@ export async function checkArrReadParity({
               },
             ],
       );
+      if (readFilmResolution !== undefined) {
+        assert.deepEqual(
+          snapshot.quality,
+          film?.hasFile
+            ? [
+                {
+                  source: sourceId,
+                  film,
+                  target: 2160,
+                  observed: 1080,
+                  state: "below-target",
+                },
+              ]
+            : [],
+        );
+      }
     }
     let library = isSonarr ? { series: [] } : { movies: [] };
     await verifyAvailable(library);
@@ -471,6 +506,23 @@ export async function checkArrReadParity({
             }
           }
         }
+      }
+      if (prepareFilmMetadata !== undefined) {
+        assert.equal(
+          filmResolutionReads,
+          0,
+          "A film without a file has no resolution read",
+        );
+        const [movie] = library.movies;
+        library = await prepareFilmMetadata(movie);
+        assert.deepEqual(library.movies, [{ ...movie, hasFile: true }]);
+        await verifyAvailable(library);
+        await verifyMissingFilms("available", library.movies[0]);
+        assert.equal(
+          filmResolutionReads,
+          2,
+          "Web and MCP each read the known file metadata",
+        );
       }
       if (readEpisodes !== undefined) {
         const series = library.series[0];
@@ -527,9 +579,11 @@ export async function checkArrReadParity({
     }
     if (populate !== undefined || !isSonarr) {
       revoke();
+      const readsBeforeRevocationCheck = filmResolutionReads;
       await verifyLibrary({ sources: [] });
       await verifyNoCatalogue();
       if (readFilmWorks !== undefined) await verifyMissingFilms("revoked");
+      assert.equal(filmResolutionReads, readsBeforeRevocationCheck);
       if (readEpisodes !== undefined)
         await verifyEpisodes(({ sources, seriesStates, rows }) => {
           assert.deepEqual(sources, []);

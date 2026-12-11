@@ -1,5 +1,6 @@
 import {
   createLocalArrReadFixture,
+  createLocalRadarrMovieFileFixture,
   createLocalArrQueueFixture,
   createLocalRadarrNativeProfileFixture,
   createLocalSonarrEpisodeFixture,
@@ -24,6 +25,7 @@ import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sona
 import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
+import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 
@@ -219,6 +221,94 @@ async function seedSyntheticMovie(data) {
   }
 }
 
+// Only fictional metadata, in the same disposable database as the known movie.
+async function seedSyntheticFileMetadata(data, movie) {
+  const relativePath = "Fictional-metadata-only.mkv";
+  const path = join(data, "fictional-movie", relativePath);
+  await assert.rejects(lstat(path), { code: "ENOENT" });
+  const file = join(data, "radarr.db");
+  const metadata = await lstat(file);
+  assert.ok(
+    metadata.isFile() &&
+      metadata.nlink === 1 &&
+      metadata.uid === process.getuid(),
+  );
+  using database = new DatabaseSync(file);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    assert.equal(
+      database.prepare("SELECT COUNT(*) AS count FROM MovieFiles").get().count,
+      0,
+    );
+    const persisted = database
+      .prepare(
+        "SELECT Path AS path, MovieFileId AS fileId FROM Movies WHERE Id = ?",
+      )
+      .get(movie.id);
+    assert.deepEqual(
+      { ...persisted },
+      { path: join(data, "fictional-movie"), fileId: 0 },
+    );
+    const allowed = {
+      MovieId: movie.id,
+      Path: path,
+      RelativePath: relativePath,
+      Quality: JSON.stringify({
+        quality: 7,
+        revision: { version: 1, real: 0 },
+      }),
+      Size: 1024,
+      DateAdded: "2024-01-03T00:00:00Z",
+      Languages: "[]",
+      IndexerFlags: 0,
+    };
+    const columns = new Set(
+      database
+        .prepare("PRAGMA table_info(MovieFiles)")
+        .all()
+        .map(({ name }) => name),
+    );
+    for (const required of [
+      "MovieId",
+      "RelativePath",
+      "Quality",
+      "Size",
+      "DateAdded",
+    ]) {
+      assert.ok(
+        columns.has(required),
+        "Pinned Radarr file schema missing: " + required,
+      );
+    }
+    const names = Object.keys(allowed).filter((name) => columns.has(name));
+    const marks = names.map(() => "?").join(", ");
+    const entry = database
+      .prepare(
+        "INSERT INTO MovieFiles (" +
+          names.join(", ") +
+          ") VALUES (" +
+          marks +
+          ")",
+      )
+      .run(...names.map((name) => allowed[name]));
+    assert.equal(entry.changes, 1);
+    const id = Number(entry.lastInsertRowid);
+    assert.ok(Number.isSafeInteger(id) && id > 0);
+    assert.equal(
+      database
+        .prepare(
+          "UPDATE Movies SET MovieFileId = ? WHERE Id = ? AND MovieFileId = 0",
+        )
+        .run(id, movie.id).changes,
+      1,
+    );
+    database.exec("COMMIT");
+  } finally {
+    if (database.isTransaction) database.exec("ROLLBACK");
+  }
+  return path;
+}
+
 const matrix = JSON.parse(
   await readFile(
     new URL("./arr-compatibility-matrix.json", import.meta.url),
@@ -307,23 +397,36 @@ async function withVendor(kind, binary, version, run) {
       kind === "sonarr" ? { series: [] } : { movies: [] },
       "Fresh isolated library must be empty",
     );
+    async function stopForSeeding() {
+      await stopChild(child);
+      assert.ok(
+        child.exitCode === 0 || child.signalCode === "SIGTERM",
+        "Media server must exit normally or on SIGTERM before offline seeding",
+      );
+    }
     await run({
       read,
       port,
       key,
       stop: () => stopChild(child),
       populate: async () => {
-        await stopChild(child);
-        assert.ok(
-          child.exitCode === 0 || child.signalCode === "SIGTERM",
-          "Media server must exit normally or on SIGTERM before offline seeding",
-        );
+        await stopForSeeding();
         const expected = await (kind === "sonarr"
           ? seedSyntheticSeries(data)
           : seedSyntheticMovie(data));
         await startChild();
         await waitForStatus(child, probe, version);
         return expected;
+      },
+      addFilmMetadata: async (movie) => {
+        assert.equal(kind, "radarr");
+        assert.equal(movie.hasFile, false);
+        await stopForSeeding();
+        const path = await seedSyntheticFileMetadata(data, movie);
+        await startChild();
+        await waitForStatus(child, probe, version);
+        await assert.rejects(lstat(path), { code: "ENOENT" });
+        return { movies: [{ ...movie, hasFile: true }] };
       },
     });
   } finally {
@@ -339,7 +442,7 @@ async function runSingle(kind, binary, version) {
     kind,
     binary,
     version,
-    async ({ read, port, key, stop, populate }) => {
+    async ({ read, port, key, stop, populate, addFilmMetadata }) => {
       if (kind === "sonarr") {
         await checkArrReadParity({
           read,
@@ -425,6 +528,15 @@ async function runSingle(kind, binary, version) {
               { port, key, basePath: "/compat" },
             )(),
           stop,
+          prepareFilmMetadata: addFilmMetadata,
+          readFilmResolution: async (movieId) => {
+            const file = await createLocalRadarrMovieFileFixture(
+              movieId,
+              (raw) => projectDemoRadarrFile(movieId, raw),
+              { port, key, basePath: "/compat" },
+            )();
+            return file.resolution;
+          },
           populate: async () => {
             const catalogue = await populate();
             const [movie] = catalogue.movies;
