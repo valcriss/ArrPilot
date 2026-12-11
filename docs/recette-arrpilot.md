@@ -119,6 +119,16 @@ Dans l’aperçu complet du MCP, `minimumAvailability` reprend le choix
 explicite ou vaut `null` s’il est absent. Ce seuil est une intention de
 préparation, ni une date confirmée, ni une preuve de fichier ou de candidat.
 
+Essaie aussi « Un ciel de papier ». Dans la destination fictive
+`radarr-main`, le film est déjà enregistré sans fichier ; il n’est pas
+enregistré sur `radarr-west` quand son inventaire complet est lisible.
+Une liaison explicite de la fixture relie l’identifiant du film à
+l’inventaire : le titre et l’année ne suffisent pas. L’absence n’est jamais
+déduite d’un inventaire partiel ou inaccessible. Dans le MCP, `registration`
+donne l’état de la destination confirmée et sépare inscription et fichier.
+Le bouton Web « Revérifier » relit le droit et l’inventaire sans déclencher
+de recherche de fichiers. Le résultat ne décrit pas une instance réelle.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

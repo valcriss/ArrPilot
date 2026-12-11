@@ -202,6 +202,14 @@ export default {
   demoFilmMinimumReleased: "Sortie numérique ou physique",
   demoFilmMinimumHelp:
     "Un seuil demandé, pas une date confirmée ni la preuve qu’un fichier est disponible.",
+  demoFilmRegistrationLoading: "Vérification dans la destination de démo…",
+  demoFilmRegisteredWithFile:
+    "Film déjà enregistré. La démo indique un fichier présent.",
+  demoFilmRegisteredNoFile: "Film déjà enregistré, sans fichier dans la démo.",
+  demoFilmNotRegistered: "Film non enregistré dans cette destination de démo.",
+  demoFilmRegistrationUnknown:
+    "Impossible de vérifier si le film est déjà enregistré.",
+  demoFilmRegistrationReload: "Revérifier le film dans cette destination",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

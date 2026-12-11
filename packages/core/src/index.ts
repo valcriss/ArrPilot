@@ -263,6 +263,12 @@ export {
   type DemoMovieMatch,
 } from "./demo-movie-search.js";
 export {
+  demoMovieIdPattern,
+  demoMovieRegistrationPath,
+  readDemoMovieRegistration,
+  type DemoMovieRegistration,
+} from "./demo-movie-registration.js";
+export {
   demoMovieIntents,
   describeDemoMovieIntent,
   type DemoMovieIntent,

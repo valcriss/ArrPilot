@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { previewDemoDestination, type DemoHealthResult } from "@arrpilot/core";
 import type { Copy, Message } from "./i18n";
 import { DemoDestinationSettings } from "./demo-destination-settings";
@@ -7,10 +7,12 @@ export function DemoDestinationPreview({
   snapshot,
   t,
   fixedKind,
+  renderSourceDetail,
 }: {
   snapshot: DemoHealthResult | null;
   t: Copy;
   fixedKind?: "radarr" | "sonarr";
+  renderSourceDetail?: (source: string) => ReactNode;
 }) {
   const [draftKind, setKind] = useState<"sonarr" | "radarr">("sonarr");
   const kind = fixedKind ?? draftKind;
@@ -110,7 +112,10 @@ export function DemoDestinationPreview({
         </p>
       )}
       {preview?.state === "selected" && (
-        <DemoDestinationSettings key={preview.id} source={preview.id} t={t} />
+        <>
+          <DemoDestinationSettings key={preview.id} source={preview.id} t={t} />
+          {renderSourceDetail?.(preview.id)}
+        </>
       )}
     </details>
   );

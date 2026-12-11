@@ -1,6 +1,7 @@
 export const demoMovieMatches = [
   { id: "demo-ambre-2025", title: "Le Signal d’Ambre", year: 2025 },
   { id: "demo-ambre-1989", title: "Le Signal d’Ambre", year: 1989 },
+  { id: "demo-ciel-papier-2025", title: "Un ciel de papier", year: 2025 },
 ] as const;
 
 export const demoMovieSearchTitleLimit = 120;

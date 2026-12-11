@@ -33,6 +33,7 @@ import { createDemoComparisonHistory } from "../dist/application/demo-comparison
 import { createDemoObservationReadState } from "../dist/application/demo-observation-read-state.js";
 import { createDemoReleasePages } from "../dist/application/demo-release-pages.js";
 import { createDemoLibraryAccess } from "../dist/application/demo-library-access.js";
+import { projectDemoMovieRegistration } from "../dist/application/demo-movie-registration.js";
 import { createDemoMoviePreview } from "../dist/application/demo-movie-preview.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
@@ -383,6 +384,17 @@ async function serveFixture({
           [...snapshot.collections].filter(([source]) => scope.has(source)),
         ),
     });
+    async function readMovieRegistration(userId, movieId, source) {
+      const scope = await lease.readArrReadScope(userId);
+      if (scope === null || !scope.includes(source)) return null;
+      const current = snapshot;
+      const library = current.sources.find(
+        (row) => row.id === source && row.kind === "radarr",
+      );
+      return library === undefined
+        ? null
+        : projectDemoMovieRegistration(movieId, library, current.copies);
+    }
     const healthHistory = new Map();
     function recordHealth(observation) {
       for (const row of observation.sources) {
@@ -882,6 +894,8 @@ async function serveFixture({
             previewMovie: createDemoMoviePreview(
               () => fixtureHealth.read(userId),
               statusFixture.destinationReferences,
+              (movieId, source) =>
+                readMovieRegistration(userId, movieId, source),
             ),
             canSearchMovieCatalogue: async () => {
               const scope = await lease.readArrReadScope(userId);
@@ -936,6 +950,7 @@ async function serveFixture({
       fixtureObserverAccess,
       fixtureHealth,
       readFixtureDestinationReferences: statusFixture.destinationReferences,
+      readFixtureMovieRegistration: readMovieRegistration,
       drafts: {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,

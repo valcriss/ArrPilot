@@ -8,6 +8,7 @@ import {
   previewDemoDestinationSettings,
   type DemoHealthResult,
 } from "@arrpilot/core";
+import type { DemoMovieRegistrationReader } from "./demo-movie-registration.js";
 import { projectArrDefaultReferences } from "./arr-default-references.js";
 
 type Choice = {
@@ -22,6 +23,7 @@ type Choice = {
 export function createDemoMoviePreview(
   readHealth: () => Promise<DemoHealthResult | null>,
   readReferences: (source: string) => Promise<unknown>,
+  readRegistration?: DemoMovieRegistrationReader,
 ) {
   return async ({ movieId, source, intent, minimumAvailability }: Choice) => {
     const before = await readHealth().catch(() => null);
@@ -50,7 +52,10 @@ export function createDemoMoviePreview(
     }
     const selected = summarize(before);
     if (selected.state !== "selected") return selected;
-    const raw = await readReferences(selected.id).catch(() => null);
+    const [raw, registration] = await Promise.all([
+      readReferences(selected.id).catch(() => null),
+      readRegistration?.(movie.id, selected.id).catch(() => null),
+    ]);
     const after = await readHealth().catch(() => null);
     if (after === null) return null;
     const confirmed = summarize(after);
@@ -58,10 +63,19 @@ export function createDemoMoviePreview(
     if (confirmed.id !== selected.id)
       return { state: "destination-unavailable", movie } as const;
 
+    if (registration === null)
+      return { state: "destination-unavailable", movie } as const;
     const destination = selected.id;
+    const registrationField =
+      registration === undefined ? {} : { registration };
     const refs = projectArrDefaultReferences(raw);
     if (refs === null)
-      return { state: "settings-unavailable", movie, destination } as const;
+      return {
+        state: "settings-unavailable",
+        movie,
+        destination,
+        ...registrationField,
+      } as const;
     const defaults = demoDestinationFixtureDefaults;
     const decisions = previewDemoDestinationSettings(
       destination,
@@ -80,7 +94,12 @@ export function createDemoMoviePreview(
       },
     );
     if (decisions.state !== "preview")
-      return { state: "settings-unavailable", movie, destination } as const;
+      return {
+        state: "settings-unavailable",
+        movie,
+        destination,
+        ...registrationField,
+      } as const;
     const profile =
       decisions.profile.state === "selected" ? decisions.profile.option : null;
     const folder =
@@ -92,6 +111,7 @@ export function createDemoMoviePreview(
         destination,
         profile,
         folder,
+        ...registrationField,
       } as const;
     return {
       state: "preview",
@@ -101,6 +121,7 @@ export function createDemoMoviePreview(
       folder,
       intent: describeDemoMovieIntent(intent),
       minimumAvailability: minimumAvailability ?? null,
+      ...registrationField,
     } as const;
   };
 }
