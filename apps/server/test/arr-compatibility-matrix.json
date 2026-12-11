@@ -16,7 +16,8 @@
         "/movie",
         "/qualityprofile",
         "/collection",
-        "/queue"
+        "/queue",
+        "/moviefile"
       ]
     }
   }

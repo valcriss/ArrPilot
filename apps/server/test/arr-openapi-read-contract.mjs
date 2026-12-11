@@ -30,28 +30,55 @@ function visitReadChecks(document, source, check) {
       compareQueue(document, source.queue),
     );
   }
-  for (const [path, names] of Object.entries(source.integerQuery)) {
-    for (const name of names) {
-      check(path, "query", () => {
-        const parameters = document.paths?.[path]?.get?.parameters ?? [];
-        assert.ok(
-          Array.isArray(parameters),
-          "Invalid query parameter list: " + path,
-        );
-        const match = parameters.filter(
-          (parameter) => parameter?.in === "query" && parameter.name === name,
-        );
-        assert.equal(
-          match.length,
-          1,
-          "Query parameter missing or duplicated: " + path + " " + name,
-        );
-        assert.equal(
-          match[0].schema?.type,
-          "integer",
-          "Query parameter type changed: " + path + " " + name,
-        );
-      });
+  for (const [kind, contract] of [
+    ["integer", source.integerQuery],
+    ["integerArray", source.integerArrayQuery ?? {}],
+  ]) {
+    for (const [path, names] of Object.entries(contract)) {
+      for (const name of names) {
+        check(path, "query", () => {
+          const label = path + " " + name;
+          const parameters = document.paths?.[path]?.get?.parameters ?? [];
+          assert.ok(
+            Array.isArray(parameters),
+            "Invalid query parameter list: " + path,
+          );
+          const match = parameters.filter(
+            (parameter) => parameter?.in === "query" && parameter.name === name,
+          );
+          assert.equal(
+            match.length,
+            1,
+            "Query parameter missing or duplicated: " + label,
+          );
+          if (kind === "integer") {
+            assert.equal(
+              match[0].schema?.type,
+              "integer",
+              "Query parameter type changed: " + label,
+            );
+          } else {
+            assert.equal(
+              match[0].schema?.type,
+              "array",
+              "Query array type changed: " + label,
+            );
+            assert.equal(
+              match[0].schema.items?.type,
+              "integer",
+              "Query array element type changed: " + label,
+            );
+            assert.ok(
+              match[0].style === undefined || match[0].style === "form",
+              "Query array encoding changed: " + label,
+            );
+            assert.ok(
+              match[0].explode === undefined || match[0].explode === true,
+              "Query array encoding changed: " + label,
+            );
+          }
+        });
+      }
     }
   }
 }

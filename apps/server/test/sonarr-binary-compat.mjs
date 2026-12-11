@@ -25,6 +25,7 @@ import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
+import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 
 async function requireIsolation() {
   const net = await readFile("/proc/net/dev", "utf8");
@@ -424,7 +425,17 @@ async function runSingle(kind, binary, version) {
               { port, key, basePath: "/compat" },
             )(),
           stop,
-          populate,
+          populate: async () => {
+            const catalogue = await populate();
+            const [movie] = catalogue.movies;
+            assert.ok(movie && movie.hasFile === false);
+            await checkRadarrEmptyFileCatalogue(movie.id, {
+              port,
+              key,
+              basePath: "/compat",
+            });
+            return catalogue;
+          },
         });
         process.stdout.write(
           "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including one synthetic movie without a file, empty or unavailable queue, revocation and unavailability.\n",

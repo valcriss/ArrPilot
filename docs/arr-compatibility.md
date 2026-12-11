@@ -36,7 +36,7 @@ les binaires. Une vérification OpenAPI complète reste à faire.
 ## Contrôle OpenAPI ciblé
 
 Le [relevé versionné](../apps/server/test/arr-openapi-read-lock.json) indique les fichiers
-officiels, leurs licences et leurs empreintes Git, ainsi que les neuf lectures pour
+officiels, leurs licences et leurs empreintes Git, ainsi que les dix lectures pour
 lesquelles une méthode GET avec réponse 200 est documentée. Il ne contient pas les
 spécifications intégrales.
 
@@ -90,3 +90,9 @@ Un changement de référence de schéma est signalé pour examen, même si les c
 identiques. Une comparaison sans écart ne vaut pas validation du logiciel candidat :
 la commande ne télécharge rien, ne contacte aucune instance et ne lance aucun binaire.
 Le contrôle des originaux épinglés conserve la vérification stricte de leur empreinte.
+
+Radarr seul vérifie aussi la lecture de la liste de fichiers d’un film fictif connu
+(`GET /api/v3/moviefile`). Une réponse vide autorisée ne fournit ni fichier ni résolution
+observée ; une clé de test refusée ne produit pas de liste vide. Le paramètre `movieId`
+est documenté comme tableau d’entiers ; ce scénario envoie une seule valeur. Aucun fichier
+média n’est créé, mesuré ou téléchargé.

@@ -58,7 +58,10 @@ function compareMatrix(coverage, snapshot) {
       );
     }
     assert.ok(Object.keys(source.integerQuery).length > 0);
-    for (const [path, names] of Object.entries(source.integerQuery)) {
+    for (const [path, names] of Object.entries({
+      ...source.integerQuery,
+      ...source.integerArrayQuery,
+    })) {
       assert.ok(
         paths.includes(path),
         "Query path not in GET coverage: " + path,
@@ -243,3 +246,35 @@ if (sonarr !== undefined || radarr !== undefined) {
     compareOriginal(readFileSync(radarr), lock.sources.radarr);
   });
 }
+
+test("the Radarr movie file query uses the documented integer-array encoding", () => {
+  const [path] = Object.keys(lock.sources.radarr.integerArrayQuery);
+  assert.equal(path, "/api/v3/moviefile");
+  const parameter = {
+    in: "query",
+    name: "movieId",
+    schema: { type: "array", items: { type: "integer" } },
+  };
+  const doc = {
+    openapi: "3.0.4",
+    paths: {
+      [path]: { get: { responses: { 200: {} }, parameters: [parameter] } },
+    },
+  };
+  const source = {
+    openapiVersion: "3.0.4",
+    get200: [path],
+    integerQuery: {},
+    integerArrayQuery: { [path]: ["movieId"] },
+  };
+  function replay() {
+    const bytes = Buffer.from(JSON.stringify(doc));
+    compareOriginal(bytes, { ...source, blobSha: blobSha(bytes) });
+  }
+  replay();
+  parameter.schema.items.type = "string";
+  assert.throws(replay, /array element type changed/u);
+  parameter.schema.items.type = "integer";
+  parameter.explode = false;
+  assert.throws(replay, /array encoding changed/u);
+});
