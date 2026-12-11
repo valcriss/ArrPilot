@@ -15,6 +15,7 @@ import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-rada
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
+import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 
 const queryContract = JSON.parse(
   readFileSync(
@@ -530,5 +531,24 @@ test("episode and queue projections keep verified absence distinct from uncertai
       null,
     );
     assert.equal(projectDemoArrQueue(kind, { ...empty, records: null }), null);
+  }
+});
+
+test("the Radarr file reader distinguishes an authorized empty list from a denied read", async () => {
+  const key = "test-fixture-empty-movie-file";
+  const path = "/compat/api/v3/moviefile?movieId=21";
+  const fixture = await openCatalogueFixture(path, key, () => []);
+  try {
+    await checkRadarrEmptyFileCatalogue(21, {
+      port: fixture.port,
+      key,
+      basePath: "/compat",
+    });
+    assert.deepEqual(fixture.requests, [
+      ["GET", path, key],
+      ["GET", path, "invalid-test-key-not-from-user"],
+    ]);
+  } finally {
+    await fixture.stop();
   }
 });

@@ -84,6 +84,7 @@
       "get200": [
         "/api/v3/collection",
         "/api/v3/movie",
+        "/api/v3/moviefile",
         "/api/v3/qualityprofile",
         "/api/v3/queue",
         "/api/v3/system/status"
@@ -132,6 +133,9 @@
             ]
           }
         }
+      },
+      "integerArrayQuery": {
+        "/api/v3/moviefile": ["movieId"]
       }
     }
   }

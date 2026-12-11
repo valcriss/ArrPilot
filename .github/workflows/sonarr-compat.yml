@@ -10,6 +10,7 @@ on:
       - "apps/server/src/infrastructure/local-radarr-movies-reader.ts"
       - "packages/core/src/demo-movies.ts"
       - "apps/server/test/sonarr-binary-compat.mjs"
+      - "apps/server/test/radarr-file-read-proof.mjs"
       - "apps/server/test/arr-compatibility-matrix.json"
       - "apps/server/test/arr-openapi-read-lock.json"
       - "apps/server/test/arr-openapi-read.test.mjs"
