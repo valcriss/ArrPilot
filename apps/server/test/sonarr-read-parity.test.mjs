@@ -555,7 +555,7 @@ test("the Radarr file reader distinguishes an authorized empty list from a denie
   }
 });
 
-test("one declared Radarr file resolution appears on the same film in the Web and MCP", async () => {
+test("the Web and MCP retain the Radarr film when resolution is refused, then recover", async () => {
   const key = "test-fictional-radarr-metadata";
   const movie = {
     id: 21,
@@ -625,11 +625,13 @@ test("one declared Radarr file resolution appears on the same film in the Web an
         ];
         return { movies: [{ ...movie, hasFile: true }] };
       },
-      readFilmResolution: async (movieId) => {
+      readFilmResolution: async (movieId, reject) => {
         const observation = await createLocalRadarrMovieFileFixture(
           movieId,
           (raw) => projectDemoRadarrFile(movieId, raw),
-          options,
+          reject
+            ? { ...options, key: "invalid-test-key-not-from-user" }
+            : options,
         )();
         return observation.resolution;
       },

@@ -57,6 +57,8 @@ export async function checkArrReadParity({
   );
   assert.ok(prepareFilmMetadata === undefined || (!isSonarr && readFilmWorks));
   let filmResolutionReads = 0;
+  let filmResolutionFailures = 0;
+  let rejectFilmResolution = false;
   const sourceId = kind + "-main";
   const name = isSonarr ? "Isolated Sonarr" : "Isolated Radarr";
   const primary = { id: sourceId, kind, name, read };
@@ -222,9 +224,13 @@ export async function checkArrReadParity({
           for (const movie of observations.catalogue.movies) {
             if (!movie.hasFile) continue;
             filmResolutionReads++;
-            const observed = await readFilmResolution(movie.id).catch(
-              () => undefined,
-            );
+            const observed = await readFilmResolution(
+              movie.id,
+              rejectFilmResolution,
+            ).catch(() => {
+              filmResolutionFailures++;
+              return undefined;
+            });
             quality.set(movie.id, { target: 2160, observed });
           }
         }
@@ -423,6 +429,7 @@ export async function checkArrReadParity({
       status,
       film,
       queueObservation = defaultQueueObservation,
+      expectedResolution = 1080,
     ) {
       const response = await web(demoMissingFilmsPath);
       assert.equal(response.status, 200);
@@ -471,8 +478,9 @@ export async function checkArrReadParity({
                   source: sourceId,
                   film,
                   target: 2160,
-                  observed: 1080,
-                  state: "below-target",
+                  observed: expectedResolution,
+                  state:
+                    expectedResolution === null ? "unknown" : "below-target",
                 },
               ]
             : [],
@@ -523,6 +531,23 @@ export async function checkArrReadParity({
           2,
           "Web and MCP each read the known file metadata",
         );
+        rejectFilmResolution = true;
+        await verifyMissingFilms(
+          "available",
+          library.movies[0],
+          defaultQueueObservation,
+          null,
+        );
+        assert.equal(
+          filmResolutionFailures,
+          2,
+          "Both reads of the file catalogue were refused",
+        );
+        await verifyAvailable(library);
+        rejectFilmResolution = false;
+        await verifyMissingFilms("available", library.movies[0]);
+        assert.equal(filmResolutionReads, 6);
+        assert.equal(filmResolutionFailures, 2);
       }
       if (readEpisodes !== undefined) {
         const series = library.series[0];
