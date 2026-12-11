@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "sources": {
+    "sonarr": {
+      "applicationVersion": "4.0.20.3014",
+      "source": "https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/openapi.json",
+      "license": "https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/LICENSE.md",
+      "blobSha": "f334da87c930e805272b9e103982eddf6bb9335e",
+      "openapiVersion": "3.0.1",
+      "get200": [
+        "/api/v3/episode",
+        "/api/v3/queue",
+        "/api/v3/series",
+        "/api/v3/system/status"
+      ]
+    },
+    "radarr": {
+      "applicationVersion": "7.0.3.10918",
+      "source": "https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/openapi.json",
+      "license": "https://github.com/Radarr/Radarr/blob/v7.0.3.10918/LICENSE",
+      "blobSha": "9b67712f3c1ade355625186583c4944e5f0c856f",
+      "openapiVersion": "3.0.4",
+      "get200": [
+        "/api/v3/collection",
+        "/api/v3/movie",
+        "/api/v3/qualityprofile",
+        "/api/v3/queue",
+        "/api/v3/system/status"
+      ]
+    }
+  }
+}

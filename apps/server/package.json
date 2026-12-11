@@ -10,7 +10,7 @@
     "dev": "pnpm exec turbo run build --filter=@arrpilot/server... && node dist/main.js",
     "start": "node dist/main.js",
     "openapi": "node dist/print-openapi.js",
-    "test:sonarr-read-parity": "node --test test/sonarr-read-parity.test.mjs",
+    "test:sonarr-read-parity": "node --test test/sonarr-read-parity.test.mjs test/arr-openapi-read.test.mjs",
     "test:fixture-digest-process": "node --test test/demo-digest-process.test.mjs",
     "test:arr-tls": "node --test test/arr-tls-channel.test.mjs",
     "test:setup": "node --experimental-test-coverage --test-coverage-include=dist/infrastructure/local-bootstrap-session.js --test-coverage-include=dist/http/local-bootstrap-endpoint.js --test-coverage-include=dist/http/local-bootstrap-page.js --test-coverage-lines=95 --test-coverage-branches=85 --test test/local-bootstrap-session.test.mjs",
