@@ -52,3 +52,9 @@ ARR_SONARR_OPENAPI=/chemin/sonarr.json ARR_RADARR_OPENAPI=/chemin/radarr.json \
 Le test vérifie les empreintes exactes, la version OpenAPI et la présence de chaque GET 200.
 Il n’ouvre aucune connexion ; il ne valide ni le détail des schémas de réponse, ni une
 version non épinglée. Les tests isolés sur binaires restent la preuve du comportement.
+
+Pour les lectures qui utilisent des paramètres de requête, le relevé couvre également
+`seriesId` pour Sonarr et `page` et `pageSize` pour les files des deux applications. La
+relecture des originaux vérifie que ces paramètres sont déclarés dans la requête et de
+type entier ; la recette HTTP locale vérifie les noms et les valeurs effectivement émis.
+Cela ne valide pas les paramètres que l’adaptateur n’utilise pas.

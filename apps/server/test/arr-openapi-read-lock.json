@@ -12,7 +12,11 @@
         "/api/v3/queue",
         "/api/v3/series",
         "/api/v3/system/status"
-      ]
+      ],
+      "integerQuery": {
+        "/api/v3/episode": ["seriesId"],
+        "/api/v3/queue": ["page", "pageSize"]
+      }
     },
     "radarr": {
       "applicationVersion": "7.0.3.10918",
@@ -26,7 +30,10 @@
         "/api/v3/qualityprofile",
         "/api/v3/queue",
         "/api/v3/system/status"
-      ]
+      ],
+      "integerQuery": {
+        "/api/v3/queue": ["page", "pageSize"]
+      }
     }
   }
 }
