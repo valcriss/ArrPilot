@@ -159,8 +159,10 @@ export async function checkArrReadParity({
     }
     async function readMissingFilms(subject) {
       let observations;
+      let queue;
       const library = await readLibrary(subject, async () => {
         observations = await readFilmWorks(sourceId);
+        queue = await readQueue?.(rejectQueue).catch(() => undefined);
         return observations.catalogue;
       });
       if (library === null) return null;
@@ -173,11 +175,14 @@ export async function checkArrReadParity({
       return summarizeDemoMissingFilms(
         library,
         asOf,
-        (source, id) => (source === sourceId ? facts.get(id) : undefined),
+        (source, id) =>
+          source === sourceId
+            ? { ...facts.get(id), inProgress: queue?.has(String(id)) ?? false }
+            : undefined,
         undefined,
         undefined,
         undefined,
-        () => "unavailable",
+        () => (queue === undefined ? "unavailable" : "observed"),
       );
     }
     let routes;
@@ -332,7 +337,13 @@ export async function checkArrReadParity({
       );
       assertSnapshot(snapshot);
     }
-    async function verifyMissingFilms(status, film) {
+    const defaultQueueObservation =
+      readQueue === undefined ? "unavailable" : "observed";
+    async function verifyMissingFilms(
+      status,
+      film,
+      queueObservation = defaultQueueObservation,
+    ) {
       const response = await web(demoMissingFilmsPath);
       assert.equal(response.status, 200);
       const snapshot = await response.json();
@@ -348,9 +359,7 @@ export async function checkArrReadParity({
               {
                 id: sourceId,
                 status,
-                ...(status === "available"
-                  ? { queueObservation: "unavailable" }
-                  : {}),
+                ...(status === "available" ? { queueObservation } : {}),
               },
             ],
       );
@@ -363,7 +372,10 @@ export async function checkArrReadParity({
                 source: sourceId,
                 film,
                 genres: null,
-                state: "transfer-unknown",
+                state:
+                  queueObservation === "observed"
+                    ? "eligible"
+                    : "transfer-unknown",
                 minimum: "released",
                 eligibleOn: "2024-01-02",
                 dateSources: ["digital", "physical"],
@@ -382,8 +394,23 @@ export async function checkArrReadParity({
         "The fixture must produce one expected row",
       );
       await verifyAvailable(library);
-      if (readFilmWorks !== undefined)
-        await verifyMissingFilms("available", library.movies[0]);
+      if (readFilmWorks !== undefined) {
+        const film = library.movies[0];
+        await verifyMissingFilms("available", film);
+        if (readQueue !== undefined) {
+          rejectQueue = true;
+          await verifyMissingFilms("available", film, "unavailable");
+          rejectQueue = false;
+          if (preparePartialQueue !== undefined) {
+            const restoreQueue = preparePartialQueue();
+            try {
+              await verifyMissingFilms("available", film, "unavailable");
+            } finally {
+              restoreQueue();
+            }
+          }
+        }
+      }
       if (readEpisodes !== undefined) {
         const series = library.series[0];
         const verifyEpisodeWithoutFile = (queueObservation) =>

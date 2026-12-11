@@ -364,6 +364,24 @@ async function run(kind, binary, version) {
       await checkArrReadParity({
         kind,
         read,
+        readQueue: (reject) =>
+          createLocalArrQueueFixture(
+            "Radarr",
+            (raw) => {
+              const queue = projectDemoArrQueue("radarr", raw);
+              assert.deepEqual(
+                queue,
+                new Set(),
+                "The isolated Radarr queue must be empty",
+              );
+              return queue;
+            },
+            {
+              port,
+              key: reject ? "invalid-test-key-not-from-user" : key,
+              basePath: "/compat",
+            },
+          )(),
         readFilmWorks: (source) =>
           createLocalArrReadFixture(
             "Radarr",
@@ -384,7 +402,7 @@ async function run(kind, binary, version) {
         },
       });
       process.stdout.write(
-        "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including one synthetic movie without a file, revocation and unavailability.\n",
+        "Authenticated Web and MCP handler agree on the isolated Radarr catalogue, including one synthetic movie without a file, empty or unavailable queue, revocation and unavailability.\n",
       );
     }
     process.stdout.write(
