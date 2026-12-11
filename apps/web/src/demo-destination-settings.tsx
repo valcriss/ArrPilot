@@ -19,6 +19,7 @@ export function DemoDestinationSettings({
   const [preferred, setPreferred] = useState(false);
   const [catalog, setCatalog] = useState<DemoDestinationCatalog | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const current = new AbortController();
     async function read() {
@@ -37,9 +38,22 @@ export function DemoDestinationSettings({
     }
     void read();
     return () => current.abort();
-  }, [source]);
+  }, [source, attempt]);
   if (failed)
-    return <p role="alert">{t("demoDestinationCatalogUnavailable")}</p>;
+    return (
+      <div>
+        <p role="alert">{t("demoDestinationCatalogUnavailable")}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setFailed(false);
+            setAttempt((previous) => previous + 1);
+          }}
+        >
+          {t("demoDestinationCatalogRetry")}
+        </button>
+      </div>
+    );
   if (catalog?.source !== source)
     return <p>{t("demoDestinationCatalogLoading")}</p>;
   const priorities = (
@@ -77,15 +91,19 @@ export function DemoDestinationSettings({
     options: DemoDestinationCatalog["profiles"],
     value: string,
     change: (value: string) => void,
+    empty: Message,
   ) {
     return (
       <label>
         {t(label)}
         <select
           value={value}
+          disabled={options.length === 0}
           onChange={(event) => change(event.currentTarget.value)}
         >
-          <option value="">{t("demoDestinationUnspecified")}</option>
+          <option value="">
+            {t(options.length === 0 ? empty : "demoDestinationUnspecified")}
+          </option>
           {options.map(({ id, label: name }) => (
             <option value={id} key={id}>
               {name}
@@ -111,19 +129,33 @@ export function DemoDestinationSettings({
         catalog.profiles,
         profile,
         setProfile,
+        "demoDestinationNoProfiles",
       )}
       {input(
         "demoDestinationSettingFolder",
         catalog.folders,
         folder,
         setFolder,
+        "demoDestinationNoFolders",
       )}
       <dl aria-live="polite">
         <dt>{t("demoDestinationSettingProfileResult")}</dt>
-        <dd>{display(profileDecision)}</dd>
+        <dd>
+          {catalog.profiles.length === 0
+            ? t("demoDestinationNoProfiles")
+            : display(profileDecision)}
+        </dd>
         <dt>{t("demoDestinationSettingFolderResult")}</dt>
-        <dd>{display(folderDecision)}</dd>
+        <dd>
+          {catalog.folders.length === 0
+            ? t("demoDestinationNoFolders")
+            : display(folderDecision)}
+        </dd>
       </dl>
+      {profileDecision.state !== "selected" ||
+      folderDecision.state !== "selected" ? (
+        <p>{t("demoDestinationSettingsIncomplete")}</p>
+      ) : null}
     </fieldset>
   );
 }

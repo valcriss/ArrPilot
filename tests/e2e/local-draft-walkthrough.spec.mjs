@@ -397,6 +397,87 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         await page.unroute(mainCatalogUrl);
       }
       await expect(settings).not.toContainText("sonarr-main");
+      await test.step("Garder les profils si aucun dossier n’est configuré, puis récupérer après un refus", async () => {
+        let responseMode = "empty";
+        const destinationReads = [];
+        await page.route(mainCatalogUrl, async (route) => {
+          destinationReads.push(route.request().method());
+          if (responseMode === "unavailable") {
+            await route.fulfill({ status: 503 });
+          } else if (responseMode === "empty") {
+            const response = await route.fetch();
+            const native = await response.json();
+            expect(native.folders.length).toBeGreaterThan(0);
+            await route.fulfill({ response, json: { ...native, folders: [] } });
+          } else {
+            await route.continue();
+          }
+        });
+        try {
+          const requested = destination.getByLabel("Instance demandée");
+          await requested.selectOption("sonarr-main");
+          await expect(folder).toBeDisabled();
+          await expect(folder.locator("option:checked")).toHaveText(
+            "Aucun dossier racine configuré",
+          );
+          await expect(profile).toBeEnabled();
+          await profile.selectOption("12");
+          await expect(
+            settings.getByText("UHD · sonarr-main (Choix explicite)", {
+              exact: true,
+            }),
+          ).toBeVisible();
+          await expect(
+            settings.getByText(
+              "Il faut un profil et un dossier racine pour compléter cet aperçu.",
+              { exact: true },
+            ),
+          ).toBeVisible();
+
+          await page.getByLabel("Langue", { exact: true }).selectOption("en");
+          const englishFolder = destination.getByLabel("Requested root folder");
+          await expect(englishFolder).toBeDisabled();
+          await expect(englishFolder.locator("option:checked")).toHaveText(
+            "No root folders configured",
+          );
+          await expect(
+            destination.getByText(
+              "A quality profile and a root folder are needed to complete this preview.",
+              { exact: true },
+            ),
+          ).toBeVisible();
+          await page.getByLabel("Language", { exact: true }).selectOption("fr");
+
+          responseMode = "unavailable";
+          await requested.selectOption("sonarr-east");
+          await expect(folder).toBeEnabled();
+          await requested.selectOption("sonarr-main");
+          await expect(destination.getByRole("alert")).toHaveText(
+            "Impossible de relire les profils et dossiers de cette instance de test.",
+          );
+          await expect(folder).toHaveCount(0);
+          await expect(profile).toHaveCount(0);
+          await expect(
+            destination.getByText("Aucun dossier racine configuré", {
+              exact: true,
+            }),
+          ).toHaveCount(0);
+
+          responseMode = "restored";
+          await destination
+            .getByRole("button", { name: "Réessayer la lecture" })
+            .click();
+          await expect(folder).toBeEnabled();
+          await expect(profile).toHaveValue("");
+          await expect(folder.locator('option[value="31"]')).toHaveText(
+            "/demo/sonarr-main/media",
+          );
+          await expect(destination.getByRole("alert")).toHaveCount(0);
+          expect(destinationReads).toEqual(["GET", "GET", "GET"]);
+        } finally {
+          await page.unroute(mainCatalogUrl);
+        }
+      });
       expect(checks).toEqual([]);
       const web = await (await page.request.get(healthPath)).json();
       const mcp = await readMcp(

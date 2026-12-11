@@ -171,6 +171,11 @@ export default {
   demoDestinationCatalogLoading: "Lecture des profils et dossiers de test…",
   demoDestinationCatalogUnavailable:
     "Impossible de relire les profils et dossiers de cette instance de test.",
+  demoDestinationCatalogRetry: "Réessayer la lecture",
+  demoDestinationNoProfiles: "Aucun profil configuré",
+  demoDestinationNoFolders: "Aucun dossier racine configuré",
+  demoDestinationSettingsIncomplete:
+    "Il faut un profil et un dossier racine pour compléter cet aperçu.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

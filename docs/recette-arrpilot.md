@@ -49,6 +49,11 @@ Ces profils et chemins fictifs sont lus sur le serveur TLS de recette, pour
 l’instance retenue uniquement. Une réponse arrivée après un changement de
 destination ne remplace pas les réglages du nouveau choix.
 
+Une liste vide affiche « Aucun dossier racine configuré » et désactive son
+sélecteur, tout en laissant les profils disponibles. Si la lecture a échoué,
+l’aperçu n’affiche aucun ancien réglage et propose de réessayer la lecture.
+Réessayer ne teste pas le brouillon et n’enregistre rien.
+
 Pour rejouer les contrôles sur Chromium ordinateur et mobile :
 
 ```sh
