@@ -27,7 +27,10 @@ import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
-import { checkArrReferenceLists } from "./arr-reference-read-proof.mjs";
+import {
+  checkArrReferenceLists,
+  createArrReferenceReader,
+} from "./arr-reference-read-proof.mjs";
 
 async function requireIsolation() {
   const net = await readFile("/proc/net/dev", "utf8");
@@ -443,11 +446,12 @@ async function runSingle(kind, binary, version) {
     binary,
     version,
     async ({ read, port, key, stop, populate, addFilmMetadata }) => {
-      await checkArrReferenceLists(kind === "sonarr" ? "Sonarr" : "Radarr", {
-        port,
-        key,
-        basePath: "/compat",
-      });
+      const vendor = kind === "sonarr" ? "Sonarr" : "Radarr";
+      const options = { port, key, basePath: "/compat" };
+      const destinationReferences = {
+        profiles: await checkArrReferenceLists(vendor, options),
+        read: createArrReferenceReader(vendor, options),
+      };
       process.stdout.write(
         "Isolated profiles are valid and no root folders are configured; refused references are not treated as empty lists.\n",
       );
@@ -455,6 +459,7 @@ async function runSingle(kind, binary, version) {
         await checkArrReadParity({
           read,
           stop,
+          destinationReferences,
           readEpisodes: (id, reject) =>
             createLocalSonarrEpisodeFixture(
               id,
@@ -502,6 +507,7 @@ async function runSingle(kind, binary, version) {
         await checkArrReadParity({
           kind,
           read,
+          destinationReferences,
           readQueue: (reject) =>
             createLocalArrQueueFixture(
               "Radarr",
@@ -562,6 +568,9 @@ async function runSingle(kind, binary, version) {
           " " +
           version +
           "\n",
+      );
+      process.stdout.write(
+        "Authenticated Web matches the native profiles and authoritative empty folder list; vendor refusal, revoked grant and stopped source cannot be mistaken for an empty list.\n",
       );
     },
   );

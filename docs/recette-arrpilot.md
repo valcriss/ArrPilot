@@ -66,6 +66,13 @@ l’administrateur modifie le brouillon. La vérification distingue ensuite un d
 Radarr retiré d’une lecture Sonarr indisponible. Ces deux vérifications laissent
 les brouillons enregistrés intacts.
 
+Dans la recette de compatibilité, le même GET Web authentifié est rejoué
+contre chacun des deux binaires officiels isolés. Les profils natifs sont
+disponibles et la liste des dossiers est vide sur une installation neuve.
+Un refus du fournisseur n’est pas assimilé à une liste vide, et une source
+révoquée ou arrêtée ne donne plus accès à ses réglages. Le test ne crée ni
+dossier média ni fichier.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

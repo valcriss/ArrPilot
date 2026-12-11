@@ -18,7 +18,10 @@ import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
-import { checkArrReferenceLists } from "./arr-reference-read-proof.mjs";
+import {
+  checkArrReferenceLists,
+  createArrReferenceReader,
+} from "./arr-reference-read-proof.mjs";
 
 const queryContract = JSON.parse(
   readFileSync(
@@ -692,5 +695,80 @@ test("Sonarr and Radarr read native profiles and distinguish an empty root list 
     }
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("authenticated destination settings preserve native profiles, empty roots, and grant boundaries", async () => {
+  const key = "test-fictional-web-destination";
+  const profilePath = "/compat/api/v3/qualityprofile";
+  const folderPath = "/compat/api/v3/rootfolder";
+  const nativeProfiles = [
+    { id: 5, name: "Profil fictif", extra: "not projected" },
+  ];
+  const cases = [
+    [
+      "sonarr",
+      "Sonarr",
+      "/compat/api/v3/series",
+      createLocalSonarrSeriesReader,
+    ],
+    ["radarr", "Radarr", "/compat/api/v3/movie", createLocalRadarrMoviesReader],
+  ];
+  for (const [kind, vendor, cataloguePath, createReader] of cases) {
+    const requests = [];
+    const server = createServer((request, response) => {
+      const allowed = request.headers["x-api-key"] === key;
+      if (request.url !== cataloguePath) {
+        requests.push([request.method, request.url, allowed]);
+      }
+      if (request.method !== "GET" || !allowed) {
+        response.writeHead(401).end();
+        return;
+      }
+      const payload =
+        request.url === profilePath
+          ? nativeProfiles
+          : [folderPath, cataloguePath].includes(request.url)
+            ? []
+            : null;
+      if (payload === null) {
+        response.writeHead(404).end();
+        return;
+      }
+      response
+        .writeHead(200, {
+          "Content-Type": "application/json",
+          Connection: "close",
+        })
+        .end(JSON.stringify(payload));
+    });
+    const ready = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await ready;
+    const stop = async () => {
+      if (server.listening)
+        await new Promise((resolve) => server.close(resolve));
+    };
+    try {
+      const options = { port: server.address().port, key, basePath: "/compat" };
+      await checkArrReadParity({
+        kind,
+        read: createReader(options),
+        stop,
+        destinationReferences: {
+          profiles: [{ id: 5, name: "Profil fictif" }],
+          read: createArrReferenceReader(vendor, options),
+        },
+      });
+      assert.deepEqual(
+        requests,
+        [true, false, true, true].flatMap((accepted) => [
+          ["GET", profilePath, true],
+          ["GET", folderPath, accepted],
+        ]),
+      );
+    } finally {
+      await stop();
+    }
   }
 });
