@@ -10,6 +10,9 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import {
   demoSourceIdPattern,
+  demoMovieMatches,
+  demoMovieSearchTitleLimit,
+  searchDemoMovies,
   selectDemoHealthSource,
   demoMissingFilmStates,
   demoFilmMinimums,
@@ -683,6 +686,9 @@ export function createDemoSeriesMcpHandler(
   readReleasePage?: (input: DemoReleasePageInput) => Promise<DemoReleasePage>,
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
+  fixtureCapabilities?: Readonly<{
+    canSearchMovieCatalogue?: () => Promise<boolean>;
+  }>,
 ) {
   return createMcpHandler(() => {
     const server = new McpServer({
@@ -803,6 +809,58 @@ export function createDemoSeriesMcpHandler(
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    const canSearchMovieCatalogue =
+      fixtureCapabilities?.canSearchMovieCatalogue;
+    if (canSearchMovieCatalogue !== undefined) {
+      server.registerTool(
+        "search_demo_movie_catalogue",
+        {
+          description:
+            "Find titles in the fixed fictional film catalogue by partial title and optional exact year. These are demo work identities, not library copies or release candidates. Returns matches only; selects, adds and downloads nothing.",
+          inputSchema: z.strictObject({
+            title: z
+              .string()
+              .min(1)
+              .max(demoMovieSearchTitleLimit)
+              .refine((title) => title.trim().length > 0),
+            year: z.int().min(1000).max(9999).optional(),
+          }),
+          outputSchema: z.strictObject({
+            source: z.literal("fictional-catalogue"),
+            matches: z
+              .array(
+                z.strictObject({
+                  id: z
+                    .string()
+                    .max(64)
+                    .regex(/^demo-[a-z0-9-]+$/u),
+                  title: z.string().min(1).max(160),
+                  year: z.int().min(1000).max(9999),
+                }),
+              )
+              .max(demoMovieMatches.length),
+          }),
+          annotations: {
+            title: "Search the fictional film catalogue",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ title, year }) => {
+          if (!(await canSearchMovieCatalogue().catch(() => false)))
+            return unavailable();
+          const result = {
+            source: "fictional-catalogue" as const,
+            matches: [...searchDemoMovies(title, year)],
+          };
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
           };
         },
       );

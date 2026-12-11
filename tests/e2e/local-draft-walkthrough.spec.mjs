@@ -25,7 +25,7 @@ async function login(page, demo, account) {
   await expect(page).toHaveURL(demo.url + "/");
 }
 
-async function readMcp(request, demo, token, name, args = {}) {
+async function callMcp(request, demo, token, name, args = {}) {
   const mcp = await request.post(demo.mcpUrl, {
     headers: {
       Accept: "application/json, text/event-stream",
@@ -48,7 +48,13 @@ async function readMcp(request, demo, token, name, args = {}) {
         ?.slice(6)
     : body;
   expect(data).toBeTruthy();
-  return JSON.parse(data).result.structuredContent;
+  return JSON.parse(data).result;
+}
+
+async function readMcp(request, demo, token, name, args = {}) {
+  const result = await callMcp(request, demo, token, name, args);
+  expect(result.isError).not.toBe(true);
+  return result.structuredContent;
 }
 
 async function libraryFor(page, request, demo, token) {
@@ -532,6 +538,96 @@ test("rehearse Sonarr and Radarr drafts, then verify observer scope in Web and M
         await expect(newer).not.toBeChecked();
         await expect(preparation).toHaveCount(0);
         expect(reads).toEqual([]);
+        const toolName = "search_demo_movie_catalogue";
+        const query = { title: "signal d'ambre" };
+        const results = await readMcp(
+          request,
+          demo,
+          demo.fixtureMcpToken,
+          toolName,
+          query,
+        );
+        expect(results).toEqual({
+          source: "fictional-catalogue",
+          matches: [
+            { id: "demo-ambre-2025", title: "Le Signal d’Ambre", year: 2025 },
+            { id: "demo-ambre-1989", title: "Le Signal d’Ambre", year: 1989 },
+          ],
+        });
+        expect(await panel.getByRole("radio").count()).toBe(
+          results.matches.length,
+        );
+        for (const { title, year } of results.matches) {
+          await expect(
+            panel.getByRole("radio", { name: title + " (" + year + ")" }),
+          ).not.toBeChecked();
+        }
+        expect(
+          await readMcp(request, demo, demo.fixtureMcpToken, toolName, {
+            ...query,
+            year: 1989,
+          }),
+        ).toEqual({
+          source: "fictional-catalogue",
+          matches: [results.matches[1]],
+        });
+        expect(
+          await readMcp(request, demo, demo.fixtureMcpToken, toolName, {
+            ...query,
+            year: 1998,
+          }),
+        ).toEqual({
+          source: "fictional-catalogue",
+          matches: [],
+        });
+        expect(
+          (
+            await callMcp(request, demo, demo.fixtureMcpToken, toolName, {
+              ...query,
+              year: "1989",
+            })
+          ).structuredContent,
+        ).toBeUndefined();
+        const unauthenticated = await request.post(demo.mcpUrl, {
+          headers: { Accept: "application/json, text/event-stream" },
+          data: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: toolName, arguments: query },
+          },
+        });
+        expect(unauthenticated.status()).toBe(401);
+
+        const readAsObserver = () =>
+          callMcp(
+            request,
+            demo,
+            demo.fixtureObserver.mcpToken,
+            toolName,
+            query,
+          );
+        const denied = await readAsObserver();
+        expect(denied.isError).toBe(true);
+        expect(denied.structuredContent).toBeUndefined();
+        const { csrf } = await (await page.request.get(draftApi)).json();
+        async function grantRadarr(allow) {
+          const outcome = await page.request.post(
+            demo.url + "/api/v1/demo/observer-access",
+            {
+              headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+              data: { sourceId: "radarr-main", expected: !allow, allow },
+            },
+          );
+          expect(outcome.status()).toBe(204);
+        }
+        await grantRadarr(true);
+        try {
+          expect((await readAsObserver()).structuredContent).toEqual(results);
+        } finally {
+          await grantRadarr(false);
+        }
+        expect(await readAsObserver()).toEqual(denied);
 
         await older.check();
         await expect(

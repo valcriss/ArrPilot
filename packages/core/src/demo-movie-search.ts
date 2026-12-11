@@ -1,4 +1,9 @@
-import { demoMovieMatches } from "./mcp-selection";
+export const demoMovieMatches = [
+  { id: "demo-ambre-2025", title: "Le Signal d’Ambre", year: 2025 },
+  { id: "demo-ambre-1989", title: "Le Signal d’Ambre", year: 1989 },
+] as const;
+
+export const demoMovieSearchTitleLimit = 120;
 
 export type DemoMovieMatch = (typeof demoMovieMatches)[number];
 
@@ -14,15 +19,19 @@ function normalize(value: string) {
 /** Searches the fixed, fictional catalogue only. No provider request. */
 export function searchDemoMovies(
   title: string,
-  year: string,
+  year?: number,
 ): readonly DemoMovieMatch[] {
-  if (title.length > 120 || (year !== "" && !/^[0-9]{4}$/u.test(year)))
+  if (
+    title.length > demoMovieSearchTitleLimit ||
+    (year !== undefined &&
+      (!Number.isInteger(year) || year < 1000 || year > 9999))
+  )
     return [];
   const query = normalize(title);
   if (!query) return [];
   return demoMovieMatches.filter(
     (movie) =>
       normalize(movie.title).includes(query) &&
-      (year === "" || String(movie.year) === year),
+      (year === undefined || movie.year === year),
   );
 }
