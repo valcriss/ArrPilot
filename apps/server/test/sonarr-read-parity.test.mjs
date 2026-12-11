@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { createLocalSonarrEpisodeFixture } from "../dist/infrastructure/local-arr-read-fixture.js";
+import {
+  createLocalArrQueueFixture,
+  createLocalSonarrEpisodeFixture,
+} from "../dist/infrastructure/local-arr-read-fixture.js";
+import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 import { checkSonarrReadParity } from "./sonarr-read-parity.mjs";
@@ -11,6 +15,8 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
   const key = "test-fixture-sonarr-key";
   const requests = [];
   let library = [];
+  let queueTotal = 0;
+  const queuePath = "/compat/api/v3/queue?page=1&pageSize=25";
   const visible = {
     id: 21,
     title: "Le Phare en carton",
@@ -36,7 +42,21 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
               airDate: "2024-01-02",
             },
           ]
-        : library;
+        : request.url === queuePath
+          ? {
+              page: 1,
+              pageSize: 25,
+              totalRecords: queueTotal,
+              records: Array.from(
+                { length: Math.min(queueTotal, 25) },
+                (_, index) => ({
+                  id: index + 1,
+                  status: "completed",
+                  trackedDownloadState: "imported",
+                }),
+              ),
+            }
+          : library;
     response
       .writeHead(200, {
         "Content-Type": "application/json",
@@ -65,6 +85,22 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
             basePath: "/compat",
           },
         )(),
+      readQueue: (reject) =>
+        createLocalArrQueueFixture(
+          "Sonarr",
+          (raw) => projectDemoArrQueue("sonarr", raw),
+          {
+            port,
+            key: reject ? "invalid-test-key-not-from-user" : key,
+            basePath: "/compat",
+          },
+        )(),
+      preparePartialQueue: () => {
+        queueTotal = 26;
+        return () => {
+          queueTotal = 0;
+        };
+      },
       populate: async () => {
         library = [{ ...visible, overview: "Payload excluded from ArrPilot" }];
         return { series: [visible] };
@@ -74,6 +110,10 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
       path.includes("/episode?"),
     );
     assert.deepEqual(episodeReads, [
+      ["GET", "/compat/api/v3/episode?seriesId=21", key],
+      ["GET", "/compat/api/v3/episode?seriesId=21", key],
+      ["GET", "/compat/api/v3/episode?seriesId=21", key],
+      ["GET", "/compat/api/v3/episode?seriesId=21", key],
       ["GET", "/compat/api/v3/episode?seriesId=21", key],
       ["GET", "/compat/api/v3/episode?seriesId=21", key],
       [
@@ -88,10 +128,27 @@ test("the authenticated web and MCP handler share a read-only Sonarr projection"
       ],
     ]);
     const seriesReads = requests.filter(([, path]) => path.endsWith("/series"));
-    assert.equal(seriesReads.length, 16);
+    const queueReads = requests.filter(([, path]) => path === queuePath);
+    assert.deepEqual(
+      queueReads,
+      [
+        key,
+        key,
+        "invalid-test-key-not-from-user",
+        "invalid-test-key-not-from-user",
+        key,
+        key,
+        key,
+        key,
+      ].map((observedKey) => ["GET", queuePath, observedKey]),
+    );
+    assert.equal(seriesReads.length, 20);
     for (const observed of seriesReads)
       assert.deepEqual(observed, ["GET", "/compat/api/v3/series", key]);
-    assert.equal(requests.length, seriesReads.length + episodeReads.length);
+    assert.equal(
+      requests.length,
+      seriesReads.length + episodeReads.length + queueReads.length,
+    );
   } finally {
     await stop();
   }
