@@ -116,8 +116,10 @@ jobs:
           persist-credentials: false
       - name: Build local image on the native runner
         run: docker build --pull --platform "linux/${{ matrix.arch }}" --tag arrpilot-local:smoke .
-      - name: Check boot, shutdown and private setup
-        run: bash tests/docker/smoke.sh arrpilot-local:smoke
+      - name: Build separate offline initializer
+        run: docker build --platform "linux/${{ matrix.arch }}" --target local-init --tag arrpilot-local:init .
+      - name: Check first run, boot, shutdown and private setup
+        run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
 
   ci-gate:
     name: ci-gate

@@ -9,11 +9,18 @@ instances Arr. Ne pas ajouter de montage média ou de socket Docker.
 
 ```sh
 docker build --pull --tag arrpilot-local:smoke .
-bash tests/docker/smoke.sh arrpilot-local:smoke
+docker build --target local-init --tag arrpilot-local:init .
+bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
 ```
 
-Le test utilise un volume neuf supprimé à la fin, sans compte ni instance
-de production, sous UID/GID 10001, avec système en lecture seule hors volume
+Le test utilise un volume neuf supprimé à la fin. Le serveur nu reste en
+mode diagnostic. La cible séparée `local-init` applique ensuite hors ligne
+les vraies migrations Prisma à un fichier temporaire privé et ne publie la
+base qu’après validation du schéma et du WAL, sans écrasement. Une seconde
+initialisation préserve la base, et un fichier incompatible est refusé.
+
+Les essais tournent sans compte ni instance de production, sous UID/GID
+10001, avec système en lecture seule hors volume
 et `/tmp`, sans capacités et sans réseau externe. Il vérifie le processus,
 l’arrêt sur SIGTERM, le redémarrage, la libération du verrou SQLite et
 l’écoute temporaire de l’administration sur la seule boucle locale.
@@ -21,8 +28,9 @@ La configuration initiale n’apparaît pas sur le port du serveur courant.
 
 Le contrôle Docker appelle `/health/live`, pas `/health/ready`. L’état
 Docker `healthy` signifie que le processus répond, pas que l’installation
-est prête : `/health/ready` renvoie encore 503. Le test construit une base
-jetable ; le serveur n’effectue aucune migration au démarrage. L’installation
+est prête : `/health/ready` renvoie encore 503. Le serveur n’effectue
+aucune migration au démarrage et le moteur de migration ne fait pas partie
+de son image. Ne pas monter une base existante pour ces essais. L’installation
 initiale de production, la publication GHCR et les fichiers Compose de
 release restent hors de ce lot.
 
@@ -34,14 +42,20 @@ container-served Web UI, or access to Arr instances. Do not mount media or
 the Docker socket.
 
 Use the commands above to build and smoke-test the image locally. The test
-uses a new disposable volume, no production accounts or instances, and
-UID/GID 10001. The filesystem is read-only except the volume and `/tmp`,
+uses a new disposable volume. A normal boot starts in diagnostic mode. The
+separate `local-init` target applies real Prisma migrations offline to a
+private staging file, verifies the schema and WAL, and publishes without
+replacement. Running it again preserves the database; an incompatible
+file is refused.
+
+The test uses no production accounts or instances and runs as UID/GID 10001. The filesystem is read-only except the volume and `/tmp`,
 with no capabilities or external network. It verifies liveness, graceful
 SIGTERM, restart, SQLite lease release, and the temporary admin listener
 bound only to loopback. Initial setup is not served on the regular port.
 
 Docker health checks call `/health/live`, not `/health/ready`. A `healthy`
 container is responding, not operationally ready: `/health/ready` still
-returns 503. The test seeds a disposable database; the server does not
-migrate on startup. Production first-run installation, GHCR publishing,
+returns 503. The server does not migrate at startup and the migration
+engine is not part of the server image. Do not mount an existing database
+for these tests. Production first-run installation, GHCR publishing,
 and release Compose files remain out of scope.
