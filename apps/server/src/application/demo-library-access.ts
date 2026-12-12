@@ -3,6 +3,10 @@ import {
   summarizeDemoWorks,
   summarizeDemoMonitoring,
   projectDemoMonitoringEvidence,
+  projectDemoMonitoringHistory,
+  projectDemoMonitoringUndo,
+  type DemoMonitoringHistoryEvent,
+  type DemoMonitoringUndoRequest,
   projectDemoSeriesPause,
   projectDemoSeriesMonitoringBatch,
   projectDemoMixedMonitoringBatch,
@@ -32,6 +36,7 @@ export function createDemoLibraryAccess({
   readSources,
   readEvidence,
   monitoringAsOf,
+  monitoringHistory,
   readQueues = () => new Map(),
   readCollections = () => new Map(),
 }: {
@@ -41,6 +46,10 @@ export function createDemoLibraryAccess({
   readSources: SourceReader;
   readEvidence: EvidenceReader;
   monitoringAsOf?: string;
+  monitoringHistory?: {
+    asOf: string;
+    journal: readonly DemoMonitoringHistoryEvent[];
+  };
   readQueues?: (
     scope: ReadonlySet<string>,
   ) => ReadonlyMap<string, ReadonlySet<string>>;
@@ -104,6 +113,32 @@ export function createDemoLibraryAccess({
   return {
     libraryFor,
     observationFor,
+    async monitoringHistoryFor(userId: string) {
+      if (!monitoringHistory) return null;
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoMonitoringHistory(
+            observation,
+            monitoringHistory.journal,
+            monitoringHistory.asOf,
+          );
+    },
+    async monitoringUndoFor(
+      userId: string,
+      request: DemoMonitoringUndoRequest,
+    ) {
+      if (!monitoringHistory) return null;
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoMonitoringUndo(
+            observation,
+            monitoringHistory.journal,
+            monitoringHistory.asOf,
+            request,
+          );
+    },
     async mixedMonitoringBatchFor(
       userId: string,
       request: DemoMixedMonitoringBatchRequest,

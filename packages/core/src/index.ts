@@ -414,3 +414,23 @@ export {
   type DemoSeriesMonitoringBatchRequest,
   type DemoSeriesMonitoringBatchResult,
 } from "./demo-series-monitoring-batch.js";
+
+export {
+  demoMonitoringHistoryPath,
+  demoMonitoringUndoPreviewPath,
+  demoMonitoringHistoryIdPattern,
+  demoMonitoringHistoryActors,
+  demoMonitoringHistoryChannels,
+  demoMonitoringHistoryKinds,
+  maxDemoMonitoringHistory,
+  demoMonitoringUndoDays,
+  demoMonitoringUndoFailures,
+  projectDemoMonitoringHistory,
+  projectDemoMonitoringUndo,
+  readDemoMonitoringHistory,
+  readDemoMonitoringUndo,
+  type DemoMonitoringHistoryEvent,
+  type DemoMonitoringHistory,
+  type DemoMonitoringUndoRequest,
+  type DemoMonitoringUndoPreview,
+} from "./demo-monitoring-history.js";

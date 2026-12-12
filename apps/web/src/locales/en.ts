@@ -1,4 +1,27 @@
 export default {
+  demoMonitoringJournalIdentity: "{{title}} ({{year}}) · {{source}}",
+  demoMonitoringJournalConflict:
+    "The observed flag no longer matches or a newer change exists. No reversal simulated.",
+  demoMonitoringJournalExpired:
+    "The 30-day window has expired. No reversal simulated.",
+  demoMonitoringJournalNoObservation:
+    "Current monitoring cannot be verified for this copy.",
+  demoMonitoringJournalGone:
+    "History or request unavailable. Refresh to see the events you can access.",
+  demoMonitoringJournalPreviewNote:
+    "Monitoring change simulated only. Nothing was applied.",
+  demoMonitoringJournalPreview: "Preview reversal",
+  demoMonitoringJournalAfter: "After: {{title}}",
+  demoMonitoringJournalBefore: "Before: {{title}}",
+  demoMonitoringJournalAssistant: "Demo assistant",
+  demoMonitoringJournalOperator: "Demo operator",
+  demoMonitoringJournalEmpty:
+    "No fictional changes visible with current access.",
+  demoMonitoringJournalAsOf: "Demo reference time: {{title}}.",
+  demoMonitoringJournalRefresh: "Refresh fictional history",
+  demoMonitoringJournalIntro:
+    "Read-only fictional history. Reversal previews cover {{count}} days and do not cancel downloads.",
+  demoMonitoringJournalOpen: "Open fictional monitoring history",
   demoMonitoringBatchFilmMissing:
     "No movie file observed, unchanged in this preview.",
   demoMonitoringBatchFilmPresent:

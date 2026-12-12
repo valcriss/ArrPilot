@@ -1,3 +1,4 @@
+import { demoMonitoringHistoryFixture } from "../dist/application/demo-monitoring-history-fixture.js";
 import { Buffer } from "node:buffer";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
@@ -371,6 +372,7 @@ async function serveFixture({
     release = lease.release;
     const access = createDemoLibraryAccess({
       monitoringAsOf: "2026-12-09",
+      monitoringHistory: demoMonitoringHistoryFixture,
       getScope: async (userId) => {
         const ids = await lease.readArrReadScope(userId);
         return ids === null ? null : new Set(ids);
@@ -916,6 +918,9 @@ async function serveFixture({
               }
             : undefined,
           {
+            readMonitoringHistory: () => access.monitoringHistoryFor(userId),
+            readMonitoringUndo: (request) =>
+              access.monitoringUndoFor(userId, request),
             readMixedMonitoringBatch: (request) =>
               access.mixedMonitoringBatchFor(userId, request),
             readSeriesMonitoringBatch: (request) =>
@@ -969,6 +974,8 @@ async function serveFixture({
       readSeriesActivation: access.seriesActivationFor,
       readSeriesMonitoringBatch: access.seriesMonitoringBatchFor,
       readMixedMonitoringBatch: access.mixedMonitoringBatchFor,
+      readMonitoringHistory: access.monitoringHistoryFor,
+      readMonitoringUndo: access.monitoringUndoFor,
       readMonitoringEvidence: access.monitoringEvidenceFor,
       readMonitoringSummary: access.monitoringSummaryFor,
       readWorks: access.worksFor,

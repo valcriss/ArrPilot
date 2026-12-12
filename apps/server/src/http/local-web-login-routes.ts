@@ -1,3 +1,4 @@
+import { demoMonitoringUndoInput } from "./demo-monitoring-history-schema.js";
 import {
   demoSeriesPauseInput,
   demoSeriesActivationInput,
@@ -47,6 +48,11 @@ import {
   demoMissingFilmsPath,
   demoMissingEpisodesPath,
   demoMonitoringSummaryPath,
+  demoMonitoringHistoryPath,
+  demoMonitoringUndoPreviewPath,
+  type DemoMonitoringHistory,
+  type DemoMonitoringUndoRequest,
+  type DemoMonitoringUndoPreview,
   demoMonitoringEvidencePath,
   demoSeriesPausePath,
   demoSeriesActivationPath,
@@ -391,6 +397,13 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    readMonitoringHistory?: (
+      userId: string,
+    ) => Promise<DemoMonitoringHistory | null>;
+    readMonitoringUndo?: (
+      userId: string,
+      args: DemoMonitoringUndoRequest,
+    ) => Promise<DemoMonitoringUndoPreview | null>;
     readMixedMonitoringBatch?: (
       userId: string,
       request: DemoMixedMonitoringBatchRequest,
@@ -484,6 +497,8 @@ export function createLocalWebLoginRoutes(
     readSeriesActivation,
     readSeriesMonitoringBatch,
     readMixedMonitoringBatch,
+    readMonitoringHistory,
+    readMonitoringUndo,
     readReleasePage,
     drafts,
     fixtureObserverAccess,
@@ -1295,11 +1310,23 @@ export function createLocalWebLoginRoutes(
             .end(page.html);
         }
       }
+      if (request.url === demoMonitoringHistoryPath) {
+        if (request.method !== "GET" || !readMonitoringHistory)
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const history = await readMonitoringHistory(session.userId);
+        return history === null
+          ? reply(response, 404)
+          : reply(response, 200, undefined, history);
+      }
       if (
         request.url === demoSeriesPausePath ||
         request.url === demoSeriesActivationPath ||
         request.url === demoSeriesMonitoringBatchPath ||
-        request.url === demoMixedMonitoringBatchPath
+        request.url === demoMixedMonitoringBatchPath ||
+        request.url === demoMonitoringUndoPreviewPath
       ) {
         async function preview<T>(
           schema: z.ZodType<T>,
@@ -1327,6 +1354,8 @@ export function createLocalWebLoginRoutes(
             ? reply(response, 404)
             : reply(response, 200, undefined, result);
         }
+        if (request.url === demoMonitoringUndoPreviewPath)
+          return preview(demoMonitoringUndoInput, 256, readMonitoringUndo);
         if (request.url === demoMixedMonitoringBatchPath)
           return preview(
             demoMixedMonitoringBatchInput,

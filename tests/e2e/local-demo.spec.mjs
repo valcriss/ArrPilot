@@ -663,6 +663,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "preview_demo_series_activation",
       "preview_demo_series_monitoring_batch",
       "preview_demo_mixed_monitoring_batch",
+      "get_demo_monitoring_history",
+      "preview_demo_monitoring_undo",
       "get_monitoring_recommendations",
       "get_monitoring_summary",
       "list_library_movies",

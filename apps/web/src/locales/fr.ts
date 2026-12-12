@@ -1,4 +1,27 @@
 export default {
+  demoMonitoringJournalIdentity: "{{title}} ({{year}}) · {{source}}",
+  demoMonitoringJournalConflict:
+    "Le suivi observé ne correspond plus, ou un changement plus récent existe. Aucune annulation simulée.",
+  demoMonitoringJournalExpired:
+    "Délai de 30 jours dépassé. Aucune annulation simulée.",
+  demoMonitoringJournalNoObservation:
+    "Impossible de vérifier le suivi actuel sur cette copie.",
+  demoMonitoringJournalGone:
+    "Journal ou demande indisponible. Actualise pour revoir les lignes accessibles.",
+  demoMonitoringJournalPreviewNote:
+    "Modification simulée du suivi uniquement. Rien n’est appliqué.",
+  demoMonitoringJournalPreview: "Prévisualiser l’annulation",
+  demoMonitoringJournalAfter: "Après : {{title}}",
+  demoMonitoringJournalBefore: "Avant : {{title}}",
+  demoMonitoringJournalAssistant: "Assistant de démo",
+  demoMonitoringJournalOperator: "Opérateur de démo",
+  demoMonitoringJournalEmpty:
+    "Aucun changement fictif visible avec les droits actuels.",
+  demoMonitoringJournalAsOf: "Date de référence de la démo : {{title}}.",
+  demoMonitoringJournalRefresh: "Actualiser le journal fictif",
+  demoMonitoringJournalIntro:
+    "Journal fictif, en lecture seule. La simulation d’annulation couvre {{count}} jours et n’annule aucun téléchargement.",
+  demoMonitoringJournalOpen: "Ouvrir le journal de suivi fictif",
   demoMonitoringBatchFilmMissing:
     "Aucun fichier film observé, sans changement dans l’aperçu.",
   demoMonitoringBatchFilmPresent:
