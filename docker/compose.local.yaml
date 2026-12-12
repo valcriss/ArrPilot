@@ -1,0 +1,43 @@
+# Disposable local test only. It does not publish ports or access Arr.
+x-local-sandbox: &local-sandbox
+  network_mode: none
+  user: "10001:10001"
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+  volumes:
+    - type: volume
+      source: fixture-data
+      target: /var/lib/arrpilot
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  pull_policy: never
+  restart: "no"
+  stop_grace_period: 60s
+
+services:
+  server:
+    <<: *local-sandbox
+    image: ${ARRPILOT_LOCAL_SERVER_IMAGE:-arrpilot-local:smoke}
+    build:
+      context: ..
+      target: runtime
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+      ARRPILOT_PORT: "3451"
+
+  first-run:
+    <<: *local-sandbox
+    image: ${ARRPILOT_LOCAL_INIT_IMAGE:-arrpilot-local:init}
+    build:
+      context: ..
+      target: local-init
+    profiles: [maintenance]
+
+volumes:
+  fixture-data: {}

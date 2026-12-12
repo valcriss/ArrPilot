@@ -121,6 +121,12 @@ jobs:
         run: docker build --platform "linux/${{ matrix.arch }}" --target local-init --tag arrpilot-local:init .
       - name: Check first run, boot, shutdown and private setup
         run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check isolated Compose configuration and volume persistence
+        run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
 
   ci-gate:
     name: ci-gate

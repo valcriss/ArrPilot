@@ -100,3 +100,50 @@ key format/readability are separate checks; stop the server if it holds the
 storage lease and you need an offline inspection. Readiness is not assessed.
 A zero exit status means a report was written, not that the service is ready.
 No migration, repair or settings update is performed.
+
+## Parcours Compose jetable / Disposable Compose walkthrough
+
+Le fichier `docker/compose.local.yaml` démarre uniquement le socle de test.
+Il n’ouvre aucun port, ne monte aucun fichier de l’hôte et ne réutilise
+aucun volume externe. Il faut un démon Docker **local** et un nouveau nom
+de projet. Ne pas utiliser un projet ni des données existantes.
+
+Depuis la racine du dépôt, exemple avec le projet jetable
+`arrpilot-essai-01` :
+
+```sh
+docker compose -p arrpilot-essai-01 -f docker/compose.local.yaml --profile maintenance build server first-run
+docker compose -p arrpilot-essai-01 -f docker/compose.local.yaml run --rm --no-deps --pull never first-run
+docker compose -p arrpilot-essai-01 -f docker/compose.local.yaml up -d --no-build --pull never server
+docker compose -p arrpilot-essai-01 -f docker/compose.local.yaml exec -T server node /app/apps/server/dist/local-admin.js doctor
+docker compose -p arrpilot-essai-01 -f docker/compose.local.yaml stop server
+```
+
+L’initialisation est une commande explicite ; `up server` ne migre pas un
+volume vide. Arrêter le serveur avant une nouvelle vérification hors ligne.
+Un simple `stop` conserve le volume. Une fois l’essai terminé, la
+commande suivante supprime **uniquement ce projet jetable et son volume**.
+Ne pas l’utiliser sur un autre projet :
+
+```sh
+docker compose -p arrpilot-essai-01 -f docker/compose.local.yaml --profile maintenance down --volumes
+```
+
+Le test `bash tests/docker/compose-smoke.sh` (Node.js local et images déjà construites)
+rend la configuration seule puis avec la surcharge CI. Il vérifie
+l’isolation résultante, une initialisation explicite suivie d’une
+seconde exécution sans écrasement, le diagnostic dans le conteneur,
+et la conservation d’un réglage après recréation du conteneur.
+
+The commands above use a local Docker daemon and a fresh disposable
+project. The Compose recipe exposes no ports, attaches no network and
+mounts no host files or existing external volumes. Initialization is an
+explicit one-shot service; starting the server alone never migrates an
+empty volume. Stop the server before inspecting the database offline.
+Stopping preserves data. The explicit `down --volumes` command removes
+the disposable project and its volume; do not use it on another project.
+
+The Compose smoke test renders the base file and the CI overlay, verifies
+isolation, initializes the volume twice without replacing data, runs
+`doctor` inside the server and proves that a setting survives container
+recreation. This is not a production Compose file.
