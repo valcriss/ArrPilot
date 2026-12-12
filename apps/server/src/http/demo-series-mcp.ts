@@ -1102,7 +1102,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_series_episodes",
         {
           description:
-            "Read explicit season/episode numbers for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). Optional monitor and search only preview intentions on these positions, never the whole season. No partial match, addition, monitoring, search or download.",
+            "Read season/episode numbers, configured and effective monitoring, and file presence for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). Optional monitor and search only preview intentions on these positions, never the whole season. No partial match, addition, monitoring, search or download.",
           inputSchema: demoSeriesEpisodeInput,
           outputSchema: demoSeriesEpisodeOutput,
           annotations: {

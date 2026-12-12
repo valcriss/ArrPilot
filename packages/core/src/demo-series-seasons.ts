@@ -51,7 +51,7 @@ export function exactDemoSeriesStatus(
 }
 
 /** Never supplement evidence from another source, even with the same TVDB ID. */
-export function exactDemoEpisodeEvidence(
+export function exactDemoSeriesCopy(
   snapshot: DemoSeriesSnapshot,
   selection: DemoSeriesSelection,
 ) {
@@ -65,7 +65,15 @@ export function exactDemoEpisodeEvidence(
       matchesDemoSeries(copy.media, selection),
   );
   const copy = copies.length === 1 ? copies[0] : undefined;
-  return copy?.kind === "sonarr" ? copy.episodeEvidence : undefined;
+  return copy?.kind === "sonarr" ? copy : undefined;
+}
+
+export function exactDemoEpisodeEvidence(
+  snapshot: DemoSeriesSnapshot,
+  selection: DemoSeriesSelection,
+) {
+  const copy = exactDemoSeriesCopy(snapshot, selection);
+  return copy === null ? null : copy?.episodeEvidence;
 }
 
 export function projectDemoSeriesSeasons(

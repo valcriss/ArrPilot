@@ -100,6 +100,21 @@ export const demoSeriesEpisodeOutput = z.strictObject({
     .array(demoEpisodePositionSchema)
     .max(maxDemoEpisodeChoice)
     .nullable(),
+  observations: z
+    .strictObject({
+      seriesMonitored: z.boolean(),
+      episodes: z
+        .array(
+          demoEpisodePositionSchema.extend({
+            monitored: z.boolean(),
+            effectivelyMonitored: z.boolean(),
+            hasFile: z.boolean(),
+          }),
+        )
+        .min(1)
+        .max(maxDemoEpisodeChoice),
+    })
+    .optional(),
   preview: z
     .strictObject({
       state: z.enum(demoEpisodePreviewStates),
