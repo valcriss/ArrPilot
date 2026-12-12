@@ -1,12 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "./generated/prisma/client.js";
-import type { createSecretEnvelope } from "@arrpilot/security";
+import type {
+  createSecretEnvelope,
+  SecretEnvelopeContext,
+} from "@arrpilot/security";
 import { runTransactionUnderVerifiedLease } from "./offline-transaction.js";
 import type {
   ArrDemoDefaults,
   ArrDraft,
   ArrDraftList,
+  PrivateArrDraftBinding,
 } from "./startup-check.mjs";
 
 type Envelope = Pick<ReturnType<typeof createSecretEnvelope>, "seal">;
@@ -387,6 +391,75 @@ export async function listArrDraftsUnderStartupLease(
       });
     }
     return { items, truncated: rows.length > maximum };
+  } finally {
+    await client.$disconnect();
+  }
+}
+
+/**
+ * Private receipt for the exact, still-disabled draft. Never returns an
+ * envelope or authorizes using the stored URL as a network destination.
+ */
+export async function readPrivateArrDraftBindingUnderLease(
+  canonical: string,
+  actorId: string,
+  draftId: string,
+  approvedBaseUrl: string,
+  approvedKeyDigest: Buffer,
+  openEnvelope: (
+    encoded: string,
+    context: SecretEnvelopeContext,
+  ) => Buffer | null,
+): Promise<PrivateArrDraftBinding | null> {
+  const client = new PrismaClient({
+    adapter: new PrismaBetterSqlite3({
+      url: canonical,
+      readonly: true,
+      fileMustExist: true,
+      timeout: 500,
+    }),
+  });
+  try {
+    const [row] = await client.$queryRaw<
+      { id: string; kind: string; baseUrl: string; envelope: string }[]
+    >`
+      SELECT source.id, source.kind, draft.base_url AS baseUrl,
+             draft.api_key_envelope AS envelope
+      FROM arr_instance_drafts AS draft
+      JOIN arr_instances AS source ON source.id = draft.instance_id
+      JOIN user_accounts AS account ON account.id = ${actorId}
+      JOIN roles AS role ON role.key = account.role_key
+      WHERE source.id = ${draftId} AND source.is_enabled = 0
+        AND draft.base_url = ${approvedBaseUrl}
+        AND draft.api_key_envelope IS NOT NULL
+        AND account.is_active = 1 AND role.key = 'administrator' AND role.is_builtin = 1
+      LIMIT 1
+    `;
+    if (!row || (row.kind !== "sonarr" && row.kind !== "radarr")) return null;
+    const { id, kind, baseUrl, envelope } = row;
+    const clear = openEnvelope(envelope, {
+      purpose: "arr-api-key",
+      ownerId: "arrpilot-instance",
+      recordId: id,
+    });
+    if (clear === null) return null;
+    try {
+      if (
+        clear.byteLength < 1 ||
+        clear.byteLength > 256 ||
+        !timingSafeEqual(
+          createHash("sha256").update(clear).digest(),
+          approvedKeyDigest,
+        )
+      )
+        return null;
+    } finally {
+      clear.fill(0);
+    }
+    const revision = createHash("sha256")
+      .update(JSON.stringify([id, kind, baseUrl, envelope]))
+      .digest("hex");
+    return Object.freeze({ id, kind, baseUrl, revision });
   } finally {
     await client.$disconnect();
   }

@@ -49,6 +49,13 @@ export type ArrDraftList = Readonly<{
   truncated: boolean;
 }>;
 
+export type PrivateArrDraftBinding = Readonly<{
+  id: string;
+  kind: "sonarr" | "radarr";
+  baseUrl: string;
+  revision: string;
+}>;
+
 type VerifiedDatabase = {
   readonly status: "verified";
   readonly settings: InstallationSettings | null;
@@ -117,6 +124,17 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<ArrDemoDefaults | null>;
+      /** Private stamp only. The caller must supply its server-approved address. */
+      readonly readPrivateArrDraftBinding: (
+        actorId: unknown,
+        draftId: unknown,
+        approvedBaseUrl: unknown,
+        approvedKeyDigest: Uint8Array,
+        openEnvelope: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<PrivateArrDraftBinding | null>;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,
