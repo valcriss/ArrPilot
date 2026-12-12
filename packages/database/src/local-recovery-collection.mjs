@@ -4,6 +4,7 @@ import {
   createLocalRecoveryArchive,
   inspectLocalRecoveryArchive,
   restoreLocalRecoveryArchive,
+  transferLocalRecoveryArchive,
   verifyLocalRecoveryArchive,
 } from "./local-recovery-archive.mjs";
 
@@ -106,5 +107,33 @@ export async function restoreDatedRecoveryArchive(
     await archivePath(directory, name),
     database,
     (payload) => checkLocalRecoveryKeys(payload, loadVault),
+  );
+}
+
+function sameCollection(before, after) {
+  return before.dev === after.dev && before.ino === after.ino;
+}
+
+export async function exportDatedRecoveryArchive(source, destination, name) {
+  if (parseRecoveryArchiveName(name) === null)
+    throw fail("RECOVERY_ARCHIVE_ID");
+  const from = await resolveRecoveryCollection(source);
+  const to = await resolveRecoveryCollection(destination);
+  if (sameCollection(from.stats, to.stats))
+    throw fail("RECOVERY_TRANSFER_SAME_COLLECTION");
+  await transferLocalRecoveryArchive(
+    join(from.root, name),
+    join(to.root, name),
+    async () => {
+      // The write staging itself changes the directory's ctime, so compare
+      // volume identities and canonical paths rather than full metadata.
+      const currentSource = await resolveRecoveryCollection(from.root);
+      const currentTarget = await resolveRecoveryCollection(to.root);
+      if (
+        !sameCollection(from.stats, currentSource.stats) ||
+        !sameCollection(to.stats, currentTarget.stats)
+      )
+        throw fail("RECOVERY_TRANSFER_COLLECTION_CHANGED");
+    },
   );
 }

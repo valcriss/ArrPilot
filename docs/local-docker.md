@@ -318,3 +318,42 @@ TOTP and Arr draft secrets against the separate private installation key.
 It reports a fixed status and never returns plaintext. Dated restore repeats
 the check on the same extracted payload it will restore. Keep the key
 outside the archive, image, logs, arguments and data volume.
+
+### Transférer une archive datée / Transfer a dated archive
+
+`export-dated <identifiant>` copie une archive **de test** précise sur un
+second volume local. Monter l’archive source en lecture seule et un volume de
+test distinct, déjà créé, vers `/var/lib/arrpilot-transfer`. Ne monter ni le
+volume de base, ni celui qui contient la clé. Exemple avec l’image de
+maintenance et deux volumes jetables :
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount "type=volume,source=$ARCHIVE_VOLUME,target=/var/lib/arrpilot-archive,readonly" \
+  --mount "type=volume,source=$TRANSFER_VOLUME,target=/var/lib/arrpilot-transfer" \
+  --entrypoint node arrpilot-local:init \
+  /workspace/packages/database/tools/local-recovery-image.mjs \
+  export-dated 2026-12-13T23-10-00Z.arrpilot
+```
+
+La commande vérifie l’empreinte et le schéma SQLite des octets copiés avant
+de publier le fichier sous son identifiant d’origine, en mode privé. Elle
+refuse un identifiant non exact, le même volume monté aux deux emplacements,
+une archive invalide ou une destination déjà présente. Prévoir sur le volume
+de transfert de la place pour l’archive complète et une copie de travail de
+la base. L’original reste en place. Il n’y a ni envoi externe, ni suppression
+automatique, ni copie de la clé.
+
+Pour contrôler la copie, remonter ce second volume à la place du volume
+d’archives et exécuter `preflight-dated` sur le même identifiant, avec la
+clé fictive sur son volume séparé si elle est nécessaire. Le test CI restaure
+ensuite la copie dans un troisième volume et vérifie que les anciens accès
+restent invalidés. Deux volumes sur le même disque ne constituent pas une
+sauvegarde hors site ; ce parcours ne chiffre pas l’archive entière.
+
+`export-dated` copies a single fixture archive to a separate disposable
+volume. It verifies the staged bytes before publishing the byte-identical
+copy without overwriting anything. No database or key volume is mounted
+during transfer. Remount the copy as the archive source to verify or restore
+it later. Keep the installation key on its own separate volume.
