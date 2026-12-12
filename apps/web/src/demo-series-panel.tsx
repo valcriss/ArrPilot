@@ -1,4 +1,8 @@
 import { Panel, StatusBadge } from "@arrpilot/ui";
+import {
+  maxDemoSeriesReviewBatch,
+  type DemoSeriesBatchItem,
+} from "@arrpilot/core";
 import type {
   DemoLibraryPage,
   DemoMovie,
@@ -15,8 +19,9 @@ import {
 } from "./demo-series-client";
 import { DemoSeasonScopeForm } from "./demo-season-scope-form";
 import { DemoEpisodeScopeForm } from "./demo-episode-scope-form";
+import { DemoSeriesBatchPanel } from "./demo-series-batch-panel";
 import { DemoSeriesSettingsForm } from "./demo-series-settings-form";
-import type { Copy } from "./i18n";
+import type { Copy, Message } from "./i18n";
 
 export type DemoSeriesSelection = { source: string; seriesId: number };
 
@@ -65,6 +70,25 @@ export function DemoCataloguePanel({
     selection: ExactSeries;
     attempt: number;
   }>();
+  const [batch, setBatch] = useState<readonly DemoSeriesBatchItem[]>([]);
+  const [batchFeedback, setBatchFeedback] = useState<Message>();
+  function addBatchItem(item: DemoSeriesBatchItem) {
+    if (
+      batch.some(
+        ({ source, seriesId }) =>
+          source === item.source && seriesId === item.seriesId,
+      )
+    ) {
+      setBatchFeedback("demoSeriesBatchDuplicate");
+      return;
+    }
+    if (batch.length >= maxDemoSeriesReviewBatch) {
+      setBatchFeedback("demoSeriesBatchLimit");
+      return;
+    }
+    setBatch([...batch, item]);
+    setBatchFeedback(undefined);
+  }
   const [sources, setSources] = useState<DemoLibraryPage["sources"]>([]);
   const serverQuery = multisource ? query : "";
   const scope = JSON.stringify([source, serverQuery, yearText]);
@@ -313,8 +337,20 @@ export function DemoCataloguePanel({
             key={JSON.stringify([selected.selection, selected.attempt])}
             t={t}
             selection={selected.selection}
+            onQueueReview={addBatchItem}
           />
         )}
+      {multisource && !movies && (
+        <DemoSeriesBatchPanel
+          t={t}
+          items={batch}
+          feedback={batchFeedback}
+          onRemove={(index) => {
+            setBatch(batch.filter((_, n) => n !== index));
+            setBatchFeedback(undefined);
+          }}
+        />
+      )}
       {multisource && (
         <nav className="demo-pagination" aria-label={t("demoPagination")}>
           <button
@@ -346,7 +382,15 @@ export function DemoCataloguePanel({
   );
 }
 
-function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
+function ExactSeasons({
+  t,
+  selection,
+  onQueueReview,
+}: {
+  t: Copy;
+  selection: ExactSeries;
+  onQueueReview: (item: DemoSeriesBatchItem) => void;
+}) {
   const [result, setResult] = useState<DemoSeriesSeasons | "hidden">();
   const [panel, setPanel] = useState<"seasons" | "episodes" | "settings">(
     "seasons",
@@ -435,6 +479,7 @@ function ExactSeasons({ t, selection }: { t: Copy; selection: ExactSeries }) {
               t={t}
               selection={selection}
               onHidden={onEpisodeHidden}
+              onQueueReview={onQueueReview}
             />
           ) : episodes && result.observation === "observed" ? (
             <DemoEpisodeScopeForm

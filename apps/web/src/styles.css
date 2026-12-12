@@ -543,6 +543,25 @@ select {
 .demo-source-filter select {
   max-width: 100%;
 }
+.demo-series-batch {
+  padding: 12px 15px;
+  border-block-start: 1px solid var(--line);
+}
+
+.demo-series-batch ol {
+  margin-block: 0 12px;
+  padding-inline-start: 24px;
+}
+
+.demo-series-batch li {
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.demo-series-batch li p {
+  margin-block: 4px;
+}
+
 .demo-episode-facts {
   display: block;
   margin-inline-start: 1.5rem;
