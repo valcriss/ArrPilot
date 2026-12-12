@@ -1,6 +1,6 @@
 import { maxDemoEpisodesPerSource } from "./demo-missing-episodes.js";
 import {
-  exactDemoEpisodeEvidence,
+  exactDemoSeriesCopy,
   type DemoSeriesSelection,
   type DemoSeriesSnapshot,
 } from "./demo-series-seasons.js";
@@ -18,10 +18,20 @@ type Preview = {
   state: (typeof demoEpisodePreviewStates)[number];
   positions: DemoEpisodePosition[] | null;
 };
+type EpisodeObservation = DemoEpisodePosition & {
+  monitored: boolean;
+  effectivelyMonitored: boolean;
+  hasFile: boolean;
+};
+type EpisodeObservations = {
+  seriesMonitored: boolean;
+  episodes: EpisodeObservation[];
+};
 export type DemoSeriesEpisodes = {
   observation: "observed" | "empty" | "unavailable";
   episodes: DemoEpisodePosition[] | null;
   preview?: Preview;
+  observations?: EpisodeObservations;
 };
 
 export function demoEpisodePositionKey({
@@ -52,6 +62,9 @@ function readPosition(raw: unknown): DemoEpisodePosition | null {
     : null;
 }
 
+const comparePositions = (a: DemoEpisodePosition, b: DemoEpisodePosition) =>
+  a.season - b.season || a.episode - b.episode;
+
 function positionsFrom(
   input: readonly unknown[],
 ): DemoEpisodePosition[] | null {
@@ -66,7 +79,7 @@ function positionsFrom(
     seen.add(key);
     result.push(position);
   }
-  return result.sort((a, b) => a.season - b.season || a.episode - b.episode);
+  return result.sort(comparePositions);
 }
 
 function previewEpisodes(
@@ -88,9 +101,26 @@ export function projectDemoSeriesEpisodes(
   selection: DemoSeriesSelection,
   requested?: readonly DemoEpisodePosition[],
 ): DemoSeriesEpisodes | null {
-  const evidence = exactDemoEpisodeEvidence(snapshot, selection);
-  if (evidence === null) return null;
+  const copy = exactDemoSeriesCopy(snapshot, selection);
+  if (copy === null) return null;
+  const evidence = copy?.episodeEvidence;
   const episodes = evidence === undefined ? null : positionsFrom(evidence);
+  let observations: EpisodeObservations | undefined;
+  if (copy !== undefined && evidence !== undefined && episodes?.length) {
+    const seriesMonitored = copy.media.monitored;
+    observations = {
+      seriesMonitored,
+      episodes: evidence
+        .map(({ season, episode, monitored, hasFile }) => ({
+          season,
+          episode,
+          monitored,
+          effectivelyMonitored: seriesMonitored && monitored,
+          hasFile,
+        }))
+        .sort(comparePositions),
+    };
+  }
   return {
     observation:
       episodes === null
@@ -99,10 +129,56 @@ export function projectDemoSeriesEpisodes(
           ? "empty"
           : "observed",
     episodes,
+    ...(observations === undefined ? {} : { observations }),
     ...(requested === undefined
       ? {}
       : { preview: previewEpisodes(episodes, requested) }),
   };
+}
+
+function readObservations(
+  raw: unknown,
+  episodes: DemoEpisodePosition[] | null,
+): EpisodeObservations | null {
+  if (
+    !episodes?.length ||
+    typeof raw !== "object" ||
+    raw === null ||
+    !("seriesMonitored" in raw) ||
+    !("episodes" in raw) ||
+    typeof raw.seriesMonitored !== "boolean" ||
+    !Array.isArray(raw.episodes) ||
+    raw.episodes.length !== episodes.length
+  )
+    return null;
+  const { seriesMonitored } = raw;
+  const observations: EpisodeObservation[] = [];
+  for (const [index, row] of (raw.episodes as unknown[]).entries()) {
+    const position = episodes[index];
+    if (
+      position === undefined ||
+      typeof row !== "object" ||
+      row === null ||
+      !("season" in row) ||
+      !("episode" in row) ||
+      !("monitored" in row) ||
+      !("effectivelyMonitored" in row) ||
+      !("hasFile" in row) ||
+      row.season !== position.season ||
+      row.episode !== position.episode ||
+      typeof row.monitored !== "boolean" ||
+      typeof row.hasFile !== "boolean" ||
+      row.effectivelyMonitored !== (seriesMonitored && row.monitored)
+    )
+      return null;
+    observations.push({
+      ...position,
+      monitored: row.monitored,
+      effectivelyMonitored: row.effectivelyMonitored,
+      hasFile: row.hasFile,
+    });
+  }
+  return { seriesMonitored, episodes: observations };
 }
 
 export function readDemoSeriesEpisodes(
@@ -136,8 +212,17 @@ export function readDemoSeriesEpisodes(
           episodes.length === 0
   )
     return null;
-  if (requested === undefined)
-    return "preview" in raw ? null : { observation, episodes };
+  const observations =
+    "observations" in raw
+      ? readObservations(raw.observations, episodes)
+      : undefined;
+  if (observations === null) return null;
+  const base: DemoSeriesEpisodes = {
+    observation,
+    episodes,
+    ...(observations === undefined ? {} : { observations }),
+  };
+  if (requested === undefined) return "preview" in raw ? null : base;
   if (
     !("preview" in raw) ||
     typeof raw.preview !== "object" ||
@@ -163,5 +248,5 @@ export function readDemoSeriesEpisodes(
       }))
   )
     return null;
-  return { observation, episodes, preview: expected };
+  return { ...base, preview: expected };
 }

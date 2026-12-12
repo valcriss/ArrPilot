@@ -46,6 +46,15 @@ test("exact episode previews never substitute evidence from another instance or 
   expect(result).toEqual({
     observation: "observed",
     episodes: [position(0, 2), position(1, 9), position(2, 1)],
+    observations: {
+      seriesMonitored: true,
+      episodes: [position(0, 2), position(1, 9), position(2, 1)].map((p) => ({
+        ...p,
+        monitored: true,
+        effectivelyMonitored: true,
+        hasFile: true,
+      })),
+    },
     preview: { state: "resolved", positions: [position(0, 2), position(2, 1)] },
   });
   expect(readDemoSeriesEpisodes(result, request)).toEqual(result);
@@ -107,4 +116,101 @@ test("duplicate or unavailable episode observations are not reported as empty", 
   expect(
     readDemoSeriesEpisodes({ observation: "empty", episodes: [] }),
   ).toEqual({ observation: "empty", episodes: [] });
+});
+
+test("configured monitoring is separate from effective monitoring and file presence", () => {
+  const paused = { ...series, monitored: false };
+  const pausedLibrary: DemoLibraryResult = {
+    sources: [
+      {
+        id: selection.source,
+        kind: "sonarr",
+        status: "available",
+        library: { series: [paused] },
+      },
+      ...library.sources.slice(1),
+    ],
+  };
+  const result = projectDemoSeriesEpisodes(
+    {
+      library: pausedLibrary,
+      copies: [
+        { ...west, episodeEvidence: [facts(1, 1)] },
+        {
+          ...east,
+          media: paused,
+          episodeEvidence: [
+            { ...facts(1, 2), monitored: false, hasFile: false },
+            facts(1, 1),
+          ],
+        },
+      ],
+    },
+    selection,
+  );
+  expect(result?.observations).toEqual({
+    seriesMonitored: false,
+    episodes: [
+      {
+        ...position(1, 1),
+        monitored: true,
+        effectivelyMonitored: false,
+        hasFile: true,
+      },
+      {
+        ...position(1, 2),
+        monitored: false,
+        effectivelyMonitored: false,
+        hasFile: false,
+      },
+    ],
+  });
+  expect(readDemoSeriesEpisodes(result)).toEqual(result);
+});
+
+test("rejects observations that contradict the selected positions or the monitoring evidence", () => {
+  const result = projectDemoSeriesEpisodes(snapshot, selection);
+  const observations = result!.observations!;
+  const [first, ...rest] = observations.episodes;
+  const withObservations = (raw: unknown) =>
+    readDemoSeriesEpisodes({ ...result, observations: raw });
+  for (const invalid of [
+    null,
+    3,
+    {},
+    { ...observations, seriesMonitored: "true" },
+    { ...observations, episodes: null },
+    { ...observations, episodes: rest },
+    { ...observations, episodes: [...rest, first] },
+    ...[
+      null,
+      1,
+      {},
+      ...Object.keys(first!).map((key) =>
+        Object.fromEntries(
+          Object.entries(first!).filter(([field]) => field !== key),
+        ),
+      ),
+      { ...first, episode: 9 },
+      { ...first, hasFile: null },
+      { ...first, monitored: "true" },
+      { ...first, effectivelyMonitored: false },
+    ].map((row) => ({ ...observations, episodes: [row, ...rest] })),
+  ])
+    expect(withObservations(invalid)).toBeNull();
+
+  expect(
+    readDemoSeriesEpisodes({
+      observation: "unavailable",
+      episodes: null,
+      observations,
+    }),
+  ).toBeNull();
+  expect(
+    readDemoSeriesEpisodes({
+      observation: "empty",
+      episodes: [],
+      observations,
+    }),
+  ).toBeNull();
 });

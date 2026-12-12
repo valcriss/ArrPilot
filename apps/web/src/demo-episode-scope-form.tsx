@@ -5,7 +5,7 @@ import {
   type DemoSonarrIntentRequest,
   type DemoSeriesSelection,
 } from "@arrpilot/core";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { fetchDemoSeriesEpisodes } from "./demo-series-client";
 import {
   DemoSonarrIntentFields,
@@ -64,6 +64,7 @@ export function DemoEpisodeScopeForm({
     );
     return () => controller.abort();
   }, [selection, onHidden, request]);
+  const rowPrefix = useId();
   const result = record?.value;
   const pending = record?.request !== request;
   const ready =
@@ -109,14 +110,21 @@ export function DemoEpisodeScopeForm({
       {result?.observation === "observed" && (
         <fieldset disabled={pending}>
           <legend>{t("demoEpisodeScopeLegend")}</legend>
-          {result.episodes?.map((position) => {
+          {result.episodes?.map((position, index) => {
             const key = demoEpisodePositionKey(position);
             const title = episodeLabel(position);
+            const facts = pending
+              ? undefined
+              : result.observations?.episodes[index];
+            const detailId = `${rowPrefix}-${index}`;
             return (
               <div key={key}>
                 <label>
                   <input
                     type="checkbox"
+                    aria-describedby={
+                      facts === undefined ? undefined : detailId
+                    }
                     checked={selected.has(key)}
                     onChange={(event) => {
                       const next = new Set(selected);
@@ -130,6 +138,23 @@ export function DemoEpisodeScopeForm({
                     ? t("demoEpisodeScopeSpecial", { title })
                     : title}
                 </label>
+                {facts !== undefined && (
+                  <small id={detailId} className="demo-episode-facts">
+                    {t(
+                      !facts.monitored
+                        ? "demoEpisodeNotMonitored"
+                        : facts.effectivelyMonitored
+                          ? "demoEpisodeMonitored"
+                          : "demoEpisodeSeriesPaused",
+                    )}
+                    {" · "}
+                    {t(
+                      facts.hasFile
+                        ? "demoEpisodeFilePresent"
+                        : "demoEpisodeNoFile",
+                    )}
+                  </small>
+                )}
               </div>
             );
           })}

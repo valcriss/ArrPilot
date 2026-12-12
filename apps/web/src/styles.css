@@ -543,6 +543,12 @@ select {
 .demo-source-filter select {
   max-width: 100%;
 }
+.demo-episode-facts {
+  display: block;
+  margin-inline-start: 1.5rem;
+  color: var(--muted);
+}
+
 .demo-pagination button {
   min-height: 44px;
   padding: 6px 12px;

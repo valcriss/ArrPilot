@@ -202,6 +202,23 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     });
     await expect(regular).not.toBeChecked();
     await expect(special).not.toBeChecked();
+    const noFile = episodeForm.getByRole("checkbox", {
+      name: "S01E05",
+      exact: true,
+    });
+    const withFile = episodeForm.getByRole("checkbox", {
+      name: "S01E06",
+      exact: true,
+    });
+    await expect(noFile).toHaveAccessibleDescription(
+      "Non suivi · Aucun fichier signalé",
+    );
+    await expect(withFile).toHaveAccessibleDescription(
+      "Suivi · Fichier présent",
+    );
+    await expect(
+      episodeForm.getByText("Suivi · Fichier présent").first(),
+    ).toBeVisible();
     await expect(exactButton).toBeDisabled();
     await regular.check();
     await special.check();
@@ -980,6 +997,25 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         state: "resolved",
         positions: [...requestedPositions].reverse(),
       },
+    });
+    expect(episodePreview.observations).toMatchObject({
+      seriesMonitored: true,
+      episodes: expect.arrayContaining([
+        {
+          season: 1,
+          episode: 5,
+          monitored: false,
+          effectivelyMonitored: false,
+          hasFile: false,
+        },
+        {
+          season: 1,
+          episode: 6,
+          monitored: true,
+          effectivelyMonitored: true,
+          hasFile: true,
+        },
+      ]),
     });
     const searchExactUrl = episodePreviewUrl + "&monitor=scope&search=later";
     const searchedEpisode = await (
