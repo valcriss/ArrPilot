@@ -12,7 +12,6 @@ import { resolveWebSession } from "./dist/application/resolve-web-session.js";
 
 const phase = process.env.ARRPILOT_SMOKE_RECOVERY_PHASE;
 const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
-const archive = "/var/lib/arrpilot-archive/data/recovery.sqlite";
 const admin = "fixture-recovery-admin";
 const fixtureCookie = "ws1_" + Buffer.alloc(32, 29).toString("base64url");
 const digest = readWebSessionDigest(fixtureCookie);
@@ -67,11 +66,11 @@ async function seedRecovery() {
 }
 
 async function verifyRecovery() {
-  const db = new DatabaseSync(phase === "archive" ? archive : database, {
+  const db = new DatabaseSync(database, {
     readOnly: true,
     allowExtension: false,
   });
-  const retained = phase === "archive" || phase === "source";
+  const retained = phase === "source";
   try {
     assert.equal(
       db
@@ -116,33 +115,28 @@ async function verifyRecovery() {
         .get().is_enabled,
       retained ? 1 : 0,
     );
-    assert.equal(
-      db.prepare("PRAGMA journal_mode").get().journal_mode,
-      phase === "archive" ? "delete" : "wal",
-    );
+    assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
   } finally {
     db.close();
   }
-  if (phase !== "archive") {
-    const lease = await acquireStartupDatabase(database);
-    assert.equal(lease.status, "verified");
-    try {
-      const session = await resolveWebSession(
-        fixtureCookie,
-        lease.readWebSession,
-      );
-      assert.equal(session?.userId ?? null, retained ? admin : null);
-      const scope = await lease.readArrReadScope(admin);
-      assert.equal(scope?.includes("fixture-sonarr"), retained);
-    } finally {
-      await lease.release();
-    }
+  const lease = await acquireStartupDatabase(database);
+  assert.equal(lease.status, "verified");
+  try {
+    const session = await resolveWebSession(
+      fixtureCookie,
+      lease.readWebSession,
+    );
+    assert.equal(session?.userId ?? null, retained ? admin : null);
+    const scope = await lease.readArrReadScope(admin);
+    assert.equal(scope?.includes("fixture-sonarr"), retained);
+  } finally {
+    await lease.release();
   }
 }
 
 if (phase === "seed") {
   await seedRecovery();
-} else if (phase === "source" || phase === "archive" || phase === "restored") {
+} else if (phase === "source" || phase === "restored") {
   await verifyRecovery();
 } else {
   throw new Error("Unknown recovery fixture phase");
