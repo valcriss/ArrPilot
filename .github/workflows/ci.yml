@@ -128,7 +128,9 @@ jobs:
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
       - name: Check standalone offline Compose kit
-        run: bash tests/docker/offline-kit-smoke.sh arrpilot-local:smoke arrpilot-local:init
+        run: |
+          node --test tests/docker/offline-images.test.mjs
+          bash tests/docker/offline-images-smoke.sh "linux/${{ matrix.arch }}"
 
   ci-gate:
     name: ci-gate

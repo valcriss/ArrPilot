@@ -55,3 +55,48 @@ same build and CPU architecture. Set the exact repositories and tags in
 run the one-off initializer, then start the server without a build or pull.
 No ports are published and no host paths or existing volumes are mounted.
 Stopping keeps data. Only remove the volume for a disposable test project.
+
+## Transférer les deux images de test (facultatif)
+
+L’outil séparé `offline-images.mjs` fonctionne avec Node.js 24 et un Docker
+local prenant en charge `docker image save --platform`
+([Docker : API 1.48+](https://docs.docker.com/reference/cli/docker/image/save/#platform)).
+Il n’est pas requis pour démarrer le kit si les images sont déjà présentes.
+
+Sur le poste qui possède les deux images ArrPilot de test, indique
+`linux/amd64` ou `linux/arm64` suivant l’architecture native de la cible :
+
+```sh
+node offline-images.mjs export nouveau-dossier linux/amd64 arrpilot-local:smoke arrpilot-local:init
+```
+
+Transfère `images.tar` et `images.manifest.json`. Communique séparément
+l’empreinte `manifestSha256` affichée à la fin, par un canal de confiance.
+Cette empreinte détecte une modification du manifeste ou de l’archive ; elle
+ne signe pas les images et ne prouve pas l’identité de l’émetteur.
+
+Sur un moteur Docker **dédié aux essais**, sans téléchargement ni changement
+de tags en parallèle, vérifie le transfert ainsi :
+
+```sh
+node offline-images.mjs preflight nouveau-dossier <empreinte-du-manifeste>
+```
+
+`verify` vérifie les fichiers sans Docker ; `preflight` ajoute l’architecture
+du moteur et la vérification des deux tags. Une collision avec une autre image
+bloque l’essai. N’importe pas une archive reçue d’une source inconnue. Après
+un précontrôle réussi, sans modifier fichiers ou tags entre les étapes,
+le chargement reste une action manuelle :
+
+```sh
+docker image load --input nouveau-dossier/images.tar
+node offline-images.mjs ready-kit nouveau-dossier <empreinte-du-manifeste> images.env
+```
+
+La dernière commande vérifie que les deux identifiants chargés correspondent
+au manifeste, puis écrit le fichier `images.env` utilisé par le kit. Elle refuse
+de remplacer un fichier existant : choisis un nouveau dossier de test ou
+un nouveau nom de fichier et passe-le à `--env-file`. Les valeurs par défaut
+sont celles du kit CI.
+L’outil ne charge, ne retague et ne supprime aucune image. Il n’est pas un
+installateur de production.
