@@ -510,6 +510,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_demo_missing_films",
       "list_demo_film_candidates",
       "preview_demo_series_settings",
+      "preview_demo_series_batch",
       "list_demo_series_seasons",
       "list_demo_series_episodes",
       "list_demo_missing_episodes",
@@ -1043,6 +1044,61 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", intentReviewCall, 665)).result.structuredContent,
     ).toEqual(combinedIntentReview);
+    const batchReviewCall = {
+      name: "preview_demo_series_batch",
+      arguments: {
+        items: [
+          intentReviewCall.arguments,
+          {
+            ...eastSelection,
+            seriesId: 55,
+            title: "Identité volontairement absente",
+            reviewSeasons: [1],
+          },
+          {
+            ...eastSelection,
+            seriesId: 44,
+            title: "Latitude Zéro",
+            year: 2022,
+            reviewSeasons: [999],
+            profileId: 11,
+          },
+        ],
+      },
+    };
+    const batchReviewed = (await mcp("tools/call", batchReviewCall, 667)).result
+      .structuredContent;
+    expect(batchReviewed).toMatchObject({
+      capability: "not-verified",
+      rows: [
+        { index: 0, state: "reviewed", preview: combinedIntentReview },
+        { index: 1, state: "unavailable" },
+        {
+          index: 2,
+          state: "reviewed",
+          preview: {
+            source: "sonarr-east",
+            review: { state: "not-observed", seasons: null },
+          },
+        },
+      ],
+    });
+    expect(batchReviewed.rows[1]).toEqual({ index: 1, state: "unavailable" });
+    const batchDuplicate = await mcp(
+      "tools/call",
+      {
+        ...batchReviewCall,
+        arguments: {
+          items: [reviewCall.arguments, intentReviewCall.arguments],
+        },
+      },
+      668,
+    );
+    expect(batchDuplicate.result?.structuredContent).toBeUndefined();
+    expect(
+      batchDuplicate.result?.isError === true ||
+        batchDuplicate.error !== undefined,
+    ).toBe(true);
     expect((await page.request.get(settingsUrl + "&search=now")).status()).toBe(
       400,
     );
@@ -2212,6 +2268,17 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await observed.get(exactSeries)).status()).toBe(404);
     expect((await observed.get(exactPreview)).status()).toBe(404);
     expect((await observed.get(noFutureUrl)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", batchReviewCall, 669, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual({
+      capability: "not-verified",
+      rows: [
+        { index: 0, state: "unavailable" },
+        { index: 1, state: "unavailable" },
+        { index: 2, state: "unavailable" },
+      ],
+    });
     expect((await observed.get(intentReviewUrl)).status()).toBe(404);
     expect((await observed.get(reviewUrl)).status()).toBe(404);
     expect(
