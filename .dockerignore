@@ -18,7 +18,10 @@
 !packages/core/src/
 !packages/core/src/**
 !packages/database/tsconfig.settings.json
+!packages/database/prisma.config.ts
 !packages/database/prisma.generate.config.ts
+!packages/database/tools/
+!packages/database/tools/initialize-local-image.mjs
 !packages/database/prisma/
 !packages/database/prisma/**
 !packages/database/src/

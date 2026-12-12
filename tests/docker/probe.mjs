@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { issueOfflineBootstrapToken } from "@arrpilot/database";
 import { readServerConfig } from "./dist/config.js";
 import { localBootstrapPath } from "./dist/http/local-bootstrap-endpoint.js";
 import { startLocalBootstrapSession } from "./dist/infrastructure/local-bootstrap-session.js";
@@ -31,6 +33,10 @@ assert.ok(!existsSync("/var/run/docker.sock"));
 
 if (process.env.ARRPILOT_SMOKE_ADMIN === "1") {
   assert.ok(!existsSync(leaseFile), "server must release the database lease");
+  assert.ok(
+    await issueOfflineBootstrapToken(databaseFile),
+    "fixture proof must stay private",
+  );
   const session = await startLocalBootstrapSession(databaseFile, {
     host,
     port: 0,
@@ -60,6 +66,18 @@ if (process.env.ARRPILOT_SMOKE_ADMIN === "1") {
     await session.close();
   }
   assert.ok(!existsSync(leaseFile));
+} else if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
+  assert.ok(!existsSync(leaseFile));
+  const db = new DatabaseSync(databaseFile);
+  try {
+    assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
+    db.prepare("INSERT INTO installation_settings VALUES (1, ?, ?)").run(
+      "fr",
+      "Europe/Paris",
+    );
+  } finally {
+    db.close();
+  }
 } else {
   const origin = `http://${host}:${port}`;
   let live;
@@ -72,10 +90,33 @@ if (process.env.ARRPILOT_SMOKE_ADMIN === "1") {
   const ready = await fetchLocal(origin, "/health/ready");
   assert.equal(ready.status, 503);
   assert.deepEqual(await ready.json(), { status: "not_ready" });
-  assert.ok(
-    existsSync(leaseFile),
-    "fixture schema and native SQLite must load",
-  );
+  if (process.env.ARRPILOT_SMOKE_EMPTY === "1") {
+    assert.ok(
+      !existsSync(databaseFile),
+      "server must not initialize automatically",
+    );
+    assert.ok(!existsSync(leaseFile));
+  } else {
+    assert.ok(
+      existsSync(leaseFile),
+      "fixture schema and native SQLite must load",
+    );
+    const db = new DatabaseSync(databaseFile, { readOnly: true });
+    try {
+      assert.equal(
+        db.prepare("SELECT count(*) AS count FROM user_accounts").get().count,
+        0,
+      );
+      assert.equal(
+        db
+          .prepare("SELECT timeZone FROM installation_settings WHERE id = 1")
+          .get().timeZone,
+        "Europe/Paris",
+      );
+    } finally {
+      db.close();
+    }
+  }
   const setup = await fetchLocal(origin, localBootstrapPath);
   assert.equal(setup.status, 404);
   await setup.body?.cancel();

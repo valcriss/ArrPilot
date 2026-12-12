@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-image=${1:?Pass the tag of the locally built image}
+image=${1:?Pass the locally built runtime image}
+initializer=${2:?Pass the locally built local-init image}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 suffix="$(date +%s)-$$"
 name="arrpilot-local-smoke-$suffix"
 volume="arrpilot-local-smoke-$suffix"
-db=/var/lib/arrpilot/data/smoke.sqlite
+empty="arrpilot-local-empty-$suffix"
+db=/var/lib/arrpilot/data/arrpilot.sqlite
 health=/app/docker/local-healthcheck.mjs
 runtime=(--network none --read-only --cap-drop ALL --security-opt no-new-privileges
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --init --stop-timeout 60
   --log-opt max-size=10m --log-opt max-file=5)
 env=(--env "ARRPILOT_DATABASE_FILE=$db" --env ARRPILOT_PORT=3451)
 cleanup() {
-  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker rm -f "$name" "$empty" >/dev/null 2>&1 || true
   docker volume rm "$volume" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 # Check the actual final image, including a non-root identity without overriding USER.
 test "$(docker image inspect --format '{{.Config.User}}' "$image")" = 10001:10001
+test "$(docker image inspect --format '{{.Config.User}}' "$initializer")" = 10001:10001
 docker run --rm "${runtime[@]}" --entrypoint sh "$image" -ec '
   for tool in git python3 g++ make pnpm; do
     if command -v "$tool"; then exit 1; fi
@@ -38,9 +41,19 @@ docker run --rm "${runtime[@]}" --entrypoint sh "$image" -ec '
 docker volume create "$volume" >/dev/null
 mount=(--mount "type=volume,source=$volume,target=/var/lib/arrpilot")
 
+# An ordinary boot on a new volume stays diagnostic and does not migrate.
+docker run -d --name "$empty" "${runtime[@]}" "${mount[@]}" "${env[@]}" \
+  --env ARRPILOT_SMOKE_EMPTY=1 "$image" >/dev/null
+docker exec -i --workdir /app/apps/server "$empty" node --input-type=module < "$here/probe.mjs"
+docker stop "$empty" >/dev/null
+test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$empty")" = 0:false
+
+# Apply real migrations separately, then prove a second run preserves state.
+test "$(docker run --rm "${runtime[@]}" "${mount[@]}" "$initializer")" = initialized
 docker run --rm -i "${runtime[@]}" "${mount[@]}" "${env[@]}" \
-  --workdir /app/apps/server --entrypoint node "$image" --input-type=module \
-  < "$here/fixture.mjs"
+  --env ARRPILOT_SMOKE_SET_PREFERENCE=1 --workdir /app/apps/server --entrypoint node \
+  "$image" --input-type=module < "$here/probe.mjs"
+test "$(docker run --rm "${runtime[@]}" "${mount[@]}" "$initializer")" = already-initialized
 
 docker run -d --name "$name" "${runtime[@]}" "${mount[@]}" "${env[@]}" "$image" >/dev/null
 test "$(docker inspect --format '{{.HostConfig.NetworkMode}}:{{.HostConfig.ReadonlyRootfs}}:{{len .HostConfig.PortBindings}}' "$name")" = none:true:0

@@ -1,7 +1,13 @@
 # Local foundation only, with no published port or production configuration.
 FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS base
 
-FROM base AS toolchain
+FROM base AS volume-owner
+# The nested directory is copied when Docker initializes a new named volume.
+RUN groupadd --gid 10001 arrpilot \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin arrpilot \
+    && install -d -o 10001 -g 10001 -m 0700 /var/lib/arrpilot/data
+
+FROM volume-owner AS toolchain
 ENV CI=true \
     npm_config_build_from_source=true \
     npm_config_nodedir=/usr/local
@@ -34,7 +40,12 @@ COPY packages/security/ packages/security/
 RUN pnpm install --frozen-lockfile --prod=false \
     && pnpm --filter @arrpilot/server... build
 
-FROM base AS runtime
+# Explicit offline first run on a disposable volume, with Prisma CLI only here.
+FROM build AS local-init
+USER 10001:10001
+CMD ["node", "/workspace/packages/database/tools/initialize-local-image.mjs"]
+
+FROM volume-owner AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=dependencies /workspace/node_modules ./node_modules
@@ -50,10 +61,6 @@ COPY --from=build /workspace/packages/database/prisma/migrations ./packages/data
 COPY --from=build /workspace/packages/security/package.json ./packages/security/package.json
 COPY --from=build /workspace/packages/security/src ./packages/security/src
 COPY docker/local-healthcheck.mjs ./docker/local-healthcheck.mjs
-# The nested directory is copied when Docker initializes a new named volume.
-RUN groupadd --gid 10001 arrpilot \
-    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin arrpilot \
-    && install -d -o 10001 -g 10001 -m 0700 /var/lib/arrpilot/data
 USER 10001:10001
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 CMD ["node", "/app/docker/local-healthcheck.mjs"]
