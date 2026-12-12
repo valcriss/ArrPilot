@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
+import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { expectedMigrations } from "./schema-check.mjs";
 
 class UpgradeReadinessError extends Error {
@@ -154,61 +154,83 @@ function assertPrefixLayout(db, manifest, applied) {
   }
 }
 
-/**
- * Local offline diagnosis, not authorization to migrate. Acquires the
- * cooperative lease but never opens the candidate for SQL writes. SQLite
- * may still maintain WAL sidecars. No account data or raw errors are returned.
- */
-export async function inspectLocalUpgradeReadiness(file) {
+// Internal maintenance entry point; caller already owns the source lease.
+export async function inspectUpgradeUnderLease(canonical) {
+  await refuseUnsafeCompanions(canonical);
+  let manifest;
+  try {
+    manifest = expectedMigrations();
+  } catch {
+    throw new UpgradeReadinessError("DATABASE_SCHEMA_MANIFEST_INVALID");
+  }
+  const db = new DatabaseSync(canonical, {
+    readOnly: true,
+    allowExtension: false,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON; BEGIN");
+    requireReady(
+      db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok",
+      "DATABASE_SCHEMA_INTEGRITY_FAILED",
+    );
+    const { applied, pending } = readPrefix(db, manifest);
+    assertPrefixLayout(db, manifest, applied);
+    return {
+      status: pending.length === 0 ? "ready" : "migration-required",
+      applied: applied.length,
+      pending,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+function normalizeUpgradeError(error) {
+  if (error instanceof UpgradeReadinessError) return error;
+  if (error?.code === "DATABASE_MAINTENANCE_LOCKED")
+    return new UpgradeReadinessError("DATABASE_MAINTENANCE_LOCKED");
+  if (
+    error?.code === "ENOENT" ||
+    error?.code === "EACCES" ||
+    error?.code === "EPERM"
+  )
+    return new UpgradeReadinessError("DATABASE_SCHEMA_FILE_UNAVAILABLE");
+  return new UpgradeReadinessError("DATABASE_SCHEMA_UNREADABLE");
+}
+
+/** Claim only an existing private local file before reading or copying it. */
+export async function withLocalUpgradeSource(file, task) {
+  let lease;
   try {
     const original = await requirePrivateRegularFile(file);
-    return await withDatabaseMaintenance(file, async (canonical) => {
-      const current = await requirePrivateRegularFile(file);
-      requireReady(
-        current.dev === original.dev && current.ino === original.ino,
-        "DATABASE_SCHEMA_FILE_UNAVAILABLE",
-      );
-      await refuseUnsafeCompanions(canonical);
-      let manifest;
-      try {
-        manifest = expectedMigrations();
-      } catch {
-        throw new UpgradeReadinessError("DATABASE_SCHEMA_MANIFEST_INVALID");
-      }
-      const db = new DatabaseSync(canonical, {
-        readOnly: true,
-        allowExtension: false,
-      });
-      try {
-        db.exec("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON; BEGIN");
-        requireReady(
-          db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check ===
-            "ok",
-          "DATABASE_SCHEMA_INTEGRITY_FAILED",
-        );
-        const { applied, pending } = readPrefix(db, manifest);
-        assertPrefixLayout(db, manifest, applied);
-        return {
-          status: pending.length === 0 ? "ready" : "migration-required",
-          applied: applied.length,
-          pending,
-        };
-      } finally {
-        db.close();
-      }
-    });
+    lease = await acquireDatabaseMaintenance(file);
+    const current = await requirePrivateRegularFile(lease.database);
+    const now = await requirePrivateRegularFile(file);
+    requireReady(
+      current.dev === original.dev &&
+        current.ino === original.ino &&
+        now.dev === original.dev &&
+        now.ino === original.ino,
+      "DATABASE_SCHEMA_FILE_UNAVAILABLE",
+    );
   } catch (error) {
-    if (error instanceof UpgradeReadinessError) throw error;
-    if (error?.code === "DATABASE_MAINTENANCE_LOCKED") {
-      throw new UpgradeReadinessError("DATABASE_MAINTENANCE_LOCKED");
-    }
-    if (
-      error?.code === "ENOENT" ||
-      error?.code === "EACCES" ||
-      error?.code === "EPERM"
-    ) {
-      throw new UpgradeReadinessError("DATABASE_SCHEMA_FILE_UNAVAILABLE");
-    }
-    throw new UpgradeReadinessError("DATABASE_SCHEMA_UNREADABLE");
+    await lease?.release();
+    throw normalizeUpgradeError(error);
   }
+  try {
+    return await task(lease.database);
+  } finally {
+    await lease.release();
+  }
+}
+
+/** Offline read-only diagnosis; SQLite may maintain its WAL sidecars. */
+export function inspectLocalUpgradeReadiness(file) {
+  return withLocalUpgradeSource(file, async (canonical) => {
+    try {
+      return await inspectUpgradeUnderLease(canonical);
+    } catch (error) {
+      throw normalizeUpgradeError(error);
+    }
+  });
 }

@@ -32,6 +32,7 @@ archive_volume="${project}-archive"
 transfer_volume="${project}-transfer"
 recovery_volume="${project}-recovered"
 upgrade_volume="${project}-older-schema"
+upgrade_snapshot_volume="${project}-pre-upgrade"
 tampered_volume="${project}-tampered"
 key_volume="${project}-key"
 wrong_key_volume="${project}-wrong-key"
@@ -165,6 +166,7 @@ new_volume "$archive_volume"
 new_volume "$transfer_volume"
 new_volume "$recovery_volume"
 new_volume "$upgrade_volume"
+new_volume "$upgrade_snapshot_volume"
 new_volume "$tampered_volume"
 new_volume "$key_volume"
 new_volume "$wrong_key_volume"
@@ -254,28 +256,47 @@ node --input-type=module -e '
 ' "$readiness"
 reject_recovery DATABASE_SCHEMA_FILE_UNAVAILABLE upgrade_readiness "${recovery_mount[@]}"
 
-# Inside the packaged image, build a fixture containing only migration #1.
-# Separate database integration tests use Prisma deploy itself for both versions.
+# Have the pinned Prisma engine create a real previous release ledger in a
+# separate disposable volume; its config exposes only migration #1.
 upgrade_mount=(--mount "type=volume,source=$upgrade_volume,target=/var/lib/arrpilot")
 docker run --rm -i "${recovery_flags[@]}" "${upgrade_mount[@]}" \
   --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" --input-type=module <<'JS'
+import { execFileSync } from "node:child_process";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { expectedMigrations } from "/workspace/packages/database/src/schema-check.mjs";
+const packageRoot = "/workspace/packages/database";
+const require = createRequire(packageRoot + "/package.json");
 const dir = "/var/lib/arrpilot/data";
 mkdirSync(dir, { recursive: true, mode: 0o700 });
-const db = new DatabaseSync(dir + "/arrpilot.sqlite");
+const file = dir + "/arrpilot.sqlite";
+const fixture = mkdtempSync("/tmp/arrpilot-older-");
 try {
-  const [name, first] = expectedMigrations().entries().next().value;
-  db.exec(first.sql);
-  db.exec(`CREATE TABLE _prisma_migrations (
-    migration_name TEXT, checksum TEXT, started_at INTEGER,
-    finished_at INTEGER, rolled_back_at INTEGER, applied_steps_count INTEGER
-  )`);
-  db.prepare("INSERT INTO _prisma_migrations VALUES (?, ?, 1, 1, NULL, 1)")
-    .run(name, first.checksums.values().next().value);
+  const name = expectedMigrations().keys().next().value;
+  mkdirSync(fixture + "/former", { mode: 0o700 });
+  const migrationRoot = packageRoot + "/prisma/migrations";
+  cpSync(migrationRoot + "/" + name, fixture + "/former/" + name, { recursive: true });
+  copyFileSync(migrationRoot + "/migration_lock.toml", fixture + "/former/migration_lock.toml");
+  writeFileSync(fixture + "/former.prisma", 'datasource db {\n provider = "sqlite"\n}\n');
+  const config = fixture + "/former.config.mjs";
+  writeFileSync(config, 'export default { schema: "former.prisma", migrations: { path: "former" }, datasource: { url: process.env.ARRPILOT_MIGRATION_DATABASE_URL } };\n');
+  execFileSync(process.execPath, [require.resolve("prisma/build/index.js"), "migrate", "deploy", "--config", config], {
+    cwd: packageRoot,
+    env: { ...process.env, HOME: "/tmp", TMPDIR: "/tmp", CHECKPOINT_DISABLE: "1",
+      PRISMA_HIDE_UPDATE_MESSAGE: "1", ARRPILOT_MIGRATION_DATABASE_URL: pathToFileURL(file).href },
+    timeout: 60_000,
+    stdio: "pipe",
+  });
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("INSERT INTO installation_settings VALUES (1, ?, ?)").run("fr", "Europe/Paris");
+  } finally {
+    db.close();
+  }
 } finally {
-  db.close();
+  rmSync(fixture, { recursive: true, force: true });
 }
 JS
 old_status=0
@@ -293,6 +314,47 @@ old_status=0
 recheck=$(upgrade_readiness "${upgrade_mount[@]}") || old_status=$?
 test "$old_status" = 3
 test "$recheck" = "$old_report"
+
+# Only an unchanged pre-upgrade file survives, never the upgraded candidate.
+upgrade_checksum() {
+  docker run --rm "${recovery_flags[@]}" \
+    --mount "type=volume,source=$upgrade_volume,target=/var/lib/arrpilot,readonly" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" -e '
+      const fs = require("node:fs");
+      const crypto = require("node:crypto");
+      console.log(crypto.createHash("sha256").update(fs.readFileSync("/var/lib/arrpilot/data/arrpilot.sqlite")).digest("hex"));
+    '
+}
+upgrade_before=$(upgrade_checksum)
+reject_recovery RECOVERY_UPGRADE_SAME_DIRECTORY maintain_from rehearse-upgrade "$upgrade_volume" "${upgrade_mount[@]}"
+reject_recovery DATABASE_UPGRADE_NOT_REQUIRED maintain_from rehearse-upgrade "$upgrade_snapshot_volume" "${source_mount[@]}"
+rehearsed=$(maintain_from rehearse-upgrade "$upgrade_snapshot_volume" "${upgrade_mount[@]}")
+verified=$(maintain_from verify-upgrade-snapshot "$upgrade_snapshot_volume")
+test "$verified" = "$old_report"
+test "$(upgrade_checksum)" = "$upgrade_before"
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  const [result, before, current] = process.argv.slice(1).map((value) => JSON.parse(value));
+  assert.equal(result.status, "rehearsed");
+  assert.equal(result.applied, current.applied);
+  assert.deepEqual(result.upgraded, before.pending);
+' "$rehearsed" "$old_report" "$readiness"
+reject_recovery RECOVERY_TARGET_EXISTS maintain_from rehearse-upgrade "$upgrade_snapshot_volume" "${upgrade_mount[@]}"
+docker run --rm "${recovery_flags[@]}" \
+  --mount "type=volume,source=$upgrade_snapshot_volume,target=/var/lib/arrpilot-archive,readonly" \
+  --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" --input-type=module -e '
+    import assert from "node:assert/strict";
+    import { readdirSync, statSync } from "node:fs";
+    import { DatabaseSync } from "node:sqlite";
+    const dir = "/var/lib/arrpilot-archive/data";
+    const backup = dir + "/pre-upgrade.sqlite";
+    assert.deepEqual(readdirSync(dir), ["pre-upgrade.sqlite"]);
+    assert.equal(statSync(backup).mode & 0o077, 0);
+    const db = new DatabaseSync(backup, { readOnly: true });
+    try {
+      assert.equal(db.prepare("SELECT locale FROM installation_settings WHERE id = 1").get().locale, "fr");
+    } finally { db.close(); }
+  '
 
 # The fixed legacy archive intentionally predates the fixture account and
 # thus cannot satisfy the dated restore checks if selected by accident.

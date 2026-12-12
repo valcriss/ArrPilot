@@ -21,12 +21,18 @@ import {
 } from "../src/local-recovery-sealed.mjs";
 
 import { inspectLocalUpgradeReadiness } from "../src/local-upgrade-readiness.mjs";
+import {
+  rehearseLocalUpgrade,
+  verifyLocalUpgradeSnapshot,
+} from "../src/local-upgrade-rehearsal.mjs";
+import { deployPinnedPrismaMigrations } from "../src/pinned-prisma-deploy.mjs";
 
 // A maintenance-only command for local test volumes. No inherited path,
 // configuration value or network location can redirect either side.
 const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
 const archiveDirectory = "/var/lib/arrpilot-archive/data";
 const archive = archiveDirectory + "/recovery.arrpilot";
+const upgradeSnapshot = archiveDirectory + "/pre-upgrade.sqlite";
 const transferDirectory = "/var/lib/arrpilot-transfer/data";
 const recoveryKey = "/run/arrpilot-recovery/data/encryption_key";
 const sealedArchiveKey = "/run/arrpilot-archive-key/data/encryption_key";
@@ -34,6 +40,8 @@ const sealedScratch = "/tmp";
 const [mode, ...args] = process.argv.slice(2);
 const arity = new Map([
   ["upgrade-readiness", 0],
+  ["rehearse-upgrade", 0],
+  ["verify-upgrade-snapshot", 0],
   ["backup", 0],
   ["verify", 0],
   ["restore", 0],
@@ -67,6 +75,17 @@ async function loadArchiveKey() {
 
 async function run() {
   switch (mode) {
+    case "rehearse-upgrade":
+      return JSON.stringify(
+        await rehearseLocalUpgrade({
+          database,
+          snapshot: upgradeSnapshot,
+          migrate: deployPinnedPrismaMigrations,
+        }),
+      );
+    case "verify-upgrade-snapshot":
+      return JSON.stringify(await verifyLocalUpgradeSnapshot(upgradeSnapshot));
+
     case "upgrade-readiness": {
       const report = await inspectLocalUpgradeReadiness(database);
       if (report.status === "migration-required") process.exitCode = 3;
@@ -156,7 +175,7 @@ async function run() {
 
 if (arity.get(mode) !== args.length) {
   console.error(
-    "Expected upgrade-readiness, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
+    "Expected upgrade-readiness, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
   );
   process.exitCode = 2;
 } else {
