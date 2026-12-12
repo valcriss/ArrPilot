@@ -368,3 +368,10 @@ export {
   summarizeDemoMonitoring,
   type DemoMonitoringSummary,
 } from "./demo-monitoring-summary.js";
+export {
+  demoMonitoringEvidencePath,
+  demoMonitoringEvidenceStates,
+  projectDemoMonitoringEvidence,
+  readDemoMonitoringEvidence,
+  type DemoMonitoringEvidence,
+} from "./demo-monitoring-evidence.js";

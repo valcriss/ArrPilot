@@ -1,4 +1,14 @@
 export default {
+  demoMonitoringEvidenceOpen: "Vérifier les écarts de suivi",
+  demoMonitoringEvidenceUnavailable:
+    "Impossible de vérifier les écarts pour cette source.",
+  demoMonitoringEvidencePartial:
+    "Vérification partielle : certaines séries désactivées n’ont pas de données exploitables.",
+  demoMonitoringEvidenceNone:
+    "Aucun épisode marqué comme suivi dans les séries désactivées qui ont pu être vérifiées.",
+  demoMonitoringEvidenceReason:
+    "Ces épisodes sont marqués comme suivis, mais ne le sont pas effectivement : leur série est désactivée. Aucun réglage n’a été modifié.",
+
   demoMonitoringOpen: "Ouvrir le bilan du suivi",
   demoMonitoringTitle: "Bilan du suivi par source",
   demoMonitoringNote:

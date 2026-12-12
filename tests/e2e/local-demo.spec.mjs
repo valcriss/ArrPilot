@@ -37,6 +37,9 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await request.get(draftApi)).status()).toBe(401);
     expect((await request.get(libraryPath)).status()).toBe(401);
     const monitoringPath = libraryPath + "/monitoring-summary";
+    const evidencePath = libraryPath + "/monitoring-evidence";
+    const exactEvidence = evidencePath + "?source=sonarr-main";
+    expect((await request.get(exactEvidence)).status()).toBe(401);
     expect((await request.get(monitoringPath)).status()).toBe(401);
     const worksPath = libraryPath + "/works";
     const healthPath = libraryPath + "/health";
@@ -560,6 +563,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const tools = await mcp("tools/list", {}, 2);
     expect(tools.result.tools.map((tool) => tool.name)).toEqual([
       "list_library_series",
+      "get_monitoring_recommendations",
       "get_monitoring_summary",
       "list_library_movies",
       "list_demo_library_sources",
@@ -994,6 +998,10 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ]),
     );
     await expect(page.getByText("sonarr-offline")).toHaveCount(0);
+    let evidenceRequests = 0;
+    page.on("request", (outgoing) => {
+      if (outgoing.url() === exactEvidence) evidenceRequests++;
+    });
     const openMonitoring = page.getByText("Ouvrir le bilan du suivi", {
       exact: true,
     });
@@ -1016,6 +1024,44 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     });
     await expect(offlineMonitoring).toContainText("Source indisponible.");
     await expect(offlineMonitoring.locator("dd")).toHaveCount(0);
+    expect(evidenceRequests).toBe(0);
+    await mainMonitoring
+      .getByText("Vérifier les écarts de suivi", { exact: true })
+      .click();
+    await expect(mainMonitoring.getByRole("listitem")).toContainText(
+      "Après la brume (2021) · #23",
+    );
+    await expect(mainMonitoring.getByRole("listitem")).toContainText("S01E02");
+    await expect(mainMonitoring).toContainText("leur série est désactivée");
+    expect(evidenceRequests).toBe(1);
+    const evidenceCall = (source) => ({
+      name: "get_monitoring_recommendations",
+      arguments: { source },
+    });
+    const mainEvidence = await page.request.get(exactEvidence);
+    expect(mainEvidence.status()).toBe(200);
+    expect(mainEvidence.headers()["cache-control"]).toBe("no-store");
+    const evidence = await mainEvidence.json();
+    expect(
+      (await mcp("tools/call", evidenceCall("sonarr-main"), 572)).result
+        .structuredContent,
+    ).toEqual(evidence);
+    expect(evidence.rows).toEqual([
+      {
+        series: {
+          id: 23,
+          title: "Après la brume",
+          year: 2021,
+          monitored: false,
+        },
+        reason: "series-disabled",
+        positions: [{ season: 1, episode: 2 }],
+      },
+    ]);
+    expect(
+      (await page.request.get(exactEvidence + "&source=sonarr-east")).status(),
+    ).toBe(400);
+
     await page.getByRole("combobox", { name: "Langue" }).selectOption("en");
     await expect(
       page.getByRole("region", { name: "Monitoring summary by source" }),
@@ -2471,7 +2517,27 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       name: "sonarr-east",
     });
     await expect(eastMonitoring).toBeVisible();
+    const eastEvidenceUrl = evidencePath + "?source=sonarr-east";
+    await eastMonitoring
+      .getByText("Vérifier les écarts de suivi", { exact: true })
+      .click();
+    await expect(eastMonitoring.getByRole("listitem")).toContainText(
+      "Latitude Zéro (2022) · #44",
+    );
+    await expect(eastMonitoring.getByRole("listitem")).toContainText("S01E01");
     await updateAccess("Sonarr Est", false);
+    expect((await observed.get(eastEvidenceUrl)).status()).toBe(404);
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          evidenceCall("sonarr-east"),
+          573,
+          observer.mcpToken,
+        )
+      ).result.isError,
+    ).toBe(true);
+
     let releaseRefresh;
     const waitForRefresh = new Promise((resolve) => {
       releaseRefresh = resolve;

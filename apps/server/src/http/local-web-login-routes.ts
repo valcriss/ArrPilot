@@ -41,6 +41,8 @@ import {
   demoMissingFilmsPath,
   demoMissingEpisodesPath,
   demoMonitoringSummaryPath,
+  demoMonitoringEvidencePath,
+  type DemoMonitoringEvidence,
   type DemoMonitoringSummary,
   type DemoMissingEpisodes,
   type DemoMissingFilms,
@@ -372,6 +374,10 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    readMonitoringEvidence?: (
+      userId: string,
+      source: string,
+    ) => Promise<DemoMonitoringEvidence | null>;
     readMonitoringSummary?: (
       userId: string,
     ) => Promise<DemoMonitoringSummary | null>;
@@ -440,6 +446,7 @@ export function createLocalWebLoginRoutes(
     readComparisonHistory,
     readMissingEpisodes,
     readMonitoringSummary,
+    readMonitoringEvidence,
     readReleasePage,
     drafts,
     fixtureObserverAccess,
@@ -1448,6 +1455,30 @@ export function createLocalWebLoginRoutes(
         return result === null
           ? reply(response, 400)
           : reply(response, 200, undefined, result);
+      }
+      if (
+        request.method === "GET" &&
+        readMonitoringEvidence &&
+        (request.url === demoMonitoringEvidencePath ||
+          request.url?.startsWith(demoMonitoringEvidencePath + "?"))
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const query = request.url.slice(demoMonitoringEvidencePath.length + 1);
+        if (query.length > 80) return reply(response, 400);
+        const params = new URLSearchParams(query);
+        const source = params.get("source");
+        if (
+          params.size !== 1 ||
+          source === null ||
+          !demoSourceIdPattern.test(source)
+        )
+          return reply(response, 400);
+        const data = await readMonitoringEvidence(session.userId, source);
+        return data === null
+          ? reply(response, 404)
+          : reply(response, 200, undefined, data);
       }
       if (
         request.method === "GET" &&

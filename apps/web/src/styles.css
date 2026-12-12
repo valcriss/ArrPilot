@@ -871,3 +871,11 @@ select {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+
+.demo-monitoring-evidence {
+  padding-inline-start: 1.25rem;
+}
+
+.demo-monitoring-evidence span {
+  display: block;
+}

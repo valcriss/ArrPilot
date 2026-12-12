@@ -4,6 +4,7 @@ import {
   type DemoMonitoringSummary,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
+import { MonitoringEvidence } from "./demo-monitoring-evidence";
 import type { Copy, Message } from "./i18n";
 
 export function DemoMonitoringPanel({ t }: { t: Copy }) {
@@ -115,6 +116,7 @@ function MonitoringDetails({ t }: { t: Copy }) {
                           <dd>{row.episodes.counts.effective}</dd>
                         </dl>
                       )}
+                      <MonitoringEvidence key={row.id} source={row.id} t={t} />
                     </>
                   )}
                 </>

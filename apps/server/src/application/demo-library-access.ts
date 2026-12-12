@@ -2,6 +2,7 @@ import type { DemoRadarrCollection } from "./demo-radarr-collections.js";
 import {
   summarizeDemoWorks,
   summarizeDemoMonitoring,
+  projectDemoMonitoringEvidence,
   projectDemoSeriesSeasons,
   projectDemoSeriesEpisodes,
   type DemoEpisodePosition,
@@ -93,6 +94,12 @@ export function createDemoLibraryAccess({
   return {
     libraryFor,
     observationFor,
+    async monitoringEvidenceFor(userId: string, source: string) {
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoMonitoringEvidence(observation, source);
+    },
     async monitoringSummaryFor(userId: string) {
       const observation = await observationFor(userId);
       return observation === null ? null : summarizeDemoMonitoring(observation);
