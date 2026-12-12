@@ -5,8 +5,8 @@ import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 
 const [project, mode, renderedFile] = process.argv.slice(2);
-assert.match(project, /^arrpilot-compose-[a-z0-9]+$/);
-assert.ok(mode === "base" || mode === "overlay");
+assert.match(project, /^arrpilot-(?:compose|offline-kit)-[a-z0-9]+$/);
+assert.ok(["base", "overlay", "kit"].includes(mode));
 assert.ok(renderedFile, "Expected a completed Compose rendering file");
 // The CI shell may create a nonblocking stdin pipe; use the complete file
 // rather than performing a synchronous read on an inherited descriptor.
@@ -45,7 +45,21 @@ for (const [name, service] of Object.entries(model.services)) {
   ]) {
     assert.equal(Object.keys(service[field] ?? {}).length, 0, field);
   }
-  assert.equal(resolve(service.build.context), resolve(repo));
+  if (mode === "kit") {
+    for (const field of [
+      "build",
+      "entrypoint",
+      "command",
+      "container_name",
+      "pid",
+      "ipc",
+    ]) {
+      // An omitted field may be represented as null by some Compose versions.
+      assert.equal(service[field] ?? undefined, undefined, field);
+    }
+  } else {
+    assert.equal(resolve(service.build.context), resolve(repo));
+  }
   assert.equal(service.volumes.length, 1);
   const [mount] = service.volumes;
   assert.equal(mount.type, "volume");
@@ -60,7 +74,7 @@ for (const [name, service] of Object.entries(model.services)) {
 
 const server = model.services.server;
 assert.equal(server.image, process.env.ARRPILOT_LOCAL_SERVER_IMAGE);
-assert.equal(server.build.target, "runtime");
+if (mode !== "kit") assert.equal(server.build.target, "runtime");
 assert.deepEqual(server.profiles ?? [], []);
 assert.deepEqual(server.environment, {
   ARRPILOT_DATABASE_FILE: "/var/lib/arrpilot/data/arrpilot.sqlite",
@@ -69,6 +83,6 @@ assert.deepEqual(server.environment, {
 
 const initializer = model.services["first-run"];
 assert.equal(initializer.image, process.env.ARRPILOT_LOCAL_INIT_IMAGE);
-assert.equal(initializer.build.target, "local-init");
+if (mode !== "kit") assert.equal(initializer.build.target, "local-init");
 assert.deepEqual(initializer.profiles, ["maintenance"]);
 assert.deepEqual(initializer.environment ?? {}, {});

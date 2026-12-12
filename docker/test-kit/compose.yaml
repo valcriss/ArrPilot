@@ -1,0 +1,37 @@
+# Disposable offline demo; not the production Compose configuration.
+x-isolated: &isolated
+  network_mode: none
+  user: "10001:10001"
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+  volumes:
+    - type: volume
+      source: fixture-data
+      target: /var/lib/arrpilot
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  pull_policy: never
+  restart: "no"
+  stop_grace_period: 60s
+
+services:
+  server:
+    <<: *isolated
+    image: "${ARRPILOT_KIT_SERVER_REPOSITORY:?Set the local server image repository}:${ARRPILOT_KIT_SERVER_TAG:?Set the exact local server image tag}"
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+      ARRPILOT_PORT: "3451"
+
+  first-run:
+    <<: *isolated
+    image: "${ARRPILOT_KIT_INIT_REPOSITORY:?Set the local initializer image repository}:${ARRPILOT_KIT_INIT_TAG:?Set the exact local initializer image tag}"
+    profiles: [maintenance]
+
+volumes:
+  fixture-data: {}
