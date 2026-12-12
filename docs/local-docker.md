@@ -247,3 +247,35 @@ The strict UTC filename label is operator-supplied, not authenticated.
 Unknown, future and unverifiable archives stay protected. Files outside
 the policy are only reported; no archives are removed and no tasks are
 scheduled. Mount only the disposable archive volume, read-only.
+
+### Créer et restaurer une archive datée / Create and restore a dated archive
+
+Sur des volumes **de test**, `backup-dated` sauvegarde la base de test
+arrêtée et affiche l’identifiant complet, par exemple
+`2026-12-13T23-10-00Z.arrpilot`. Il correspond à l’instant UTC où la commande
+commence, à la seconde près. Une archive du même nom est refusée, et les
+commandes historiques à fichier fixe restent disponibles. Aucun renommage
+manuel n’est nécessaire : `retention-preview` affiche cet identifiant.
+
+Utiliser le même conteneur de maintenance hors réseau que dans l’exemple
+précédent. Adapter uniquement les volumes jetables et les arguments finaux :
+
+| Arguments finaux                                      | Volumes nécessaires                                                                                  |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `backup-dated`                                        | Source de test arrêtée sur `/var/lib/arrpilot` et collection privée accessible en écriture.          |
+| `retention-preview 2026-12-13T23:15:00Z Europe/Paris` | Collection seule en lecture seule. Choisir un instant de référence après la sauvegarde.              |
+| `verify-dated 2026-12-13T23-10-00Z.arrpilot`          | Collection seule, accessible en écriture pour le verrou et l’extraction temporaire.                  |
+| `restore-dated 2026-12-13T23-10-00Z.arrpilot`         | Collection accessible en écriture et **nouveau volume de destination vide** sur `/var/lib/arrpilot`. |
+
+Recopier l’identifiant exact donné par la sauvegarde ou l’aperçu. Ces
+commandes n’acceptent ni chemin ni choix implicite de la dernière archive.
+Elles refusent une archive absente, altérée ou incompatible, et la
+restauration n’écrase jamais un fichier existant. L’archive reste intacte ;
+les anciennes sessions et autorisations Arr sont invalidées à la
+restauration. Ce parcours ne lance aucune rotation ni tâche automatique.
+
+`backup-dated` writes to the test archive collection and returns the UTC
+filename. Supply that exact identifier, not a path or a “latest” alias, to
+`verify-dated` or `restore-dated`. Restore only onto a new disposable
+destination volume; the selected archive is checked again before the
+destination can be created. Fixed-name commands remain supported.

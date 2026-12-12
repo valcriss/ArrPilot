@@ -1,42 +1,23 @@
-import { lstat, opendir, realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { lstat, opendir } from "node:fs/promises";
+import { join } from "node:path";
 import {
   inspectLocalRecoveryArchive,
   localRecoveryArchiveMaxBytes,
   sameRecoveryEntry,
 } from "./local-recovery-archive.mjs";
 
+import {
+  parseRecoveryArchiveName,
+  parseRecoveryInstant,
+  resolveRecoveryCollection,
+} from "./local-recovery-collection.mjs";
+
 const dayMs = 86_400_000;
 const policy = { daily: 7, weekly: 4, monthly: 6 };
 const maxEntries = 256;
 const maxReadBytes = 2n * 1024n ** 3n;
-const datePart = "[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}";
-const filename = new RegExp(
-  `^(${datePart})T([0-9]{2})-([0-9]{2})-([0-9]{2})Z\\.arrpilot$`,
-);
-
 function fail(code) {
   return Object.assign(new Error(code), { code });
-}
-
-function parseInstant(value) {
-  if (
-    typeof value !== "string" ||
-    !new RegExp(`^${datePart}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`).test(value)
-  )
-    return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) &&
-    new Date(ms).toISOString() === value.replace("Z", ".000Z")
-    ? ms
-    : null;
-}
-
-function fromName(value) {
-  const match = filename.exec(value);
-  return match
-    ? parseInstant(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`)
-    : null;
 }
 
 function localCalendar(timeZone) {
@@ -82,7 +63,7 @@ async function scanDirectory(directory) {
   for await (const entry of handle) {
     if (++scanned > maxEntries) throw fail("RECOVERY_INVENTORY_LIMIT");
     if (!entry.name.endsWith(".arrpilot")) continue;
-    const at = fromName(entry.name);
+    const at = parseRecoveryArchiveName(entry.name);
     if (at === null) {
       // Do not include arbitrary filenames (which can contain sensitive data)
       // in diagnostics and do not infer a date from mtime.
@@ -130,19 +111,10 @@ export async function previewLocalRecoveryRetention(
   directory,
   { asOf, timeZone },
 ) {
-  const reference = parseInstant(asOf);
+  const reference = parseRecoveryInstant(asOf);
   if (reference === null) throw fail("RECOVERY_RETENTION_TIME");
   const local = localCalendar(timeZone);
-  if (
-    typeof directory !== "string" ||
-    !isAbsolute(directory) ||
-    directory.includes("\0")
-  )
-    throw fail("RECOVERY_UNSAFE_PATH");
-  const root = resolve(directory);
-  if ((await realpath(root)) !== root) throw fail("RECOVERY_UNSAFE_PATH");
-  const before = await lstat(root, { bigint: true });
-  if (!before.isDirectory()) throw fail("RECOVERY_UNSAFE_PATH");
+  const { root, stats: before } = await resolveRecoveryCollection(directory);
 
   const { files, unidentified } = await scanDirectory(root);
   let remaining = maxReadBytes;

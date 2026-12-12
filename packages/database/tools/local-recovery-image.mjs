@@ -5,6 +5,11 @@ import {
   restoreLocalRecoveryArchive,
   verifyLocalRecoveryArchive,
 } from "../src/local-recovery-archive.mjs";
+import {
+  createDatedRecoveryArchive,
+  restoreDatedRecoveryArchive,
+  verifyDatedRecoveryArchive,
+} from "../src/local-recovery-collection.mjs";
 import { previewLocalRecoveryRetention } from "../src/local-recovery-retention.mjs";
 
 // A maintenance-only command for local test volumes. No inherited path,
@@ -12,37 +17,56 @@ import { previewLocalRecoveryRetention } from "../src/local-recovery-retention.m
 const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
 const archiveDirectory = "/var/lib/arrpilot-archive/data";
 const archive = archiveDirectory + "/recovery.arrpilot";
-const mode = process.argv[2];
+const [mode, ...args] = process.argv.slice(2);
+const arity = new Map([
+  ["backup", 0],
+  ["verify", 0],
+  ["restore", 0],
+  ["backup-dated", 0],
+  ["verify-dated", 1],
+  ["restore-dated", 1],
+  ["retention-preview", 2],
+]);
 
-const retention = mode === "retention-preview";
-if (
-  retention
-    ? process.argv.length !== 5
-    : process.argv.length !== 3 ||
-      (mode !== "backup" && mode !== "restore" && mode !== "verify")
-) {
+async function run() {
+  switch (mode) {
+    case "backup":
+      await createLocalRecoveryArchive(database, archive);
+      return "snapshot-created";
+    case "verify":
+      await verifyLocalRecoveryArchive(archive);
+      return "verified";
+    case "restore":
+      await restoreLocalRecoveryArchive(archive, database);
+      return "restored";
+    case "backup-dated":
+      return createDatedRecoveryArchive(database, archiveDirectory, Date.now());
+    case "verify-dated":
+      await verifyDatedRecoveryArchive(archiveDirectory, args[0]);
+      return "verified";
+    case "restore-dated":
+      await restoreDatedRecoveryArchive(archiveDirectory, args[0], database);
+      return "restored";
+    case "retention-preview":
+      return JSON.stringify(
+        await previewLocalRecoveryRetention(archiveDirectory, {
+          asOf: args[0],
+          timeZone: args[1],
+        }),
+      );
+    default:
+      throw new Error("Unsupported recovery action");
+  }
+}
+
+if (arity.get(mode) !== args.length) {
   console.error(
-    "Expected backup, verify, restore, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
+    "Expected backup, verify, restore, backup-dated, verify-dated <archive ID>, restore-dated <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
   );
   process.exitCode = 2;
 } else {
   try {
-    if (retention) {
-      const preview = await previewLocalRecoveryRetention(archiveDirectory, {
-        asOf: process.argv[3],
-        timeZone: process.argv[4],
-      });
-      console.log(JSON.stringify(preview));
-    } else if (mode === "backup") {
-      await createLocalRecoveryArchive(database, archive);
-      console.log("snapshot-created");
-    } else if (mode === "verify") {
-      await verifyLocalRecoveryArchive(archive);
-      console.log("verified");
-    } else {
-      await restoreLocalRecoveryArchive(archive, database);
-      console.log("restored");
-    }
+    console.log(await run());
   } catch (error) {
     const candidate = error?.code;
     const known =

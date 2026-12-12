@@ -1,0 +1,82 @@
+import { lstat, realpath } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import {
+  createLocalRecoveryArchive,
+  restoreLocalRecoveryArchive,
+  verifyLocalRecoveryArchive,
+} from "./local-recovery-archive.mjs";
+
+const date = "[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}";
+const instant = new RegExp(`^${date}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`);
+const archiveName = new RegExp(
+  `^(${date})T([0-9]{2})-([0-9]{2})-([0-9]{2})Z\\.arrpilot$`,
+);
+
+function fail(code) {
+  return Object.assign(new Error(code), { code });
+}
+
+export function parseRecoveryInstant(value) {
+  if (typeof value !== "string" || !instant.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) &&
+    new Date(ms).toISOString() === value.replace("Z", ".000Z")
+    ? ms
+    : null;
+}
+
+export function parseRecoveryArchiveName(value) {
+  if (typeof value !== "string") return null;
+  const match = archiveName.exec(value);
+  return match && match[0] === value
+    ? parseRecoveryInstant(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`)
+    : null;
+}
+
+export async function resolveRecoveryCollection(directory) {
+  if (
+    typeof directory !== "string" ||
+    !isAbsolute(directory) ||
+    directory.includes("\0")
+  )
+    throw fail("RECOVERY_UNSAFE_PATH");
+  const root = resolve(directory);
+  if ((await realpath(root)) !== root) throw fail("RECOVERY_UNSAFE_PATH");
+  const stats = await lstat(root, { bigint: true });
+  if (!stats.isDirectory()) throw fail("RECOVERY_UNSAFE_PATH");
+  return { root, stats };
+}
+
+async function archivePath(directory, name) {
+  if (parseRecoveryArchiveName(name) === null)
+    throw fail("RECOVERY_ARCHIVE_ID");
+  const { root } = await resolveRecoveryCollection(directory);
+  return join(root, name);
+}
+
+// The name labels the start of the operation to whole UTC seconds. No
+// timestamp is accepted from the CLI, and equal timestamps never overwrite.
+export async function createDatedRecoveryArchive(database, directory, at) {
+  if (!Number.isSafeInteger(at)) throw fail("RECOVERY_ARCHIVE_ID");
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) throw fail("RECOVERY_ARCHIVE_ID");
+  const name =
+    date
+      .toISOString()
+      .replace(/\.[0-9]{3}Z$/, "Z")
+      .replaceAll(":", "-") + ".arrpilot";
+  const archive = await archivePath(directory, name);
+  await createLocalRecoveryArchive(database, archive);
+  return name;
+}
+
+export async function verifyDatedRecoveryArchive(directory, name) {
+  return verifyLocalRecoveryArchive(await archivePath(directory, name));
+}
+
+export async function restoreDatedRecoveryArchive(directory, name, database) {
+  return restoreLocalRecoveryArchive(
+    await archivePath(directory, name),
+    database,
+  );
+}
