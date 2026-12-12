@@ -395,3 +395,15 @@ export {
   type DemoSeriesPauseRequest,
   type DemoSeriesPauseResult,
 } from "./demo-series-monitoring-pause.js";
+
+export {
+  demoSeriesMonitoringBatchPath,
+  demoMonitoringBatchVisibleStates,
+  projectDemoSeriesMonitoringBatch,
+  readDemoSeriesMonitoringBatch,
+  type DemoMonitoringBatchVisibleState,
+  type DemoMonitoringBatchRow,
+  type DemoSeriesMonitoringBatchItem,
+  type DemoSeriesMonitoringBatchRequest,
+  type DemoSeriesMonitoringBatchResult,
+} from "./demo-series-monitoring-batch.js";

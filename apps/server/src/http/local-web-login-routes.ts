@@ -1,6 +1,7 @@
 import {
   demoSeriesPauseInput,
   demoSeriesActivationInput,
+  demoSeriesMonitoringBatchInput,
 } from "./demo-series-pause-schema.js";
 import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
 import type { DemoSeriesSettingsReader } from "../application/demo-series-settings.js";
@@ -48,6 +49,9 @@ import {
   demoMonitoringEvidencePath,
   demoSeriesPausePath,
   demoSeriesActivationPath,
+  demoSeriesMonitoringBatchPath,
+  type DemoSeriesMonitoringBatchRequest,
+  type DemoSeriesMonitoringBatchResult,
   type DemoSeriesActivationRequest,
   type DemoSeriesActivationResult,
   type DemoSeriesPauseRequest,
@@ -384,6 +388,10 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    readSeriesMonitoringBatch?: (
+      userId: string,
+      request: DemoSeriesMonitoringBatchRequest,
+    ) => Promise<DemoSeriesMonitoringBatchResult | null>;
     readSeriesActivation?: (
       userId: string,
       request: DemoSeriesActivationRequest,
@@ -467,6 +475,7 @@ export function createLocalWebLoginRoutes(
     readMonitoringEvidence,
     readSeriesPause,
     readSeriesActivation,
+    readSeriesMonitoringBatch,
     readReleasePage,
     drafts,
     fixtureObserverAccess,
@@ -1280,10 +1289,12 @@ export function createLocalWebLoginRoutes(
       }
       if (
         request.url === demoSeriesPausePath ||
-        request.url === demoSeriesActivationPath
+        request.url === demoSeriesActivationPath ||
+        request.url === demoSeriesMonitoringBatchPath
       ) {
         async function preview<T>(
           schema: z.ZodType<T>,
+          maximumBytes: number,
           reader:
             ((userId: string, args: T) => Promise<object | null>) | undefined,
         ) {
@@ -1295,7 +1306,7 @@ export function createLocalWebLoginRoutes(
           const body = await readBoundedLocalJson(
             request.rawHeaders,
             request,
-            2048,
+            maximumBytes,
             schema,
           );
           if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
@@ -1307,9 +1318,15 @@ export function createLocalWebLoginRoutes(
             ? reply(response, 404)
             : reply(response, 200, undefined, result);
         }
+        if (request.url === demoSeriesMonitoringBatchPath)
+          return preview(
+            demoSeriesMonitoringBatchInput,
+            24 * 1024,
+            readSeriesMonitoringBatch,
+          );
         return request.url === demoSeriesActivationPath
-          ? preview(demoSeriesActivationInput, readSeriesActivation)
-          : preview(demoSeriesPauseInput, readSeriesPause);
+          ? preview(demoSeriesActivationInput, 2048, readSeriesActivation)
+          : preview(demoSeriesPauseInput, 2048, readSeriesPause);
       }
       if (request.url === demoSeriesBatchReviewPath) {
         if (request.method !== "POST" || !readSeriesSettings || !readLibrary)

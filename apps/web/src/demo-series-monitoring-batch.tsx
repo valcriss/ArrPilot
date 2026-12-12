@@ -1,0 +1,172 @@
+import {
+  demoSeriesMonitoringBatchPath,
+  readDemoSeriesMonitoringBatch,
+  type DemoMonitoringBatchRow,
+  type DemoMonitoringBatchVisibleState,
+  type DemoSeriesMonitoringBatchItem,
+  type DemoSeriesMonitoringBatchRequest,
+  type DemoSeriesMonitoringBatchResult,
+} from "@arrpilot/core";
+import { useState } from "react";
+import type { Copy, Message } from "./i18n";
+import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
+
+const labels = {
+  "will-change": "demoMonitoringBatchWillChange",
+  unchanged: "demoMonitoringBatchUnchanged",
+  conflict: "demoMonitoringBatchConflict",
+} as const satisfies Record<DemoMonitoringBatchVisibleState, Message>;
+
+export function DemoSeriesMonitoringBatch({
+  t,
+  items,
+  onRemove,
+}: {
+  t: Copy;
+  items: readonly DemoSeriesMonitoringBatchItem[];
+  onRemove: (index: number) => void;
+}) {
+  const [target, setTarget] = useState<"" | "enable" | "disable">("");
+  const { request, setRequest, current } = useDemoMonitoringPreview<
+    DemoSeriesMonitoringBatchRequest,
+    DemoSeriesMonitoringBatchResult
+  >(demoSeriesMonitoringBatchPath, readDemoSeriesMonitoringBatch);
+  const pending = request !== undefined && current === undefined;
+  const rows = current?.result?.rows;
+  const bySource = new Map<
+    string,
+    Extract<DemoMonitoringBatchRow, { observedMonitored: boolean }>[]
+  >();
+  // Only identify sources for rows that the server verified in the current snapshot.
+  for (const row of rows ?? []) {
+    const source = items[row.index]?.source;
+    if (row.state === "unavailable" || source === undefined) continue;
+    const group = bySource.get(source) ?? [];
+    group.push(row);
+    bySource.set(source, group);
+  }
+  const status = (monitored: boolean) =>
+    t(monitored ? "sonarrFixtureMonitored" : "sonarrFixtureUnmonitored");
+  return (
+    <section
+      className="demo-series-batch"
+      aria-label={t("demoMonitoringBatchTitle")}
+    >
+      <h3>{t("demoMonitoringBatchTitle")}</h3>
+      <p>{t("demoMonitoringBatchIntro")}</p>
+      <ol>
+        {items.map((item, index) => (
+          <li key={JSON.stringify([item.source, item.seriesId])}>
+            {t("demoSeriesBatchRow", { number: index + 1 })}{" "}
+            {rows?.[index]?.state === "unavailable" && (
+              <span>{t("demoSeriesBatchRowHidden")} </span>
+            )}
+            <button
+              type="button"
+              className="link"
+              onClick={() => onRemove(index)}
+            >
+              {t("demoSeriesBatchRemove", { number: index + 1 })}
+            </button>
+          </li>
+        ))}
+      </ol>
+      <form
+        aria-label={t("demoMonitoringBatchTitle")}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (target !== "")
+            setRequest({ items, targetMonitored: target === "enable" });
+        }}
+      >
+        <label>
+          {t("demoMonitoringBatchTarget")}{" "}
+          <select
+            value={target}
+            onChange={(event) => {
+              const value = event.target.value;
+              setRequest(undefined);
+              setTarget(value === "enable" || value === "disable" ? value : "");
+            }}
+          >
+            <option value="">{t("demoMonitoringBatchChoose")}</option>
+            <option value="enable">{t("demoMonitoringBatchEnable")}</option>
+            <option value="disable">{t("demoMonitoringBatchDisable")}</option>
+          </select>
+        </label>{" "}
+        <button type="submit" disabled={target === "" || pending}>
+          {t("demoMonitoringBatchSubmit")}
+        </button>
+      </form>
+      {pending ? (
+        <p role="status">{t("demoSeriesBatchLoading")}</p>
+      ) : (
+        current !== undefined && (
+          <p role="status">
+            {t(
+              current.result === null
+                ? "demoSeriesBatchFailed"
+                : "demoMonitoringBatchComplete",
+            )}
+          </p>
+        )
+      )}
+      {Array.from(bySource, ([source, group]) => (
+        <article key={source} aria-label={source}>
+          <h4>{source}</h4>
+          <p>
+            {t("demoMonitoringBatchCounts", {
+              change: group.filter((row) => row.state === "will-change").length,
+              unchanged: group.filter((row) => row.state === "unchanged")
+                .length,
+              conflict: group.filter((row) => row.state === "conflict").length,
+            })}
+          </p>
+          <ul>
+            {group.map((row) => {
+              const item = items[row.index];
+              if (item === undefined) return null;
+              return (
+                <li key={row.index}>
+                  <span>{t("demoSeriesReviewIdentity", item)}</span>{" "}
+                  <strong>{t(labels[row.state])}</strong>
+                  <p>
+                    {t("demoPauseObserved", {
+                      title: status(row.observedMonitored),
+                    })}
+                  </p>
+                  {row.simulatedMonitored !== null && (
+                    <p>
+                      {t("demoPauseSimulated", {
+                        title: status(row.simulatedMonitored),
+                      })}
+                    </p>
+                  )}
+                  {row.episodeCounts === null ? (
+                    <p>{t("demoMonitoringBatchEpisodesUnknown")}</p>
+                  ) : (
+                    <>
+                      <p>
+                        {t(
+                          "demoMonitoringBatchEpisodeCounts",
+                          row.episodeCounts,
+                        )}
+                      </p>
+                      {row.episodeCounts.effectiveAfter !== null && (
+                        <p>
+                          {t("demoMonitoringBatchEpisodeAfter", {
+                            count: row.episodeCounts.effectiveAfter,
+                          })}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </article>
+      ))}
+    </section>
+  );
+}

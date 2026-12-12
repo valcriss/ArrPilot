@@ -661,6 +661,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "list_library_series",
       "preview_demo_series_pause",
       "preview_demo_series_activation",
+      "preview_demo_series_monitoring_batch",
       "get_monitoring_recommendations",
       "get_monitoring_summary",
       "list_library_movies",
@@ -6186,6 +6187,157 @@ test("the internal demo inbox shows only comparable and currently authorized obs
       const stopped = once(child, "exit");
       child.kill("SIGTERM");
       expect((await stopped)[0]).toBe(0);
+    }
+  }
+});
+
+test("previews an explicit group monitoring change by source without changing any series", async ({
+  page,
+  request,
+}) => {
+  const child = spawn(process.execPath, [script, "--observer"], {
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const totp = page.getByLabel("Code de vérification");
+    await expect(totp).toBeVisible();
+    await totp.fill(
+      execFileSync(process.execPath, [script, "--code"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const year = page.getByRole("textbox", { name: "Année de la série" });
+    await year.fill("2022");
+    for (const source of ["sonarr-main", "sonarr-east"]) {
+      await page
+        .getByRole("button", {
+          name: new RegExp("Voir les saisons de Latitude Zéro.*" + source),
+        })
+        .click();
+      await page
+        .getByRole("button", { name: "Ajouter au suivi groupé" })
+        .click();
+    }
+    const panel = page.getByRole("region", { name: "Aperçu du suivi groupé" });
+    const target = panel.getByRole("combobox", { name: "Suivi demandé" });
+    const preview = panel.getByRole("button", {
+      name: "Prévisualiser le suivi groupé",
+    });
+    await expect(preview).toBeDisabled();
+    await target.selectOption("enable");
+    await preview.click();
+    const east = panel.getByRole("article", { name: "sonarr-east" });
+    const main = panel.getByRole("article", { name: "sonarr-main" });
+    await expect(east).toContainText(
+      "À modifier : 1 · Inchangées : 0 · Conflits : 0",
+    );
+    await expect(east).toContainText("Suivi observé : Non suivie");
+    await expect(east).toContainText("Suivi simulé : Suivie");
+    await expect(east).toContainText("Suivi effectif avant : 0");
+    await expect(east).toContainText(
+      "Suivi effectif simulé : 1 épisode(s) observé(s).",
+    );
+    await expect(main).toContainText("Déjà dans l’état voulu");
+    await target.selectOption("disable");
+    await expect(east).toHaveCount(0);
+    await preview.click();
+    await expect(main).toContainText("Suivi simulé : Non suivie");
+    await expect(east).toContainText("Déjà dans l’état voulu");
+    await panel.getByRole("button", { name: "Retirer la demande 1" }).click();
+    await expect(main).toHaveCount(0);
+    await expect(preview).toBeDisabled();
+    await target.selectOption("enable");
+    await preview.click();
+    await expect(east).toContainText("Suivi observé : Non suivie");
+
+    const names = { title: "Latitude Zéro", year: 2022 };
+    const exactMain = {
+      ...names,
+      source: "sonarr-main",
+      seriesId: 21,
+      expectedMonitored: true,
+    };
+    const exactEast = {
+      ...names,
+      source: "sonarr-east",
+      seriesId: 44,
+      expectedMonitored: false,
+    };
+    const input = {
+      items: [{ ...exactMain, expectedMonitored: false }, exactEast],
+      targetMonitored: true,
+    };
+    const post = (data) =>
+      page.request.post(
+        demo.url + "/api/v1/demo/library/series-monitoring-batch-preview",
+        {
+          headers: { Origin: demo.url },
+          data,
+        },
+      );
+    const web = await post(input);
+    expect(web.status()).toBe(200);
+    expect(web.headers()["cache-control"]).toBe("no-store");
+    const result = await web.json();
+    expect(result).toEqual({
+      rows: [
+        {
+          index: 0,
+          state: "conflict",
+          observedMonitored: true,
+          simulatedMonitored: null,
+          episodeCounts: {
+            observed: 1,
+            configured: 1,
+            effectiveBefore: 1,
+            effectiveAfter: null,
+          },
+        },
+        {
+          index: 1,
+          state: "will-change",
+          observedMonitored: false,
+          simulatedMonitored: true,
+          episodeCounts: {
+            observed: 1,
+            configured: 1,
+            effectiveBefore: 0,
+            effectiveAfter: 1,
+          },
+        },
+      ],
+    });
+    const mcp = async (viewer) =>
+      (
+        await readCandidateTool(
+          request,
+          viewer,
+          input,
+          "preview_demo_series_monitoring_batch",
+        )
+      ).structuredContent;
+    expect(await mcp(demo)).toEqual(result);
+    expect(
+      await mcp({ ...demo, fixtureMcpToken: demo.fixtureObserver.mcpToken }),
+    ).toEqual({ rows: [{ index: 0, state: "unavailable" }, result.rows[1]] });
+    expect(
+      (await post({ ...input, items: [exactEast, exactEast] })).status(),
+    ).toBe(400);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      await stopped;
     }
   }
 });

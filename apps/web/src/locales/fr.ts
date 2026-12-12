@@ -1,4 +1,27 @@
 export default {
+  demoMonitoringBatchEpisodeAfter:
+    "Suivi effectif simulé : {{count}} épisode(s) observé(s).",
+  demoMonitoringBatchEpisodeCounts:
+    "Épisodes observés : {{observed}} · Marqués comme suivis : {{configured}} · Suivi effectif avant : {{effectiveBefore}}",
+  demoMonitoringBatchEpisodesUnknown:
+    "Suivi des épisodes impossible à vérifier.",
+  demoMonitoringBatchAdd: "Ajouter au suivi groupé",
+  demoMonitoringBatchQueued: "Série ajoutée au suivi groupé",
+  demoMonitoringBatchConflict:
+    "Suivi différent de la sélection. Resélection nécessaire.",
+  demoMonitoringBatchUnchanged: "Déjà dans l’état voulu",
+  demoMonitoringBatchWillChange: "Changerait",
+  demoMonitoringBatchCounts:
+    "À modifier : {{change}} · Inchangées : {{unchanged}} · Conflits : {{conflict}}",
+  demoMonitoringBatchComplete: "Aperçu uniquement. Aucune action appliquée.",
+  demoMonitoringBatchSubmit: "Prévisualiser le suivi groupé",
+  demoMonitoringBatchDisable: "Ne plus suivre les séries choisies",
+  demoMonitoringBatchEnable: "Suivre les séries choisies",
+  demoMonitoringBatchChoose: "Choisir le suivi",
+  demoMonitoringBatchTarget: "Suivi demandé",
+  demoMonitoringBatchIntro:
+    "Choisis le suivi voulu pour les séries ajoutées, puis prévisualise. Aucun épisode, fichier ni réglage ne sera modifié.",
+  demoMonitoringBatchTitle: "Aperçu du suivi groupé",
   demoActivationAfter: "À partir de l’activation simulée.",
   demoActivationBefore: "Avant l’activation simulée.",
   demoActivationIntro:

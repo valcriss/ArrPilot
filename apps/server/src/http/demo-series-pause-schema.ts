@@ -1,5 +1,8 @@
 import {
   demoSeriesPausePhases,
+  demoMonitoringBatchVisibleStates,
+  maxDemoSeriesReviewBatch,
+  validDemoSeriesReviewBatch,
   demoSeriesActivationPhases,
   validDemoSeriesActivationChoice,
   validDemoSeriesPauseChoice,
@@ -61,3 +64,44 @@ export const demoSeriesActivationOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("conflict") }),
   z.strictObject({ state: z.literal("unavailable") }),
 ]);
+
+export const demoSeriesMonitoringBatchInput = z.strictObject({
+  items: z
+    .array(demoSeriesSelectionSchema.extend({ expectedMonitored: z.boolean() }))
+    .min(1)
+    .max(maxDemoSeriesReviewBatch)
+    .refine(validDemoSeriesReviewBatch),
+  targetMonitored: z.boolean(),
+});
+
+export const demoSeriesMonitoringBatchOutput = z.strictObject({
+  rows: z
+    .array(
+      z.discriminatedUnion("state", [
+        z.strictObject({
+          index: z.int().nonnegative(),
+          state: z.literal("unavailable"),
+        }),
+        z.strictObject({
+          index: z.int().nonnegative(),
+          state: z.enum(demoMonitoringBatchVisibleStates),
+          observedMonitored: z.boolean(),
+          simulatedMonitored: z.boolean().nullable(),
+          episodeCounts: z
+            .strictObject({
+              observed: z.int().nonnegative().max(maxDemoEpisodeChoice),
+              configured: z.int().nonnegative().max(maxDemoEpisodeChoice),
+              effectiveBefore: z.int().nonnegative().max(maxDemoEpisodeChoice),
+              effectiveAfter: z
+                .int()
+                .nonnegative()
+                .max(maxDemoEpisodeChoice)
+                .nullable(),
+            })
+            .nullable(),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(maxDemoSeriesReviewBatch),
+});

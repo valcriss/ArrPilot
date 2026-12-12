@@ -2,6 +2,7 @@ import { Panel, StatusBadge } from "@arrpilot/ui";
 import {
   maxDemoSeriesReviewBatch,
   type DemoSeriesBatchItem,
+  type DemoSeriesMonitoringBatchItem,
 } from "@arrpilot/core";
 import type {
   DemoLibraryPage,
@@ -21,6 +22,7 @@ import { DemoSeasonScopeForm } from "./demo-season-scope-form";
 import { DemoEpisodeScopeForm } from "./demo-episode-scope-form";
 import { DemoSeriesMonitoringActivation } from "./demo-series-monitoring-activation";
 import { DemoSeriesMonitoringPause } from "./demo-series-monitoring-pause";
+import { DemoSeriesMonitoringBatch } from "./demo-series-monitoring-batch";
 import { DemoSeriesBatchPanel } from "./demo-series-batch-panel";
 import { DemoSeriesSettingsForm } from "./demo-series-settings-form";
 import type { Copy, Message } from "./i18n";
@@ -73,6 +75,19 @@ export function DemoCataloguePanel({
     attempt: number;
     expectedMonitored: boolean;
   }>();
+  const [monitoringBatch, setMonitoringBatch] = useState<
+    readonly DemoSeriesMonitoringBatchItem[]
+  >([]);
+  function addMonitoringBatchItem(item: DemoSeriesMonitoringBatchItem) {
+    setMonitoringBatch((items) =>
+      items.length >= maxDemoSeriesReviewBatch ||
+      items.some(
+        (row) => row.source === item.source && row.seriesId === item.seriesId,
+      )
+        ? items
+        : [...items, item],
+    );
+  }
   const [batch, setBatch] = useState<readonly DemoSeriesBatchItem[]>([]);
   const [batchFeedback, setBatchFeedback] = useState<Message>();
   function addBatchItem(item: DemoSeriesBatchItem) {
@@ -342,9 +357,29 @@ export function DemoCataloguePanel({
             t={t}
             selection={selected.selection}
             onQueueReview={addBatchItem}
+            onQueueMonitoring={addMonitoringBatchItem}
+            monitoringBatchFull={
+              monitoringBatch.length >= maxDemoSeriesReviewBatch
+            }
+            monitoringQueued={monitoringBatch.some(
+              (item) =>
+                item.source === selected.selection.source &&
+                item.seriesId === selected.selection.seriesId,
+            )}
+
             expectedMonitored={selected.expectedMonitored}
           />
         )}
+      {multisource && !movies && monitoringBatch.length > 0 && (
+        <DemoSeriesMonitoringBatch
+          key={JSON.stringify(monitoringBatch)}
+          t={t}
+          items={monitoringBatch}
+          onRemove={(index) =>
+            setMonitoringBatch((items) => items.filter((_, n) => n !== index))
+          }
+        />
+      )}
       {multisource && !movies && (
         <DemoSeriesBatchPanel
           t={t}
@@ -392,11 +427,17 @@ function ExactSeasons({
   t,
   selection,
   onQueueReview,
+  onQueueMonitoring,
+  monitoringQueued,
+  monitoringBatchFull,
 }: {
   t: Copy;
   selection: ExactSeries;
   expectedMonitored: boolean;
   onQueueReview: (item: DemoSeriesBatchItem) => void;
+  onQueueMonitoring: (item: DemoSeriesMonitoringBatchItem) => void;
+  monitoringQueued: boolean;
+  monitoringBatchFull: boolean;
 }) {
   const [result, setResult] = useState<DemoSeriesSeasons | "hidden">();
   const [panel, setPanel] = useState<"seasons" | "episodes" | "settings">(
@@ -465,6 +506,22 @@ function ExactSeasons({
           {!expectedMonitored && (
             <DemoSeriesMonitoringActivation t={t} selection={selection} />
           )}
+          <button
+            type="button"
+            className="link"
+            disabled={monitoringQueued || monitoringBatchFull}
+            onClick={() =>
+              onQueueMonitoring({ ...selection, expectedMonitored })
+            }
+          >
+            {t(
+              monitoringQueued
+                ? "demoMonitoringBatchQueued"
+                : monitoringBatchFull
+                  ? "demoSeriesBatchLimit"
+                  : "demoMonitoringBatchAdd",
+            )}
+          </button>
           {result.observation === "observed" && (
             <button
               type="button"
