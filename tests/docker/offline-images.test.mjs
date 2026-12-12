@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  exportBundle,
+  preflightBundle,
+  prepareKitEnvironment,
+  validAlias,
+  verifyBundle,
+} from "../../docker/test-kit/offline-images.mjs";
+
+const server = "arrpilot-local:smoke";
+const initializer = "arrpilot-local:init";
+const a = "sha256:" + "1".repeat(64);
+const b = "sha256:" + "2".repeat(64);
+const platform = "linux/amd64";
+const archive = "images.tar";
+const manifestFile = "images.manifest.json";
+
+function fixtureDocker({
+  ids = new Map([
+    [server, a],
+    [initializer, b],
+  ]),
+  arch = "amd64",
+  daemon = "linux/x86_64",
+  endpoint = "unix:///var/run/docker.sock",
+  changeAfterSave = false,
+  failSave = false,
+} = {}) {
+  const calls = [];
+  let saved = false;
+  const run = async (args) => {
+    calls.push(args);
+    const [noun, verb] = args;
+    if (noun === "context") return verb === "show" ? "default" : endpoint;
+    if (noun === "info") return daemon;
+    if (verb === "save") {
+      assert.deepEqual(args.slice(0, 5), [
+        "image",
+        "save",
+        "--platform",
+        platform,
+        "--output",
+      ]);
+      assert.deepEqual(args.slice(6), [server, initializer]);
+      await writeFile(args[5], "fixture image bytes\n");
+      if (failSave) throw new Error("fixture save failure");
+      saved = true;
+      return "";
+    }
+    assert.equal(verb, "inspect");
+    const ref = args.at(-1);
+    const id = saved && changeAfterSave && ref === server ? b : ids.get(ref);
+    if (!id)
+      throw Object.assign(new Error("not found"), {
+        stderr: "Error response from daemon: No such image: " + ref,
+      });
+    return JSON.stringify({ Id: id, Os: "linux", Architecture: arch });
+  };
+  return { run, calls };
+}
+
+async function setup(t) {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-offline-images-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("exports exactly the two fixture images and binds a separately verified manifest to the tar", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "out");
+  const { run } = fixtureDocker();
+  const exported = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    run,
+  );
+  assert.deepEqual(
+    (await readdir(target)).sort(),
+    [manifestFile, archive].sort(),
+  );
+  const verified = await verifyBundle(target, exported.manifestSha256);
+  assert.equal(verified.platform, platform);
+  assert.deepEqual(verified.server, { ref: server, id: a });
+  assert.deepEqual(verified.initializer, { ref: initializer, id: b });
+  await assert.rejects(
+    exportBundle(target, platform, server, initializer, run),
+    { code: "EEXIST" },
+  );
+  assert.deepEqual(
+    await verifyBundle(target, exported.manifestSha256),
+    verified,
+  );
+  await assert.rejects(
+    verifyBundle(target, "f".repeat(64)),
+    /Manifest SHA-256 does not match/,
+  );
+  const data = await readFile(join(target, archive));
+  data[0] ^= 0xff;
+  await writeFile(join(target, archive), data);
+  await assert.rejects(
+    verifyBundle(target, exported.manifestSha256),
+    /Image archive integrity check failed/,
+  );
+});
+
+test("checks receiver platform and alias collisions without loading anything", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "out");
+  const initial = fixtureDocker();
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    initial.run,
+  );
+  for (const ids of [
+    new Map(),
+    new Map([
+      [server, a],
+      [initializer, b],
+    ]),
+  ]) {
+    const receiver = fixtureDocker({ ids });
+    const result = await preflightBundle(target, manifestSha256, receiver.run);
+    assert.equal(result.platform, platform);
+    assert.ok(
+      receiver.calls.every(
+        (args) => !args.includes("load") && !args.includes("save"),
+      ),
+    );
+  }
+  await assert.rejects(
+    preflightBundle(
+      target,
+      manifestSha256,
+      fixtureDocker({ daemon: "linux/aarch64" }).run,
+    ),
+    /platform does not match/,
+  );
+  await assert.rejects(
+    preflightBundle(
+      target,
+      manifestSha256,
+      fixtureDocker({ ids: new Map([[server, b]]) }).run,
+    ),
+    /alias already points/,
+  );
+});
+
+test("fails closed on a malformed manifest, path change, save failure, or incorrect image choices", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "out");
+  for (const invalid of [
+    "arrpilot-local",
+    "arrpilot-local:latest",
+    "registry.example:tag",
+    "--output",
+  ])
+    assert.equal(validAlias(invalid), false);
+  await assert.rejects(
+    exportBundle(target, platform, server, server, fixtureDocker().run),
+    /two distinct/,
+  );
+  await assert.rejects(
+    exportBundle(
+      target,
+      platform,
+      server,
+      initializer,
+      fixtureDocker({ arch: "arm64" }).run,
+    ),
+    /platform or identity/,
+  );
+  await assert.rejects(
+    exportBundle(
+      target,
+      platform,
+      server,
+      initializer,
+      fixtureDocker({ changeAfterSave: true }).run,
+    ),
+    /alias changed/,
+  );
+  await assert.rejects(
+    exportBundle(
+      target,
+      platform,
+      server,
+      initializer,
+      fixtureDocker({ failSave: true }).run,
+    ),
+    /save failure/,
+  );
+  assert.deepEqual(await readdir(parent), []);
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    fixtureDocker().run,
+  );
+  await rm(join(target, archive));
+  await writeFile(join(parent, "unrelated"), "fixture image bytes\n");
+  await symlink(join(parent, "unrelated"), join(target, archive));
+  await assert.rejects(verifyBundle(target, manifestSha256), /regular file/);
+  const bytes = JSON.stringify({ format: "future" });
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  await writeFile(join(target, manifestFile), bytes);
+  await assert.rejects(
+    verifyBundle(target, sha),
+    /Unsupported or invalid manifest/,
+  );
+});
+
+test("writes a fresh Compose environment only after checking both already loaded image IDs", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "out");
+  const env = join(parent, "images.env");
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    fixtureDocker().run,
+  );
+  await assert.rejects(
+    prepareKitEnvironment(
+      target,
+      manifestSha256,
+      env,
+      fixtureDocker({ ids: new Map() }).run,
+    ),
+    /must be loaded/,
+  );
+  await assert.rejects(readFile(env), { code: "ENOENT" });
+  await assert.rejects(
+    prepareKitEnvironment(
+      target,
+      manifestSha256,
+      env,
+      fixtureDocker({ ids: new Map([[server, b]]) }).run,
+    ),
+    /alias already points/,
+  );
+  await assert.rejects(readFile(env), { code: "ENOENT" });
+  assert.deepEqual(
+    await prepareKitEnvironment(
+      target,
+      manifestSha256,
+      env,
+      fixtureDocker().run,
+    ),
+    { status: "kit-ready", platform },
+  );
+  assert.equal(
+    await readFile(env, "utf8"),
+    "ARRPILOT_KIT_SERVER_REPOSITORY=arrpilot-local\nARRPILOT_KIT_SERVER_TAG=smoke\nARRPILOT_KIT_INIT_REPOSITORY=arrpilot-local\nARRPILOT_KIT_INIT_TAG=init\n",
+  );
+  await writeFile(env, "previous fixture");
+  await assert.rejects(
+    prepareKitEnvironment(target, manifestSha256, env, fixtureDocker().run),
+    /already exists/,
+  );
+  assert.equal(await readFile(env, "utf8"), "previous fixture");
+});

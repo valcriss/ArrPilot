@@ -3,6 +3,7 @@ set -euo pipefail
 
 export ARRPILOT_LOCAL_SERVER_IMAGE=${1:-arrpilot-local:smoke}
 export ARRPILOT_LOCAL_INIT_IMAGE=${2:-arrpilot-local:init}
+prepared_env=${3:-}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
 if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
@@ -47,9 +48,13 @@ cd "$scratch/standalone"
 tar -xf "$scratch/kit.tar"
 test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example'
 test ! -e .git && test ! -e Dockerfile
-printf 'ARRPILOT_KIT_SERVER_REPOSITORY=%s\nARRPILOT_KIT_SERVER_TAG=%s\nARRPILOT_KIT_INIT_REPOSITORY=%s\nARRPILOT_KIT_INIT_TAG=%s\n' \
-  "${ARRPILOT_LOCAL_SERVER_IMAGE%:*}" "${ARRPILOT_LOCAL_SERVER_IMAGE##*:}" \
-  "${ARRPILOT_LOCAL_INIT_IMAGE%:*}" "${ARRPILOT_LOCAL_INIT_IMAGE##*:}" > images.env
+if [[ -n "$prepared_env" ]]; then
+  cp -- "$prepared_env" images.env
+else
+  printf 'ARRPILOT_KIT_SERVER_REPOSITORY=%s\nARRPILOT_KIT_SERVER_TAG=%s\nARRPILOT_KIT_INIT_REPOSITORY=%s\nARRPILOT_KIT_INIT_TAG=%s\n' \
+    "${ARRPILOT_LOCAL_SERVER_IMAGE%:*}" "${ARRPILOT_LOCAL_SERVER_IMAGE##*:}" \
+    "${ARRPILOT_LOCAL_INIT_IMAGE%:*}" "${ARRPILOT_LOCAL_INIT_IMAGE##*:}" > images.env
+fi
 compose_clean=(env -u ARRPILOT_KIT_SERVER_REPOSITORY -u ARRPILOT_KIT_SERVER_TAG \
   -u ARRPILOT_KIT_INIT_REPOSITORY -u ARRPILOT_KIT_INIT_TAG \
   -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES -u COMPOSE_PROJECT_NAME \
