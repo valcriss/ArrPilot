@@ -19,6 +19,7 @@ import {
 } from "./demo-series-client";
 import { DemoSeasonScopeForm } from "./demo-season-scope-form";
 import { DemoEpisodeScopeForm } from "./demo-episode-scope-form";
+import { DemoSeriesMonitoringActivation } from "./demo-series-monitoring-activation";
 import { DemoSeriesMonitoringPause } from "./demo-series-monitoring-pause";
 import { DemoSeriesBatchPanel } from "./demo-series-batch-panel";
 import { DemoSeriesSettingsForm } from "./demo-series-settings-form";
@@ -461,6 +462,9 @@ function ExactSeasons({
             selection={selection}
             expectedMonitored={expectedMonitored}
           />
+          {!expectedMonitored && (
+            <DemoSeriesMonitoringActivation t={t} selection={selection} />
+          )}
           {result.observation === "observed" && (
             <button
               type="button"

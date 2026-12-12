@@ -19,6 +19,14 @@ test("fixture routes gate page and data, validate origin and promote credentials
     token === session ? { userId: "fixture" } : null,
   );
   const dataset = vi.fn(() => ({ series: [] }));
+  const expectedActivation = {
+    state: "preview",
+    phase: "activated",
+    observedMonitored: false,
+    simulatedMonitored: true,
+  } as const;
+  const readActivation = vi.fn(async () => expectedActivation);
+
   let handle: ReturnType<typeof createLocalWebLoginRoutes>;
   const server = createServer(
     (request, response) => void handle(request, response),
@@ -40,6 +48,7 @@ test("fixture routes gate page and data, validate origin and promote credentials
       },
       resolveSession: identity,
       readSeries: dataset,
+      readSeriesActivation: readActivation,
       page: {
         html: "<h1>Fixture</h1>",
         assets: new Map([
@@ -138,6 +147,57 @@ test("fixture routes gate page and data, validate origin and promote credentials
         })
       ).status,
     ).toBe(204);
+    const activation = {
+      source: "sonarr-east",
+      seriesId: 44,
+      title: "Test",
+      year: 2020,
+      expectedMonitored: false,
+      activatesOn: "2026-12-12",
+      simulatedDay: "2026-12-12",
+    };
+    const activationUrl =
+      origin + "/api/v1/demo/library/series-activation-preview";
+    const preview = (value: unknown, headers: HeadersInit = {}) =>
+      fetch(activationUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          cookie: authenticated,
+          ...headers,
+        },
+        body: JSON.stringify(value),
+      });
+    expect((await fetch(activationUrl)).status).toBe(404);
+    expect((await preview(activation, { cookie: pending })).status).toBe(401);
+    expect(
+      (await preview(activation, { origin: "http://other.example.test" }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await preview({ ...activation, expectedMonitored: true })).status,
+    ).toBe(400);
+    expect(
+      (await preview({ ...activation, title: "x".repeat(2200) })).status,
+    ).toBe(413);
+    identity
+      .mockResolvedValueOnce({ userId: "fixture" })
+      .mockResolvedValueOnce(null);
+    expect((await preview(activation)).status).toBe(401);
+    expect(readActivation).not.toHaveBeenCalled();
+    const projection = await preview(activation);
+    expect(projection.status).toBe(200);
+    expect(projection.headers.get("cache-control")).toBe("no-store");
+    expect(await projection.json()).toEqual(expectedActivation);
+    expect(readActivation).toHaveBeenCalledExactlyOnceWith(
+      "fixture",
+      activation,
+    );
+    expect(
+      (await fetch(origin + "/api/v1/demo/library/series-pause-preview"))
+        .status,
+    ).toBe(404);
     expect((await fetch(origin + "/not-mounted")).status).toBe(404);
   } finally {
     await new Promise<void>((done, fail) =>

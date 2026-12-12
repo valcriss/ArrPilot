@@ -1,4 +1,7 @@
-import { demoSeriesPauseInput } from "./demo-series-pause-schema.js";
+import {
+  demoSeriesPauseInput,
+  demoSeriesActivationInput,
+} from "./demo-series-pause-schema.js";
 import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
 import type { DemoSeriesSettingsReader } from "../application/demo-series-settings.js";
 import {
@@ -44,6 +47,9 @@ import {
   demoMonitoringSummaryPath,
   demoMonitoringEvidencePath,
   demoSeriesPausePath,
+  demoSeriesActivationPath,
+  type DemoSeriesActivationRequest,
+  type DemoSeriesActivationResult,
   type DemoSeriesPauseRequest,
   type DemoSeriesPauseResult,
   type DemoMonitoringEvidence,
@@ -378,6 +384,10 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    readSeriesActivation?: (
+      userId: string,
+      request: DemoSeriesActivationRequest,
+    ) => Promise<DemoSeriesActivationResult | null>;
     readSeriesPause?: (
       userId: string,
       request: DemoSeriesPauseRequest,
@@ -456,6 +466,7 @@ export function createLocalWebLoginRoutes(
     readMonitoringSummary,
     readMonitoringEvidence,
     readSeriesPause,
+    readSeriesActivation,
     readReleasePage,
     drafts,
     fixtureObserverAccess,
@@ -1267,27 +1278,38 @@ export function createLocalWebLoginRoutes(
             .end(page.html);
         }
       }
-      if (request.url === demoSeriesPausePath) {
-        if (request.method !== "POST" || !readSeriesPause)
-          return reply(response, 404);
-        if (!allowsMutation(request)) return reply(response, 403);
-        const token = cookies.read("session", request.rawHeaders);
-        if (token === null || (await resolveSession(token)) === null)
-          return reply(response, 401);
-        const body = await readBoundedLocalJson(
-          request.rawHeaders,
-          request,
-          2048,
-          demoSeriesPauseInput,
-        );
-        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
-        if (response.destroyed) return;
-        const session = await resolveSession(token);
-        if (session === null) return reply(response, 401);
-        const result = await readSeriesPause(session.userId, body.value);
-        return result === null
-          ? reply(response, 404)
-          : reply(response, 200, undefined, result);
+      if (
+        request.url === demoSeriesPausePath ||
+        request.url === demoSeriesActivationPath
+      ) {
+        async function preview<T>(
+          schema: z.ZodType<T>,
+          reader:
+            ((userId: string, args: T) => Promise<object | null>) | undefined,
+        ) {
+          if (request.method !== "POST" || !reader) return reply(response, 404);
+          if (!allowsMutation(request)) return reply(response, 403);
+          const token = cookies.read("session", request.rawHeaders);
+          if (token === null || (await resolveSession(token)) === null)
+            return reply(response, 401);
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            2048,
+            schema,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const session = await resolveSession(token);
+          if (session === null) return reply(response, 401);
+          const result = await reader(session.userId, body.value);
+          return result === null
+            ? reply(response, 404)
+            : reply(response, 200, undefined, result);
+        }
+        return request.url === demoSeriesActivationPath
+          ? preview(demoSeriesActivationInput, readSeriesActivation)
+          : preview(demoSeriesPauseInput, readSeriesPause);
       }
       if (request.url === demoSeriesBatchReviewPath) {
         if (request.method !== "POST" || !readSeriesSettings || !readLibrary)

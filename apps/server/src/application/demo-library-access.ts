@@ -4,6 +4,8 @@ import {
   summarizeDemoMonitoring,
   projectDemoMonitoringEvidence,
   projectDemoSeriesPause,
+  projectDemoSeriesActivation,
+  type DemoSeriesActivationRequest,
   type DemoSeriesPauseRequest,
   projectDemoSeriesSeasons,
   projectDemoSeriesEpisodes,
@@ -98,6 +100,15 @@ export function createDemoLibraryAccess({
   return {
     libraryFor,
     observationFor,
+    async seriesActivationFor(
+      userId: string,
+      request: DemoSeriesActivationRequest,
+    ) {
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoSeriesActivation(observation, request);
+    },
     async seriesPauseFor(userId: string, request: DemoSeriesPauseRequest) {
       const observation = await observationFor(userId);
       return observation === null

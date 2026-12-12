@@ -1,4 +1,10 @@
 export default {
+  demoActivationAfter: "À partir de l’activation simulée.",
+  demoActivationBefore: "Avant l’activation simulée.",
+  demoActivationIntro:
+    "Lecture seule. Choisis deux dates UTC. Le suivi des saisons et des épisodes ne change pas et aucune recherche ne démarre.",
+  demoActivationDay: "Jour d’activation",
+  demoActivationOpen: "Simuler une activation du suivi",
   demoPauseQualityReached:
     "Reprise simulée : tous les fichiers choisis atteignent le seuil de qualité du profil.",
   demoPauseWaitingForQuality:

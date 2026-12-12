@@ -1,5 +1,7 @@
 import {
   demoSeriesPausePhases,
+  demoSeriesActivationPhases,
+  validDemoSeriesActivationChoice,
   validDemoSeriesPauseChoice,
   validDemoPauseEpisodeSelection,
   maxDemoEpisodeChoice,
@@ -39,4 +41,23 @@ export const demoSeriesPauseOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable") }),
   z.strictObject({ state: z.literal("unknown-episode") }),
   z.strictObject({ state: z.literal("unknown-quality") }),
+]);
+
+export const demoSeriesActivationInput = demoSeriesSelectionSchema
+  .extend({
+    activatesOn: z.iso.date(),
+    simulatedDay: z.iso.date(),
+    expectedMonitored: z.literal(false),
+  })
+  .refine(validDemoSeriesActivationChoice);
+
+export const demoSeriesActivationOutput = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("preview"),
+    phase: z.enum(demoSeriesActivationPhases),
+    observedMonitored: z.literal(false),
+    simulatedMonitored: z.boolean(),
+  }),
+  z.strictObject({ state: z.literal("conflict") }),
+  z.strictObject({ state: z.literal("unavailable") }),
 ]);
