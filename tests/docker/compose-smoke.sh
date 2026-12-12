@@ -20,7 +20,11 @@ docker compose version
 docker image inspect "$ARRPILOT_LOCAL_SERVER_IMAGE" "$ARRPILOT_LOCAL_INIT_IMAGE" >/dev/null
 
 scratch=$(mktemp -d)
-trap 'rmdir "$scratch"' EXIT
+remove_scratch() {
+  rm -f -- "$scratch/base.json" "$scratch/overlay.json"
+  rmdir -- "$scratch"
+}
+trap remove_scratch EXIT
 suffix=$(basename "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
 project="arrpilot-compose-$suffix"
 volume="${project}_fixture-data"
@@ -42,8 +46,10 @@ fi
 
 # Check the actual Compose renderer both with and without the CI overlay
 # before a cleanup trap can act on anything described by these files.
-"${base[@]}" --profile maintenance config --format json | node "$here/compose-contract.mjs" "$project" base
-"${compose[@]}" --profile maintenance config --format json | node "$here/compose-contract.mjs" "$project" overlay
+"${base[@]}" --profile maintenance config --format json > "$scratch/base.json"
+node "$here/compose-contract.mjs" "$project" base "$scratch/base.json"
+"${compose[@]}" --profile maintenance config --format json > "$scratch/overlay.json"
+node "$here/compose-contract.mjs" "$project" overlay "$scratch/overlay.json"
 test "$("${base[@]}" config --services)" = server
 
 cleanup() {
@@ -58,7 +64,7 @@ cleanup() {
     echo "The Compose smoke project was not fully removed." >&2
     status=1
   fi
-  rmdir "$scratch"
+  remove_scratch
   exit "$status"
 }
 trap cleanup EXIT

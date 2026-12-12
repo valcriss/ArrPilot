@@ -4,10 +4,13 @@ import { resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 
-const [project, mode] = process.argv.slice(2);
+const [project, mode, renderedFile] = process.argv.slice(2);
 assert.match(project, /^arrpilot-compose-[a-z0-9]+$/);
 assert.ok(mode === "base" || mode === "overlay");
-const model = JSON.parse(readFileSync(0, "utf8"));
+assert.ok(renderedFile, "Expected a completed Compose rendering file");
+// The CI shell may create a nonblocking stdin pipe; use the complete file
+// rather than performing a synchronous read on an inherited descriptor.
+const model = JSON.parse(readFileSync(renderedFile, "utf8"));
 assert.equal(model.name, project);
 assert.deepEqual(Object.keys(model.services).sort(), ["first-run", "server"]);
 assert.deepEqual(Object.keys(model.volumes), ["fixture-data"]);
