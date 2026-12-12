@@ -1,3 +1,9 @@
+import {
+  projectDemoMonitoringAiring,
+  readDemoMonitoringAiring,
+  type DemoMonitoringAiring,
+  type DemoMonitoringAiringContext,
+} from "./demo-monitoring-airing.js";
 import { demoSourceIdPattern } from "./demo-library.js";
 import {
   demoEpisodePositionKey,
@@ -27,17 +33,24 @@ export type DemoMonitoringEvidence = {
   source: string;
   state: State;
   rows: EvidenceRow[];
+  airedMissing?: DemoMonitoringAiring;
 };
 
 /** A factual discrepancy on observed positions, never an instruction to act. */
 export function projectDemoMonitoringEvidence(
   snapshot: DemoSeriesSnapshot,
   source: string,
+  airing?: DemoMonitoringAiringContext,
 ): DemoMonitoringEvidence | null {
   const match = snapshot.library.sources.find(({ id }) => id === source);
   if (match?.kind !== "sonarr") return null;
+  const aired =
+    airing === undefined
+      ? undefined
+      : projectDemoMonitoringAiring(snapshot, source, airing);
+  const additional = aired === undefined ? {} : { airedMissing: aired };
   if (match.status === "unavailable")
-    return { source, state: "unavailable", rows: [] };
+    return { source, state: "unavailable", rows: [], ...additional };
 
   let checked = 0;
   let unknown = 0;
@@ -73,6 +86,7 @@ export function projectDemoMonitoringEvidence(
     state:
       unknown === 0 ? "observed" : checked === 0 ? "unavailable" : "partial",
     rows,
+    ...additional,
   };
 }
 
@@ -143,5 +157,15 @@ export function readDemoMonitoringEvidence(
     }
     result.push({ series, reason, positions });
   }
-  return { source: expected, state, rows: result };
+  const aired =
+    value.airedMissing === undefined
+      ? undefined
+      : readDemoMonitoringAiring(value.airedMissing);
+  if (aired === null) return null;
+  return {
+    source: expected,
+    state,
+    rows: result,
+    ...(aired === undefined ? {} : { airedMissing: aired }),
+  };
 }

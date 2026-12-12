@@ -1,4 +1,15 @@
 export default {
+  demoMonitoringAiringTitle:
+    "Épisodes sans fichier et non suivis, à date de diffusion passée",
+  demoMonitoringAiringNote:
+    "Dates déclarées par Sonarr, vérifiées au {{title}}. Épisodes spéciaux et transferts en cours exclus.",
+  demoMonitoringAiringUnavailable:
+    "Impossible de vérifier les dates, les épisodes ou la file de transfert.",
+  demoMonitoringAiringPartial:
+    "Lecture partielle : certaines preuves de diffusion ou de catalogue manquent.",
+  demoMonitoringAiringNone:
+    "Aucun épisode ne réunit ces critères parmi les données vérifiées.",
+
   demoMonitoringEvidenceOpen: "Vérifier les écarts de suivi",
   demoMonitoringEvidenceUnavailable:
     "Impossible de vérifier les écarts pour cette source.",

@@ -370,6 +370,7 @@ async function serveFixture({
       throw new Error("Demo database unavailable");
     release = lease.release;
     const access = createDemoLibraryAccess({
+      monitoringAsOf: "2026-12-09",
       getScope: async (userId) => {
         const ids = await lease.readArrReadScope(userId);
         return ids === null ? null : new Set(ids);

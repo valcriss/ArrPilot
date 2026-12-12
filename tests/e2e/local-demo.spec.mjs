@@ -2521,10 +2521,40 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await eastMonitoring
       .getByText("Vérifier les écarts de suivi", { exact: true })
       .click();
-    await expect(eastMonitoring.getByRole("listitem")).toContainText(
-      "Latitude Zéro (2022) · #44",
+    const eastDisabled = eastMonitoring
+      .getByRole("listitem")
+      .filter({ hasText: "Latitude Zéro" });
+    await expect(eastDisabled).toContainText("Latitude Zéro (2022) · #44");
+    await expect(eastDisabled).toContainText("S01E01");
+    const eastAiring = eastMonitoring.getByRole("region", {
+      name: "Épisodes sans fichier et non suivis, à date de diffusion passée",
+    });
+    await expect(eastAiring.getByRole("listitem")).toContainText(
+      "Les Archives de l’Est (2023) · #21",
     );
-    await expect(eastMonitoring.getByRole("listitem")).toContainText("S01E01");
+    await expect(eastAiring.getByRole("listitem")).toContainText(
+      "S01E05 · 2026-12-08",
+    );
+    const eastEvidence = await (await observed.get(eastEvidenceUrl)).json();
+    expect(eastEvidence.airedMissing).toMatchObject({
+      asOf: "2026-12-09",
+      rows: [
+        {
+          series: { id: 21 },
+          positions: [{ season: 1, episode: 5, airedOn: "2026-12-08" }],
+        },
+      ],
+    });
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          evidenceCall("sonarr-east"),
+          574,
+          observer.mcpToken,
+        )
+      ).result.structuredContent,
+    ).toEqual(eastEvidence);
     await updateAccess("Sonarr Est", false);
     expect((await observed.get(eastEvidenceUrl)).status()).toBe(404);
     expect(

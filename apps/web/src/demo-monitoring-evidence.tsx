@@ -42,14 +42,16 @@ function EvidenceRead({ source, t }: { source: string; t: Copy }) {
 
   if (state === undefined)
     return <p role="status">{t("demoMonitoringLoading")}</p>;
-  if (state === null || state.state === "unavailable")
+  if (state === null)
     return <p role="status">{t("demoMonitoringEvidenceUnavailable")}</p>;
   return (
     <div>
       {state.state === "partial" && (
         <p role="status">{t("demoMonitoringEvidencePartial")}</p>
       )}
-      {state.rows.length === 0 ? (
+      {state.state === "unavailable" ? (
+        <p role="status">{t("demoMonitoringEvidenceUnavailable")}</p>
+      ) : state.rows.length === 0 ? (
         <p>{t("demoMonitoringEvidenceNone")}</p>
       ) : (
         <>
@@ -75,6 +77,45 @@ function EvidenceRead({ source, t }: { source: string; t: Copy }) {
             ))}
           </ul>
         </>
+      )}
+      {state.airedMissing !== undefined && (
+        <section aria-label={t("demoMonitoringAiringTitle")}>
+          <h5>{t("demoMonitoringAiringTitle")}</h5>
+          <p>
+            {t("demoMonitoringAiringNote", { title: state.airedMissing.asOf })}
+          </p>
+          {state.airedMissing.state === "unavailable" ? (
+            <p>{t("demoMonitoringAiringUnavailable")}</p>
+          ) : (
+            <>
+              {state.airedMissing.state === "partial" && (
+                <p>{t("demoMonitoringAiringPartial")}</p>
+              )}
+              {state.airedMissing.rows.length === 0 ? (
+                <p>{t("demoMonitoringAiringNone")}</p>
+              ) : (
+                <ul className="demo-monitoring-evidence">
+                  {state.airedMissing.rows.map(({ series, positions }) => (
+                    <li key={series.id}>
+                      <strong>
+                        {series.title} ({series.year}) · #{series.id}
+                      </strong>
+                      {positions.map(({ season, episode, airedOn }) => (
+                        <span key={season + ":" + episode}>
+                          {"S" +
+                            String(season).padStart(2, "0") +
+                            "E" +
+                            String(episode).padStart(2, "0")}
+                          {" · " + airedOn}
+                        </span>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </section>
       )}
     </div>
   );

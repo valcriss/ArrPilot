@@ -79,3 +79,10 @@ Le résultat identifie la série de la source choisie et les positions observée
 sans déduire d’état pour les autres épisodes. Si certaines preuves manquent, il
 signale une vérification partielle ou indisponible. Ce contrôle n’active ni le
 suivi, ni une recherche, ni une règle.
+
+La même lecture distingue les épisodes ordinaires explicitement non suivis
+et sans fichier dont la date de diffusion déclarée précède le jour de référence
+de la démo. Elle exige une file observée pour la source et écarte les transferts
+en cours. La date déclarée, affichée pour chaque position, ne prouve pas une
+diffusion effective ; un épisode daté du jour même, sans date valide ou sans
+preuve applicable ne figure pas dans ces résultats.

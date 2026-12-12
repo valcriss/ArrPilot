@@ -102,7 +102,7 @@ const episodesBySeries = new Map([
         airDateUtc: "2026-02-28T00:00:00Z",
       }),
       episode(21, 4),
-      episode(21, 5, { monitored: false }),
+      episode(21, 5, { monitored: false, airDate: "2026-12-08" }),
       episode(21, 6, { hasFile: true }),
       episode(21, 7, {
         airDate: undefined,

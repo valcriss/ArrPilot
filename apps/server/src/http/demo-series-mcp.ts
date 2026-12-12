@@ -818,11 +818,35 @@ export function createDemoSeriesMcpHandler(
         "get_monitoring_recommendations",
         {
           description:
-            "On request, explain one proven monitoring discrepancy in an authorized synthetic Sonarr source: configured episodes in an inactive series. Review the evidence only; never change settings or start a search.",
+            "On request, explain observed monitoring discrepancies in one authorized synthetic Sonarr source: configured episodes in an inactive series and separately previously dated, missing, explicitly unmonitored episodes with an observed queue. Review the evidence only; never change settings or start a search.",
           inputSchema: z.strictObject({ source: sourceId }),
           outputSchema: z.strictObject({
             source: sourceId,
             state: z.enum(demoMonitoringEvidenceStates),
+            airedMissing: z
+              .strictObject({
+                asOf: z.iso.date(),
+                state: z.enum(demoMonitoringEvidenceStates),
+                rows: z
+                  .array(
+                    z.strictObject({
+                      series: mediaRow,
+                      positions: z
+                        .array(
+                          z.strictObject({
+                            season: z.int().min(1).max(9999),
+                            episode: z.int().min(1).max(9999),
+                            airedOn: z.iso.date(),
+                          }),
+                        )
+                        .min(1)
+                        .max(maxDemoEpisodesPerSource),
+                    }),
+                  )
+                  .max(20),
+              })
+              .optional(),
+
             rows: z
               .array(
                 z.strictObject({
