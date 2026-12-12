@@ -8,6 +8,7 @@ import {
   createVerifiedArrFixtureCatalogue,
   createVerifiedArrStatus,
 } from "../dist/application/verified-arr-status.js";
+import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
 
 import { makeFixtureCertificate, sendOnFixture } from "./arr-tls-fixture.mjs";
@@ -174,4 +175,52 @@ test("actual TLS validates the fixture CA and identity before releasing any HTTP
     identity + ":" + port,
     "fixture-only-key",
   ]);
+});
+
+test("two verified HTTPS fixtures expose disjoint catalogues and credentials", async (t) => {
+  const sonarr = await startArrHttpsDraftFixture("sonarr");
+  t.after(sonarr.close);
+  const radarr = await startArrHttpsDraftFixture("radarr");
+  t.after(radarr.close);
+  assert.notEqual(sonarr.baseUrl, radarr.baseUrl);
+  assert.notEqual(sonarr.apiKey, radarr.apiKey);
+  const s = sonarr.bind("fixture-sonarr");
+  const r = radarr.bind("fixture-radarr");
+  const permit = () => ({
+    signal: globalThis.AbortSignal.timeout(2000),
+    canContinue: async () => true,
+  });
+  assert.equal((await s.readStatus(permit())).version, s.pinnedVersion);
+  assert.equal((await r.readStatus(permit())).version, r.pinnedVersion);
+  assert.deepEqual(await s.readCatalogue(permit()), {
+    kind: "sonarr",
+    library: {
+      series: [{ id: 21, title: "Série fictive", year: 2024, monitored: true }],
+    },
+  });
+  const expected = {
+    kind: "radarr",
+    library: {
+      movies: [
+        {
+          id: 21,
+          title: "Film fictif",
+          year: 2025,
+          monitored: true,
+          hasFile: false,
+        },
+      ],
+    },
+  };
+  assert.deepEqual(await r.readCatalogue(permit()), expected);
+  const initial = sonarr.countReads();
+  sonarr.setTrust(false);
+  assert.equal(sonarr.revision(), 1);
+  assert.equal(await s.readCatalogue(permit()), null);
+  assert.deepEqual(sonarr.countReads(), initial);
+  assert.deepEqual(await r.readCatalogue(permit()), expected);
+  assert.equal(radarr.revision(), 0);
+  sonarr.setTrust(true);
+  assert.equal((await s.readCatalogue(permit())).kind, "sonarr");
+  assert.equal(sonarr.revision(), 2);
 });

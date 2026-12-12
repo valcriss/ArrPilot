@@ -406,7 +406,7 @@ function attachDraftKey(row, item) {
   localForm.append(hint, label, save, cancel);
   row.append(document.createElement("br"), button, localForm);
 }
-function attachFixtureLibraryPreview(row) {
+function attachFixtureLibraryPreview(row, path = "${fixtureDraftLibraryPath}") {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Tester le brouillon et afficher sa bibliothèque";
@@ -422,7 +422,7 @@ function attachFixtureLibraryPreview(row) {
     list.hidden = true;
     status.textContent = "Vérification du brouillon sur le serveur de test…";
     try {
-      const validation = await fetch("${fixtureDraftLibraryPath}", {
+      const validation = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
         body: "{}",
@@ -434,7 +434,7 @@ function attachFixtureLibraryPreview(row) {
         return;
       }
       if (verified.state !== "validated") throw new Error("unavailable");
-      const response = await fetch("${fixtureDraftLibraryPath}", { cache: "no-store" });
+      const response = await fetch(path, { cache: "no-store" });
       if (!response.ok) throw new Error("unavailable");
       const result = await response.json();
       if (result.state === "not-validated") {
@@ -462,7 +462,7 @@ function attachFixtureLibraryPreview(row) {
   });
   row.append(document.createElement("br"), button, status, list);
 }
-function attachFixturePublication(row) {
+function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") {
   let locale = "fr";
   try {
     if (localStorage.getItem("arrpilot.preview.locale") === "en") locale = "en";
@@ -492,7 +492,7 @@ function attachFixturePublication(row) {
       busy = true;
       for (const control of buttons) control.disabled = true;
       try {
-        const response = await fetch("${fixtureDraftPublicationPath}", {
+        const response = await fetch(path, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
           body: JSON.stringify({ action, expectedGeneration: generation }),
@@ -538,7 +538,7 @@ function attachFixturePublication(row) {
         : copy.private;
   }
   async function refresh() {
-    const response = await fetch("${fixtureDraftPublicationPath}", { cache: "no-store" });
+    const response = await fetch(path, { cache: "no-store" });
     if (!response.ok) throw new Error("unavailable");
     show(await response.json());
   }
@@ -588,6 +588,10 @@ async function load() {
     if (item.id === payload.fixtureDraftPreviewId) {
       attachFixtureLibraryPreview(row);
       if (payload.fixtureDraftPublicationAvailable) attachFixturePublication(row);
+    } else if (payload.fixtureDraftMemberIds?.includes(item.id)) {
+      const fixturePath = "${localArrDraftApiPath}/" + encodeURIComponent(item.id);
+      attachFixtureLibraryPreview(row, fixturePath + "/library-preview");
+      attachFixturePublication(row, fixturePath + "/library-publication");
     }
     if (payload.canCheckDemoReadiness) {
       const controls = document.createElement("div");

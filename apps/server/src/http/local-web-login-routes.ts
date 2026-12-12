@@ -351,6 +351,31 @@ const publicationAction = z.strictObject({
 });
 
 /** Opt-in IPv4 loopback fixture routes only. Never mount on normal startup. */
+type FixtureDraftPublication = Pick<
+  ReturnType<typeof createIsolatedArrPublication>,
+  "inspect" | "change"
+>;
+
+type FixtureDraftPreview = Readonly<{
+  draftId: string;
+  validate: (
+    userId: string,
+  ) => Promise<
+    | Readonly<{ state: "not-validated" | "unavailable" }>
+    | Readonly<{ state: "validated"; sourceId: string }>
+  >;
+  read: (
+    userId: string,
+  ) => Promise<
+    | Readonly<{ state: "not-validated" | "unavailable" }>
+    | Readonly<{ state: "available"; library: DemoLibraryResult }>
+  >;
+}>;
+
+type FixtureDraftMember = FixtureDraftPreview & {
+  publication: FixtureDraftPublication;
+};
+
 export function createLocalWebLoginRoutes(
   options: Readonly<{
     port: number;
@@ -372,25 +397,9 @@ export function createLocalWebLoginRoutes(
     readWorks?: (
       userId: string,
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
-    fixtureDraftPublication?: Pick<
-      ReturnType<typeof createIsolatedArrPublication>,
-      "inspect" | "change"
-    >;
-    fixtureDraftPreview?: Readonly<{
-      draftId: string;
-      validate: (
-        userId: string,
-      ) => Promise<
-        | Readonly<{ state: "not-validated" | "unavailable" }>
-        | Readonly<{ state: "validated"; sourceId: string }>
-      >;
-      read: (
-        userId: string,
-      ) => Promise<
-        | Readonly<{ state: "not-validated" | "unavailable" }>
-        | Readonly<{ state: "available"; library: DemoLibraryResult }>
-      >;
-    }>;
+    fixtureDraftPublication?: FixtureDraftPublication;
+    fixtureDraftPreview?: FixtureDraftPreview;
+    fixtureDraftMembers?: readonly FixtureDraftMember[];
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
       rename?: (
@@ -545,6 +554,7 @@ export function createLocalWebLoginRoutes(
     drafts,
     fixtureDraftPreview,
     fixtureDraftPublication,
+    fixtureDraftMembers,
     fixtureObserverAccess,
     fixtureHealth,
     readFixtureDestinationReferences,
@@ -555,6 +565,23 @@ export function createLocalWebLoginRoutes(
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid demo port");
   const authority = "127.0.0.1:" + port;
+  const memberPreviews = new Map<string, FixtureDraftPreview>();
+  const memberPublications = new Map<string, FixtureDraftPublication>();
+  const memberIds = new Set<string>();
+  for (const member of fixtureDraftMembers ?? []) {
+    if (
+      memberIds.size >= 4 ||
+      !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(
+        member.draftId,
+      ) ||
+      memberIds.has(member.draftId)
+    )
+      throw new Error("Invalid isolated fixture draft routes");
+    memberIds.add(member.draftId);
+    const path = localArrDraftApiPath + "/" + member.draftId;
+    memberPreviews.set(path + "/library-preview", member);
+    memberPublications.set(path + "/library-publication", member.publication);
+  }
   const allowsMutation = createWebAuthOriginPolicy({
     origin: "http://" + authority,
     transport: "loopback-development",
@@ -977,10 +1004,13 @@ export function createLocalWebLoginRoutes(
             : 409,
         );
       }
-      if (request.url === fixtureDraftPublicationPath) {
+      const selectedPublication =
+        request.url === fixtureDraftPublicationPath
+          ? fixtureDraftPreview && fixtureDraftPublication
+          : memberPublications.get(request.url ?? "");
+      if (request.url === fixtureDraftPublicationPath || selectedPublication) {
         if (
-          !fixtureDraftPreview ||
-          !fixtureDraftPublication ||
+          !selectedPublication ||
           (request.method !== "GET" && request.method !== "POST")
         )
           return reply(response, 404);
@@ -1009,12 +1039,12 @@ export function createLocalWebLoginRoutes(
         const session = await resolveSession(token);
         if (session === null) return reply(response, 401);
         const result = action
-          ? await fixtureDraftPublication.change(
+          ? await selectedPublication.change(
               session.userId,
               action.action,
               action.expectedGeneration,
             )
-          : await fixtureDraftPublication.inspect(session.userId);
+          : await selectedPublication.inspect(session.userId);
         if ((await resolveSession(token))?.userId !== session.userId)
           return reply(response, 401);
         if (result.state === "forbidden") return reply(response, 403);
@@ -1026,10 +1056,14 @@ export function createLocalWebLoginRoutes(
           result,
         );
       }
-      if (request.url === fixtureDraftLibraryPath) {
+      const selectedPreview =
+        request.url === fixtureDraftLibraryPath
+          ? fixtureDraftPreview
+          : memberPreviews.get(request.url ?? "");
+      if (request.url === fixtureDraftLibraryPath || selectedPreview) {
         if (
           !drafts ||
-          !fixtureDraftPreview ||
+          !selectedPreview ||
           (request.method !== "GET" && request.method !== "POST")
         )
           return reply(response, 404);
@@ -1060,8 +1094,8 @@ export function createLocalWebLoginRoutes(
           return reply(response, 403);
         if (response.destroyed) return;
         const result = mutating
-          ? await fixtureDraftPreview.validate(session.userId)
-          : await fixtureDraftPreview.read(session.userId);
+          ? await selectedPreview.validate(session.userId)
+          : await selectedPreview.read(session.userId);
         if ((await resolveSession(token))?.userId !== session.userId)
           return reply(response, 401);
         return reply(response, 200, undefined, result);
@@ -1186,6 +1220,9 @@ export function createLocalWebLoginRoutes(
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
+            ...(memberIds.size > 0
+              ? { fixtureDraftMemberIds: [...memberIds] }
+              : {}),
             ...(fixtureDraftPreview
               ? {
                   fixtureDraftPreviewId: fixtureDraftPreview.draftId,
