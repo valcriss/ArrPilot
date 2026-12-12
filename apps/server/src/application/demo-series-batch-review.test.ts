@@ -1,15 +1,13 @@
 import { expect, test, vi } from "vitest";
 import {
   previewDemoSeriesSettings,
+  maxDemoSeriesReviewBatch,
+  validDemoSeriesReviewBatch,
   type DemoLibraryResult,
   type DemoSeriesSelection,
   type DemoSeriesSettingsChoice,
 } from "@arrpilot/core";
-import {
-  maxDemoSeriesReviewBatch,
-  reviewDemoSeriesBatch,
-  validDemoSeriesReviewBatch,
-} from "./demo-series-batch-review.js";
+import { reviewDemoSeriesBatch } from "./demo-series-batch-review.js";
 import {
   demoSeriesBatchReviewInput,
   demoSeriesBatchReviewOutput,

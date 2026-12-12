@@ -1084,6 +1084,61 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ],
     });
     expect(batchReviewed.rows[1]).toEqual({ index: 1, state: "unavailable" });
+    const webBatchPath = "/api/v1/demo/library/series-batch-review";
+    const webBatchUrl = demo.url + webBatchPath;
+    const batchArguments = batchReviewCall.arguments;
+    expect(
+      (
+        await request.post(webBatchUrl, {
+          headers: { Origin: demo.url },
+          data: batchArguments,
+        })
+      ).status(),
+    ).toBe(401);
+    expect((await page.request.get(webBatchUrl)).status()).toBe(404);
+    const webBatch = await page.evaluate(
+      async ({ path, data }) => {
+        const response = await globalThis.fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify(data),
+        });
+        return {
+          status: response.status,
+          cache: response.headers.get("cache-control"),
+          result: await response.json(),
+        };
+      },
+      { path: webBatchPath, data: batchArguments },
+    );
+    expect(webBatch).toEqual({
+      status: 200,
+      cache: "no-store",
+      result: batchReviewed,
+    });
+    for (const [headers, data, status] of [
+      [{ Origin: "https://example.invalid" }, batchArguments, 403],
+      [{}, batchArguments, 403],
+      [
+        { Origin: demo.url },
+        { items: [reviewCall.arguments, intentReviewCall.arguments] },
+        400,
+      ],
+      [
+        { Origin: demo.url, "Content-Type": "text/plain" },
+        JSON.stringify(batchArguments),
+        415,
+      ],
+      [
+        { Origin: demo.url, "Content-Type": "application/json" },
+        " ".repeat(24 * 1024 + 1),
+        413,
+      ],
+    ])
+      expect(
+        (await page.request.post(webBatchUrl, { headers, data })).status(),
+      ).toBe(status);
     const batchDuplicate = await mcp(
       "tools/call",
       {
@@ -2272,6 +2327,19 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       (await mcp("tools/call", batchReviewCall, 669, observer.mcpToken)).result
         .structuredContent,
     ).toEqual({
+      capability: "not-verified",
+      rows: [
+        { index: 0, state: "unavailable" },
+        { index: 1, state: "unavailable" },
+        { index: 2, state: "unavailable" },
+      ],
+    });
+    const hiddenBatchWeb = await observed.post(webBatchUrl, {
+      headers: { Origin: demo.url },
+      data: batchArguments,
+    });
+    expect(hiddenBatchWeb.status()).toBe(200);
+    expect(await hiddenBatchWeb.json()).toEqual({
       capability: "not-verified",
       rows: [
         { index: 0, state: "unavailable" },
