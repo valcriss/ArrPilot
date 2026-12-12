@@ -21,6 +21,7 @@ import {
 
 import { DemoMissingMediaPanel } from "./demo-missing-films-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
+import { DemoMonitoringHistoryPanel } from "./demo-monitoring-history";
 import { DemoMonitoringPanel } from "./demo-monitoring-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
 import {
@@ -500,6 +501,12 @@ export function App({
               )}
               {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
                 <DemoMonitoringPanel key={"monitoring:" + page} t={t} />
+              )}
+              {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
+                <DemoMonitoringHistoryPanel
+                  key={"monitoring-history:" + page}
+                  t={t}
+                />
               )}
               {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
                 <DemoWorksPanel

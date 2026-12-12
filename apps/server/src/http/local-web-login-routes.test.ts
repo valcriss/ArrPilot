@@ -27,6 +27,12 @@ test("fixture routes gate page and data, validate origin and promote credentials
   } as const;
   const readActivation = vi.fn(async () => expectedActivation);
 
+  const simulatedHistory = { asOf: "2026-12-12T12:00:00.000Z", events: [] };
+  const readMonitoringHistory = vi.fn(async () => simulatedHistory);
+  const readMonitoringUndo = vi.fn(
+    async () => ({ state: "unavailable" }) as const,
+  );
+
   let handle: ReturnType<typeof createLocalWebLoginRoutes>;
   const server = createServer(
     (request, response) => void handle(request, response),
@@ -49,6 +55,8 @@ test("fixture routes gate page and data, validate origin and promote credentials
       resolveSession: identity,
       readSeries: dataset,
       readSeriesActivation: readActivation,
+      readMonitoringHistory,
+      readMonitoringUndo,
       page: {
         html: "<h1>Fixture</h1>",
         assets: new Map([
@@ -198,6 +206,40 @@ test("fixture routes gate page and data, validate origin and promote credentials
       (await fetch(origin + "/api/v1/demo/library/series-pause-preview"))
         .status,
     ).toBe(404);
+    const journalUrl = origin + "/api/v1/demo/library/monitoring-history";
+    expect((await fetch(journalUrl)).status).toBe(401);
+    expect((await fetch(journalUrl, { method: "POST" })).status).toBe(404);
+    const journal = await fetch(journalUrl, {
+      headers: { cookie: authenticated },
+    });
+    expect(journal.status).toBe(200);
+    expect(await journal.json()).toEqual(simulatedHistory);
+    expect(readMonitoringHistory).toHaveBeenCalledExactlyOnceWith("fixture");
+
+    const undoUrl = origin + "/api/v1/demo/library/monitoring-undo-preview";
+    const testUndo = (body: unknown) =>
+      fetch(undoUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          cookie: authenticated,
+        },
+        body: JSON.stringify(body),
+      });
+    expect(
+      (await testUndo({ eventId: "mh-test", source: "sonarr-east" })).status,
+    ).toBe(400);
+    expect((await testUndo({ eventId: "mh-" + "x".repeat(300) })).status).toBe(
+      413,
+    );
+    expect(readMonitoringUndo).not.toHaveBeenCalled();
+    const unavailableUndo = await testUndo({ eventId: "mh-test" });
+    expect(unavailableUndo.status).toBe(200);
+    expect(await unavailableUndo.json()).toEqual({ state: "unavailable" });
+    expect(readMonitoringUndo).toHaveBeenCalledExactlyOnceWith("fixture", {
+      eventId: "mh-test",
+    });
     expect((await fetch(origin + "/not-mounted")).status).toBe(404);
   } finally {
     await new Promise<void>((done, fail) =>

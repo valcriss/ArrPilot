@@ -1,4 +1,14 @@
 import {
+  demoMonitoringHistoryOutput,
+  demoMonitoringUndoInput,
+  demoMonitoringUndoOutput,
+} from "./demo-monitoring-history-schema.js";
+import type {
+  DemoMonitoringHistory,
+  DemoMonitoringUndoPreview,
+  DemoMonitoringUndoRequest,
+} from "@arrpilot/core";
+import {
   demoSeriesPauseInput,
   demoSeriesActivationInput,
   demoSeriesMonitoringBatchInput,
@@ -779,6 +789,10 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readMonitoringHistory?: () => Promise<DemoMonitoringHistory | null>;
+    readMonitoringUndo?: (
+      request: DemoMonitoringUndoRequest,
+    ) => Promise<DemoMonitoringUndoPreview | null>;
     readMixedMonitoringBatch?: (
       request: DemoMixedMonitoringBatchRequest,
     ) => Promise<DemoSeriesMonitoringBatchResult | null>;
@@ -941,6 +955,58 @@ export function createDemoSeriesMcpHandler(
         },
         async (args) => {
           const preview = await readMixedMonitoringBatch(args);
+          if (preview === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
+          };
+        },
+      );
+    }
+    const readMonitoringHistory = fixtureCapabilities?.readMonitoringHistory;
+    if (readMonitoringHistory) {
+      server.registerTool(
+        "get_demo_monitoring_history",
+        {
+          description:
+            "Read synthetic monitoring events for sources this account may currently read. Includes fictional actor and channel, UTC date, and before/after flags. Not a log of real changes.",
+          inputSchema: z.strictObject({}),
+          outputSchema: demoMonitoringHistoryOutput,
+          annotations: {
+            title: "Read fictional monitoring history",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async () => {
+          const history = await readMonitoringHistory();
+          if (history === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(history) }],
+            structuredContent: history,
+          };
+        },
+      );
+    }
+    const readMonitoringUndo = fixtureCapabilities?.readMonitoringUndo;
+    if (readMonitoringUndo) {
+      server.registerTool(
+        "preview_demo_monitoring_undo",
+        {
+          description:
+            "Only preview a reversal of one exact fictional monitoring event from the history. Check current authorization, the 30-day simulation window, exact identity, newer events and the observed flag. Does not undo anything, affect files, cancel downloads, or schedule a change.",
+          inputSchema: demoMonitoringUndoInput,
+          outputSchema: demoMonitoringUndoOutput,
+          annotations: {
+            title: "Preview a fictional monitoring reversal",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await readMonitoringUndo(args);
           if (preview === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(preview) }],
