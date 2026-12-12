@@ -80,6 +80,7 @@ jobs:
             test-results/**/arrpilot-preview.png
             test-results/**/mcp-selection.png
             test-results/**/arrpilot-local-setup.png
+            test-results/**/arrpilot-installation-diagnostics.png
           if-no-files-found: error
           retention-days: 7
 

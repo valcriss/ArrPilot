@@ -140,6 +140,28 @@ export default {
   demoMonitoringEpisodesEffective:
     "Effectively monitored episodes (series also monitored)",
 
+  installationDiagnosticsTitle: "Installation diagnostics",
+  installationDiagnosticsNote:
+    "Read-only local demo. This does not test Sonarr or Radarr connections.",
+  installationDiagnosticsRefresh: "Refresh diagnostics",
+  installationDiagnosticsRefreshShort: "Refresh",
+  installationDiagnosticsLoading: "Checking installation…",
+  installationDiagnosticsUnavailable:
+    "Diagnostics are unavailable. Try again shortly.",
+  installationDatabase: "Local database",
+  installationDatabaseVerified: "Schema verified at startup",
+  installationWalRequired: "WAL mode required",
+  installationAdministrator: "Administrator",
+  installationSecondFactor: "Second factor",
+  installationReadiness: "Service readiness",
+  installationNotAssessed: "Not assessed",
+  installationUnchecked: "Not checked",
+  installationMissing: "Not configured",
+  installationAdminInactive: "Inactive",
+  installationPasswordRequired: "Password required",
+  installationConfigured: "Configured",
+  installationFactorPending: "Awaiting confirmation",
+  installationFactorConfirmed: "Confirmed",
   arrDraftSettings: "Configure an instance",
   radarrFixtureTitle: "Radarr demo movies",
   radarrFixtureIntro: "Browse the read-only test movies.",

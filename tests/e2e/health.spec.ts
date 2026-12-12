@@ -21,6 +21,10 @@ test("a started process is alive but cannot claim deployment readiness", async (
     ).toBe(404);
   }
 
+  expect(
+    (await page.request.get("/api/v1/demo/installation-diagnostics")).status(),
+  ).toBe(404);
+
   const ready = await page.goto("/health/ready");
   expect(ready?.status()).toBe(503);
   expect(await ready?.json()).toEqual({ status: "not_ready" });

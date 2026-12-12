@@ -1,3 +1,8 @@
+import {
+  demoInstallationDiagnosticsPath,
+  readDemoInstallationDiagnostics,
+  type DemoInstallationDiagnostics,
+} from "@arrpilot/core";
 import { demoMonitoringUndoInput } from "./demo-monitoring-history-schema.js";
 import {
   demoSeriesPauseInput,
@@ -342,6 +347,14 @@ export function createLocalWebLoginRoutes(
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
+    readInstallationDiagnostics?: (actorId: string) => Promise<
+      | Readonly<{ state: "forbidden" | "unavailable" }>
+      | Readonly<{
+          state: "available";
+          report: Omit<DemoInstallationDiagnostics, "readiness">;
+        }>
+    >;
+
     readSeries?: (userId: string) => unknown;
     readMovies?: (userId: string) => unknown;
     readLibrary?: (
@@ -477,6 +490,7 @@ export function createLocalWebLoginRoutes(
     port,
     login,
     resolveSession,
+    readInstallationDiagnostics,
     readSeries,
     readMovies,
     readLibrary,
@@ -560,6 +574,24 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (request.url === demoInstallationDiagnosticsPath) {
+        if (!readInstallationDiagnostics || request.method !== "GET")
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (!session || token === null) return reply(response, 401);
+        const result = await readInstallationDiagnostics(session.userId);
+        if (result.state === "forbidden") return reply(response, 403);
+        if (result.state !== "available") return reply(response, 503);
+        const report = readDemoInstallationDiagnostics({
+          ...result.report,
+          readiness: "not-assessed",
+        });
+        if (!report) return reply(response, 503);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        return reply(response, 200, undefined, report);
+      }
       if (
         observationReadState &&
         inboxCsrfKey &&

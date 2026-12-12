@@ -689,3 +689,92 @@ test("local draft configuration requires a live admin and a same-session CSRF to
     );
   }
 });
+
+test("installation diagnostics are opt-in, read-only, strict, and recheck the session", async () => {
+  const localLogin = {
+    beginBrowser: vi.fn(async () => null),
+    completeBrowser: vi.fn(async () => null),
+    cancelBrowser: vi.fn(async () => {}),
+  };
+  const supported = {
+    state: "available",
+    report: {
+      database: "verified",
+      administrator: "configured",
+      secondFactor: "confirmed",
+    },
+  } as const;
+  const read = vi.fn(
+    async (): Promise<
+      typeof supported | { state: "forbidden" | "unavailable" }
+    > => supported,
+  );
+  const identity = vi.fn(async (): Promise<{ userId: string } | null> => ({
+    userId: "test-admin",
+  }));
+  let handle: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void handle(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const address = server.address();
+    if (address === null || typeof address === "string")
+      throw new Error("Missing test socket");
+    const options = {
+      port: address.port,
+      login: localLogin,
+      resolveSession: identity,
+    };
+    const endpoint =
+      "http://127.0.0.1:" +
+      address.port +
+      "/api/v1/demo/installation-diagnostics";
+    const headers = { cookie: "arrpilot-dev-session=" + session };
+    const get = () => fetch(endpoint, { headers });
+    handle = createLocalWebLoginRoutes(options);
+    expect((await get()).status).toBe(404);
+
+    handle = createLocalWebLoginRoutes({
+      ...options,
+      readInstallationDiagnostics: read,
+    });
+    expect((await fetch(endpoint)).status).toBe(401);
+    expect((await fetch(endpoint, { method: "POST", headers })).status).toBe(
+      404,
+    );
+    expect(read).not.toHaveBeenCalled();
+
+    read.mockResolvedValueOnce({ state: "forbidden" });
+    expect((await get()).status).toBe(403);
+    read.mockResolvedValueOnce({ state: "unavailable" });
+    expect((await get()).status).toBe(503);
+    const unsafe = {
+      ...supported,
+      report: { ...supported.report, secret: "test-not-for-output" },
+    };
+    read.mockResolvedValueOnce(unsafe);
+    const refused = await get();
+    expect(refused.status).toBe(503);
+    expect(await refused.text()).toBe("");
+
+    identity
+      .mockResolvedValueOnce({ userId: "test-admin" })
+      .mockResolvedValueOnce(null);
+    expect((await get()).status).toBe(401);
+    const available = await get();
+    expect(available.headers.get("cache-control")).toBe("no-store");
+    expect(await available.json()).toEqual({
+      ...supported.report,
+      readiness: "not-assessed",
+    });
+    expect(read).toHaveBeenLastCalledWith("test-admin");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});

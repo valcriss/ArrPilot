@@ -14,7 +14,10 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
-import { inspectLocalInstallation } from "../src/installation-inspection.mjs";
+import {
+  inspectLocalInstallation,
+  readAdministratorInstallationUnderLease,
+} from "../src/installation-inspection.mjs";
 import { withDatabaseMaintenance } from "../src/maintenance-lock.mjs";
 import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
 import { applyMigrations } from "./prisma-fixture.mjs";
@@ -146,3 +149,37 @@ test(
     );
   },
 );
+
+test("administrator reports require a current built-in role in the same snapshot", async (t) => {
+  const { file } = await setup(t);
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  await withDatabaseMaintenance(file, async (canonical) => {
+    const db = new DatabaseSync(canonical);
+    try {
+      db.prepare(
+        `INSERT INTO user_accounts VALUES (?, ?, 1, 'administrator', CURRENT_TIMESTAMP)`,
+      ).run("admin-fixture", "diagnostic-fixture@example.invalid");
+      assert.deepEqual(
+        readAdministratorInstallationUnderLease(canonical, "admin-fixture"),
+        {
+          state: "available",
+          report: report("verified", "password-required"),
+        },
+      );
+      assert.deepEqual(
+        readAdministratorInstallationUnderLease(canonical, "other-fixture"),
+        { state: "forbidden" },
+      );
+      db.prepare(
+        "UPDATE user_accounts SET role_key = 'observer' WHERE id = ?",
+      ).run("admin-fixture");
+      assert.deepEqual(
+        readAdministratorInstallationUnderLease(canonical, "admin-fixture"),
+        { state: "forbidden" },
+      );
+    } finally {
+      db.close();
+    }
+  });
+});
