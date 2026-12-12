@@ -7,6 +7,7 @@ import {
 } from "../src/local-recovery-archive.mjs";
 import {
   createDatedRecoveryArchive,
+  preflightDatedRecoveryArchive,
   restoreDatedRecoveryArchive,
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
@@ -17,6 +18,7 @@ import { previewLocalRecoveryRetention } from "../src/local-recovery-retention.m
 const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
 const archiveDirectory = "/var/lib/arrpilot-archive/data";
 const archive = archiveDirectory + "/recovery.arrpilot";
+const recoveryKey = "/run/arrpilot-recovery/data/encryption_key";
 const [mode, ...args] = process.argv.slice(2);
 const arity = new Map([
   ["backup", 0],
@@ -24,9 +26,20 @@ const arity = new Map([
   ["restore", 0],
   ["backup-dated", 0],
   ["verify-dated", 1],
+  ["preflight-dated", 1],
   ["restore-dated", 1],
   ["retention-preview", 2],
 ]);
+
+async function loadRecoveryVault() {
+  const { loadExternalSecretEnvelope } =
+    await import("../../../apps/server/dist/infrastructure/external-encryption-key.js");
+  return loadExternalSecretEnvelope(
+    { ARRPILOT_ENCRYPTION_KEY_FILE: recoveryKey },
+    "installation-v1",
+    { privateFile: true },
+  );
+}
 
 async function run() {
   switch (mode) {
@@ -44,8 +57,19 @@ async function run() {
     case "verify-dated":
       await verifyDatedRecoveryArchive(archiveDirectory, args[0]);
       return "verified";
+    case "preflight-dated":
+      return preflightDatedRecoveryArchive(
+        archiveDirectory,
+        args[0],
+        loadRecoveryVault,
+      );
     case "restore-dated":
-      await restoreDatedRecoveryArchive(archiveDirectory, args[0], database);
+      await restoreDatedRecoveryArchive(
+        archiveDirectory,
+        args[0],
+        database,
+        loadRecoveryVault,
+      );
       return "restored";
     case "retention-preview":
       return JSON.stringify(
@@ -61,7 +85,7 @@ async function run() {
 
 if (arity.get(mode) !== args.length) {
   console.error(
-    "Expected backup, verify, restore, backup-dated, verify-dated <archive ID>, restore-dated <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
+    "Expected backup, verify, restore, backup-dated, verify-dated <archive ID>, preflight-dated <archive ID>, restore-dated <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
   );
   process.exitCode = 2;
 } else {

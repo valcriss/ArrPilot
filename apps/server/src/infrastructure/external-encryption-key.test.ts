@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -155,3 +155,37 @@ it.skipIf(process.platform !== "linux")(
     });
   },
 );
+
+it("accepts only a single private file in recovery mode", async () => {
+  const options = { privateFile: true };
+  await expect(
+    loadExternalSecretEnvelope(
+      { ARRPILOT_ENCRYPTION_KEY: key },
+      "fixture-key",
+      options,
+    ),
+  ).rejects.toThrow("external encryption key");
+  if (process.platform === "win32") return;
+  await withSecretDir(async (directory) => {
+    const original = join(directory, "fixture");
+    const file = (path: string) =>
+      loadExternalSecretEnvelope(
+        { ARRPILOT_ENCRYPTION_KEY_FILE: path },
+        "fixture-key",
+        options,
+      );
+    await writeFile(original, key + "\n", { mode: 0o600 });
+    const vault = await file(original);
+    expect(vault.open(vault.seal(fixture, context), context)).toEqual(fixture);
+
+    const symlinked = join(directory, "alias");
+    await symlink(original, symlinked);
+    await expect(file(symlinked)).rejects.toThrow("regular file");
+    const hardlink = join(directory, "second-link");
+    await link(original, hardlink);
+    await expect(file(original)).rejects.toThrow("regular file");
+    await rm(hardlink);
+    await chmod(original, 0o644);
+    await expect(file(original)).rejects.toThrow("regular file");
+  });
+});

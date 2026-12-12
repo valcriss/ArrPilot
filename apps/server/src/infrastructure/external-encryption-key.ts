@@ -34,7 +34,10 @@ function readCanonicalHex(bytes: Buffer): Buffer {
   return key;
 }
 
-async function readKeyFile(path: string): Promise<Buffer> {
+async function readKeyFile(
+  path: string,
+  privateFile: boolean,
+): Promise<Buffer> {
   const badPath =
     !isAbsolute(path) ||
     path !== path.trim() ||
@@ -51,12 +54,15 @@ async function readKeyFile(path: string): Promise<Buffer> {
     try {
       const file = await open(
         path,
-        constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
+        constants.O_RDONLY |
+          (constants.O_NONBLOCK ?? 0) |
+          (privateFile ? (constants.O_NOFOLLOW ?? 0) : 0),
       );
       try {
         const info = await file.stat();
         if (
           !info.isFile() ||
+          (privateFile && (info.nlink !== 1 || (info.mode & 0o077) !== 0)) ||
           info.size < encodedSize ||
           info.size > maxFileSize
         ) {
@@ -103,19 +109,23 @@ async function readKeyFile(path: string): Promise<Buffer> {
 export async function loadExternalSecretEnvelope(
   env: Readonly<Record<string, string | undefined>>,
   activeKeyId: string,
+  { privateFile = false }: Readonly<{ privateFile?: boolean }> = {},
 ): Promise<ReturnType<typeof createSecretEnvelope>> {
   const value = env[valueName] || undefined;
   const path = env[fileName] || undefined;
   if (value !== undefined && path !== undefined) {
     throw new Error("Configure only one encryption key source");
   }
-  if (value === undefined && path === undefined) {
+  if (
+    (privateFile && path === undefined) ||
+    (value === undefined && path === undefined)
+  ) {
     throw new Error("An external encryption key is required");
   }
 
   let key: Buffer;
   if (path !== undefined) {
-    key = await readKeyFile(path);
+    key = await readKeyFile(path, privateFile);
   } else {
     if (value?.length !== encodedSize) {
       throw new Error(

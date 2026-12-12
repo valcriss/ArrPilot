@@ -254,14 +254,20 @@ async function withVerifiedPayload(input, operation) {
   });
 }
 
-export function verifyLocalRecoveryArchive(archive) {
-  return withVerifiedPayload(archive, () => undefined);
+export function verifyLocalRecoveryArchive(archive, inspect = () => undefined) {
+  return withVerifiedPayload(archive, inspect);
 }
 
-export function restoreLocalRecoveryArchive(archive, destination) {
-  return withVerifiedPayload(archive, (payload) =>
-    restoreLocalInstallation(payload, destination),
-  );
+export function restoreLocalRecoveryArchive(
+  archive,
+  destination,
+  preflight = () => undefined,
+) {
+  return withVerifiedPayload(archive, async (payload) => {
+    // Preflight examines the exact private, verified file we will restore.
+    await preflight(payload);
+    return restoreLocalInstallation(payload, destination);
+  });
 }
 
 /**
@@ -269,14 +275,20 @@ export function restoreLocalRecoveryArchive(archive, destination) {
  * on a private scratch copy, never against the source volume. No lockfile or
  * temporary file is created next to the archive.
  */
-export async function inspectLocalRecoveryArchive(archive, expected) {
+export async function inspectLocalRecoveryArchive(
+  archive,
+  expected,
+  inspect = () => undefined,
+) {
   const temp = await mkdtemp(join(tmpdir(), "arrpilot-inventory-"));
   try {
     const payload = join(temp, "snapshot.sqlite");
     await unpack(archive, payload, expected);
     assertDatabaseSchema(payload);
+    const result = await inspect(payload);
     if (!sameRecoveryEntry(expected, await lstat(archive, { bigint: true })))
       throw fail("RECOVERY_INVENTORY_CHANGED");
+    return result;
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
