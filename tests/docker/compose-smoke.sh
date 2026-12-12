@@ -28,6 +28,11 @@ trap remove_scratch EXIT
 suffix=$(basename "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
 project="arrpilot-compose-$suffix"
 volume="${project}_fixture-data"
+archive_volume="${project}-archive"
+recovery_volume="${project}-recovered"
+recovered_container="${project}-recovered-check"
+extra_volumes=()
+extra_container=""
 base=(docker compose --env-file /dev/null --project-name "$project" -f "$root/docker/compose.local.yaml")
 compose=("${base[@]}" -f "$here/compose.smoke.override.yaml")
 
@@ -57,6 +62,12 @@ cleanup() {
   trap - EXIT
   if ! "${compose[@]}" --profile maintenance down --volumes --remove-orphans >/dev/null; then
     status=1
+  fi
+  if [[ -n "$extra_container" ]]; then
+    docker rm -f "$extra_container" >/dev/null 2>&1 || status=1
+  fi
+  if (( ${#extra_volumes[@]} > 0 )); then
+    docker volume rm "${extra_volumes[@]}" >/dev/null || status=1
   fi
   local remaining_containers remaining_volumes
   if ! remaining_containers=$(containers) || ! remaining_volumes=$(volumes) ||
@@ -127,3 +138,69 @@ runtime_isolated "$recreated"
 probe
 stop "$recreated"
 echo "Local Compose plan, explicit initialization and volume persistence verified."
+
+# Offline recovery operates only on the source fixture and two fresh volumes.
+new_volume() {
+  local name=$1 matches
+  matches=$(docker volume ls --filter "name=^$name$" --format '{{.Name}}')
+  if [[ -n "$matches" ]]; then
+    echo "Refusing an existing recovery volume." >&2
+    return 2
+  fi
+  docker volume create --label "org.arrpilot.local-recovery=$project" "$name" >/dev/null
+  test "$(docker volume inspect --format '{{index .Labels "org.arrpilot.local-recovery"}}' "$name")" = "$project"
+  extra_volumes+=("$name")
+}
+new_volume "$archive_volume"
+new_volume "$recovery_volume"
+recovery_flags=(--network none --read-only --cap-drop ALL --security-opt no-new-privileges
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --init --stop-timeout 60)
+source_mount=(--mount "type=volume,source=$volume,target=/var/lib/arrpilot")
+archive_mount=(--mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive")
+recovery_mount=(--mount "type=volume,source=$recovery_volume,target=/var/lib/arrpilot")
+recovery_cli=/workspace/packages/database/tools/local-recovery-image.mjs
+recovery_fixture() {
+  local phase=$1
+  shift
+  docker run --rm -i "${recovery_flags[@]}" "$@" \
+    --env "ARRPILOT_SMOKE_RECOVERY_PHASE=$phase" --workdir /app/apps/server \
+    --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" --input-type=module < "$here/recovery-fixture.mjs"
+}
+maintain() {
+  local operation=$1
+  shift
+  docker run --rm "${recovery_flags[@]}" "${archive_mount[@]}" "$@" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation"
+}
+reject_replacement() {
+  local output
+  if output=$("$@" 2>&1); then
+    echo "Offline recovery made an unexpected replacement." >&2
+    return 1
+  fi
+  test "$output" = RECOVERY_TARGET_EXISTS
+}
+recovery_fixture seed "${source_mount[@]}"
+test "$(maintain backup "${source_mount[@]}")" = snapshot-created
+recovery_fixture archive "${archive_mount[@]}"
+reject_replacement maintain backup "${source_mount[@]}"
+test "$(maintain restore "${recovery_mount[@]}")" = restored
+reject_replacement maintain restore "${recovery_mount[@]}"
+recovery_fixture restored "${recovery_mount[@]}"
+recovery_fixture source "${source_mount[@]}"
+recovery_fixture archive "${archive_mount[@]}"
+
+# Boot the recovered database without wiring any external network or Arr service.
+test -z "$(docker ps -aq --filter "name=^/$recovered_container$")"
+extra_container=$(docker create --name "$recovered_container" "${recovery_flags[@]}" "${recovery_mount[@]}" \
+  --env ARRPILOT_DATABASE_FILE=/var/lib/arrpilot/data/arrpilot.sqlite --env ARRPILOT_PORT=3451 \
+  "$ARRPILOT_LOCAL_SERVER_IMAGE")
+docker start "$extra_container" >/dev/null
+test -z "$(docker port "$recovered_container")"
+docker exec -i --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --workdir /app/apps/server \
+  "$recovered_container" node --input-type=module < "$here/probe.mjs"
+docker stop "$recovered_container" >/dev/null
+test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$recovered_container")" = 0:false
+docker rm "$recovered_container" >/dev/null
+extra_container=""
+echo "Verified recovery into a new volume without reusing the old access."

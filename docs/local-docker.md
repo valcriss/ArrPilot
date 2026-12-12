@@ -147,3 +147,37 @@ The Compose smoke test renders the base file and the CI overlay, verifies
 isolation, initializes the volume twice without replacing data, runs
 `doctor` inside the server and proves that a setting survives container
 recreation. This is not a production Compose file.
+
+## Récupération sur volumes de test / Recovery on test volumes
+
+Le test Compose inclut une sauvegarde hors ligne dans un volume d’archive
+privé et une restauration vers un autre volume vide. La cible de maintenance
+locale `local-init` exécute `local-recovery-image.mjs backup` ou `restore`,
+avec des chemins fixes. Arrête le serveur avant la copie. Le test utilise
+uniquement des volumes jetables ; n’y monte aucune installation existante.
+
+La copie SQLite reste privée : elle contient les données de l’installation,
+sans inclure la clé externe. Ne démarre pas le serveur directement sur
+l’archive : l’invalidation des anciens accès se fait à la restauration.
+La restauration refuse une archive non conforme
+ou une destination qui existe. Elle conserve les comptes et réglages, efface
+les sessions, les autorisations Arr et les preuves locales en attente, et
+désactive les instances. Le serveur redémarre avec la base restaurée, mais
+les anciens accès sont refusés. Il faut l’ancienne clé externe compatible
+pour utiliser un facteur TOTP conservé ; ne pas la copier dans l’archive.
+Aucune authenticité d’une archive externe, rétention, planification ni
+restauration en place n’est prise en charge par cet essai.
+
+The Compose smoke test includes an offline SQLite snapshot on a private
+archive volume and restoration on a different empty volume. The `local-init`
+maintenance target runs `local-recovery-image.mjs backup` or `restore` with
+fixed paths. Stop the server before copying. Use disposable test data only.
+
+The snapshot includes installation data but not the external key. Never
+start the server on the archive itself; invalidation happens at recovery. Recovery
+rejects an incompatible snapshot or an existing destination. It preserves
+accounts and settings, removes old sessions, Arr grants and pending proofs,
+and disables Arr instances. The restored server starts, but old access
+cannot be reused. A retained TOTP factor still requires its matching external
+key, kept outside the snapshot. This test does not authenticate external
+archives or implement scheduling, retention or in-place restore.

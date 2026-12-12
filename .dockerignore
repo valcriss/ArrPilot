@@ -22,6 +22,7 @@
 !packages/database/prisma.generate.config.ts
 !packages/database/tools/
 !packages/database/tools/initialize-local-image.mjs
+!packages/database/tools/local-recovery-image.mjs
 !packages/database/prisma/
 !packages/database/prisma/**
 !packages/database/src/

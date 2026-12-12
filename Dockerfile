@@ -5,7 +5,7 @@ FROM base AS volume-owner
 # The nested directory is copied when Docker initializes a new named volume.
 RUN groupadd --gid 10001 arrpilot \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin arrpilot \
-    && install -d -o 10001 -g 10001 -m 0700 /var/lib/arrpilot/data
+    && install -d -o 10001 -g 10001 -m 0700 /var/lib/arrpilot/data /var/lib/arrpilot-archive/data
 
 FROM volume-owner AS toolchain
 ENV CI=true \
