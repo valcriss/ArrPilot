@@ -40,16 +40,45 @@ docker run --rm "${runtime[@]}" --entrypoint sh "$image" -ec '
 '
 docker volume create "$volume" >/dev/null
 mount=(--mount "type=volume,source=$volume,target=/var/lib/arrpilot")
+cli=/app/apps/server/dist/local-admin.js
+doctor_status() {
+  local expected=$1 output
+  shift
+  output=$("$@")
+  if [[ "$output" != "$expected" ]]; then
+    echo "Unexpected installation diagnostic" >&2
+    return 1
+  fi
+}
+doctor_json() {
+  printf '{"database":"%s","administrator":"%s","secondFactor":"%s","process":"%s","encryptionKey":"%s","readiness":"not-assessed"}' "$@"
+}
+offline_doctor() {
+  docker run --rm "${runtime[@]}" "${mount[@]}" "${env[@]}" \
+    "$@" --entrypoint node "$image" "$cli" doctor
+}
 
 # An ordinary boot on a new volume stays diagnostic and does not migrate.
 docker run -d --name "$empty" "${runtime[@]}" "${mount[@]}" "${env[@]}" \
   --env ARRPILOT_SMOKE_EMPTY=1 "$image" >/dev/null
 docker exec -i --workdir /app/apps/server "$empty" node --input-type=module < "$here/probe.mjs"
+doctor_status "$(doctor_json missing unchecked unchecked responding not-configured)" \
+  docker exec "$empty" node "$cli" doctor
 docker stop "$empty" >/dev/null
 test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$empty")" = 0:false
 
+# An invalid fixture is classified without replacing it or printing its path.
+invalid=/var/lib/arrpilot/data/invalid-fixture.sqlite
+docker run --rm "${runtime[@]}" "${mount[@]}" --entrypoint node "$image" \
+  -e 'require("node:fs").writeFileSync(process.argv[1], "not-sqlite", {flag:"wx"})' "$invalid"
+doctor_status "$(doctor_json schema-unverified unchecked unchecked unavailable not-configured)" \
+  offline_doctor --env "ARRPILOT_DATABASE_FILE=$invalid"
+docker run --rm "${runtime[@]}" "${mount[@]}" --entrypoint node "$image" \
+  -e 'if (require("node:fs").readFileSync(process.argv[1], "utf8") !== "not-sqlite") process.exit(1)' "$invalid"
+
 # Apply real migrations separately, then prove a second run preserves state.
 test "$(docker run --rm "${runtime[@]}" "${mount[@]}" "$initializer")" = initialized
+doctor_status "$(doctor_json verified missing unchecked unavailable not-configured)" offline_doctor
 docker run --rm -i "${runtime[@]}" "${mount[@]}" "${env[@]}" \
   --env ARRPILOT_SMOKE_SET_PREFERENCE=1 --workdir /app/apps/server --entrypoint node \
   "$image" --input-type=module < "$here/probe.mjs"
@@ -68,6 +97,8 @@ stop() {
 }
 probe
 docker exec "$name" node "$health"
+doctor_status "$(doctor_json busy unchecked unchecked responding not-configured)" \
+  docker exec "$name" node "$cli" doctor
 for ((attempt=0; attempt<35; attempt++)); do
   state=$(docker inspect --format '{{.State.Health.Status}}' "$name")
   if [[ "$state" != starting ]]; then break; fi
@@ -87,7 +118,11 @@ admin() {
     "$image" --input-type=module < "$here/admin-journey.mjs"
 }
 admin bootstrap
+doctor_status "$(doctor_json verified configured missing unavailable readable-format)" \
+  offline_doctor --env ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture
 admin enroll
+doctor_status "$(doctor_json verified configured confirmed unavailable readable-format)" \
+  offline_doctor --env ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture
 docker start "$name" >/dev/null
 docker exec -i --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --workdir /app/apps/server \
   "$name" node --input-type=module < "$here/probe.mjs"

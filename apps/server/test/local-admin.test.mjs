@@ -351,3 +351,24 @@ test("totp-serve abort or console failure closes the listener and releases SQLit
   assert.equal(probe.status, "verified");
   await probe.release();
 });
+
+test("version and doctor can be piped without relaxing setup TTY guards", async (t) => {
+  const { env, digest } = await fixture(t);
+  const c = consoleCapture(false);
+  assert.equal(await runLocalAdmin(["version"], env, c.io), 0);
+  assert.equal(JSON.parse(c.out.pop()).component, "@arrpilot/server");
+  assert.equal(
+    await runLocalAdmin(["doctor"], { ...env, ARRPILOT_PORT: "invalid" }, c.io),
+    0,
+  );
+  assert.deepEqual(JSON.parse(c.out.pop()), {
+    database: "verified",
+    administrator: "missing",
+    secondFactor: "unchecked",
+    process: "invalid-configuration",
+    encryptionKey: "not-configured",
+    readiness: "not-assessed",
+  });
+  assert.equal(c.err.length, 0);
+  assert.equal(digest(), null);
+});

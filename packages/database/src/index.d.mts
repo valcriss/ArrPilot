@@ -19,3 +19,21 @@ export function commitOfflineFirstAdministrator(
 export function issueOfflineBootstrapToken(
   databaseFile: string,
 ): Promise<Readonly<{ token: string; expiresAtMs: number }> | null>;
+
+export type LocalInstallationInspection = Readonly<{
+  database:
+    | "missing"
+    | "unsupported-file"
+    | "unavailable"
+    | "busy"
+    | "schema-unverified"
+    | "wal-required"
+    | "verified";
+  administrator:
+    "unchecked" | "missing" | "inactive" | "password-required" | "configured";
+  secondFactor: "unchecked" | "missing" | "pending" | "confirmed";
+}>;
+
+export function inspectLocalInstallation(
+  file: string,
+): Promise<LocalInstallationInspection>;
