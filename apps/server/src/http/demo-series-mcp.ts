@@ -1,4 +1,6 @@
 import {
+  demoSeriesBatchReviewInput,
+  demoSeriesBatchReviewOutput,
   demoSeriesEpisodeInput,
   demoSeriesEpisodeOutput,
   demoSeriesSeasonInput,
@@ -23,6 +25,7 @@ import {
   type DemoReleasePage,
   type DemoReleasePageInput,
 } from "../application/demo-release-pages.js";
+import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
 import { demoReleasePageInput } from "./demo-release-page-schema.js";
 import { registerDemoMoviePreview } from "./demo-movie-preview-mcp.js";
 import type { DemoMoviePreviewReader } from "../application/demo-movie-preview.js";
@@ -1072,6 +1075,35 @@ export function createDemoSeriesMcpHandler(
             monitor,
             search,
           });
+          return result === null
+            ? unavailable()
+            : {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
+        },
+      );
+    }
+    if (readSeriesSettings !== undefined && readLibrary !== undefined) {
+      server.registerTool(
+        "preview_demo_series_batch",
+        {
+          description:
+            "Review 1 to 20 explicit, already-observed Sonarr fixture copies. Pass each source, seriesId, title, year and reviewSeasons (empty if not chosen) with that item's optional settings and intentions. Duplicate source and seriesId is refused. Results preserve input order and use a zero-based index. An unavailable row has no preview or identity details. Reviewed means read-only appraisal, not added or authorized to execute. No new or deferred operation.",
+          inputSchema: demoSeriesBatchReviewInput,
+          outputSchema: demoSeriesBatchReviewOutput,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ items }) => {
+          const result = await reviewDemoSeriesBatch(
+            items,
+            readSeriesSettings,
+            readLibrary,
+          );
           return result === null
             ? unavailable()
             : {

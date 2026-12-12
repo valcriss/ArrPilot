@@ -18,6 +18,10 @@ import {
   demoSeriesReviewFields,
   maxDemoSeasonChoice,
 } from "@arrpilot/core";
+import {
+  maxDemoSeriesReviewBatch,
+  validDemoSeriesReviewBatch,
+} from "../application/demo-series-batch-review.js";
 import { z } from "zod/v4";
 
 export const demoSeriesSelectionSchema = z.strictObject({
@@ -170,6 +174,11 @@ export const demoSeriesEpisodeOutput = z.strictObject({
 });
 
 const demoSettingId = z.int().positive().max(2_147_483_647);
+const reviewSeasonNumbers = z
+  .array(z.int().min(0).max(9999))
+  .max(maxDemoSeasonChoice)
+  .refine((seasons) => new Set(seasons).size === seasons.length);
+
 export const demoSeriesSettingsInput = demoSeriesSelectionSchema
   .extend({
     ...intentInput,
@@ -177,11 +186,7 @@ export const demoSeriesSettingsInput = demoSeriesSelectionSchema
     seriesType: z.enum(demoSeriesTypes).optional(),
     profileId: demoSettingId.optional(),
     folderId: demoSettingId.optional(),
-    reviewSeasons: z
-      .array(z.int().min(0).max(9999))
-      .max(maxDemoSeasonChoice)
-      .refine((seasons) => new Set(seasons).size === seasons.length)
-      .optional(),
+    reviewSeasons: reviewSeasonNumbers.optional(),
   })
   .refine(
     ({ reviewSeasons, future, monitor, search }) =>
@@ -237,4 +242,36 @@ export const demoSeriesSettingsOutput = z.strictObject({
       intentPreview: intentOutput,
     })
     .optional(),
+});
+
+export const demoSeriesBatchReviewInput = z.strictObject({
+  items: z
+    .array(
+      demoSeriesSettingsInput.safeExtend({
+        reviewSeasons: reviewSeasonNumbers,
+      }),
+    )
+    .min(1)
+    .max(maxDemoSeriesReviewBatch)
+    .refine(validDemoSeriesReviewBatch),
+});
+const batchIndex = z
+  .int()
+  .min(0)
+  .max(maxDemoSeriesReviewBatch - 1);
+export const demoSeriesBatchReviewOutput = z.strictObject({
+  capability: z.literal("not-verified"),
+  rows: z
+    .array(
+      z.discriminatedUnion("state", [
+        z.strictObject({ index: batchIndex, state: z.literal("unavailable") }),
+        z.strictObject({
+          index: batchIndex,
+          state: z.literal("reviewed"),
+          preview: demoSeriesSettingsOutput,
+        }),
+      ]),
+    )
+    .min(1)
+    .max(maxDemoSeriesReviewBatch),
 });
