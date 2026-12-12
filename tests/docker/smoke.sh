@@ -79,8 +79,18 @@ docker start "$name" >/dev/null
 probe
 stop
 
-# Test bootstrap in its own networkless container, with ordinary server stopped.
-docker run --rm -i "${runtime[@]}" "${mount[@]}" "${env[@]}" \
-  --env ARRPILOT_SMOKE_ADMIN=1 --workdir /app/apps/server --entrypoint node \
-  "$image" --input-type=module < "$here/probe.mjs"
-echo "Local image lifecycle and isolated bootstrap verified."
+# Separate networkless processes exercise the real private bootstrap and TOTP
+# flows. Only the test harness serves the login route.
+admin() {
+  docker run --rm -i "${runtime[@]}" "${mount[@]}" "${env[@]}" \
+    --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" --workdir /app/apps/server --entrypoint node \
+    "$image" --input-type=module < "$here/admin-journey.mjs"
+}
+admin bootstrap
+admin enroll
+docker start "$name" >/dev/null
+docker exec -i --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --workdir /app/apps/server \
+  "$name" node --input-type=module < "$here/probe.mjs"
+stop
+admin login
+echo "Local image lifecycle and isolated first-admin journey verified."
