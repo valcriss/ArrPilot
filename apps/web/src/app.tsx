@@ -15,6 +15,7 @@ import {
 
 import { DemoMissingMediaPanel } from "./demo-missing-films-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
+import { DemoMonitoringPanel } from "./demo-monitoring-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
 import {
   DemoCataloguePanel,
@@ -478,6 +479,9 @@ export function App({
                   view="episodes"
                   t={t}
                 />
+              )}
+              {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
+                <DemoMonitoringPanel key={"monitoring:" + page} t={t} />
               )}
               {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
                 <DemoWorksPanel

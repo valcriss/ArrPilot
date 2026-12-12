@@ -1,4 +1,28 @@
 export default {
+  demoMonitoringOpen: "Open monitoring summary",
+  demoMonitoringTitle: "Monitoring summary by source",
+  demoMonitoringNote:
+    "Authorized demo sources, independent of catalogue filters. Read only.",
+  demoMonitoringRefresh: "Refresh summary",
+  demoMonitoringLoading: "Loading summary…",
+  demoMonitoringError: "Unable to read the monitoring summary.",
+  demoMonitoringNoSources: "No authorized sources.",
+  demoMonitoringSourceUnavailable: "Source unavailable.",
+  demoMonitoringSourceEmpty: "Empty catalogue.",
+  demoMonitoringSeriesOn: "Monitored series",
+  demoMonitoringSeriesOff: "Unmonitored series",
+  demoMonitoringFilmsOn: "Monitored movies",
+  demoMonitoringFilmsOff: "Unmonitored movies",
+  demoMonitoringEpisodeScope: "Observed positions only, including specials.",
+  demoMonitoringEpisodesEmpty: "No episodes observed in this source.",
+  demoMonitoringEpisodesPartial:
+    "Partial summary: series without episode data: {{value}}.",
+  demoMonitoringEpisodesUnavailable: "Episode data unavailable.",
+  demoMonitoringEpisodesObserved: "Observed episodes",
+  demoMonitoringEpisodesConfigured: "Episodes marked as monitored",
+  demoMonitoringEpisodesEffective:
+    "Effectively monitored episodes (series also monitored)",
+
   arrDraftSettings: "Configure an instance",
   radarrFixtureTitle: "Radarr demo movies",
   radarrFixtureIntro: "Browse the read-only test movies.",

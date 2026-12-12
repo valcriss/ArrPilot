@@ -1,3 +1,5 @@
+import { demoSourceIdPattern, maxDemoSources } from "./demo-library.js";
+import { maxDemoEpisodesPerSource } from "./demo-missing-episodes.js";
 import { projectDemoSeriesEpisodes } from "./demo-series-episodes.js";
 import type { DemoSeriesSnapshot } from "./demo-series-seasons.js";
 
@@ -111,4 +113,118 @@ export function summarizeDemoMonitoring(
           };
     }),
   };
+}
+
+function record(input: unknown): Record<string, unknown> | null {
+  return typeof input === "object" && input !== null && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : null;
+}
+
+function isCount(value: unknown, max: number): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= max
+  );
+}
+
+function readEpisodes(
+  input: unknown,
+  seriesCount: number,
+): EpisodeSummary | null {
+  const item = record(input);
+  if (!item || item.scope !== "observed-only") return null;
+  const { state, scope, seriesWithEvidence, seriesWithoutEvidence, counts } =
+    item;
+  if (
+    !isCount(seriesWithEvidence, seriesCount) ||
+    !isCount(seriesWithoutEvidence, seriesCount) ||
+    seriesWithEvidence + seriesWithoutEvidence !== seriesCount
+  )
+    return null;
+  const coverage = {
+    scope,
+    seriesWithEvidence,
+    seriesWithoutEvidence,
+  } as const;
+  if (seriesCount > 0 && seriesWithEvidence === 0)
+    return state === "unavailable" && counts === null
+      ? { ...coverage, state, counts }
+      : null;
+  const numbers = record(counts);
+  if (!numbers) return null;
+  const { observed, configured, effective } = numbers;
+  if (
+    !isCount(observed, seriesWithEvidence * maxDemoEpisodesPerSource) ||
+    !isCount(configured, observed) ||
+    !isCount(effective, configured)
+  )
+    return null;
+  const expected =
+    seriesWithoutEvidence > 0
+      ? "partial"
+      : observed === 0
+        ? "empty"
+        : "observed";
+  return state === expected
+    ? {
+        ...coverage,
+        state: expected,
+        counts: { observed, configured, effective },
+      }
+    : null;
+}
+
+/** Validate the bounded, internally consistent fixture result before rendering it. */
+export function readDemoMonitoringSummary(
+  input: unknown,
+): DemoMonitoringSummary | null {
+  const value = record(input);
+  if (
+    !value ||
+    !Array.isArray(value.sources) ||
+    value.sources.length > maxDemoSources
+  )
+    return null;
+  const sources: SourceSummary[] = [];
+  const seen = new Set<string>();
+  for (const raw of value.sources as unknown[]) {
+    const row = record(raw);
+    if (!row) return null;
+    const { id, kind, status } = row;
+    if (
+      typeof id !== "string" ||
+      !demoSourceIdPattern.test(id) ||
+      seen.has(id) ||
+      (kind !== "sonarr" && kind !== "radarr")
+    )
+      return null;
+    seen.add(id);
+    if (status === "unavailable") {
+      if (row.contents !== undefined || row.episodes !== undefined) return null;
+      sources.push({ id, kind, status });
+      continue;
+    }
+    const contents = record(row.contents);
+    if (status !== "available" || !contents) return null;
+    const { monitored, unmonitored } = contents;
+    if (!isCount(monitored, 20) || !isCount(unmonitored, 20 - monitored))
+      return null;
+    const base = { id, status, contents: { monitored, unmonitored } } as const;
+    if (kind === "radarr") {
+      if (row.episodes !== undefined) return null;
+      sources.push({ ...base, kind });
+    } else {
+      const episodes = readEpisodes(row.episodes, monitored + unmonitored);
+      if (
+        episodes === null ||
+        (monitored === 0 && (episodes.counts?.effective ?? 0) > 0)
+      )
+        return null;
+      sources.push({ ...base, kind, episodes });
+    }
+  }
+  return { sources };
 }

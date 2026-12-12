@@ -364,6 +364,7 @@ export {
 } from "./demo-sonarr-intent.js";
 export {
   demoMonitoringSummaryPath,
+  readDemoMonitoringSummary,
   summarizeDemoMonitoring,
   type DemoMonitoringSummary,
 } from "./demo-monitoring-summary.js";

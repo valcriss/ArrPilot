@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { summarizeDemoMonitoring } from "./demo-monitoring-summary.js";
+import {
+  readDemoMonitoringSummary,
+  summarizeDemoMonitoring,
+} from "./demo-monitoring-summary.js";
 import type { DemoWorkCopy } from "./demo-library-identity.js";
 import type { DemoSourceResult } from "./demo-library.js";
 
@@ -123,6 +126,7 @@ test("distinguishes confirmed empty from offline, missing and contradictory epis
       },
     })),
   );
+  expect(readDemoMonitoringSummary(result)).toEqual(result);
   expect(result.sources.slice(6)).toEqual([
     { id: "offline", kind: "sonarr", status: "unavailable" },
     {
@@ -135,4 +139,79 @@ test("distinguishes confirmed empty from offline, missing and contradictory epis
   expect(summarizeDemoMonitoring({ library: { sources: [] }, copies })).toEqual(
     { sources: [] },
   );
+});
+
+test("the browser reader rejects impossible, oversized or ambiguous counters", () => {
+  const valid = {
+    id: "sonarr-test",
+    kind: "sonarr",
+    status: "available",
+    contents: { monitored: 0, unmonitored: 2 },
+    episodes: {
+      state: "partial",
+      scope: "observed-only",
+      seriesWithEvidence: 1,
+      seriesWithoutEvidence: 1,
+      counts: { observed: 1, configured: 1, effective: 0 },
+    },
+  };
+  expect(readDemoMonitoringSummary({ sources: [valid] })).toEqual({
+    sources: [valid],
+  });
+  expect(readDemoMonitoringSummary({ sources: [] })).toEqual({ sources: [] });
+  const bad = [
+    null,
+    {},
+    { sources: {} },
+    { sources: [valid, valid] },
+    { sources: Array.from({ length: 9 }, () => valid) },
+    ...[
+      null,
+      { ...valid, id: " Bad source" },
+      { ...valid, kind: "unknown" },
+      { ...valid, status: "offline" },
+      { ...valid, status: "unavailable" },
+      { ...valid, kind: "radarr" },
+      { ...valid, contents: null },
+      { ...valid, contents: { monitored: -1, unmonitored: 0 } },
+      { ...valid, contents: { monitored: 10, unmonitored: 11 } },
+      ...[
+        null,
+        { ...valid.episodes, scope: "everything" },
+        { ...valid.episodes, seriesWithoutEvidence: -1 },
+        { ...valid.episodes, seriesWithEvidence: 2 },
+        { ...valid.episodes, seriesWithoutEvidence: 0 },
+        { ...valid.episodes, state: "observed" },
+        { ...valid.episodes, counts: null },
+        {
+          ...valid.episodes,
+          counts: { observed: 0.5, configured: 0, effective: 0 },
+        },
+        {
+          ...valid.episodes,
+          counts: { observed: 25, configured: 0, effective: 0 },
+        },
+        {
+          ...valid.episodes,
+          counts: { observed: 1, configured: 2, effective: 0 },
+        },
+        {
+          ...valid.episodes,
+          counts: { observed: 1, configured: 0, effective: 1 },
+        },
+        {
+          ...valid.episodes,
+          counts: { observed: 1, configured: 1, effective: 1 },
+        },
+        { ...valid.episodes, seriesWithEvidence: 0, seriesWithoutEvidence: 2 },
+        {
+          ...valid.episodes,
+          seriesWithEvidence: 0,
+          seriesWithoutEvidence: 2,
+          state: "unavailable",
+        },
+      ].map((episodes) => ({ ...valid, episodes })),
+    ].map((row) => ({ sources: [row] })),
+  ];
+  for (const input of bad) expect(readDemoMonitoringSummary(input)).toBeNull();
 });
