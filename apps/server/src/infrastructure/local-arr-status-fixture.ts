@@ -47,14 +47,16 @@ async function parseStatus(
 export function createLocalArrStatusFixture(
   kind: ArrKind,
   options: LocalArrOptions,
-): () => Promise<ArrStatus> {
+): (signal?: AbortSignal) => Promise<ArrStatus> {
   const { port, key, basePath, timeoutMs } = requireLocalArrFixtureOptions(
     kind,
     options,
   );
-  return () =>
+  return (signal) =>
     new Promise((resolve) => {
       const timeout = AbortSignal.timeout(timeoutMs);
+      const deadline =
+        signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
       // A fresh direct socket to a numeric IPv4 address: no resolution, proxy
       // or socket reuse. The native client never follows a redirect.
       const probe = request({
@@ -64,7 +66,7 @@ export function createLocalArrStatusFixture(
         path: basePath + "/api/v3/system/status",
         method: "GET",
         agent: false,
-        signal: timeout,
+        signal: deadline,
         headers: { Accept: "application/json", "X-Api-Key": key },
       });
       const unavailable = () =>

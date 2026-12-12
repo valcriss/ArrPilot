@@ -43,6 +43,10 @@ import { fixture } from "./bootstrap-fixture.mjs";
 import { startLocalArrStatusFixture } from "./arr-tls-fixture.mjs";
 import { readDemoFixtureSnapshot } from "./arr-http-fixtures.mjs";
 
+import { startDualArrHttpFixture } from "./dual-arr-http-fixture.mjs";
+import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
+import { createLocalDualArrReaders } from "../dist/infrastructure/local-dual-arr-readers.js";
+
 const seed = Buffer.from("12345678901234567890", "ascii"); // RFC 4226 public test vector only
 
 function fixtureCode() {
@@ -160,6 +164,7 @@ async function serveFixture({
   compareCopies,
   expiredCandidates,
   episodeCandidates,
+  dualArr,
 }) {
   const cleanup = [];
   let release;
@@ -370,6 +375,23 @@ async function serveFixture({
     if (lease.status !== "verified")
       throw new Error("Demo database unavailable");
     release = lease.release;
+    const dualFixture = dualArr
+      ? await startDualArrHttpFixture({ populated: true })
+      : undefined;
+    if (dualFixture) cleanup.push(dualFixture.close);
+    const readDual =
+      dualFixture &&
+      createLocalDualArrLibrary({
+        ...createLocalDualArrReaders({
+          sonarr: { ...dualFixture.sonarr.config, id: "sonarr-main" },
+          radarr: { ...dualFixture.radarr.config, id: "radarr-main" },
+        }),
+        asOf: "2026-12-10",
+        getScope: async (userId) => {
+          const ids = await lease.readArrReadScope(userId);
+          return ids === null ? null : new Set(ids);
+        },
+      });
     const access = createDemoLibraryAccess({
       monitoringAsOf: "2026-12-09",
       monitoringHistory: demoMonitoringHistoryFixture,
@@ -388,6 +410,19 @@ async function serveFixture({
           [...snapshot.collections].filter(([source]) => scope.has(source)),
         ),
     });
+    const readLibrary = readDual
+      ? async (userId) => (await readDual(userId))?.library ?? null
+      : access.libraryFor;
+    const readCatalogue = async (userId, kind) =>
+      (await readLibrary(userId))?.sources.find(
+        (source) => source.kind === kind && source.status === "available",
+      )?.library ?? null;
+    const readSeries = readDual
+      ? (userId) => readCatalogue(userId, "sonarr")
+      : access.seriesFor;
+    const readMovies = readDual
+      ? (userId) => readCatalogue(userId, "radarr")
+      : access.moviesFor;
     async function readMovieRegistration(userId, movieId, source) {
       const scope = await lease.readArrReadScope(userId);
       if (scope === null || !scope.includes(source)) return null;
@@ -503,6 +538,7 @@ async function serveFixture({
     }
 
     async function readMissingFilms(userId) {
+      if (readDual) return (await readDual(userId))?.missingFilms ?? null;
       const observation = await access.observationFor(userId);
       if (observation === null) return null;
       const films = observation.copies.filter(({ kind }) => kind === "radarr");
@@ -621,6 +657,7 @@ async function serveFixture({
       ["sonarr-main:23", "ended"],
     ]);
     async function readMissingEpisodes(userId) {
+      if (readDual) return (await readDual(userId))?.missingEpisodes ?? null;
       const observation = await access.observationFor(userId);
       if (observation === null) return null;
       const evidence = new Map(
@@ -921,9 +958,9 @@ async function serveFixture({
       handlers.set(
         role,
         createDemoSeriesMcpHandler(
-          () => access.seriesFor(userId),
-          () => access.moviesFor(userId),
-          () => access.libraryFor(userId),
+          () => readSeries(userId),
+          () => readMovies(userId),
+          () => readLibrary(userId),
           () => access.worksFor(userId),
           () => fixtureHealth.read(userId),
           () => readMissingFilms(userId),
@@ -992,9 +1029,9 @@ async function serveFixture({
           ? { state: "unavailable" }
           : result;
       },
-      readSeries: access.seriesFor,
-      readMovies: access.moviesFor,
-      readLibrary: access.libraryFor,
+      readSeries,
+      readMovies,
+      readLibrary,
       readSeriesPause: access.seriesPauseFor,
       readSeriesActivation: access.seriesActivationFor,
       readSeriesMonitoringBatch: access.seriesMonitoringBatchFor,
@@ -1093,6 +1130,7 @@ if (args.length === 1 && args[0] === "--code") {
   (args.length === 1 &&
     [
       "--observer",
+      "--dual-arr",
       "--compare-copies",
       "--expired-candidates",
       "--episode-candidates",
@@ -1113,6 +1151,7 @@ if (args.length === 1 && args[0] === "--code") {
         args[0],
       ),
       calendarStorage: args[0] === "--calendar-storage",
+      dualArr: args[0] === "--dual-arr",
       compareCopies:
         args[0] === "--compare-copies" ||
         args[0] === "--expired-candidates" ||
@@ -1129,7 +1168,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
   );
   process.exitCode = 2;
 }

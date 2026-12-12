@@ -20,6 +20,9 @@ import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 
+import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
+import { createLocalDualArrReaders } from "../dist/infrastructure/local-dual-arr-readers.js";
+
 const libraryPath = "/api/v1/demo/library";
 const seriesPath = "/api/v1/demo/series";
 const seed = Buffer.from("12345678901234567890", "ascii"); // public TOTP test vector
@@ -41,6 +44,7 @@ export async function checkArrReadParity({
   stop,
   populate,
   peer,
+  dual,
   readEpisodes,
   readFilmWorks,
   readQueue,
@@ -58,6 +62,9 @@ export async function checkArrReadParity({
     readFilmResolution === undefined,
   );
   assert.ok(prepareFilmMetadata === undefined || (!isSonarr && readFilmWorks));
+  assert.ok(dual === undefined || (isSonarr && peer !== undefined));
+  const hasEpisodes = dual !== undefined || readEpisodes !== undefined;
+  const hasFilms = dual !== undefined || readFilmWorks !== undefined;
   let filmResolutionReads = 0;
   let filmResolutionFailures = 0;
   let rejectFilmResolution = false;
@@ -126,6 +133,21 @@ export async function checkArrReadParity({
     lease = result;
     login = createPrivateWebLogin(lease, vault.open);
 
+    const readDual =
+      dual === undefined
+        ? undefined
+        : createLocalDualArrLibrary({
+            ...createLocalDualArrReaders({
+              sonarr: { ...dual.sonarr, id: sourceId },
+              radarr: { ...dual.radarr, id: secondary.id },
+            }),
+            asOf,
+            getScope: async (subject) => {
+              const scope = await lease.readArrReadScope(subject);
+              return scope === null ? null : new Set(scope);
+            },
+          });
+
     async function readLibrary(subject, load = primary.read, source = primary) {
       const current = await lease.readArrReadScope(subject);
       if (current === null) return null;
@@ -148,6 +170,7 @@ export async function checkArrReadParity({
       };
     }
     async function readCombinedLibrary(subject) {
+      if (readDual) return (await readDual(subject))?.library ?? null;
       if (secondary === undefined) return readLibrary(subject);
       const current = await lease.readArrReadScope(subject);
       if (current === null) return null;
@@ -170,8 +193,10 @@ export async function checkArrReadParity({
     }
     async function readCatalogue(subject, source) {
       if (source === undefined) return null;
-      const snapshot = (await readLibrary(subject, source.read, source))
-        ?.sources[0];
+      const result = readDual
+        ? (await readDual(subject))?.library
+        : await readLibrary(subject, source.read, source);
+      const snapshot = result?.sources.find(({ id }) => id === source.id);
       return snapshot?.status === "available" ? snapshot.library : null;
     }
     const readSeries = (subject) =>
@@ -179,6 +204,7 @@ export async function checkArrReadParity({
     const readMovies = (subject) =>
       readCatalogue(subject, isSonarr ? secondary : primary);
     async function readMissingEpisodes(subject) {
+      if (readDual) return (await readDual(subject))?.missingEpisodes ?? null;
       const library = await readLibrary(subject);
       if (library === null) return null;
       const source = library.sources[0];
@@ -219,6 +245,7 @@ export async function checkArrReadParity({
       );
     }
     async function readMissingFilms(subject) {
+      if (readDual) return (await readDual(subject))?.missingFilms ?? null;
       let observations;
       let queue;
       const quality = new Map();
@@ -298,8 +325,8 @@ export async function checkArrReadParity({
           }),
       ...(isSonarr || secondary !== undefined ? { readSeries } : {}),
       ...(!isSonarr || secondary !== undefined ? { readMovies } : {}),
-      ...(readEpisodes === undefined ? {} : { readMissingEpisodes }),
-      ...(readFilmWorks === undefined ? {} : { readMissingFilms }),
+      ...(hasEpisodes ? { readMissingEpisodes } : {}),
+      ...(hasFilms ? { readMissingFilms } : {}),
       resolveSession: (cookie) =>
         resolveWebSession(cookie, lease.readWebSession),
     });
@@ -311,12 +338,8 @@ export async function checkArrReadParity({
       () => readCombinedLibrary(admin.id),
       undefined,
       undefined,
-      readFilmWorks === undefined
-        ? undefined
-        : () => readMissingFilms(admin.id),
-      readEpisodes === undefined
-        ? undefined
-        : () => readMissingEpisodes(admin.id),
+      hasFilms ? () => readMissingFilms(admin.id) : undefined,
+      hasEpisodes ? () => readMissingEpisodes(admin.id) : undefined,
     );
     const request = (path, options) =>
       globalThis.fetch(origin + path, {
@@ -324,16 +347,21 @@ export async function checkArrReadParity({
         signal: globalThis.AbortSignal.timeout(6000),
         ...options,
       });
+    const initialRequestCounts = dual?.requestCounts?.();
     for (const path of [
       libraryPath,
       cataloguePath,
       ...(destinationReferences === undefined ? [] : [destinationPath]),
-      ...(readFilmWorks === undefined ? [] : [demoMissingFilmsPath]),
+      ...(hasFilms ? [demoMissingFilmsPath] : []),
+      ...(hasEpisodes ? [demoMissingEpisodesPath] : []),
     ]) {
       const signedOut = await request(path);
       assert.equal(signedOut.status, 401);
       await signedOut.body?.cancel();
     }
+
+    if (initialRequestCounts !== undefined)
+      assert.deepEqual(dual.requestCounts(), initialRequestCounts);
 
     const post = (path, data, cookie) =>
       request(path, {
@@ -532,6 +560,132 @@ export async function checkArrReadParity({
             : [],
         );
       }
+    }
+    if (readDual) {
+      async function compare(path, name) {
+        const response = await web(path);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        const snapshot = await response.json();
+        assert.deepEqual((await tool(name)).structuredContent, snapshot);
+        return snapshot;
+      }
+      const compareLibrary = () =>
+        compare(libraryPath, "list_demo_library_sources");
+      const compareFilms = () =>
+        compare(demoMissingFilmsPath, "list_demo_missing_films");
+      const compareEpisodes = () =>
+        compare(demoMissingEpisodesPath, "list_demo_missing_episodes");
+      const filmSource = secondary.id;
+
+      assert.deepEqual((await compareLibrary()).sources, [
+        {
+          id: filmSource,
+          kind: "radarr",
+          status: "available",
+          library: { movies: [] },
+        },
+        {
+          id: sourceId,
+          kind: "sonarr",
+          status: "available",
+          library: { series: [] },
+        },
+      ]);
+      for (const snapshot of [await compareFilms(), await compareEpisodes()]) {
+        assert.equal(snapshot.sources[0].status, "available");
+        assert.deepEqual(snapshot.rows, []);
+      }
+      const { series, movies } = await populate();
+      assert.equal(series.series[0].id, movies.movies[0].id);
+      assert.deepEqual((await compareLibrary()).sources, [
+        {
+          id: filmSource,
+          kind: "radarr",
+          status: "available",
+          library: movies,
+        },
+        { id: sourceId, kind: "sonarr", status: "available", library: series },
+      ]);
+      assert.deepEqual(
+        await compare(seriesPath, "list_library_series"),
+        series,
+      );
+      assert.deepEqual(
+        await compare(demoMoviesPath, "list_library_movies"),
+        movies,
+      );
+      const films = await compareFilms();
+      assert.equal(films.rows.length, 1);
+      assert.equal(films.rows[0].source, filmSource);
+      assert.deepEqual(films.rows[0].film, movies.movies[0]);
+      assert.equal(films.rows[0].eligibleOn, "2024-01-02");
+      assert.equal(films.rows[0].state, "eligible");
+
+      const episodes = await compareEpisodes();
+      assert.equal(episodes.rows.length, 1);
+      assert.equal(episodes.rows[0].source, sourceId);
+      assert.deepEqual(episodes.rows[0].series, series.series[0]);
+      assert.equal(episodes.rows[0].airedOn, "2024-01-02");
+      assert.equal(episodes.rows[0].state, "eligible");
+
+      const callsBeforeRevocation = dual.requestCounts?.()[0];
+      revoke();
+      assert.deepEqual((await compareLibrary()).sources, [
+        {
+          id: filmSource,
+          kind: "radarr",
+          status: "available",
+          library: movies,
+        },
+      ]);
+      const revokedEpisodes = await compareEpisodes();
+      assert.deepEqual(revokedEpisodes.sources, []);
+      assert.deepEqual(revokedEpisodes.rows, []);
+      assert.deepEqual(await compareFilms(), films);
+      await verifyNoCatalogue();
+      if (callsBeforeRevocation !== undefined)
+        assert.equal(dual.requestCounts()[0], callsBeforeRevocation);
+      withDb((db) =>
+        db
+          .prepare(
+            "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+          )
+          .run(admin.id, sourceId),
+      );
+
+      async function verifySonarrUnavailable() {
+        assert.deepEqual((await compareLibrary()).sources, [
+          {
+            id: filmSource,
+            kind: "radarr",
+            status: "available",
+            library: movies,
+          },
+          { id: sourceId, kind: "sonarr", status: "unavailable" },
+        ]);
+        const stopped = await compareEpisodes();
+        assert.deepEqual(stopped.sources, [
+          { id: sourceId, status: "unavailable" },
+        ]);
+        assert.deepEqual(stopped.rows, []);
+        assert.deepEqual(await compareFilms(), films);
+        await verifyNoCatalogue();
+      }
+      if (dual.changeSonarrIdentity !== undefined) {
+        for (const change of ["kind", "version"]) {
+          const restore = dual.changeSonarrIdentity(change);
+          try {
+            await verifySonarrUnavailable();
+          } finally {
+            restore();
+          }
+        }
+        assert.deepEqual(await compareEpisodes(), episodes);
+      }
+      await stop();
+      await verifySonarrUnavailable();
+      return;
     }
     let library = isSonarr ? { series: [] } : { movies: [] };
     await verifyAvailable(library);
