@@ -170,16 +170,25 @@ export const demoSeriesEpisodeOutput = z.strictObject({
 });
 
 const demoSettingId = z.int().positive().max(2_147_483_647);
-export const demoSeriesSettingsInput = demoSeriesSelectionSchema.extend({
-  seriesType: z.enum(demoSeriesTypes).optional(),
-  profileId: demoSettingId.optional(),
-  folderId: demoSettingId.optional(),
-  reviewSeasons: z
-    .array(z.int().min(0).max(9999))
-    .max(maxDemoSeasonChoice)
-    .refine((seasons) => new Set(seasons).size === seasons.length)
-    .optional(),
-});
+export const demoSeriesSettingsInput = demoSeriesSelectionSchema
+  .extend({
+    ...intentInput,
+    future: z.enum(demoFutureSeasonPolicies).optional(),
+    seriesType: z.enum(demoSeriesTypes).optional(),
+    profileId: demoSettingId.optional(),
+    folderId: demoSettingId.optional(),
+    reviewSeasons: z
+      .array(z.int().min(0).max(9999))
+      .max(maxDemoSeasonChoice)
+      .refine((seasons) => new Set(seasons).size === seasons.length)
+      .optional(),
+  })
+  .refine(
+    ({ reviewSeasons, future, monitor, search }) =>
+      reviewSeasons !== undefined ||
+      (future === undefined && monitor === undefined && search === undefined),
+  );
+
 export const demoSeriesSettingsOutput = z.strictObject({
   source: z.string().regex(demoSourceIdPattern),
   observedType: z.null(),
@@ -219,6 +228,13 @@ export const demoSeriesSettingsOutput = z.strictObject({
         .max(demoSeriesReviewFields.length),
       state: z.enum(demoSeriesReviewStates),
       capability: z.literal("not-verified"),
+      futurePreview: z
+        .strictObject({
+          intent: z.enum(demoFutureSeasonPolicies),
+          state: z.enum(demoFuturePolicyStates),
+        })
+        .optional(),
+      intentPreview: intentOutput,
     })
     .optional(),
 });

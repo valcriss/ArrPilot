@@ -3,15 +3,27 @@ import {
   type DemoDestinationCatalog,
 } from "./demo-destination-settings.js";
 
-import { previewDemoSeasonScope } from "./demo-season-scope.js";
 import {
   readDemoSeriesSeasons,
   type DemoSeriesSeasons,
 } from "./demo-series-seasons.js";
 
+import {
+  previewDemoSeriesScope,
+  type DemoFuturePolicyPreview,
+  type DemoFutureSeasonPolicy,
+} from "./demo-future-season-policy.js";
+import {
+  matchesDemoSonarrIntent,
+  previewDemoSonarrIntent,
+  type DemoSonarrIntentPreview,
+  type DemoSonarrIntentRequest,
+} from "./demo-sonarr-intent.js";
+
 export const demoSeriesReviewStates = [
   "consultative",
   "needs-input",
+  "conflict",
   "not-observed",
   "unavailable",
 ] as const;
@@ -20,6 +32,9 @@ export const demoSeriesReviewFields = [
   "type",
   "profile",
   "folder",
+  "future",
+  "monitor",
+  "search",
 ] as const;
 export type DemoSeriesReviewField = (typeof demoSeriesReviewFields)[number];
 type SeriesReview = {
@@ -28,6 +43,8 @@ type SeriesReview = {
   missing: DemoSeriesReviewField[];
   state: (typeof demoSeriesReviewStates)[number];
   capability: "not-verified";
+  futurePreview?: DemoFuturePolicyPreview;
+  intentPreview?: DemoSonarrIntentPreview;
 };
 
 export const demoSeriesSettingsPath = "/api/v1/demo/library/series-settings";
@@ -40,7 +57,8 @@ export const demoSeriesSettingStates = [
   "unavailable",
 ] as const;
 
-export type DemoSeriesSettingsChoice = {
+export type DemoSeriesSettingsChoice = DemoSonarrIntentRequest & {
+  future?: DemoFutureSeasonPolicy | undefined;
   seriesType?: DemoSeriesType | undefined;
   profileId?: number | undefined;
   folderId?: number | undefined;
@@ -93,33 +111,73 @@ function reviewSettings(
   folder: (typeof demoSeriesSettingStates)[number],
   noCatalogue: boolean,
 ): SeriesReview {
-  const validated =
+  const exact =
     requested.length === 0
-      ? null
-      : previewDemoSeasonScope(observed, { mode: "exact", numbers: requested });
+      ? undefined
+      : { mode: "exact" as const, numbers: requested };
+  const scope = previewDemoSeriesScope(observed, {
+    choice: exact,
+    future: choice.future,
+  });
+  const futurePreview = scope.futurePreview;
+  const intentPreview = previewDemoSonarrIntent(scope, choice);
+  const expandedReview =
+    futurePreview !== undefined || intentPreview !== undefined;
+  const conflict =
+    futurePreview?.state === "conflict" || intentPreview?.state === "conflict";
   const missing: DemoSeriesReviewField[] = [];
-  if (requested.length === 0) missing.push("seasons");
+  if (exact === undefined && choice.future !== "only") missing.push("seasons");
   if (choice.seriesType === undefined) missing.push("type");
   if (choice.profileId === undefined) missing.push("profile");
   if (choice.folderId === undefined) missing.push("folder");
+  if (expandedReview) {
+    if (choice.future === undefined) missing.push("future");
+    if (choice.monitor === undefined) missing.push("monitor");
+    if (choice.search === undefined) missing.push("search");
+  }
   const unavailable = noCatalogue || observed.observation === "unavailable";
   const notObserved =
     profile === "not-observed" ||
     folder === "not-observed" ||
-    (validated !== null && validated.numbers === null);
+    (scope.preview !== undefined && scope.preview.numbers === null);
+  const needsInput =
+    missing.length > 0 || intentPreview?.state === "needs-scope";
   return {
     observed,
-    seasons: validated?.numbers ?? null,
+    seasons: scope.preview?.numbers ?? null,
     missing,
-    state: unavailable
-      ? "unavailable"
-      : notObserved
-        ? "not-observed"
-        : missing.length > 0
-          ? "needs-input"
-          : "consultative",
+    state: conflict
+      ? "conflict"
+      : unavailable
+        ? "unavailable"
+        : notObserved
+          ? "not-observed"
+          : needsInput
+            ? "needs-input"
+            : "consultative",
     capability: "not-verified",
+    ...(futurePreview === undefined ? {} : { futurePreview }),
+    ...(intentPreview === undefined ? {} : { intentPreview }),
   };
+}
+
+function matchesFuture(
+  raw: object,
+  expected: DemoFuturePolicyPreview | undefined,
+) {
+  if (expected === undefined) return !("futurePreview" in raw);
+  if (
+    !("futurePreview" in raw) ||
+    typeof raw.futurePreview !== "object" ||
+    raw.futurePreview === null
+  )
+    return false;
+  return (
+    "intent" in raw.futurePreview &&
+    raw.futurePreview.intent === expected.intent &&
+    "state" in raw.futurePreview &&
+    raw.futurePreview.state === expected.state
+  );
 }
 
 function matchesReview(raw: unknown, review: SeriesReview) {
@@ -140,7 +198,9 @@ function matchesReview(raw: unknown, review: SeriesReview) {
     "seasons" in raw &&
     same(raw.seasons, review.seasons) &&
     "missing" in raw &&
-    same(raw.missing, review.missing)
+    same(raw.missing, review.missing) &&
+    matchesFuture(raw, review.futurePreview) &&
+    matchesDemoSonarrIntent(raw, review.intentPreview)
   );
 }
 

@@ -206,6 +206,8 @@ export async function fetchDemoSeriesSettings(
     values.set("folderId", String(choice.folderId));
   if (choice.reviewSeasons !== undefined)
     values.set("reviewSeasons", JSON.stringify(choice.reviewSeasons));
+  if (choice.future !== undefined) values.set("future", choice.future);
+  appendIntent(values, choice);
   const result = readDemoSeriesSettings(
     await readDemoCatalogue(
       demoSeriesSettingsPath + "?" + values.toString(),

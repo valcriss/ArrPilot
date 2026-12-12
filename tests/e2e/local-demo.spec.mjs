@@ -205,6 +205,37 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(settings.getByRole("status")).toContainText(
       "Aucune capacité réelle vérifiée.",
     );
+    const futureReview = settings.getByRole("combobox", {
+      name: "Saisons futures",
+    });
+    const monitorReview = settings.getByRole("combobox", {
+      name: "Surveillance demandée",
+    });
+    const searchReview = settings.getByRole("combobox", {
+      name: "Recherche demandée",
+    });
+    await expect(futureReview).toHaveValue("");
+    await expect(monitorReview).toHaveValue("");
+    await expect(searchReview).toHaveValue("");
+    await futureReview.selectOption("only");
+    await settings
+      .getByRole("button", { name: "Prévisualiser", exact: true })
+      .click();
+    await expect(settings.getByRole("status")).toContainText(
+      "Choix incompatibles",
+    );
+    await futureReview.selectOption("exclude");
+    await monitorReview.selectOption("scope");
+    await searchReview.selectOption("later");
+    await settings
+      .getByRole("button", { name: "Prévisualiser", exact: true })
+      .click();
+    await expect(settings.getByRole("status")).toContainText(
+      "Rechercher plus tard, sur le périmètre choisi",
+    );
+    await expect(settings.getByRole("status")).toContainText(
+      "Aucune capacité réelle vérifiée.",
+    );
     await page
       .getByRole("button", { name: "Choisir des épisodes précis" })
       .click();
@@ -985,6 +1016,50 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", reviewCall, 643)).result.structuredContent,
     ).toEqual(combinedReview);
+    const intentReviewUrl =
+      reviewUrl + "&future=exclude&monitor=scope&search=later";
+    const intentReviewCall = {
+      ...reviewCall,
+      arguments: {
+        ...reviewCall.arguments,
+        future: "exclude",
+        monitor: "scope",
+        search: "later",
+      },
+    };
+    const combinedIntentReview = await (
+      await page.request.get(intentReviewUrl)
+    ).json();
+    expect(combinedIntentReview.review).toMatchObject({
+      state: "consultative",
+      futurePreview: { intent: "exclude", state: "unverified" },
+      intentPreview: {
+        monitor: "scope",
+        search: "later",
+        state: "consultative",
+        capability: "not-verified",
+      },
+    });
+    expect(
+      (await mcp("tools/call", intentReviewCall, 665)).result.structuredContent,
+    ).toEqual(combinedIntentReview);
+    expect((await page.request.get(settingsUrl + "&search=now")).status()).toBe(
+      400,
+    );
+    const badIntentReview = await mcp(
+      "tools/call",
+      {
+        ...settingsCall,
+        arguments: { ...settingsCall.arguments, search: "now" },
+      },
+      666,
+    );
+    expect(badIntentReview.result?.structuredContent).toBeUndefined();
+    expect(
+      badIntentReview.result?.isError === true ||
+        badIntentReview.error !== undefined,
+    ).toBe(true);
+
     expect(
       (
         await (
@@ -2137,6 +2212,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await observed.get(exactSeries)).status()).toBe(404);
     expect((await observed.get(exactPreview)).status()).toBe(404);
     expect((await observed.get(noFutureUrl)).status()).toBe(404);
+    expect((await observed.get(intentReviewUrl)).status()).toBe(404);
     expect((await observed.get(reviewUrl)).status()).toBe(404);
     expect(
       (await mcp("tools/call", reviewCall, 644, observer.mcpToken)).result
