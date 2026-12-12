@@ -1,0 +1,8 @@
+# CI identifies its disposable services without changing isolation or wiring.
+services:
+  server:
+    labels:
+      org.arrpilot.local-smoke: "true"
+  first-run:
+    labels:
+      org.arrpilot.local-smoke: "true"
