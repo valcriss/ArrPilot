@@ -87,6 +87,7 @@ import {
   type DemoCalendar,
   type DemoComparison,
   type DemoMissingEpisodes,
+  type DemoMonitoringSummary,
   type DemoMissingFilms,
   demoLibraryCursorPattern,
   queryDemoLibrary,
@@ -115,6 +116,52 @@ const moviesResultSchema = z.strictObject({
 });
 
 const sourceId = z.string().regex(demoSourceIdPattern);
+const contentCounts = z.strictObject({
+  monitored: z.int().min(0).max(20),
+  unmonitored: z.int().min(0).max(20),
+});
+const episodeCount = z
+  .int()
+  .min(0)
+  .max(20 * maxDemoEpisodesPerSource);
+const monitoringSummarySchema = z.strictObject({
+  sources: z
+    .array(
+      z.union([
+        z.strictObject({
+          id: sourceId,
+          kind: z.enum(["sonarr", "radarr"]),
+          status: z.literal("unavailable"),
+        }),
+        z.strictObject({
+          id: sourceId,
+          kind: z.literal("radarr"),
+          status: z.literal("available"),
+          contents: contentCounts,
+        }),
+        z.strictObject({
+          id: sourceId,
+          kind: z.literal("sonarr"),
+          status: z.literal("available"),
+          contents: contentCounts,
+          episodes: z.strictObject({
+            state: z.enum(["observed", "empty", "partial", "unavailable"]),
+            scope: z.literal("observed-only"),
+            seriesWithEvidence: z.int().min(0).max(20),
+            seriesWithoutEvidence: z.int().min(0).max(20),
+            counts: z
+              .strictObject({
+                observed: episodeCount,
+                configured: episodeCount,
+                effective: episodeCount,
+              })
+              .nullable(),
+          }),
+        }),
+      ]),
+    )
+    .max(maxDemoSources),
+});
 const observedCopy = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("sonarr"),
@@ -711,6 +758,7 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readMonitoringSummary?: DemoReader<DemoMonitoringSummary>;
     canSearchMovieCatalogue?: () => Promise<boolean>;
     previewMovie?: DemoMoviePreviewReader;
     readSeriesEpisodes?: (
@@ -759,6 +807,32 @@ export function createDemoSeriesMcpHandler(
         };
       },
     );
+    const readMonitoringSummary = fixtureCapabilities?.readMonitoringSummary;
+    if (readMonitoringSummary) {
+      server.registerTool(
+        "get_monitoring_summary",
+        {
+          description:
+            "Summarize configured and effective monitoring by authorized fictional source. Episode counts cover observed records only, not future episodes. No configuration is applied.",
+          inputSchema: z.strictObject({}),
+          outputSchema: monitoringSummarySchema,
+          annotations: {
+            title: "Read demo monitoring summary",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async () => {
+          const snapshot = await readMonitoringSummary();
+          if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
     if (readMovies !== undefined) {
       server.registerTool(
         "list_library_movies",

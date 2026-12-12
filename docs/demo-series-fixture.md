@@ -50,3 +50,18 @@ Pour relire plusieurs demandes indépendantes, le MCP local propose `preview_dem
 Le navigateur local authentifié utilise le même contrat via `POST /api/v1/demo/library/series-batch-review` (JSON de même origine borné à 24 Kio, réponse non mise en cache). Ce POST consulte uniquement les données, puis revérifie la session. Dans les réglages d’une copie, prévisualiser son récapitulatif explicite, puis choisir « Ajouter ce récapitulatif au lot ». Le panneau de catalogue garde le lot en mémoire pour cette visite ; retirer une demande avant d’en remplacer les choix. « Prévisualiser le lot » relit les droits et masque le nom des demandes devenues indisponibles. Rien n’est appliqué.
 
 Les aperçus de saisons et épisodes acceptent séparément `monitor` (`scope` ou `none`) et `search` (`now`, `later` ou `none`). Aucun des deux ne détermine l'autre. Une recherche exige un périmètre observé exact, et les futures seules ne fournissent pas ce périmètre. Une recherche ou des futures incluses avec « ne pas surveiller » constitue un conflit. La réponse est consultative : aucun suivi, recherche ou téléchargement n'est lancé ni garanti.
+
+## Consulter le suivi par source
+
+Le banc local expose la même synthèse dans le GET authentifié
+`/api/v1/demo/library/monitoring-summary` et dans l’outil MCP
+`get_monitoring_summary` sans argument. Seules les sources fictives autorisées
+sont retournées. Une source indisponible ne renvoie pas de compteurs ; une
+bibliothèque vide renvoie des compteurs à zéro.
+
+Pour Sonarr, les compteurs d’épisodes concernent les positions effectivement
+observées (spéciaux compris), pas les épisodes futurs ou un catalogue exhaustif.
+Un épisode configuré comme suivi n’est effectivement suivi que si la série l’est
+aussi. L’état partiel signale qu’au moins une série n’a pas de preuve exploitable ;
+si aucune n’en a, les compteurs d’épisodes sont absents (`null`). Les copies de
+sources différentes sont comptées séparément. Aucune opération n’est lancée.

@@ -36,6 +36,8 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const draftPage = demo.url + "/configuration/instances";
     expect((await request.get(draftApi)).status()).toBe(401);
     expect((await request.get(libraryPath)).status()).toBe(401);
+    const monitoringPath = libraryPath + "/monitoring-summary";
+    expect((await request.get(monitoringPath)).status()).toBe(401);
     const worksPath = libraryPath + "/works";
     const healthPath = libraryPath + "/health";
     const missingPath = libraryPath + "/missing-films";
@@ -558,6 +560,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const tools = await mcp("tools/list", {}, 2);
     expect(tools.result.tools.map((tool) => tool.name)).toEqual([
       "list_library_series",
+      "get_monitoring_summary",
       "list_library_movies",
       "list_demo_library_sources",
       "search_demo_library",
@@ -965,6 +968,31 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       5,
     );
     expect(mixed.result.structuredContent).toEqual(webLibrary);
+    const adminMonitoring = await page.request.get(monitoringPath);
+    expect(adminMonitoring.status()).toBe(200);
+    expect(adminMonitoring.headers()["cache-control"]).toBe("no-store");
+    const monitoringCall = { name: "get_monitoring_summary", arguments: {} };
+    const summary = await adminMonitoring.json();
+    expect(
+      (await mcp("tools/call", monitoringCall, 570)).result.structuredContent,
+    ).toEqual(summary);
+    expect(summary.sources).toContainEqual({
+      id: "sonarr-offline",
+      kind: "sonarr",
+      status: "unavailable",
+    });
+    expect(summary.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "sonarr-main",
+          episodes: expect.objectContaining({ scope: "observed-only" }),
+        }),
+        expect.objectContaining({
+          id: "radarr-main",
+          contents: expect.objectContaining({ monitored: expect.any(Number) }),
+        }),
+      ]),
+    );
     await expect(page.getByText("sonarr-offline")).toHaveCount(0);
 
     const firstSearch = await page.request.get(
@@ -2405,6 +2433,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "Les Archives de l’Est",
     );
     await updateAccess("Sonarr Est", false);
+    const restrictedMonitoring = await observed.get(monitoringPath);
+    expect(restrictedMonitoring.status()).toBe(200);
+    const restrictedSummary = await restrictedMonitoring.json();
+    expect(restrictedSummary.sources.map(({ id }) => id)).toEqual([
+      "radarr-main",
+    ]);
+    expect(
+      (await mcp("tools/call", monitoringCall, 571, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual(restrictedSummary);
     await showObserverBatch.click();
     await expect(observerBatch.getByRole("listitem")).toContainText(
       "Récapitulatif indisponible.",

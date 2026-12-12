@@ -40,6 +40,8 @@ import {
   type DemoComparison,
   demoMissingFilmsPath,
   demoMissingEpisodesPath,
+  demoMonitoringSummaryPath,
+  type DemoMonitoringSummary,
   type DemoMissingEpisodes,
   type DemoMissingFilms,
   demoHealthPath,
@@ -370,6 +372,9 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    readMonitoringSummary?: (
+      userId: string,
+    ) => Promise<DemoMonitoringSummary | null>;
     digestPreferences?: ReturnType<typeof createDemoDigestPreferences>;
     readComparisonHistory?: (
       userId: string,
@@ -434,6 +439,7 @@ export function createLocalWebLoginRoutes(
     observationReadState,
     readComparisonHistory,
     readMissingEpisodes,
+    readMonitoringSummary,
     readReleasePage,
     drafts,
     fixtureObserverAccess,
@@ -1442,6 +1448,19 @@ export function createLocalWebLoginRoutes(
         return result === null
           ? reply(response, 400)
           : reply(response, 200, undefined, result);
+      }
+      if (
+        request.method === "GET" &&
+        request.url === demoMonitoringSummaryPath &&
+        readMonitoringSummary
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const data = await readMonitoringSummary(session.userId);
+        return data === null
+          ? reply(response, 404)
+          : reply(response, 200, undefined, data);
       }
       if (
         request.method === "GET" &&
