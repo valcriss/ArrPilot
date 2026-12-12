@@ -1,5 +1,8 @@
 import {
   demoSeasonScopeStates,
+  demoSonarrMonitorChoices,
+  demoSonarrSearchChoices,
+  demoSonarrIntentStates,
   demoFutureSeasonPolicies,
   demoFuturePolicyStates,
   demoEpisodePreviewStates,
@@ -43,11 +46,26 @@ const demoSeasonChoiceSchema = z.discriminatedUnion("mode", [
       .refine((numbers) => new Set(numbers).size === numbers.length),
   }),
 ]);
+const intentInput = {
+  monitor: z.enum(demoSonarrMonitorChoices).optional(),
+  search: z.enum(demoSonarrSearchChoices).optional(),
+};
+const intentOutput = z
+  .strictObject({
+    monitor: z.enum(demoSonarrMonitorChoices).nullable(),
+    search: z.enum(demoSonarrSearchChoices).nullable(),
+    state: z.enum(demoSonarrIntentStates),
+    capability: z.literal("not-verified"),
+  })
+  .optional();
+
 export const demoSeriesSeasonInput = demoSeriesSelectionSchema.extend({
+  ...intentInput,
   choice: demoSeasonChoiceSchema.optional(),
   future: z.enum(demoFutureSeasonPolicies).optional(),
 });
 export const demoSeriesSeasonOutput = demoSeriesSeasonsSchema.extend({
+  intentPreview: intentOutput,
   futurePreview: z
     .strictObject({
       intent: z.enum(demoFutureSeasonPolicies),
@@ -67,6 +85,7 @@ const demoEpisodePositionSchema = z.strictObject({
   episode: z.int().min(1).max(9999),
 });
 export const demoSeriesEpisodeInput = demoSeriesSelectionSchema.extend({
+  ...intentInput,
   positions: z
     .array(demoEpisodePositionSchema)
     .min(1)
@@ -75,6 +94,7 @@ export const demoSeriesEpisodeInput = demoSeriesSelectionSchema.extend({
     .optional(),
 });
 export const demoSeriesEpisodeOutput = z.strictObject({
+  intentPreview: intentOutput,
   observation: z.enum(["unavailable", "empty", "observed"]),
   episodes: z
     .array(demoEpisodePositionSchema)

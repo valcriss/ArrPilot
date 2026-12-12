@@ -1,11 +1,16 @@
 import {
   demoEpisodePositionKey,
   type DemoEpisodePosition,
-  type DemoSeriesEpisodes,
+  type DemoSonarrIntentPreview,
+  type DemoSonarrIntentRequest,
   type DemoSeriesSelection,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
 import { fetchDemoSeriesEpisodes } from "./demo-series-client";
+import {
+  DemoSonarrIntentFields,
+  DemoSonarrIntentSummary,
+} from "./demo-sonarr-intent-fields";
 import type { Copy } from "./i18n";
 
 function episodeLabel({ season, episode }: DemoEpisodePosition) {
@@ -26,16 +31,27 @@ export function DemoEpisodeScopeForm({
   selection: DemoSeriesSelection;
   onHidden: () => void;
 }) {
-  const [result, setResult] = useState<DemoSeriesEpisodes>();
+  type Response = Awaited<ReturnType<typeof fetchDemoSeriesEpisodes>>;
+  type Request = {
+    positions?: readonly DemoEpisodePosition[] | undefined;
+    intent: DemoSonarrIntentRequest;
+  };
+  const [intent, setIntent] = useState<DemoSonarrIntentRequest>({});
+  const [request, setRequest] = useState<Request>({ intent: {} });
+  const [record, setRecord] = useState<{ request: Request; value: Response }>();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [request, setRequest] = useState<readonly DemoEpisodePosition[]>();
   const [showPreview, setShowPreview] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void fetchDemoSeriesEpisodes(selection, controller.signal, request).then(
+    void fetchDemoSeriesEpisodes(
+      selection,
+      controller.signal,
+      request.positions,
+      request.intent,
+    ).then(
       (value) => {
         if (controller.signal.aborted) return;
-        setResult(value);
+        setRecord({ request, value });
         if (
           value.observation !== "observed" ||
           (value.preview !== undefined && value.preview.state !== "resolved")
@@ -48,10 +64,16 @@ export function DemoEpisodeScopeForm({
     );
     return () => controller.abort();
   }, [selection, onHidden, request]);
-  const pending =
-    result === undefined ||
-    (request !== undefined && result.preview === undefined);
+  const result = record?.value;
+  const pending = record?.request !== request;
+  const ready =
+    selected.size > 0 ||
+    intent.monitor !== undefined ||
+    intent.search !== undefined;
   const preview = showPreview ? result?.preview : undefined;
+  const intentPreview: DemoSonarrIntentPreview | undefined = showPreview
+    ? result?.intentPreview
+    : undefined;
   const status = pending
     ? t("sonarrFixtureLoading")
     : preview?.positions
@@ -60,9 +82,9 @@ export function DemoEpisodeScopeForm({
         })
       : preview?.state === "unknown-episode"
         ? t("demoEpisodeScopeUnknown")
-        : result.observation === "empty"
+        : result?.observation === "empty"
           ? t("demoEpisodeScopeEmpty")
-          : result.observation === "unavailable"
+          : result?.observation === "unavailable"
             ? t("demoEpisodeScopeUnavailable")
             : "";
   return (
@@ -71,17 +93,17 @@ export function DemoEpisodeScopeForm({
       aria-label={t("demoEpisodeScopeForm")}
       onSubmit={(event) => {
         event.preventDefault();
-        if (pending || result.episodes === null || selected.size === 0) return;
-        const positions = result.episodes.filter((position) =>
-          selected.has(demoEpisodePositionKey(position)),
-        );
+        if (pending || !ready || !result) return;
+        const positions =
+          result.episodes?.filter((position) =>
+            selected.has(demoEpisodePositionKey(position)),
+          ) ?? [];
         if (positions.length !== selected.size) return;
-        setResult({
-          observation: result.observation,
-          episodes: result.episodes,
-        });
         setShowPreview(true);
-        setRequest(positions);
+        setRequest({
+          positions: positions.length === 0 ? undefined : positions,
+          intent,
+        });
       }}
     >
       {result?.observation === "observed" && (
@@ -113,10 +135,25 @@ export function DemoEpisodeScopeForm({
           })}
         </fieldset>
       )}
-      <button type="submit" disabled={pending || selected.size === 0}>
+      <DemoSonarrIntentFields
+        t={t}
+        intent={intent}
+        onChange={(value) => {
+          setIntent(value);
+          setShowPreview(false);
+        }}
+      />
+      <button type="submit" disabled={pending || !ready}>
         {t("demoSeasonScopeSubmit")}
       </button>
-      {status !== "" && <p role="status">{status}</p>}
+      {(status !== "" || intentPreview !== undefined) && (
+        <div role="status">
+          {status !== "" && <p>{status}</p>}
+          {!pending && intentPreview !== undefined && (
+            <DemoSonarrIntentSummary t={t} preview={intentPreview} />
+          )}
+        </div>
+      )}
     </form>
   );
 }

@@ -11,6 +11,7 @@ import {
   type DemoSeriesEpisodes,
   type DemoEpisodePosition,
   previewDemoSeriesScope,
+  withDemoSonarrIntent,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
@@ -1321,7 +1322,7 @@ export function createLocalWebLoginRoutes(
         if (episodeRequest && readSeriesEpisodes) {
           const parsed = demoSeriesEpisodeInput.safeParse(input);
           if (!parsed.success) return reply(response, 400);
-          const { positions, ...selection } = parsed.data;
+          const { positions, monitor, search, ...selection } = parsed.data;
           const result = await readSeriesEpisodes(
             session.userId,
             selection,
@@ -1329,12 +1330,17 @@ export function createLocalWebLoginRoutes(
           );
           return result === null
             ? reply(response, 404)
-            : reply(response, 200, undefined, result);
+            : reply(
+                response,
+                200,
+                undefined,
+                withDemoSonarrIntent(result, { monitor, search }),
+              );
         }
         if (!readSeriesSeasons) return reply(response, 404);
         const parsed = demoSeriesSeasonInput.safeParse(input);
         if (!parsed.success) return reply(response, 400);
-        const { choice, future, ...selection } = parsed.data;
+        const { choice, future, monitor, search, ...selection } = parsed.data;
         const result = await readSeriesSeasons(session.userId, selection);
         return result === null
           ? reply(response, 404)
@@ -1342,7 +1348,10 @@ export function createLocalWebLoginRoutes(
               response,
               200,
               undefined,
-              previewDemoSeriesScope(result, { choice, future }),
+              withDemoSonarrIntent(
+                previewDemoSeriesScope(result, { choice, future }),
+                { monitor, search },
+              ),
             );
       }
       if (

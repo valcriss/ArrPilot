@@ -88,6 +88,22 @@ export default {
   demoSeriesSettingsUnknown:
     "This choice is no longer observed for this destination.",
   demoSeriesSettingsNoWrite: "No settings were applied.",
+  demoSonarrIntentMonitor: "Requested monitoring",
+  demoSonarrIntentSearch: "Requested search",
+  demoSonarrIntentUnspecified: "Not specified",
+  demoSonarrIntentScope: "Monitor the selected scope",
+  demoSonarrIntentUnmonitored: "Do not monitor",
+  demoSonarrIntentNow: "Search now",
+  demoSonarrIntentLater: "Search the selected scope later",
+  demoSonarrIntentNoSearch: "Do not search",
+  demoSonarrIntentConflict: "Conflicting choices: no change proposed.",
+  demoSonarrIntentMissing: "Specify monitoring and search separately.",
+  demoSonarrIntentScopeMissing:
+    "Choose observed seasons or episodes before previewing this intent.",
+  demoSonarrIntentUnavailable:
+    "The data needed to check the scope is unavailable.",
+  demoSonarrIntentConsultative:
+    "Intent only. Sonarr capability not verified. Nothing was started.",
   sonarrFixtureNote: "Synthetic data, shared with the MCP tool.",
   sonarrFixtureLoading: "Loading test series…",
   sonarrFixtureError: "The test series are not available.",

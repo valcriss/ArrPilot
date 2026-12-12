@@ -332,3 +332,15 @@ export {
   type DemoSeriesSettingsPreview,
   type DemoSeriesType,
 } from "./demo-series-settings.js";
+export {
+  demoSonarrMonitorChoices,
+  demoSonarrSearchChoices,
+  demoSonarrIntentStates,
+  previewDemoSonarrIntent,
+  withDemoSonarrIntent,
+  matchesDemoSonarrIntent,
+  type DemoSonarrMonitoring,
+  type DemoSonarrSearch,
+  type DemoSonarrIntentRequest,
+  type DemoSonarrIntentPreview,
+} from "./demo-sonarr-intent.js";
