@@ -837,3 +837,18 @@ Les heures prouvées sont exportées en UTC ; les dates seules restent des
 [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545). Rien n’est envoyé ni importé
 automatiquement. Un fichier déjà téléchargé n’est pas révoqué lorsque les
 droits changent ; supprime-le si nécessaire.
+
+### Diagnostic d’installation / Installation diagnostics
+
+Dans **Instances**, un administrateur authentifié avec son second facteur
+accède aux indicateurs du diagnostic local : schéma vérifié au démarrage,
+administrateur, TOTP et disponibilité non évaluée. L’écran ne teste aucune
+instance Arr, ne modifie aucun réglage et efface les anciennes valeurs si la
+lecture échoue ou si l’accès est retiré. Le serveur habituel ne sert pas
+cette route.
+
+In **Instances**, an administrator signed in with the second factor can
+view startup schema, account and TOTP flags. Readiness is not assessed.
+The panel does not test Arr connectivity or change settings, and clears
+previous values if a refresh fails or access is revoked. This route is
+only available in the local test harness.

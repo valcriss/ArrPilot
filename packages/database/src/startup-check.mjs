@@ -133,6 +133,20 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => null),
+      readAdministratorInstallation: (actorId) => {
+        if (typeof actorId !== "string" || !actorId || actorId.length > 128)
+          return Promise.resolve({ state: "forbidden" });
+        return scope
+          .run(async () => {
+            const { readAdministratorInstallationUnderLease } =
+              await import("./installation-inspection.mjs");
+            return readAdministratorInstallationUnderLease(
+              lease.database,
+              actorId,
+            );
+          })
+          .catch(() => ({ state: "unavailable" }));
+      },
       listArrDrafts: (actorId) => {
         if (typeof actorId !== "string" || !actorId || actorId.length > 128)
           return Promise.resolve(null);

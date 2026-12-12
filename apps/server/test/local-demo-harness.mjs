@@ -838,6 +838,7 @@ async function serveFixture({
           }
         }),
     };
+    let installationDiagnosticsPaused = false;
     if (typeof process.send === "function") {
       process.on("message", (message) => {
         if (message === "omit-fixture-sonarr-hd-profile") {
@@ -875,6 +876,24 @@ async function serveFixture({
         ) {
           calendarPersistence.pauseHistory(message === "pause-fixture-history");
           process.send("fixture-history-mode-changed");
+        }
+        if (
+          message === "pause-installation-diagnostics" ||
+          message === "resume-installation-diagnostics"
+        ) {
+          installationDiagnosticsPaused =
+            message === "pause-installation-diagnostics";
+          process.send("fixture-installation-diagnostics-changed");
+        }
+        if (message === "demote-fixture-administrator") {
+          withDb((db) =>
+            db
+              .prepare(
+                "UPDATE user_accounts SET role_key = 'observer' WHERE id = ?",
+              )
+              .run(admin.id),
+          );
+          process.send("fixture-administrator-demoted");
         }
         if (message === "disable-fixture-observer") {
           withDb((db) =>
@@ -967,6 +986,12 @@ async function serveFixture({
       port,
       login,
       page,
+      readInstallationDiagnostics: async (actorId) => {
+        const result = await lease.readAdministratorInstallation(actorId);
+        return result.state === "available" && installationDiagnosticsPaused
+          ? { state: "unavailable" }
+          : result;
+      },
       readSeries: access.seriesFor,
       readMovies: access.moviesFor,
       readLibrary: access.libraryFor,

@@ -91,6 +91,23 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<"changed" | "stale" | "forbidden" | "invalid" | null>;
+      /** Redacted diagnostic and current role check under the same lease. */
+      readonly readAdministratorInstallation: (actorId: unknown) => Promise<
+        | Readonly<{ state: "forbidden" | "unavailable" }>
+        | Readonly<{
+            state: "available";
+            report: Readonly<{
+              database: "verified" | "wal-required";
+              administrator:
+                | "unchecked"
+                | "missing"
+                | "inactive"
+                | "password-required"
+                | "configured";
+              secondFactor: "unchecked" | "missing" | "pending" | "confirmed";
+            }>;
+          }>
+      >;
       /** Redacted local draft list for an already authenticated administrator. */
       readonly listArrDrafts: (
         actorId: unknown,

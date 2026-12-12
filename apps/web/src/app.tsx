@@ -21,6 +21,7 @@ import {
 
 import { DemoMissingMediaPanel } from "./demo-missing-films-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
+import { DemoInstallationDiagnosticsPanel } from "./demo-installation-diagnostics-panel";
 import { DemoMonitoringHistoryPanel } from "./demo-monitoring-history";
 import { DemoMonitoringPanel } from "./demo-monitoring-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
@@ -423,6 +424,9 @@ export function App({
             <Panel title={t("imports")} note={t("noDownloads")}>
               {queueRows}
             </Panel>
+          )}
+          {page === "instances" && instanceDraftFixture && (
+            <DemoInstallationDiagnosticsPanel t={t} />
           )}
           {page === "instances" &&
             (healthFixture ? (

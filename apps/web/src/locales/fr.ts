@@ -142,6 +142,28 @@ export default {
   demoMonitoringEpisodesEffective:
     "Épisodes effectivement suivis (série également suivie)",
 
+  installationDiagnosticsTitle: "Diagnostic de l’installation",
+  installationDiagnosticsNote:
+    "Lecture seule sur la démo locale. Aucune connexion Sonarr ou Radarr n’est testée ici.",
+  installationDiagnosticsRefresh: "Actualiser le diagnostic",
+  installationDiagnosticsRefreshShort: "Actualiser",
+  installationDiagnosticsLoading: "Vérification en cours…",
+  installationDiagnosticsUnavailable:
+    "Le diagnostic est indisponible. Réessaie dans un instant.",
+  installationDatabase: "Base locale",
+  installationDatabaseVerified: "Schéma vérifié au démarrage",
+  installationWalRequired: "Mode WAL requis",
+  installationAdministrator: "Administrateur",
+  installationSecondFactor: "Second facteur",
+  installationReadiness: "Disponibilité du service",
+  installationNotAssessed: "Non évaluée",
+  installationUnchecked: "Non vérifié",
+  installationMissing: "Non configuré",
+  installationAdminInactive: "Inactif",
+  installationPasswordRequired: "Mot de passe requis",
+  installationConfigured: "Configuré",
+  installationFactorPending: "En attente de confirmation",
+  installationFactorConfirmed: "Confirmé",
   arrDraftSettings: "Configurer une instance",
   radarrFixtureTitle: "Films Radarr de démonstration",
   radarrFixtureIntro: "Consulte les films de test en lecture seule.",

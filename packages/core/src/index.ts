@@ -434,3 +434,9 @@ export {
   type DemoMonitoringUndoRequest,
   type DemoMonitoringUndoPreview,
 } from "./demo-monitoring-history.js";
+
+export {
+  demoInstallationDiagnosticsPath,
+  readDemoInstallationDiagnostics,
+  type DemoInstallationDiagnostics,
+} from "./demo-installation-diagnostics.js";
