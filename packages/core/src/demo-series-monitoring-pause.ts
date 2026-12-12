@@ -17,6 +17,7 @@ export const demoSeriesPausePhases = [
   "paused",
   "restored",
   "waiting-for-files",
+  "waiting-for-quality",
 ] as const;
 type Phase = (typeof demoSeriesPausePhases)[number];
 
@@ -25,6 +26,7 @@ export type DemoSeriesPauseChoice = {
   endsOn: string;
   simulatedDay: string;
   expectedMonitored: boolean;
+  restoreAtProfileCutoff?: true | undefined;
   restoreWhenFilesPresent?: readonly DemoEpisodePosition[] | undefined;
 };
 export type DemoSeriesPauseRequest = DemoSeriesSelection &
@@ -36,7 +38,9 @@ export type DemoSeriesPauseResult =
       observedMonitored: boolean;
       simulatedMonitored: boolean;
     }
-  | { state: "conflict" | "unavailable" | "unknown-episode" };
+  | {
+      state: "conflict" | "unavailable" | "unknown-episode" | "unknown-quality";
+    };
 
 export function validDemoSeriesPauseDays(
   choice: DemoSeriesPauseChoice,
@@ -70,9 +74,13 @@ export function validDemoPauseEpisodeSelection(
   );
 }
 
-function validChoice(choice: DemoSeriesPauseChoice): boolean {
+export function validDemoSeriesPauseChoice(
+  choice: DemoSeriesPauseChoice,
+): boolean {
   return (
     validDemoSeriesPauseDays(choice) &&
+    (choice.restoreAtProfileCutoff !== true ||
+      choice.restoreWhenFilesPresent !== undefined) &&
     (choice.restoreWhenFilesPresent === undefined ||
       validDemoPauseEpisodeSelection(choice.restoreWhenFilesPresent))
   );
@@ -80,7 +88,7 @@ function validChoice(choice: DemoSeriesPauseChoice): boolean {
 
 function projection(
   choice: DemoSeriesPauseChoice,
-  waiting = false,
+  waiting?: "waiting-for-files" | "waiting-for-quality",
 ): Extract<DemoSeriesPauseResult, { state: "preview" }> {
   const { startsOn, endsOn, simulatedDay, expectedMonitored } = choice;
   const phase =
@@ -88,9 +96,7 @@ function projection(
       ? "before"
       : simulatedDay < endsOn
         ? "paused"
-        : waiting
-          ? "waiting-for-files"
-          : "restored";
+        : (waiting ?? "restored");
   return {
     state: "preview",
     phase,
@@ -105,7 +111,7 @@ export function projectDemoSeriesPause(
   snapshot: DemoSeriesSnapshot,
   request: DemoSeriesPauseRequest,
 ): DemoSeriesPauseResult | null {
-  if (!validChoice(request)) return null;
+  if (!validDemoSeriesPauseChoice(request)) return null;
   const copy = exactDemoSeriesCopy(snapshot, request);
   if (copy == null) return { state: "unavailable" };
   const source = snapshot.library.sources.find(
@@ -151,7 +157,42 @@ export function projectDemoSeriesPause(
   );
   if (!files.every((hasFile) => typeof hasFile === "boolean"))
     return { state: "unavailable" };
-  return projection(request, files.includes(false));
+  if (files.includes(false)) return projection(request, "waiting-for-files");
+  if (request.restoreAtProfileCutoff !== true) return projection(request);
+  const policy = copy.episodeQualityProfile;
+  const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
+  if (
+    !policy ||
+    !validId(policy.id) ||
+    !policy.ranks.every(validId) ||
+    new Set(policy.ranks).size !== policy.ranks.length
+  )
+    return { state: "unknown-quality" };
+  const cutoffRank = policy.ranks.indexOf(policy.cutoff);
+  if (cutoffRank < 0) return { state: "unknown-quality" };
+  const filesByEpisode = new Map(
+    policy.files.map((file) => [file.episodeId, file]),
+  );
+  if (filesByEpisode.size !== policy.files.length)
+    return { state: "unknown-quality" };
+  const idsByPosition = new Map(
+    copy.episodeEvidence?.map((row) => [
+      demoEpisodePositionKey(row),
+      row.nativeId,
+    ]),
+  );
+  const ranks = preview.positions.map((row) => {
+    const id = idsByPosition.get(demoEpisodePositionKey(row));
+    const file = id === undefined ? undefined : filesByEpisode.get(id);
+    return file?.profileId === policy.id
+      ? policy.ranks.indexOf(file.qualityId)
+      : -1;
+  });
+  if (ranks.includes(-1)) return { state: "unknown-quality" };
+  return projection(
+    request,
+    ranks.some((rank) => rank < cutoffRank) ? "waiting-for-quality" : undefined,
+  );
 }
 
 export function readDemoSeriesPauseResult(
@@ -159,7 +200,7 @@ export function readDemoSeriesPauseResult(
   request: DemoSeriesPauseChoice,
 ): DemoSeriesPauseResult | null {
   if (
-    !validChoice(request) ||
+    !validDemoSeriesPauseChoice(request) ||
     typeof input !== "object" ||
     input === null ||
     !("state" in input)
@@ -172,8 +213,15 @@ export function readDemoSeriesPauseResult(
     request.simulatedDay >= request.endsOn;
   if (input.state === "unknown-episode")
     return checkFiles ? { state: "unknown-episode" } : null;
+  const checkQuality = checkFiles && request.restoreAtProfileCutoff === true;
+  if (input.state === "unknown-quality")
+    return checkQuality ? { state: "unknown-quality" } : null;
+  const phase = "phase" in input ? input.phase : undefined;
   const waiting =
-    "phase" in input && input.phase === "waiting-for-files" && checkFiles;
+    (checkFiles && phase === "waiting-for-files") ||
+    (checkQuality && phase === "waiting-for-quality")
+      ? phase
+      : undefined;
   const expected = projection(request, waiting);
   return input.state === "preview" &&
     "phase" in input &&

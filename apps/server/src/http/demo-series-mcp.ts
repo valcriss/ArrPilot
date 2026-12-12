@@ -829,7 +829,7 @@ export function createDemoSeriesMcpHandler(
         "preview_demo_series_pause",
         {
           description:
-            "Stateless preview for one exact authorized fictional Sonarr copy. Choose the inclusive UTC pause day, earliest restore day and simulated day. Optionally require affirmative file evidence for every explicitly selected episode on that copy before simulated restoration; this does not prove a season is complete. Distinguish observed from simulated monitoring. Never saves, schedules, changes settings or searches.",
+            "Stateless preview for one exact authorized fictional Sonarr copy. Choose the inclusive UTC pause day, earliest restore day and simulated day. Optionally require affirmative file evidence for every explicitly selected episode on that copy before simulated restoration; this does not prove a season is complete. With restoreAtProfileCutoff, require file qualities that reach the exact copy’s observed profile cutoff; missing files, below-cutoff files, and unknown quality are distinct. Distinguish observed from simulated monitoring. Never saves, schedules, changes settings or searches.",
           inputSchema: demoSeriesPauseInput,
           outputSchema: demoSeriesPauseOutput,
           annotations: {

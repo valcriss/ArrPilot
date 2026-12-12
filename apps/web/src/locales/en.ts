@@ -1,4 +1,13 @@
 export default {
+  demoPauseQualityReached:
+    "Simulated restoration: all selected files reach the profile quality cutoff.",
+  demoPauseWaitingForQuality:
+    "Waiting: at least one selected file is below the profile quality cutoff.",
+  demoPauseQualityUnknown:
+    "Quality cannot be verified against this profile. Restoration cannot be simulated.",
+  demoPauseQualityScope:
+    "Only checked episodes count. The comparison uses the observed profile for this copy and does not check the whole season.",
+  demoPauseRequireQuality: "Also require the Sonarr profile quality cutoff",
   demoPauseFilesPresent:
     "Simulated restoration: all selected episodes have files.",
   demoPauseWaitingForFiles:

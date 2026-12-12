@@ -231,6 +231,26 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(pauseForm.getByRole("status")).toContainText(
       "Reprise simulée : les fichiers de tous les épisodes choisis sont présents.",
     );
+    await pauseForm
+      .getByRole("checkbox", {
+        name: "Exiger aussi le seuil de qualité du profil Sonarr",
+      })
+      .check();
+    await expect(pauseForm.getByRole("status")).toHaveCount(0);
+    const belowCutoff = pauseForm.getByRole("checkbox", {
+      name: "S01E09",
+      exact: true,
+    });
+    await belowCutoff.check();
+    await pauseSubmit.click();
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Attente : au moins un fichier choisi est sous le seuil de qualité du profil.",
+    );
+    await belowCutoff.uncheck();
+    await pauseSubmit.click();
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Reprise simulée : tous les fichiers choisis atteignent le seuil de qualité du profil.",
+    );
     await openPause.click();
     await page
       .getByRole("button", { name: "Réglages Sonarr", exact: true })
@@ -731,6 +751,44 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         )
       ).result.structuredContent,
     ).toEqual({ state: "unknown-episode" });
+
+    const qualityPause = {
+      ...conditionalPause,
+      restoreAtProfileCutoff: true,
+      restoreWhenFilesPresent: [{ season: 1, episode: 9 }],
+    };
+    const [qualityWeb, qualityMcp] = await Promise.all([
+      page.request.post(pauseUrl, {
+        headers: pauseHeaders,
+        data: qualityPause,
+      }),
+      mcp("tools/call", pauseTool(qualityPause), 586),
+    ]);
+    expect(qualityWeb.status()).toBe(200);
+    const cutoffResult = await qualityWeb.json();
+    expect(cutoffResult).toEqual({ ...paused, phase: "waiting-for-quality" });
+    expect(qualityMcp.result.structuredContent).toEqual(cutoffResult);
+    const unverifiedQuality = {
+      ...qualityPause,
+      source: "sonarr-main",
+      title: "Latitude Zéro",
+      year: 2022,
+      restoreWhenFilesPresent: [{ season: 1, episode: 1 }],
+    };
+    const [unknownQualityWeb, unknownQualityMcp] = await Promise.all([
+      page.request.post(pauseUrl, {
+        headers: pauseHeaders,
+        data: unverifiedQuality,
+      }),
+      mcp("tools/call", pauseTool(unverifiedQuality), 587),
+    ]);
+    expect(unknownQualityWeb.status()).toBe(200);
+    expect(await unknownQualityWeb.json()).toEqual({
+      state: "unknown-quality",
+    });
+    expect(unknownQualityMcp.result.structuredContent).toEqual({
+      state: "unknown-quality",
+    });
 
     await page.getByRole("button", { name: "Films", exact: true }).click();
     await expect(

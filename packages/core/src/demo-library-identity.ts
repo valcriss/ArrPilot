@@ -26,6 +26,17 @@ export type DemoWorkCopy = DemoWorkEvidence & {
         kind: "sonarr";
         source: string;
         media: DemoSeries;
+        episodeQualityProfile?: {
+          id: number;
+          cutoff: number;
+          /** Authorized native quality IDs in ascending profile order. */
+          ranks: readonly number[];
+          files: readonly {
+            episodeId: number;
+            profileId: number;
+            qualityId: number;
+          }[];
+        };
         episodeEvidence?: readonly (Omit<DemoEpisodeFacts, "inProgress"> & {
           nativeId: number;
           announcedOn?: string;
