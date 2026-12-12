@@ -510,3 +510,12 @@ de transfert `bsize` ([Node.js : StatFs](https://nodejs.org/docs/latest-v24.x/ap
 La commande de répétition revérifie l’espace avant de créer les copies.
 Ce seuil ne réserve rien et ne garantit ni les quotas, ni la place dans le
 `/tmp` du moteur, ni la croissance des données pendant les migrations.
+
+## Kit Compose de test autonome / Standalone offline kit
+
+Le [kit hors ligne](../docker/test-kit/README.md) réunit les trois fichiers
+nécessaires pour cet essai sans checkout, sans build et sans registre.
+Il exige deux images locales préchargées du même build, chacune avec un tag
+explicite. La CI extrait ces fichiers seuls dans un répertoire vide, lance
+l’initialisation puis vérifie la persistance après recréation, sur AMD64
+et ARM64. Ce n’est ni le Compose de production, ni une release GHCR.

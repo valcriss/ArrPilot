@@ -127,6 +127,8 @@ jobs:
           package-manager-cache: false
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
+      - name: Check standalone offline Compose kit
+        run: bash tests/docker/offline-kit-smoke.sh arrpilot-local:smoke arrpilot-local:init
 
   ci-gate:
     name: ci-gate
