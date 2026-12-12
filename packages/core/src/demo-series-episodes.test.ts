@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   projectDemoSeriesEpisodes,
   readDemoSeriesEpisodes,
+  withDemoEpisodeMonitoring,
 } from "./demo-series-episodes.js";
 import type { DemoWorkCopy } from "./demo-library-identity.js";
 import type { DemoLibraryResult } from "./demo-library.js";
@@ -213,4 +214,135 @@ test("rejects observations that contradict the selected positions or the monitor
       observations,
     }),
   ).toBeNull();
+});
+
+test("additive keeps unrelated observed monitoring; exclusive removes it without touching file evidence", () => {
+  const request = [position(1, 9), position(2, 1)];
+  const result = projectDemoSeriesEpisodes(
+    {
+      library,
+      copies: [
+        west,
+        {
+          ...east,
+          media: { ...series, monitored: false },
+          episodeEvidence: [
+            facts(0, 2),
+            { ...facts(1, 9), monitored: false },
+            facts(2, 1),
+          ],
+        },
+      ],
+    },
+    selection,
+    request,
+  )!;
+  const additive = withDemoEpisodeMonitoring(result, "additive");
+  const exclusive = withDemoEpisodeMonitoring(result, "exclusive");
+  expect(additive.monitoringPreview).toEqual({
+    mode: "additive",
+    state: "consultative",
+    scope: "observed-only",
+    effects: [
+      { ...position(0, 2), effect: "keep" },
+      { ...position(1, 9), effect: "enable" },
+      { ...position(2, 1), effect: "keep" },
+    ],
+  });
+  expect(exclusive.monitoringPreview?.effects).toEqual([
+    { ...position(0, 2), effect: "disable" },
+    { ...position(1, 9), effect: "enable" },
+    { ...position(2, 1), effect: "keep" },
+  ]);
+  expect(exclusive.observations).toEqual(result.observations);
+  expect(exclusive.observations?.seriesMonitored).toBe(false);
+  expect(exclusive.observations?.episodes.every(({ hasFile }) => hasFile)).toBe(
+    true,
+  );
+  expect(readDemoSeriesEpisodes(additive, request, "additive")).toEqual(
+    additive,
+  );
+  expect(readDemoSeriesEpisodes(exclusive, request, "exclusive")).toEqual(
+    exclusive,
+  );
+  expect(readDemoSeriesEpisodes(exclusive, request)).toBeNull();
+  expect(readDemoSeriesEpisodes(result, request, "exclusive")).toBeNull();
+  expect(readDemoSeriesEpisodes(additive, request, "exclusive")).toBeNull();
+
+  const comparison = exclusive.monitoringPreview!;
+  const [first, ...rest] = comparison.effects!;
+  for (const bad of [
+    null,
+    "exclusive",
+    {},
+    { ...comparison, state: "applied" },
+    { ...comparison, scope: "all" },
+    { ...comparison, effects: null },
+    { ...comparison, effects: rest },
+    { ...comparison, effects: [null, ...rest] },
+    { ...comparison, effects: [position(0, 2), ...rest] },
+    { ...comparison, effects: [{ ...first, effect: "keep" }, ...rest] },
+    { ...comparison, effects: [{ ...first, episode: 3 }, ...rest] },
+  ])
+    expect(
+      readDemoSeriesEpisodes(
+        {
+          ...exclusive,
+          monitoringPreview: bad,
+        },
+        request,
+        "exclusive",
+      ),
+    ).toBeNull();
+});
+
+test("comparison fails closed for absent, unknown or unproven scope", () => {
+  const missing = projectDemoSeriesEpisodes(
+    { ...snapshot, copies: [] },
+    selection,
+  )!;
+  const absent = projectDemoSeriesEpisodes(snapshot, selection)!;
+  const empty = projectDemoSeriesEpisodes(
+    { ...snapshot, copies: [{ ...east, episodeEvidence: [] }] },
+    selection,
+  )!;
+  const unknown = projectDemoSeriesEpisodes(snapshot, selection, [
+    position(3, 5),
+  ])!;
+  for (const [result, request, state] of [
+    [missing, undefined, "unavailable"],
+    [absent, undefined, "needs-selection"],
+    [empty, undefined, "needs-selection"],
+    [unknown, [position(3, 5)], "needs-selection"],
+    [
+      { observation: "observed", episodes: [position(1, 9)] },
+      undefined,
+      "unavailable",
+    ],
+  ] as const) {
+    const input = {
+      ...result,
+      episodes: result.episodes === null ? null : [...result.episodes],
+    };
+    const compared = withDemoEpisodeMonitoring(input, "exclusive");
+    expect(compared.monitoringPreview).toEqual({
+      mode: "exclusive",
+      state,
+      scope: "observed-only",
+      effects: null,
+    });
+    expect(readDemoSeriesEpisodes(compared, request, "exclusive")).toEqual(
+      compared,
+    );
+    expect(
+      readDemoSeriesEpisodes(
+        {
+          ...compared,
+          monitoringPreview: { ...compared.monitoringPreview, effects: [] },
+        },
+        request,
+        "exclusive",
+      ),
+    ).toBeNull();
+  }
 });

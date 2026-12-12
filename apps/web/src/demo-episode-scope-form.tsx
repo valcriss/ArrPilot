@@ -1,6 +1,7 @@
 import {
   demoEpisodePositionKey,
   type DemoEpisodePosition,
+  type DemoEpisodeMonitoringMode,
   type DemoSonarrIntentPreview,
   type DemoSonarrIntentRequest,
   type DemoSeriesSelection,
@@ -35,7 +36,10 @@ export function DemoEpisodeScopeForm({
   type Request = {
     positions?: readonly DemoEpisodePosition[] | undefined;
     intent: DemoSonarrIntentRequest;
+    monitoringMode?: DemoEpisodeMonitoringMode | undefined;
   };
+  const [monitoringMode, setMonitoringMode] =
+    useState<DemoEpisodeMonitoringMode>();
   const [intent, setIntent] = useState<DemoSonarrIntentRequest>({});
   const [request, setRequest] = useState<Request>({ intent: {} });
   const [record, setRecord] = useState<{ request: Request; value: Response }>();
@@ -48,6 +52,7 @@ export function DemoEpisodeScopeForm({
       controller.signal,
       request.positions,
       request.intent,
+      request.monitoringMode,
     ).then(
       (value) => {
         if (controller.signal.aborted) return;
@@ -69,8 +74,9 @@ export function DemoEpisodeScopeForm({
   const pending = record?.request !== request;
   const ready =
     selected.size > 0 ||
-    intent.monitor !== undefined ||
-    intent.search !== undefined;
+    (monitoringMode === undefined &&
+      (intent.monitor !== undefined || intent.search !== undefined));
+  const comparison = showPreview ? result?.monitoringPreview : undefined;
   const preview = showPreview ? result?.preview : undefined;
   const intentPreview: DemoSonarrIntentPreview | undefined = showPreview
     ? result?.intentPreview
@@ -103,7 +109,8 @@ export function DemoEpisodeScopeForm({
         setShowPreview(true);
         setRequest({
           positions: positions.length === 0 ? undefined : positions,
-          intent,
+          intent: monitoringMode === undefined ? intent : {},
+          monitoringMode,
         });
       }}
     >
@@ -160,20 +167,73 @@ export function DemoEpisodeScopeForm({
           })}
         </fieldset>
       )}
-      <DemoSonarrIntentFields
-        t={t}
-        intent={intent}
-        onChange={(value) => {
-          setIntent(value);
-          setShowPreview(false);
-        }}
-      />
+      <label>
+        {t("demoEpisodeMonitoringMode")}{" "}
+        <select
+          value={monitoringMode ?? ""}
+          onChange={(event) => {
+            const value = event.target.value;
+            setMonitoringMode(
+              value === "additive" || value === "exclusive" ? value : undefined,
+            );
+            setShowPreview(false);
+          }}
+        >
+          <option value="">{t("demoEpisodeMonitoringUnset")}</option>
+          <option value="additive">{t("demoEpisodeMonitoringAdditive")}</option>
+          <option value="exclusive">
+            {t("demoEpisodeMonitoringExclusive")}
+          </option>
+        </select>
+      </label>
+      {monitoringMode === undefined && (
+        <DemoSonarrIntentFields
+          t={t}
+          intent={intent}
+          onChange={(value) => {
+            setIntent(value);
+            setShowPreview(false);
+          }}
+        />
+      )}
       <button type="submit" disabled={pending || !ready}>
         {t("demoSeasonScopeSubmit")}
       </button>
-      {(status !== "" || intentPreview !== undefined) && (
+      {(status !== "" ||
+        intentPreview !== undefined ||
+        comparison !== undefined) && (
         <div role="status">
           {status !== "" && <p>{status}</p>}
+          {!pending && comparison !== undefined && (
+            <>
+              {comparison.state === "unavailable" ? (
+                <p>{t("demoEpisodeMonitoringUnavailable")}</p>
+              ) : comparison.effects === null ? (
+                <p>{t("demoEpisodeMonitoringNeedsSelection")}</p>
+              ) : (
+                <>
+                  <p>{t("demoEpisodeMonitoringObservedOnly")}</p>
+                  {result?.observations?.seriesMonitored === false && (
+                    <p>{t("demoEpisodeMonitoringSeriesInactive")}</p>
+                  )}
+                  <ul>
+                    {comparison.effects.map((row) => (
+                      <li key={demoEpisodePositionKey(row)}>
+                        {t(
+                          row.effect === "enable"
+                            ? "demoEpisodeMonitoringEnable"
+                            : row.effect === "keep"
+                              ? "demoEpisodeMonitoringKeep"
+                              : "demoEpisodeMonitoringDisable",
+                          { episode: episodeLabel(row) },
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
           {!pending && intentPreview !== undefined && (
             <DemoSonarrIntentSummary t={t} preview={intentPreview} />
           )}

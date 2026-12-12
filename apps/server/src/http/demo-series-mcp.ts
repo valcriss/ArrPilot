@@ -9,6 +9,7 @@ import {
 import {
   previewDemoSeriesScope,
   withDemoSonarrIntent,
+  withDemoEpisodeMonitoring,
   type DemoSeriesEpisodes,
   type DemoSeriesSettingsChoice,
   type DemoSeriesSettingsPreview,
@@ -1102,7 +1103,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_series_episodes",
         {
           description:
-            "Read season/episode numbers, configured and effective monitoring, and file presence for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). Optional monitor and search only preview intentions on these positions, never the whole season. No partial match, addition, monitoring, search or download.",
+            "Read season/episode numbers, configured and effective monitoring, and file presence for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). Optional monitor and search only preview intentions on these positions, never the whole season. Alternatively, monitoringMode compares additive and exclusive configured flags for observed episodes only, without applying changes. No partial match, addition, monitoring, search or download.",
           inputSchema: demoSeriesEpisodeInput,
           outputSchema: demoSeriesEpisodeOutput,
           annotations: {
@@ -1111,10 +1112,19 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ positions, monitor, search, ...selection }) => {
+        async ({
+          positions,
+          monitor,
+          search,
+          monitoringMode,
+          ...selection
+        }) => {
           const result = await readSeriesEpisodes(selection, positions);
           if (result === null) return unavailable();
-          const response = withDemoSonarrIntent(result, { monitor, search });
+          const response = withDemoSonarrIntent(
+            withDemoEpisodeMonitoring(result, monitoringMode),
+            { monitor, search },
+          );
           return {
             content: [{ type: "text", text: JSON.stringify(response) }],
             structuredContent: response,

@@ -6,6 +6,9 @@ import {
   demoFutureSeasonPolicies,
   demoFuturePolicyStates,
   demoEpisodePreviewStates,
+  demoEpisodeMonitoringModes,
+  demoEpisodeMonitoringStates,
+  demoEpisodeMonitoringEffects,
   demoEpisodePositionKey,
   maxDemoEpisodeChoice,
   demoSourceIdPattern,
@@ -84,17 +87,39 @@ const demoEpisodePositionSchema = z.strictObject({
   season: z.int().min(0).max(9999),
   episode: z.int().min(1).max(9999),
 });
-export const demoSeriesEpisodeInput = demoSeriesSelectionSchema.extend({
-  ...intentInput,
-  positions: z
-    .array(demoEpisodePositionSchema)
-    .min(1)
-    .max(maxDemoEpisodeChoice)
-    .refine((p) => new Set(p.map(demoEpisodePositionKey)).size === p.length)
-    .optional(),
-});
+export const demoSeriesEpisodeInput = demoSeriesSelectionSchema
+  .extend({
+    ...intentInput,
+    monitoringMode: z.enum(demoEpisodeMonitoringModes).optional(),
+    positions: z
+      .array(demoEpisodePositionSchema)
+      .min(1)
+      .max(maxDemoEpisodeChoice)
+      .refine((p) => new Set(p.map(demoEpisodePositionKey)).size === p.length)
+      .optional(),
+  })
+  .refine(
+    ({ monitoringMode, monitor, search }) =>
+      monitoringMode === undefined ||
+      (monitor === undefined && search === undefined),
+  );
 export const demoSeriesEpisodeOutput = z.strictObject({
   intentPreview: intentOutput,
+  monitoringPreview: z
+    .strictObject({
+      mode: z.enum(demoEpisodeMonitoringModes),
+      state: z.enum(demoEpisodeMonitoringStates),
+      scope: z.literal("observed-only"),
+      effects: z
+        .array(
+          demoEpisodePositionSchema.extend({
+            effect: z.enum(demoEpisodeMonitoringEffects),
+          }),
+        )
+        .max(maxDemoEpisodeChoice)
+        .nullable(),
+    })
+    .optional(),
   observation: z.enum(["unavailable", "empty", "observed"]),
   episodes: z
     .array(demoEpisodePositionSchema)

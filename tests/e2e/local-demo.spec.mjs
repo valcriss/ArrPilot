@@ -252,6 +252,32 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(episodeForm.getByRole("status")).toContainText(
       "Aucune action lancée",
     );
+    const comparisonMode = episodeForm.getByRole("combobox", {
+      name: "Comparer les suivis",
+    });
+    await expect(comparisonMode).toHaveValue("");
+    await noFile.check();
+    await comparisonMode.selectOption("additive");
+    await expect(monitor).toHaveCount(0);
+    await exactButton.click();
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "S01E06 : suivi conservé",
+    );
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "S01E05 : suivi à activer",
+    );
+    await comparisonMode.selectOption("exclusive");
+    await expect(episodeForm.getByRole("status")).toHaveCount(0);
+    await exactButton.click();
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "S01E06 : suivi à retirer",
+    );
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "Aucun changement appliqué",
+    );
+    await expect(withFile).toHaveAccessibleDescription(
+      "Suivi · Fichier présent",
+    );
     await yearFilter.fill("");
     await expect(episodeForm).toHaveCount(0);
     await expect(scope).toHaveCount(0);
@@ -1042,6 +1068,52 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", intentional, 652)).result.structuredContent,
     ).toEqual(searchedEpisode);
+    const comparisonPositions = [
+      { season: 1, episode: 5 },
+      { season: 2, episode: 1 },
+    ];
+    const comparisonUrl =
+      exactEpisodes +
+      "&monitoringMode=exclusive&positions=" +
+      encodeURIComponent(JSON.stringify(comparisonPositions));
+    const comparisonCall = {
+      name: "list_demo_series_episodes",
+      arguments: {
+        ...eastSelection,
+        positions: comparisonPositions,
+        monitoringMode: "exclusive",
+      },
+    };
+    const compared = await (await page.request.get(comparisonUrl)).json();
+    expect(compared.monitoringPreview).toEqual({
+      mode: "exclusive",
+      state: "consultative",
+      scope: "observed-only",
+      effects: expect.arrayContaining([
+        { season: 1, episode: 5, effect: "enable" },
+        { season: 1, episode: 6, effect: "disable" },
+        { season: 2, episode: 1, effect: "keep" },
+      ]),
+    });
+    expect(
+      (await mcp("tools/call", comparisonCall, 660)).result.structuredContent,
+    ).toEqual(compared);
+    expect(
+      (await page.request.get(comparisonUrl + "&search=now")).status(),
+    ).toBe(400);
+    const mixedComparison = await mcp(
+      "tools/call",
+      {
+        ...comparisonCall,
+        arguments: { ...comparisonCall.arguments, search: "now" },
+      },
+      661,
+    );
+    expect(mixedComparison.result?.structuredContent).toBeUndefined();
+    expect(
+      mixedComparison.result?.isError === true ||
+        mixedComparison.error !== undefined,
+    ).toBe(true);
     const episodeCall = {
       name: "list_demo_series_episodes",
       arguments: { ...eastSelection, positions: requestedPositions },
@@ -1949,6 +2021,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toBe(true);
     expect(
       (await mcp("tools/call", settingsCall, 642, observer.mcpToken)).result
+        .isError,
+    ).toBe(true);
+    expect((await observed.get(comparisonUrl)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", comparisonCall, 662, observer.mcpToken)).result
         .isError,
     ).toBe(true);
     expect((await observed.get(episodePreviewUrl)).status()).toBe(404);

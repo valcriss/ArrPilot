@@ -63,6 +63,21 @@ export default {
   demoEpisodeSeriesPaused: "Monitoring configured, inactive for this series",
   demoEpisodeFilePresent: "File present",
   demoEpisodeNoFile: "No file reported",
+  demoEpisodeMonitoringMode: "Compare monitoring",
+  demoEpisodeMonitoringUnset: "No comparison",
+  demoEpisodeMonitoringAdditive: "Also monitor these episodes",
+  demoEpisodeMonitoringExclusive: "Only monitor these episodes",
+  demoEpisodeMonitoringUnavailable:
+    "Monitoring evidence is unavailable: cannot compare.",
+  demoEpisodeMonitoringNeedsSelection:
+    "Choose observed episodes to compare monitoring.",
+  demoEpisodeMonitoringObservedOnly:
+    "Preview limited to observed episodes. No changes applied.",
+  demoEpisodeMonitoringSeriesInactive:
+    "The series is not monitored: this preview does not reactivate it.",
+  demoEpisodeMonitoringEnable: "{{episode}}: would enable monitoring",
+  demoEpisodeMonitoringKeep: "{{episode}}: stays monitored",
+  demoEpisodeMonitoringDisable: "{{episode}}: would stop monitoring",
   demoEpisodeScopeLegend: "Observed episodes",
   demoEpisodeScopeEmpty: "No episodes observed.",
   demoEpisodeScopeUnavailable: "Episodes could not be verified.",

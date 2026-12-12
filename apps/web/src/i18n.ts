@@ -33,6 +33,7 @@ export type Copy = (
     upcoming?: number;
     unknown?: number;
     episodes?: string;
+    episode?: string;
   },
 ) => string;
 

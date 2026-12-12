@@ -13,6 +13,30 @@ export const demoEpisodePreviewStates = [
   "unavailable",
 ] as const;
 
+export const demoEpisodeMonitoringModes = ["additive", "exclusive"] as const;
+export const demoEpisodeMonitoringStates = [
+  "needs-selection",
+  "unavailable",
+  "consultative",
+] as const;
+export const demoEpisodeMonitoringEffects = [
+  "enable",
+  "keep",
+  "disable",
+] as const;
+
+export type DemoEpisodeMonitoringMode =
+  (typeof demoEpisodeMonitoringModes)[number];
+type MonitoringEffect = DemoEpisodePosition & {
+  effect: (typeof demoEpisodeMonitoringEffects)[number];
+};
+export type DemoEpisodeMonitoringPreview = {
+  mode: DemoEpisodeMonitoringMode;
+  state: (typeof demoEpisodeMonitoringStates)[number];
+  scope: "observed-only";
+  effects: MonitoringEffect[] | null;
+};
+
 export type DemoEpisodePosition = { season: number; episode: number };
 type Preview = {
   state: (typeof demoEpisodePreviewStates)[number];
@@ -32,6 +56,7 @@ export type DemoSeriesEpisodes = {
   episodes: DemoEpisodePosition[] | null;
   preview?: Preview;
   observations?: EpisodeObservations;
+  monitoringPreview?: DemoEpisodeMonitoringPreview;
 };
 
 export function demoEpisodePositionKey({
@@ -94,6 +119,56 @@ function previewEpisodes(
     !choice.every((p) => known.has(demoEpisodePositionKey(p)))
     ? { state: "unknown-episode", positions: null }
     : { state: "resolved", positions: choice };
+}
+
+/** Compares configured flags only, without acting or claiming a complete catalogue. */
+export function withDemoEpisodeMonitoring(
+  result: DemoSeriesEpisodes,
+  mode: DemoEpisodeMonitoringMode | undefined,
+): DemoSeriesEpisodes {
+  if (mode === undefined) return result;
+  const { observations, preview, observation } = result;
+  const scope = "observed-only" as const;
+  if (
+    observation === "unavailable" ||
+    (observation === "observed" && observations === undefined)
+  )
+    return {
+      ...result,
+      monitoringPreview: { mode, state: "unavailable", scope, effects: null },
+    };
+  if (!preview?.positions || observations === undefined)
+    return {
+      ...result,
+      monitoringPreview: {
+        mode,
+        state: "needs-selection",
+        scope,
+        effects: null,
+      },
+    };
+  const chosen = new Set(preview.positions.map(demoEpisodePositionKey));
+  const effects: MonitoringEffect[] = [];
+  for (const { season, episode, monitored } of observations.episodes) {
+    const position = { season, episode };
+    const selected = chosen.has(demoEpisodePositionKey(position));
+    if (selected || monitored) {
+      effects.push({
+        ...position,
+        effect: selected
+          ? monitored
+            ? "keep"
+            : "enable"
+          : mode === "additive"
+            ? "keep"
+            : "disable",
+      });
+    }
+  }
+  return {
+    ...result,
+    monitoringPreview: { mode, state: "consultative", scope, effects },
+  };
 }
 
 export function projectDemoSeriesEpisodes(
@@ -181,9 +256,48 @@ function readObservations(
   return { seriesMonitored, episodes: observations };
 }
 
+function matchesMonitoring(
+  raw: unknown,
+  expected: DemoEpisodeMonitoringPreview | undefined,
+) {
+  if (expected === undefined) return raw === undefined;
+  if (
+    typeof raw !== "object" ||
+    raw === null ||
+    !("mode" in raw) ||
+    raw.mode !== expected.mode ||
+    !("state" in raw) ||
+    raw.state !== expected.state ||
+    !("scope" in raw) ||
+    raw.scope !== expected.scope ||
+    !("effects" in raw)
+  )
+    return false;
+  const { effects } = expected;
+  if (effects === null) return raw.effects === null;
+  const supplied = raw.effects;
+  return (
+    Array.isArray(supplied) &&
+    supplied.length === effects.length &&
+    effects.every((expectedRow, index) => {
+      const row: unknown = supplied[index];
+      const position = readPosition(row);
+      return (
+        position !== null &&
+        typeof row === "object" &&
+        row !== null &&
+        "effect" in row &&
+        row.effect === expectedRow.effect &&
+        demoEpisodePositionKey(position) === demoEpisodePositionKey(expectedRow)
+      );
+    })
+  );
+}
+
 export function readDemoSeriesEpisodes(
   raw: unknown,
   requested?: readonly DemoEpisodePosition[],
+  mode?: DemoEpisodeMonitoringMode,
 ): DemoSeriesEpisodes | null {
   if (
     typeof raw !== "object" ||
@@ -222,7 +336,17 @@ export function readDemoSeriesEpisodes(
     episodes,
     ...(observations === undefined ? {} : { observations }),
   };
-  if (requested === undefined) return "preview" in raw ? null : base;
+  const acceptMonitoring = (result: DemoSeriesEpisodes) => {
+    const compared = withDemoEpisodeMonitoring(result, mode);
+    return matchesMonitoring(
+      "monitoringPreview" in raw ? raw.monitoringPreview : undefined,
+      compared.monitoringPreview,
+    )
+      ? compared
+      : null;
+  };
+  if (requested === undefined)
+    return "preview" in raw ? null : acceptMonitoring(base);
   if (
     !("preview" in raw) ||
     typeof raw.preview !== "object" ||
@@ -248,5 +372,5 @@ export function readDemoSeriesEpisodes(
       }))
   )
     return null;
-  return { ...base, preview: expected };
+  return acceptMonitoring({ ...base, preview: expected });
 }
