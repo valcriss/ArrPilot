@@ -52,7 +52,11 @@ import { startDualArrHttpFixture } from "./dual-arr-http-fixture.mjs";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
 import { createLocalDualArrReaders } from "../dist/infrastructure/local-dual-arr-readers.js";
 
-import { createLocalArrDraftPreview } from "../dist/infrastructure/local-arr-draft-preview.js";
+import {
+  createBoundLocalArrFixturePreview,
+  createLocalArrDraftPreview,
+} from "../dist/infrastructure/local-arr-draft-preview.js";
+import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 
 import { createIsolatedArrPublication } from "../dist/application/isolated-arr-publication.js";
 import { openIsolatedArrPublicationStore } from "./isolated-arr-publication-store.mjs";
@@ -210,6 +214,7 @@ async function serveFixture({
   dualArr,
   draftPreview,
   draftPublication,
+  draftHttpsPublication,
 }) {
   const cleanup = [];
   let release;
@@ -421,46 +426,54 @@ async function serveFixture({
       throw new Error("Demo database unavailable");
     release = lease.release;
     const dualFixture =
-      dualArr || draftPreview
+      dualArr || (draftPreview && !draftHttpsPublication)
         ? await startDualArrHttpFixture({ populated: true })
         : undefined;
     if (dualFixture) cleanup.push(dualFixture.close);
+    const httpsFixture = draftHttpsPublication
+      ? await startArrHttpsDraftFixture()
+      : undefined;
+    if (httpsFixture) cleanup.push(httpsFixture.close);
     const draftFixture = draftPreview && dualFixture?.sonarr.config;
-    const draftBaseUrl = draftFixture
-      ? "http://127.0.0.1:" + draftFixture.port + draftFixture.basePath
-      : "";
-    const previewDraft = draftFixture
+    const draftSettings = httpsFixture
+      ? { baseUrl: httpsFixture.baseUrl, apiKey: httpsFixture.apiKey }
+      : draftFixture
+        ? {
+            baseUrl:
+              "http://127.0.0.1:" + draftFixture.port + draftFixture.basePath,
+            apiKey: draftFixture.key,
+          }
+        : undefined;
+    const previewDraft = draftSettings
       ? await lease.createArrDraft(
           admin.id,
-          {
-            kind: "sonarr",
-            name: "Sonarr de test isolé",
-            baseUrl: draftBaseUrl,
-            apiKey: draftFixture.key,
-          },
+          { kind: "sonarr", name: "Sonarr de test isolé", ...draftSettings },
           vault,
         )
       : undefined;
-    if (draftPreview && (!draftFixture || !previewDraft))
+    if (draftPreview && !previewDraft)
       throw new Error("Cannot seed isolated fixture draft");
+    const sharedPreviewBinding = previewDraft && {
+      kind: "sonarr",
+      sourceId: "sonarr-draft-fixture",
+      draftId: previewDraft.id,
+      readBinding: (actor, id, url, keyDigest) =>
+        lease.readPrivateArrDraftBinding(actor, id, url, keyDigest, vault.open),
+    };
     const localPreview =
-      draftFixture && previewDraft
-        ? createLocalArrDraftPreview({
-            kind: "sonarr",
-            sourceId: "sonarr-draft-fixture",
-            draftId: previewDraft.id,
-            connection: draftFixture,
-            pinnedVersion: draftFixture.pinnedVersion,
-            readBinding: (actor, id, url, keyDigest) =>
-              lease.readPrivateArrDraftBinding(
-                actor,
-                id,
-                url,
-                keyDigest,
-                vault.open,
-              ),
+      sharedPreviewBinding &&
+      (httpsFixture
+        ? createBoundLocalArrFixturePreview({
+            ...sharedPreviewBinding,
+            ...httpsFixture.bind(previewDraft.id),
           })
-        : undefined;
+        : draftFixture
+          ? createLocalArrDraftPreview({
+              ...sharedPreviewBinding,
+              connection: draftFixture,
+              pinnedVersion: draftFixture.pinnedVersion,
+            })
+          : undefined);
     const activeBuiltin = (db, id, role) =>
       db
         .prepare(
@@ -1033,14 +1046,22 @@ async function serveFixture({
             process.send("fixture-publication-unavailable");
           }
         }
-        if (
-          publicationDb &&
-          dualFixture &&
-          message === "change-publication-vendor"
-        ) {
-          restorePublicationVendor =
-            dualFixture.changeSonarrIdentity("version");
+        if (publicationDb && message === "change-publication-vendor") {
+          restorePublicationVendor = httpsFixture
+            ? httpsFixture.changeVersion()
+            : dualFixture?.changeSonarrIdentity("version");
           process.send("fixture-publication-vendor-changed");
+        }
+        if (httpsFixture && message === "distrust-fixture-certificate") {
+          httpsFixture.setTrust(false);
+          process.send("fixture-certificate-distrusted");
+        }
+        if (httpsFixture && message === "trust-fixture-certificate") {
+          httpsFixture.setTrust(true);
+          process.send("fixture-certificate-trusted");
+        }
+        if (httpsFixture && message === "count-fixture-https-reads") {
+          process.send(httpsFixture.countReads());
         }
         if (publicationDb && message === "restore-publication-vendor") {
           restorePublicationVendor?.();
@@ -1328,6 +1349,7 @@ if (args.length === 1 && args[0] === "--code") {
       "--dual-arr",
       "--draft-preview",
       "--draft-publication",
+      "--draft-https-publication",
       "--compare-copies",
       "--expired-candidates",
       "--episode-candidates",
@@ -1341,6 +1363,7 @@ if (args.length === 1 && args[0] === "--code") {
       includeObserver: [
         "--observer",
         "--draft-publication",
+        "--draft-https-publication",
         "--walkthrough",
         "--calendar",
         "--calendar-storage",
@@ -1350,10 +1373,16 @@ if (args.length === 1 && args[0] === "--code") {
       ),
       calendarStorage: args[0] === "--calendar-storage",
       dualArr: args[0] === "--dual-arr",
-      draftPreview: ["--draft-preview", "--draft-publication"].includes(
-        args[0],
-      ),
-      draftPublication: args[0] === "--draft-publication",
+      draftPreview: [
+        "--draft-preview",
+        "--draft-publication",
+        "--draft-https-publication",
+      ].includes(args[0]),
+      draftPublication: [
+        "--draft-publication",
+        "--draft-https-publication",
+      ].includes(args[0]),
+      draftHttpsPublication: args[0] === "--draft-https-publication",
       compareCopies:
         args[0] === "--compare-copies" ||
         args[0] === "--expired-candidates" ||
@@ -1370,7 +1399,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
   );
   process.exitCode = 2;
 }

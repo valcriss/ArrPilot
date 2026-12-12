@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
+  createVerifiedArrFixtureCatalogue,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
 } from "./verified-arr-status.js";
@@ -221,4 +222,156 @@ test("reads only the two fixed references and rejects unusable lists", async () 
     .mockResolvedValueOnce(validProfiles)
     .mockResolvedValueOnce({ ...validFolders, body: Buffer.from("invalid") });
   expect(await references(input)).toBeNull();
+});
+
+test("projects only the Sonarr series fields for a bounded HTTPS test read", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify([
+      { id: 21, title: "Test", year: 2024, monitored: false, extra: "private" },
+    ]),
+  );
+  const read = createVerifiedArrFixtureCatalogue(f);
+  expect(
+    await read(input, {
+      signal: AbortSignal.timeout(1000),
+      canContinue: async () => true,
+    }),
+  ).toStrictEqual({
+    kind: "sonarr",
+    library: {
+      series: [{ id: 21, title: "Test", year: 2024, monitored: false }],
+    },
+  });
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ method: "GET", path: "/arr/api/v3/series" }),
+    256 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(f.key.every((entry) => entry === 0)).toBe(true);
+});
+
+test("rejects a test catalogue on HTTP even if allowed for status", async () => {
+  const f = fixture();
+  const addressOnHttp = "http://sonarr.lan:9443/arr/";
+  const admit = createArrPrivateTargetPolicy([
+    {
+      instanceId: input.instanceId,
+      baseUrl: addressOnHttp,
+      addresses: [address],
+      allowPlainHttp: true,
+    },
+  ]);
+  const read = createVerifiedArrFixtureCatalogue({ ...f, admit });
+  expect(
+    await read(
+      { ...input, storedBaseUrl: addressOnHttp },
+      {
+        signal: AbortSignal.timeout(1000),
+        canContinue: async () => true,
+      },
+    ),
+  ).toBeNull();
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.readKey).not.toHaveBeenCalled();
+});
+
+test.each([1, 2, 3, 4])(
+  "enforces the live test read permission at checkpoint %s",
+  async (until) => {
+    const f = fixture();
+    const read = createVerifiedArrFixtureCatalogue(f);
+    let checks = 0;
+    expect(
+      await read(input, {
+        signal: AbortSignal.timeout(1000),
+        canContinue: async () => ++checks < until,
+      }),
+    ).toBeNull();
+    expect(f.connect).toHaveBeenCalledTimes(until > 1 ? 1 : 0);
+    expect(f.readKey).toHaveBeenCalledTimes(until > 2 ? 1 : 0);
+    expect(f.exchange).toHaveBeenCalledTimes(until > 3 ? 1 : 0);
+    if (until > 2) expect(f.key.every((entry) => entry === 0)).toBe(true);
+    expect(f.close).toHaveBeenCalledTimes(until > 1 ? 1 : 0);
+  },
+);
+
+test("does not substitute any catalogue after Radarr refuses a read", async () => {
+  const f = fixture();
+  f.reply.status = 403;
+  const read = createVerifiedArrFixtureCatalogue(f);
+  expect(
+    await read(
+      { ...input, kind: "Radarr" },
+      {
+        signal: AbortSignal.timeout(1000),
+        canContinue: async () => true,
+      },
+    ),
+  ).toBeNull();
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ method: "GET", path: "/arr/api/v3/movie" }),
+    256 * 1024,
+    expect.any(AbortSignal),
+  );
+});
+
+test("projects only known film fields from the Radarr fixture", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify([
+      {
+        id: 21,
+        title: "Test",
+        year: 2024,
+        monitored: true,
+        hasFile: false,
+        extra: "private",
+      },
+    ]),
+  );
+  expect(
+    await createVerifiedArrFixtureCatalogue(f)(
+      { ...input, kind: "Radarr" },
+      {
+        signal: AbortSignal.timeout(1000),
+        canContinue: async () => true,
+      },
+    ),
+  ).toStrictEqual({
+    kind: "radarr",
+    library: {
+      movies: [
+        { id: 21, title: "Test", year: 2024, monitored: true, hasFile: false },
+      ],
+    },
+  });
+});
+
+test("rejects a cancelled, oversized or malformed catalogue without returning synthetic rows", async () => {
+  const allowed = {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  };
+  const stopped = fixture();
+  expect(
+    await createVerifiedArrFixtureCatalogue(stopped)(input, {
+      ...allowed,
+      signal: AbortSignal.abort(),
+    }),
+  ).toBeNull();
+  expect(stopped.connect).not.toHaveBeenCalled();
+  for (const payload of [
+    Buffer.alloc(256 * 1024 + 1, 0x20),
+    Buffer.from([0xff]),
+    Buffer.from("{}"),
+  ]) {
+    const f = fixture();
+    f.reply.body = payload;
+    expect(
+      await createVerifiedArrFixtureCatalogue(f)(input, allowed),
+    ).toBeNull();
+    expect(f.close).toHaveBeenCalledOnce();
+    expect(f.key.every((entry) => entry === 0)).toBe(true);
+  }
 });

@@ -4,7 +4,10 @@ import { once } from "node:events";
 import { createServer } from "node:https";
 import { connect } from "node:net";
 import { test } from "node:test";
-import { createVerifiedArrStatus } from "../dist/application/verified-arr-status.js";
+import {
+  createVerifiedArrFixtureCatalogue,
+  createVerifiedArrStatus,
+} from "../dist/application/verified-arr-status.js";
 import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
 
 import { makeFixtureCertificate, sendOnFixture } from "./arr-tls-fixture.mjs";
@@ -24,9 +27,20 @@ test("actual TLS validates the fixture CA and identity before releasing any HTTP
         req.headers.host,
         req.headers["x-api-key"],
       ]);
-      res
-        .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ appName: "Sonarr", version: "4.0.20.3014" }));
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify(
+          req.url === "/fixture/api/v3/series"
+            ? [
+                {
+                  id: 42,
+                  title: "Série TLS fictive",
+                  year: 2025,
+                  monitored: false,
+                },
+              ]
+            : { appName: "Sonarr", version: "4.0.20.3014" },
+        ),
+      );
     },
   );
   t.after(
@@ -41,10 +55,15 @@ test("actual TLS validates the fixture CA and identity before releasing any HTTP
   const { port } = server.address();
   let keyReads = 0;
   let transportCalls = 0;
-  async function check(expectedIdentity, authority, expectedPort = port) {
+  async function check(
+    expectedIdentity,
+    authority,
+    expectedPort = port,
+    reader = createVerifiedArrStatus,
+  ) {
     // Loopback is intentionally admitted by this test fixture only, never by
     // the configured private destination policy used outside this test.
-    const status = createVerifiedArrStatus({
+    const read = reader({
       admit: () => ({
         hostname: expectedIdentity,
         authority: expectedIdentity + ":" + port,
@@ -91,12 +110,18 @@ test("actual TLS validates the fixture CA and identity before releasing any HTTP
         return Buffer.from("fixture-only-key");
       },
     });
-    return status({
-      kind: "Sonarr",
-      instanceId: "arr-fixture",
-      storedBaseUrl: "https://sonarr.fixture.invalid/",
-      addresses: [address],
-    });
+    return read(
+      {
+        kind: "Sonarr",
+        instanceId: "arr-fixture",
+        storedBaseUrl: "https://sonarr.fixture.invalid/",
+        addresses: [address],
+      },
+      {
+        signal: globalThis.AbortSignal.timeout(2000),
+        canContinue: async () => true,
+      },
+    );
   }
 
   assert.deepEqual(await check(identity, undefined), { state: "unavailable" });
@@ -124,5 +149,29 @@ test("actual TLS validates the fixture CA and identity before releasing any HTTP
       identity + ":" + port,
       "fixture-only-key",
     ],
+  ]);
+  async function catalogue(name, trustedCa) {
+    return check(name, trustedCa, port, createVerifiedArrFixtureCatalogue);
+  }
+  assert.equal(await catalogue(identity, undefined), null);
+  assert.equal(await catalogue("other.fixture.invalid", ca), null);
+  assert.equal(transportCalls, 1);
+  assert.equal(keyReads, 1);
+  assert.equal(observed.length, 1);
+  assert.deepEqual(await catalogue(identity, ca), {
+    kind: "sonarr",
+    library: {
+      series: [
+        { id: 42, title: "Série TLS fictive", year: 2025, monitored: false },
+      ],
+    },
+  });
+  assert.equal(transportCalls, 2);
+  assert.equal(keyReads, 2);
+  assert.deepEqual(observed[1], [
+    "GET",
+    "/fixture/api/v3/series",
+    identity + ":" + port,
+    "fixture-only-key",
   ]);
 });

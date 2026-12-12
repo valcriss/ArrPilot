@@ -1,3 +1,4 @@
+import { readDemoMoviesResult, readDemoSeriesResult } from "@arrpilot/core";
 import {
   readArrProfiles,
   readArrRootFolders,
@@ -66,9 +67,17 @@ type Input = Readonly<{
   addresses: readonly string[];
 }>;
 
+type ReadAdmission = Readonly<{
+  signal: AbortSignal;
+  canContinue: () => Promise<boolean>;
+}>;
+
 type Result =
   | ArrStatus
-  | Readonly<{ state: "target-denied" | "peer-denied" | "key-unavailable" }>;
+  | Readonly<{
+      state:
+        "target-denied" | "peer-denied" | "key-unavailable" | "read-denied";
+    }>;
 
 function validKey(bytes: Buffer): boolean {
   return (
@@ -79,28 +88,38 @@ function validKey(bytes: Buffer): boolean {
 }
 
 type ArrReadPath =
-  "/api/v3/system/status" | "/api/v3/qualityprofile" | "/api/v3/rootfolder";
+  | "/api/v3/system/status"
+  | "/api/v3/qualityprofile"
+  | "/api/v3/rootfolder"
+  | "/api/v3/series"
+  | "/api/v3/movie";
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
   endpoint: ArrReadPath,
   project: (kind: ArrKind, bytes: Uint8Array) => T,
+  maxBytes = maxArrStatusBytes,
 ) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000)
     throw new Error("Invalid Arr status deadline");
-  return async ({
-    kind,
-    instanceId,
-    storedBaseUrl,
-    addresses,
-  }: Input): Promise<Result | T> => {
-    const signal = AbortSignal.timeout(timeoutMs);
+  return async (
+    { kind, instanceId, storedBaseUrl, addresses }: Input,
+    permission?: ReadAdmission,
+  ): Promise<Result | T> => {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const signal = permission
+      ? AbortSignal.any([deadline, permission.signal])
+      : deadline;
     let channel: Channel | undefined;
     let key: Buffer | null = null;
     try {
+      signal.throwIfAborted();
+      if (permission && !(await permission.canContinue()))
+        return { state: "read-denied" };
+      signal.throwIfAborted();
       const plan = admit(instanceId, storedBaseUrl, addresses);
       const address = plan?.addresses[0];
-      if (plan == null || address === undefined)
+      if (plan == null || address === undefined || (permission && !plan.secure))
         return { state: "target-denied" };
       const connected = await connect(
         Object.freeze({
@@ -119,8 +138,12 @@ function createVerifiedRead<T>(
           canonicalIp(observed.address) === address && plan.allowsPeer(observed)
         );
       };
+      if (permission && !(await permission.canContinue()))
+        return { state: "read-denied" };
       if (!verified()) return { state: "peer-denied" };
       key = await readKey(instanceId, signal);
+      if (permission && !(await permission.canContinue()))
+        return { state: "read-denied" };
       if (!verified()) return { state: "peer-denied" };
       if (key === null || !validKey(key)) return { state: "key-unavailable" };
       const response = await connected.exchange(
@@ -133,10 +156,14 @@ function createVerifiedRead<T>(
             "X-Api-Key": key.toString("ascii"),
           }),
         }),
-        maxArrStatusBytes,
+        maxBytes,
         signal,
       );
+      if (permission && !(await permission.canContinue()))
+        return { state: "read-denied" };
       signal.throwIfAborted();
+      if (response.body.byteLength > maxBytes)
+        return { state: "unexpected-service" };
       if (response.status !== 200) return arrStatusWithoutBody(response.status);
       if (!acceptsArrStatusContentType(response.contentType))
         return { state: "unexpected-service" };
@@ -187,5 +214,52 @@ export function createVerifiedArrReferences(options: Options) {
       folderResult.rows !== null
       ? { profiles: profileResult.rows, folders: folderResult.rows }
       : null;
+  };
+}
+
+/** Test catalogue reader. Uses the same admitted, verified channel as status
+ * and references, including a fresh peer check for this separate request.
+ * No arbitrary path, media mutations or fallback are accepted. */
+export function createVerifiedArrFixtureCatalogue(options: Options) {
+  function readRows(bytes: Uint8Array): unknown {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  }
+  const maxFixtureCatalogueBytes = 256 * 1024;
+  const series = createVerifiedRead(
+    options,
+    "/api/v3/series",
+    (_kind, bytes) => ({
+      state: "series" as const,
+      library: readDemoSeriesResult({ series: readRows(bytes) }),
+    }),
+    maxFixtureCatalogueBytes,
+  );
+  const movies = createVerifiedRead(
+    options,
+    "/api/v3/movie",
+    (_kind, bytes) => ({
+      state: "movies" as const,
+      library: readDemoMoviesResult({ movies: readRows(bytes) }),
+    }),
+    maxFixtureCatalogueBytes,
+  );
+  return async (input: Input, permit: ReadAdmission) => {
+    if (!permit) return null;
+    switch (input.kind) {
+      case "Sonarr": {
+        const result = await series(input, permit);
+        return result.state === "series" && result.library !== null
+          ? ({ kind: "sonarr", library: result.library } as const)
+          : null;
+      }
+      case "Radarr": {
+        const result = await movies(input, permit);
+        return result.state === "movies" && result.library !== null
+          ? ({ kind: "radarr", library: result.library } as const)
+          : null;
+      }
+      default:
+        return null;
+    }
   };
 }

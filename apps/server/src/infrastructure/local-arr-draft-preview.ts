@@ -1,3 +1,4 @@
+import type { DemoLibraryResult } from "@arrpilot/core";
 import { createHash } from "node:crypto";
 import { createIsolatedArrDraftLibrary } from "../application/isolated-arr-draft-library.js";
 import {
@@ -21,6 +22,18 @@ type Permit = Readonly<{
   canContinue: () => Promise<boolean>;
 }>;
 
+type ReadBinding = (
+  actorId: string,
+  id: string,
+  approvedUrl: string,
+  keyDigest: Uint8Array,
+) => Promise<Binding | null>;
+
+type AvailableSource = Extract<
+  DemoLibraryResult["sources"][number],
+  { status: "available" }
+>;
+
 /**
  * Test-harness composition only. Connection settings and key are provided
  * by an already-started disposable source, never by a Web or MCP request.
@@ -38,18 +51,8 @@ export function createLocalArrDraftPreview({
   draftId: string;
   connection: LocalArrOptions;
   pinnedVersion: string;
-  readBinding: (
-    actorId: string,
-    id: string,
-    approvedUrl: string,
-    keyDigest: Uint8Array,
-  ) => Promise<Binding | null>;
+  readBinding: ReadBinding;
 }) {
-  if (
-    (kind !== "sonarr" && kind !== "radarr") ||
-    !/^(?:[0-9]{1,5}[.]){3}[0-9]{1,5}$/u.test(pinnedVersion)
-  )
-    throw new Error("Invalid isolated Arr draft source");
   const product = kind === "sonarr" ? "Sonarr" : "Radarr";
   const config = requireLocalArrFixtureOptions(product, connection);
   const expectedBaseUrl =
@@ -61,9 +64,64 @@ export function createLocalArrDraftPreview({
   const readMovies =
     kind === "radarr" ? createLocalRadarrMoviesReader(config) : null;
 
-  async function probe({ signal, canContinue }: Permit) {
+  return createBoundLocalArrFixturePreview({
+    kind,
+    sourceId,
+    draftId,
+    expectedBaseUrl,
+    digest,
+    pinnedVersion,
+    readBinding,
+    readStatus: ({ signal }) => status(signal),
+    readCatalogue: async ({ signal }) =>
+      readSeries
+        ? { kind: "sonarr", library: await readSeries(signal) }
+        : readMovies
+          ? { kind: "radarr", library: await readMovies(signal) }
+          : null,
+  });
+}
+
+/** Internal composition for an already-approved disposable source.
+ * The runner owns both readers and the exact saved binding. */
+export function createBoundLocalArrFixturePreview({
+  kind,
+  sourceId,
+  draftId,
+  expectedBaseUrl,
+  digest,
+  pinnedVersion,
+  readBinding,
+  readStatus,
+  readCatalogue,
+}: {
+  kind: Kind;
+  sourceId: string;
+  draftId: string;
+  expectedBaseUrl: string;
+  digest: Uint8Array;
+  pinnedVersion: string;
+  readBinding: ReadBinding;
+  readStatus: (permit: Permit) => Promise<{ state: string; version?: string }>;
+  readCatalogue: (
+    permit: Permit,
+  ) => Promise<
+    | Omit<Extract<AvailableSource, { kind: "sonarr" }>, "id" | "status">
+    | Omit<Extract<AvailableSource, { kind: "radarr" }>, "id" | "status">
+    | null
+  >;
+}) {
+  if (
+    (kind !== "sonarr" && kind !== "radarr") ||
+    !/^(?:[0-9]{1,5}[.]){3}[0-9]{1,5}$/u.test(pinnedVersion) ||
+    digest.byteLength !== 32
+  )
+    throw new Error("Invalid isolated Arr draft source");
+
+  async function probe(permit: Permit) {
+    const { signal, canContinue } = permit;
     if (!(await canContinue()) || signal.aborted) return false;
-    const observed = await status(signal);
+    const observed = await readStatus(permit);
     return (
       observed.state === "reachable" &&
       observed.version === pinnedVersion &&
@@ -73,31 +131,17 @@ export function createLocalArrDraftPreview({
     );
   }
 
-  async function readFixture(permit: Permit) {
+  async function readFixture(
+    permit: Permit,
+  ): Promise<DemoLibraryResult | null> {
     if (!(await probe(permit))) return null;
-    if (readSeries)
-      return {
-        sources: [
-          {
-            id: sourceId,
-            kind: "sonarr" as const,
-            status: "available" as const,
-            library: await readSeries(permit.signal),
-          },
-        ],
-      };
-    return readMovies === null
-      ? null
-      : {
-          sources: [
-            {
-              id: sourceId,
-              kind: "radarr" as const,
-              status: "available" as const,
-              library: await readMovies(permit.signal),
-            },
-          ],
-        };
+    const catalogue = await readCatalogue(permit);
+    return catalogue?.kind === kind &&
+      !permit.signal.aborted &&
+      (await permit.canContinue()) &&
+      !permit.signal.aborted
+      ? { sources: [{ id: sourceId, status: "available", ...catalogue }] }
+      : null;
   }
   const readAdminDraft = (actor: string, id: string) =>
     readBinding(actor, id, expectedBaseUrl, digest);
