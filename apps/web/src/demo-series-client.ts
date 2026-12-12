@@ -1,5 +1,9 @@
 import {
   demoLibrarySearchPath,
+  demoSeriesBatchReviewPath,
+  readDemoSeriesBatchReview,
+  validDemoSeriesReviewBatch,
+  type DemoSeriesBatchItem,
   demoSeriesSeasonsPath,
   demoSeriesEpisodesPath,
   demoSeriesSettingsPath,
@@ -217,5 +221,26 @@ export async function fetchDemoSeriesSettings(
     choice,
   );
   if (result === null) throw new Error("Invalid demo series settings response");
+  return result;
+}
+
+export async function fetchDemoSeriesBatchReview(
+  items: readonly DemoSeriesBatchItem[],
+  signal: AbortSignal,
+) {
+  if (!validDemoSeriesReviewBatch(items))
+    throw new Error("Invalid demo series batch");
+  const response = await fetch(demoSeriesBatchReviewPath, {
+    method: "POST",
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+    signal,
+  });
+  if (!response.ok) throw new Error("Unable to load demo series batch");
+  const result = readDemoSeriesBatchReview(await response.json(), items);
+  if (result === null) throw new Error("Invalid demo series batch response");
   return result;
 }

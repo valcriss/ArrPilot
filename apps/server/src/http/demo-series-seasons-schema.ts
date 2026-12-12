@@ -17,11 +17,9 @@ import {
   demoSeriesReviewStates,
   demoSeriesReviewFields,
   maxDemoSeasonChoice,
-} from "@arrpilot/core";
-import {
   maxDemoSeriesReviewBatch,
   validDemoSeriesReviewBatch,
-} from "../application/demo-series-batch-review.js";
+} from "@arrpilot/core";
 import { z } from "zod/v4";
 
 export const demoSeriesSelectionSchema = z.strictObject({

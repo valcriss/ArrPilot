@@ -342,6 +342,15 @@ export {
   type DemoSeriesType,
 } from "./demo-series-settings.js";
 export {
+  demoSeriesBatchReviewPath,
+  maxDemoSeriesReviewBatch,
+  readDemoSeriesBatchReview,
+  validDemoSeriesReviewBatch,
+  type DemoSeriesBatchItem,
+  type DemoSeriesBatchReview,
+  type DemoSeriesBatchRow,
+} from "./demo-series-batch-review.js";
+export {
   demoSonarrMonitorChoices,
   demoSonarrSearchChoices,
   demoSonarrIntentStates,

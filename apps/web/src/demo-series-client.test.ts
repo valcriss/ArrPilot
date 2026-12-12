@@ -4,6 +4,7 @@ import {
   fetchDemoSeriesSeasons,
   fetchDemoSeriesEpisodes,
   fetchDemoSeriesSettings,
+  fetchDemoSeriesBatchReview,
   fetchDemoSeasonScope,
   searchDemoLibrary,
 } from "./demo-series-client";
@@ -320,4 +321,52 @@ test("monitoring and search are forwarded separately, and the reply cannot claim
       signal,
     ),
   ).rejects.toThrow("Invalid demo Sonarr intent response");
+});
+
+test("batch transport uses a same-origin JSON POST, refusing duplicates and masked row details", async () => {
+  const item = { ...selected, reviewSeasons: [] };
+  const clean = {
+    capability: "not-verified",
+    rows: [{ index: 0, state: "unavailable" }],
+  };
+  const mock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(clean))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...clean,
+        rows: [{ ...clean.rows[0], source: selected.source }],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({}, { status: 403 }));
+  vi.stubGlobal("fetch", mock);
+  const signal = new AbortController().signal;
+  await expect(fetchDemoSeriesBatchReview([item], signal)).resolves.toEqual(
+    clean,
+  );
+  expect(mock.mock.calls[0]).toEqual([
+    "/api/v1/demo/library/series-batch-review",
+    {
+      method: "POST",
+      credentials: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ items: [item] }),
+      signal,
+    },
+  ]);
+  await expect(fetchDemoSeriesBatchReview([item], signal)).rejects.toThrow(
+    "Invalid demo series batch response",
+  );
+  await expect(fetchDemoSeriesBatchReview([item], signal)).rejects.toThrow(
+    "Unable to load demo series batch",
+  );
+  await expect(
+    fetchDemoSeriesBatchReview([item, item], signal),
+  ).rejects.toThrow("Invalid demo series batch");
+  expect(mock).toHaveBeenCalledTimes(3);
 });

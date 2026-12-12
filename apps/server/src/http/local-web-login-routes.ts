@@ -1,10 +1,13 @@
+import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
 import type { DemoSeriesSettingsReader } from "../application/demo-series-settings.js";
 import {
+  demoSeriesBatchReviewInput,
   demoSeriesEpisodeInput,
   demoSeriesSeasonInput,
   demoSeriesSettingsInput,
 } from "./demo-series-seasons-schema.js";
 import {
+  demoSeriesBatchReviewPath,
   demoSeriesSeasonsPath,
   demoSeriesEpisodesPath,
   demoSeriesSettingsPath,
@@ -1241,6 +1244,36 @@ export function createLocalWebLoginRoutes(
             })
             .end(page.html);
         }
+      }
+      if (request.url === demoSeriesBatchReviewPath) {
+        if (request.method !== "POST" || !readSeriesSettings || !readLibrary)
+          return reply(response, 404);
+        // A bounded read-only POST avoids putting up to 20 identities in the URL.
+        // Reuse the strict local same-origin admission without introducing a write.
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null || token === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          24 * 1024,
+          demoSeriesBatchReviewInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await reviewDemoSeriesBatch(
+          body.value.items,
+          (selection, choice) =>
+            readSeriesSettings(session.userId, selection, choice),
+          () => readLibrary(session.userId),
+        );
+        if (response.destroyed) return;
+        const confirmed = await resolveSession(token);
+        if (confirmed?.userId !== session.userId) return reply(response, 401);
+        return result === null
+          ? reply(response, 400)
+          : reply(response, 200, undefined, result);
       }
       const episodeRequest =
         readSeriesEpisodes !== undefined &&
