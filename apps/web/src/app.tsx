@@ -1,3 +1,9 @@
+import {
+  demoMixedMonitoringItemKey,
+  maxDemoSeriesReviewBatch,
+  type DemoMixedMonitoringBatchItem,
+} from "@arrpilot/core";
+import { DemoSeriesMonitoringBatch } from "./demo-series-monitoring-batch";
 import { DemoObservationAgenda } from "./demo-observation-agenda";
 import { DemoObservationInbox } from "./demo-observation-inbox";
 import { DemoCalendarPanel } from "./demo-calendar-panel";
@@ -145,6 +151,18 @@ export function App({
   const [scenario, setScenario] = useState<Scenario>("normal");
   const [instance, setInstance] = useState("all");
   const [query, setQuery] = useState("");
+  const [monitoringBatch, setMonitoringBatch] = useState<
+    readonly DemoMixedMonitoringBatchItem[]
+  >([]);
+  function addToMonitoringBatch(item: DemoMixedMonitoringBatchItem) {
+    const key = demoMixedMonitoringItemKey(item);
+    setMonitoringBatch((items) =>
+      items.length >= maxDemoSeriesReviewBatch ||
+      items.some((row) => demoMixedMonitoringItemKey(row) === key)
+        ? items
+        : [...items, item],
+    );
+  }
   const [episodeShortcut, setEpisodeShortcut] = useState<{
     selection: DemoSeriesSelection;
     revision: number;
@@ -490,10 +508,34 @@ export function App({
                   t={t}
                 />
               )}
+              {libraryFixture &&
+                (fixtureSeriesPage || fixtureMoviesPage) &&
+                monitoringBatch.length > 0 && (
+                  <DemoSeriesMonitoringBatch
+                    key={JSON.stringify([page, monitoringBatch])}
+                    t={t}
+                    items={monitoringBatch}
+                    onRemove={(index) =>
+                      setMonitoringBatch((items) =>
+                        items.filter((_, n) => n !== index),
+                      )
+                    }
+                    onRemoveSource={(source) =>
+                      setMonitoringBatch((items) =>
+                        items.filter((item) => item.source !== source),
+                      )
+                    }
+                  />
+                )}
               {fixtureSeriesPage || fixtureMoviesPage ? (
                 <DemoCataloguePanel
                   key={page}
                   multisource={libraryFixture}
+                  monitoringSelection={
+                    libraryFixture
+                      ? { items: monitoringBatch, add: addToMonitoringBatch }
+                      : undefined
+                  }
                   kind={fixtureMoviesPage ? "movies" : "series"}
                   t={t}
                   query={query}

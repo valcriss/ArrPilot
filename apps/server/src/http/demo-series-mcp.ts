@@ -2,6 +2,8 @@ import {
   demoSeriesPauseInput,
   demoSeriesActivationInput,
   demoSeriesMonitoringBatchInput,
+  demoMixedMonitoringBatchInput,
+  demoMixedMonitoringBatchOutput,
   demoSeriesMonitoringBatchOutput,
   demoSeriesActivationOutput,
   demoSeriesPauseOutput,
@@ -10,6 +12,7 @@ import type {
   DemoSeriesPauseRequest,
   DemoSeriesActivationRequest,
   DemoSeriesMonitoringBatchRequest,
+  DemoMixedMonitoringBatchRequest,
   DemoSeriesMonitoringBatchResult,
   DemoSeriesActivationResult,
   DemoSeriesPauseResult,
@@ -776,6 +779,9 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readMixedMonitoringBatch?: (
+      request: DemoMixedMonitoringBatchRequest,
+    ) => Promise<DemoSeriesMonitoringBatchResult | null>;
     readSeriesMonitoringBatch?: (
       request: DemoSeriesMonitoringBatchRequest,
     ) => Promise<DemoSeriesMonitoringBatchResult | null>;
@@ -908,6 +914,33 @@ export function createDemoSeriesMcpHandler(
         },
         async (args) => {
           const preview = await readSeriesMonitoringBatch(args);
+          if (preview === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
+          };
+        },
+      );
+    }
+    const readMixedMonitoringBatch =
+      fixtureCapabilities?.readMixedMonitoringBatch;
+    if (readMixedMonitoringBatch) {
+      server.registerTool(
+        "preview_demo_mixed_monitoring_batch",
+        {
+          description:
+            "Preview one explicit monitoring target for up to 20 exact fictional movies and series across Radarr and Sonarr. Each requested item has its own expected monitoring flag. Movie file presence is observed, not changed; series counts describe only observed episodes. No write, search, download or schedule.",
+          inputSchema: demoMixedMonitoringBatchInput,
+          outputSchema: demoMixedMonitoringBatchOutput,
+          annotations: {
+            title: "Preview a group monitoring change across movies and series",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await readMixedMonitoringBatch(args);
           if (preview === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(preview) }],

@@ -3,6 +3,7 @@ import {
   maxDemoSeriesReviewBatch,
   type DemoSeriesBatchItem,
   type DemoSeriesMonitoringBatchItem,
+  type DemoMixedMonitoringBatchItem,
 } from "@arrpilot/core";
 import type {
   DemoLibraryPage,
@@ -22,7 +23,6 @@ import { DemoSeasonScopeForm } from "./demo-season-scope-form";
 import { DemoEpisodeScopeForm } from "./demo-episode-scope-form";
 import { DemoSeriesMonitoringActivation } from "./demo-series-monitoring-activation";
 import { DemoSeriesMonitoringPause } from "./demo-series-monitoring-pause";
-import { DemoSeriesMonitoringBatch } from "./demo-series-monitoring-batch";
 import { DemoSeriesBatchPanel } from "./demo-series-batch-panel";
 import { DemoSeriesSettingsForm } from "./demo-series-settings-form";
 import type { Copy, Message } from "./i18n";
@@ -56,11 +56,18 @@ export function DemoCataloguePanel({
   multisource = false,
   onMissingEpisodes,
   onOpenAgenda,
+  monitoringSelection,
 }: {
   t: Copy;
   query: string;
   kind: "series" | "movies";
   multisource?: boolean;
+  monitoringSelection?:
+    | {
+        items: readonly DemoMixedMonitoringBatchItem[];
+        add: (item: DemoMixedMonitoringBatchItem) => void;
+      }
+    | undefined;
   onOpenAgenda?: ((selection: DemoSeriesSelection) => void) | undefined;
   onMissingEpisodes?: ((selection: DemoSeriesSelection) => void) | undefined;
 }) {
@@ -75,19 +82,9 @@ export function DemoCataloguePanel({
     attempt: number;
     expectedMonitored: boolean;
   }>();
-  const [monitoringBatch, setMonitoringBatch] = useState<
-    readonly DemoSeriesMonitoringBatchItem[]
-  >([]);
-  function addMonitoringBatchItem(item: DemoSeriesMonitoringBatchItem) {
-    setMonitoringBatch((items) =>
-      items.length >= maxDemoSeriesReviewBatch ||
-      items.some(
-        (row) => row.source === item.source && row.seriesId === item.seriesId,
-      )
-        ? items
-        : [...items, item],
-    );
-  }
+  const monitoringBatch = monitoringSelection?.items ?? [];
+  const monitoringBatchFull =
+    monitoringBatch.length >= maxDemoSeriesReviewBatch;
   const [batch, setBatch] = useState<readonly DemoSeriesBatchItem[]>([]);
   const [batchFeedback, setBatchFeedback] = useState<Message>();
   function addBatchItem(item: DemoSeriesBatchItem) {
@@ -253,6 +250,43 @@ export function DemoCataloguePanel({
                   <strong>{row.title}</strong>
                   <small>{row.year}</small>
                   {row.source && <small>{row.source}</small>}
+                  {movies &&
+                    row.source !== undefined &&
+                    monitoringSelection !== undefined &&
+                    (() => {
+                      const queued = monitoringBatch.some(
+                        (item) =>
+                          item.kind === "movie" &&
+                          item.source === row.source &&
+                          item.movieId === row.id,
+                      );
+                      return (
+                        <button
+                          type="button"
+                          className="link demo-series-shortcut"
+                          disabled={queued || monitoringBatchFull}
+                          onClick={() => {
+                            if (row.source !== undefined)
+                              monitoringSelection.add({
+                                kind: "movie",
+                                source: row.source,
+                                movieId: row.id,
+                                title: row.title,
+                                year: row.year,
+                                expectedMonitored: row.monitored,
+                              });
+                          }}
+                        >
+                          {t(
+                            queued
+                              ? "demoMonitoringBatchQueued"
+                              : monitoringBatchFull
+                                ? "demoSeriesBatchLimit"
+                                : "demoMonitoringBatchAdd",
+                          )}
+                        </button>
+                      );
+                    })()}
                   {!movies && row.source !== undefined && onMissingEpisodes && (
                     <button
                       className="link demo-series-shortcut"
@@ -357,12 +391,15 @@ export function DemoCataloguePanel({
             t={t}
             selection={selected.selection}
             onQueueReview={addBatchItem}
-            onQueueMonitoring={addMonitoringBatchItem}
-            monitoringBatchFull={
-              monitoringBatch.length >= maxDemoSeriesReviewBatch
+            onQueueMonitoring={
+              monitoringSelection
+                ? (item) => monitoringSelection.add({ ...item, kind: "series" })
+                : undefined
             }
+            monitoringBatchFull={monitoringBatchFull}
             monitoringQueued={monitoringBatch.some(
               (item) =>
+                item.kind === "series" &&
                 item.source === selected.selection.source &&
                 item.seriesId === selected.selection.seriesId,
             )}
@@ -370,16 +407,6 @@ export function DemoCataloguePanel({
             expectedMonitored={selected.expectedMonitored}
           />
         )}
-      {multisource && !movies && monitoringBatch.length > 0 && (
-        <DemoSeriesMonitoringBatch
-          key={JSON.stringify(monitoringBatch)}
-          t={t}
-          items={monitoringBatch}
-          onRemove={(index) =>
-            setMonitoringBatch((items) => items.filter((_, n) => n !== index))
-          }
-        />
-      )}
       {multisource && !movies && (
         <DemoSeriesBatchPanel
           t={t}
@@ -435,7 +462,8 @@ function ExactSeasons({
   selection: ExactSeries;
   expectedMonitored: boolean;
   onQueueReview: (item: DemoSeriesBatchItem) => void;
-  onQueueMonitoring: (item: DemoSeriesMonitoringBatchItem) => void;
+  onQueueMonitoring:
+    ((item: DemoSeriesMonitoringBatchItem) => void) | undefined;
   monitoringQueued: boolean;
   monitoringBatchFull: boolean;
 }) {
@@ -506,22 +534,24 @@ function ExactSeasons({
           {!expectedMonitored && (
             <DemoSeriesMonitoringActivation t={t} selection={selection} />
           )}
-          <button
-            type="button"
-            className="link"
-            disabled={monitoringQueued || monitoringBatchFull}
-            onClick={() =>
-              onQueueMonitoring({ ...selection, expectedMonitored })
-            }
-          >
-            {t(
-              monitoringQueued
-                ? "demoMonitoringBatchQueued"
-                : monitoringBatchFull
-                  ? "demoSeriesBatchLimit"
-                  : "demoMonitoringBatchAdd",
-            )}
-          </button>
+          {onQueueMonitoring !== undefined && (
+            <button
+              type="button"
+              className="link"
+              disabled={monitoringQueued || monitoringBatchFull}
+              onClick={() =>
+                onQueueMonitoring({ ...selection, expectedMonitored })
+              }
+            >
+              {t(
+                monitoringQueued
+                  ? "demoMonitoringBatchQueued"
+                  : monitoringBatchFull
+                    ? "demoSeriesBatchLimit"
+                    : "demoMonitoringBatchAdd",
+              )}
+            </button>
+          )}
           {result.observation === "observed" && (
             <button
               type="button"
