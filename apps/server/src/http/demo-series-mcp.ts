@@ -789,6 +789,7 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
     readMonitoringHistory?: () => Promise<DemoMonitoringHistory | null>;
     readMonitoringUndo?: (
       request: DemoMonitoringUndoRequest,
@@ -857,6 +858,32 @@ export function createDemoSeriesMcpHandler(
         };
       },
     );
+    const readDraftLibrary = fixtureCapabilities?.readDraftLibraryPreview;
+    if (readDraftLibrary) {
+      server.registerTool(
+        "read_demo_validated_draft_library",
+        {
+          description:
+            "Read the catalogue of the isolated demo draft after Web validation. No activation or changes.",
+          inputSchema: z.strictObject({}),
+          outputSchema: libraryResultSchema,
+          annotations: {
+            title: "Read validated demo catalogue",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async () => {
+          const snapshot = await readDraftLibrary();
+          if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
     const readSeriesPause = fixtureCapabilities?.readSeriesPause;
     if (readSeriesPause) {
       server.registerTool(

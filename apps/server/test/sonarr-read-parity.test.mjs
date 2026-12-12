@@ -1,5 +1,7 @@
+import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -23,6 +25,13 @@ import {
   checkArrReferenceLists,
   createArrReferenceReader,
 } from "./arr-reference-read-proof.mjs";
+
+import { acquireStartupDatabase } from "@arrpilot/database";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { fixture } from "./bootstrap-fixture.mjs";
+import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
+
+import { createLocalArrDraftPreview } from "../dist/infrastructure/local-arr-draft-preview.js";
 
 const queryContract = JSON.parse(
   readFileSync(
@@ -811,4 +820,238 @@ test("one dual-source Web and MCP journey keeps evidence and grants separate", a
   } finally {
     await simulated.close();
   }
+});
+
+test("the private draft binding reflects an exact current connection without returning secrets", async (t) => {
+  let close;
+  t.after(() => close?.());
+  const { file, input, withDb } = await fixture(t);
+  const admin = await initializeOfflineAdministrator(file, input);
+  assert.equal(admin.kind, "created");
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  close = lease.release;
+  const vault = createSecretEnvelope(
+    "fixture-key",
+    new Map([["fixture-key", randomBytes(32)]]),
+  );
+  const firstUrl = "http://127.0.0.1:32100/compat";
+  const secondUrl = "http://127.0.0.1:32101/compat";
+  const apiKey = randomBytes(24).toString("base64url");
+  const draft = await lease.createArrDraft(
+    admin.id,
+    { kind: "sonarr", name: "Disposable", baseUrl: firstUrl, apiKey },
+    vault,
+  );
+  assert.ok(draft);
+  withDb((db) => {
+    db.prepare(
+      "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,1,'observer',?)",
+    ).run(
+      "observer",
+      "fixture.observer@example.invalid",
+      new Date().toISOString(),
+    );
+  });
+  const expected = createHash("sha256").update(apiKey).digest();
+  let clear;
+  let opens = 0;
+  let context;
+  const open = (encoded, bound) => {
+    opens++;
+    context = bound;
+    clear = vault.open(encoded, bound);
+    return clear;
+  };
+  const binding = (actor, id, url, key = expected, decrypt = open) =>
+    lease.readPrivateArrDraftBinding(actor, id, url, key, decrypt);
+  assert.equal(
+    await binding(admin.id, draft.id, firstUrl, Buffer.alloc(32)),
+    null,
+  );
+  assert.ok(clear.byteLength > 0 && clear.every((byte) => byte === 0));
+  assert.equal(
+    await binding(admin.id, draft.id, firstUrl, expected, () => null),
+    null,
+  );
+  assert.equal(
+    await binding(admin.id, draft.id, firstUrl, expected, () => {
+      throw new Error("unavailable test vault");
+    }),
+    null,
+  );
+  const first = await binding(admin.id, draft.id, firstUrl);
+  assert.ok(first);
+  assert.deepEqual(context, {
+    purpose: "arr-api-key",
+    ownerId: "arrpilot-instance",
+    recordId: draft.id,
+  });
+  assert.ok(clear.every((byte) => byte === 0));
+  const openCount = opens;
+  assert.deepEqual(Object.keys(first).sort(), [
+    "baseUrl",
+    "id",
+    "kind",
+    "revision",
+  ]);
+  assert.match(first.revision, /^[a-f0-9]{64}$/u);
+  assert.equal(JSON.stringify(first).includes(apiKey), false);
+  assert.equal(await binding("observer", draft.id, firstUrl), null);
+  assert.equal(await binding(admin.id, draft.id, secondUrl), null);
+  assert.equal(opens, openCount);
+  assert.deepEqual(await lease.readArrReadScope(admin.id), []);
+
+  assert.equal(
+    await lease.renameArrDraft(admin.id, {
+      draftId: draft.id,
+      expectedName: "Disposable",
+      name: "Renamed",
+    }),
+    "changed",
+  );
+  assert.deepEqual(await binding(admin.id, draft.id, firstUrl), first);
+  for (const [before, after] of [
+    [firstUrl, secondUrl],
+    [secondUrl, firstUrl],
+  ]) {
+    assert.equal(
+      await lease.changeArrDraftAddress(admin.id, {
+        draftId: draft.id,
+        expectedBaseUrl: before,
+        baseUrl: after,
+      }),
+      "changed",
+    );
+    assert.equal(await binding(admin.id, draft.id, after), null);
+  }
+  assert.equal(
+    await lease.addArrDraftKey(
+      admin.id,
+      {
+        draftId: draft.id,
+        expectedBaseUrl: firstUrl,
+        apiKey,
+      },
+      vault,
+    ),
+    "changed",
+  );
+  const rekeyed = await binding(admin.id, draft.id, firstUrl);
+  assert.notEqual(rekeyed?.revision, first.revision);
+
+  withDb((db) =>
+    db
+      .prepare("UPDATE user_accounts SET is_active = 0 WHERE id = ?")
+      .run(admin.id),
+  );
+  assert.equal(await binding(admin.id, draft.id, firstUrl), null);
+});
+
+test("the approved local draft connects only to its own disposable catalogue", async (t) => {
+  let release;
+  let stop;
+  t.after(async () => {
+    await release?.();
+    await stop?.();
+  });
+  const { file, input } = await fixture(t);
+  const admin = await initializeOfflineAdministrator(file, input);
+  assert.equal(admin.kind, "created");
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  release = lease.release;
+  const vault = createSecretEnvelope(
+    "fixture-key",
+    new Map([["fixture-key", randomBytes(32)]]),
+  );
+  const sources = await startDualArrHttpFixture({
+    observe: true,
+    populated: true,
+  });
+  stop = sources.close;
+  const { sonarr, radarr } = sources;
+  const config = sonarr.config;
+  const url = "http://127.0.0.1:" + config.port + config.basePath;
+  const draft = await lease.createArrDraft(
+    admin.id,
+    { kind: "sonarr", name: "Disposable", baseUrl: url, apiKey: config.key },
+    vault,
+  );
+  assert.ok(draft);
+  const wrong = await lease.createArrDraft(
+    admin.id,
+    {
+      kind: "sonarr",
+      name: "Another draft",
+      baseUrl: url,
+      apiKey: radarr.config.key,
+    },
+    vault,
+  );
+  assert.ok(wrong);
+  const create = (draftId, pinnedVersion = config.pinnedVersion) =>
+    createLocalArrDraftPreview({
+      kind: "sonarr",
+      sourceId: "sonarr-preview",
+      draftId,
+      connection: config,
+      pinnedVersion,
+      readBinding: (actor, id, approved, digest) =>
+        lease.readPrivateArrDraftBinding(
+          actor,
+          id,
+          approved,
+          digest,
+          vault.open,
+        ),
+    });
+  const preview = create(draft.id);
+  assert.deepEqual(await create(wrong.id).validate(admin.id, wrong.id), {
+    state: "not-validated",
+  });
+  assert.deepEqual(await preview.validate(admin.id, wrong.id), {
+    state: "not-validated",
+  });
+  assert.deepEqual(await preview.read(admin.id, draft.id), {
+    state: "not-validated",
+  });
+  assert.deepEqual(sonarr.requests, []);
+  assert.deepEqual(
+    await create(draft.id, "1.0.0.1").validate(admin.id, draft.id),
+    { state: "unavailable" },
+  );
+  assert.deepEqual(await preview.validate(admin.id, draft.id), {
+    state: "validated",
+    sourceId: "sonarr-preview",
+  });
+  const result = await preview.read(admin.id, draft.id);
+  assert.equal(result.state, "available");
+  assert.deepEqual(
+    result.library.sources.map(({ id }) => id),
+    ["sonarr-preview"],
+  );
+  assert.deepEqual(
+    result.library.sources[0].library.series.map(({ title }) => title),
+    ["Série fictive"],
+  );
+  assert.ok(!JSON.stringify(result).includes(config.key));
+  assert.deepEqual(radarr.requests, []);
+
+  await sonarr.stop();
+  assert.deepEqual(await preview.read(admin.id, draft.id), {
+    state: "unavailable",
+  });
+  assert.equal(
+    await lease.changeArrDraftAddress(admin.id, {
+      draftId: draft.id,
+      expectedBaseUrl: url,
+      baseUrl: "https://not-approved.invalid/",
+    }),
+    "changed",
+  );
+  assert.deepEqual(await preview.read(admin.id, draft.id), {
+    state: "not-validated",
+  });
+  assert.deepEqual(await lease.readArrReadScope(admin.id), []);
 });

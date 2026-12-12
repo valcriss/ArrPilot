@@ -72,6 +72,24 @@ normal n’expose aucune de ces routes. Le compte, la base SQLite et le jeton MC
 sont réservés à cette démo. Ne pas réutiliser la configuration ou les identifiants
 de production. Ctrl+C ferme la démo et supprime la base temporaire.
 
+## Vérifier la bibliothèque d’un brouillon isolé
+
+```sh
+node apps/server/test/local-demo-harness.mjs --draft-preview
+```
+
+Connecte-toi comme administrateur, puis ouvre **Configurer une instance**.
+Sur **Sonarr de test isolé**, clique sur **Tester le brouillon et afficher sa
+bibliothèque**. Le banc n’accepte que l’adresse et la clé préparées à l’avance
+pour ce brouillon. Une fois le test réussi, l’appel MCP local
+`read_demo_validated_draft_library` avec le jeton administrateur lit la même
+bibliothèque, sans argument.
+
+L’aperçu expire après cinq minutes. Un changement d’adresse ou de clé oblige
+à relancer la validation, et si le serveur de test s’arrête, l’aperçu est
+indisponible plutôt que vide. Le brouillon reste désactivé : pas de nouvelle
+source générale, d’accès pour l’observateur, de connexion réelle ou d’écriture.
+
 ## Rejouer le parcours Sonarr et Radarr ensemble
 
 ```sh

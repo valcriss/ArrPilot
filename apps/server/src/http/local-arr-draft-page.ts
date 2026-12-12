@@ -6,6 +6,8 @@ export const localArrDraftProbePath =
   "/api/v1/demo/instance-drafts/test-connection";
 
 export const localArrDraftKeyPath = "/api/v1/demo/instance-drafts/key";
+export const fixtureDraftLibraryPath =
+  "/api/v1/demo/instance-drafts/library-preview";
 export const localArrDraftAddressPath = "/api/v1/demo/instance-drafts/address";
 export const localArrDraftRenamePath = "/api/v1/demo/instance-drafts/rename";
 
@@ -367,6 +369,62 @@ function attachDraftKey(row, item) {
   localForm.append(hint, label, save, cancel);
   row.append(document.createElement("br"), button, localForm);
 }
+function attachFixtureLibraryPreview(row) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Tester le brouillon et afficher sa bibliothèque";
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const list = document.createElement("ul");
+  list.setAttribute("aria-label", "Bibliothèque du brouillon de test");
+  list.hidden = true;
+  button.addEventListener("click", async () => {
+    if (!csrf || button.disabled) return;
+    button.disabled = true;
+    list.replaceChildren();
+    list.hidden = true;
+    status.textContent = "Vérification du brouillon sur le serveur de test…";
+    try {
+      const validation = await fetch("${fixtureDraftLibraryPath}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: "{}",
+      });
+      if (!validation.ok) throw new Error("unavailable");
+      const verified = await validation.json();
+      if (verified.state === "not-validated") {
+        status.textContent = "Ce brouillon ne correspond plus à la connexion de test approuvée.";
+        return;
+      }
+      if (verified.state !== "validated") throw new Error("unavailable");
+      const response = await fetch("${fixtureDraftLibraryPath}", { cache: "no-store" });
+      if (!response.ok) throw new Error("unavailable");
+      const result = await response.json();
+      if (result.state === "not-validated") {
+        status.textContent = "Aperçu expiré ou configuration modifiée. Relance le test.";
+        return;
+      }
+      const source = result.library?.sources?.[0];
+      if (result.state !== "available" || source?.id !== verified.sourceId)
+        throw new Error("unavailable");
+      const media = source.library.series ?? source.library.movies ?? [];
+      for (const item of media) {
+        const entry = document.createElement("li");
+        entry.textContent = item.title + " (" + item.year + ")";
+        list.append(entry);
+      }
+      list.hidden = media.length === 0;
+      status.textContent = media.length === 0
+        ? "Bibliothèque de test accessible et vide. Le brouillon reste désactivé."
+        : "Aperçu disponible en lecture seule. Le brouillon reste désactivé.";
+    } catch {
+      status.textContent = "Bibliothèque de test indisponible. Aucun réglage modifié.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+  row.append(document.createElement("br"), button, status, list);
+}
 function appendDraftNextStep(row, item, capabilities) {
   let instruction;
   if (!item.baseUrl && capabilities.canChangeAddress) {
@@ -406,6 +464,8 @@ async function load() {
       (item.demoDefaults ? " · Réglages de démo : " + item.demoDefaults.profile.name +
         " · " + item.demoDefaults.folder.path : "");
     const nextVerification = appendDraftNextStep(row, item, payload);
+    if (item.id === payload.fixtureDraftPreviewId)
+      attachFixtureLibraryPreview(row);
     if (payload.canCheckDemoReadiness) {
       const controls = document.createElement("div");
       const button = document.createElement("button");

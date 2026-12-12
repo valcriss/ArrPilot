@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { createStartupLeaseScope } from "./startup-lease-scope.mjs";
@@ -157,6 +158,44 @@ export async function acquireStartupDatabase(databasePath) {
             return listArrDraftsUnderStartupLease(lease.database, actorId);
           })
           .catch(() => null);
+      },
+      readPrivateArrDraftBinding: (
+        actorId,
+        draftId,
+        approvedBaseUrl,
+        approvedKeyDigest,
+        openEnvelope,
+      ) => {
+        if (
+          typeof actorId !== "string" ||
+          !actorId ||
+          actorId.length > 128 ||
+          typeof draftId !== "string" ||
+          !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(draftId) ||
+          typeof approvedBaseUrl !== "string" ||
+          approvedBaseUrl.length < 1 ||
+          approvedBaseUrl.length > 2048 ||
+          !(approvedKeyDigest instanceof Uint8Array) ||
+          approvedKeyDigest.byteLength !== 32 ||
+          typeof openEnvelope !== "function"
+        )
+          return Promise.resolve(null);
+        const expected = Buffer.from(approvedKeyDigest);
+        return scope
+          .run(async () => {
+            const { readPrivateArrDraftBindingUnderLease } =
+              await import("./arr-instance-draft.js");
+            return readPrivateArrDraftBindingUnderLease(
+              lease.database,
+              actorId,
+              draftId,
+              approvedBaseUrl,
+              expected,
+              openEnvelope,
+            );
+          })
+          .catch(() => null)
+          .finally(() => expected.fill(0));
       },
       readArrReadScope: (userId) => {
         if (

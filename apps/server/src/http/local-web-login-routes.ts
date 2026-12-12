@@ -121,6 +121,7 @@ import {
   localArrDraftPagePath,
   localArrDraftProbePath,
   localArrDraftRenamePath,
+  fixtureDraftLibraryPath,
   localArrDraftAddressPath,
   localArrDraftKeyPath,
   localArrDraftPagePolicy,
@@ -341,6 +342,8 @@ function demoLibrarySearch(rawQuery: string, snapshot: DemoLibraryResult) {
   });
 }
 
+const emptyFixtureAction = z.strictObject({});
+
 /** Opt-in IPv4 loopback fixture routes only. Never mount on normal startup. */
 export function createLocalWebLoginRoutes(
   options: Readonly<{
@@ -363,6 +366,21 @@ export function createLocalWebLoginRoutes(
     readWorks?: (
       userId: string,
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
+    fixtureDraftPreview?: Readonly<{
+      draftId: string;
+      validate: (
+        userId: string,
+      ) => Promise<
+        | Readonly<{ state: "not-validated" | "unavailable" }>
+        | Readonly<{ state: "validated"; sourceId: string }>
+      >;
+      read: (
+        userId: string,
+      ) => Promise<
+        | Readonly<{ state: "not-validated" | "unavailable" }>
+        | Readonly<{ state: "available"; library: DemoLibraryResult }>
+      >;
+    }>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
       rename?: (
@@ -515,6 +533,7 @@ export function createLocalWebLoginRoutes(
     readMonitoringUndo,
     readReleasePage,
     drafts,
+    fixtureDraftPreview,
     fixtureObserverAccess,
     fixtureHealth,
     readFixtureDestinationReferences,
@@ -947,6 +966,46 @@ export function createLocalWebLoginRoutes(
             : 409,
         );
       }
+      if (request.url === fixtureDraftLibraryPath) {
+        if (
+          !drafts ||
+          !fixtureDraftPreview ||
+          (request.method !== "GET" && request.method !== "POST")
+        )
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const mutating = request.method === "POST";
+        if (mutating) {
+          const csrf = csrfFor(token);
+          if (
+            !csrf ||
+            !allowsMutation(request) ||
+            !matchesDraftCsrf(request.rawHeaders, csrf)
+          )
+            return reply(response, 403);
+          const input = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            32,
+            emptyFixtureAction,
+          );
+          if (input.kind !== "ok")
+            return reply(response, bodyStatus(input.kind));
+          if (response.destroyed) return;
+        }
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        const result = mutating
+          ? await fixtureDraftPreview.validate(session.userId)
+          : await fixtureDraftPreview.read(session.userId);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        return reply(response, 200, undefined, result);
+      }
       if (
         drafts !== undefined &&
         request.method === "GET" &&
@@ -1067,6 +1126,9 @@ export function createLocalWebLoginRoutes(
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
+            ...(fixtureDraftPreview
+              ? { fixtureDraftPreviewId: fixtureDraftPreview.draftId }
+              : {}),
             csrf,
           });
         }
