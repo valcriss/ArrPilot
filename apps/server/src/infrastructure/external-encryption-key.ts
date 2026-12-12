@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createSecretKey, type KeyObject } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -101,6 +102,18 @@ async function readKeyFile(
     return readCanonicalHex(bytes.subarray(0, count));
   } finally {
     bytes.fill(0);
+  }
+}
+
+/** Offline archive key only. It never uses an inherited environment value. */
+export async function loadPrivateRecoveryKeyFile(
+  path: string,
+): Promise<KeyObject> {
+  const key = await readKeyFile(path, true);
+  try {
+    return createSecretKey(key);
+  } finally {
+    key.fill(0);
   }
 }
 

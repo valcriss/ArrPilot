@@ -302,16 +302,15 @@ export async function inspectLocalRecoveryArchive(
   }
 }
 
-async function copyStableArchive(source, expected, staged) {
+async function copyStableArchive(source, expected, staged, format) {
   const read = await openRecoveryArchive(source);
   try {
     if (!sameRecoveryEntry(expected, await read.stat({ bigint: true })))
       throw fail("RECOVERY_TRANSFER_SOURCE_CHANGED");
     const { size } = expected;
-    if (size > localRecoveryArchiveMaxBytes)
-      throw fail("RECOVERY_ARCHIVE_LIMIT");
+    if (size > format.maxBytes) throw fail("RECOVERY_ARCHIVE_LIMIT");
     // Reject malformed envelopes before allocating room for the full copy.
-    await readManifest(read, Number(size));
+    await format.checkHeader(read, Number(size));
     const write = await open(staged, "wx", 0o600);
     try {
       for (let at = 0; at < Number(size); at += block) {
@@ -330,12 +329,27 @@ async function copyStableArchive(source, expected, staged) {
   }
 }
 
+const plainArchiveTransfer = {
+  maxBytes: localRecoveryArchiveMaxBytes,
+  checkHeader: readManifest,
+  async verify(staged, stageDirectory) {
+    const payload = join(stageDirectory, "snapshot.sqlite");
+    await unpack(staged, payload);
+    assertDatabaseSchema(payload);
+  },
+};
+
 /**
  * Copy a completed private archive from a read-only source. The target is
  * linked only after validating the exact staged bytes, never by reopening the
- * source after verifying it. No archive keys or database mounts are needed.
+ * source after verifying it. The caller supplies the format-specific check.
  */
-export async function transferLocalRecoveryArchive(source, output, guard) {
+export async function transferLocalRecoveryArchive(
+  source,
+  output,
+  guard,
+  format = plainArchiveTransfer,
+) {
   const initial = await lstat(source, { bigint: true }).catch((error) => {
     if (error?.code === "ENOENT") throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
     throw error;
@@ -352,10 +366,8 @@ export async function transferLocalRecoveryArchive(source, output, guard) {
     if (await entry(output)) throw fail("RECOVERY_TARGET_EXISTS");
     await prepareDirectory(output, async (temp) => {
       const staged = join(temp, "archive");
-      const payload = join(temp, "snapshot.sqlite");
-      await copyStableArchive(source, initial, staged);
-      await unpack(staged, payload);
-      assertDatabaseSchema(payload);
+      await copyStableArchive(source, initial, staged, format);
+      await format.verify(staged, temp);
       const current = await lstat(source, { bigint: true }).catch(() => null);
       if (!current || !sameRecoveryEntry(initial, current))
         throw fail("RECOVERY_TRANSFER_SOURCE_CHANGED");

@@ -34,6 +34,11 @@ recovery_volume="${project}-recovered"
 tampered_volume="${project}-tampered"
 key_volume="${project}-key"
 wrong_key_volume="${project}-wrong-key"
+sealed_archive_volume="${project}-sealed-archive"
+sealed_transfer_volume="${project}-sealed-transfer"
+sealed_recovery_volume="${project}-sealed-recovered"
+archive_key_volume="${project}-archive-key"
+wrong_archive_key_volume="${project}-wrong-archive-key"
 recovered_container="${project}-recovered-check"
 extra_volumes=()
 extra_container=""
@@ -161,12 +166,20 @@ new_volume "$recovery_volume"
 new_volume "$tampered_volume"
 new_volume "$key_volume"
 new_volume "$wrong_key_volume"
+new_volume "$sealed_archive_volume"
+new_volume "$sealed_transfer_volume"
+new_volume "$sealed_recovery_volume"
+new_volume "$archive_key_volume"
+new_volume "$wrong_archive_key_volume"
 recovery_flags=(--network none --read-only --cap-drop ALL --security-opt no-new-privileges
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --init --stop-timeout 60)
 source_mount=(--mount "type=volume,source=$volume,target=/var/lib/arrpilot")
 recovery_mount=(--mount "type=volume,source=$recovery_volume,target=/var/lib/arrpilot")
 key_mount=(--mount "type=volume,source=$key_volume,target=/run/arrpilot-recovery,readonly")
 wrong_key_mount=(--mount "type=volume,source=$wrong_key_volume,target=/run/arrpilot-recovery,readonly")
+sealed_recovery_mount=(--mount "type=volume,source=$sealed_recovery_volume,target=/var/lib/arrpilot")
+archive_key_mount=(--mount "type=volume,source=$archive_key_volume,target=/run/arrpilot-archive-key,readonly")
+wrong_archive_key_mount=(--mount "type=volume,source=$wrong_archive_key_volume,target=/run/arrpilot-archive-key,readonly")
 recovery_cli=/workspace/packages/database/tools/local-recovery-image.mjs
 recovery_fixture() {
   local phase=$1
@@ -194,19 +207,26 @@ maintain_dated() {
     --mount "type=volume,source=$mounted_archive,target=/var/lib/arrpilot-archive" "$@" \
     --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation" "$id"
 }
-preflight_dated() {
-  local archive_source=$1 id=$2
-  shift 2
+preflight_archive() {
+  local operation=$1 archive_source=$2 id=$3
+  shift 3
   docker run --rm "${recovery_flags[@]}" \
     --mount "type=volume,source=$archive_source,target=/var/lib/arrpilot-archive,readonly" "$@" \
-    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" preflight-dated "$id"
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation" "$id"
 }
-export_dated() {
-  local archive_source=$1 transfer_target=$2 id=$3
+preflight_dated() {
+  preflight_archive preflight-dated "$@"
+}
+export_archive() {
+  local operation=$1 archive_source=$2 transfer_target=$3 id=$4
+  shift 4
   docker run --rm "${recovery_flags[@]}" \
     --mount "type=volume,source=$archive_source,target=/var/lib/arrpilot-archive,readonly" \
-    --mount "type=volume,source=$transfer_target,target=/var/lib/arrpilot-transfer" \
-    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" export-dated "$id"
+    --mount "type=volume,source=$transfer_target,target=/var/lib/arrpilot-transfer" "$@" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation" "$id"
+}
+export_dated() {
+  export_archive export-dated "$@"
 }
 reject_recovery() {
   local expected=$1 output
@@ -318,9 +338,44 @@ test "$(maintain verify)" = verified
 test "$(maintain_dated verify-dated "$archive_volume" "$dated_id")" = verified
 test "$(maintain_dated verify-dated "$transfer_volume" "$dated_id")" = verified
 
+# Opt-in full archive encryption uses a different, separately mounted key.
+# Only the encrypted bytes go to the archive and transfer volumes.
+recovery_fixture archive-key --mount "type=volume,source=$archive_key_volume,target=/var/lib/arrpilot"
+recovery_fixture wrong-archive-key --mount "type=volume,source=$wrong_archive_key_volume,target=/var/lib/arrpilot"
+reject_recovery RECOVERY_SEALED_KEY_UNAVAILABLE maintain_from backup-encrypted "$sealed_archive_volume" "${source_mount[@]}"
+sealed_id=$(maintain_from backup-encrypted "$sealed_archive_volume" "${source_mount[@]}" "${archive_key_mount[@]}")
+[[ "$sealed_id" =~ ^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.arrpilot\.enc$ ]]
+reject_recovery RECOVERY_SEALED_INTEGRITY export_archive export-encrypted "$sealed_archive_volume" "$sealed_transfer_volume" "$sealed_id" "${wrong_archive_key_mount[@]}"
+test "$(export_archive export-encrypted "$sealed_archive_volume" "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}")" = exported
+reject_recovery RECOVERY_TARGET_EXISTS export_archive export-encrypted "$sealed_archive_volume" "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}"
+docker run --rm "${recovery_flags[@]}" \
+  --mount "type=volume,source=$sealed_archive_volume,target=/var/lib/arrpilot-archive,readonly" \
+  --mount "type=volume,source=$sealed_transfer_volume,target=/var/lib/arrpilot-transfer,readonly" \
+  --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" -e '
+    const assert = require("node:assert/strict");
+    const fs = require("node:fs");
+    const id = process.argv[1];
+    const original = "/var/lib/arrpilot-archive/data";
+    const copy = "/var/lib/arrpilot-transfer/data";
+    assert.deepEqual(fs.readdirSync(original), [id]);
+    assert.deepEqual(fs.readdirSync(copy), [id]);
+    const encrypted = fs.readFileSync(copy + "/" + id);
+    assert.deepEqual(fs.readFileSync(original + "/" + id), encrypted);
+    assert.equal(encrypted.includes("SQLite format 3"), false);
+    assert.equal(encrypted.includes("recovery-fixture@example.invalid"), false);
+  ' "$sealed_id"
+reject_recovery RECOVERY_SEALED_KEY_UNAVAILABLE preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${key_mount[@]}"
+reject_recovery RECOVERY_KEY_UNAVAILABLE preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}"
+test "$(preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}" "${key_mount[@]}")" = keys-verified
+reject_recovery RECOVERY_SEALED_INTEGRITY maintain_dated restore-encrypted "$sealed_transfer_volume" "$sealed_id" "${sealed_recovery_mount[@]}" "${wrong_archive_key_mount[@]}" "${key_mount[@]}"
+reject_recovery RECOVERY_KEY_UNAVAILABLE maintain_dated restore-encrypted "$sealed_transfer_volume" "$sealed_id" "${sealed_recovery_mount[@]}" "${archive_key_mount[@]}"
+test "$(maintain_dated restore-encrypted "$sealed_transfer_volume" "$sealed_id" "${sealed_recovery_mount[@]}" "${archive_key_mount[@]}" "${key_mount[@]}")" = restored
+recovery_fixture restored "${sealed_recovery_mount[@]}"
+recovery_fixture source "${source_mount[@]}"
+
 # Boot the recovered database without wiring any external network or Arr service.
 test -z "$(docker ps -aq --filter "name=^/$recovered_container$")"
-extra_container=$(docker create --name "$recovered_container" "${recovery_flags[@]}" "${recovery_mount[@]}" \
+extra_container=$(docker create --name "$recovered_container" "${recovery_flags[@]}" "${sealed_recovery_mount[@]}" \
   --env ARRPILOT_DATABASE_FILE=/var/lib/arrpilot/data/arrpilot.sqlite --env ARRPILOT_PORT=3451 \
   "$ARRPILOT_LOCAL_SERVER_IMAGE")
 docker start "$extra_container" >/dev/null

@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-import { loadExternalSecretEnvelope } from "./external-encryption-key.js";
+import {
+  loadExternalSecretEnvelope,
+  loadPrivateRecoveryKeyFile,
+} from "./external-encryption-key.js";
 
 const key = "a7".repeat(32); // fictitious material
 const context = {
@@ -187,5 +190,21 @@ it("accepts only a single private file in recovery mode", async () => {
     await rm(hardlink);
     await chmod(original, 0o644);
     await expect(file(original)).rejects.toThrow("regular file");
+  });
+});
+
+it("loads an offline archive key as an opaque 256-bit key object from a private file", async () => {
+  if (process.platform === "win32") return;
+  await withSecretDir(async (directory) => {
+    const file = join(directory, "fixture");
+    await writeFile(file, key, { mode: 0o600 });
+    const archiveKey = await loadPrivateRecoveryKeyFile(file);
+    expect(archiveKey.type).toBe("secret");
+    expect(archiveKey.symmetricKeySize).toBe(32);
+    expect(JSON.stringify(archiveKey)).toBe("{}");
+    await chmod(file, 0o644);
+    await expect(loadPrivateRecoveryKeyFile(file)).rejects.toThrow(
+      "regular file",
+    );
   });
 });

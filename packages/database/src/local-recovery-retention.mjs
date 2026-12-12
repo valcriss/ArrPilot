@@ -12,6 +12,8 @@ import {
   resolveRecoveryCollection,
 } from "./local-recovery-collection.mjs";
 
+import { parseSealedRecoveryArchiveName } from "./local-recovery-sealed.mjs";
+
 const dayMs = 86_400_000;
 const policy = { daily: 7, weekly: 4, monthly: 6 };
 const maxEntries = 256;
@@ -62,17 +64,23 @@ async function scanDirectory(directory) {
   const handle = await opendir(directory);
   for await (const entry of handle) {
     if (++scanned > maxEntries) throw fail("RECOVERY_INVENTORY_LIMIT");
-    if (!entry.name.endsWith(".arrpilot")) continue;
-    const at = parseRecoveryArchiveName(entry.name);
+    const encrypted = entry.name.endsWith(".arrpilot.enc");
+    if (!encrypted && !entry.name.endsWith(".arrpilot")) continue;
+    const at = encrypted
+      ? parseSealedRecoveryArchiveName(entry.name)
+      : parseRecoveryArchiveName(entry.name);
     if (at === null) {
       // Do not include arbitrary filenames (which can contain sensitive data)
       // in diagnostics and do not infer a date from mtime.
       unidentified++;
       continue;
     }
-    files.push({ name: entry.name, at });
+    files.push({ name: entry.name, at, encrypted });
   }
-  return { files: files.sort((a, b) => b.at - a.at), unidentified };
+  return {
+    files: files.sort((a, b) => b.at - a.at || (a.name < b.name ? -1 : 1)),
+    unidentified,
+  };
 }
 
 function applyPolicy(entries, local, reference) {
@@ -119,11 +127,17 @@ export async function previewLocalRecoveryRetention(
   const { files, unidentified } = await scanDirectory(root);
   let remaining = maxReadBytes;
   const entries = [];
-  for (const { name, at } of files) {
+  for (const { name, at, encrypted } of files) {
     const entry = { name, at, status: "protected", reasons: [] };
     entries.push(entry);
     if (at > reference) {
       entry.reasons.push("future-date");
+      continue;
+    }
+    if (encrypted) {
+      // The inventory has no archive key. An encrypted entry is visible
+      // but never suggested for rotation without a key-aware verification.
+      entry.reasons.push("encrypted-not-verified");
       continue;
     }
     const archive = join(root, name);
