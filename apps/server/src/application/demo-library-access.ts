@@ -23,6 +23,7 @@ export function createDemoLibraryAccess({
   getScope,
   readSources,
   readEvidence,
+  monitoringAsOf,
   readQueues = () => new Map(),
   readCollections = () => new Map(),
 }: {
@@ -31,6 +32,7 @@ export function createDemoLibraryAccess({
   ) => ReadonlySet<string> | null | Promise<ReadonlySet<string> | null>;
   readSources: SourceReader;
   readEvidence: EvidenceReader;
+  monitoringAsOf?: string;
   readQueues?: (
     scope: ReadonlySet<string>,
   ) => ReadonlyMap<string, ReadonlySet<string>>;
@@ -98,7 +100,13 @@ export function createDemoLibraryAccess({
       const observation = await observationFor(userId);
       return observation === null
         ? null
-        : projectDemoMonitoringEvidence(observation, source);
+        : projectDemoMonitoringEvidence(
+            observation,
+            source,
+            monitoringAsOf === undefined
+              ? undefined
+              : { asOf: monitoringAsOf, queue: observation.queues.get(source) },
+          );
     },
     async monitoringSummaryFor(userId: string) {
       const observation = await observationFor(userId);

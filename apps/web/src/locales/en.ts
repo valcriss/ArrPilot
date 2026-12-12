@@ -1,4 +1,15 @@
 export default {
+  demoMonitoringAiringTitle:
+    "Previously dated episodes without a file or monitoring",
+  demoMonitoringAiringNote:
+    "Sonarr dates, checked as of {{title}}. Specials and ongoing transfers excluded.",
+  demoMonitoringAiringUnavailable:
+    "Unable to verify airing dates, episodes, or the transfer queue.",
+  demoMonitoringAiringPartial:
+    "Partial review: some airing or catalogue evidence is missing.",
+  demoMonitoringAiringNone:
+    "No episodes meet these criteria in the verified data.",
+
   demoMonitoringEvidenceOpen: "Review monitoring discrepancies",
   demoMonitoringEvidenceUnavailable:
     "Unable to check discrepancies for this source.",
