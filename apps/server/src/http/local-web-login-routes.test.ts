@@ -778,3 +778,105 @@ test("installation diagnostics are opt-in, read-only, strict, and recheck the se
     );
   }
 });
+
+test("the opt-in publication transport only accepts session-bound fixture actions", async () => {
+  const credential = { cookie: "arrpilot-dev-session=" + session };
+  const draftPath = "/api/v1/demo/instance-drafts";
+  let active = true;
+  const initial = {
+    state: "available",
+    generation: "initial",
+    published: false,
+    viewerAllowed: false,
+  } as const;
+  const inspect = vi.fn(async () => initial);
+  const change = vi.fn(async () => ({ state: "stale" }) as const);
+  let handle: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void handle(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const address = server.address();
+    if (address === null || typeof address === "string")
+      throw new Error("Missing test socket");
+    const origin = "http://127.0.0.1:" + address.port;
+    const root = origin + draftPath;
+    const publication = root + "/library-publication";
+    const base: Parameters<typeof createLocalWebLoginRoutes>[0] = {
+      port: address.port,
+      login: {
+        beginBrowser: vi.fn(),
+        completeBrowser: vi.fn(),
+        cancelBrowser: vi.fn(),
+      },
+      resolveSession: async (token) =>
+        active && token === session ? { userId: "fixture" } : null,
+      drafts: {
+        list: async () => ({ items: [], truncated: false }),
+        create: async () => null,
+      },
+      page: { html: "<h1>Fixture</h1>", assets: new Map() },
+    };
+    handle = createLocalWebLoginRoutes(base);
+    expect((await fetch(publication, { headers: credential })).status).toBe(
+      404,
+    );
+    handle = createLocalWebLoginRoutes({
+      ...base,
+      fixtureDraftPreview: {
+        draftId: "fixture",
+        validate: async () => ({ state: "not-validated" }),
+        read: async () => ({ state: "not-validated" }),
+      },
+      fixtureDraftPublication: { inspect, change },
+    });
+    expect((await fetch(publication)).status).toBe(401);
+    expect(
+      (await fetch(publication, { method: "DELETE", headers: credential }))
+        .status,
+    ).toBe(404);
+    const read = () => fetch(publication, { headers: credential });
+    const details = await (await fetch(root, { headers: credential })).json();
+    expect(details).toMatchObject({ fixtureDraftPublicationAvailable: true });
+    const state = await read();
+    expect(state.status).toBe(200);
+    expect(state.headers.get("cache-control")).toContain("no-store");
+    expect(await state.json()).toStrictEqual(initial);
+    const post = (body: object, csrf?: string) =>
+      fetch(publication, {
+        method: "POST",
+        headers: {
+          ...credential,
+          origin,
+          "content-type": "application/json",
+          ...(csrf ? { "x-arrpilot-csrf": csrf } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    const publish = { action: "publish", expectedGeneration: "initial" };
+    expect((await post(publish)).status).toBe(403);
+    expect(
+      (await post({ ...publish, sourceId: "other" }, details.csrf)).status,
+    ).toBe(400);
+    expect(change).not.toHaveBeenCalled();
+    const conflict = await post(publish, details.csrf);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toStrictEqual({ state: "stale" });
+    expect(change).toHaveBeenCalledExactlyOnceWith(
+      "fixture",
+      "publish",
+      "initial",
+    );
+    inspect.mockImplementationOnce(async () => {
+      active = false;
+      return initial;
+    });
+    expect((await read()).status).toBe(401);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

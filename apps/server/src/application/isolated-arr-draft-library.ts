@@ -72,6 +72,27 @@ export function createIsolatedArrDraftLibrary({
     }
   }
 
+  async function checkProof(
+    current: NonNullable<typeof proof>,
+    actor: string,
+    requested: string,
+  ) {
+    if (proof !== current || testing) return false;
+    const revision = await revisionFor(actor, requested);
+    const observedAt = now();
+    if (proof !== current || testing) return false;
+    if (
+      revision !== current.revision ||
+      !Number.isSafeInteger(observedAt) ||
+      observedAt < current.expiresAt - validityMs ||
+      observedAt >= current.expiresAt
+    ) {
+      proof = undefined;
+      return false;
+    }
+    return true;
+  }
+
   return {
     async validate(actor: string, requested: string) {
       // An unknown ID must neither start a probe nor clear another proof.
@@ -108,6 +129,19 @@ export function createIsolatedArrDraftLibrary({
         testing = false;
       }
     },
+    /** Private to the fixture runner, not to the Web or MCP transport. */
+    async readValidatedBinding(actor: string, requested: string) {
+      const current = proof;
+      if (!current || current.actor !== actor || requested !== draftId)
+        return null;
+      try {
+        return (await checkProof(current, actor, requested))
+          ? current.revision
+          : null;
+      } catch {
+        return null;
+      }
+    },
     async read(actor: string, requested: string) {
       const current = proof;
       if (
@@ -117,22 +151,10 @@ export function createIsolatedArrDraftLibrary({
       )
         return invalid;
       const signal = AbortSignal.timeout(3000);
-      const canContinue = async () => {
-        if (signal.aborted || proof !== current || testing) return false;
-        const revision = await revisionFor(actor, requested);
-        const observedAt = now();
-        if (signal.aborted || proof !== current || testing) return false;
-        if (
-          revision !== current.revision ||
-          !Number.isSafeInteger(observedAt) ||
-          observedAt < current.expiresAt - validityMs ||
-          observedAt >= current.expiresAt
-        ) {
-          proof = undefined;
-          return false;
-        }
-        return true;
-      };
+      const canContinue = async () =>
+        !signal.aborted &&
+        (await checkProof(current, actor, requested)) &&
+        !signal.aborted;
       try {
         if (!(await canContinue())) return invalid;
         const result = await read({ signal, canContinue });

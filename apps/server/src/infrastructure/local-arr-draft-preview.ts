@@ -73,41 +73,62 @@ export function createLocalArrDraftPreview({
     );
   }
 
-  return createIsolatedArrDraftLibrary({
+  async function readFixture(permit: Permit) {
+    if (!(await probe(permit))) return null;
+    if (readSeries)
+      return {
+        sources: [
+          {
+            id: sourceId,
+            kind: "sonarr" as const,
+            status: "available" as const,
+            library: await readSeries(permit.signal),
+          },
+        ],
+      };
+    return readMovies === null
+      ? null
+      : {
+          sources: [
+            {
+              id: sourceId,
+              kind: "radarr" as const,
+              status: "available" as const,
+              library: await readMovies(permit.signal),
+            },
+          ],
+        };
+  }
+  const readAdminDraft = (actor: string, id: string) =>
+    readBinding(actor, id, expectedBaseUrl, digest);
+  const preview = createIsolatedArrDraftLibrary({
     fixture: {
       draftId,
       sourceId,
       kind,
       expectedBaseUrl,
       probe,
-      async read(permit) {
-        if (!(await probe(permit))) return null;
-        if (readSeries)
-          return {
-            sources: [
-              {
-                id: sourceId,
-                kind: "sonarr",
-                status: "available",
-                library: await readSeries(permit.signal),
-              },
-            ],
-          };
-        return readMovies === null
-          ? null
-          : {
-              sources: [
-                {
-                  id: sourceId,
-                  kind: "radarr",
-                  status: "available",
-                  library: await readMovies(permit.signal),
-                },
-              ],
-            };
-      },
+      read: readFixture,
     },
-    readAdminDraft: (actor, id) =>
-      readBinding(actor, id, expectedBaseUrl, digest),
+    readAdminDraft,
   });
+  return {
+    validate: preview.validate,
+    read: preview.read,
+    // These callbacks are only for the fixture composition. Transports use
+    // redacted preview and publication states, never the binding.
+    publication: {
+      readFixture,
+      readBinding: async (owner: string) => {
+        const row = await readAdminDraft(owner, draftId);
+        return row?.id === draftId &&
+          row.kind === kind &&
+          row.baseUrl === expectedBaseUrl
+          ? row.revision
+          : null;
+      },
+      readValidatedBinding: (owner: string) =>
+        preview.readValidatedBinding(owner, draftId),
+    },
+  };
 }

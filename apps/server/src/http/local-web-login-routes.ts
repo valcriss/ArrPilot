@@ -1,3 +1,4 @@
+import type { createIsolatedArrPublication } from "../application/isolated-arr-publication.js";
 import {
   demoInstallationDiagnosticsPath,
   readDemoInstallationDiagnostics,
@@ -122,6 +123,7 @@ import {
   localArrDraftProbePath,
   localArrDraftRenamePath,
   fixtureDraftLibraryPath,
+  fixtureDraftPublicationPath,
   localArrDraftAddressPath,
   localArrDraftKeyPath,
   localArrDraftPagePolicy,
@@ -343,6 +345,10 @@ function demoLibrarySearch(rawQuery: string, snapshot: DemoLibraryResult) {
 }
 
 const emptyFixtureAction = z.strictObject({});
+const publicationAction = z.strictObject({
+  action: z.enum(["publish", "grant", "revoke", "withdraw"]),
+  expectedGeneration: z.union([z.literal("initial"), z.uuid()]),
+});
 
 /** Opt-in IPv4 loopback fixture routes only. Never mount on normal startup. */
 export function createLocalWebLoginRoutes(
@@ -366,6 +372,10 @@ export function createLocalWebLoginRoutes(
     readWorks?: (
       userId: string,
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
+    fixtureDraftPublication?: Pick<
+      ReturnType<typeof createIsolatedArrPublication>,
+      "inspect" | "change"
+    >;
     fixtureDraftPreview?: Readonly<{
       draftId: string;
       validate: (
@@ -534,6 +544,7 @@ export function createLocalWebLoginRoutes(
     readReleasePage,
     drafts,
     fixtureDraftPreview,
+    fixtureDraftPublication,
     fixtureObserverAccess,
     fixtureHealth,
     readFixtureDestinationReferences,
@@ -966,6 +977,55 @@ export function createLocalWebLoginRoutes(
             : 409,
         );
       }
+      if (request.url === fixtureDraftPublicationPath) {
+        if (
+          !fixtureDraftPreview ||
+          !fixtureDraftPublication ||
+          (request.method !== "GET" && request.method !== "POST")
+        )
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        let action: z.infer<typeof publicationAction> | undefined;
+        if (request.method === "POST") {
+          const csrf = csrfFor(token);
+          if (
+            !csrf ||
+            !allowsMutation(request) ||
+            !matchesDraftCsrf(request.rawHeaders, csrf)
+          )
+            return reply(response, 403);
+          const input = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            256,
+            publicationAction,
+          );
+          if (input.kind !== "ok")
+            return reply(response, bodyStatus(input.kind));
+          if (response.destroyed) return;
+          action = input.value;
+        }
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const result = action
+          ? await fixtureDraftPublication.change(
+              session.userId,
+              action.action,
+              action.expectedGeneration,
+            )
+          : await fixtureDraftPublication.inspect(session.userId);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        if (result.state === "forbidden") return reply(response, 403);
+        if (result.state === "unavailable") return reply(response, 503);
+        return reply(
+          response,
+          result.state === "available" ? 200 : 409,
+          undefined,
+          result,
+        );
+      }
       if (request.url === fixtureDraftLibraryPath) {
         if (
           !drafts ||
@@ -1127,7 +1187,11 @@ export function createLocalWebLoginRoutes(
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
             ...(fixtureDraftPreview
-              ? { fixtureDraftPreviewId: fixtureDraftPreview.draftId }
+              ? {
+                  fixtureDraftPreviewId: fixtureDraftPreview.draftId,
+                  fixtureDraftPublicationAvailable:
+                    fixtureDraftPublication !== undefined,
+                }
               : {}),
             csrf,
           });

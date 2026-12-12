@@ -41,6 +41,12 @@ shows how to go from the local library to missing episodes and paged synthetic
 film candidates, then see what changes during a simulated outage. No real
 instances or downloads are involved.
 
+Use `node apps/server/test/local-demo-harness.mjs --draft-publication` to validate
+the seeded Sonarr draft and add it to the demo library without activating it.
+The test administrator can then grant and revoke read access for the fixture
+observer. Web and local MCP show the same authorized catalogue. See the
+[fixture-only workflow](docs/local-demo.md#partager-une-source-de-test-en-lecture-seule).
+
 ## Local bootstrap development command
 
 On a migrated local **development** database with WAL enabled, stop the server
