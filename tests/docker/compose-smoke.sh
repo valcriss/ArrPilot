@@ -193,18 +193,43 @@ test "$(maintain backup "${source_mount[@]}")" = snapshot-created
 test "$(maintain verify)" = verified
 reject_recovery RECOVERY_TARGET_EXISTS maintain backup "${source_mount[@]}"
 
-# Alter only a separate fixture copy. The valid archive stays mounted read-only here.
+# Use only a separate fixture collection. Its source is mounted read-only.
 docker run --rm "${recovery_flags[@]}" \
   --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" \
   --mount "type=volume,source=$tampered_volume,target=/var/lib/arrpilot" \
   --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" -e '
     const fs = require("node:fs");
+    const dir = "/var/lib/arrpilot/data";
     const bytes = fs.readFileSync("/var/lib/arrpilot-archive/data/recovery.arrpilot");
+    const options = {flag:"wx",mode:0o600};
+    fs.writeFileSync(dir + "/2026-12-13T23-10-00Z.arrpilot", bytes, options);
+    fs.writeFileSync(dir + "/2026-12-13T22-40-00Z.arrpilot", bytes, options);
+    fs.writeFileSync(dir + "/2026-06-30T21-59-59Z.arrpilot", bytes, options);
     bytes[bytes.length - 1] ^= 1;
-    fs.writeFileSync("/var/lib/arrpilot/data/recovery.arrpilot", bytes, {flag:"wx",mode:0o600});
+    fs.writeFileSync(dir + "/2026-12-13T23-12-00Z.arrpilot", bytes, options);
+    fs.writeFileSync(dir + "/recovery.arrpilot", bytes, options);
   '
 reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from verify "$tampered_volume"
 reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from restore "$tampered_volume" "${recovery_mount[@]}"
+# The preview never opens or mounts the database and works without write access
+# to the archive volume. Only its private scratch copy is writable.
+preview=$(docker run --rm "${recovery_flags[@]}" \
+  --mount "type=volume,source=$tampered_volume,target=/var/lib/arrpilot-archive,readonly" \
+  --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" \
+  retention-preview 2026-12-13T23:15:00Z Europe/Paris)
+docker run --rm "${recovery_flags[@]}" --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" -e '
+  const assert = require("node:assert/strict");
+  const plan = JSON.parse(process.argv[1]);
+  assert.equal(plan.mode, "preview");
+  assert.equal(plan.protectedWithoutDate, 1);
+  assert.deepEqual(plan.entries.map(({status, reasons}) => [status, reasons]), [
+    ["protected", ["verification-failed"]],
+    ["keep", ["daily", "weekly", "monthly"]],
+    ["keep", ["daily", "weekly"]],
+    ["outside-policy", []],
+  ]);
+' "$preview"
+reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from verify "$tampered_volume"
 test "$(maintain restore "${recovery_mount[@]}")" = restored
 reject_recovery RECOVERY_TARGET_EXISTS maintain restore "${recovery_mount[@]}"
 recovery_fixture restored "${recovery_mount[@]}"

@@ -165,8 +165,8 @@ les sessions, les autorisations Arr et les preuves locales en attente, et
 désactive les instances. Le serveur redémarre avec la base restaurée, mais
 les anciens accès sont refusés. Il faut l’ancienne clé externe compatible
 pour utiliser un facteur TOTP conservé ; ne pas la copier dans l’archive.
-Aucune authenticité d’une archive externe, rétention, planification ni
-restauration en place n’est prise en charge par cet essai.
+Cet essai n’authentifie pas les archives externes et ne prend en charge
+ni la rotation effective, ni la planification, ni la restauration en place.
 
 The Compose smoke test includes an offline SQLite snapshot on a private
 archive volume and restoration on a different empty volume. The `local-init`
@@ -180,7 +180,7 @@ accounts and settings, removes old sessions, Arr grants and pending proofs,
 and disables Arr instances. The restored server starts, but old access
 cannot be reused. A retained TOTP factor still requires its matching external
 key, kept outside the snapshot. This test does not authenticate external
-archives or implement scheduling, retention or in-place restore.
+archives or implement scheduling, deletion or in-place restore.
 
 ### Vérification d’archive / Archive verification
 
@@ -199,3 +199,51 @@ is checked on the actual extracted file before restoration, along with
 SQLite schema compatibility. Truncated, modified, unknown-version and raw
 legacy SQLite inputs are rejected. A checksum detects accidental changes;
 it does not authenticate the publisher. Only use trusted local archives.
+
+### Aperçu de rétention / Retention preview
+
+Le conteneur de maintenance peut inventorier une collection locale de copies
+d’archives de test et simuler la règle 7 jours, 4 semaines, 6 mois. Il ne faut
+monter ni volume de base ni installation réelle. Ici `$ARCHIVE_VOLUME` est le
+nom du volume **de test existant**, contenant le dossier `data` :
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=544m \
+  --mount "type=volume,source=$ARCHIVE_VOLUME,target=/var/lib/arrpilot-archive,readonly" \
+  --entrypoint node arrpilot-local:init \
+  /workspace/packages/database/tools/local-recovery-image.mjs \
+  retention-preview 2026-12-13T23:15:00Z Europe/Paris
+```
+
+Pour l’essai, utiliser des **copies privées** d’archives dans ce dossier,
+étiquetées `AAAA-MM-JJTHH-mm-ssZ.arrpilot` en UTC. Le nom est fourni par
+l’opérateur ; ce n’est ni une date authentifiée ni la date de modification du
+fichier. `recovery.arrpilot` et les autres noms d’archive sans date valide sont
+comptés à part et protégés. Donner l’instant de référence exact en UTC et le
+fuseau civil de l’installation ; la semaine commence le lundi. Les fenêtres
+incluent la période actuelle. La simulation retient l’union des archives
+vérifiées les plus récentes de chaque jour, semaine et mois dans ces fenêtres,
+et au moins la dernière archive vérifiée même si toutes sont anciennes.
+
+`keep` donne les motifs de conservation. `outside-policy` indique seulement
+qu’une archive vérifiée n’est sélectionnée par aucune de ces règles : ce
+n’est pas une autorisation de la supprimer. `protected` couvre les dates
+futures, liens, permissions trop larges, archives corrompues, non vérifiables
+ou hors limites. Une archive peut être conservée pour des raisons que cet
+aperçu ne connaît pas (clé externe, copie avant migration, etc.). Au-delà de
+256 entrées, la commande refuse tout aperçu partiel. Elle limite la lecture
+à 2 Gio au total et confirme le schéma SQLite dans une copie temporaire
+privée, sans exposer de chemins ni de noms libres. L’état est indicatif, à
+l’instant du contrôle. La commande ne crée, ne supprime, ni ne planifie
+aucune sauvegarde.
+
+The offline, read-only `retention-preview` command simulates 7 daily, 4
+weekly and 6 monthly windows using the supplied UTC reference instant and
+installation timezone. It retains the latest verified archive in each
+window and always retains the latest verified archive if all are old.
+The strict UTC filename label is operator-supplied, not authenticated.
+Unknown, future and unverifiable archives stay protected. Files outside
+the policy are only reported; no archives are removed and no tasks are
+scheduled. Mount only the disposable archive volume, read-only.
