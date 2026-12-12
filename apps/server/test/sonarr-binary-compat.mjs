@@ -583,17 +583,29 @@ async function runMixed(
   radarrVersion,
 ) {
   await withVendor("radarr", radarrBinary, radarrVersion, async (radarr) => {
-    const movies = await radarr.populate();
     await withVendor("sonarr", sonarrBinary, sonarrVersion, async (sonarr) => {
       await checkArrReadParity({
         read: sonarr.read,
         stop: sonarr.stop,
-        peer: { read: radarr.read, library: movies },
-        populate: async () => {
-          const series = await sonarr.populate();
-          assert.equal(series.series[0].id, movies.movies[0].id);
-          return series;
+        peer: { read: radarr.read },
+        dual: {
+          sonarr: {
+            port: sonarr.port,
+            key: sonarr.key,
+            basePath: "/compat",
+            pinnedVersion: sonarrVersion,
+          },
+          radarr: {
+            port: radarr.port,
+            key: radarr.key,
+            basePath: "/compat",
+            pinnedVersion: radarrVersion,
+          },
         },
+        populate: async () => ({
+          series: await sonarr.populate(),
+          movies: await radarr.populate(),
+        }),
       });
     });
   });

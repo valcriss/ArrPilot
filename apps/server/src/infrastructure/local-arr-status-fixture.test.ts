@@ -145,3 +145,21 @@ test("reports a stalled body or a closed fixture without network details", async
     "Invalid local Radarr fixture configuration",
   );
 });
+
+test("uses a caller deadline to cancel an isolated status request", async () => {
+  let start: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  await withFixture(
+    () => start(),
+    async (port) => {
+      const controller = new AbortController();
+      const probe = createLocalArrStatusFixture("Sonarr", { port, key });
+      const result = probe(controller.signal);
+      await started;
+      controller.abort();
+      expect(await result).toStrictEqual({ state: "unavailable" });
+    },
+  );
+});

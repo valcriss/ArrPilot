@@ -16,6 +16,7 @@ import { createLocalRadarrMoviesReader } from "../dist/infrastructure/local-rada
 import { createLocalSonarrSeriesReader } from "../dist/infrastructure/local-sonarr-series-reader.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
+import { startDualArrHttpFixture } from "./dual-arr-http-fixture.mjs";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 import {
@@ -770,5 +771,44 @@ test("authenticated destination settings preserve native profiles, empty roots, 
     } finally {
       await stop();
     }
+  }
+});
+
+test("one dual-source Web and MCP journey keeps evidence and grants separate", async () => {
+  const simulated = await startDualArrHttpFixture({ observe: true });
+  const { sonarr, radarr } = simulated;
+  try {
+    await checkArrReadParity({
+      peer: {},
+      stop: sonarr.stop,
+      dual: {
+        sonarr: sonarr.config,
+        radarr: radarr.config,
+        requestCounts: () => [sonarr.requests.length, radarr.requests.length],
+        changeSonarrIdentity(change) {
+          const restore = simulated.changeSonarrIdentity(change);
+          const before = sonarr.requests.length;
+          return () => {
+            restore();
+            const sample = sonarr.requests.slice(before);
+            assert.ok(sample.length > 0);
+            assert.ok(
+              sample.every(([, path]) => path.endsWith("/system/status")),
+            );
+          };
+        },
+      },
+      populate: simulated.populate,
+    });
+    assert.ok(sonarr.requests.some(([, path]) => path.includes("/episode?")));
+    assert.ok(radarr.requests.some(([, path]) => path.endsWith("/movie")));
+    for (const { config, requests } of [sonarr, radarr])
+      assert.ok(
+        requests.every(
+          ([method, , key]) => method === "GET" && key === config.key,
+        ),
+      );
+  } finally {
+    await simulated.close();
   }
 });
