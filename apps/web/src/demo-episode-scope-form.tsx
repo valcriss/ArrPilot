@@ -37,9 +37,14 @@ export function DemoEpisodeScopeForm({
     positions?: readonly DemoEpisodePosition[] | undefined;
     intent: DemoSonarrIntentRequest;
     monitoringMode?: DemoEpisodeMonitoringMode | undefined;
+    monitoringSeasons?: readonly number[] | undefined;
   };
   const [monitoringMode, setMonitoringMode] =
     useState<DemoEpisodeMonitoringMode>();
+  const [bySeason, setBySeason] = useState(false);
+  const [chosenSeasons, setChosenSeasons] = useState<ReadonlySet<number>>(
+    new Set(),
+  );
   const [intent, setIntent] = useState<DemoSonarrIntentRequest>({});
   const [request, setRequest] = useState<Request>({ intent: {} });
   const [record, setRecord] = useState<{ request: Request; value: Response }>();
@@ -53,6 +58,7 @@ export function DemoEpisodeScopeForm({
       request.positions,
       request.intent,
       request.monitoringMode,
+      request.monitoringSeasons,
     ).then(
       (value) => {
         if (controller.signal.aborted) return;
@@ -62,6 +68,11 @@ export function DemoEpisodeScopeForm({
           (value.preview !== undefined && value.preview.state !== "resolved")
         )
           setSelected(new Set());
+        if (
+          value.observation !== "observed" ||
+          value.monitoringPreview?.state === "unknown-season"
+        )
+          setChosenSeasons(new Set());
       },
       () => {
         if (!controller.signal.aborted) onHidden();
@@ -72,10 +83,15 @@ export function DemoEpisodeScopeForm({
   const rowPrefix = useId();
   const result = record?.value;
   const pending = record?.request !== request;
-  const ready =
-    selected.size > 0 ||
-    (monitoringMode === undefined &&
-      (intent.monitor !== undefined || intent.search !== undefined));
+  const comparesSeasons = bySeason && monitoringMode !== undefined;
+  const seasonNumbers = [
+    ...new Set(result?.episodes?.map(({ season }) => season)),
+  ];
+  const ready = comparesSeasons
+    ? chosenSeasons.size > 0
+    : selected.size > 0 ||
+      (monitoringMode === undefined &&
+        (intent.monitor !== undefined || intent.search !== undefined));
   const comparison = showPreview ? result?.monitoringPreview : undefined;
   const preview = showPreview ? result?.preview : undefined;
   const intentPreview: DemoSonarrIntentPreview | undefined = showPreview
@@ -101,20 +117,30 @@ export function DemoEpisodeScopeForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (pending || !ready || !result) return;
-        const positions =
-          result.episodes?.filter((position) =>
-            selected.has(demoEpisodePositionKey(position)),
-          ) ?? [];
-        if (positions.length !== selected.size) return;
+        const positions = comparesSeasons
+          ? []
+          : (result.episodes?.filter((position) =>
+              selected.has(demoEpisodePositionKey(position)),
+            ) ?? []);
+        const seasons = comparesSeasons
+          ? seasonNumbers.filter((n) => chosenSeasons.has(n))
+          : undefined;
+        if (
+          comparesSeasons
+            ? seasons?.length !== chosenSeasons.size
+            : positions.length !== selected.size
+        )
+          return;
         setShowPreview(true);
         setRequest({
           positions: positions.length === 0 ? undefined : positions,
           intent: monitoringMode === undefined ? intent : {},
           monitoringMode,
+          monitoringSeasons: seasons,
         });
       }}
     >
-      {result?.observation === "observed" && (
+      {!comparesSeasons && result?.observation === "observed" && (
         <fieldset disabled={pending}>
           <legend>{t("demoEpisodeScopeLegend")}</legend>
           {result.episodes?.map((position, index) => {
@@ -167,6 +193,31 @@ export function DemoEpisodeScopeForm({
           })}
         </fieldset>
       )}
+      {comparesSeasons && result?.observation === "observed" && (
+        <fieldset disabled={pending}>
+          <legend>{t("demoEpisodeMonitoringChooseSeasons")}</legend>
+          {seasonNumbers.map((number) => (
+            <div key={number}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={chosenSeasons.has(number)}
+                  onChange={(event) => {
+                    const next = new Set(chosenSeasons);
+                    if (event.target.checked) next.add(number);
+                    else next.delete(number);
+                    setChosenSeasons(next);
+                    setShowPreview(false);
+                  }}
+                />{" "}
+                {number === 0
+                  ? t("demoSeasonScopeSpecials")
+                  : t("demoEpisodeMonitoringSeasonNumber", { number })}
+              </label>
+            </div>
+          ))}
+        </fieldset>
+      )}
       <label>
         {t("demoEpisodeMonitoringMode")}{" "}
         <select
@@ -180,12 +231,42 @@ export function DemoEpisodeScopeForm({
           }}
         >
           <option value="">{t("demoEpisodeMonitoringUnset")}</option>
-          <option value="additive">{t("demoEpisodeMonitoringAdditive")}</option>
+          <option value="additive">
+            {t(
+              comparesSeasons
+                ? "demoEpisodeMonitoringAdditiveSeasons"
+                : "demoEpisodeMonitoringAdditive",
+            )}
+          </option>
           <option value="exclusive">
-            {t("demoEpisodeMonitoringExclusive")}
+            {t(
+              comparesSeasons
+                ? "demoEpisodeMonitoringExclusiveSeasons"
+                : "demoEpisodeMonitoringExclusive",
+            )}
           </option>
         </select>
       </label>
+      {monitoringMode !== undefined && (
+        <label>
+          {t("demoEpisodeMonitoringScope")}{" "}
+          <select
+            value={comparesSeasons ? "seasons" : "episodes"}
+            onChange={(event) => {
+              setBySeason(event.target.value === "seasons");
+              setChosenSeasons(new Set());
+              setShowPreview(false);
+            }}
+          >
+            <option value="episodes">
+              {t("demoEpisodeMonitoringByEpisode")}
+            </option>
+            <option value="seasons">
+              {t("demoEpisodeMonitoringBySeason")}
+            </option>
+          </select>
+        </label>
+      )}
       {monitoringMode === undefined && (
         <DemoSonarrIntentFields
           t={t}
@@ -208,11 +289,24 @@ export function DemoEpisodeScopeForm({
             <>
               {comparison.state === "unavailable" ? (
                 <p>{t("demoEpisodeMonitoringUnavailable")}</p>
+              ) : comparison.state === "unknown-season" ? (
+                <p>{t("demoSeasonScopeUnknown")}</p>
               ) : comparison.effects === null ? (
                 <p>{t("demoEpisodeMonitoringNeedsSelection")}</p>
               ) : (
                 <>
                   <p>{t("demoEpisodeMonitoringObservedOnly")}</p>
+                  {comparison.seasons !== undefined && (
+                    <p>
+                      {t("demoEpisodeMonitoringSeasonsSelected", {
+                        episodes: comparison.seasons
+                          .map((n) => "S" + String(n).padStart(2, "0"))
+                          .join(", "),
+                      })}{" "}
+                      {!comparison.seasons.includes(0) &&
+                        t("demoEpisodeMonitoringSpecialsPreserved")}
+                    </p>
+                  )}
                   {result?.observations?.seriesMonitored === false && (
                     <p>{t("demoEpisodeMonitoringSeriesInactive")}</p>
                   )}
