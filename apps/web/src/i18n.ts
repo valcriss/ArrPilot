@@ -34,6 +34,12 @@ export type Copy = (
     unknown?: number;
     episodes?: string;
     episode?: string;
+    change?: number;
+    unchanged?: number;
+    conflict?: number;
+    observed?: number;
+    configured?: number;
+    effectiveBefore?: number;
   },
 ) => string;
 

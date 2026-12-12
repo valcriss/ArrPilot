@@ -1,4 +1,27 @@
 export default {
+  demoMonitoringBatchEpisodeAfter:
+    "Simulated effective monitoring: {{count}} observed episode(s).",
+  demoMonitoringBatchEpisodeCounts:
+    "Observed episodes: {{observed}} · Marked as monitored: {{configured}} · Effectively monitored before: {{effectiveBefore}}",
+  demoMonitoringBatchEpisodesUnknown:
+    "Episode monitoring could not be verified.",
+  demoMonitoringBatchAdd: "Add to group monitoring",
+  demoMonitoringBatchQueued: "Series added to group monitoring",
+  demoMonitoringBatchConflict:
+    "Monitoring changed since selection. Select the series again.",
+  demoMonitoringBatchUnchanged: "Already in the requested state",
+  demoMonitoringBatchWillChange: "Would change",
+  demoMonitoringBatchCounts:
+    "Would change: {{change}} · Unchanged: {{unchanged}} · Conflicts: {{conflict}}",
+  demoMonitoringBatchComplete: "Preview only. No action was applied.",
+  demoMonitoringBatchSubmit: "Preview group monitoring",
+  demoMonitoringBatchDisable: "Stop monitoring selected series",
+  demoMonitoringBatchEnable: "Monitor selected series",
+  demoMonitoringBatchChoose: "Choose monitoring",
+  demoMonitoringBatchTarget: "Requested monitoring",
+  demoMonitoringBatchIntro:
+    "Choose the desired monitoring for the selected series, then preview. No episode, file or setting will change.",
+  demoMonitoringBatchTitle: "Group monitoring preview",
   demoActivationAfter: "From the simulated activation day.",
   demoActivationBefore: "Before the simulated activation.",
   demoActivationIntro:

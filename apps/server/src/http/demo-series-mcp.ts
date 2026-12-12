@@ -1,12 +1,16 @@
 import {
   demoSeriesPauseInput,
   demoSeriesActivationInput,
+  demoSeriesMonitoringBatchInput,
+  demoSeriesMonitoringBatchOutput,
   demoSeriesActivationOutput,
   demoSeriesPauseOutput,
 } from "./demo-series-pause-schema.js";
 import type {
   DemoSeriesPauseRequest,
   DemoSeriesActivationRequest,
+  DemoSeriesMonitoringBatchRequest,
+  DemoSeriesMonitoringBatchResult,
   DemoSeriesActivationResult,
   DemoSeriesPauseResult,
 } from "@arrpilot/core";
@@ -772,6 +776,9 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readSeriesMonitoringBatch?: (
+      request: DemoSeriesMonitoringBatchRequest,
+    ) => Promise<DemoSeriesMonitoringBatchResult | null>;
     readSeriesActivation?: (
       request: DemoSeriesActivationRequest,
     ) => Promise<DemoSeriesActivationResult | null>;
@@ -874,6 +881,33 @@ export function createDemoSeriesMcpHandler(
         },
         async (args) => {
           const preview = await readSeriesActivation(args);
+          if (preview === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
+          };
+        },
+      );
+    }
+    const readSeriesMonitoringBatch =
+      fixtureCapabilities?.readSeriesMonitoringBatch;
+    if (readSeriesMonitoringBatch) {
+      server.registerTool(
+        "preview_demo_series_monitoring_batch",
+        {
+          description:
+            "Read-only preview for at most 20 explicitly identified fictional Sonarr copies. Each provided expected monitoring flag must still agree. Apply one target in the simulation only; output rows use input order. Unavailable rows disclose nothing beyond their index. No settings, season or episode updates, search, download or scheduled action.",
+          inputSchema: demoSeriesMonitoringBatchInput,
+          outputSchema: demoSeriesMonitoringBatchOutput,
+          annotations: {
+            title: "Preview a group monitoring change",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await readSeriesMonitoringBatch(args);
           if (preview === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(preview) }],

@@ -6,7 +6,7 @@ import {
 } from "./demo-series-episodes.js";
 import { isDay } from "./demo-missing-films.js";
 import {
-  exactDemoSeriesCopy,
+  observedMonitoringCopy,
   type DemoSeriesSelection,
   type DemoSeriesSnapshot,
 } from "./demo-series-seasons.js";
@@ -104,35 +104,6 @@ function projection(
     simulatedMonitored:
       (phase === "before" || phase === "restored") && expectedMonitored,
   };
-}
-
-/** Require the exact authorized identity and consistent observation from both views. */
-function observedMonitoringCopy(
-  snapshot: DemoSeriesSnapshot,
-  selection: DemoSeriesSelection,
-) {
-  const copy = exactDemoSeriesCopy(snapshot, selection);
-  if (copy == null) return null;
-  const source = snapshot.library.sources.find(
-    ({ id }) => id === selection.source,
-  );
-  const exactRows =
-    source?.kind === "sonarr" && source.status === "available"
-      ? source.library.series.filter(
-          ({ id, title, year }) =>
-            id === selection.seriesId &&
-            title === selection.title &&
-            year === selection.year,
-        )
-      : [];
-  const observed = exactRows[0];
-  if (
-    exactRows.length !== 1 ||
-    typeof observed?.monitored !== "boolean" ||
-    copy.media.monitored !== observed.monitored
-  )
-    return null;
-  return copy;
 }
 
 export const demoSeriesActivationPath =
