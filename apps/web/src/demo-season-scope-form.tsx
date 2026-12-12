@@ -3,6 +3,7 @@ import {
   demoFutureSeasonPolicies,
   type DemoFutureSeasonPolicy,
   type DemoSeriesScopeRequest,
+  type DemoSonarrIntentRequest,
   readExactDemoSeasonNumbers,
   type DemoSeasonChoice,
   type DemoSeriesSelection,
@@ -10,6 +11,10 @@ import {
 } from "@arrpilot/core";
 import { useState, useEffect } from "react";
 import { fetchDemoSeasonScope } from "./demo-series-client";
+import {
+  DemoSonarrIntentFields,
+  DemoSonarrIntentSummary,
+} from "./demo-sonarr-intent-fields";
 import type { Copy } from "./i18n";
 
 export function DemoSeasonScopeForm({
@@ -28,7 +33,10 @@ export function DemoSeasonScopeForm({
   const [numbersText, setNumbersText] = useState("");
   const [specials, setSpecials] = useState(false);
   const [future, setFuture] = useState<DemoFutureSeasonPolicy>();
-  const [submitted, setSubmitted] = useState<DemoSeriesScopeRequest>();
+  const [intent, setIntent] = useState<DemoSonarrIntentRequest>({});
+  const [submitted, setSubmitted] = useState<
+    DemoSeriesScopeRequest & DemoSonarrIntentRequest
+  >();
   const [preview, setPreview] =
     useState<Awaited<ReturnType<typeof fetchDemoSeasonScope>>>();
 
@@ -42,7 +50,10 @@ export function DemoSeasonScopeForm({
 
   const ready =
     (mode === "" || (canChooseObserved && choice !== undefined)) &&
-    (choice !== undefined || future !== undefined);
+    (choice !== undefined ||
+      future !== undefined ||
+      intent.monitor !== undefined ||
+      intent.search !== undefined);
   useEffect(() => {
     if (submitted === undefined) return;
     const controller = new AbortController();
@@ -76,7 +87,7 @@ export function DemoSeasonScopeForm({
         event.preventDefault();
         if (!ready) return;
         setPreview(undefined);
-        setSubmitted({ choice, future });
+        setSubmitted({ choice, future, ...intent });
       }}
     >
       <label>
@@ -170,6 +181,14 @@ export function DemoSeasonScopeForm({
           <option value="only">{t("demoFutureScopeOnly")}</option>
         </select>
       </label>
+      <DemoSonarrIntentFields
+        t={t}
+        intent={intent}
+        onChange={(value) => {
+          setIntent(value);
+          clearPreview();
+        }}
+      />
       <button
         type="submit"
         disabled={!ready || (submitted !== undefined && preview === undefined)}
@@ -193,6 +212,9 @@ export function DemoSeasonScopeForm({
                           : "demoSeasonScopeNoMatch",
                   )}
             </p>
+          )}
+          {preview?.intentPreview && (
+            <DemoSonarrIntentSummary t={t} preview={preview.intentPreview} />
           )}
           {futureResult !== undefined && (
             <p>

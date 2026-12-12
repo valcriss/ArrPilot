@@ -8,6 +8,7 @@ import {
 } from "./demo-series-seasons-schema.js";
 import {
   previewDemoSeriesScope,
+  withDemoSonarrIntent,
   type DemoSeriesEpisodes,
   type DemoSeriesSettingsChoice,
   type DemoSeriesSettingsPreview,
@@ -1072,7 +1073,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_series_seasons",
         {
           description:
-            "Read observed seasons for one exact authorized Sonarr fixture result selected from search_demo_library. Pass its source, seriesId, title and year. Optional choice previews all observed, latest N regular seasons, or exact numbers. Specials (0) require explicit inclusion. Optional future is include, exclude or only; only conflicts with an observed season choice. The actual capability is unverified. Distinguishes empty and unavailable. Adds, monitors, and downloads nothing.",
+            "Read observed seasons for one exact authorized Sonarr fixture result selected from search_demo_library. Pass its source, seriesId, title and year. Optional choice previews all observed, latest N regular seasons, or exact numbers. Specials (0) require explicit inclusion. Optional future is include, exclude or only; only conflicts with an observed season choice. Optional monitor and search preview separate intentions on the exact scope. The actual capability is unverified. Distinguishes empty and unavailable. Adds, monitors, and downloads nothing.",
           inputSchema: demoSeriesSeasonInput,
           outputSchema: demoSeriesSeasonOutput,
           annotations: {
@@ -1081,10 +1082,13 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ choice, future, ...selection }) => {
+        async ({ choice, future, monitor, search, ...selection }) => {
           const result = await readSeriesSeasons(selection);
           if (result === null) return unavailable();
-          const response = previewDemoSeriesScope(result, { choice, future });
+          const response = withDemoSonarrIntent(
+            previewDemoSeriesScope(result, { choice, future }),
+            { monitor, search },
+          );
           return {
             content: [{ type: "text", text: JSON.stringify(response) }],
             structuredContent: response,
@@ -1098,7 +1102,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_series_episodes",
         {
           description:
-            "Read explicit season/episode numbers for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). No partial match, addition, monitoring, search or download.",
+            "Read explicit season/episode numbers for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). Optional monitor and search only preview intentions on these positions, never the whole season. No partial match, addition, monitoring, search or download.",
           inputSchema: demoSeriesEpisodeInput,
           outputSchema: demoSeriesEpisodeOutput,
           annotations: {
@@ -1107,14 +1111,14 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ positions, ...selection }) => {
+        async ({ positions, monitor, search, ...selection }) => {
           const result = await readSeriesEpisodes(selection, positions);
-          return result === null
-            ? unavailable()
-            : {
-                content: [{ type: "text", text: JSON.stringify(result) }],
-                structuredContent: result,
-              };
+          if (result === null) return unavailable();
+          const response = withDemoSonarrIntent(result, { monitor, search });
+          return {
+            content: [{ type: "text", text: JSON.stringify(response) }],
+            structuredContent: response,
+          };
         },
       );
     }

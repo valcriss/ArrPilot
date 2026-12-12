@@ -89,6 +89,23 @@ export default {
   demoSeriesSettingsUnknown:
     "Ce choix n’est plus observé pour cette destination.",
   demoSeriesSettingsNoWrite: "Réglages non appliqués.",
+  demoSonarrIntentMonitor: "Surveillance demandée",
+  demoSonarrIntentSearch: "Recherche demandée",
+  demoSonarrIntentUnspecified: "Non précisé",
+  demoSonarrIntentScope: "Surveiller le périmètre choisi",
+  demoSonarrIntentUnmonitored: "Ne pas surveiller",
+  demoSonarrIntentNow: "Rechercher maintenant",
+  demoSonarrIntentLater: "Rechercher plus tard, sur le périmètre choisi",
+  demoSonarrIntentNoSearch: "Ne pas rechercher",
+  demoSonarrIntentConflict: "Choix incompatibles : aucun changement proposé.",
+  demoSonarrIntentMissing:
+    "Préciser séparément la surveillance et la recherche.",
+  demoSonarrIntentScopeMissing:
+    "Choisir des saisons ou épisodes attestés avant de proposer cette intention.",
+  demoSonarrIntentUnavailable:
+    "Données indisponibles pour vérifier le périmètre.",
+  demoSonarrIntentConsultative:
+    "Intention seulement. Capacité Sonarr non vérifiée. Aucune action lancée.",
   sonarrFixtureNote: "Données fictives, identiques à celles de l’outil MCP.",
   sonarrFixtureLoading: "Chargement des séries de test…",
   sonarrFixtureError: "Les séries de test ne sont pas disponibles.",

@@ -9,6 +9,10 @@ import {
   type DemoEpisodePosition,
   readDemoSeriesSeasons,
   readDemoSeriesScope,
+  matchesDemoSonarrIntent,
+  withDemoSonarrIntent,
+  previewDemoSonarrIntent,
+  type DemoSonarrIntentRequest,
   type DemoSeriesScopeRequest,
   type DemoSeriesSelection,
   demoLibraryWorksPath,
@@ -98,14 +102,22 @@ function seriesQuery(selection: DemoSeriesSelection) {
   });
   return values;
 }
+function appendIntent(
+  values: URLSearchParams,
+  intent?: DemoSonarrIntentRequest,
+) {
+  if (intent?.monitor !== undefined) values.set("monitor", intent.monitor);
+  if (intent?.search !== undefined) values.set("search", intent.search);
+}
 function exactSeriesUrl(
   selection: DemoSeriesSelection,
-  request?: DemoSeriesScopeRequest,
+  request?: DemoSeriesScopeRequest & DemoSonarrIntentRequest,
 ) {
   const values = seriesQuery(selection);
   if (request?.choice !== undefined)
     values.set("choice", JSON.stringify(request.choice));
   if (request?.future !== undefined) values.set("future", request.future);
+  appendIntent(values, request);
   return demoSeriesSeasonsPath + "?" + values.toString();
 }
 export async function fetchDemoSeriesSeasons(
@@ -121,34 +133,51 @@ export async function fetchDemoSeriesSeasons(
 
 export async function fetchDemoSeasonScope(
   selection: DemoSeriesSelection,
-  request: DemoSeriesScopeRequest,
+  request: DemoSeriesScopeRequest & DemoSonarrIntentRequest,
   signal: AbortSignal,
 ) {
-  const result = readDemoSeriesScope(
-    await readDemoCatalogue(exactSeriesUrl(selection, request), signal),
+  const raw = await readDemoCatalogue(
+    exactSeriesUrl(selection, request),
+    signal,
+  );
+  const scope = readDemoSeriesScope(raw, request);
+  if (scope === null) throw new Error("Invalid demo season scope response");
+  const intentPreview = previewDemoSonarrIntent(
+    {
+      observation: scope.snapshot.observation,
+      preview: scope.preview,
+      futurePreview: scope.futurePreview,
+    },
     request,
   );
-  if (result === null) throw new Error("Invalid demo season scope response");
-  return result;
+  if (!matchesDemoSonarrIntent(raw, intentPreview))
+    throw new Error("Invalid demo Sonarr intent response");
+  return {
+    ...scope,
+    ...(intentPreview === undefined ? {} : { intentPreview }),
+  };
 }
 
 export async function fetchDemoSeriesEpisodes(
   selection: DemoSeriesSelection,
   signal: AbortSignal,
   positions?: readonly DemoEpisodePosition[],
+  intent: DemoSonarrIntentRequest = {},
 ) {
   const values = seriesQuery(selection);
   if (positions !== undefined)
     values.set("positions", JSON.stringify(positions));
-  const result = readDemoSeriesEpisodes(
-    await readDemoCatalogue(
-      demoSeriesEpisodesPath + "?" + values.toString(),
-      signal,
-    ),
-    positions,
+  appendIntent(values, intent);
+  const raw = await readDemoCatalogue(
+    demoSeriesEpisodesPath + "?" + values.toString(),
+    signal,
   );
-  if (result === null) throw new Error("Invalid demo series episode response");
-  return result;
+  const scope = readDemoSeriesEpisodes(raw, positions);
+  if (scope === null) throw new Error("Invalid demo series episode response");
+  const response = withDemoSonarrIntent(scope, intent);
+  if (!matchesDemoSonarrIntent(raw, response.intentPreview))
+    throw new Error("Invalid demo Sonarr intent response");
+  return response;
 }
 
 export async function fetchDemoSeriesSettings(

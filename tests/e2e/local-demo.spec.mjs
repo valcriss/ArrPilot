@@ -212,6 +212,29 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await special.uncheck();
     await expect(episodeForm.getByRole("status")).toHaveCount(0);
     await expect(regular).toBeChecked();
+    const monitor = episodeForm.getByRole("combobox", {
+      name: "Surveillance demandée",
+    });
+    const search = episodeForm.getByRole("combobox", {
+      name: "Recherche demandée",
+    });
+    await expect(monitor).toHaveValue("");
+    await expect(search).toHaveValue("");
+    await monitor.selectOption("none");
+    await search.selectOption("now");
+    await exactButton.click();
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "Choix incompatibles",
+    );
+    await monitor.selectOption("scope");
+    await search.selectOption("later");
+    await exactButton.click();
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "Épisodes retenus : S02E01.",
+    );
+    await expect(episodeForm.getByRole("status")).toContainText(
+      "Aucune action lancée",
+    );
     await yearFilter.fill("");
     await expect(episodeForm).toHaveCount(0);
     await expect(scope).toHaveCount(0);
@@ -856,6 +879,35 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         )
       ).status(),
     ).toBe(404);
+    const monitorOnlyUrl = exactPreview + "&monitor=scope&search=none";
+    const monitorOnly = {
+      ...expectLatest,
+      intentPreview: {
+        monitor: "scope",
+        search: "none",
+        state: "consultative",
+        capability: "not-verified",
+      },
+    };
+    expect(await (await page.request.get(monitorOnlyUrl)).json()).toEqual(
+      monitorOnly,
+    );
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          {
+            ...previewCall,
+            arguments: {
+              ...previewCall.arguments,
+              monitor: "scope",
+              search: "none",
+            },
+          },
+          651,
+        )
+      ).result.structuredContent,
+    ).toEqual(monitorOnly);
     const noFutureUrl = exactPreview + "&future=exclude";
     const combined = {
       ...expectLatest,
@@ -929,6 +981,31 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         positions: [...requestedPositions].reverse(),
       },
     });
+    const searchExactUrl = episodePreviewUrl + "&monitor=scope&search=later";
+    const searchedEpisode = await (
+      await page.request.get(searchExactUrl)
+    ).json();
+    expect(searchedEpisode).toEqual({
+      ...episodePreview,
+      intentPreview: {
+        monitor: "scope",
+        search: "later",
+        state: "consultative",
+        capability: "not-verified",
+      },
+    });
+    const intentional = {
+      name: "list_demo_series_episodes",
+      arguments: {
+        ...eastSelection,
+        positions: requestedPositions,
+        monitor: "scope",
+        search: "later",
+      },
+    };
+    expect(
+      (await mcp("tools/call", intentional, 652)).result.structuredContent,
+    ).toEqual(searchedEpisode);
     const episodeCall = {
       name: "list_demo_series_episodes",
       arguments: { ...eastSelection, positions: requestedPositions },
@@ -1829,6 +1906,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await observed.get(exactPreview)).status()).toBe(404);
     expect((await observed.get(noFutureUrl)).status()).toBe(404);
     expect((await observed.get(settingsUrl)).status()).toBe(404);
+    expect((await observed.get(searchExactUrl)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", intentional, 653, observer.mcpToken)).result
+        .isError,
+    ).toBe(true);
     expect(
       (await mcp("tools/call", settingsCall, 642, observer.mcpToken)).result
         .isError,

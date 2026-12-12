@@ -240,3 +240,84 @@ test("series settings do not infer a type or accept a catalogue from another des
       fetchDemoSeriesSettings(selected, signal, choice),
     ).rejects.toThrow("Invalid demo series settings response");
 });
+
+test("monitoring and search are forwarded separately, and the reply cannot claim authorization", async () => {
+  const snapshot = { observation: "observed", seasons: [1, 2] };
+  const seasonIntent = {
+    monitor: "scope",
+    search: "none",
+    state: "consultative",
+    capability: "not-verified",
+  };
+  const positions = [{ season: 2, episode: 1 }];
+  const episode = {
+    observation: "observed",
+    episodes: positions,
+    preview: { state: "resolved", positions },
+  };
+  const episodeIntent = {
+    monitor: null,
+    search: "later",
+    state: "needs-intent",
+    capability: "not-verified",
+  };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        ...snapshot,
+        preview: { state: "resolved", numbers: [2] },
+        intentPreview: seasonIntent,
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ ...episode, intentPreview: episodeIntent }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        ...episode,
+        intentPreview: { ...episodeIntent, state: "consultative" },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        ...snapshot,
+        intentPreview: { ...seasonIntent, state: "approved" },
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  const scope = {
+    choice: { mode: "exact", numbers: [2] },
+    monitor: "scope",
+    search: "none",
+  } as const;
+  expect(
+    (await fetchDemoSeasonScope(selected, scope, signal)).intentPreview,
+  ).toEqual(seasonIntent);
+  expect(
+    (
+      await fetchDemoSeriesEpisodes(selected, signal, positions, {
+        search: "later",
+      })
+    ).intentPreview,
+  ).toEqual(episodeIntent);
+  const first = new URL(String(fetch.mock.calls[0]?.[0]), "http://localhost")
+    .searchParams;
+  const second = new URL(String(fetch.mock.calls[1]?.[0]), "http://localhost")
+    .searchParams;
+  expect(first.get("monitor")).toBe("scope");
+  expect(first.get("search")).toBe("none");
+  expect(second.has("monitor")).toBe(false);
+  expect(second.get("search")).toBe("later");
+  await expect(
+    fetchDemoSeriesEpisodes(selected, signal, positions, { search: "later" }),
+  ).rejects.toThrow("Invalid demo Sonarr intent response");
+  await expect(
+    fetchDemoSeasonScope(
+      selected,
+      { monitor: "scope", search: "none" },
+      signal,
+    ),
+  ).rejects.toThrow("Invalid demo Sonarr intent response");
+});
