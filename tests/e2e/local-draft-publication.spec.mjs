@@ -312,3 +312,180 @@ for (const mode of ["http", "https"]) {
       exercisePublication({ page, request, browser }, testInfo, mode),
   );
 }
+
+test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const child = spawn(
+    process.execPath,
+    [script, "--dual-draft-https-publication"],
+    {
+      stdio: ["ignore", "pipe", "ignore", "ipc"],
+    },
+  );
+  const reader = createInterface({ input: child.stdout });
+  let context;
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const api = demo.url + "/api/v1/demo/instance-drafts";
+    const command = async (send, expected) => {
+      const received = once(child, "message");
+      child.send(send);
+      expect(await received).toEqual([expected]);
+    };
+    await login(page, demo, demo);
+    context = await browser.newContext();
+    const observer = await context.newPage();
+    await login(observer, demo, demo.fixtureObserver);
+    const current = async (p, token) =>
+      (await libraryFor(p, request, demo, token)).sources.filter(({ id }) =>
+        id.endsWith("-draft-fixture"),
+      );
+    const readsAsAdmin = () => current(page, demo.fixtureMcpToken);
+    const readsAsObserver = () =>
+      current(observer, demo.fixtureObserver.mcpToken);
+    expect(await readsAsAdmin()).toEqual([]);
+    expect(await readsAsObserver()).toEqual([]);
+
+    const list = await (await page.request.get(api)).json();
+    expect(list.fixtureDraftMemberIds).toHaveLength(2);
+    const sonarr = list.items.find(({ kind }) => kind === "sonarr");
+    const radarr = list.items.find(({ kind }) => kind === "radarr");
+    expect(list.fixtureDraftMemberIds).toEqual([sonarr.id, radarr.id]);
+    expect(sonarr.state).toBe("draft");
+    expect(radarr.state).toBe("draft");
+    expect((await page.request.get(api + "/library-preview")).status()).toBe(
+      404,
+    );
+    const unknown = api + "/arr-98765432-2000-1000-1000-123456789abc";
+    expect(
+      (await page.request.get(unknown + "/library-preview")).status(),
+    ).toBe(404);
+    expect(
+      (
+        await observer.request.get(
+          api + "/" + radarr.id + "/library-publication",
+        )
+      ).status(),
+    ).toBe(403);
+    const headers = { Origin: demo.url, "X-ArrPilot-Csrf": list.csrf };
+
+    await page.goto(demo.url + "/configuration/instances");
+    const byName = (name) =>
+      page.locator("#draft-rows > li").filter({ hasText: name });
+    const sonarrRow = byName("Sonarr de test isolé");
+    const radarrRow = byName("Radarr de test isolé");
+    const validate = async (row, title) => {
+      await row
+        .getByRole("button", {
+          name: "Tester le brouillon et afficher sa bibliothèque",
+        })
+        .click();
+      await expect(
+        row.getByRole("list", { name: "Bibliothèque du brouillon de test" }),
+      ).toContainText(title);
+    };
+    const publish = (row) =>
+      row.getByRole("button", { name: "Ajouter à la bibliothèque de test" });
+    const grant = (row) =>
+      row.getByRole("button", {
+        name: "Autoriser la lecture pour l’observateur",
+      });
+    const revoke = (row) =>
+      row.getByRole("button", { name: "Retirer l’accès à l’observateur" });
+    await validate(sonarrRow, "Série fictive");
+    let refused = await page.request.post(
+      api + "/" + radarr.id + "/library-publication",
+      {
+        headers,
+        data: { action: "publish", expectedGeneration: "initial" },
+      },
+    );
+    expect(refused.status()).toBe(409);
+    expect(await refused.json()).toStrictEqual({
+      state: "validation-required",
+    });
+    await publish(sonarrRow).click();
+    await expect(grant(sonarrRow)).toBeVisible();
+    await grant(sonarrRow).click();
+    await expect(revoke(sonarrRow)).toBeVisible();
+    await validate(radarrRow, "Film fictif");
+    await publish(radarrRow).click();
+    await expect(grant(radarrRow)).toBeVisible();
+
+    const [series, movies] = await readsAsAdmin();
+    expect(series).toMatchObject({
+      id: "sonarr-draft-fixture",
+      kind: "sonarr",
+      status: "available",
+      library: { series: [{ id: 21 }] },
+    });
+    expect(movies).toMatchObject({
+      id: "radarr-draft-fixture",
+      kind: "radarr",
+      status: "available",
+      library: { movies: [{ id: 21 }] },
+    });
+    expect(await readsAsObserver()).toEqual([series]);
+
+    const sonarrState = await (
+      await page.request.get(api + "/" + sonarr.id + "/library-publication")
+    ).json();
+    refused = await page.request.post(
+      api + "/" + radarr.id + "/library-publication",
+      {
+        headers,
+        data: { action: "grant", expectedGeneration: sonarrState.generation },
+      },
+    );
+    expect(refused.status()).toBe(409);
+    expect(await refused.json()).toStrictEqual({ state: "stale" });
+    await grant(radarrRow).click();
+    await expect(revoke(radarrRow)).toBeVisible();
+    expect(await readsAsObserver()).toEqual([series, movies]);
+
+    await command("distrust-fixture-radarr", "fixture-radarr-distrusted");
+    expect(await readsAsObserver()).toEqual([
+      series,
+      {
+        id: "radarr-draft-fixture",
+        kind: "radarr",
+        status: "unavailable",
+      },
+    ]);
+    await command("trust-fixture-radarr", "fixture-radarr-trusted");
+    expect(await readsAsObserver()).toEqual([series, movies]);
+    await revoke(sonarrRow).click();
+    await expect(grant(sonarrRow)).toBeVisible();
+    await command("reopen-fixture-publication", "fixture-publication-reopened");
+    await command(
+      "reopen-fixture-radarr-publication",
+      "fixture-radarr-publication-reopened",
+    );
+    expect(await readsAsObserver()).toEqual([movies]);
+    expect(await readsAsAdmin()).toEqual([series, movies]);
+    const address = await page.request.post(api + "/address", {
+      headers,
+      data: {
+        draftId: radarr.id,
+        expectedBaseUrl: radarr.baseUrl,
+        baseUrl: "https://example.invalid/",
+      },
+    });
+    expect(address.status()).toBe(204);
+    expect(await readsAsObserver()).toEqual([]);
+    expect(await readsAsAdmin()).toEqual([series]);
+  } finally {
+    await context?.close();
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

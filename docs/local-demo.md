@@ -905,3 +905,17 @@ n’est pas remise au transport et aucune requête HTTP n’atteint Sonarr. Une
 source déjà ajoutée reste signalée comme indisponible aux comptes autorisés
 et redevient lisible quand la confiance est rétablie. Aucun repli HTTP,
 aucun certificat ajouté au système et aucune connexion à une instance réelle.
+
+### Mettre côte à côte Sonarr et Radarr en HTTPS
+
+```sh
+node apps/server/test/local-demo-harness.mjs --dual-draft-https-publication
+```
+
+Sous **Configurer une instance**, teste puis ajoute les deux brouillons
+préconfigurés. L’accès de l’observateur est indépendant pour chaque source :
+accorder la lecture à Sonarr n’ouvre pas celle de Radarr. Les deux catalogues
+sont visibles en lecture seule depuis le Web et le MCP local avec les mêmes
+droits. Un refus de certificat rend la source concernée indisponible sans
+masquer l’autre et sans transférer de clé. Le banc utilise des certificats,
+clés, ports et bases de test séparés. Rien n’est écrit dans Sonarr ou Radarr.

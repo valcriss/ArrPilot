@@ -58,6 +58,7 @@ import {
 } from "../dist/infrastructure/local-arr-draft-preview.js";
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 
+import { createIsolatedArrPublicationGroup } from "../dist/application/isolated-arr-publication-group.js";
 import { createIsolatedArrPublication } from "../dist/application/isolated-arr-publication.js";
 import { openIsolatedArrPublicationStore } from "./isolated-arr-publication-store.mjs";
 
@@ -215,6 +216,7 @@ async function serveFixture({
   draftPreview,
   draftPublication,
   draftHttpsPublication,
+  dualHttpsPublication,
 }) {
   const cleanup = [];
   let release;
@@ -482,35 +484,113 @@ async function serveFixture({
         WHERE account.id = ? AND account.is_active = 1 AND role.is_builtin = 1 AND role.key = ?`,
         )
         .get(id, role) !== undefined;
-    const fixturePublicationId = "sonarr-draft-fixture";
-    const publicationDb =
+    const fixtureEpochs = new Map();
+    function createPublicationMember(draftId, kind, preview, fixture) {
+      const sourceId = kind + "-draft-fixture";
+      const database = createFixturePublicationDatabase(cleanup, [
+        kind,
+        sourceId,
+        draftId,
+        admin.id,
+        observer.id,
+      ]);
+      fixtureEpochs.set(draftId, 0);
+      const publication = createIsolatedArrPublication({
+        owner: admin.id,
+        viewer: observer.id,
+        sourceId,
+        kind,
+        store: database.store,
+        canAdminister: async (actor) =>
+          withDb((db) => activeBuiltin(db, actor, "administrator")),
+        canObserve: async (actor) =>
+          withDb((db) => activeBuiltin(db, actor, "observer")),
+        readBinding: () => preview.publication.readBinding(admin.id),
+        readValidatedBinding: () =>
+          preview.publication.readValidatedBinding(admin.id),
+        readFixture: preview.publication.readFixture,
+      });
+      return {
+        draftId,
+        sourceId,
+        kind,
+        database,
+        publication,
+        generation: () =>
+          [
+            database.store.read().generation,
+            fixtureEpochs.get(draftId),
+            fixture?.revision() ?? 0,
+          ].join(":"),
+        validate: (actor) => preview.validate(actor, draftId),
+        read: (actor) => preview.read(actor, draftId),
+      };
+    }
+    const sonarrMember =
       draftPublication && localPreview && previewDraft
-        ? createFixturePublicationDatabase(cleanup, [
-            "sonarr",
-            fixturePublicationId,
+        ? createPublicationMember(
             previewDraft.id,
-            admin.id,
-            observer.id,
-          ])
+            "sonarr",
+            localPreview,
+            httpsFixture,
+          )
         : undefined;
-    const fixturePublication =
-      publicationDb && localPreview
-        ? createIsolatedArrPublication({
-            owner: admin.id,
-            viewer: observer.id,
-            sourceId: fixturePublicationId,
-            kind: "sonarr",
-            store: publicationDb.store,
-            canAdminister: async (actor) =>
-              withDb((db) => activeBuiltin(db, actor, "administrator")),
-            canObserve: async (actor) =>
-              withDb((db) => activeBuiltin(db, actor, "observer")),
-            readBinding: () => localPreview.publication.readBinding(admin.id),
-            readValidatedBinding: () =>
-              localPreview.publication.readValidatedBinding(admin.id),
-            readFixture: localPreview.publication.readFixture,
-          })
-        : undefined;
+    const radarrFixture = dualHttpsPublication
+      ? await startArrHttpsDraftFixture("radarr")
+      : undefined;
+    if (radarrFixture) cleanup.push(radarrFixture.close);
+    let radarrMember;
+    if (radarrFixture) {
+      const radarrDraft = await lease.createArrDraft(
+        admin.id,
+        {
+          kind: "radarr",
+          name: "Radarr de test isolé",
+          baseUrl: radarrFixture.baseUrl,
+          apiKey: radarrFixture.apiKey,
+        },
+        vault,
+      );
+      if (!radarrDraft || !sonarrMember)
+        throw new Error("Cannot seed dual fixture draft");
+      const radarrPreview = createBoundLocalArrFixturePreview({
+        kind: "radarr",
+        sourceId: "radarr-draft-fixture",
+        draftId: radarrDraft.id,
+        readBinding: (actor, id, url, keyDigest) =>
+          lease.readPrivateArrDraftBinding(
+            actor,
+            id,
+            url,
+            keyDigest,
+            vault.open,
+          ),
+        ...radarrFixture.bind(radarrDraft.id),
+      });
+      radarrMember = createPublicationMember(
+        radarrDraft.id,
+        "radarr",
+        radarrPreview,
+        radarrFixture,
+      );
+    }
+    const members = [sonarrMember, radarrMember].filter(Boolean);
+    const group = members.length
+      ? createIsolatedArrPublicationGroup(members)
+      : undefined;
+    const publicationDb = sonarrMember?.database;
+    const fixturePublication = sonarrMember?.publication;
+    async function updateFixtureDraft(userId, input, edit) {
+      if (!fixtureEpochs.has(input.draftId)) return edit(userId, input);
+      const bump = () =>
+        fixtureEpochs.set(input.draftId, fixtureEpochs.get(input.draftId) + 1);
+      bump();
+      try {
+        return await edit(userId, input);
+      } finally {
+        bump();
+      }
+    }
     const readDual =
       dualArr &&
       dualFixture &&
@@ -546,40 +626,28 @@ async function serveFixture({
     const readBaseLibrary = readDual
       ? async (userId) => (await readDual(userId))?.library ?? null
       : access.libraryFor;
-    const readLibrary =
-      fixturePublication && publicationDb
-        ? async (userId) => {
-            const base = await readBaseLibrary(userId);
-            if (base === null) return null;
-            const generation = () => {
-              try {
-                return publicationDb.store.read().generation;
-              } catch {
-                return null;
-              }
-            };
-            const before = generation();
-            const published =
-              before === null ? null : await fixturePublication.read(userId);
-            const scope = await lease.readArrReadScope(userId);
-            if (scope === null) return null;
-            const permitted = withDb((db) =>
-              activeBuiltin(
-                db,
-                userId,
-                userId === admin.id ? "administrator" : "observer",
-              ),
-            );
-            return {
-              sources: [
-                ...base.sources.filter(({ id }) => scope.includes(id)),
-                ...(permitted && before === generation()
-                  ? (published?.sources ?? [])
-                  : []),
-              ],
-            };
-          }
-        : readBaseLibrary;
+    const readLibrary = group
+      ? async (userId) => {
+          const base = await readBaseLibrary(userId);
+          if (base === null) return null;
+          const projectPublished = await group.read(userId);
+          const scope = await lease.readArrReadScope(userId);
+          if (scope === null) return null;
+          const permitted = withDb((db) =>
+            activeBuiltin(
+              db,
+              userId,
+              userId === admin.id ? "administrator" : "observer",
+            ),
+          );
+          return {
+            sources: [
+              ...base.sources.filter(({ id }) => scope.includes(id)),
+              ...(permitted ? projectPublished().sources : []),
+            ],
+          };
+        }
+      : readBaseLibrary;
     const readCatalogue = async (userId, kind) =>
       (await readLibrary(userId))?.sources.find(
         (source) => source.kind === kind && source.status === "available",
@@ -1063,6 +1131,22 @@ async function serveFixture({
         if (httpsFixture && message === "count-fixture-https-reads") {
           process.send(httpsFixture.countReads());
         }
+        if (radarrFixture && message === "distrust-fixture-radarr") {
+          radarrFixture.setTrust(false);
+          process.send("fixture-radarr-distrusted");
+        }
+        if (radarrFixture && message === "trust-fixture-radarr") {
+          radarrFixture.setTrust(true);
+          process.send("fixture-radarr-trusted");
+        }
+        if (radarrMember && message === "reopen-fixture-radarr-publication") {
+          try {
+            radarrMember.database.reopen();
+            process.send("fixture-radarr-publication-reopened");
+          } catch {
+            process.send("fixture-radarr-publication-unavailable");
+          }
+        }
         if (publicationDb && message === "restore-publication-vendor") {
           restorePublicationVendor?.();
           restorePublicationVendor = undefined;
@@ -1164,7 +1248,10 @@ async function serveFixture({
               }
             : undefined,
           {
-            ...(localPreview && previewDraft && role === "administrator"
+            ...(!dualHttpsPublication &&
+            localPreview &&
+            previewDraft &&
+            role === "administrator"
               ? {
                   readDraftLibraryPreview: async () => {
                     const current = await localPreview.read(
@@ -1276,7 +1363,7 @@ async function serveFixture({
       readFixtureDestinationReferences: statusFixture.destinationReferences,
       readFixtureMovieRegistration: readMovieRegistration,
       readFixtureMovieTags: readMovieTags,
-      ...(localPreview && previewDraft
+      ...(!dualHttpsPublication && localPreview && previewDraft
         ? {
             fixtureDraftPreview: {
               draftId: previewDraft.id,
@@ -1286,16 +1373,22 @@ async function serveFixture({
             },
           }
         : {}),
-      ...(fixturePublication
+      ...(!dualHttpsPublication && fixturePublication
         ? { fixtureDraftPublication: fixturePublication }
         : {}),
+      ...(dualHttpsPublication ? { fixtureDraftMembers: members } : {}),
       drafts: {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,
         references: statusFixture.references,
         rename: lease.renameArrDraft,
-        changeAddress: lease.changeArrDraftAddress,
-        addKey: (userId, draft) => lease.addArrDraftKey(userId, draft, vault),
+        changeAddress: (userId, draft) =>
+          updateFixtureDraft(userId, draft, lease.changeArrDraftAddress),
+        addKey: (userId, draft) =>
+          updateFixtureDraft(userId, draft, (actor, input) =>
+            lease.addArrDraftKey(actor, input, vault),
+          ),
+
         saveDemoDefaults: lease.saveArrDemoDefaults,
         create: (userId, draft) => lease.createArrDraft(userId, draft, vault),
       },
@@ -1350,6 +1443,7 @@ if (args.length === 1 && args[0] === "--code") {
       "--draft-preview",
       "--draft-publication",
       "--draft-https-publication",
+      "--dual-draft-https-publication",
       "--compare-copies",
       "--expired-candidates",
       "--episode-candidates",
@@ -1364,6 +1458,7 @@ if (args.length === 1 && args[0] === "--code") {
         "--observer",
         "--draft-publication",
         "--draft-https-publication",
+        "--dual-draft-https-publication",
         "--walkthrough",
         "--calendar",
         "--calendar-storage",
@@ -1377,12 +1472,18 @@ if (args.length === 1 && args[0] === "--code") {
         "--draft-preview",
         "--draft-publication",
         "--draft-https-publication",
+        "--dual-draft-https-publication",
       ].includes(args[0]),
       draftPublication: [
         "--draft-publication",
         "--draft-https-publication",
+        "--dual-draft-https-publication",
       ].includes(args[0]),
-      draftHttpsPublication: args[0] === "--draft-https-publication",
+      draftHttpsPublication: [
+        "--draft-https-publication",
+        "--dual-draft-https-publication",
+      ].includes(args[0]),
+      dualHttpsPublication: args[0] === "--dual-draft-https-publication",
       compareCopies:
         args[0] === "--compare-copies" ||
         args[0] === "--expired-candidates" ||
@@ -1399,7 +1500,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --dual-draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
   );
   process.exitCode = 2;
 }

@@ -875,6 +875,50 @@ test("the opt-in publication transport only accepts session-bound fixture action
       return initial;
     });
     expect((await read()).status).toBe(401);
+    active = true;
+    const draftId = "arr-12345678-1000-1000-1000-123456789abc";
+    const member = {
+      draftId,
+      validate: vi.fn(
+        async () => ({ state: "validated", sourceId: "radarr-test" }) as const,
+      ),
+      read: vi.fn(async () => ({ state: "not-validated" }) as const),
+      publication: { inspect, change },
+    };
+    expect(() =>
+      createLocalWebLoginRoutes({
+        ...base,
+        fixtureDraftMembers: [member, member],
+      }),
+    ).toThrow("Invalid isolated fixture draft routes");
+    handle = createLocalWebLoginRoutes({
+      ...base,
+      fixtureDraftMembers: [member],
+    });
+    expect(
+      (await (await fetch(root, { headers: credential })).json())
+        .fixtureDraftMemberIds,
+    ).toEqual([draftId]);
+    expect(
+      (
+        await fetch(root + "/" + draftId + "/library-preview", {
+          headers: credential,
+        })
+      ).status,
+    ).toBe(200);
+    expect(member.read).toHaveBeenCalledExactlyOnceWith("fixture");
+    expect(
+      (await fetch(root + "/unknown/library-preview", { headers: credential }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await fetch(root + "/" + draftId + "/library-publication", {
+          headers: credential,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await read()).status).toBe(404);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -11,17 +11,48 @@ import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
 import { makeFixtureCertificate, sendOnFixture } from "./arr-tls-fixture.mjs";
 
 const address = "127.0.0.1";
-const identity = "sonarr-draft.fixture.invalid";
-const basePath = "/fixture/sonarr-draft";
-const version = "4.0.20.3014";
+const vendors = new Map([
+  [
+    "sonarr",
+    {
+      product: "Sonarr",
+      version: "4.0.20.3014",
+      path: "/api/v3/series",
+      rows: [{ id: 21, title: "Série fictive", year: 2024, monitored: true }],
+    },
+  ],
+  [
+    "radarr",
+    {
+      product: "Radarr",
+      version: "7.0.3.10918",
+      path: "/api/v3/movie",
+      rows: [
+        {
+          id: 21,
+          title: "Film fictif",
+          year: 2025,
+          monitored: true,
+          hasFile: false,
+        },
+      ],
+    },
+  ],
+]);
 
-export async function startArrHttpsDraftFixture() {
+export async function startArrHttpsDraftFixture(kind = "sonarr") {
+  const vendor = vendors.get(kind);
+  if (!vendor) throw new Error("Unapproved fixture vendor");
+  const { product, version, path, rows } = vendor;
+  const identity = kind + "-draft.fixture.invalid";
+  const basePath = "/fixture/" + kind + "-draft";
   const { key, cert, ca } = await makeFixtureCertificate(identity);
   const apiKey = randomBytes(24).toString("base64url");
   let keyReads = 0;
   let received = 0;
   let changedVersion = false;
   let trust = true;
+  let revision = 0;
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -34,14 +65,12 @@ export async function startArrHttpsDraftFixture() {
       switch (req.url) {
         case basePath + "/api/v3/system/status":
           payload = {
-            appName: "Sonarr",
+            appName: product,
             version: changedVersion ? "0.0.0.1" : version,
           };
           break;
-        case basePath + "/api/v3/series":
-          payload = [
-            { id: 21, title: "Série fictive", year: 2024, monitored: true },
-          ];
+        case basePath + path:
+          payload = rows;
           break;
         default:
           return res.writeHead(404, headers).end();
@@ -124,7 +153,7 @@ export async function startArrHttpsDraftFixture() {
     const readStatus = createVerifiedArrStatus(readOptions);
     const readCatalogue = createVerifiedArrFixtureCatalogue(readOptions);
     const input = {
-      kind: "Sonarr",
+      kind: product,
       instanceId: draftId,
       storedBaseUrl: baseUrl,
       addresses: [address],
@@ -141,14 +170,20 @@ export async function startArrHttpsDraftFixture() {
     apiKey,
     baseUrl,
     bind,
+    revision: () => revision,
     changeVersion() {
       changedVersion = true;
+      revision += 1;
       return () => {
         changedVersion = false;
+        revision += 1;
       };
     },
     setTrust(value) {
-      trust = value;
+      if (trust !== value) {
+        trust = value;
+        revision += 1;
+      }
     },
     countReads: () => ({ keyReads, received }),
     close: () =>
