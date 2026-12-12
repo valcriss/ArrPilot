@@ -153,3 +153,82 @@ test("missing films MCP reads only the current subject's fixture projection", as
     await handler.close();
   }
 });
+
+test("monitoring summary is opt-in, read-only and evaluates the reader on every call", async () => {
+  const snapshot = {
+    sources: [
+      { id: "sonarr-test", kind: "sonarr", status: "unavailable" },
+    ] as const,
+  };
+  let authorized = true;
+  const handler = createDemoSeriesMcpHandler(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      readMonitoringSummary: () =>
+        authorized ? { sources: [...snapshot.sources] } : null,
+    },
+  );
+  async function call(method: string, params?: unknown) {
+    const response = await handler.fetch(
+      new Request("http://127.0.0.1:31437/mcp", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    if (
+      !response.headers.get("content-type")?.startsWith("text/event-stream")
+    ) {
+      return response.json();
+    }
+    const data = (await response.text())
+      .split("\n")
+      .find((line) => line.startsWith("data: "));
+    if (!data) throw new Error("Missing MCP event data");
+    return JSON.parse(data.slice(6)) as unknown;
+  }
+  try {
+    expect(await call("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: "get_monitoring_summary",
+            annotations: {
+              title: "Read demo monitoring summary",
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          }),
+        ]),
+      },
+    });
+    const args = { name: "get_monitoring_summary", arguments: {} };
+    expect(await call("tools/call", args)).toMatchObject({
+      result: { structuredContent: snapshot },
+    });
+    expect(
+      await call("tools/call", { ...args, arguments: { monitored: true } }),
+    ).not.toHaveProperty("result.structuredContent");
+    authorized = false;
+    expect(await call("tools/call", args)).toMatchObject({
+      result: { isError: true },
+    });
+  } finally {
+    await handler.close();
+  }
+});

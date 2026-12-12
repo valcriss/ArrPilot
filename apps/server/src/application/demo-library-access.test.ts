@@ -72,6 +72,8 @@ function fixture() {
 test("unprovisioned or empty grants do not access the fixture cache", async () => {
   const { access, readSources, readEvidence } = fixture();
   expect(await access.libraryFor("unknown")).toBeNull();
+  expect(await access.monitoringSummaryFor("unknown")).toBeNull();
+  expect(await access.monitoringSummaryFor("none")).toEqual({ sources: [] });
   expect(await access.worksFor("unknown")).toBeNull();
   expect(await access.observationFor("unknown")).toBeNull();
   expect(await access.libraryFor("none")).toEqual({ sources: [] });

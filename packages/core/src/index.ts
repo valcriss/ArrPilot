@@ -362,3 +362,8 @@ export {
   type DemoSonarrIntentRequest,
   type DemoSonarrIntentPreview,
 } from "./demo-sonarr-intent.js";
+export {
+  demoMonitoringSummaryPath,
+  summarizeDemoMonitoring,
+  type DemoMonitoringSummary,
+} from "./demo-monitoring-summary.js";
