@@ -78,6 +78,17 @@ export default {
     "Les données de la source ne peuvent pas être vérifiées. Aucun suivi ne sera activé.",
   demoFutureScopePreview:
     "Intention : {{title}}. Capacité Sonarr non vérifiée. Aucun suivi ne sera activé.",
+  demoSeriesSettingsOpen: "Réglages Sonarr",
+  demoSeriesSettingsForm: "Prévisualiser les réglages Sonarr",
+  demoSeriesSettingsType: "Type demandé",
+  demoSeriesSettingsObserved: "Type observé : inconnu",
+  demoSeriesSettingsStandard: "Standard",
+  demoSeriesSettingsAnime: "Anime",
+  demoSeriesSettingsDaily: "Quotidien",
+  demoSeriesSettingsChosen: "Type demandé : {{title}}",
+  demoSeriesSettingsUnknown:
+    "Ce choix n’est plus observé pour cette destination.",
+  demoSeriesSettingsNoWrite: "Réglages non appliqués.",
   sonarrFixtureNote: "Données fictives, identiques à celles de l’outil MCP.",
   sonarrFixtureLoading: "Chargement des séries de test…",
   sonarrFixtureError: "Les séries de test ne sont pas disponibles.",

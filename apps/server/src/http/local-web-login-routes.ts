@@ -1,10 +1,13 @@
+import type { DemoSeriesSettingsReader } from "../application/demo-series-settings.js";
 import {
   demoSeriesEpisodeInput,
   demoSeriesSeasonInput,
+  demoSeriesSettingsInput,
 } from "./demo-series-seasons-schema.js";
 import {
   demoSeriesSeasonsPath,
   demoSeriesEpisodesPath,
+  demoSeriesSettingsPath,
   type DemoSeriesEpisodes,
   type DemoEpisodePosition,
   previewDemoSeriesScope,
@@ -354,6 +357,7 @@ export function createLocalWebLoginRoutes(
       selection: DemoSeriesSelection,
       positions?: readonly DemoEpisodePosition[],
     ) => Promise<DemoSeriesEpisodes | null>;
+    readSeriesSettings?: DemoSeriesSettingsReader;
     readSeriesSeasons?: (
       userId: string,
       selection: DemoSeriesSelection,
@@ -415,6 +419,7 @@ export function createLocalWebLoginRoutes(
     readMovies,
     readLibrary,
     readSeriesSeasons,
+    readSeriesSettings,
     readSeriesEpisodes,
     readWorks,
     readMissingFilms,
@@ -1241,15 +1246,22 @@ export function createLocalWebLoginRoutes(
       const seasonRequest =
         readSeriesSeasons !== undefined &&
         request.url?.startsWith(demoSeriesSeasonsPath + "?");
-      if (episodeRequest || seasonRequest) {
+      const settingsRequest =
+        readSeriesSettings !== undefined &&
+        request.url?.startsWith(demoSeriesSettingsPath + "?");
+      if (episodeRequest || seasonRequest || settingsRequest) {
         if (request.method !== "GET") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
         const session = token === null ? null : await resolveSession(token);
-        if (session === null) return reply(response, 401);
+        if (session === null || token === null) return reply(response, 401);
         const query =
           request.url?.slice(
-            (episodeRequest ? demoSeriesEpisodesPath : demoSeriesSeasonsPath)
-              .length + 1,
+            (settingsRequest
+              ? demoSeriesSettingsPath
+              : episodeRequest
+                ? demoSeriesEpisodesPath
+                : demoSeriesSeasonsPath
+            ).length + 1,
           ) ?? "";
         if (query.length > 2400) return reply(response, 400);
         const values = new URLSearchParams(query);
@@ -1261,6 +1273,36 @@ export function createLocalWebLoginRoutes(
           !/^[1-9][0-9]{3}$/.test(data.year ?? "")
         )
           return reply(response, 400);
+        if (settingsRequest && readSeriesSettings) {
+          const nativeId = /^[1-9][0-9]{0,9}$/;
+          if (
+            (data.profileId !== undefined && !nativeId.test(data.profileId)) ||
+            (data.folderId !== undefined && !nativeId.test(data.folderId))
+          )
+            return reply(response, 400);
+          const input = demoSeriesSettingsInput.safeParse({
+            ...data,
+            seriesId: Number(data.seriesId),
+            year: Number(data.year),
+            profileId:
+              data.profileId === undefined ? undefined : Number(data.profileId),
+            folderId:
+              data.folderId === undefined ? undefined : Number(data.folderId),
+          });
+          if (!input.success) return reply(response, 400);
+          const { seriesType, profileId, folderId, ...selection } = input.data;
+          const result = await readSeriesSettings(session.userId, selection, {
+            seriesType,
+            profileId,
+            folderId,
+          });
+          if (response.destroyed) return;
+          const confirmed = await resolveSession(token);
+          if (confirmed?.userId !== session.userId) return reply(response, 401);
+          return result === null
+            ? reply(response, 404)
+            : reply(response, 200, undefined, result);
+        }
         let options: unknown;
         const key = episodeRequest ? "positions" : "choice";
         if (data[key] !== undefined) {
