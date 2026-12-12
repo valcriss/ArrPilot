@@ -1,4 +1,16 @@
 export default {
+  demoPauseFilesPresent:
+    "Reprise simulée : les fichiers de tous les épisodes choisis sont présents.",
+  demoPauseWaitingForFiles:
+    "Attente : il manque un fichier pour au moins un épisode choisi.",
+  demoPauseEpisodesChanged:
+    "Un épisode choisi n’est plus dans le catalogue observé. Aucune reprise ne peut être simulée.",
+  demoPauseNoEpisodes: "Aucun épisode observé ne peut être choisi.",
+  demoPauseFileScope:
+    "Seuls les épisodes cochés comptent. Cette simulation ne vérifie ni la saison entière ni la qualité.",
+  demoPauseChooseEpisodes: "Épisodes dont les fichiers sont nécessaires",
+  demoPauseRequireFiles: "Attendre la présence des fichiers avant la reprise",
+  demoPauseEarliestReview: "Premier jour de vérification",
   demoPauseOpen: "Simuler une pause du suivi",
   demoPauseIntro:
     "Lecture seule. Choisis trois dates UTC ; aucune pause n’est programmée ni appliquée.",

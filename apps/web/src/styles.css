@@ -887,7 +887,18 @@ select {
   padding-block-end: 0.75rem;
 }
 
-.demo-monitoring-pause input {
+.demo-monitoring-pause fieldset {
+  display: grid;
+  gap: 0.375rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.demo-monitoring-pause input[type="checkbox"] {
+  margin-inline-end: 0.5rem;
+}
+
+.demo-monitoring-pause input[type="date"] {
   display: block;
   max-inline-size: 100%;
 }

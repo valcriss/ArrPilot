@@ -1,5 +1,8 @@
 import {
   demoSeriesPausePath,
+  demoEpisodePositionKey,
+  validDemoPauseEpisodeSelection,
+  type DemoEpisodePosition,
   readDemoSeriesPauseResult,
   validDemoSeriesPauseDays,
   type DemoSeriesPauseRequest,
@@ -7,6 +10,7 @@ import {
   type DemoSeriesSelection,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
+import { fetchDemoSeriesEpisodes } from "./demo-series-client";
 import type { Copy, Message } from "./i18n";
 
 const fields = {
@@ -18,6 +22,7 @@ const phaseLabel = {
   before: "demoPauseBefore",
   paused: "demoPauseDuring",
   restored: "demoPauseAfter",
+  "waiting-for-files": "demoPauseWaitingForFiles",
 } as const satisfies Record<string, Message>;
 
 export function DemoSeriesMonitoringPause({
@@ -61,6 +66,21 @@ function PauseForm({
     endsOn: "",
     simulatedDay: "",
   });
+  const [requiresFiles, setRequiresFiles] = useState(false);
+  const [catalogue, setCatalogue] = useState<DemoEpisodePosition[] | null>();
+  const [chosen, setChosen] = useState<DemoEpisodePosition[]>([]);
+  useEffect(() => {
+    if (!requiresFiles) return;
+    const controller = new AbortController();
+    const settle = (result: DemoEpisodePosition[] | null) => {
+      if (!controller.signal.aborted) setCatalogue(result);
+    };
+    void fetchDemoSeriesEpisodes(selection, controller.signal).then(
+      (result) => settle(result.episodes),
+      () => settle(null),
+    );
+    return () => controller.abort();
+  }, [requiresFiles, selection]);
   const [request, setRequest] = useState<DemoSeriesPauseRequest>();
   const [receipt, setReceipt] = useState<{
     request: DemoSeriesPauseRequest;
@@ -68,7 +88,9 @@ function PauseForm({
   }>();
   const current =
     request !== undefined && receipt?.request === request ? receipt : undefined;
-  const okay = validDemoSeriesPauseDays({ ...days, expectedMonitored });
+  const okay =
+    validDemoSeriesPauseDays({ ...days, expectedMonitored }) &&
+    (!requiresFiles || validDemoPauseEpisodeSelection(chosen));
   useEffect(() => {
     if (request === undefined) return;
     const controller = new AbortController();
@@ -102,13 +124,23 @@ function PauseForm({
       aria-label={t("demoPauseOpen")}
       onSubmit={(event) => {
         event.preventDefault();
-        if (okay) setRequest({ ...selection, ...days, expectedMonitored });
+        if (okay)
+          setRequest({
+            ...selection,
+            ...days,
+            expectedMonitored,
+            ...(requiresFiles ? { restoreWhenFilesPresent: chosen } : {}),
+          });
       }}
     >
       <p>{t("demoPauseIntro")}</p>
       {(Object.keys(fields) as (keyof typeof fields)[]).map((field) => (
         <label key={field}>
-          {t(fields[field])}
+          {t(
+            field === "endsOn" && requiresFiles
+              ? "demoPauseEarliestReview"
+              : fields[field],
+          )}
           <input
             type="date"
             required
@@ -120,6 +152,56 @@ function PauseForm({
           />
         </label>
       ))}
+      <label>
+        <input
+          type="checkbox"
+          checked={requiresFiles}
+          onChange={(event) => {
+            setRequest(undefined);
+            setChosen([]);
+            setCatalogue(undefined);
+            setRequiresFiles(event.target.checked);
+          }}
+        />
+        {t("demoPauseRequireFiles")}
+      </label>
+      {requiresFiles && (
+        <fieldset>
+          <legend>{t("demoPauseChooseEpisodes")}</legend>
+          <p>{t("demoPauseFileScope")}</p>
+          {catalogue === undefined ? (
+            <p>{t("demoMonitoringLoading")}</p>
+          ) : !catalogue?.length ? (
+            <p>{t("demoPauseNoEpisodes")}</p>
+          ) : (
+            catalogue.map((position) => {
+              const key = demoEpisodePositionKey(position);
+              const checked = chosen.some(
+                (row) => demoEpisodePositionKey(row) === key,
+              );
+              return (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(event) => {
+                      setRequest(undefined);
+                      setChosen(
+                        event.target.checked
+                          ? [...chosen, position]
+                          : chosen.filter(
+                              (row) => demoEpisodePositionKey(row) !== key,
+                            ),
+                      );
+                    }}
+                  />
+                  {`S${String(position.season).padStart(2, "0")}E${String(position.episode).padStart(2, "0")}`}
+                </label>
+              );
+            })
+          )}
+        </fieldset>
+      )}
       <button
         type="submit"
         disabled={!okay || (request !== undefined && current === undefined)}
@@ -132,23 +214,32 @@ function PauseForm({
             ? t("demoMonitoringLoading")
             : current.result === null || current.result.state === "unavailable"
               ? t("demoPauseUnavailable")
-              : current.result.state === "conflict"
-                ? t("demoPauseConflict")
-                : current.result.state === "preview" && (
-                    <>
-                      <p>{t(phaseLabel[current.result.phase])}</p>
-                      <p>
-                        {t("demoPauseObserved", {
-                          title: status(current.result.observedMonitored),
-                        })}
-                      </p>
-                      <p>
-                        {t("demoPauseSimulated", {
-                          title: status(current.result.simulatedMonitored),
-                        })}
-                      </p>
-                    </>
-                  )}
+              : current.result.state === "unknown-episode"
+                ? t("demoPauseEpisodesChanged")
+                : current.result.state === "conflict"
+                  ? t("demoPauseConflict")
+                  : current.result.state === "preview" && (
+                      <>
+                        <p>
+                          {t(
+                            current.result.phase === "restored" &&
+                              request.restoreWhenFilesPresent
+                              ? "demoPauseFilesPresent"
+                              : phaseLabel[current.result.phase],
+                          )}
+                        </p>
+                        <p>
+                          {t("demoPauseObserved", {
+                            title: status(current.result.observedMonitored),
+                          })}
+                        </p>
+                        <p>
+                          {t("demoPauseSimulated", {
+                            title: status(current.result.simulatedMonitored),
+                          })}
+                        </p>
+                      </>
+                    )}
         </div>
       )}
     </form>
