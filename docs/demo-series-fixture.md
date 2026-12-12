@@ -70,3 +70,12 @@ Dans le catalogue local (Films ou Séries), **Ouvrir le bilan du suivi** affiche
 ces compteurs pour toutes les sources autorisées, indépendamment des filtres du
 catalogue. **Actualiser le bilan** écarte les résultats précédents avant de relire
 les droits et les observations ; fermer le panneau annule la lecture en cours.
+
+Sur une source Sonarr disponible, **Vérifier les écarts de suivi** demande une
+lecture ciblée. Le Web (`GET /api/v1/demo/library/monitoring-evidence?source=…`)
+et le MCP (`get_monitoring_recommendations`, avec une source explicite) montrent
+les épisodes qui sont marqués comme suivis alors que la série est désactivée.
+Le résultat identifie la série de la source choisie et les positions observées
+sans déduire d’état pour les autres épisodes. Si certaines preuves manquent, il
+signale une vérification partielle ou indisponible. Ce contrôle n’active ni le
+suivi, ni une recherche, ni une règle.

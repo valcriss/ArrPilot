@@ -1,4 +1,14 @@
 export default {
+  demoMonitoringEvidenceOpen: "Review monitoring discrepancies",
+  demoMonitoringEvidenceUnavailable:
+    "Unable to check discrepancies for this source.",
+  demoMonitoringEvidencePartial:
+    "Partial review: some unmonitored series have no usable episode data.",
+  demoMonitoringEvidenceNone:
+    "No episodes were marked as monitored in the unmonitored series that could be checked.",
+  demoMonitoringEvidenceReason:
+    "These episodes are marked as monitored, but monitoring is inactive because their series is unmonitored. No settings were changed.",
+
   demoMonitoringOpen: "Open monitoring summary",
   demoMonitoringTitle: "Monitoring summary by source",
   demoMonitoringNote:

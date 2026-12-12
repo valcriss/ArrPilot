@@ -915,6 +915,8 @@ async function serveFixture({
               }
             : undefined,
           {
+            readMonitoringEvidence: (source) =>
+              access.monitoringEvidenceFor(userId, source),
             readMonitoringSummary: () => access.monitoringSummaryFor(userId),
             readSeriesEpisodes: (selection, positions) =>
               access.seriesEpisodesFor(userId, selection, positions),
@@ -954,6 +956,7 @@ async function serveFixture({
       readSeries: access.seriesFor,
       readMovies: access.moviesFor,
       readLibrary: access.libraryFor,
+      readMonitoringEvidence: access.monitoringEvidenceFor,
       readMonitoringSummary: access.monitoringSummaryFor,
       readWorks: access.worksFor,
       readSeriesSeasons: access.seriesSeasonsFor,

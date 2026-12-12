@@ -88,6 +88,8 @@ import {
   type DemoComparison,
   type DemoMissingEpisodes,
   type DemoMonitoringSummary,
+  type DemoMonitoringEvidence,
+  demoMonitoringEvidenceStates,
   type DemoMissingFilms,
   demoLibraryCursorPattern,
   queryDemoLibrary,
@@ -758,6 +760,9 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readMonitoringEvidence?: (
+      source: string,
+    ) => Promise<DemoMonitoringEvidence | null>;
     readMonitoringSummary?: DemoReader<DemoMonitoringSummary>;
     canSearchMovieCatalogue?: () => Promise<boolean>;
     previewMovie?: DemoMoviePreviewReader;
@@ -807,6 +812,52 @@ export function createDemoSeriesMcpHandler(
         };
       },
     );
+    const readMonitoringEvidence = fixtureCapabilities?.readMonitoringEvidence;
+    if (readMonitoringEvidence) {
+      server.registerTool(
+        "get_monitoring_recommendations",
+        {
+          description:
+            "On request, explain one proven monitoring discrepancy in an authorized synthetic Sonarr source: configured episodes in an inactive series. Review the evidence only; never change settings or start a search.",
+          inputSchema: z.strictObject({ source: sourceId }),
+          outputSchema: z.strictObject({
+            source: sourceId,
+            state: z.enum(demoMonitoringEvidenceStates),
+            rows: z
+              .array(
+                z.strictObject({
+                  series: mediaRow.extend({ monitored: z.literal(false) }),
+                  reason: z.literal("series-disabled"),
+                  positions: z
+                    .array(
+                      z.strictObject({
+                        season: z.int().min(0).max(9999),
+                        episode: z.int().min(1).max(9999),
+                      }),
+                    )
+                    .min(1)
+                    .max(maxDemoEpisodesPerSource),
+                }),
+              )
+              .max(20),
+          }),
+          annotations: {
+            title: "Review observed monitoring discrepancies",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ source }) => {
+          const snapshot = await readMonitoringEvidence(source);
+          if (snapshot === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(snapshot) }],
+            structuredContent: snapshot,
+          };
+        },
+      );
+    }
     const readMonitoringSummary = fixtureCapabilities?.readMonitoringSummary;
     if (readMonitoringSummary) {
       server.registerTool(
