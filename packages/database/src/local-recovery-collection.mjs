@@ -2,9 +2,12 @@ import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import {
   createLocalRecoveryArchive,
+  inspectLocalRecoveryArchive,
   restoreLocalRecoveryArchive,
   verifyLocalRecoveryArchive,
 } from "./local-recovery-archive.mjs";
+
+import { checkLocalRecoveryKeys } from "./local-recovery-keys.mjs";
 
 const date = "[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}";
 const instant = new RegExp(`^${date}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`);
@@ -74,9 +77,34 @@ export async function verifyDatedRecoveryArchive(directory, name) {
   return verifyLocalRecoveryArchive(await archivePath(directory, name));
 }
 
-export async function restoreDatedRecoveryArchive(directory, name, database) {
+export async function preflightDatedRecoveryArchive(
+  directory,
+  name,
+  loadVault,
+) {
+  const archive = await archivePath(directory, name);
+  let stats;
+  try {
+    stats = await lstat(archive, { bigint: true });
+  } catch {
+    throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
+  }
+  if (!stats.isFile() || stats.nlink !== 1n || (stats.mode & 0o077n) !== 0n)
+    throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
+  return inspectLocalRecoveryArchive(archive, stats, (payload) =>
+    checkLocalRecoveryKeys(payload, loadVault),
+  );
+}
+
+export async function restoreDatedRecoveryArchive(
+  directory,
+  name,
+  database,
+  loadVault,
+) {
   return restoreLocalRecoveryArchive(
     await archivePath(directory, name),
     database,
+    (payload) => checkLocalRecoveryKeys(payload, loadVault),
   );
 }

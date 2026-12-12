@@ -279,3 +279,42 @@ filename. Supply that exact identifier, not a path or a “latest” alias, to
 `verify-dated` or `restore-dated`. Restore only onto a new disposable
 destination volume; the selected archive is checked again before the
 destination can be created. Fixed-name commands remain supported.
+
+### Contrôle préalable de la clé / Recovery key preflight
+
+`preflight-dated <identifiant>` contrôle l’intégrité et le schéma SQLite de
+l’archive sélectionnée, puis vérifie que la clé de l’installation peut
+relire les facteurs TOTP confirmés et les clés API des brouillons Arr qui
+seront conservés. Ne monter que l’archive de test (en lecture seule) et,
+si nécessaire, la clé de test sur un volume séparé, également en lecture
+seule. Aucune base de destination n’est nécessaire pour ce contrôle.
+
+Déposer la clé synthétique au format habituel de l’installation (64 chiffres
+hexadécimaux minuscules, avec ou sans fin de ligne) dans le fichier privé
+`data/encryption_key` d’un **volume de secrets de test**, lisible par l’UID de
+maintenance (permissions `0400` ou `0600`, sans lien). Ajouter au conteneur
+`--mount "type=volume,source=$KEY_VOLUME,target=/run/arrpilot-recovery,readonly"`.
+Ne passer ni la clé ni un chemin à la commande et ne la copier ni dans
+l’archive, ni dans l’image, ni dans le volume de données.
+
+`keys-not-required` signifie que l’archive ne contient aucun secret conservé
+par ce parcours ; la clé n’est alors pas lue. `keys-verified` signifie que les
+deux types pris en charge ont été contrôlés pour les enregistrements présents.
+Clé absente ou inutilisable : `RECOVERY_KEY_UNAVAILABLE`. Donnée chiffrée
+incompatible avec la clé ou avec son enregistrement :
+`RECOVERY_KEY_INCOMPATIBLE`. Ces réponses ne contiennent ni clé, ni valeur
+déchiffrée, ni identité, ni chemin. Ce test local couvre uniquement la clé
+`installation-v1`, pas un trousseau historique ni le chiffrement de
+l’archive entière.
+
+`restore-dated` répète impérativement ce contrôle sur la copie vérifiée
+qu’elle va restaurer, avant de créer le fichier de destination. Les anciennes
+commandes à fichier fixe restent des essais historiques qui ne font pas ce
+contrôle. Les facteurs TOTP non confirmés sont écartés à la restauration ; les
+anciennes sessions et autorisations restent invalidées.
+
+The dated preflight reads the disposable archive only and verifies retained
+TOTP and Arr draft secrets against the separate private installation key.
+It reports a fixed status and never returns plaintext. Dated restore repeats
+the check on the same extracted payload it will restore. Keep the key
+outside the archive, image, logs, arguments and data volume.

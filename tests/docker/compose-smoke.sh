@@ -31,6 +31,8 @@ volume="${project}_fixture-data"
 archive_volume="${project}-archive"
 recovery_volume="${project}-recovered"
 tampered_volume="${project}-tampered"
+key_volume="${project}-key"
+wrong_key_volume="${project}-wrong-key"
 recovered_container="${project}-recovered-check"
 extra_volumes=()
 extra_container=""
@@ -155,10 +157,14 @@ new_volume() {
 new_volume "$archive_volume"
 new_volume "$recovery_volume"
 new_volume "$tampered_volume"
+new_volume "$key_volume"
+new_volume "$wrong_key_volume"
 recovery_flags=(--network none --read-only --cap-drop ALL --security-opt no-new-privileges
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --init --stop-timeout 60)
 source_mount=(--mount "type=volume,source=$volume,target=/var/lib/arrpilot")
 recovery_mount=(--mount "type=volume,source=$recovery_volume,target=/var/lib/arrpilot")
+key_mount=(--mount "type=volume,source=$key_volume,target=/run/arrpilot-recovery,readonly")
+wrong_key_mount=(--mount "type=volume,source=$wrong_key_volume,target=/run/arrpilot-recovery,readonly")
 recovery_cli=/workspace/packages/database/tools/local-recovery-image.mjs
 recovery_fixture() {
   local phase=$1
@@ -185,6 +191,13 @@ maintain_dated() {
   docker run --rm "${recovery_flags[@]}" \
     --mount "type=volume,source=$mounted_archive,target=/var/lib/arrpilot-archive" "$@" \
     --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation" "$id"
+}
+preflight_dated() {
+  local id=$1
+  shift
+  docker run --rm "${recovery_flags[@]}" \
+    --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" "$@" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" preflight-dated "$id"
 }
 reject_recovery() {
   local expected=$1 output
@@ -258,8 +271,17 @@ reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from verify "$tampered_volum
 reject_recovery RECOVERY_ARCHIVE_ID maintain_dated restore-dated "$archive_volume" latest "${recovery_mount[@]}"
 reject_recovery RECOVERY_ARCHIVE_UNAVAILABLE maintain_dated restore-dated "$archive_volume" 2001-01-01T00-00-00Z.arrpilot "${recovery_mount[@]}"
 reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_dated restore-dated "$tampered_volume" 2026-12-13T23-12-00Z.arrpilot "${recovery_mount[@]}"
-test "$(maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}")" = restored
-reject_recovery RECOVERY_TARGET_EXISTS maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}"
+# Only this temporary secret volume contains the synthetic key bytes. Nothing
+# in the archive volume, environment or CLI arguments supplies the value.
+recovery_fixture key --mount "type=volume,source=$key_volume,target=/var/lib/arrpilot"
+recovery_fixture wrong-key --mount "type=volume,source=$wrong_key_volume,target=/var/lib/arrpilot"
+reject_recovery RECOVERY_KEY_UNAVAILABLE preflight_dated "$dated_id"
+reject_recovery RECOVERY_KEY_INCOMPATIBLE preflight_dated "$dated_id" "${wrong_key_mount[@]}"
+test "$(preflight_dated "$dated_id" "${key_mount[@]}")" = keys-verified
+reject_recovery RECOVERY_KEY_UNAVAILABLE maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}"
+reject_recovery RECOVERY_KEY_INCOMPATIBLE maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}" "${wrong_key_mount[@]}"
+test "$(maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}" "${key_mount[@]}")" = restored
+reject_recovery RECOVERY_TARGET_EXISTS maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}" "${key_mount[@]}"
 reject_recovery RECOVERY_TARGET_EXISTS maintain restore "${recovery_mount[@]}"
 recovery_fixture restored "${recovery_mount[@]}"
 recovery_fixture source "${source_mount[@]}"

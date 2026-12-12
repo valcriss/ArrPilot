@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { writeFile } from "node:fs/promises";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -13,6 +14,8 @@ import { resolveWebSession } from "./dist/application/resolve-web-session.js";
 const phase = process.env.ARRPILOT_SMOKE_RECOVERY_PHASE;
 const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
 const admin = "fixture-recovery-admin";
+const keyId = "installation-v1";
+const fixtureKey = (wrong = false) => Buffer.alloc(32, wrong ? 11 : 42);
 const fixtureCookie = "ws1_" + Buffer.alloc(32, 29).toString("base64url");
 const digest = readWebSessionDigest(fixtureCookie);
 
@@ -31,10 +34,9 @@ async function seedRecovery() {
       admin,
       password,
     );
-    const vault = createSecretEnvelope(
-      "fixture-key",
-      new Map([["fixture-key", Buffer.alloc(32, 42)]]),
-    );
+    const key = fixtureKey();
+    const vault = createSecretEnvelope(keyId, new Map([[keyId, key]]));
+    key.fill(0);
     const envelope = vault.seal(Buffer.alloc(20, 2), {
       purpose: "totp",
       ownerId: admin,
@@ -60,6 +62,23 @@ async function seedRecovery() {
     db.prepare(
       "INSERT INTO arr_instance_grants VALUES (?, 'fixture-sonarr', 'write')",
     ).run(admin);
+    db.prepare(
+      "INSERT INTO arr_instances VALUES ('fixture-draft', 'radarr', 'Fictitious Radarr draft', 0)",
+    ).run();
+    const apiToken = Buffer.from("fictitious-recovery-credential");
+    try {
+      db.prepare(
+        "INSERT INTO arr_instance_drafts VALUES ('fixture-draft', NULL, ?)",
+      ).run(
+        vault.seal(apiToken, {
+          purpose: "arr-api-key",
+          ownerId: "arrpilot-instance",
+          recordId: "fixture-draft",
+        }),
+      );
+    } finally {
+      apiToken.fill(0);
+    }
   } finally {
     db.close();
   }
@@ -115,6 +134,14 @@ async function verifyRecovery() {
         .get().is_enabled,
       retained ? 1 : 0,
     );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_instance_drafts WHERE api_key_envelope IS NOT NULL",
+        )
+        .get().n,
+      1,
+    );
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
   } finally {
     db.close();
@@ -134,7 +161,25 @@ async function verifyRecovery() {
   }
 }
 
-if (phase === "seed") {
+async function writeSyntheticKey() {
+  const key = fixtureKey(phase === "wrong-key");
+  try {
+    await writeFile(
+      "/var/lib/arrpilot/data/encryption_key",
+      key.toString("hex"),
+      {
+        mode: 0o600,
+        flag: "wx",
+      },
+    );
+  } finally {
+    key.fill(0);
+  }
+}
+
+if (phase === "key" || phase === "wrong-key") {
+  await writeSyntheticKey();
+} else if (phase === "seed") {
   await seedRecovery();
 } else if (phase === "source" || phase === "restored") {
   await verifyRecovery();
