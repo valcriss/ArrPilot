@@ -60,7 +60,7 @@ async function archivePath(directory, name) {
 
 // The name labels the start of the operation to whole UTC seconds. No
 // timestamp is accepted from the CLI, and equal timestamps never overwrite.
-export async function createDatedRecoveryArchive(database, directory, at) {
+export function formatRecoveryArchiveName(at) {
   if (!Number.isSafeInteger(at)) throw fail("RECOVERY_ARCHIVE_ID");
   const date = new Date(at);
   if (!Number.isFinite(date.getTime())) throw fail("RECOVERY_ARCHIVE_ID");
@@ -69,6 +69,13 @@ export async function createDatedRecoveryArchive(database, directory, at) {
       .toISOString()
       .replace(/\.[0-9]{3}Z$/, "Z")
       .replaceAll(":", "-") + ".arrpilot";
+  if (parseRecoveryArchiveName(name) === null)
+    throw fail("RECOVERY_ARCHIVE_ID");
+  return name;
+}
+
+export async function createDatedRecoveryArchive(database, directory, at) {
+  const name = formatRecoveryArchiveName(at);
   const archive = await archivePath(directory, name);
   await createLocalRecoveryArchive(database, archive);
   return name;
@@ -117,6 +124,21 @@ function sameCollection(before, after) {
 export async function exportDatedRecoveryArchive(source, destination, name) {
   if (parseRecoveryArchiveName(name) === null)
     throw fail("RECOVERY_ARCHIVE_ID");
+  return transferRecoveryCollectionFile(source, destination, name);
+}
+
+export async function transferRecoveryCollectionFile(
+  source,
+  destination,
+  name,
+  format,
+) {
+  const ordinaryName =
+    typeof name === "string" && name.endsWith(".enc")
+      ? name.slice(0, -4)
+      : name;
+  if (parseRecoveryArchiveName(ordinaryName) === null)
+    throw fail("RECOVERY_ARCHIVE_ID");
   const from = await resolveRecoveryCollection(source);
   const to = await resolveRecoveryCollection(destination);
   if (sameCollection(from.stats, to.stats))
@@ -135,5 +157,6 @@ export async function exportDatedRecoveryArchive(source, destination, name) {
       )
         throw fail("RECOVERY_TRANSFER_COLLECTION_CHANGED");
     },
+    format,
   );
 }

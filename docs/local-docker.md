@@ -357,3 +357,55 @@ volume. It verifies the staged bytes before publishing the byte-identical
 copy without overwriting anything. No database or key volume is mounted
 during transfer. Remount the copy as the archive source to verify or restore
 it later. Keep the installation key on its own separate volume.
+
+### Chiffrement optionnel de l’archive entière / Optional full archive encryption
+
+Ce parcours est réservé aux installations de test. L’enveloppe chiffrée
+`.arrpilot.enc` a un en-tête fixe et versionné, un sel aléatoire par archive et
+une longueur bornée à 512 Mio. Elle utilise
+[AES-256-GCM (RFC 5116)](https://datatracker.ietf.org/doc/html/rfc5116#section-5.2)
+via `node:crypto`, avec un nonce de 12 octets et un tag de 16 octets.
+[HKDF-SHA-256 (RFC 5869)](https://datatracker.ietf.org/doc/html/rfc5869) dérive
+la clé de chaque fichier avec un contexte dédié. L’en-tête et le nom UTC
+exact font partie des données authentifiées. Un renommage casse donc la
+vérification, même si les octets du fichier restent intacts.
+
+Pour l’essai, utiliser une **autre clé aléatoire de 32 octets** que celle de
+l’installation. Elle est au même format hexadécimal et conservée dans un
+volume privé distinct, monté en lecture seule avec
+`--mount "type=volume,source=$ARCHIVE_KEY_VOLUME,target=/run/arrpilot-archive-key,readonly"`.
+Le fichier est `data/encryption_key`. Ne pas passer sa valeur dans le shell,
+dans l’environnement, ni monter ce volume comme volume d’archive.
+Aucune clé n’est inscrite dans le fichier chiffré.
+
+Tous les modes chiffrés exigent un `/tmp` en tmpfs, par exemple
+`--tmpfs /tmp:rw,noexec,nosuid,nodev,size=544m`. Une extraction en clair
+ne va ni dans le volume d’archive, ni dans le volume de transfert ; elle reste
+dans un répertoire privé temporaire sur ce tmpfs. Le format, le tag entier
+et le schéma SQLite sont contrôlés avant publication d’une copie ou avant
+restauration. Le système hôte doit aussi protéger ou désactiver son espace
+d’échange si l’on veut exclure des pages mémoire écrites sur disque.
+
+| Arguments finaux                    | Volumes à monter en plus du tmpfs et de la clé d’archive                                                                                                  |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backup-encrypted`                  | Base de test arrêtée et volume d’archive en écriture. Affiche l’identifiant `.arrpilot.enc`.                                                              |
+| `export-encrypted <identifiant>`    | Archive source en lecture seule et second volume en écriture, selon les mêmes points de montage que `export-dated`. Pas de base ni de clé d’installation. |
+| `preflight-encrypted <identifiant>` | Archive en lecture seule ; clé d’installation séparée uniquement s’il faut contrôler des secrets conservés.                                               |
+| `restore-encrypted <identifiant>`   | Archive en lecture seule, nouvelle destination vide et clé d’installation séparée si nécessaire.                                                          |
+
+Conserver le nom exact, y compris `.enc`. Une erreur de tag, une mauvaise
+clé ou un format inconnu arrête l’opération sans créer la destination.
+`keys-not-required` au contrôle préalable signifie uniquement que la clé
+d’installation n’est pas nécessaire : la clé d’archive l’est toujours.
+L’inventaire ordinaire affiche les archives chiffrées comme protégées :
+il ne reçoit pas leur clé et n’en propose pas la rotation. Les commandes
+`.arrpilot` historiques restent explicites et ne sont jamais utilisées comme
+solution de repli. Aucun transfert en ligne, aucune rotation de clés ni
+aucune planification ne sont activés par ce parcours local.
+
+Encrypted test archives are opt-in. Mount the dedicated archive key
+read-only and provide a private tmpfs for temporary plaintext. Export
+preserves the original filename and the exact authenticated ciphertext.
+Restore still requires the separate installation key if retained TOTP or
+Arr draft secrets exist. No plaintext database is written to the archive
+or transfer volume, and neither key is included in the archive.

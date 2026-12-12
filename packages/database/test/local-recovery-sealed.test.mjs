@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createSecretKey } from "node:crypto";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  statfs,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { verifyDatedRecoveryArchive } from "../src/local-recovery-collection.mjs";
+import { previewLocalRecoveryRetention } from "../src/local-recovery-retention.mjs";
+import {
+  createSealedRecoveryArchive,
+  exportSealedRecoveryArchive,
+  preflightSealedRecoveryArchive,
+  restoreSealedRecoveryArchive,
+} from "../src/local-recovery-sealed.mjs";
+import { applyMigrations } from "./prisma-fixture.mjs";
+
+const at = Date.parse("2026-12-13T23:10:00Z");
+const name = "2026-12-13T23-10-00Z.arrpilot.enc";
+const magic = Buffer.from("ARRPILOT-SQLITE-SEALED\n");
+const loadKey = () => createSecretKey(Buffer.alloc(32, 54));
+const wrongKey = () => createSecretKey(Buffer.alloc(32, 81));
+const loadVault = () =>
+  createSecretEnvelope("fixture", new Map([["fixture", Buffer.alloc(32, 12)]]));
+const context = {
+  purpose: "totp",
+  recordId: "test-factor",
+  ownerId: "test-admin",
+};
+const marker = "fixture-sealed-admin@example.invalid";
+
+async function setup(t, addFactor = true) {
+  let scratch;
+  for (const candidate of [tmpdir(), "/dev/shm"]) {
+    try {
+      const root = await realpath(candidate);
+      if ((await statfs(root, { bigint: true })).type === 0x01021994n) {
+        scratch = await mkdtemp(join(root, "arrpilot-sealed-test-"));
+        break;
+      }
+    } catch (error) {
+      if (!["EACCES", "ENOENT", "EPERM"].includes(error?.code)) throw error;
+    }
+  }
+  if (!scratch) {
+    t.skip("requires a writable Linux tmpfs for private plaintext scratch");
+    return null;
+  }
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const temp = await mkdtemp(join(tmpdir(), "arrpilot-sealed-fixture-"));
+  const root = await realpath(temp);
+  const archives = join(root, "archives");
+  const transferred = join(root, "transferred");
+  await mkdir(archives);
+  await mkdir(transferred);
+  t.after(async () => {
+    await chmod(archives, 0o700);
+    await rm(temp, { recursive: true, force: true });
+  });
+  const database = join(root, "source.sqlite");
+  const restored = join(root, "restored.sqlite");
+  applyMigrations(database);
+  const db = new DatabaseSync(database);
+  try {
+    db.prepare("INSERT INTO installation_settings VALUES (1, ?, ?)").run(
+      "fr",
+      "Europe/Paris",
+    );
+    db.prepare(
+      "INSERT INTO user_accounts VALUES ('test-admin', ?, 1, 'administrator', CURRENT_TIMESTAMP)",
+    ).run(marker);
+    if (addFactor) {
+      const seed = Buffer.alloc(20, 2);
+      try {
+        db.prepare(
+          "INSERT INTO totp_factors VALUES ('test-factor', 'test-admin', ?, 1, 2, 0)",
+        ).run(loadVault().seal(seed, context));
+      } finally {
+        seed.fill(0);
+      }
+    }
+  } finally {
+    db.close();
+  }
+  return { scratch, archives, transferred, database, restored };
+}
+
+test("seals the complete archive and only restores authenticated bytes with both separate keys", async (t) => {
+  const f = await setup(t);
+  if (!f) return;
+  const { scratch, archives, transferred, database, restored } = f;
+  const original = await readFile(database);
+  assert.equal(
+    await createSealedRecoveryArchive(database, archives, scratch, at, loadKey),
+    name,
+  );
+  const path = join(archives, name);
+  const sealed = await readFile(path);
+  assert.ok(sealed.subarray(0, magic.length).equals(magic));
+  assert.equal(sealed.includes(marker), false);
+  assert.equal(sealed.includes("SQLite format 3"), false);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.deepEqual(await readdir(archives), [name]);
+  assert.deepEqual(await readdir(scratch), []);
+  await assert.rejects(
+    createSealedRecoveryArchive(database, archives, scratch, at + 100, loadKey),
+    { code: "RECOVERY_TARGET_EXISTS" },
+  );
+  await assert.rejects(verifyDatedRecoveryArchive(archives, name), {
+    code: "RECOVERY_ARCHIVE_ID",
+  });
+
+  const inventory = await previewLocalRecoveryRetention(archives, {
+    asOf: "2026-12-14T01:00:00Z",
+    timeZone: "Europe/Paris",
+  });
+  assert.deepEqual(inventory.entries, [
+    { name, status: "protected", reasons: ["encrypted-not-verified"] },
+  ]);
+  await chmod(archives, 0o500);
+  await assert.rejects(
+    exportSealedRecoveryArchive(archives, transferred, name, scratch, wrongKey),
+    { code: "RECOVERY_SEALED_INTEGRITY" },
+  );
+  assert.deepEqual(await readdir(transferred), []);
+  await exportSealedRecoveryArchive(
+    archives,
+    transferred,
+    name,
+    scratch,
+    loadKey,
+  );
+  await assert.rejects(
+    exportSealedRecoveryArchive(archives, transferred, name, scratch, loadKey),
+    { code: "RECOVERY_TARGET_EXISTS" },
+  );
+  assert.deepEqual(await readdir(transferred), [name]);
+  assert.deepEqual(await readFile(join(transferred, name)), sealed);
+  await assert.rejects(
+    preflightSealedRecoveryArchive(
+      archives,
+      name,
+      scratch,
+      undefined,
+      loadVault,
+    ),
+    { code: "RECOVERY_SEALED_KEY_UNAVAILABLE" },
+  );
+  await assert.rejects(
+    preflightSealedRecoveryArchive(archives, name, scratch, loadKey),
+    { code: "RECOVERY_KEY_UNAVAILABLE" },
+  );
+  await assert.rejects(
+    restoreSealedRecoveryArchive(
+      archives,
+      name,
+      scratch,
+      restored,
+      wrongKey,
+      loadVault,
+    ),
+    { code: "RECOVERY_SEALED_INTEGRITY" },
+  );
+  await assert.rejects(stat(restored), { code: "ENOENT" });
+  assert.equal(
+    await preflightSealedRecoveryArchive(
+      archives,
+      name,
+      scratch,
+      loadKey,
+      loadVault,
+    ),
+    "keys-verified",
+  );
+  await restoreSealedRecoveryArchive(
+    transferred,
+    name,
+    scratch,
+    restored,
+    loadKey,
+    loadVault,
+  );
+  const db = new DatabaseSync(restored, { readOnly: true });
+  try {
+    assert.equal(
+      db.prepare("SELECT email_normalized FROM user_accounts").get()
+        .email_normalized,
+      marker,
+    );
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM totp_factors").get().n,
+      1,
+    );
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(await readFile(database), original);
+  assert.deepEqual(await readFile(path), sealed);
+  assert.deepEqual(await readdir(archives), [name]);
+  assert.deepEqual(await readdir(scratch), []);
+});
+
+test("rejects ciphertext, header, tag, length, oversize and name changes without creating a destination", async (t) => {
+  const f = await setup(t, false);
+  if (!f) return;
+  const { scratch, archives, database, restored } = f;
+  await createSealedRecoveryArchive(database, archives, scratch, at, loadKey);
+  const path = join(archives, name);
+  const sealed = await readFile(path);
+  const reject = async (changed, code) => {
+    await writeFile(path, changed);
+    await assert.rejects(
+      restoreSealedRecoveryArchive(archives, name, scratch, restored, loadKey),
+      { code },
+    );
+    assert.deepEqual(await readdir(scratch), []);
+    await assert.rejects(stat(restored), { code: "ENOENT" });
+  };
+  const alteredVersion = Buffer.from(sealed);
+  alteredVersion[magic.length] ^= 1;
+  await reject(alteredVersion, "RECOVERY_SEALED_FORMAT");
+  for (const offset of [
+    magic.length + 5,
+    Math.floor(sealed.length / 2),
+    sealed.length - 1,
+  ]) {
+    const changed = Buffer.from(sealed);
+    changed[offset] ^= 1;
+    await reject(changed, "RECOVERY_SEALED_INTEGRITY");
+  }
+  await reject(sealed.subarray(0, -1), "RECOVERY_SEALED_INTEGRITY");
+  await reject(
+    Buffer.concat([sealed, Buffer.from("excess")]),
+    "RECOVERY_SEALED_INTEGRITY",
+  );
+  await truncate(path, 513 * 1024 ** 2);
+  await assert.rejects(
+    preflightSealedRecoveryArchive(archives, name, scratch, loadKey),
+    { code: "RECOVERY_SEALED_LIMIT" },
+  );
+  await writeFile(path, sealed);
+  const alternate = "2026-12-13T23-10-01Z.arrpilot.enc";
+  assert.equal(
+    await createSealedRecoveryArchive(
+      database,
+      archives,
+      scratch,
+      at + 1000,
+      loadKey,
+    ),
+    alternate,
+  );
+  const independent = await readFile(join(archives, alternate));
+  assert.notDeepEqual(
+    independent.subarray(magic.length + 5, magic.length + 49),
+    sealed.subarray(magic.length + 5, magic.length + 49),
+  );
+  await copyFile(path, join(archives, alternate));
+  await assert.rejects(
+    preflightSealedRecoveryArchive(archives, alternate, scratch, loadKey),
+    { code: "RECOVERY_SEALED_INTEGRITY" },
+  );
+  await assert.rejects(
+    preflightSealedRecoveryArchive(archives, "../" + name, scratch, loadKey),
+    { code: "RECOVERY_ARCHIVE_ID" },
+  );
+  assert.equal(
+    await preflightSealedRecoveryArchive(archives, name, scratch, loadKey),
+    "keys-not-required",
+  );
+});
+
+test("refuses a disk-backed scratch directory before creating a plaintext file", async (t) => {
+  if ((await statfs(process.cwd(), { bigint: true })).type === 0x01021994n) {
+    t.skip("workspace is tmpfs");
+    return;
+  }
+  const f = await setup(t, false);
+  if (!f) return;
+  await assert.rejects(
+    createSealedRecoveryArchive(
+      f.database,
+      f.archives,
+      process.cwd(),
+      at,
+      loadKey,
+    ),
+    { code: "RECOVERY_SEALED_SCRATCH" },
+  );
+  assert.deepEqual(await readdir(f.archives), []);
+});

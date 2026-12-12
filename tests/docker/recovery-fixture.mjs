@@ -162,7 +162,12 @@ async function verifyRecovery() {
 }
 
 async function writeSyntheticKey() {
-  const key = fixtureKey(phase === "wrong-key");
+  const key =
+    phase === "archive-key"
+      ? Buffer.alloc(32, 63)
+      : phase === "wrong-archive-key"
+        ? Buffer.alloc(32, 37)
+        : fixtureKey(phase === "wrong-key");
   try {
     await writeFile(
       "/var/lib/arrpilot/data/encryption_key",
@@ -177,7 +182,7 @@ async function writeSyntheticKey() {
   }
 }
 
-if (phase === "key" || phase === "wrong-key") {
+if (["key", "wrong-key", "archive-key", "wrong-archive-key"].includes(phase)) {
   await writeSyntheticKey();
 } else if (phase === "seed") {
   await seedRecovery();
