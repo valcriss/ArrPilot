@@ -107,6 +107,20 @@ export default {
   demoFutureScopePreview:
     "Intent: {{title}}. Sonarr capability not verified. Monitoring will not be enabled.",
   demoSeriesSettingsOpen: "Sonarr settings",
+  demoSeriesBatchHeading: "Series batch preview",
+  demoSeriesBatchDescription:
+    "Requests in this temporary batch: {{count}}. No settings will be applied.",
+  demoSeriesBatchQueue: "Add this review to the batch",
+  demoSeriesBatchDuplicate:
+    "This copy is already in the batch. Remove it before replacing its choices.",
+  demoSeriesBatchLimit: "The batch is limited to 20 requests.",
+  demoSeriesBatchRow: "Request {{number}}",
+  demoSeriesBatchRowHidden: "Review unavailable.",
+  demoSeriesBatchRemove: "Remove request {{number}}",
+  demoSeriesBatchSubmit: "Preview the batch",
+  demoSeriesBatchLoading: "Checking the batch…",
+  demoSeriesBatchComplete: "Batch preview complete. No settings applied.",
+  demoSeriesBatchFailed: "Could not check the batch. Try previewing again.",
   demoSeriesReviewToggle: "Review the request",
   demoSeriesReviewSeasonInput: "Season numbers to review",
   demoSeriesReviewIdentity:

@@ -1,5 +1,6 @@
 import {
   demoSeriesTypes,
+  type DemoSeriesBatchItem,
   demoFutureSeasonPolicies,
   type DemoFutureSeasonPolicy,
   type DemoSonarrIntentRequest,
@@ -35,7 +36,7 @@ const missingLabels = {
   search: "demoSonarrIntentSearch",
 } satisfies Record<DemoSeriesReviewField, Message>;
 
-const reviewStatus = {
+export const demoSeriesReviewStateMessage = {
   consultative: "demoSeriesReviewConsultative",
   "needs-input": "demoSeriesReviewNeedsInput",
   conflict: "demoSonarrIntentConflict",
@@ -61,10 +62,12 @@ export function DemoSeriesSettingsForm({
   t,
   selection,
   onHidden,
+  onQueueReview,
 }: {
   t: Copy;
   selection: DemoSeriesSelection;
   onHidden: () => void;
+  onQueueReview: (item: DemoSeriesBatchItem) => void;
 }) {
   const [seriesType, setType] = useState<DemoSeriesType>();
   const [profileId, setProfile] = useState<number>();
@@ -326,12 +329,30 @@ export function DemoSeriesSettingsForm({
                   )}
                 </>
               )}
-              <p>{t(reviewStatus[value.review.state])}</p>
+              <p>{t(demoSeriesReviewStateMessage[value.review.state])}</p>
             </>
           )}
           <p>{t("demoSeriesSettingsNoWrite")}</p>
         </div>
       ) : null}
+      {!pending &&
+        showPreview &&
+        value?.review !== undefined &&
+        request.reviewSeasons !== undefined && (
+          <button
+            type="button"
+            onClick={() => {
+              if (request.reviewSeasons !== undefined)
+                onQueueReview({
+                  ...selection,
+                  ...request,
+                  reviewSeasons: request.reviewSeasons,
+                });
+            }}
+          >
+            {t("demoSeriesBatchQueue")}
+          </button>
+        )}
       {!pending && catalogue === null && (
         <p>{t("demoDestinationCatalogUnavailable")}</p>
       )}

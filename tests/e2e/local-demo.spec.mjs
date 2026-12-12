@@ -236,6 +236,18 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(settings.getByRole("status")).toContainText(
       "Aucune capacité réelle vérifiée.",
     );
+    const batchPanel = page.getByRole("region", {
+      name: "Aperçu groupé des séries",
+    });
+    const queueLabel = "Ajouter ce récapitulatif au lot";
+    await expect(batchPanel).toHaveCount(0);
+    await settings.getByRole("button", { name: queueLabel }).click();
+    await expect(batchPanel.getByRole("listitem")).toHaveCount(1);
+    await settings.getByRole("button", { name: queueLabel }).click();
+    await expect(batchPanel.getByRole("status")).toContainText(
+      "Cette copie figure déjà dans le lot",
+    );
+    await expect(batchPanel.getByRole("listitem")).toHaveCount(1);
     await page
       .getByRole("button", { name: "Choisir des épisodes précis" })
       .click();
@@ -357,6 +369,52 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(episodeForm.getByRole("status")).toContainText(
       "S00E01 : suivi conservé",
     );
+    await yearFilter.fill("2022");
+    await page
+      .getByRole("row")
+      .filter({ hasText: "sonarr-east" })
+      .getByRole("button", { name: /^Voir les saisons de Latitude Zéro/ })
+      .click();
+    await page.getByRole("button", { name: "Réglages Sonarr" }).click();
+    await settings
+      .getByRole("checkbox", { name: "Récapituler la demande" })
+      .check();
+    await settings
+      .getByRole("textbox", { name: "Numéros des saisons à récapituler" })
+      .fill("999");
+    await settings
+      .getByRole("button", { name: "Prévisualiser", exact: true })
+      .click();
+    await settings.getByRole("button", { name: queueLabel }).click();
+    await expect(batchPanel.getByRole("listitem")).toHaveCount(2);
+    await batchPanel
+      .getByRole("button", { name: "Prévisualiser le lot" })
+      .click();
+    await expect(batchPanel.getByRole("status")).toContainText(
+      "Aperçu du lot terminé",
+    );
+    await expect(batchPanel.getByRole("listitem").nth(0)).toContainText(
+      "Les Archives de l’Est",
+    );
+    await expect(batchPanel.getByRole("listitem").nth(0)).toContainText(
+      "Saisons retenues : S01, S02.",
+    );
+    await expect(batchPanel.getByRole("listitem").nth(1)).toContainText(
+      "Latitude Zéro",
+    );
+    await expect(batchPanel.getByRole("listitem").nth(1)).toContainText(
+      "Une saison ou un réglage demandé n’est pas observé.",
+    );
+    await batchPanel
+      .getByRole("button", { name: "Retirer la demande 1" })
+      .click();
+    await expect(
+      batchPanel.getByText("Latitude Zéro", { exact: false }),
+    ).toHaveCount(0);
+    await batchPanel
+      .getByRole("button", { name: "Retirer la demande 1" })
+      .click();
+    await expect(batchPanel).toHaveCount(0);
     await yearFilter.fill("");
     await expect(episodeForm).toHaveCount(0);
     await expect(scope).toHaveCount(0);
@@ -2319,7 +2377,44 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     ).toEqual(["sonarr-east"]);
     await updateAccess("Radarr principal", true);
     expect((await observed.get(exactSeries)).status()).toBe(200);
+    await observerPage.goto(demo.url);
+    await observerPage
+      .getByRole("button", {
+        name: /^Voir les saisons de Les Archives de l’Est/,
+      })
+      .click();
+    await observerPage.getByRole("button", { name: "Réglages Sonarr" }).click();
+    const observerSettings = observerPage.getByRole("form", {
+      name: "Prévisualiser les réglages Sonarr",
+    });
+    await observerSettings
+      .getByRole("checkbox", { name: "Récapituler la demande" })
+      .check();
+    await observerSettings
+      .getByRole("button", { name: "Prévisualiser", exact: true })
+      .click();
+    await observerSettings.getByRole("button", { name: queueLabel }).click();
+    const observerBatch = observerPage.getByRole("region", {
+      name: "Aperçu groupé des séries",
+    });
+    const showObserverBatch = observerBatch.getByRole("button", {
+      name: "Prévisualiser le lot",
+    });
+    await showObserverBatch.click();
+    await expect(observerBatch.getByRole("listitem")).toContainText(
+      "Les Archives de l’Est",
+    );
     await updateAccess("Sonarr Est", false);
+    await showObserverBatch.click();
+    await expect(observerBatch.getByRole("listitem")).toContainText(
+      "Récapitulatif indisponible.",
+    );
+    await expect(observerBatch.getByRole("listitem")).not.toContainText(
+      "Les Archives de l’Est",
+    );
+    await expect(observerBatch.getByRole("listitem")).not.toContainText(
+      "sonarr-east",
+    );
     expect((await observed.get(exactSeries)).status()).toBe(404);
     expect((await observed.get(exactPreview)).status()).toBe(404);
     expect((await observed.get(noFutureUrl)).status()).toBe(404);

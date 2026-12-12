@@ -109,6 +109,21 @@ export default {
   demoFutureScopePreview:
     "Intention : {{title}}. Capacité Sonarr non vérifiée. Aucun suivi ne sera activé.",
   demoSeriesSettingsOpen: "Réglages Sonarr",
+  demoSeriesBatchHeading: "Aperçu groupé des séries",
+  demoSeriesBatchDescription:
+    "Demandes dans le lot temporaire : {{count}}. Aucun réglage ne sera appliqué.",
+  demoSeriesBatchQueue: "Ajouter ce récapitulatif au lot",
+  demoSeriesBatchDuplicate:
+    "Cette copie figure déjà dans le lot. Retire-la avant de remplacer ses choix.",
+  demoSeriesBatchLimit: "Le lot est limité à 20 demandes.",
+  demoSeriesBatchRow: "Demande {{number}}",
+  demoSeriesBatchRowHidden: "Récapitulatif indisponible.",
+  demoSeriesBatchRemove: "Retirer la demande {{number}}",
+  demoSeriesBatchSubmit: "Prévisualiser le lot",
+  demoSeriesBatchLoading: "Vérification du lot…",
+  demoSeriesBatchComplete: "Aperçu du lot terminé. Aucun réglage appliqué.",
+  demoSeriesBatchFailed:
+    "Impossible de vérifier le lot. Relance la prévisualisation.",
   demoSeriesReviewToggle: "Récapituler la demande",
   demoSeriesReviewSeasonInput: "Numéros des saisons à récapituler",
   demoSeriesReviewIdentity:
