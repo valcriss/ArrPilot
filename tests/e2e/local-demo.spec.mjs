@@ -58,6 +58,19 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       title: "Les Archives de l’Est",
       year: 2023,
     };
+    const pauseUrl = libraryPath + "/series-pause-preview";
+    const pauseRequest = {
+      ...eastSelection,
+      startsOn: "2026-12-10",
+      endsOn: "2026-12-12",
+      simulatedDay: "2026-12-10",
+      expectedMonitored: true,
+    };
+    const pauseTool = (args = pauseRequest) => ({
+      name: "preview_demo_series_pause",
+      arguments: args,
+    });
+
     const exactSeries =
       seriesSeasonsPath +
       "?source=sonarr-east&seriesId=21&year=2023&title=" +
@@ -156,6 +169,43 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(scope.getByRole("status")).not.toContainText(
       "Saisons retenues",
     );
+    const openPause = page.getByText("Simuler une pause du suivi", {
+      exact: true,
+    });
+    await openPause.click();
+    const pauseForm = page.getByRole("form", {
+      name: "Simuler une pause du suivi",
+    });
+    const pauseSubmit = pauseForm.getByRole("button", {
+      name: "Voir la simulation",
+    });
+    await expect(pauseSubmit).toBeDisabled();
+    await pauseForm.getByLabel("Début de la pause").fill(pauseRequest.startsOn);
+    await pauseForm
+      .getByLabel("Jour de restauration")
+      .fill(pauseRequest.endsOn);
+    const simulationDay = pauseForm.getByLabel("Jour simulé");
+    await simulationDay.fill(pauseRequest.simulatedDay);
+    await pauseSubmit.click();
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Pendant la pause simulée.",
+    );
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Suivi observé : Suivie",
+    );
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Suivi simulé : Non suivie",
+    );
+    await simulationDay.fill(pauseRequest.endsOn);
+    await expect(pauseForm.getByRole("status")).toHaveCount(0);
+    await pauseSubmit.click();
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "À partir de la restauration simulée.",
+    );
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Suivi simulé : Suivie",
+    );
+    await openPause.click();
     await page
       .getByRole("button", { name: "Réglages Sonarr", exact: true })
       .click();
@@ -563,6 +613,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     const tools = await mcp("tools/list", {}, 2);
     expect(tools.result.tools.map((tool) => tool.name)).toEqual([
       "list_library_series",
+      "preview_demo_series_pause",
       "get_monitoring_recommendations",
       "get_monitoring_summary",
       "list_library_movies",
@@ -588,6 +639,41 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       3,
     );
     expect(data.result.structuredContent).toEqual(web);
+    const pauseHeaders = { Origin: demo.url };
+    const pauseWeb = await page.request.post(pauseUrl, {
+      headers: pauseHeaders,
+      data: pauseRequest,
+    });
+    expect(pauseWeb.status()).toBe(200);
+    expect(pauseWeb.headers()["cache-control"]).toBe("no-store");
+    const paused = await pauseWeb.json();
+    expect(paused).toEqual({
+      state: "preview",
+      phase: "paused",
+      observedMonitored: true,
+      simulatedMonitored: false,
+    });
+    expect(
+      (await mcp("tools/call", pauseTool(), 581)).result.structuredContent,
+    ).toEqual(paused);
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          pauseTool({ ...pauseRequest, expectedMonitored: false }),
+          582,
+        )
+      ).result.structuredContent,
+    ).toEqual({ state: "conflict" });
+    expect(
+      (
+        await page.request.post(pauseUrl, {
+          headers: pauseHeaders,
+          data: { ...pauseRequest, endsOn: pauseRequest.startsOn },
+        })
+      ).status(),
+    ).toBe(400);
+
     await page.getByRole("button", { name: "Films", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Films Radarr de démonstration" }),
@@ -2556,6 +2642,16 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ).result.structuredContent,
     ).toEqual(eastEvidence);
     await updateAccess("Sonarr Est", false);
+    const revokedPause = await observed.post(pauseUrl, {
+      headers: pauseHeaders,
+      data: pauseRequest,
+    });
+    expect(await revokedPause.json()).toEqual({ state: "unavailable" });
+    expect(
+      (await mcp("tools/call", pauseTool(), 583, observer.mcpToken)).result
+        .structuredContent,
+    ).toEqual({ state: "unavailable" });
+
     expect((await observed.get(eastEvidenceUrl)).status()).toBe(404);
     expect(
       (

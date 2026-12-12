@@ -1,3 +1,4 @@
+import { demoSeriesPauseInput } from "./demo-series-pause-schema.js";
 import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
 import type { DemoSeriesSettingsReader } from "../application/demo-series-settings.js";
 import {
@@ -42,6 +43,9 @@ import {
   demoMissingEpisodesPath,
   demoMonitoringSummaryPath,
   demoMonitoringEvidencePath,
+  demoSeriesPausePath,
+  type DemoSeriesPauseRequest,
+  type DemoSeriesPauseResult,
   type DemoMonitoringEvidence,
   type DemoMonitoringSummary,
   type DemoMissingEpisodes,
@@ -374,6 +378,10 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    readSeriesPause?: (
+      userId: string,
+      request: DemoSeriesPauseRequest,
+    ) => Promise<DemoSeriesPauseResult | null>;
     readMonitoringEvidence?: (
       userId: string,
       source: string,
@@ -447,6 +455,7 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes,
     readMonitoringSummary,
     readMonitoringEvidence,
+    readSeriesPause,
     readReleasePage,
     drafts,
     fixtureObserverAccess,
@@ -1257,6 +1266,28 @@ export function createLocalWebLoginRoutes(
             })
             .end(page.html);
         }
+      }
+      if (request.url === demoSeriesPausePath) {
+        if (request.method !== "POST" || !readSeriesPause)
+          return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null || (await resolveSession(token)) === null)
+          return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          2048,
+          demoSeriesPauseInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const result = await readSeriesPause(session.userId, body.value);
+        return result === null
+          ? reply(response, 404)
+          : reply(response, 200, undefined, result);
       }
       if (request.url === demoSeriesBatchReviewPath) {
         if (request.method !== "POST" || !readSeriesSettings || !readLibrary)

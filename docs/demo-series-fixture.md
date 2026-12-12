@@ -86,3 +86,14 @@ de la démo. Elle exige une file observée pour la source et écarte les transfe
 en cours. La date déclarée, affichée pour chaque position, ne prouve pas une
 diffusion effective ; un épisode daté du jour même, sans date valide ou sans
 preuve applicable ne figure pas dans ces résultats.
+
+### Simuler une pause
+
+Dans la fiche de la copie Sonarr choisie, **Simuler une pause du suivi**
+demande trois jours UTC explicites : début inclus, restauration exclusive
+et jour d’observation fictif. Le Web et `preview_demo_series_pause` comparent
+le drapeau observé au drapeau attendu, puis affichent l’état hypothétique
+de cette seule série. Une série déjà non suivie ne serait pas réactivée.
+Un droit retiré, une copie indisponible ou des états contradictoires
+empêchent de calculer l’aperçu. Aucun état de simulation ne survit à la
+requête ; ni règle, ni calendrier, ni recherche ne sont créés.

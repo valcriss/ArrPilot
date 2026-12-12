@@ -375,3 +375,13 @@ export {
   readDemoMonitoringEvidence,
   type DemoMonitoringEvidence,
 } from "./demo-monitoring-evidence.js";
+export {
+  demoSeriesPausePath,
+  demoSeriesPausePhases,
+  validDemoSeriesPauseDays,
+  projectDemoSeriesPause,
+  readDemoSeriesPauseResult,
+  type DemoSeriesPauseChoice,
+  type DemoSeriesPauseRequest,
+  type DemoSeriesPauseResult,
+} from "./demo-series-monitoring-pause.js";

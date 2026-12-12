@@ -1,4 +1,20 @@
 export default {
+  demoPauseOpen: "Simulate a monitoring pause",
+  demoPauseIntro:
+    "Read only. Choose three UTC dates. No pause is scheduled or applied.",
+  demoPauseStarts: "Pause starts",
+  demoPauseEnds: "Restore day",
+  demoPauseDay: "Simulated day",
+  demoPauseSubmit: "Show simulation",
+  demoPauseUnavailable: "Unable to verify current monitoring for this series.",
+  demoPauseConflict:
+    "Monitoring changed since selection. Select the series again.",
+  demoPauseBefore: "Before the simulated pause.",
+  demoPauseDuring: "During the simulated pause.",
+  demoPauseAfter: "From the simulated restore day.",
+  demoPauseObserved: "Observed monitoring: {{title}}",
+  demoPauseSimulated: "Simulated monitoring: {{title}}",
+
   demoMonitoringAiringTitle:
     "Previously dated episodes without a file or monitoring",
   demoMonitoringAiringNote:

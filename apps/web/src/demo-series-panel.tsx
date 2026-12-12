@@ -19,6 +19,7 @@ import {
 } from "./demo-series-client";
 import { DemoSeasonScopeForm } from "./demo-season-scope-form";
 import { DemoEpisodeScopeForm } from "./demo-episode-scope-form";
+import { DemoSeriesMonitoringPause } from "./demo-series-monitoring-pause";
 import { DemoSeriesBatchPanel } from "./demo-series-batch-panel";
 import { DemoSeriesSettingsForm } from "./demo-series-settings-form";
 import type { Copy, Message } from "./i18n";
@@ -69,6 +70,7 @@ export function DemoCataloguePanel({
     key: string;
     selection: ExactSeries;
     attempt: number;
+    expectedMonitored: boolean;
   }>();
   const [batch, setBatch] = useState<readonly DemoSeriesBatchItem[]>([]);
   const [batchFeedback, setBatchFeedback] = useState<Message>();
@@ -254,6 +256,7 @@ export function DemoCataloguePanel({
                         setChoice((previous) => ({
                           key: requestKey,
                           selection,
+                          expectedMonitored: row.monitored,
                           attempt: (previous?.attempt ?? 0) + 1,
                         }));
                       }}
@@ -338,6 +341,7 @@ export function DemoCataloguePanel({
             t={t}
             selection={selected.selection}
             onQueueReview={addBatchItem}
+            expectedMonitored={selected.expectedMonitored}
           />
         )}
       {multisource && !movies && (
@@ -383,12 +387,14 @@ export function DemoCataloguePanel({
 }
 
 function ExactSeasons({
+  expectedMonitored,
   t,
   selection,
   onQueueReview,
 }: {
   t: Copy;
   selection: ExactSeries;
+  expectedMonitored: boolean;
   onQueueReview: (item: DemoSeriesBatchItem) => void;
 }) {
   const [result, setResult] = useState<DemoSeriesSeasons | "hidden">();
@@ -450,6 +456,11 @@ function ExactSeasons({
       </div>
       {result !== undefined && result !== "hidden" && (
         <>
+          <DemoSeriesMonitoringPause
+            t={t}
+            selection={selection}
+            expectedMonitored={expectedMonitored}
+          />
           {result.observation === "observed" && (
             <button
               type="button"
