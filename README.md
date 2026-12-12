@@ -31,6 +31,9 @@ pnpm dev
 
 With the local server running, `http://127.0.0.1:3000/health/live` returns 200. `/health/ready` intentionally returns 503 until startup dependencies are implemented. The checks do not require real media servers or secrets.
 
+The [local Docker smoke test](docs/local-docker.md) checks the non-root server
+image without publishing a port or connecting to any Arr instance.
+
 ## Try the local demo
 
 The [combined Sonarr and Radarr walkthrough in French](docs/local-demo.md#rejouer-le-parcours-sonarr-et-radarr-ensemble)

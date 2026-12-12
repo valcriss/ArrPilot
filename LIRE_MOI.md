@@ -29,6 +29,9 @@ pnpm dev
 
 Le socle écoute sur `127.0.0.1:3000`. La route `/health/live` vérifie que le processus répond ; `/health/ready` reste indisponible tant que les dépendances de démarrage ne sont pas vérifiées. Il ne faut fournir ni clé Arr ni autre secret pour ces essais.
 
+Le [test Docker local](docs/local-docker.md) vérifie l’image du serveur sans
+droits root, sans publier de port ni connecter d’instance Arr.
+
 ## Commande locale d’initialisation pour le développement
 
 Sur une base **de développement** locale déjà migrée, avec WAL activé, arrête
