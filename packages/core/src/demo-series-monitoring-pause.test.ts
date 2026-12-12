@@ -284,3 +284,115 @@ test("unknown, unavailable, malformed and stale evidence never creates a simulat
     ).toBeNull();
   }
 });
+
+const qualityRequest = {
+  ...conditionalRequest,
+  restoreAtProfileCutoff: true,
+} as const;
+const knownFile = {
+  episodeId: episodeWithFile.nativeId,
+  profileId: 17,
+  qualityId: 3,
+};
+const cutoff = {
+  id: 17,
+  cutoff: 3,
+  ranks: [8, 3, 5],
+  files: [knownFile],
+};
+function qualitySnapshot(profile = cutoff, episodes = [episodeWithFile]) {
+  const clean = withEpisodes(episodes);
+  return {
+    ...clean,
+    copies: clean.copies.map((copy) =>
+      copy.kind === "sonarr"
+        ? { ...copy, episodeQualityProfile: profile }
+        : copy,
+    ),
+  };
+}
+
+test("classifies an exact file by the profile order, not opaque quality IDs", () => {
+  for (const [qualityId, phase, simulatedMonitored] of [
+    [3, "restored", true],
+    [5, "restored", true],
+    [8, "waiting-for-quality", false],
+  ] as const) {
+    const source = qualitySnapshot({
+      ...cutoff,
+      files: [{ ...knownFile, qualityId }],
+    });
+    const result = projectDemoSeriesPause(source, qualityRequest);
+    expect(result).toEqual({
+      state: "preview",
+      phase,
+      observedMonitored: true,
+      simulatedMonitored,
+    });
+    expect(readDemoSeriesPauseResult(result, qualityRequest)).toEqual(result);
+    if (phase === "waiting-for-quality")
+      expect(readDemoSeriesPauseResult(result, conditionalRequest)).toBeNull();
+  }
+  expect(
+    projectDemoSeriesPause(qualitySnapshot(cutoff, [episodeMissing]), {
+      ...qualityRequest,
+      restoreWhenFilesPresent: [position(episodeMissing)],
+    }),
+  ).toMatchObject({ phase: "waiting-for-files" });
+  expect(
+    projectDemoSeriesPause(qualitySnapshot(), {
+      ...qualityRequest,
+      simulatedDay: choice.startsOn,
+    }),
+  ).toMatchObject({ phase: "paused" });
+  expect(
+    projectDemoSeriesPause(qualitySnapshot(), {
+      ...qualityRequest,
+      restoreWhenFilesPresent: undefined,
+    }),
+  ).toBeNull();
+});
+
+test("incomplete or conflicting quality evidence never proves restoration", () => {
+  const unknown = { state: "unknown-quality" };
+  expect(readDemoSeriesPauseResult(unknown, qualityRequest)).toEqual(unknown);
+  expect(readDemoSeriesPauseResult(unknown, conditionalRequest)).toBeNull();
+  expect(
+    readDemoSeriesPauseResult(unknown, {
+      ...qualityRequest,
+      simulatedDay: choice.startsOn,
+    }),
+  ).toBeNull();
+  expect(
+    projectDemoSeriesPause(withEpisodes([episodeWithFile]), qualityRequest),
+  ).toEqual(unknown);
+  for (const policy of [
+    { ...cutoff, id: 0 },
+    { ...cutoff, ranks: [3, 0] },
+    { ...cutoff, ranks: [3, 3] },
+    { ...cutoff, cutoff: 99 },
+    { ...cutoff, files: [] },
+    { ...cutoff, files: [knownFile, knownFile] },
+    { ...cutoff, files: [{ ...knownFile, profileId: 29 }] },
+    { ...cutoff, files: [{ ...knownFile, qualityId: 7 }] },
+    { ...cutoff, files: [{ ...knownFile, episodeId: 22 }] },
+  ])
+    expect(
+      projectDemoSeriesPause(qualitySnapshot(policy), qualityRequest),
+    ).toEqual(unknown);
+
+  const otherEpisode = { ...episodeWithFile, episode: 9, nativeId: 19 };
+  const lowerAndUnknown = qualitySnapshot(
+    { ...cutoff, files: [{ ...knownFile, qualityId: 8 }] },
+    [episodeWithFile, otherEpisode],
+  );
+  expect(
+    projectDemoSeriesPause(lowerAndUnknown, {
+      ...qualityRequest,
+      restoreWhenFilesPresent: [
+        position(otherEpisode),
+        position(episodeWithFile),
+      ],
+    }),
+  ).toEqual(unknown);
+});

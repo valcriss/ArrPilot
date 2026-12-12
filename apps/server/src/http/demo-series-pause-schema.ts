@@ -1,6 +1,6 @@
 import {
   demoSeriesPausePhases,
-  validDemoSeriesPauseDays,
+  validDemoSeriesPauseChoice,
   validDemoPauseEpisodeSelection,
   maxDemoEpisodeChoice,
 } from "@arrpilot/core";
@@ -13,6 +13,7 @@ export const demoSeriesPauseInput = demoSeriesSelectionSchema
     endsOn: z.iso.date(),
     simulatedDay: z.iso.date(),
     expectedMonitored: z.boolean(),
+    restoreAtProfileCutoff: z.literal(true).optional(),
     restoreWhenFilesPresent: z
       .array(
         z.strictObject({
@@ -25,7 +26,7 @@ export const demoSeriesPauseInput = demoSeriesSelectionSchema
       .refine(validDemoPauseEpisodeSelection)
       .optional(),
   })
-  .refine(validDemoSeriesPauseDays);
+  .refine(validDemoSeriesPauseChoice);
 
 export const demoSeriesPauseOutput = z.discriminatedUnion("state", [
   z.strictObject({
@@ -37,4 +38,5 @@ export const demoSeriesPauseOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("conflict") }),
   z.strictObject({ state: z.literal("unavailable") }),
   z.strictObject({ state: z.literal("unknown-episode") }),
+  z.strictObject({ state: z.literal("unknown-quality") }),
 ]);

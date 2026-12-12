@@ -23,6 +23,7 @@ const phaseLabel = {
   paused: "demoPauseDuring",
   restored: "demoPauseAfter",
   "waiting-for-files": "demoPauseWaitingForFiles",
+  "waiting-for-quality": "demoPauseWaitingForQuality",
 } as const satisfies Record<string, Message>;
 
 export function DemoSeriesMonitoringPause({
@@ -67,6 +68,7 @@ function PauseForm({
     simulatedDay: "",
   });
   const [requiresFiles, setRequiresFiles] = useState(false);
+  const [requiresQuality, setRequiresQuality] = useState(false);
   const [catalogue, setCatalogue] = useState<DemoEpisodePosition[] | null>();
   const [chosen, setChosen] = useState<DemoEpisodePosition[]>([]);
   useEffect(() => {
@@ -130,6 +132,9 @@ function PauseForm({
             ...days,
             expectedMonitored,
             ...(requiresFiles ? { restoreWhenFilesPresent: chosen } : {}),
+            ...(requiresFiles && requiresQuality
+              ? { restoreAtProfileCutoff: true }
+              : {}),
           });
       }}
     >
@@ -159,6 +164,7 @@ function PauseForm({
           onChange={(event) => {
             setRequest(undefined);
             setChosen([]);
+            setRequiresQuality(false);
             setCatalogue(undefined);
             setRequiresFiles(event.target.checked);
           }}
@@ -168,7 +174,22 @@ function PauseForm({
       {requiresFiles && (
         <fieldset>
           <legend>{t("demoPauseChooseEpisodes")}</legend>
-          <p>{t("demoPauseFileScope")}</p>
+          <p>
+            {t(
+              requiresQuality ? "demoPauseQualityScope" : "demoPauseFileScope",
+            )}
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={requiresQuality}
+              onChange={(event) => {
+                setRequest(undefined);
+                setRequiresQuality(event.target.checked);
+              }}
+            />
+            {t("demoPauseRequireQuality")}
+          </label>
           {catalogue === undefined ? (
             <p>{t("demoMonitoringLoading")}</p>
           ) : !catalogue?.length ? (
@@ -216,30 +237,34 @@ function PauseForm({
               ? t("demoPauseUnavailable")
               : current.result.state === "unknown-episode"
                 ? t("demoPauseEpisodesChanged")
-                : current.result.state === "conflict"
-                  ? t("demoPauseConflict")
-                  : current.result.state === "preview" && (
-                      <>
-                        <p>
-                          {t(
-                            current.result.phase === "restored" &&
-                              request.restoreWhenFilesPresent
-                              ? "demoPauseFilesPresent"
-                              : phaseLabel[current.result.phase],
-                          )}
-                        </p>
-                        <p>
-                          {t("demoPauseObserved", {
-                            title: status(current.result.observedMonitored),
-                          })}
-                        </p>
-                        <p>
-                          {t("demoPauseSimulated", {
-                            title: status(current.result.simulatedMonitored),
-                          })}
-                        </p>
-                      </>
-                    )}
+                : current.result.state === "unknown-quality"
+                  ? t("demoPauseQualityUnknown")
+                  : current.result.state === "conflict"
+                    ? t("demoPauseConflict")
+                    : current.result.state === "preview" && (
+                        <>
+                          <p>
+                            {t(
+                              current.result.phase === "restored" &&
+                                request.restoreWhenFilesPresent
+                                ? request.restoreAtProfileCutoff
+                                  ? "demoPauseQualityReached"
+                                  : "demoPauseFilesPresent"
+                                : phaseLabel[current.result.phase],
+                            )}
+                          </p>
+                          <p>
+                            {t("demoPauseObserved", {
+                              title: status(current.result.observedMonitored),
+                            })}
+                          </p>
+                          <p>
+                            {t("demoPauseSimulated", {
+                              title: status(current.result.simulatedMonitored),
+                            })}
+                          </p>
+                        </>
+                      )}
         </div>
       )}
     </form>

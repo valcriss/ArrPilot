@@ -655,10 +655,36 @@ export async function readDemoFixtureSnapshot({
         };
       }
       const episodeEvidence = episodeObservations.get(copy);
-      return episodeEvidence === undefined ||
+      if (
+        episodeEvidence === undefined ||
         episodeCounts.get(copy.source) > maxDemoEpisodesPerSource
-        ? copy
-        : { ...copy, episodeEvidence };
+      )
+        return copy;
+      if (copy.source !== "sonarr-east" || copy.media.id !== 21)
+        return { ...copy, episodeEvidence };
+      // Deliberately opaque, non-monotone quality IDs in the fictional profile.
+      // No file read or quality metadata from any real Sonarr installation.
+      return {
+        ...copy,
+        episodeQualityProfile: {
+          id: 17,
+          cutoff: 3,
+          ranks: [8, 3, 5],
+          files: episodeEvidence
+            .filter(
+              (row) =>
+                row.hasFile &&
+                row.season === 1 &&
+                (row.episode === 6 || row.episode === 9),
+            )
+            .map((row) => ({
+              episodeId: row.nativeId,
+              profileId: 17,
+              qualityId: row.episode === 6 ? 3 : 8,
+            })),
+        },
+        episodeEvidence,
+      };
     }),
     diagnostics,
     queues,

@@ -1,4 +1,13 @@
 export default {
+  demoPauseQualityReached:
+    "Reprise simulée : tous les fichiers choisis atteignent le seuil de qualité du profil.",
+  demoPauseWaitingForQuality:
+    "Attente : au moins un fichier choisi est sous le seuil de qualité du profil.",
+  demoPauseQualityUnknown:
+    "Qualité impossible à vérifier pour ce profil. Aucune reprise ne peut être simulée.",
+  demoPauseQualityScope:
+    "Seuls les épisodes cochés comptent. La comparaison suit le profil observé de cette copie et ne vérifie pas la saison entière.",
+  demoPauseRequireQuality: "Exiger aussi le seuil de qualité du profil Sonarr",
   demoPauseFilesPresent:
     "Reprise simulée : les fichiers de tous les épisodes choisis sont présents.",
   demoPauseWaitingForFiles:
