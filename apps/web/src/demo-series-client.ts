@@ -7,6 +7,7 @@ import {
   type DemoSeriesSettingsChoice,
   readDemoSeriesEpisodes,
   type DemoEpisodePosition,
+  type DemoEpisodeMonitoringMode,
   readDemoSeriesSeasons,
   readDemoSeriesScope,
   matchesDemoSonarrIntent,
@@ -163,16 +164,19 @@ export async function fetchDemoSeriesEpisodes(
   signal: AbortSignal,
   positions?: readonly DemoEpisodePosition[],
   intent: DemoSonarrIntentRequest = {},
+  monitoringMode?: DemoEpisodeMonitoringMode,
 ) {
   const values = seriesQuery(selection);
   if (positions !== undefined)
     values.set("positions", JSON.stringify(positions));
   appendIntent(values, intent);
+  if (monitoringMode !== undefined)
+    values.set("monitoringMode", monitoringMode);
   const raw = await readDemoCatalogue(
     demoSeriesEpisodesPath + "?" + values.toString(),
     signal,
   );
-  const scope = readDemoSeriesEpisodes(raw, positions);
+  const scope = readDemoSeriesEpisodes(raw, positions, monitoringMode);
   if (scope === null) throw new Error("Invalid demo series episode response");
   const response = withDemoSonarrIntent(scope, intent);
   if (!matchesDemoSonarrIntent(raw, response.intentPreview))

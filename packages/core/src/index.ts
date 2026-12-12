@@ -305,6 +305,12 @@ export {
 export {
   demoSeriesEpisodesPath,
   demoEpisodePreviewStates,
+  demoEpisodeMonitoringModes,
+  demoEpisodeMonitoringStates,
+  demoEpisodeMonitoringEffects,
+  withDemoEpisodeMonitoring,
+  type DemoEpisodeMonitoringMode,
+  type DemoEpisodeMonitoringPreview,
   demoEpisodePositionKey,
   maxDemoEpisodeChoice,
   projectDemoSeriesEpisodes,

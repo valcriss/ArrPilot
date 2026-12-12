@@ -64,6 +64,21 @@ export default {
   demoEpisodeSeriesPaused: "Suivi configuré, inactif pour cette série",
   demoEpisodeFilePresent: "Fichier présent",
   demoEpisodeNoFile: "Aucun fichier signalé",
+  demoEpisodeMonitoringMode: "Comparer les suivis",
+  demoEpisodeMonitoringUnset: "Pas de comparaison",
+  demoEpisodeMonitoringAdditive: "Suivre aussi ces épisodes",
+  demoEpisodeMonitoringExclusive: "Ne suivre que ces épisodes",
+  demoEpisodeMonitoringUnavailable:
+    "État de suivi indisponible : comparaison impossible.",
+  demoEpisodeMonitoringNeedsSelection:
+    "Choisissez des épisodes observés pour comparer les suivis.",
+  demoEpisodeMonitoringObservedOnly:
+    "Aperçu limité aux épisodes observés. Aucun changement appliqué.",
+  demoEpisodeMonitoringSeriesInactive:
+    "La série n’est pas suivie : cet aperçu ne la réactive pas.",
+  demoEpisodeMonitoringEnable: "{{episode}} : suivi à activer",
+  demoEpisodeMonitoringKeep: "{{episode}} : suivi conservé",
+  demoEpisodeMonitoringDisable: "{{episode}} : suivi à retirer",
   demoEpisodeScopeLegend: "Épisodes observés",
   demoEpisodeScopeEmpty: "Aucun épisode observé.",
   demoEpisodeScopeUnavailable: "Les épisodes ne peuvent pas être vérifiés.",

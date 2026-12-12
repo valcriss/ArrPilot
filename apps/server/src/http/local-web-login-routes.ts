@@ -12,6 +12,7 @@ import {
   type DemoEpisodePosition,
   previewDemoSeriesScope,
   withDemoSonarrIntent,
+  withDemoEpisodeMonitoring,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
@@ -1322,7 +1323,8 @@ export function createLocalWebLoginRoutes(
         if (episodeRequest && readSeriesEpisodes) {
           const parsed = demoSeriesEpisodeInput.safeParse(input);
           if (!parsed.success) return reply(response, 400);
-          const { positions, monitor, search, ...selection } = parsed.data;
+          const { positions, monitor, search, monitoringMode, ...selection } =
+            parsed.data;
           const result = await readSeriesEpisodes(
             session.userId,
             selection,
@@ -1334,7 +1336,10 @@ export function createLocalWebLoginRoutes(
                 response,
                 200,
                 undefined,
-                withDemoSonarrIntent(result, { monitor, search }),
+                withDemoSonarrIntent(
+                  withDemoEpisodeMonitoring(result, monitoringMode),
+                  { monitor, search },
+                ),
               );
         }
         if (!readSeriesSeasons) return reply(response, 404);
