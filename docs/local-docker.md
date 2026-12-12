@@ -26,6 +26,14 @@ l’arrêt sur SIGTERM, le redémarrage, la libération du verrou SQLite et
 l’écoute temporaire de l’administration sur la seule boucle locale.
 La configuration initiale n’apparaît pas sur le port du serveur courant.
 
+Le test crée ensuite un administrateur fictif via ce port privé, vérifie
+que le jeton d’installation est consommé et confirme le second facteur.
+Après redémarrage, il teste la connexion avec mot de passe et nouveau
+code TOTP. Le code déjà utilisé est refusé. Le point d’entrée de connexion
+est monté uniquement par le banc de test, jamais par le serveur habituel.
+Les preuves et secrets fictifs restent dans la mémoire du test ou le
+volume jetable, sans affichage.
+
 Le contrôle Docker appelle `/health/live`, pas `/health/ready`. L’état
 Docker `healthy` signifie que le processus répond, pas que l’installation
 est prête : `/health/ready` renvoie encore 503. Le serveur n’effectue
@@ -52,6 +60,14 @@ The test uses no production accounts or instances and runs as UID/GID 10001. The
 with no capabilities or external network. It verifies liveness, graceful
 SIGTERM, restart, SQLite lease release, and the temporary admin listener
 bound only to loopback. Initial setup is not served on the regular port.
+
+The smoke test creates a fictitious first administrator on the private
+listener, checks that the bootstrap proof is consumed, and confirms the
+second factor. After restarting, it signs in with the password and a
+fresh TOTP code and verifies that the consumed code is refused. The
+login adapter runs only inside the test harness, never the regular
+server. Fixture secrets and proofs are held in memory or on the
+disposable volume, not logged.
 
 Docker health checks call `/health/live`, not `/health/ready`. A `healthy`
 container is responding, not operationally ready: `/health/ready` still

@@ -4,10 +4,8 @@ import { networkInterfaces } from "node:os";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { issueOfflineBootstrapToken } from "@arrpilot/database";
 import { readServerConfig } from "./dist/config.js";
 import { localBootstrapPath } from "./dist/http/local-bootstrap-endpoint.js";
-import { startLocalBootstrapSession } from "./dist/infrastructure/local-bootstrap-session.js";
 
 const { host, port, databaseFile } = readServerConfig(process.env);
 assert.equal(host, "127.0.0.1");
@@ -31,42 +29,7 @@ assert.ok(
 );
 assert.ok(!existsSync("/var/run/docker.sock"));
 
-if (process.env.ARRPILOT_SMOKE_ADMIN === "1") {
-  assert.ok(!existsSync(leaseFile), "server must release the database lease");
-  assert.ok(
-    await issueOfflineBootstrapToken(databaseFile),
-    "fixture proof must stay private",
-  );
-  const session = await startLocalBootstrapSession(databaseFile, {
-    host,
-    port: 0,
-  });
-  assert.equal(session.kind, "listening");
-  try {
-    assert.ok(existsSync(leaseFile));
-    const localPort = session.port.toString(16).padStart(4, "0").toUpperCase();
-    const leasesAtPort = (path) =>
-      readFileSync(path, "utf8")
-        .split("\n")
-        .slice(1)
-        .map((line) => line.trim().split(/\s+/))
-        .filter(
-          (columns) =>
-            columns[3] === "0A" && columns[1]?.endsWith(":" + localPort),
-        )
-        .map((columns) => columns[1]);
-    assert.deepEqual(leasesAtPort("/proc/net/tcp"), ["0100007F:" + localPort]);
-    assert.deepEqual(leasesAtPort("/proc/net/tcp6"), []);
-    const response = await fetchLocal(`http://${host}:${session.port}`, "/");
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get("cache-control"), /no-store/);
-    assert.match(response.headers.get("content-type"), /text\/html/);
-    await response.body?.cancel();
-  } finally {
-    await session.close();
-  }
-  assert.ok(!existsSync(leaseFile));
-} else if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
+if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
   assert.ok(!existsSync(leaseFile));
   const db = new DatabaseSync(databaseFile);
   try {
@@ -105,7 +68,7 @@ if (process.env.ARRPILOT_SMOKE_ADMIN === "1") {
     try {
       assert.equal(
         db.prepare("SELECT count(*) AS count FROM user_accounts").get().count,
-        0,
+        process.env.ARRPILOT_SMOKE_EXPECT_ADMIN === "1" ? 1 : 0,
       );
       assert.equal(
         db
@@ -120,4 +83,7 @@ if (process.env.ARRPILOT_SMOKE_ADMIN === "1") {
   const setup = await fetchLocal(origin, localBootstrapPath);
   assert.equal(setup.status, 404);
   await setup.body?.cancel();
+  const login = await fetchLocal(origin, "/api/v1/demo/session");
+  assert.equal(login.status, 404);
+  await login.body?.cancel();
 }
