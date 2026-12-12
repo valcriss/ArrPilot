@@ -204,6 +204,8 @@ export async function fetchDemoSeriesSettings(
     values.set("profileId", String(choice.profileId));
   if (choice.folderId !== undefined)
     values.set("folderId", String(choice.folderId));
+  if (choice.reviewSeasons !== undefined)
+    values.set("reviewSeasons", JSON.stringify(choice.reviewSeasons));
   const result = readDemoSeriesSettings(
     await readDemoCatalogue(
       demoSeriesSettingsPath + "?" + values.toString(),

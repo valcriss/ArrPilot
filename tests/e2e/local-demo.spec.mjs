@@ -182,6 +182,29 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "/demo/sonarr-east/media",
     );
     await expect(settings.getByText("Type observé : inconnu")).toBeVisible();
+    await settings
+      .getByRole("checkbox", { name: "Récapituler la demande" })
+      .check();
+    const reviewSeasons = settings.getByRole("textbox", {
+      name: "Numéros des saisons à récapituler",
+    });
+    await expect(reviewSeasons).toHaveValue("");
+    await settings
+      .getByRole("button", { name: "Prévisualiser", exact: true })
+      .click();
+    await expect(settings.getByRole("status")).toContainText(
+      "Choix manquants : Saisons.",
+    );
+    await reviewSeasons.fill("2,1");
+    await settings
+      .getByRole("button", { name: "Prévisualiser", exact: true })
+      .click();
+    await expect(settings.getByRole("status")).toContainText(
+      "Saisons retenues : S01, S02.",
+    );
+    await expect(settings.getByRole("status")).toContainText(
+      "Aucune capacité réelle vérifiée.",
+    );
     await page
       .getByRole("button", { name: "Choisir des épisodes précis" })
       .click();
@@ -940,6 +963,42 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(
       (await mcp("tools/call", settingsCall, 641)).result.structuredContent,
     ).toEqual(settingsPreview);
+    const reviewUrl =
+      settingsUrl.replace("folderId=99", "folderId=31") +
+      "&reviewSeasons=%5B2%2C1%5D";
+    const reviewCall = {
+      ...settingsCall,
+      arguments: {
+        ...settingsCall.arguments,
+        folderId: 31,
+        reviewSeasons: [2, 1],
+      },
+    };
+    const combinedReview = await (await page.request.get(reviewUrl)).json();
+    expect(combinedReview.review).toEqual({
+      observed: { observation: "observed", seasons: [0, 1, 2] },
+      seasons: [1, 2],
+      state: "consultative",
+      missing: [],
+      capability: "not-verified",
+    });
+    expect(
+      (await mcp("tools/call", reviewCall, 643)).result.structuredContent,
+    ).toEqual(combinedReview);
+    expect(
+      (
+        await (
+          await page.request.get(
+            reviewUrl.replace("%5B2%2C1%5D", "%5B2%2C18%5D"),
+          )
+        ).json()
+      ).review,
+    ).toMatchObject({ seasons: null, state: "not-observed" });
+    expect(
+      (
+        await page.request.get(reviewUrl.replace("%5B2%2C1%5D", "%5B"))
+      ).status(),
+    ).toBe(400);
     expect(
       (
         await page.request.get(
@@ -2078,6 +2137,11 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect((await observed.get(exactSeries)).status()).toBe(404);
     expect((await observed.get(exactPreview)).status()).toBe(404);
     expect((await observed.get(noFutureUrl)).status()).toBe(404);
+    expect((await observed.get(reviewUrl)).status()).toBe(404);
+    expect(
+      (await mcp("tools/call", reviewCall, 644, observer.mcpToken)).result
+        .isError,
+    ).toBe(true);
     expect((await observed.get(settingsUrl)).status()).toBe(404);
     expect((await observed.get(searchExactUrl)).status()).toBe(404);
     expect(
