@@ -1044,7 +1044,7 @@ export function createDemoSeriesMcpHandler(
         "preview_demo_series_settings",
         {
           description:
-            "Read profiles and root folders for the exact authorized Sonarr fixture copy. Optional explicit seriesType (standard, anime, daily), profileId and folderId are previewed without defaults. Current series type was not observed. Never applies settings.",
+            "Read profiles and root folders for the exact authorized Sonarr fixture copy. Optional explicit seriesType (standard, anime, daily), profileId and folderId are previewed without defaults. Current series type was not observed. Optional reviewSeasons (an exact observed selection, or [] to show missing choices) combines these checks in a consultative review. The series is already observed in this fixture; no real capability is verified. Never applies settings.",
           inputSchema: demoSeriesSettingsInput,
           outputSchema: demoSeriesSettingsOutput,
           annotations: {
@@ -1053,11 +1053,18 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async ({ seriesType, profileId, folderId, ...selection }) => {
+        async ({
+          seriesType,
+          profileId,
+          folderId,
+          reviewSeasons,
+          ...selection
+        }) => {
           const result = await readSeriesSettings(selection, {
             seriesType,
             profileId,
             folderId,
+            reviewSeasons,
           });
           return result === null
             ? unavailable()

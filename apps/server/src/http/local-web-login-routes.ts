@@ -1282,8 +1282,17 @@ export function createLocalWebLoginRoutes(
             (data.folderId !== undefined && !nativeId.test(data.folderId))
           )
             return reply(response, 400);
+          let reviewSeasons: unknown;
+          if (data.reviewSeasons !== undefined) {
+            try {
+              reviewSeasons = JSON.parse(data.reviewSeasons) as unknown;
+            } catch {
+              return reply(response, 400);
+            }
+          }
           const input = demoSeriesSettingsInput.safeParse({
             ...data,
+            reviewSeasons,
             seriesId: Number(data.seriesId),
             year: Number(data.year),
             profileId:
@@ -1292,11 +1301,18 @@ export function createLocalWebLoginRoutes(
               data.folderId === undefined ? undefined : Number(data.folderId),
           });
           if (!input.success) return reply(response, 400);
-          const { seriesType, profileId, folderId, ...selection } = input.data;
+          const {
+            seriesType,
+            profileId,
+            folderId,
+            reviewSeasons: chosenSeasons,
+            ...selection
+          } = input.data;
           const result = await readSeriesSettings(session.userId, selection, {
             seriesType,
             profileId,
             folderId,
+            reviewSeasons: chosenSeasons,
           });
           if (response.destroyed) return;
           const confirmed = await resolveSession(token);

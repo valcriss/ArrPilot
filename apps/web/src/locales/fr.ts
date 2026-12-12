@@ -109,6 +109,19 @@ export default {
   demoFutureScopePreview:
     "Intention : {{title}}. Capacité Sonarr non vérifiée. Aucun suivi ne sera activé.",
   demoSeriesSettingsOpen: "Réglages Sonarr",
+  demoSeriesReviewToggle: "Récapituler la demande",
+  demoSeriesReviewSeasonInput: "Numéros des saisons à récapituler",
+  demoSeriesReviewIdentity:
+    "{{title}} ({{year}}) · {{source}} · déjà observée dans la démo",
+  demoSeriesReviewMissingSeasons: "Saisons",
+  demoSeriesReviewMissing: "Choix manquants : {{title}}.",
+  demoSeriesReviewConsultative:
+    "Les choix correspondent aux données observées. Aucune capacité réelle vérifiée.",
+  demoSeriesReviewNeedsInput: "Récapitulatif incomplet.",
+  demoSeriesReviewNotObserved:
+    "Une saison ou un réglage demandé n’est pas observé.",
+  demoSeriesReviewUnavailable:
+    "Impossible de vérifier les saisons ou les réglages de cette copie.",
   demoSeriesSettingsForm: "Prévisualiser les réglages Sonarr",
   demoSeriesSettingsType: "Type demandé",
   demoSeriesSettingsObserved: "Type observé : inconnu",

@@ -2,6 +2,7 @@ import {
   exactDemoSeriesStatus,
   previewDemoSeriesSettings,
   type DemoSeriesSelection,
+  type DemoSeriesSeasons,
   type DemoLibraryResult,
   type DemoSeriesSettingsChoice,
 } from "@arrpilot/core";
@@ -10,6 +11,10 @@ import { projectArrDefaultReferences } from "./arr-default-references.js";
 export function createDemoSeriesSettings(
   readLibrary: (userId: string) => Promise<DemoLibraryResult | null>,
   readReferences: (source: string) => Promise<unknown>,
+  readSeasons?: (
+    userId: string,
+    selection: DemoSeriesSelection,
+  ) => Promise<DemoSeriesSeasons | null>,
 ) {
   return async (
     userId: string,
@@ -28,6 +33,11 @@ export function createDemoSeriesSettings(
     const refs = projectArrDefaultReferences(
       await readReferences(source).catch(() => null),
     );
+    const observed =
+      choice.reviewSeasons === undefined
+        ? undefined
+        : await readSeasons?.(userId, selection);
+    if (observed === null) return null;
     // The local read lease remains serial. Recheck exact identity and grants
     // after the internal, strictly fixture-only reference read.
     if (!(await visible())) return null;
@@ -44,6 +54,7 @@ export function createDemoSeriesSettings(
             folders: refs.folders.map(({ id, path }) => ({ id, label: path })),
           },
       choice,
+      observed,
     );
   };
 }

@@ -107,6 +107,19 @@ export default {
   demoFutureScopePreview:
     "Intent: {{title}}. Sonarr capability not verified. Monitoring will not be enabled.",
   demoSeriesSettingsOpen: "Sonarr settings",
+  demoSeriesReviewToggle: "Review the request",
+  demoSeriesReviewSeasonInput: "Season numbers to review",
+  demoSeriesReviewIdentity:
+    "{{title}} ({{year}}) · {{source}} · already observed in the demo",
+  demoSeriesReviewMissingSeasons: "Seasons",
+  demoSeriesReviewMissing: "Missing choices: {{title}}.",
+  demoSeriesReviewConsultative:
+    "Choices match the observed data. No real capability verified.",
+  demoSeriesReviewNeedsInput: "The review is incomplete.",
+  demoSeriesReviewNotObserved:
+    "A requested season or setting was not observed.",
+  demoSeriesReviewUnavailable:
+    "Could not verify the seasons or settings for this copy.",
   demoSeriesSettingsForm: "Preview Sonarr settings",
   demoSeriesSettingsType: "Requested type",
   demoSeriesSettingsObserved: "Observed type: unknown",

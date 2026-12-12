@@ -14,6 +14,8 @@ import {
   demoSourceIdPattern,
   demoSeriesTypes,
   demoSeriesSettingStates,
+  demoSeriesReviewStates,
+  demoSeriesReviewFields,
   maxDemoSeasonChoice,
 } from "@arrpilot/core";
 import { z } from "zod/v4";
@@ -172,6 +174,11 @@ export const demoSeriesSettingsInput = demoSeriesSelectionSchema.extend({
   seriesType: z.enum(demoSeriesTypes).optional(),
   profileId: demoSettingId.optional(),
   folderId: demoSettingId.optional(),
+  reviewSeasons: z
+    .array(z.int().min(0).max(9999))
+    .max(maxDemoSeasonChoice)
+    .refine((seasons) => new Set(seasons).size === seasons.length)
+    .optional(),
 });
 export const demoSeriesSettingsOutput = z.strictObject({
   source: z.string().regex(demoSourceIdPattern),
@@ -200,4 +207,18 @@ export const demoSeriesSettingsOutput = z.strictObject({
     .nullable(),
   profile: z.enum(demoSeriesSettingStates),
   folder: z.enum(demoSeriesSettingStates),
+  review: z
+    .strictObject({
+      observed: demoSeriesSeasonsSchema,
+      seasons: z
+        .array(z.int().min(0).max(9999))
+        .max(maxDemoSeasonChoice)
+        .nullable(),
+      missing: z
+        .array(z.enum(demoSeriesReviewFields))
+        .max(demoSeriesReviewFields.length),
+      state: z.enum(demoSeriesReviewStates),
+      capability: z.literal("not-verified"),
+    })
+    .optional(),
 });

@@ -889,6 +889,7 @@ async function serveFixture({
     const readSeriesSettings = createDemoSeriesSettings(
       access.libraryFor,
       statusFixture.destinationReferences,
+      access.seriesSeasonsFor,
     );
     login = createPrivateWebLogin(lease, vault.open);
     for (const [role, userId] of [

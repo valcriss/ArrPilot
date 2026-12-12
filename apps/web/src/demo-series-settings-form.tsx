@@ -1,5 +1,7 @@
 import {
   demoSeriesTypes,
+  readExactDemoSeasonNumbers,
+  type DemoSeriesReviewField,
   type DemoSeriesType,
   type DemoSeriesSettingsChoice,
   type DemoSeriesSettingsPreview,
@@ -16,6 +18,23 @@ const typeLabels = {
   daily: "demoSeriesSettingsDaily",
 } satisfies Record<DemoSeriesType, Message>;
 
+const missingLabels = {
+  seasons: "demoSeriesReviewMissingSeasons",
+  type: "demoSeriesSettingsType",
+  profile: "demoDestinationSettingProfile",
+  folder: "demoDestinationSettingFolder",
+} satisfies Record<DemoSeriesReviewField, Message>;
+
+const reviewStatus = {
+  consultative: "demoSeriesReviewConsultative",
+  "needs-input": "demoSeriesReviewNeedsInput",
+  "not-observed": "demoSeriesReviewNotObserved",
+  unavailable: "demoSeriesReviewUnavailable",
+} satisfies Record<
+  NonNullable<DemoSeriesSettingsPreview["review"]>["state"],
+  Message
+>;
+
 export function DemoSeriesSettingsForm({
   t,
   selection,
@@ -28,6 +47,8 @@ export function DemoSeriesSettingsForm({
   const [seriesType, setType] = useState<DemoSeriesType>();
   const [profileId, setProfile] = useState<number>();
   const [folderId, setFolder] = useState<number>();
+  const [reviewRequested, setReviewRequested] = useState(false);
+  const [rawSeasons, setRawSeasons] = useState("");
   const [request, setRequest] = useState<DemoSeriesSettingsChoice>({});
   const [record, setRecord] = useState<{
     request: DemoSeriesSettingsChoice;
@@ -36,10 +57,13 @@ export function DemoSeriesSettingsForm({
   const [showPreview, setShowPreview] = useState(false);
   const pending = record?.request !== request;
   const catalogue = record?.value.catalogue;
-  const choiceReady =
-    seriesType !== undefined ||
-    profileId !== undefined ||
-    folderId !== undefined;
+  const reviewSeasons =
+    rawSeasons.trim() === "" ? [] : readExactDemoSeasonNumbers(rawSeasons);
+  const choiceReady = reviewRequested
+    ? reviewSeasons !== null
+    : seriesType !== undefined ||
+      profileId !== undefined ||
+      folderId !== undefined;
   useEffect(() => {
     const controller = new AbortController();
     void fetchDemoSeriesSettings(selection, controller.signal, request).then(
@@ -92,7 +116,14 @@ export function DemoSeriesSettingsForm({
         event.preventDefault();
         if (pending || !choiceReady) return;
         setShowPreview(true);
-        setRequest({ seriesType, profileId, folderId });
+        setRequest({
+          seriesType,
+          profileId,
+          folderId,
+          reviewSeasons: reviewRequested
+            ? (reviewSeasons ?? undefined)
+            : undefined,
+        });
       }}
     >
       <p>{t("demoSeriesSettingsObserved")}</p>
@@ -128,6 +159,34 @@ export function DemoSeriesSettingsForm({
         folderId,
         setFolder,
       )}
+      <label>
+        <input
+          type="checkbox"
+          checked={reviewRequested}
+          disabled={pending}
+          onChange={(event) => {
+            setReviewRequested(event.target.checked);
+            setShowPreview(false);
+          }}
+        />{" "}
+        {t("demoSeriesReviewToggle")}
+      </label>
+      {reviewRequested && (
+        <label>
+          {t("demoSeriesReviewSeasonInput")}{" "}
+          <input
+            value={rawSeasons}
+            disabled={pending}
+            placeholder="1, 2"
+            maxLength={200}
+            aria-invalid={reviewSeasons === null}
+            onChange={(event) => {
+              setRawSeasons(event.target.value);
+              setShowPreview(false);
+            }}
+          />
+        </label>
+      )}
       <button type="submit" disabled={pending || !choiceReady}>
         {t("demoSeasonScopeSubmit")}
       </button>
@@ -153,6 +212,30 @@ export function DemoSeriesSettingsForm({
           {(value.profile === "not-observed" ||
             value.folder === "not-observed") && (
             <p>{t("demoSeriesSettingsUnknown")}</p>
+          )}
+          {value.review !== undefined && (
+            <>
+              <p>{t("demoSeriesReviewIdentity", selection)}</p>
+              {value.review.seasons !== null && (
+                <p>
+                  {t("demoEpisodeMonitoringSeasonsSelected", {
+                    episodes: value.review.seasons
+                      .map((number) => "S" + String(number).padStart(2, "0"))
+                      .join(", "),
+                  })}
+                </p>
+              )}
+              {value.review.missing.length > 0 && (
+                <p>
+                  {t("demoSeriesReviewMissing", {
+                    title: value.review.missing
+                      .map((field) => t(missingLabels[field]))
+                      .join(", "),
+                  })}
+                </p>
+              )}
+              <p>{t(reviewStatus[value.review.state])}</p>
+            </>
           )}
           <p>{t("demoSeriesSettingsNoWrite")}</p>
         </div>

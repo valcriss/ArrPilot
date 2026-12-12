@@ -80,3 +80,46 @@ test("rechecking the grant after a reference read hides revoked choices", async 
     folder: "not-requested",
   });
 });
+
+test("the review reads seasons for the exact selection and rechecks access last", async () => {
+  const readSeasons = vi.fn(async () => ({
+    observation: "observed" as const,
+    seasons: [0, 2],
+  }));
+  const scope = vi.fn(async () => accessible);
+  const review = createDemoSeriesSettings(
+    scope,
+    async () => references,
+    readSeasons,
+  );
+  const choice = {
+    seriesType: "daily",
+    profileId: 11,
+    folderId: 31,
+    reviewSeasons: [2],
+  } as const;
+  expect(await review("local", selection, choice)).toMatchObject({
+    review: { state: "consultative", seasons: [2], capability: "not-verified" },
+  });
+  expect(readSeasons).toHaveBeenCalledExactlyOnceWith("local", selection);
+  expect(scope.mock.invocationCallOrder[1]).toBeGreaterThan(
+    readSeasons.mock.invocationCallOrder[0]!,
+  );
+  const revoked = createDemoSeriesSettings(
+    vi
+      .fn()
+      .mockResolvedValueOnce(accessible)
+      .mockResolvedValueOnce({ sources: [] }),
+    async () => references,
+    readSeasons,
+  );
+  expect(await revoked("local", selection, choice)).toBeNull();
+  const noCopy = createDemoSeriesSettings(
+    scope,
+    async () => references,
+    async () => null,
+  );
+  expect(await noCopy("local", selection, choice)).toBeNull();
+  await review("local", selection, {});
+  expect(readSeasons).toHaveBeenCalledTimes(2);
+});
