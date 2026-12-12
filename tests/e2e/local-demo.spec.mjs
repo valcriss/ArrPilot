@@ -994,6 +994,35 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ]),
     );
     await expect(page.getByText("sonarr-offline")).toHaveCount(0);
+    const openMonitoring = page.getByText("Ouvrir le bilan du suivi", {
+      exact: true,
+    });
+    await openMonitoring.click();
+    const monitoringPanel = page.getByRole("region", {
+      name: "Bilan du suivi par source",
+    });
+    const mainMonitoring = monitoringPanel.getByRole("article", {
+      name: "sonarr-main",
+    });
+    await expect(mainMonitoring).toContainText("Épisodes effectivement suivis");
+    const { episodes: mainEpisodes } = summary.sources.find(
+      ({ id }) => id === "sonarr-main",
+    );
+    await expect(mainMonitoring.locator("dd").last()).toHaveText(
+      String(mainEpisodes.counts.effective),
+    );
+    const offlineMonitoring = monitoringPanel.getByRole("article", {
+      name: "sonarr-offline",
+    });
+    await expect(offlineMonitoring).toContainText("Source indisponible.");
+    await expect(offlineMonitoring.locator("dd")).toHaveCount(0);
+    await page.getByRole("combobox", { name: "Langue" }).selectOption("en");
+    await expect(
+      page.getByRole("region", { name: "Monitoring summary by source" }),
+    ).toContainText("Source unavailable.");
+    await page.getByRole("combobox", { name: "Language" }).selectOption("fr");
+    await openMonitoring.click();
+    await expect(monitoringPanel).toHaveCount(0);
 
     const firstSearch = await page.request.get(
       searchPath + "?kind=sonarr&limit=1",
@@ -2432,7 +2461,41 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(observerBatch.getByRole("listitem")).toContainText(
       "Les Archives de l’Est",
     );
+    await observerPage
+      .getByText("Ouvrir le bilan du suivi", { exact: true })
+      .click();
+    const observerMonitoring = observerPage.getByRole("region", {
+      name: "Bilan du suivi par source",
+    });
+    const eastMonitoring = observerMonitoring.getByRole("article", {
+      name: "sonarr-east",
+    });
+    await expect(eastMonitoring).toBeVisible();
     await updateAccess("Sonarr Est", false);
+    let releaseRefresh;
+    const waitForRefresh = new Promise((resolve) => {
+      releaseRefresh = resolve;
+    });
+    await observerPage.route(monitoringPath, async (route) => {
+      await waitForRefresh;
+      await route.continue();
+    });
+    try {
+      await observerMonitoring
+        .getByRole("button", { name: "Actualiser le bilan" })
+        .click();
+      await expect(observerMonitoring.getByRole("status")).toHaveText(
+        "Chargement du bilan…",
+      );
+      await expect(eastMonitoring).toHaveCount(0);
+    } finally {
+      releaseRefresh();
+    }
+    await expect(
+      observerMonitoring.getByRole("article", { name: "radarr-main" }),
+    ).toBeVisible();
+    await expect(eastMonitoring).toHaveCount(0);
+    await observerPage.unroute(monitoringPath);
     const restrictedMonitoring = await observed.get(monitoringPath);
     expect(restrictedMonitoring.status()).toBe(200);
     const restrictedSummary = await restrictedMonitoring.json();

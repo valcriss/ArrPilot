@@ -65,3 +65,8 @@ Un épisode configuré comme suivi n’est effectivement suivi que si la série 
 aussi. L’état partiel signale qu’au moins une série n’a pas de preuve exploitable ;
 si aucune n’en a, les compteurs d’épisodes sont absents (`null`). Les copies de
 sources différentes sont comptées séparément. Aucune opération n’est lancée.
+
+Dans le catalogue local (Films ou Séries), **Ouvrir le bilan du suivi** affiche
+ces compteurs pour toutes les sources autorisées, indépendamment des filtres du
+catalogue. **Actualiser le bilan** écarte les résultats précédents avant de relire
+les droits et les observations ; fermer le panneau annule la lecture en cours.

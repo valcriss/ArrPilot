@@ -1,4 +1,29 @@
 export default {
+  demoMonitoringOpen: "Ouvrir le bilan du suivi",
+  demoMonitoringTitle: "Bilan du suivi par source",
+  demoMonitoringNote:
+    "Sources de démonstration autorisées, tous filtres du catalogue confondus. Lecture seule.",
+  demoMonitoringRefresh: "Actualiser le bilan",
+  demoMonitoringLoading: "Chargement du bilan…",
+  demoMonitoringError: "Impossible de lire le bilan du suivi.",
+  demoMonitoringNoSources: "Aucune source autorisée.",
+  demoMonitoringSourceUnavailable: "Source indisponible.",
+  demoMonitoringSourceEmpty: "Catalogue vide.",
+  demoMonitoringSeriesOn: "Séries suivies",
+  demoMonitoringSeriesOff: "Séries non suivies",
+  demoMonitoringFilmsOn: "Films suivis",
+  demoMonitoringFilmsOff: "Films non suivis",
+  demoMonitoringEpisodeScope:
+    "Positions observées uniquement, spéciaux compris.",
+  demoMonitoringEpisodesEmpty: "Aucun épisode observé dans cette source.",
+  demoMonitoringEpisodesPartial:
+    "Bilan partiel : séries sans données d’épisodes : {{value}}.",
+  demoMonitoringEpisodesUnavailable: "Données d’épisodes indisponibles.",
+  demoMonitoringEpisodesObserved: "Épisodes observés",
+  demoMonitoringEpisodesConfigured: "Épisodes marqués comme suivis",
+  demoMonitoringEpisodesEffective:
+    "Épisodes effectivement suivis (série également suivie)",
+
   arrDraftSettings: "Configurer une instance",
   radarrFixtureTitle: "Films Radarr de démonstration",
   radarrFixtureIntro: "Consulte les films de test en lecture seule.",
