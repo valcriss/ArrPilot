@@ -1,6 +1,8 @@
 import {
   demoSeriesPausePhases,
   validDemoSeriesPauseDays,
+  validDemoPauseEpisodeSelection,
+  maxDemoEpisodeChoice,
 } from "@arrpilot/core";
 import { z } from "zod/v4";
 import { demoSeriesSelectionSchema } from "./demo-series-seasons-schema.js";
@@ -11,6 +13,17 @@ export const demoSeriesPauseInput = demoSeriesSelectionSchema
     endsOn: z.iso.date(),
     simulatedDay: z.iso.date(),
     expectedMonitored: z.boolean(),
+    restoreWhenFilesPresent: z
+      .array(
+        z.strictObject({
+          season: z.int().min(0).max(9999),
+          episode: z.int().min(1).max(9999),
+        }),
+      )
+      .min(1)
+      .max(maxDemoEpisodeChoice)
+      .refine(validDemoPauseEpisodeSelection)
+      .optional(),
   })
   .refine(validDemoSeriesPauseDays);
 
@@ -23,4 +36,5 @@ export const demoSeriesPauseOutput = z.discriminatedUnion("state", [
   }),
   z.strictObject({ state: z.literal("conflict") }),
   z.strictObject({ state: z.literal("unavailable") }),
+  z.strictObject({ state: z.literal("unknown-episode") }),
 ]);

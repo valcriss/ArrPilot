@@ -379,6 +379,7 @@ export {
   demoSeriesPausePath,
   demoSeriesPausePhases,
   validDemoSeriesPauseDays,
+  validDemoPauseEpisodeSelection,
   projectDemoSeriesPause,
   readDemoSeriesPauseResult,
   type DemoSeriesPauseChoice,

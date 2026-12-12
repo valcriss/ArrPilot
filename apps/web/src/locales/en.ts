@@ -1,4 +1,16 @@
 export default {
+  demoPauseFilesPresent:
+    "Simulated restoration: all selected episodes have files.",
+  demoPauseWaitingForFiles:
+    "Waiting: at least one selected episode is missing a file.",
+  demoPauseEpisodesChanged:
+    "A selected episode is no longer in the observed catalogue. Restoration cannot be simulated.",
+  demoPauseNoEpisodes: "No observed episodes can be selected.",
+  demoPauseFileScope:
+    "Only checked episodes count. This simulation checks neither the whole season nor file quality.",
+  demoPauseChooseEpisodes: "Episodes that must have files",
+  demoPauseRequireFiles: "Wait for files before restoring monitoring",
+  demoPauseEarliestReview: "First day to check",
   demoPauseOpen: "Simulate a monitoring pause",
   demoPauseIntro:
     "Read only. Choose three UTC dates. No pause is scheduled or applied.",

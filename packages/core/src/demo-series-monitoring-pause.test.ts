@@ -123,3 +123,164 @@ test("rejects invalid dates, contradictions, ambiguous or inaccessible copies an
   ])
     expect(readDemoSeriesPauseResult(invalid, request)).toBeNull();
 });
+
+const episodeWithFile = {
+  season: 1,
+  episode: 6,
+  nativeId: 16,
+  monitored: false,
+  hasFile: true,
+};
+const episodeMissing = {
+  season: 1,
+  episode: 5,
+  nativeId: 15,
+  monitored: true,
+  hasFile: false,
+};
+const specialWithFile = {
+  ...episodeWithFile,
+  season: 0,
+  episode: 1,
+  nativeId: 1,
+};
+const position = ({ season, episode }: typeof episodeWithFile) => ({
+  season,
+  episode,
+});
+const conditionalRequest = {
+  ...selection,
+  ...choice,
+  simulatedDay: choice.endsOn,
+  restoreWhenFilesPresent: [position(episodeWithFile)],
+};
+function withEpisodes(
+  episodes: (typeof episodeWithFile)[],
+  monitored = true,
+): DemoSeriesSnapshot {
+  const clean = snapshot(monitored);
+  return {
+    ...clean,
+    copies: [
+      {
+        source,
+        kind: "sonarr",
+        media: { ...series, monitored },
+        episodeEvidence: episodes,
+      },
+    ],
+  };
+}
+
+test("only checks affirmative file evidence for exactly the requested episodes after the earliest review day", () => {
+  const original = withEpisodes([
+    episodeMissing,
+    episodeWithFile,
+    specialWithFile,
+  ]);
+  const restored = projectDemoSeriesPause(original, {
+    ...conditionalRequest,
+    restoreWhenFilesPresent: [
+      position(specialWithFile),
+      position(episodeWithFile),
+    ],
+  });
+  expect(restored).toEqual({
+    state: "preview",
+    phase: "restored",
+    observedMonitored: true,
+    simulatedMonitored: true,
+  });
+  const waitingRequest = {
+    ...conditionalRequest,
+    restoreWhenFilesPresent: [
+      position(episodeMissing),
+      position(episodeWithFile),
+    ],
+  };
+  const waiting = projectDemoSeriesPause(original, waitingRequest);
+  expect(waiting).toEqual({
+    state: "preview",
+    phase: "waiting-for-files",
+    observedMonitored: true,
+    simulatedMonitored: false,
+  });
+  expect(readDemoSeriesPauseResult(waiting, waitingRequest)).toEqual(waiting);
+  expect(
+    readDemoSeriesPauseResult(waiting, {
+      ...choice,
+      simulatedDay: choice.endsOn,
+    }),
+  ).toBeNull();
+  expect(
+    readDemoSeriesPauseResult(waiting, {
+      ...waitingRequest,
+      simulatedDay: choice.startsOn,
+    }),
+  ).toBeNull();
+  expect(
+    projectDemoSeriesPause(original, {
+      ...waitingRequest,
+      simulatedDay: choice.startsOn,
+    }),
+  ).toMatchObject({ phase: "paused" });
+  expect(
+    projectDemoSeriesPause(withEpisodes([episodeWithFile], false), {
+      ...conditionalRequest,
+      expectedMonitored: false,
+    }),
+  ).toMatchObject({ phase: "restored", simulatedMonitored: false });
+  expect(original).toEqual(
+    withEpisodes([episodeMissing, episodeWithFile, specialWithFile]),
+  );
+});
+
+test("unknown, unavailable, malformed and stale evidence never creates a simulated next state", () => {
+  const unknown = { state: "unknown-episode" };
+  expect(projectDemoSeriesPause(withEpisodes([]), conditionalRequest)).toEqual(
+    unknown,
+  );
+  expect(
+    projectDemoSeriesPause(withEpisodes([episodeMissing]), {
+      ...conditionalRequest,
+      restoreWhenFilesPresent: [
+        position(episodeWithFile),
+        position(episodeMissing),
+      ],
+    }),
+  ).toEqual(unknown);
+  expect(readDemoSeriesPauseResult(unknown, conditionalRequest)).toEqual(
+    unknown,
+  );
+  expect(readDemoSeriesPauseResult(unknown, choice)).toBeNull();
+  for (const snapshotWithoutProof of [
+    snapshot(),
+    withEpisodes([episodeWithFile, { ...episodeWithFile, hasFile: false }]),
+    withEpisodes([
+      { ...episodeWithFile, hasFile: undefined as unknown as boolean },
+    ]),
+  ]) {
+    expect(
+      projectDemoSeriesPause(snapshotWithoutProof, conditionalRequest),
+    ).toEqual({ state: "unavailable" });
+  }
+  expect(
+    projectDemoSeriesPause(
+      withEpisodes([episodeWithFile], false),
+      conditionalRequest,
+    ),
+  ).toEqual({ state: "conflict" });
+  for (const restoreWhenFilesPresent of [
+    [],
+    [position(episodeWithFile), position(episodeWithFile)],
+    [{ season: -1, episode: 1 }],
+    [{ season: 1, episode: 0 }],
+  ]) {
+    expect(
+      projectDemoSeriesPause(snapshot(), {
+        ...conditionalRequest,
+        restoreWhenFilesPresent,
+      }),
+    ).toBeNull();
+  }
+});

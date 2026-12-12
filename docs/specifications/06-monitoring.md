@@ -38,3 +38,7 @@
 - **AC-06-02** — Horloge simulée : règle temporaire, condition complétude/qualité, arrêt/redémarrage, règle suspendue après conflit ou révocation.
 - **AC-06-03** — Annulation valide, refus après conflit ou expiration, aucun effet sur fichiers ou téléchargements.
 - **AC-06-04** — Groupe avec plusieurs instances et droits distincts, résultat partiel et audit.
+
+### Démonstration locale, sans automatisation
+
+L’aperçu Web et MCP de la pause peut attendre la présence des fichiers de positions d’épisode explicitement choisies sur une copie Sonarr fictive. La date de restauration devient alors le premier jour où la condition est évaluée dans la simulation. L’aperçu prend l’observation disponible au moment de la demande, pas une prévision de l’état des fichiers à la date simulée. Une absence de fichier observée maintient la pause simulée ; une position inconnue, une preuve non accessible ou un état de suivi contradictoire ne produit aucun état simulé. Lorsque tous les fichiers choisis sont observés, la simulation rétablit uniquement le drapeau initial, y compris s’il était désactivé. L’aperçu ne conclut ni à la complétude d’une saison ni à la qualité des fichiers et ne crée ni règle, ni tâche, ni téléchargement.

@@ -205,6 +205,32 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     await expect(pauseForm.getByRole("status")).toContainText(
       "Suivi simulé : Suivie",
     );
+    await pauseForm
+      .getByRole("checkbox", {
+        name: "Attendre la présence des fichiers avant la reprise",
+      })
+      .check();
+    await expect(pauseSubmit).toBeDisabled();
+    const availableEpisode = pauseForm.getByRole("checkbox", {
+      name: "S01E06",
+      exact: true,
+    });
+    const missingEpisode = pauseForm.getByRole("checkbox", {
+      name: "S01E05",
+      exact: true,
+    });
+    await availableEpisode.check();
+    await missingEpisode.check();
+    await pauseSubmit.click();
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Attente : il manque un fichier pour au moins un épisode choisi.",
+    );
+    await missingEpisode.uncheck();
+    await expect(pauseForm.getByRole("status")).toHaveCount(0);
+    await pauseSubmit.click();
+    await expect(pauseForm.getByRole("status")).toContainText(
+      "Reprise simulée : les fichiers de tous les épisodes choisis sont présents.",
+    );
     await openPause.click();
     await page
       .getByRole("button", { name: "Réglages Sonarr", exact: true })
@@ -673,6 +699,38 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
         })
       ).status(),
     ).toBe(400);
+
+    const conditionalPause = {
+      ...pauseRequest,
+      simulatedDay: pauseRequest.endsOn,
+      restoreWhenFilesPresent: [
+        { season: 1, episode: 6 },
+        { season: 1, episode: 5 },
+      ],
+    };
+    const [conditionWeb, conditionMcp] = await Promise.all([
+      page.request.post(pauseUrl, {
+        headers: pauseHeaders,
+        data: conditionalPause,
+      }),
+      mcp("tools/call", pauseTool(conditionalPause), 584),
+    ]);
+    expect(conditionWeb.status()).toBe(200);
+    const condition = await conditionWeb.json();
+    expect(condition).toEqual({ ...paused, phase: "waiting-for-files" });
+    expect(conditionMcp.result.structuredContent).toEqual(condition);
+    expect(
+      (
+        await mcp(
+          "tools/call",
+          pauseTool({
+            ...conditionalPause,
+            restoreWhenFilesPresent: [{ season: 1, episode: 111 }],
+          }),
+          585,
+        )
+      ).result.structuredContent,
+    ).toEqual({ state: "unknown-episode" });
 
     await page.getByRole("button", { name: "Films", exact: true }).click();
     await expect(
