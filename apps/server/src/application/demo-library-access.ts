@@ -3,6 +3,8 @@ import {
   summarizeDemoWorks,
   summarizeDemoMonitoring,
   projectDemoMonitoringEvidence,
+  projectDemoSeriesPause,
+  type DemoSeriesPauseRequest,
   projectDemoSeriesSeasons,
   projectDemoSeriesEpisodes,
   type DemoEpisodePosition,
@@ -96,6 +98,12 @@ export function createDemoLibraryAccess({
   return {
     libraryFor,
     observationFor,
+    async seriesPauseFor(userId: string, request: DemoSeriesPauseRequest) {
+      const observation = await observationFor(userId);
+      return observation === null
+        ? null
+        : projectDemoSeriesPause(observation, request);
+    },
     async monitoringEvidenceFor(userId: string, source: string) {
       const observation = await observationFor(userId);
       return observation === null

@@ -879,3 +879,15 @@ select {
 .demo-monitoring-evidence span {
   display: block;
 }
+
+.demo-monitoring-pause {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  padding-block-end: 0.75rem;
+}
+
+.demo-monitoring-pause input {
+  display: block;
+  max-inline-size: 100%;
+}

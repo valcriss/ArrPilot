@@ -1,4 +1,21 @@
 export default {
+  demoPauseOpen: "Simuler une pause du suivi",
+  demoPauseIntro:
+    "Lecture seule. Choisis trois dates UTC ; aucune pause n’est programmée ni appliquée.",
+  demoPauseStarts: "Début de la pause",
+  demoPauseEnds: "Jour de restauration",
+  demoPauseDay: "Jour simulé",
+  demoPauseSubmit: "Voir la simulation",
+  demoPauseUnavailable:
+    "Impossible de vérifier le suivi actuel de cette série.",
+  demoPauseConflict:
+    "Le suivi actuel a changé depuis la sélection. Resélectionne la série.",
+  demoPauseBefore: "Avant la pause simulée.",
+  demoPauseDuring: "Pendant la pause simulée.",
+  demoPauseAfter: "À partir de la restauration simulée.",
+  demoPauseObserved: "Suivi observé : {{title}}",
+  demoPauseSimulated: "Suivi simulé : {{title}}",
+
   demoMonitoringAiringTitle:
     "Épisodes sans fichier et non suivis, à date de diffusion passée",
   demoMonitoringAiringNote:

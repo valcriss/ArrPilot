@@ -1,4 +1,12 @@
 import {
+  demoSeriesPauseInput,
+  demoSeriesPauseOutput,
+} from "./demo-series-pause-schema.js";
+import type {
+  DemoSeriesPauseRequest,
+  DemoSeriesPauseResult,
+} from "@arrpilot/core";
+import {
   demoSeriesBatchReviewInput,
   demoSeriesBatchReviewOutput,
   demoSeriesEpisodeInput,
@@ -760,6 +768,9 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readSeriesPause?: (
+      request: DemoSeriesPauseRequest,
+    ) => Promise<DemoSeriesPauseResult | null>;
     readMonitoringEvidence?: (
       source: string,
     ) => Promise<DemoMonitoringEvidence | null>;
@@ -812,6 +823,32 @@ export function createDemoSeriesMcpHandler(
         };
       },
     );
+    const readSeriesPause = fixtureCapabilities?.readSeriesPause;
+    if (readSeriesPause) {
+      server.registerTool(
+        "preview_demo_series_pause",
+        {
+          description:
+            "Stateless preview for one exact authorized fictional Sonarr copy. Choose the inclusive UTC pause day, exclusive restore day and simulated day; distinguish observed from simulated monitoring. Never saves, schedules, changes settings or searches.",
+          inputSchema: demoSeriesPauseInput,
+          outputSchema: demoSeriesPauseOutput,
+          annotations: {
+            title: "Simulate a temporary series monitoring pause",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await readSeriesPause(args);
+          if (preview === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
+          };
+        },
+      );
+    }
     const readMonitoringEvidence = fixtureCapabilities?.readMonitoringEvidence;
     if (readMonitoringEvidence) {
       server.registerTool(
