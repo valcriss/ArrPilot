@@ -489,3 +489,24 @@ Il n’y a ni restauration en place ni retour arrière automatique.
 `rehearse-upgrade` is an offline test only. It preserves a separately
 verified private copy with the old schema, migrates disposable scratch data,
 and never publishes or starts the migrated database.
+
+#### Espace à prévoir
+
+Avec les deux mêmes volumes de test, remplace `rehearse-upgrade` par
+`plan-upgrade-space` pour voir l’espace disponible avant de lancer
+l’essai. Le JSON donne la taille logique SQLite, le minimum estimé et les
+octets disponibles sur le volume d’archive, sous forme de chaînes décimales
+pour conserver la précision. Il ne crée aucune sauvegarde. Code 0 :
+espace suffisant selon cette estimation ; code 4 : insuffisant ; code 1 :
+diagnostic impossible ou autre blocage.
+
+Le minimum représente deux copies, une taille équivalente à la base pour
+le journal de travail et 16 Mio de marge. Le calcul utilise les pages
+visibles dans la lecture SQLite, y compris les pages validées du WAL, et
+les blocs disponibles pour l’utilisateur non privilégié sur la destination.
+La taille de ces blocs est la taille fondamentale `frsize`, pas la taille
+de transfert `bsize` ([Node.js : StatFs](https://nodejs.org/docs/latest-v24.x/api/fs.html#statfsfrsize)).
+
+La commande de répétition revérifie l’espace avant de créer les copies.
+Ce seuil ne réserve rien et ne garantit ni les quotas, ni la place dans le
+`/tmp` du moteur, ni la croissance des données pendant les migrations.

@@ -328,6 +328,27 @@ upgrade_checksum() {
 upgrade_before=$(upgrade_checksum)
 reject_recovery RECOVERY_UPGRADE_SAME_DIRECTORY maintain_from rehearse-upgrade "$upgrade_volume" "${upgrade_mount[@]}"
 reject_recovery DATABASE_UPGRADE_NOT_REQUIRED maintain_from rehearse-upgrade "$upgrade_snapshot_volume" "${source_mount[@]}"
+plan=$(maintain_from plan-upgrade-space "$upgrade_snapshot_volume" "${upgrade_mount[@]}")
+tiny_upgrade() {
+  docker run --rm "${recovery_flags[@]}" "${upgrade_mount[@]}" \
+    --tmpfs /var/lib/arrpilot-archive/data:rw,noexec,nosuid,nodev,size=8m,uid=10001,gid=10001,mode=0700 \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$1"
+}
+tiny_status=0
+tiny_plan=$(tiny_upgrade plan-upgrade-space) || tiny_status=$?
+test "$tiny_status" = 4
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  const [normal, tiny] = process.argv.slice(1).map((value) => JSON.parse(value));
+  assert.equal(normal.status, "enough-space");
+  assert.equal(tiny.status, "insufficient-space");
+  assert.equal(normal.databaseBytes, tiny.databaseBytes);
+  assert.equal(normal.minimumBytes, tiny.minimumBytes);
+  assert.ok(BigInt(tiny.availableBytes) <= 8n * 1024n ** 2n);
+  assert.ok(BigInt(tiny.availableBytes) < BigInt(tiny.minimumBytes));
+  assert.ok(BigInt(normal.availableBytes) >= BigInt(normal.minimumBytes));
+' "$plan" "$tiny_plan"
+reject_recovery RECOVERY_UPGRADE_SPACE_INSUFFICIENT tiny_upgrade rehearse-upgrade
 rehearsed=$(maintain_from rehearse-upgrade "$upgrade_snapshot_volume" "${upgrade_mount[@]}")
 verified=$(maintain_from verify-upgrade-snapshot "$upgrade_snapshot_volume")
 test "$verified" = "$old_report"

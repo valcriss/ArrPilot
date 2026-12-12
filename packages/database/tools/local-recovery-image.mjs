@@ -22,6 +22,7 @@ import {
 
 import { inspectLocalUpgradeReadiness } from "../src/local-upgrade-readiness.mjs";
 import {
+  planLocalUpgradeSpace,
   rehearseLocalUpgrade,
   verifyLocalUpgradeSnapshot,
 } from "../src/local-upgrade-rehearsal.mjs";
@@ -40,6 +41,7 @@ const sealedScratch = "/tmp";
 const [mode, ...args] = process.argv.slice(2);
 const arity = new Map([
   ["upgrade-readiness", 0],
+  ["plan-upgrade-space", 0],
   ["rehearse-upgrade", 0],
   ["verify-upgrade-snapshot", 0],
   ["backup", 0],
@@ -75,6 +77,15 @@ async function loadArchiveKey() {
 
 async function run() {
   switch (mode) {
+    case "plan-upgrade-space": {
+      const report = await planLocalUpgradeSpace({
+        database,
+        snapshot: upgradeSnapshot,
+      });
+      if (report.status !== "enough-space") process.exitCode = 4;
+      return JSON.stringify(report);
+    }
+
     case "rehearse-upgrade":
       return JSON.stringify(
         await rehearseLocalUpgrade({
@@ -175,7 +186,7 @@ async function run() {
 
 if (arity.get(mode) !== args.length) {
   console.error(
-    "Expected upgrade-readiness, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
+    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
   );
   process.exitCode = 2;
 } else {
