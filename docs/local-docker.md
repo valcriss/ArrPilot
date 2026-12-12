@@ -449,3 +449,43 @@ For local test volumes, run the target initializer image with
 means the target schema is present; exit 3 lists the known missing migrations
 as JSON; exit 1 reports a stable blocker code. The volume lease and any WAL
 sidecars are temporary; no migration is run and no database data changes.
+
+### Répétition hors ligne sur une copie de test
+
+`rehearse-upgrade` utilise une **ancienne base de test arrêtée** et un
+volume privé distinct pour les sauvegardes. L’image `local-init` de la version
+cible garde `pre-upgrade.sqlite` (mode 0600) avant de lancer Prisma sur une
+seconde copie temporaire. Elle vérifie le nouveau schéma, puis retire cette
+copie temporaire. Seul le fichier au schéma d’origine reste disponible.
+Ne lancer ni le serveur ni le client Arr sur les copies utilisées ici.
+
+Exemple pour deux volumes jetables déjà préparés :
+
+```sh
+docker volume inspect arrpilot-essai-ancien_fixture-data arrpilot-essai-pre-upgrade >/dev/null &&
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+  --mount type=volume,source=arrpilot-essai-ancien_fixture-data,target=/var/lib/arrpilot \
+  --mount type=volume,source=arrpilot-essai-pre-upgrade,target=/var/lib/arrpilot-archive \
+  --entrypoint node arrpilot-local:init \
+  /workspace/packages/database/tools/local-recovery-image.mjs rehearse-upgrade
+```
+
+Le JSON `rehearsed` confirme les migrations testées, pas une mise à niveau
+de l’original. Si Prisma échoue, l’original et la sauvegarde restent
+intacts. Une base déjà à jour, un ancien journal incompatible ou une
+destination existante ne déclenchent pas de migration. Un arrêt brutal
+peut laisser un verrou et des fichiers temporaires privés à inspecter hors
+ligne ; ne les utilise pas comme sauvegarde.
+
+`verify-upgrade-snapshot` vérifie séparément le schéma historique et l’intégrité
+SQLite de `pre-upgrade.sqlite` avec le seul volume d’archive monté. Le
+verrou nécessite un montage accessible en écriture. C’est une copie SQLite
+privée, pas une archive chiffrée ni authentifiée. Elle peut contenir des
+données sensibles de l’installation avant migration : ne pas la partager,
+ne pas la démarrer et n’utiliser que des données fictives pour ce test.
+Il n’y a ni restauration en place ni retour arrière automatique.
+
+`rehearse-upgrade` is an offline test only. It preserves a separately
+verified private copy with the old schema, migrates disposable scratch data,
+and never publishes or starts the migrated database.
