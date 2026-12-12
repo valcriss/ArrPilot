@@ -31,6 +31,7 @@ volume="${project}_fixture-data"
 archive_volume="${project}-archive"
 transfer_volume="${project}-transfer"
 recovery_volume="${project}-recovered"
+upgrade_volume="${project}-older-schema"
 tampered_volume="${project}-tampered"
 key_volume="${project}-key"
 wrong_key_volume="${project}-wrong-key"
@@ -163,6 +164,7 @@ new_volume() {
 new_volume "$archive_volume"
 new_volume "$transfer_volume"
 new_volume "$recovery_volume"
+new_volume "$upgrade_volume"
 new_volume "$tampered_volume"
 new_volume "$key_volume"
 new_volume "$wrong_key_volume"
@@ -237,6 +239,61 @@ reject_recovery() {
   fi
   test "$output" = "$expected"
 }
+# Inspect the stopped Compose source without any archive or key mounts.
+upgrade_readiness() {
+  docker run --rm "${recovery_flags[@]}" "$@" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" upgrade-readiness
+}
+readiness=$(upgrade_readiness "${source_mount[@]}")
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  const report = JSON.parse(process.argv[1]);
+  assert.equal(report.status, "ready");
+  assert.ok(Number.isInteger(report.applied) && report.applied > 0);
+  assert.deepEqual(report.pending, []);
+' "$readiness"
+reject_recovery DATABASE_SCHEMA_FILE_UNAVAILABLE upgrade_readiness "${recovery_mount[@]}"
+
+# Inside the packaged image, build a fixture containing only migration #1.
+# Separate database integration tests use Prisma deploy itself for both versions.
+upgrade_mount=(--mount "type=volume,source=$upgrade_volume,target=/var/lib/arrpilot")
+docker run --rm -i "${recovery_flags[@]}" "${upgrade_mount[@]}" \
+  --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" --input-type=module <<'JS'
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { expectedMigrations } from "/workspace/packages/database/src/schema-check.mjs";
+const dir = "/var/lib/arrpilot/data";
+mkdirSync(dir, { recursive: true, mode: 0o700 });
+const db = new DatabaseSync(dir + "/arrpilot.sqlite");
+try {
+  const [name, first] = expectedMigrations().entries().next().value;
+  db.exec(first.sql);
+  db.exec(`CREATE TABLE _prisma_migrations (
+    migration_name TEXT, checksum TEXT, started_at INTEGER,
+    finished_at INTEGER, rolled_back_at INTEGER, applied_steps_count INTEGER
+  )`);
+  db.prepare("INSERT INTO _prisma_migrations VALUES (?, ?, 1, 1, NULL, 1)")
+    .run(name, first.checksums.values().next().value);
+} finally {
+  db.close();
+}
+JS
+old_status=0
+old_report=$(upgrade_readiness "${upgrade_mount[@]}") || old_status=$?
+test "$old_status" = 3
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  const report = JSON.parse(process.argv[1]);
+  assert.equal(report.status, "migration-required");
+  assert.equal(report.applied, 1);
+  assert.ok(report.pending.length > 0);
+  assert.ok(report.pending.every((name) => /^\d{14}_[a-z0-9_]+$/.test(name)));
+' "$old_report"
+old_status=0
+recheck=$(upgrade_readiness "${upgrade_mount[@]}") || old_status=$?
+test "$old_status" = 3
+test "$recheck" = "$old_report"
+
 # The fixed legacy archive intentionally predates the fixture account and
 # thus cannot satisfy the dated restore checks if selected by accident.
 test "$(maintain backup "${source_mount[@]}")" = snapshot-created
