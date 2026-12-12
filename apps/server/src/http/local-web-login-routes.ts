@@ -2,6 +2,7 @@ import {
   demoSeriesPauseInput,
   demoSeriesActivationInput,
   demoSeriesMonitoringBatchInput,
+  demoMixedMonitoringBatchInput,
 } from "./demo-series-pause-schema.js";
 import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
 import type { DemoSeriesSettingsReader } from "../application/demo-series-settings.js";
@@ -50,6 +51,8 @@ import {
   demoSeriesPausePath,
   demoSeriesActivationPath,
   demoSeriesMonitoringBatchPath,
+  demoMixedMonitoringBatchPath,
+  type DemoMixedMonitoringBatchRequest,
   type DemoSeriesMonitoringBatchRequest,
   type DemoSeriesMonitoringBatchResult,
   type DemoSeriesActivationRequest,
@@ -388,6 +391,10 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    readMixedMonitoringBatch?: (
+      userId: string,
+      request: DemoMixedMonitoringBatchRequest,
+    ) => Promise<DemoSeriesMonitoringBatchResult | null>;
     readSeriesMonitoringBatch?: (
       userId: string,
       request: DemoSeriesMonitoringBatchRequest,
@@ -476,6 +483,7 @@ export function createLocalWebLoginRoutes(
     readSeriesPause,
     readSeriesActivation,
     readSeriesMonitoringBatch,
+    readMixedMonitoringBatch,
     readReleasePage,
     drafts,
     fixtureObserverAccess,
@@ -1290,7 +1298,8 @@ export function createLocalWebLoginRoutes(
       if (
         request.url === demoSeriesPausePath ||
         request.url === demoSeriesActivationPath ||
-        request.url === demoSeriesMonitoringBatchPath
+        request.url === demoSeriesMonitoringBatchPath ||
+        request.url === demoMixedMonitoringBatchPath
       ) {
         async function preview<T>(
           schema: z.ZodType<T>,
@@ -1318,6 +1327,12 @@ export function createLocalWebLoginRoutes(
             ? reply(response, 404)
             : reply(response, 200, undefined, result);
         }
+        if (request.url === demoMixedMonitoringBatchPath)
+          return preview(
+            demoMixedMonitoringBatchInput,
+            24 * 1024,
+            readMixedMonitoringBatch,
+          );
         if (request.url === demoSeriesMonitoringBatchPath)
           return preview(
             demoSeriesMonitoringBatchInput,

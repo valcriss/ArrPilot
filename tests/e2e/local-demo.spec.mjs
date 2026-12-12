@@ -662,6 +662,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       "preview_demo_series_pause",
       "preview_demo_series_activation",
       "preview_demo_series_monitoring_batch",
+      "preview_demo_mixed_monitoring_batch",
       "get_monitoring_recommendations",
       "get_monitoring_summary",
       "list_library_movies",
@@ -6333,6 +6334,181 @@ test("previews an explicit group monitoring change by source without changing an
       (await post({ ...input, items: [exactEast, exactEast] })).status(),
     ).toBe(400);
   } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      await stopped;
+    }
+  }
+});
+
+test("keeps films and series in one monitoring preview and rechecks access before showing effects", async ({
+  page,
+  browser,
+  request,
+}) => {
+  const child = spawn(process.execPath, [script, "--observer"], {
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  let observerContext;
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const signIn = async (viewer, account) => {
+      await viewer.goto(demo.url);
+      await viewer.getByLabel("Adresse e-mail").fill(account.email);
+      await viewer.getByLabel("Mot de passe").fill(account.password);
+      await viewer.getByRole("button", { name: "Continuer" }).click();
+      const totp = viewer.getByLabel("Code de vérification");
+      await expect(totp).toBeVisible();
+      await totp.fill(
+        execFileSync(process.execPath, [script, "--code"], {
+          encoding: "utf8",
+        }).trim(),
+      );
+      await viewer.getByRole("button", { name: "Continuer" }).click();
+      await expect(viewer).toHaveURL(demo.url + "/");
+    };
+    await signIn(page, demo);
+    await page.goto(demo.url + "/configuration/instances");
+    const drafts = await page.request.get(
+      demo.url + "/api/v1/demo/instance-drafts",
+    );
+    expect(drafts.status()).toBe(200);
+    const { csrf } = await drafts.json();
+    const updateRadarrAccess = async (allow) => {
+      const result = await page.request.post(
+        demo.url + "/api/v1/demo/observer-access",
+        {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+          data: { sourceId: "radarr-main", expected: !allow, allow },
+        },
+      );
+      expect(result.status()).toBe(204);
+    };
+    await updateRadarrAccess(true);
+    observerContext = await browser.newContext();
+    const viewer = await observerContext.newPage();
+    await signIn(viewer, demo.fixtureObserver);
+    await viewer
+      .getByRole("button", {
+        name: /Voir les saisons de Latitude Zéro.*sonarr-east/,
+      })
+      .click();
+    await viewer
+      .getByRole("button", { name: "Ajouter au suivi groupé" })
+      .click();
+    await viewer.getByRole("button", { name: "Films", exact: true }).click();
+    const filmRow = viewer
+      .getByRole("row")
+      .filter({ hasText: "L’Écho des dunes" })
+      .filter({ hasText: "radarr-main" });
+    await filmRow
+      .getByRole("button", { name: "Ajouter au suivi groupé" })
+      .click();
+    await viewer.getByRole("button", { name: "Séries", exact: true }).click();
+    const bin = viewer.getByRole("region", { name: "Aperçu du suivi groupé" });
+    const target = bin.getByRole("combobox", { name: "Suivi demandé" });
+    const submit = bin.getByRole("button", {
+      name: "Prévisualiser le suivi groupé",
+    });
+    await expect(submit).toBeDisabled();
+    await target.selectOption("disable");
+    await submit.click();
+    const series = bin.getByRole("article", {
+      name: "sonarr-east",
+      exact: true,
+    });
+    const films = bin.getByRole("article", {
+      name: "radarr-main",
+      exact: true,
+    });
+    await expect(series).toContainText("Déjà dans l’état voulu");
+    await expect(series).toContainText(
+      "Suivi effectif simulé : 0 épisode(s) observé(s).",
+    );
+    await expect(films).toContainText(
+      "Fichier film présent, inchangé dans l’aperçu.",
+    );
+    await expect(films).toContainText("Suivi simulé : Non suivi");
+    await expect(films).not.toContainText("Suivi effectif");
+
+    const items = [
+      {
+        kind: "series",
+        source: "sonarr-east",
+        seriesId: 44,
+        title: "Latitude Zéro",
+        year: 2022,
+        expectedMonitored: false,
+      },
+      {
+        kind: "movie",
+        source: "radarr-main",
+        movieId: 31,
+        title: "L’Écho des dunes",
+        year: 2022,
+        expectedMonitored: true,
+      },
+    ];
+    const data = { items, targetMonitored: false };
+    const snapshotUrl =
+      demo.url + "/api/v1/demo/library/mixed-monitoring-batch-preview";
+    const snapshot = async () => {
+      const r = await viewer.request.post(snapshotUrl, {
+        headers: { Origin: demo.url },
+        data,
+      });
+      expect(r.status()).toBe(200);
+      expect(r.headers()["cache-control"]).toBe("no-store");
+      return r.json();
+    };
+    const mcp = async () =>
+      (
+        await readCandidateTool(
+          request,
+          { ...demo, fixtureMcpToken: demo.fixtureObserver.mcpToken },
+          data,
+          "preview_demo_mixed_monitoring_batch",
+        )
+      ).structuredContent;
+    const before = await snapshot();
+    expect(before.rows[1]).toEqual({
+      index: 1,
+      state: "will-change",
+      observedMonitored: true,
+      simulatedMonitored: false,
+      episodeCounts: null,
+      filmHasFile: true,
+    });
+    expect(await mcp()).toEqual(before);
+    await updateRadarrAccess(false);
+    await submit.click();
+    await expect(films).toHaveCount(0);
+    await expect(bin).toContainText("Récapitulatif indisponible.");
+    await expect(bin).not.toContainText("L’Écho des dunes");
+    const after = {
+      rows: [before.rows[0], { index: 1, state: "unavailable" }],
+    };
+    expect(await snapshot()).toEqual(after);
+    expect(await mcp()).toEqual(after);
+
+    await series
+      .getByRole("button", { name: "Retirer la source sonarr-east du lot" })
+      .click();
+    await expect(bin.getByRole("article")).toHaveCount(0);
+    await expect(submit).toBeDisabled();
+    await expect(
+      bin.getByRole("button", { name: "Retirer la demande 1" }),
+    ).toBeVisible();
+    await expect(
+      bin.getByRole("button", { name: "Retirer la demande 2" }),
+    ).toHaveCount(0);
+  } finally {
+    await observerContext?.close();
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
       const stopped = once(child, "exit");

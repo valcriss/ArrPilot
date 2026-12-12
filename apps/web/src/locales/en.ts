@@ -1,4 +1,11 @@
 export default {
+  demoMonitoringBatchFilmMissing:
+    "No movie file observed, unchanged in this preview.",
+  demoMonitoringBatchFilmPresent:
+    "Movie file present, unchanged in this preview.",
+  demoMonitoringBatchSeries: "Sonarr series",
+  demoMonitoringBatchFilm: "Radarr movie",
+  demoMonitoringBatchRemoveSource: "Remove source {{source}} from the batch",
   demoMonitoringBatchEpisodeAfter:
     "Simulated effective monitoring: {{count}} observed episode(s).",
   demoMonitoringBatchEpisodeCounts:
@@ -6,7 +13,7 @@ export default {
   demoMonitoringBatchEpisodesUnknown:
     "Episode monitoring could not be verified.",
   demoMonitoringBatchAdd: "Add to group monitoring",
-  demoMonitoringBatchQueued: "Series added to group monitoring",
+  demoMonitoringBatchQueued: "Item added to group monitoring",
   demoMonitoringBatchConflict:
     "Monitoring changed since selection. Select the series again.",
   demoMonitoringBatchUnchanged: "Already in the requested state",
@@ -15,12 +22,12 @@ export default {
     "Would change: {{change}} · Unchanged: {{unchanged}} · Conflicts: {{conflict}}",
   demoMonitoringBatchComplete: "Preview only. No action was applied.",
   demoMonitoringBatchSubmit: "Preview group monitoring",
-  demoMonitoringBatchDisable: "Stop monitoring selected series",
-  demoMonitoringBatchEnable: "Monitor selected series",
+  demoMonitoringBatchDisable: "Stop monitoring selected media",
+  demoMonitoringBatchEnable: "Monitor selected media",
   demoMonitoringBatchChoose: "Choose monitoring",
   demoMonitoringBatchTarget: "Requested monitoring",
   demoMonitoringBatchIntro:
-    "Choose the desired monitoring for the selected series, then preview. No episode, file or setting will change.",
+    "Choose the desired monitoring for the selected movies and series, then preview. No episode, file or setting will change.",
   demoMonitoringBatchTitle: "Group monitoring preview",
   demoActivationAfter: "From the simulated activation day.",
   demoActivationBefore: "Before the simulated activation.",

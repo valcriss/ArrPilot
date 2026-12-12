@@ -1,10 +1,11 @@
 import {
-  demoSeriesMonitoringBatchPath,
-  readDemoSeriesMonitoringBatch,
+  demoMixedMonitoringBatchPath,
+  demoMixedMonitoringItemKey,
+  readDemoMixedMonitoringBatch,
   type DemoMonitoringBatchRow,
   type DemoMonitoringBatchVisibleState,
-  type DemoSeriesMonitoringBatchItem,
-  type DemoSeriesMonitoringBatchRequest,
+  type DemoMixedMonitoringBatchItem,
+  type DemoMixedMonitoringBatchRequest,
   type DemoSeriesMonitoringBatchResult,
 } from "@arrpilot/core";
 import { useState } from "react";
@@ -21,16 +22,18 @@ export function DemoSeriesMonitoringBatch({
   t,
   items,
   onRemove,
+  onRemoveSource,
 }: {
   t: Copy;
-  items: readonly DemoSeriesMonitoringBatchItem[];
+  items: readonly DemoMixedMonitoringBatchItem[];
   onRemove: (index: number) => void;
+  onRemoveSource: (source: string) => void;
 }) {
   const [target, setTarget] = useState<"" | "enable" | "disable">("");
   const { request, setRequest, current } = useDemoMonitoringPreview<
-    DemoSeriesMonitoringBatchRequest,
+    DemoMixedMonitoringBatchRequest,
     DemoSeriesMonitoringBatchResult
-  >(demoSeriesMonitoringBatchPath, readDemoSeriesMonitoringBatch);
+  >(demoMixedMonitoringBatchPath, readDemoMixedMonitoringBatch);
   const pending = request !== undefined && current === undefined;
   const rows = current?.result?.rows;
   const bySource = new Map<
@@ -45,8 +48,13 @@ export function DemoSeriesMonitoringBatch({
     group.push(row);
     bySource.set(source, group);
   }
-  const status = (monitored: boolean) =>
-    t(monitored ? "sonarrFixtureMonitored" : "sonarrFixtureUnmonitored");
+  const status = (
+    monitored: boolean,
+    kind: DemoMixedMonitoringBatchItem["kind"],
+  ) =>
+    kind === "movie"
+      ? t(monitored ? "radarrFixtureMonitored" : "radarrFixtureUnmonitored")
+      : t(monitored ? "sonarrFixtureMonitored" : "sonarrFixtureUnmonitored");
   return (
     <section
       className="demo-series-batch"
@@ -56,7 +64,7 @@ export function DemoSeriesMonitoringBatch({
       <p>{t("demoMonitoringBatchIntro")}</p>
       <ol>
         {items.map((item, index) => (
-          <li key={JSON.stringify([item.source, item.seriesId])}>
+          <li key={demoMixedMonitoringItemKey(item)}>
             {t("demoSeriesBatchRow", { number: index + 1 })}{" "}
             {rows?.[index]?.state === "unavailable" && (
               <span>{t("demoSeriesBatchRowHidden")} </span>
@@ -114,6 +122,13 @@ export function DemoSeriesMonitoringBatch({
       {Array.from(bySource, ([source, group]) => (
         <article key={source} aria-label={source}>
           <h4>{source}</h4>
+          <button
+            type="button"
+            className="link"
+            onClick={() => onRemoveSource(source)}
+          >
+            {t("demoMonitoringBatchRemoveSource", { source })}
+          </button>
           <p>
             {t("demoMonitoringBatchCounts", {
               change: group.filter((row) => row.state === "will-change").length,
@@ -129,20 +144,36 @@ export function DemoSeriesMonitoringBatch({
               return (
                 <li key={row.index}>
                   <span>{t("demoSeriesReviewIdentity", item)}</span>{" "}
+                  <span>
+                    {t(
+                      item.kind === "movie"
+                        ? "demoMonitoringBatchFilm"
+                        : "demoMonitoringBatchSeries",
+                    )}
+                  </span>{" "}
                   <strong>{t(labels[row.state])}</strong>
                   <p>
                     {t("demoPauseObserved", {
-                      title: status(row.observedMonitored),
+                      title: status(row.observedMonitored, item.kind),
                     })}
                   </p>
                   {row.simulatedMonitored !== null && (
                     <p>
                       {t("demoPauseSimulated", {
-                        title: status(row.simulatedMonitored),
+                        title: status(row.simulatedMonitored, item.kind),
                       })}
                     </p>
                   )}
-                  {row.episodeCounts === null ? (
+                  {item.kind === "movie" &&
+                  typeof row.filmHasFile === "boolean" ? (
+                    <p>
+                      {t(
+                        row.filmHasFile
+                          ? "demoMonitoringBatchFilmPresent"
+                          : "demoMonitoringBatchFilmMissing",
+                      )}
+                    </p>
+                  ) : row.episodeCounts === null ? (
                     <p>{t("demoMonitoringBatchEpisodesUnknown")}</p>
                   ) : (
                     <>

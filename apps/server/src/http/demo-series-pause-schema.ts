@@ -3,6 +3,7 @@ import {
   demoMonitoringBatchVisibleStates,
   maxDemoSeriesReviewBatch,
   validDemoSeriesReviewBatch,
+  validDemoMixedMonitoringBatch,
   demoSeriesActivationPhases,
   validDemoSeriesActivationChoice,
   validDemoSeriesPauseChoice,
@@ -74,32 +75,72 @@ export const demoSeriesMonitoringBatchInput = z.strictObject({
   targetMonitored: z.boolean(),
 });
 
+const unavailableMonitoringRow = z.strictObject({
+  index: z.int().nonnegative(),
+  state: z.literal("unavailable"),
+});
+const visibleMonitoringRow = z.strictObject({
+  index: z.int().nonnegative(),
+  state: z.enum(demoMonitoringBatchVisibleStates),
+  observedMonitored: z.boolean(),
+  simulatedMonitored: z.boolean().nullable(),
+  episodeCounts: z
+    .strictObject({
+      observed: z.int().nonnegative().max(maxDemoEpisodeChoice),
+      configured: z.int().nonnegative().max(maxDemoEpisodeChoice),
+      effectiveBefore: z.int().nonnegative().max(maxDemoEpisodeChoice),
+      effectiveAfter: z
+        .int()
+        .nonnegative()
+        .max(maxDemoEpisodeChoice)
+        .nullable(),
+    })
+    .nullable(),
+});
 export const demoSeriesMonitoringBatchOutput = z.strictObject({
   rows: z
     .array(
       z.discriminatedUnion("state", [
-        z.strictObject({
-          index: z.int().nonnegative(),
-          state: z.literal("unavailable"),
+        unavailableMonitoringRow,
+        visibleMonitoringRow,
+      ]),
+    )
+    .min(1)
+    .max(maxDemoSeriesReviewBatch),
+});
+
+export const demoMixedMonitoringBatchInput = z.strictObject({
+  items: z
+    .array(
+      z.discriminatedUnion("kind", [
+        demoSeriesSelectionSchema.extend({
+          kind: z.literal("series"),
+          expectedMonitored: z.boolean(),
         }),
-        z.strictObject({
-          index: z.int().nonnegative(),
-          state: z.enum(demoMonitoringBatchVisibleStates),
-          observedMonitored: z.boolean(),
-          simulatedMonitored: z.boolean().nullable(),
-          episodeCounts: z
-            .strictObject({
-              observed: z.int().nonnegative().max(maxDemoEpisodeChoice),
-              configured: z.int().nonnegative().max(maxDemoEpisodeChoice),
-              effectiveBefore: z.int().nonnegative().max(maxDemoEpisodeChoice),
-              effectiveAfter: z
-                .int()
-                .nonnegative()
-                .max(maxDemoEpisodeChoice)
-                .nullable(),
-            })
-            .nullable(),
+        demoSeriesSelectionSchema.omit({ seriesId: true }).extend({
+          kind: z.literal("movie"),
+          movieId: z.int().positive(),
+          expectedMonitored: z.boolean(),
         }),
+      ]),
+    )
+    .min(1)
+    .max(maxDemoSeriesReviewBatch)
+    .refine(validDemoMixedMonitoringBatch),
+  targetMonitored: z.boolean(),
+});
+
+export const demoMixedMonitoringBatchOutput = z.strictObject({
+  rows: z
+    .array(
+      z.discriminatedUnion("state", [
+        unavailableMonitoringRow,
+        visibleMonitoringRow
+          .extend({ filmHasFile: z.boolean().optional() })
+          .refine(
+            (row) =>
+              row.filmHasFile === undefined || row.episodeCounts === null,
+          ),
       ]),
     )
     .min(1)

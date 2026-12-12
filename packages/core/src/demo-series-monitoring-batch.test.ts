@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import {
   projectDemoSeriesMonitoringBatch,
+  projectDemoMixedMonitoringBatch,
+  readDemoMixedMonitoringBatch,
+  type DemoMixedMonitoringBatchRequest,
   readDemoSeriesMonitoringBatch,
   type DemoSeriesMonitoringBatchRequest,
 } from "./demo-series-monitoring-batch.js";
@@ -289,4 +292,152 @@ test("uses observed episodes only, distinguishing empty, unverified and conflict
         request,
       ),
     ).toBeNull();
+});
+
+const film = {
+  id: east.id,
+  title: east.title,
+  year: east.year,
+  monitored: false,
+  hasFile: true,
+};
+const movie = {
+  kind: "movie",
+  source: "radarr-main",
+  movieId: film.id,
+  title: film.title,
+  year: film.year,
+  expectedMonitored: false,
+} as const;
+const mixed: DemoMixedMonitoringBatchRequest = {
+  items: [movie, { ...eastItem, kind: "series" }],
+  targetMonitored: true,
+};
+function mixedSnapshot(): DemoSeriesSnapshot {
+  return {
+    library: {
+      sources: [
+        ...fixture.library.sources,
+        {
+          id: movie.source,
+          kind: "radarr",
+          status: "available",
+          library: { movies: [film] },
+        },
+      ],
+    },
+    copies: [
+      ...fixture.copies,
+      { source: movie.source, kind: "radarr", media: film },
+    ],
+  };
+}
+
+test("mixed group never substitutes across adapters, even when title, year and native ID match", () => {
+  const snapshot = mixedSnapshot();
+  const result = projectDemoMixedMonitoringBatch(snapshot, mixed);
+  expect(result).toEqual({
+    rows: [
+      {
+        index: 0,
+        state: "will-change",
+        observedMonitored: false,
+        simulatedMonitored: true,
+        episodeCounts: null,
+        filmHasFile: true,
+      },
+      {
+        index: 1,
+        state: "will-change",
+        observedMonitored: false,
+        simulatedMonitored: true,
+        episodeCounts: null,
+      },
+    ],
+  });
+  expect(readDemoMixedMonitoringBatch(result, mixed)).toEqual(result);
+  expect(
+    readDemoSeriesMonitoringBatch(result, {
+      items: [eastItem, mainItem],
+      targetMonitored: true,
+    }),
+  ).toBeNull();
+  const wrongKind: DemoMixedMonitoringBatchRequest = {
+    ...mixed,
+    items: [
+      { ...movie, source: eastItem.source },
+      { ...eastItem, kind: "series" },
+    ],
+  };
+  expect(projectDemoMixedMonitoringBatch(snapshot, wrongKind)?.rows[0]).toEqual(
+    { index: 0, state: "unavailable" },
+  );
+  const denied = { ...snapshot, library: { sources: fixture.library.sources } };
+  expect(projectDemoMixedMonitoringBatch(denied, mixed)?.rows[0]).toEqual({
+    index: 0,
+    state: "unavailable",
+  });
+  expect(mixedSnapshot()).toEqual(snapshot);
+});
+
+test("film evidence needs a unique exact observation and matching flags", () => {
+  const snapshot = mixedSnapshot();
+  for (const copies of [
+    fixture.copies,
+    [
+      ...snapshot.copies,
+      { source: movie.source, kind: "radarr", media: film } as const,
+    ],
+    [
+      ...fixture.copies,
+      {
+        source: movie.source,
+        kind: "radarr",
+        media: { ...film, monitored: true },
+      } as const,
+    ],
+    [
+      ...fixture.copies,
+      {
+        source: movie.source,
+        kind: "radarr",
+        media: { ...film, hasFile: false },
+      } as const,
+    ],
+  ])
+    expect(
+      projectDemoMixedMonitoringBatch({ ...snapshot, copies }, mixed)?.rows[0],
+    ).toEqual({ index: 0, state: "unavailable" });
+  expect(
+    projectDemoMixedMonitoringBatch(snapshot, {
+      ...mixed,
+      items: [movie, { ...movie, title: "Not exact" }],
+    }),
+  ).toBeNull();
+  const rows = projectDemoMixedMonitoringBatch(snapshot, mixed)?.rows ?? [];
+  const first = rows[0],
+    second = rows[1];
+  if (!first || !second) throw new Error("Missing observation");
+  for (const row of [
+    { ...first, filmHasFile: "true" },
+    { ...first, filmHasFile: undefined },
+    {
+      ...first,
+      episodeCounts: {
+        observed: 1,
+        configured: 1,
+        effectiveBefore: 0,
+        effectiveAfter: 1,
+      },
+    },
+  ])
+    expect(
+      readDemoMixedMonitoringBatch({ rows: [row, second] }, mixed),
+    ).toBeNull();
+  expect(
+    readDemoMixedMonitoringBatch(
+      { rows: [first, { ...second, filmHasFile: true }] },
+      mixed,
+    ),
+  ).toBeNull();
 });

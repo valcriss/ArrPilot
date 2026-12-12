@@ -1,4 +1,11 @@
 export default {
+  demoMonitoringBatchFilmMissing:
+    "Aucun fichier film observé, sans changement dans l’aperçu.",
+  demoMonitoringBatchFilmPresent:
+    "Fichier film présent, inchangé dans l’aperçu.",
+  demoMonitoringBatchSeries: "Série Sonarr",
+  demoMonitoringBatchFilm: "Film Radarr",
+  demoMonitoringBatchRemoveSource: "Retirer la source {{source}} du lot",
   demoMonitoringBatchEpisodeAfter:
     "Suivi effectif simulé : {{count}} épisode(s) observé(s).",
   demoMonitoringBatchEpisodeCounts:
@@ -6,7 +13,7 @@ export default {
   demoMonitoringBatchEpisodesUnknown:
     "Suivi des épisodes impossible à vérifier.",
   demoMonitoringBatchAdd: "Ajouter au suivi groupé",
-  demoMonitoringBatchQueued: "Série ajoutée au suivi groupé",
+  demoMonitoringBatchQueued: "Contenu ajouté au suivi groupé",
   demoMonitoringBatchConflict:
     "Suivi différent de la sélection. Resélection nécessaire.",
   demoMonitoringBatchUnchanged: "Déjà dans l’état voulu",
@@ -15,12 +22,12 @@ export default {
     "À modifier : {{change}} · Inchangées : {{unchanged}} · Conflits : {{conflict}}",
   demoMonitoringBatchComplete: "Aperçu uniquement. Aucune action appliquée.",
   demoMonitoringBatchSubmit: "Prévisualiser le suivi groupé",
-  demoMonitoringBatchDisable: "Ne plus suivre les séries choisies",
-  demoMonitoringBatchEnable: "Suivre les séries choisies",
+  demoMonitoringBatchDisable: "Ne plus suivre les contenus choisis",
+  demoMonitoringBatchEnable: "Suivre les contenus choisis",
   demoMonitoringBatchChoose: "Choisir le suivi",
   demoMonitoringBatchTarget: "Suivi demandé",
   demoMonitoringBatchIntro:
-    "Choisis le suivi voulu pour les séries ajoutées, puis prévisualise. Aucun épisode, fichier ni réglage ne sera modifié.",
+    "Choisis le suivi voulu pour les films et séries ajoutés, puis prévisualise. Aucun épisode, fichier ni réglage ne sera modifié.",
   demoMonitoringBatchTitle: "Aperçu du suivi groupé",
   demoActivationAfter: "À partir de l’activation simulée.",
   demoActivationBefore: "Avant l’activation simulée.",

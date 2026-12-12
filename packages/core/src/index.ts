@@ -398,6 +398,13 @@ export {
 
 export {
   demoSeriesMonitoringBatchPath,
+  demoMixedMonitoringBatchPath,
+  demoMixedMonitoringItemKey,
+  validDemoMixedMonitoringBatch,
+  projectDemoMixedMonitoringBatch,
+  readDemoMixedMonitoringBatch,
+  type DemoMixedMonitoringBatchItem,
+  type DemoMixedMonitoringBatchRequest,
   demoMonitoringBatchVisibleStates,
   projectDemoSeriesMonitoringBatch,
   readDemoSeriesMonitoringBatch,
