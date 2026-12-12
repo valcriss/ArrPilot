@@ -1,9 +1,13 @@
 import {
   demoSeriesPauseInput,
+  demoSeriesActivationInput,
+  demoSeriesActivationOutput,
   demoSeriesPauseOutput,
 } from "./demo-series-pause-schema.js";
 import type {
   DemoSeriesPauseRequest,
+  DemoSeriesActivationRequest,
+  DemoSeriesActivationResult,
   DemoSeriesPauseResult,
 } from "@arrpilot/core";
 import {
@@ -768,6 +772,9 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readSeriesActivation?: (
+      request: DemoSeriesActivationRequest,
+    ) => Promise<DemoSeriesActivationResult | null>;
     readSeriesPause?: (
       request: DemoSeriesPauseRequest,
     ) => Promise<DemoSeriesPauseResult | null>;
@@ -841,6 +848,32 @@ export function createDemoSeriesMcpHandler(
         },
         async (args) => {
           const preview = await readSeriesPause(args);
+          if (preview === null) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
+          };
+        },
+      );
+    }
+    const readSeriesActivation = fixtureCapabilities?.readSeriesActivation;
+    if (readSeriesActivation) {
+      server.registerTool(
+        "preview_demo_series_activation",
+        {
+          description:
+            "Stateless simulation for one exact authorized fictional Sonarr series expected not to be monitored. Supply an inclusive UTC activation day and the simulated day. Observed stays separate from simulated; does not change seasons, episodes or files, start a search, or save or schedule anything.",
+          inputSchema: demoSeriesActivationInput,
+          outputSchema: demoSeriesActivationOutput,
+          annotations: {
+            title: "Simulate dated series monitoring activation",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await readSeriesActivation(args);
           if (preview === null) return unavailable();
           return {
             content: [{ type: "text", text: JSON.stringify(preview) }],

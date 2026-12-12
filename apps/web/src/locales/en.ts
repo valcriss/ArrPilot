@@ -1,4 +1,10 @@
 export default {
+  demoActivationAfter: "From the simulated activation day.",
+  demoActivationBefore: "Before the simulated activation.",
+  demoActivationIntro:
+    "Read-only. Choose two UTC dates. No season or episode setting is changed and no search is started.",
+  demoActivationDay: "Activation day",
+  demoActivationOpen: "Simulate monitoring activation",
   demoPauseQualityReached:
     "Simulated restoration: all selected files reach the profile quality cutoff.",
   demoPauseWaitingForQuality:

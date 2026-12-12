@@ -377,6 +377,14 @@ export {
 } from "./demo-monitoring-evidence.js";
 export {
   demoSeriesPausePath,
+  demoSeriesActivationPath,
+  demoSeriesActivationPhases,
+  validDemoSeriesActivationChoice,
+  projectDemoSeriesActivation,
+  readDemoSeriesActivationResult,
+  type DemoSeriesActivationChoice,
+  type DemoSeriesActivationRequest,
+  type DemoSeriesActivationResult,
   demoSeriesPausePhases,
   validDemoSeriesPauseDays,
   validDemoSeriesPauseChoice,

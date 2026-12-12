@@ -106,24 +106,23 @@ function projection(
   };
 }
 
-/** A stateless counterfactual. The result cannot be applied or scheduled. */
-export function projectDemoSeriesPause(
+/** Require the exact authorized identity and consistent observation from both views. */
+function observedMonitoringCopy(
   snapshot: DemoSeriesSnapshot,
-  request: DemoSeriesPauseRequest,
-): DemoSeriesPauseResult | null {
-  if (!validDemoSeriesPauseChoice(request)) return null;
-  const copy = exactDemoSeriesCopy(snapshot, request);
-  if (copy == null) return { state: "unavailable" };
+  selection: DemoSeriesSelection,
+) {
+  const copy = exactDemoSeriesCopy(snapshot, selection);
+  if (copy == null) return null;
   const source = snapshot.library.sources.find(
-    ({ id }) => id === request.source,
+    ({ id }) => id === selection.source,
   );
   const exactRows =
     source?.kind === "sonarr" && source.status === "available"
       ? source.library.series.filter(
           ({ id, title, year }) =>
-            id === request.seriesId &&
-            title === request.title &&
-            year === request.year,
+            id === selection.seriesId &&
+            title === selection.title &&
+            year === selection.year,
         )
       : [];
   const observed = exactRows[0];
@@ -132,8 +131,98 @@ export function projectDemoSeriesPause(
     typeof observed?.monitored !== "boolean" ||
     copy.media.monitored !== observed.monitored
   )
-    return { state: "unavailable" };
-  if (observed.monitored !== request.expectedMonitored)
+    return null;
+  return copy;
+}
+
+export const demoSeriesActivationPath =
+  "/api/v1/demo/library/series-activation-preview";
+export const demoSeriesActivationPhases = ["before", "activated"] as const;
+
+export type DemoSeriesActivationChoice = {
+  activatesOn: string;
+  simulatedDay: string;
+  expectedMonitored: false;
+};
+export type DemoSeriesActivationRequest = DemoSeriesSelection &
+  DemoSeriesActivationChoice;
+export type DemoSeriesActivationResult =
+  | {
+      state: "preview";
+      phase: (typeof demoSeriesActivationPhases)[number];
+      observedMonitored: false;
+      simulatedMonitored: boolean;
+    }
+  | { state: "conflict" | "unavailable" };
+
+export function validDemoSeriesActivationChoice(
+  choice: DemoSeriesActivationChoice,
+): boolean {
+  return (
+    choice.expectedMonitored === false &&
+    isDay(choice.activatesOn) &&
+    isDay(choice.simulatedDay)
+  );
+}
+
+function activationProjection(
+  choice: DemoSeriesActivationChoice,
+): Extract<DemoSeriesActivationResult, { state: "preview" }> {
+  const simulatedMonitored = choice.simulatedDay >= choice.activatesOn;
+  return {
+    state: "preview",
+    phase: simulatedMonitored ? "activated" : "before",
+    observedMonitored: false,
+    simulatedMonitored,
+  };
+}
+
+/** A counterfactual for an inactive series, not a way to restore or configure it. */
+export function projectDemoSeriesActivation(
+  snapshot: DemoSeriesSnapshot,
+  request: DemoSeriesActivationRequest,
+): DemoSeriesActivationResult | null {
+  if (!validDemoSeriesActivationChoice(request)) return null;
+  const copy = observedMonitoringCopy(snapshot, request);
+  if (copy === null) return { state: "unavailable" };
+  if (copy.media.monitored) return { state: "conflict" };
+  return activationProjection(request);
+}
+
+export function readDemoSeriesActivationResult(
+  input: unknown,
+  request: DemoSeriesActivationChoice,
+): DemoSeriesActivationResult | null {
+  if (
+    !validDemoSeriesActivationChoice(request) ||
+    typeof input !== "object" ||
+    input === null ||
+    !("state" in input)
+  )
+    return null;
+  if (input.state === "conflict" || input.state === "unavailable")
+    return { state: input.state };
+  const expected = activationProjection(request);
+  return input.state === "preview" &&
+    "phase" in input &&
+    input.phase === expected.phase &&
+    "observedMonitored" in input &&
+    input.observedMonitored === false &&
+    "simulatedMonitored" in input &&
+    input.simulatedMonitored === expected.simulatedMonitored
+    ? expected
+    : null;
+}
+
+/** A stateless counterfactual. The result cannot be applied or scheduled. */
+export function projectDemoSeriesPause(
+  snapshot: DemoSeriesSnapshot,
+  request: DemoSeriesPauseRequest,
+): DemoSeriesPauseResult | null {
+  if (!validDemoSeriesPauseChoice(request)) return null;
+  const copy = observedMonitoringCopy(snapshot, request);
+  if (copy === null) return { state: "unavailable" };
+  if (copy.media.monitored !== request.expectedMonitored)
     return { state: "conflict" };
   const positions = request.restoreWhenFilesPresent;
   if (positions === undefined || request.simulatedDay < request.endsOn)

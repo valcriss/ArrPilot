@@ -660,6 +660,7 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
     expect(tools.result.tools.map((tool) => tool.name)).toEqual([
       "list_library_series",
       "preview_demo_series_pause",
+      "preview_demo_series_activation",
       "get_monitoring_recommendations",
       "get_monitoring_summary",
       "list_library_movies",
@@ -2758,6 +2759,23 @@ test("local login unlocks the same fixture in the browser and MCP", async ({
       ).result.structuredContent,
     ).toEqual(eastEvidence);
     await updateAccess("Sonarr Est", false);
+    const revokedActivation = await observed.post(
+      libraryPath + "/series-activation-preview",
+      {
+        headers: pauseHeaders,
+        data: {
+          source: "sonarr-east",
+          seriesId: 44,
+          title: "Latitude Zéro",
+          year: 2022,
+          expectedMonitored: false,
+          activatesOn: "2026-12-12",
+          simulatedDay: "2026-12-12",
+        },
+      },
+    );
+    expect(await revokedActivation.json()).toEqual({ state: "unavailable" });
+
     const revokedPause = await observed.post(pauseUrl, {
       headers: pauseHeaders,
       data: pauseRequest,
@@ -3436,6 +3454,103 @@ test("terminal demo exposes observer credentials only on explicit opt-in", async
           ?.slice(6)
       : body;
     expect(JSON.parse(payload).result.structuredContent).toEqual(library);
+
+    const activationUrl =
+      demo.url + "/api/v1/demo/library/series-activation-preview";
+    const activationArgs = {
+      source: "sonarr-east",
+      seriesId: 44,
+      title: "Latitude Zéro",
+      year: 2022,
+      expectedMonitored: false,
+      activatesOn: "2026-12-12",
+      simulatedDay: "2026-12-12",
+    };
+    const post = (args, origin = demo.url) =>
+      page.request.post(activationUrl, {
+        headers: { Origin: origin },
+        data: args,
+      });
+    const mcpActivation = async (args, token = observer.mcpToken) =>
+      (
+        await readCandidateTool(
+          request,
+          { ...demo, fixtureMcpToken: token },
+          args,
+          "preview_demo_series_activation",
+        )
+      ).structuredContent;
+    expect(
+      (
+        await request.post(activationUrl, {
+          headers: { Origin: demo.url },
+          data: activationArgs,
+        })
+      ).status(),
+    ).toBe(401);
+    expect((await post(activationArgs, "http://localhost:331")).status()).toBe(
+      403,
+    );
+    expect(
+      (await post({ ...activationArgs, expectedMonitored: true })).status(),
+    ).toBe(400);
+    expect(
+      (await post({ ...activationArgs, endsOn: "2026-12-13" })).status(),
+    ).toBe(400);
+
+    await page
+      .getByRole("button", {
+        name: /Voir les saisons de Latitude Zéro.*sonarr-east/,
+      })
+      .click();
+    await page
+      .getByText("Simuler une activation du suivi", { exact: true })
+      .click();
+    const activationForm = page.getByRole("form", {
+      name: "Simuler une activation du suivi",
+    });
+    const activate = activationForm.getByRole("button", {
+      name: "Voir la simulation",
+    });
+    const simulationStatus = activationForm.getByRole("status");
+    expect(await activate.isDisabled()).toBe(true);
+    await activationForm
+      .getByLabel("Jour d’activation")
+      .fill(activationArgs.activatesOn);
+    const chosenDay = activationForm.getByLabel("Jour simulé");
+    await chosenDay.fill("2026-12-11");
+    await activate.click();
+    await expect(simulationStatus).toContainText("Avant l’activation simulée.");
+    await expect(simulationStatus).toContainText("Suivi simulé : Non suivie");
+    await chosenDay.fill(activationArgs.simulatedDay);
+    await expect(simulationStatus).toHaveCount(0);
+    await activate.click();
+    await expect(simulationStatus).toContainText("Suivi observé : Non suivie");
+    await expect(simulationStatus).toContainText("Suivi simulé : Suivie");
+
+    const http = await post(activationArgs);
+    expect(http.status()).toBe(200);
+    expect(http.headers()["cache-control"]).toBe("no-store");
+    const result = await http.json();
+    expect(result).toEqual({
+      state: "preview",
+      phase: "activated",
+      observedMonitored: false,
+      simulatedMonitored: true,
+    });
+    expect(await mcpActivation(activationArgs)).toEqual(result);
+    const otherCopy = {
+      ...activationArgs,
+      source: "sonarr-main",
+      seriesId: 21,
+    };
+    expect(await (await post(otherCopy)).json()).toEqual({
+      state: "unavailable",
+    });
+    expect(await mcpActivation(otherCopy)).toEqual({ state: "unavailable" });
+    expect(await mcpActivation(otherCopy, demo.fixtureMcpToken)).toEqual({
+      state: "conflict",
+    });
   });
 });
 

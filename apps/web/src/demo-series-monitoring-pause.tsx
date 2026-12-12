@@ -10,6 +10,7 @@ import {
   type DemoSeriesSelection,
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
+import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
 import { fetchDemoSeriesEpisodes } from "./demo-series-client";
 import type { Copy, Message } from "./i18n";
 
@@ -83,41 +84,13 @@ function PauseForm({
     );
     return () => controller.abort();
   }, [requiresFiles, selection]);
-  const [request, setRequest] = useState<DemoSeriesPauseRequest>();
-  const [receipt, setReceipt] = useState<{
-    request: DemoSeriesPauseRequest;
-    result: DemoSeriesPauseResult | null;
-  }>();
-  const current =
-    request !== undefined && receipt?.request === request ? receipt : undefined;
+  const { request, setRequest, current } = useDemoMonitoringPreview<
+    DemoSeriesPauseRequest,
+    DemoSeriesPauseResult
+  >(demoSeriesPausePath, readDemoSeriesPauseResult);
   const okay =
     validDemoSeriesPauseDays({ ...days, expectedMonitored }) &&
     (!requiresFiles || validDemoPauseEpisodeSelection(chosen));
-  useEffect(() => {
-    if (request === undefined) return;
-    const controller = new AbortController();
-    const settle = (result: DemoSeriesPauseResult | null) => {
-      if (!controller.signal.aborted) setReceipt({ request, result });
-    };
-    void (async () => {
-      const response = await fetch(demoSeriesPausePath, {
-        method: "POST",
-        credentials: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(request),
-        signal: controller.signal,
-      });
-      return response.ok
-        ? readDemoSeriesPauseResult(await response.json(), request)
-        : null;
-    })().then(settle, () => settle(null));
-    return () => controller.abort();
-  }, [request]);
   const status = (monitored: boolean) =>
     t(monitored ? "sonarrFixtureMonitored" : "sonarrFixtureUnmonitored");
   return (

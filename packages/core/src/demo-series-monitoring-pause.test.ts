@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import {
   projectDemoSeriesPause,
+  projectDemoSeriesActivation,
+  readDemoSeriesActivationResult,
+  type DemoSeriesActivationRequest,
   readDemoSeriesPauseResult,
   validDemoSeriesPauseDays,
 } from "./demo-series-monitoring-pause.js";
@@ -395,4 +398,90 @@ test("incomplete or conflicting quality evidence never proves restoration", () =
       ],
     }),
   ).toEqual(unknown);
+});
+
+const activation: DemoSeriesActivationRequest = {
+  ...selection,
+  expectedMonitored: false,
+  activatesOn: "2026-12-12",
+  simulatedDay: "2026-12-12",
+};
+
+test("dated activation is an explicit simulation for one inactive series only", () => {
+  const previous = snapshot(false);
+  for (const [simulatedDay, phase, simulatedMonitored] of [
+    ["2026-12-11", "before", false],
+    ["2026-12-12", "activated", true],
+    ["2026-12-13", "activated", true],
+  ] as const) {
+    const request = { ...activation, simulatedDay };
+    const result = projectDemoSeriesActivation(previous, request);
+    expect(result).toEqual({
+      state: "preview",
+      phase,
+      observedMonitored: false,
+      simulatedMonitored,
+    });
+    expect(readDemoSeriesActivationResult(result, request)).toEqual(result);
+  }
+  expect(previous).toEqual(snapshot(false));
+  expect(projectDemoSeriesActivation(snapshot(true), activation)).toEqual({
+    state: "conflict",
+  });
+  expect(
+    readDemoSeriesActivationResult({ state: "conflict" }, activation),
+  ).toEqual({ state: "conflict" });
+});
+
+test("inaccessible or mismatched copies and malformed activation never imply a new state", () => {
+  const good = snapshot(false);
+  const unavailable = { state: "unavailable" };
+  for (const stale of [
+    { ...good, library: { sources: [] } },
+    { ...good, copies: [] },
+    { ...good, copies: snapshot(true).copies },
+    { ...good, copies: [...good.copies, ...good.copies] },
+  ])
+    expect(projectDemoSeriesActivation(stale, activation)).toEqual(unavailable);
+  expect(readDemoSeriesActivationResult(unavailable, activation)).toEqual(
+    unavailable,
+  );
+  expect(
+    projectDemoSeriesActivation(good, { ...activation, title: "Not this one" }),
+  ).toEqual(unavailable);
+  for (const request of [
+    { ...activation, activatesOn: "2026-02-29" },
+    { ...activation, simulatedDay: "now" },
+    { ...activation, expectedMonitored: true as unknown as false },
+  ]) {
+    expect(projectDemoSeriesActivation(good, request)).toBeNull();
+    expect(readDemoSeriesActivationResult(unavailable, request)).toBeNull();
+  }
+  for (const input of [
+    undefined,
+    null,
+    {},
+    { state: "restored" },
+    { state: "preview" },
+    {
+      state: "preview",
+      phase: "before",
+      observedMonitored: false,
+      simulatedMonitored: true,
+    },
+    {
+      state: "preview",
+      phase: "activated",
+      observedMonitored: true,
+      simulatedMonitored: true,
+    },
+    {
+      state: "preview",
+      phase: "activated",
+      observedMonitored: false,
+      simulatedMonitored: false,
+    },
+    { state: "preview", phase: "activated", observedMonitored: false },
+  ])
+    expect(readDemoSeriesActivationResult(input, activation)).toBeNull();
 });
