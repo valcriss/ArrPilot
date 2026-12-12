@@ -75,3 +75,28 @@ returns 503. The server does not migrate at startup and the migration
 engine is not part of the server image. Do not mount an existing database
 for these tests. Production first-run installation, GHCR publishing,
 and release Compose files remain out of scope.
+
+## Diagnostic local / Local diagnostics
+
+`node apps/server/dist/local-admin.js version` affiche le nom et la version du
+paquet. `node apps/server/dist/local-admin.js doctor` produit un rapport JSON
+sans chemin, identifiant, secret ni erreur brute. Il accepte une sortie
+redirigée, contrairement aux commandes de configuration sensibles.
+
+La base peut être absente, invalide, déjà utilisée ou vérifiée. Le rapport
+distingue l’administrateur actif et le second facteur manquant, en attente ou
+confirmé. Arrêter le serveur pour obtenir un diagnostic de la base s’il la
+verrouille. La clé est vérifiée uniquement pour son format et sa lisibilité,
+pas pour sa capacité à déchiffrer une configuration existante. Le processus
+est sondé séparément sur la boucle locale ; `readiness` reste
+`not-assessed` et le code retour 0 signifie seulement que le rapport a été
+émis. Le diagnostic ne migre pas, ne répare pas et ne modifie aucun réglage.
+
+Run `version` for component metadata or `doctor` for a JSON report. Both can
+be redirected; sensitive setup commands still require an interactive terminal.
+The report contains no paths, account identifiers, keys or raw errors. The
+process probe uses loopback only. Storage, active admin, second factor and
+key format/readability are separate checks; stop the server if it holds the
+storage lease and you need an offline inspection. Readiness is not assessed.
+A zero exit status means a report was written, not that the service is ready.
+No migration, repair or settings update is performed.

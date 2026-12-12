@@ -12,3 +12,5 @@ export async function issueOfflineBootstrapToken(databaseFile) {
     await import("./issue-bootstrap-token.js");
   return issue(databaseFile);
 }
+
+export { inspectLocalInstallation } from "./installation-inspection.mjs";

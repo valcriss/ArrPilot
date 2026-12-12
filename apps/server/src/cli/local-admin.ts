@@ -1,6 +1,10 @@
 import { issueOfflineBootstrapToken } from "@arrpilot/database";
 import { readDatabaseFile } from "../config.js";
 import { runLocalTotpServe } from "./local-totp-serve.js";
+import {
+  installationDoctor,
+  localServerVersion,
+} from "./local-installation-doctor.js";
 import { runLocalBootstrapServe } from "./local-bootstrap-serve.js";
 
 type Console = Readonly<{
@@ -11,7 +15,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <bootstrap-token|bootstrap-serve|totp-serve>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|bootstrap-token|bootstrap-serve|totp-serve>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -24,6 +28,15 @@ export async function runLocalAdmin(
     return 0;
   }
   const command = argv[0];
+  if (argv.length === 1 && (command === "doctor" || command === "version")) {
+    const result =
+      command === "doctor"
+        ? await installationDoctor(env)
+        : await localServerVersion();
+    io.stdout(JSON.stringify(result) + "\n");
+    return 0;
+  }
+
   if (
     argv.length !== 1 ||
     (command !== "bootstrap-token" &&
