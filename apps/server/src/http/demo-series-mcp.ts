@@ -1103,7 +1103,7 @@ export function createDemoSeriesMcpHandler(
         "list_demo_series_episodes",
         {
           description:
-            "Read season/episode numbers, configured and effective monitoring, and file presence for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). Optional monitor and search only preview intentions on these positions, never the whole season. Alternatively, monitoringMode compares additive and exclusive configured flags for observed episodes only, without applying changes. No partial match, addition, monitoring, search or download.",
+            "Read season/episode numbers, configured and effective monitoring, and file presence for an exact authorized Sonarr fixture result. Optional positions previews only exact observed matches (season 0 is specials). Optional monitor and search only preview intentions on these positions, never the whole season. Alternatively, monitoringMode compares additive and exclusive configured flags for observed episodes only, without applying changes. Supply either positions or explicit monitoringSeasons (S00 only if chosen); unobserved seasons fail closed. No partial match, addition, monitoring, search or download.",
           inputSchema: demoSeriesEpisodeInput,
           outputSchema: demoSeriesEpisodeOutput,
           annotations: {
@@ -1117,12 +1117,17 @@ export function createDemoSeriesMcpHandler(
           monitor,
           search,
           monitoringMode,
+          monitoringSeasons,
           ...selection
         }) => {
           const result = await readSeriesEpisodes(selection, positions);
           if (result === null) return unavailable();
           const response = withDemoSonarrIntent(
-            withDemoEpisodeMonitoring(result, monitoringMode),
+            withDemoEpisodeMonitoring(
+              result,
+              monitoringMode,
+              monitoringSeasons,
+            ),
             { monitor, search },
           );
           return {

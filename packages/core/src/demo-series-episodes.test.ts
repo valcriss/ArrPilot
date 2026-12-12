@@ -346,3 +346,100 @@ test("comparison fails closed for absent, unknown or unproven scope", () => {
     ).toBeNull();
   }
 });
+
+test("season comparisons expand exact observed positions and keep unselected specials unchanged", () => {
+  const result = projectDemoSeriesEpisodes(
+    {
+      library,
+      copies: [
+        west,
+        {
+          ...east,
+          episodeEvidence: [
+            facts(0, 2),
+            { ...facts(0, 3), monitored: false },
+            { ...facts(1, 9), monitored: false },
+            facts(2, 1),
+          ],
+        },
+      ],
+    },
+    selection,
+  )!;
+  const exclusive = withDemoEpisodeMonitoring(result, "exclusive", [1]);
+  expect(exclusive.monitoringPreview).toEqual({
+    mode: "exclusive",
+    state: "consultative",
+    scope: "observed-only",
+    seasons: [1],
+    effects: [
+      { ...position(0, 2), effect: "keep" },
+      { ...position(1, 9), effect: "enable" },
+      { ...position(2, 1), effect: "disable" },
+    ],
+  });
+  const explicitSpecial = withDemoEpisodeMonitoring(result, "additive", [1, 0]);
+  expect(explicitSpecial.monitoringPreview).toMatchObject({
+    seasons: [0, 1],
+    effects: [
+      { ...position(0, 2), effect: "keep" },
+      { ...position(0, 3), effect: "enable" },
+      { ...position(1, 9), effect: "enable" },
+      { ...position(2, 1), effect: "keep" },
+    ],
+  });
+  expect(
+    readDemoSeriesEpisodes(explicitSpecial, undefined, "additive", [0, 1]),
+  ).toEqual(explicitSpecial);
+  expect(
+    readDemoSeriesEpisodes(exclusive, undefined, "exclusive", [2]),
+  ).toBeNull();
+  expect(readDemoSeriesEpisodes(exclusive, undefined, "exclusive")).toBeNull();
+  expect(
+    readDemoSeriesEpisodes(exclusive, [position(1, 9)], "exclusive", [1]),
+  ).toBeNull();
+  expect(
+    readDemoSeriesEpisodes(exclusive, undefined, undefined, [1]),
+  ).toBeNull();
+  for (const seasons of [undefined, [2], [1, 2], null, "1"]) {
+    const preview = { ...exclusive.monitoringPreview, seasons };
+    expect(
+      readDemoSeriesEpisodes(
+        { ...exclusive, monitoringPreview: preview },
+        undefined,
+        "exclusive",
+        [1],
+      ),
+    ).toBeNull();
+  }
+  const preview = { ...exclusive.monitoringPreview };
+  delete preview.seasons;
+  expect(
+    readDemoSeriesEpisodes(
+      { ...exclusive, monitoringPreview: preview },
+      undefined,
+      "exclusive",
+      [1],
+    ),
+  ).toBeNull();
+  expect(exclusive.observations).toEqual(result.observations);
+  for (const seasons of [[1, 3], [1, 1], [], [-1]]) {
+    const declined = withDemoEpisodeMonitoring(result, "exclusive", seasons);
+    expect(declined.monitoringPreview).toEqual({
+      mode: "exclusive",
+      state: "unknown-season",
+      scope: "observed-only",
+      effects: null,
+    });
+    expect(
+      readDemoSeriesEpisodes(declined, undefined, "exclusive", seasons),
+    ).toEqual(declined);
+  }
+  const missing = projectDemoSeriesEpisodes(
+    { library, copies: [west] },
+    selection,
+  )!;
+  expect(
+    withDemoEpisodeMonitoring(missing, "exclusive", [1]).monitoringPreview,
+  ).toMatchObject({ state: "unavailable", effects: null });
+});

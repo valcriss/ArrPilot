@@ -1305,26 +1305,33 @@ export function createLocalWebLoginRoutes(
             ? reply(response, 404)
             : reply(response, 200, undefined, result);
         }
-        let options: unknown;
-        const key = episodeRequest ? "positions" : "choice";
-        if (data[key] !== undefined) {
-          try {
-            options = JSON.parse(data[key]) as unknown;
-          } catch {
-            return reply(response, 400);
-          }
-        }
         const input = {
           ...data,
           seriesId: Number(data.seriesId),
           year: Number(data.year),
-          [key]: options,
-        };
+        } as Record<string, unknown>;
+        const keys = episodeRequest
+          ? ["positions", "monitoringSeasons"]
+          : ["choice"];
+        for (const key of keys) {
+          if (data[key] === undefined) continue;
+          try {
+            input[key] = JSON.parse(data[key]) as unknown;
+          } catch {
+            return reply(response, 400);
+          }
+        }
         if (episodeRequest && readSeriesEpisodes) {
           const parsed = demoSeriesEpisodeInput.safeParse(input);
           if (!parsed.success) return reply(response, 400);
-          const { positions, monitor, search, monitoringMode, ...selection } =
-            parsed.data;
+          const {
+            positions,
+            monitor,
+            search,
+            monitoringMode,
+            monitoringSeasons,
+            ...selection
+          } = parsed.data;
           const result = await readSeriesEpisodes(
             session.userId,
             selection,
@@ -1337,7 +1344,11 @@ export function createLocalWebLoginRoutes(
                 200,
                 undefined,
                 withDemoSonarrIntent(
-                  withDemoEpisodeMonitoring(result, monitoringMode),
+                  withDemoEpisodeMonitoring(
+                    result,
+                    monitoringMode,
+                    monitoringSeasons,
+                  ),
                   { monitor, search },
                 ),
               );

@@ -1,3 +1,4 @@
+import { previewDemoSeasonScope } from "./demo-season-scope.js";
 import { maxDemoEpisodesPerSource } from "./demo-missing-episodes.js";
 import {
   exactDemoSeriesCopy,
@@ -16,6 +17,7 @@ export const demoEpisodePreviewStates = [
 export const demoEpisodeMonitoringModes = ["additive", "exclusive"] as const;
 export const demoEpisodeMonitoringStates = [
   "needs-selection",
+  "unknown-season",
   "unavailable",
   "consultative",
 ] as const;
@@ -35,6 +37,7 @@ export type DemoEpisodeMonitoringPreview = {
   state: (typeof demoEpisodeMonitoringStates)[number];
   scope: "observed-only";
   effects: MonitoringEffect[] | null;
+  seasons?: number[];
 };
 
 export type DemoEpisodePosition = { season: number; episode: number };
@@ -125,6 +128,7 @@ function previewEpisodes(
 export function withDemoEpisodeMonitoring(
   result: DemoSeriesEpisodes,
   mode: DemoEpisodeMonitoringMode | undefined,
+  requestedSeasons?: readonly number[],
 ): DemoSeriesEpisodes {
   if (mode === undefined) return result;
   const { observations, preview, observation } = result;
@@ -137,7 +141,33 @@ export function withDemoEpisodeMonitoring(
       ...result,
       monitoringPreview: { mode, state: "unavailable", scope, effects: null },
     };
-  if (!preview?.positions || observations === undefined)
+  const comparableSeasons =
+    requestedSeasons === undefined
+      ? undefined
+      : previewDemoSeasonScope(
+          {
+            observation,
+            seasons: [...new Set(result.episodes?.map(({ season }) => season))],
+          },
+          { mode: "exact", numbers: requestedSeasons },
+        ).numbers;
+  if (comparableSeasons === null)
+    return {
+      ...result,
+      monitoringPreview: {
+        mode,
+        state: "unknown-season",
+        scope,
+        effects: null,
+      },
+    };
+  const positions =
+    comparableSeasons === undefined
+      ? preview?.positions
+      : result.episodes?.filter(({ season }) =>
+          comparableSeasons.includes(season),
+        );
+  if (!positions || observations === undefined)
     return {
       ...result,
       monitoringPreview: {
@@ -147,7 +177,7 @@ export function withDemoEpisodeMonitoring(
         effects: null,
       },
     };
-  const chosen = new Set(preview.positions.map(demoEpisodePositionKey));
+  const chosen = new Set(positions.map(demoEpisodePositionKey));
   const effects: MonitoringEffect[] = [];
   for (const { season, episode, monitored } of observations.episodes) {
     const position = { season, episode };
@@ -159,7 +189,8 @@ export function withDemoEpisodeMonitoring(
           ? monitored
             ? "keep"
             : "enable"
-          : mode === "additive"
+          : mode === "additive" ||
+              (comparableSeasons !== undefined && season === 0)
             ? "keep"
             : "disable",
       });
@@ -167,7 +198,15 @@ export function withDemoEpisodeMonitoring(
   }
   return {
     ...result,
-    monitoringPreview: { mode, state: "consultative", scope, effects },
+    monitoringPreview: {
+      mode,
+      state: "consultative",
+      scope,
+      effects,
+      ...(comparableSeasons === undefined
+        ? {}
+        : { seasons: comparableSeasons }),
+    },
   };
 }
 
@@ -273,7 +312,17 @@ function matchesMonitoring(
     !("effects" in raw)
   )
     return false;
-  const { effects } = expected;
+  const { effects, seasons } = expected;
+  if ("seasons" in raw) {
+    const suppliedSeasons = raw.seasons;
+    if (
+      seasons === undefined ||
+      !Array.isArray(suppliedSeasons) ||
+      seasons.length !== suppliedSeasons.length ||
+      seasons.some((season, index) => season !== suppliedSeasons[index])
+    )
+      return false;
+  } else if (seasons !== undefined) return false;
   if (effects === null) return raw.effects === null;
   const supplied = raw.effects;
   return (
@@ -298,8 +347,11 @@ export function readDemoSeriesEpisodes(
   raw: unknown,
   requested?: readonly DemoEpisodePosition[],
   mode?: DemoEpisodeMonitoringMode,
+  requestedSeasons?: readonly number[],
 ): DemoSeriesEpisodes | null {
   if (
+    (requestedSeasons !== undefined &&
+      (mode === undefined || requested !== undefined)) ||
     typeof raw !== "object" ||
     raw === null ||
     !("observation" in raw) ||
@@ -337,7 +389,7 @@ export function readDemoSeriesEpisodes(
     ...(observations === undefined ? {} : { observations }),
   };
   const acceptMonitoring = (result: DemoSeriesEpisodes) => {
-    const compared = withDemoEpisodeMonitoring(result, mode);
+    const compared = withDemoEpisodeMonitoring(result, mode, requestedSeasons);
     return matchesMonitoring(
       "monitoringPreview" in raw ? raw.monitoringPreview : undefined,
       compared.monitoringPreview,

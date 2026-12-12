@@ -91,6 +91,12 @@ export const demoSeriesEpisodeInput = demoSeriesSelectionSchema
   .extend({
     ...intentInput,
     monitoringMode: z.enum(demoEpisodeMonitoringModes).optional(),
+    monitoringSeasons: z
+      .array(z.int().min(0).max(9999))
+      .min(1)
+      .max(maxDemoSeasonChoice)
+      .refine((seasons) => new Set(seasons).size === seasons.length)
+      .optional(),
     positions: z
       .array(demoEpisodePositionSchema)
       .min(1)
@@ -102,6 +108,11 @@ export const demoSeriesEpisodeInput = demoSeriesSelectionSchema
     ({ monitoringMode, monitor, search }) =>
       monitoringMode === undefined ||
       (monitor === undefined && search === undefined),
+  )
+  .refine(
+    ({ monitoringMode, monitoringSeasons, positions }) =>
+      monitoringSeasons === undefined ||
+      (monitoringMode !== undefined && positions === undefined),
   );
 export const demoSeriesEpisodeOutput = z.strictObject({
   intentPreview: intentOutput,
@@ -110,6 +121,11 @@ export const demoSeriesEpisodeOutput = z.strictObject({
       mode: z.enum(demoEpisodeMonitoringModes),
       state: z.enum(demoEpisodeMonitoringStates),
       scope: z.literal("observed-only"),
+      seasons: z
+        .array(z.int().min(0).max(9999))
+        .min(1)
+        .max(maxDemoSeasonChoice)
+        .optional(),
       effects: z
         .array(
           demoEpisodePositionSchema.extend({
