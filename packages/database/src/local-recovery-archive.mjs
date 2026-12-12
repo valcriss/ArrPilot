@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { link, lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   backupLocalInstallation,
@@ -17,6 +18,9 @@ const format = "arrpilot-local-sqlite";
 const maxManifest = 512;
 const maxPayload = 512 * 1024 * 1024;
 const block = 64 * 1024;
+export const localRecoveryArchiveMaxBytes = BigInt(
+  prefixSize + maxManifest + maxPayload,
+);
 
 function fail(code) {
   return Object.assign(new Error(code), { code });
@@ -154,7 +158,20 @@ async function readManifest(file, size) {
   return { offset, payloadBytes, sha256 };
 }
 
-async function unpack(input, payload) {
+// atime can change on a read, so it is intentionally not part of this check.
+export function sameRecoveryEntry(before, after) {
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.mode === after.mode &&
+    before.nlink === after.nlink &&
+    before.size === after.size &&
+    before.mtimeNs === after.mtimeNs &&
+    before.ctimeNs === after.ctimeNs
+  );
+}
+
+async function unpack(input, payload, expected) {
   const archive = await open(
     input,
     constants.O_RDONLY |
@@ -162,11 +179,15 @@ async function unpack(input, payload) {
       (constants.O_NONBLOCK ?? 0),
   );
   try {
-    const info = await archive.stat();
-    if (!info.isFile() || info.nlink !== 1) throw fail("RECOVERY_UNSAFE_PATH");
+    const info = await archive.stat({ bigint: true });
+    if (!info.isFile() || info.nlink !== 1n) throw fail("RECOVERY_UNSAFE_PATH");
+    if (expected && !sameRecoveryEntry(expected, info))
+      throw fail("RECOVERY_INVENTORY_CHANGED");
+    if (info.size > localRecoveryArchiveMaxBytes)
+      throw fail("RECOVERY_ARCHIVE_LIMIT");
     const { offset, payloadBytes, sha256 } = await readManifest(
       archive,
-      info.size,
+      Number(info.size),
     );
     const target = await open(payload, "wx", 0o600);
     const hash = createHash("sha256");
@@ -184,7 +205,7 @@ async function unpack(input, payload) {
       }
       if (
         hash.digest("hex") !== sha256 ||
-        (await archive.stat()).size !== info.size
+        !sameRecoveryEntry(info, await archive.stat({ bigint: true }))
       )
         throw fail("RECOVERY_ARCHIVE_INTEGRITY");
       await target.sync();
@@ -241,4 +262,22 @@ export function restoreLocalRecoveryArchive(archive, destination) {
   return withVerifiedPayload(archive, (payload) =>
     restoreLocalInstallation(payload, destination),
   );
+}
+
+/**
+ * Point-in-time inspection for a read-only archive mount. SQLite is inspected
+ * on a private scratch copy, never against the source volume. No lockfile or
+ * temporary file is created next to the archive.
+ */
+export async function inspectLocalRecoveryArchive(archive, expected) {
+  const temp = await mkdtemp(join(tmpdir(), "arrpilot-inventory-"));
+  try {
+    const payload = join(temp, "snapshot.sqlite");
+    await unpack(archive, payload, expected);
+    assertDatabaseSchema(payload);
+    if (!sameRecoveryEntry(expected, await lstat(archive, { bigint: true })))
+      throw fail("RECOVERY_INVENTORY_CHANGED");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 }
