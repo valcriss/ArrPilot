@@ -870,3 +870,24 @@ view startup schema, account and TOTP flags. Readiness is not assessed.
 The panel does not test Arr connectivity or change settings, and clears
 previous values if a refresh fails or access is revoked. This route is
 only available in the local test harness.
+
+## Partager une source de test en lecture seule
+
+```sh
+node apps/server/test/local-demo-harness.mjs --draft-publication
+```
+
+Connecte-toi comme administrateur, puis teste le **Sonarr de test isolé**
+depuis **Configurer une instance**. Après validation, clique sur **Ajouter à la
+bibliothèque de test**. Le brouillon reste désactivé : la source n’est visible
+que dans la bibliothèque de démonstration de l’administrateur. Pour la rendre
+visible au compte observateur fourni par le banc, utilise **Autoriser la lecture
+pour l’observateur**.
+
+La bibliothèque Web et l’appel MCP local `list_demo_library_sources` appliquent
+les mêmes droits. Retirer l’accès n’affecte que l’observateur ; retirer la source
+la masque pour tous. Un changement d’adresse ou de clé masque aussi la source,
+tandis qu’un serveur de test indisponible reste signalé aux comptes autorisés.
+Ce réglage est conservé si la base de test est fermée puis rouverte, mais le banc
+supprime cette base temporaire en s’arrêtant. Aucun changement de configuration
+ni téléchargement n’est envoyé à Sonarr.

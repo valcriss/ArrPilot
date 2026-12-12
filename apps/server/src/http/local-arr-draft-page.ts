@@ -8,10 +8,47 @@ export const localArrDraftProbePath =
 export const localArrDraftKeyPath = "/api/v1/demo/instance-drafts/key";
 export const fixtureDraftLibraryPath =
   "/api/v1/demo/instance-drafts/library-preview";
+export const fixtureDraftPublicationPath =
+  "/api/v1/demo/instance-drafts/library-publication";
 export const localArrDraftAddressPath = "/api/v1/demo/instance-drafts/address";
 export const localArrDraftRenamePath = "/api/v1/demo/instance-drafts/rename";
 
 export const localDemoObserverAccessPath = "/api/v1/demo/observer-access";
+
+const publicationCopy = {
+  fr: {
+    title: "Source de test dans la bibliothèque",
+    hint: "Cette source de test est en lecture seule. Le brouillon reste désactivé.",
+    publish: "Ajouter à la bibliothèque de test",
+    grant: "Autoriser la lecture pour l’observateur",
+    revoke: "Retirer l’accès à l’observateur",
+    withdraw: "Retirer de la bibliothèque de test",
+    validate:
+      "Teste à nouveau le brouillon approuvé avant d’ajouter la source ou d’accorder un accès.",
+    stale: "Les accès ont changé. Vérifie l’état actualisé avant de réessayer.",
+    unavailable:
+      "État de la source indisponible. Recharge la page pour réessayer.",
+    private: "Source ajoutée. Accès réservé à l’administrateur.",
+    shared: "Source ajoutée. Accès de l’observateur accordé pour ce brouillon.",
+    absent: "Source non ajoutée. Teste le brouillon pour pouvoir l’ajouter.",
+  },
+  en: {
+    title: "Test source in the library",
+    hint: "This test source is read-only. The draft stays disabled.",
+    publish: "Add to the test library",
+    grant: "Grant read access to the observer",
+    revoke: "Revoke observer access",
+    withdraw: "Remove from the test library",
+    validate:
+      "Test the approved draft again before adding the source or granting access.",
+    stale: "Access has changed. Check the updated state before trying again.",
+    unavailable:
+      "Test source status is unavailable. Reload the page to try again.",
+    private: "Source added. Only the administrator has access.",
+    shared: "Source added. The observer has read access for this draft.",
+    absent: "Source not added. Test the draft before adding it.",
+  },
+};
 
 const script = `
 const form = document.querySelector("form");
@@ -425,6 +462,90 @@ function attachFixtureLibraryPreview(row) {
   });
   row.append(document.createElement("br"), button, status, list);
 }
+function attachFixturePublication(row) {
+  let locale = "fr";
+  try {
+    if (localStorage.getItem("arrpilot.preview.locale") === "en") locale = "en";
+  } catch {
+    // The test panel retains the surrounding page's default language.
+  }
+  const copy = ${JSON.stringify(publicationCopy)}[locale];
+  const panel = document.createElement("section");
+  panel.lang = locale;
+  panel.setAttribute("aria-label", copy.title);
+  const hint = document.createElement("p");
+  hint.textContent = copy.hint;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.tabIndex = -1;
+  const choices = ["publish", "grant", "revoke", "withdraw"];
+  let generation = null;
+  let busy = false;
+  const buttons = choices.map((action) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = copy[action];
+    button.hidden = true;
+    button.addEventListener("click", async () => {
+      if (!generation || !csrf || busy || button.hidden) return;
+      const hadFocus = document.activeElement === button;
+      busy = true;
+      for (const control of buttons) control.disabled = true;
+      try {
+        const response = await fetch("${fixtureDraftPublicationPath}", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+          body: JSON.stringify({ action, expectedGeneration: generation }),
+        });
+        if (response.ok) {
+          show(await response.json());
+        } else if (response.status === 409) {
+          const result = await response.json();
+          await refresh();
+          status.textContent = result.state === "validation-required"
+            ? (action === "grant" ? copy.changed : copy.validate)
+            : copy.stale;
+        } else {
+          throw new Error("unavailable");
+        }
+      } catch {
+        unavailable();
+      } finally {
+        busy = false;
+        for (const control of buttons) control.disabled = false;
+        if (hadFocus && button.hidden && (document.activeElement === button || document.activeElement === document.body)) status.focus();
+      }
+    });
+    return button;
+  });
+  function unavailable() {
+    generation = null;
+    for (const button of buttons) button.hidden = true;
+    status.textContent = copy.unavailable;
+  }
+  function show(state) {
+    if (state.state !== "available" || typeof state.generation !== "string")
+      throw new Error("unavailable");
+    generation = state.generation;
+    buttons[0].hidden = state.published;
+    buttons[1].hidden = !state.published || state.viewerAllowed;
+    buttons[2].hidden = !state.published || !state.viewerAllowed;
+    buttons[3].hidden = !state.published;
+    status.textContent = !state.published
+      ? copy.absent
+      : state.viewerAllowed
+        ? copy.shared
+        : copy.private;
+  }
+  async function refresh() {
+    const response = await fetch("${fixtureDraftPublicationPath}", { cache: "no-store" });
+    if (!response.ok) throw new Error("unavailable");
+    show(await response.json());
+  }
+  panel.append(hint, status, ...buttons);
+  row.append(panel);
+  void refresh().catch(unavailable);
+}
 function appendDraftNextStep(row, item, capabilities) {
   let instruction;
   if (!item.baseUrl && capabilities.canChangeAddress) {
@@ -464,8 +585,10 @@ async function load() {
       (item.demoDefaults ? " · Réglages de démo : " + item.demoDefaults.profile.name +
         " · " + item.demoDefaults.folder.path : "");
     const nextVerification = appendDraftNextStep(row, item, payload);
-    if (item.id === payload.fixtureDraftPreviewId)
+    if (item.id === payload.fixtureDraftPreviewId) {
       attachFixtureLibraryPreview(row);
+      if (payload.fixtureDraftPublicationAvailable) attachFixturePublication(row);
+    }
     if (payload.canCheckDemoReadiness) {
       const controls = document.createElement("div");
       const button = document.createElement("button");

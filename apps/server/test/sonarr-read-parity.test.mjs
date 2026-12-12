@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -32,6 +32,13 @@ import { fixture } from "./bootstrap-fixture.mjs";
 import { initializeOfflineAdministrator } from "../dist/infrastructure/offline-bootstrap.js";
 
 import { createLocalArrDraftPreview } from "../dist/infrastructure/local-arr-draft-preview.js";
+
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createIsolatedArrPublication } from "../dist/application/isolated-arr-publication.js";
+import { openIsolatedArrPublicationStore } from "./isolated-arr-publication-store.mjs";
 
 const queryContract = JSON.parse(
   readFileSync(
@@ -1054,4 +1061,84 @@ test("the approved local draft connects only to its own disposable catalogue", a
     state: "not-validated",
   });
   assert.deepEqual(await lease.readArrReadScope(admin.id), []);
+});
+
+test("the approved fixture publication and its explicit grant survive a store reopen", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "arrpilot-publication-proof-"));
+  const file = join(temp, "isolated.sqlite");
+  let db;
+  t.after(async () => {
+    db?.close();
+    await rm(temp, { recursive: true, force: true });
+  });
+  const scope = "a".repeat(64);
+  const binding = "b".repeat(64);
+  let validated = true;
+  function reopen() {
+    db?.close();
+    db = new DatabaseSync(file);
+    const store = openIsolatedArrPublicationStore(db, scope);
+    assert.throws(
+      () => openIsolatedArrPublicationStore(db, "c".repeat(64)),
+      /unavailable/,
+    );
+    return createIsolatedArrPublication({
+      owner: "fixture-admin",
+      viewer: "fixture-observer",
+      sourceId: "sonarr-publication",
+      kind: "sonarr",
+      store,
+      canAdminister: async () => true,
+      canObserve: async () => true,
+      readBinding: async () => binding,
+      readValidatedBinding: async () => (validated ? binding : null),
+      readFixture: async () => ({
+        sources: [
+          {
+            id: "sonarr-publication",
+            kind: "sonarr",
+            status: "available",
+            library: { series: [] },
+          },
+        ],
+      }),
+    });
+  }
+  let gate = reopen();
+  const published = await gate.change("fixture-admin", "publish", "initial");
+  assert.equal(published.state, "available");
+  assert.deepEqual(await gate.read("fixture-observer"), { sources: [] });
+  const staleChange = await gate.change("fixture-admin", "grant", randomUUID());
+  assert.equal(staleChange.state, "stale");
+  const granted = await gate.change(
+    "fixture-admin",
+    "grant",
+    published.generation,
+  );
+  assert.equal(granted.viewerAllowed, true);
+  validated = false;
+
+  gate = reopen();
+  const snapshot = await gate.read("fixture-observer");
+  assert.equal(snapshot.sources[0].id, "sonarr-publication");
+  assert.deepEqual(snapshot.sources[0].library, { series: [] });
+  const revoked = await gate.change(
+    "fixture-admin",
+    "revoke",
+    granted.generation,
+  );
+  assert.equal(revoked.viewerAllowed, false);
+  gate = reopen();
+  assert.deepEqual(await gate.read("fixture-observer"), { sources: [] });
+  assert.equal(
+    (await gate.read("fixture-admin")).sources[0].id,
+    "sonarr-publication",
+  );
+  const stopped = await gate.change(
+    "fixture-admin",
+    "withdraw",
+    revoked.generation,
+  );
+  assert.equal(stopped.published, false);
+  assert.deepEqual(await reopen().read("fixture-admin"), { sources: [] });
 });
