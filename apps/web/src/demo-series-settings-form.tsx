@@ -1,5 +1,8 @@
 import {
   demoSeriesTypes,
+  demoFutureSeasonPolicies,
+  type DemoFutureSeasonPolicy,
+  type DemoSonarrIntentRequest,
   readExactDemoSeasonNumbers,
   type DemoSeriesReviewField,
   type DemoSeriesType,
@@ -10,6 +13,10 @@ import {
 } from "@arrpilot/core";
 import { useEffect, useState } from "react";
 import { fetchDemoSeriesSettings } from "./demo-series-client";
+import {
+  DemoSonarrIntentFields,
+  DemoSonarrIntentSummary,
+} from "./demo-sonarr-intent-fields";
 import type { Copy, Message } from "./i18n";
 
 const typeLabels = {
@@ -23,17 +30,32 @@ const missingLabels = {
   type: "demoSeriesSettingsType",
   profile: "demoDestinationSettingProfile",
   folder: "demoDestinationSettingFolder",
+  future: "demoFutureScopeLabel",
+  monitor: "demoSonarrIntentMonitor",
+  search: "demoSonarrIntentSearch",
 } satisfies Record<DemoSeriesReviewField, Message>;
 
 const reviewStatus = {
   consultative: "demoSeriesReviewConsultative",
   "needs-input": "demoSeriesReviewNeedsInput",
+  conflict: "demoSonarrIntentConflict",
   "not-observed": "demoSeriesReviewNotObserved",
   unavailable: "demoSeriesReviewUnavailable",
 } satisfies Record<
   NonNullable<DemoSeriesSettingsPreview["review"]>["state"],
   Message
 >;
+
+const futureLabels = {
+  only: "demoFutureScopeOnly",
+  include: "demoFutureScopeInclude",
+  exclude: "demoFutureScopeExclude",
+} satisfies Record<DemoFutureSeasonPolicy, Message>;
+const searchLabels = {
+  now: "demoSonarrIntentNow",
+  later: "demoSonarrIntentLater",
+  none: "demoSonarrIntentNoSearch",
+} as const;
 
 export function DemoSeriesSettingsForm({
   t,
@@ -49,6 +71,8 @@ export function DemoSeriesSettingsForm({
   const [folderId, setFolder] = useState<number>();
   const [reviewRequested, setReviewRequested] = useState(false);
   const [rawSeasons, setRawSeasons] = useState("");
+  const [future, setFuture] = useState<DemoFutureSeasonPolicy>();
+  const [intent, setIntent] = useState<DemoSonarrIntentRequest>({});
   const [request, setRequest] = useState<DemoSeriesSettingsChoice>({});
   const [record, setRecord] = useState<{
     request: DemoSeriesSettingsChoice;
@@ -123,6 +147,7 @@ export function DemoSeriesSettingsForm({
           reviewSeasons: reviewRequested
             ? (reviewSeasons ?? undefined)
             : undefined,
+          ...(reviewRequested ? { future, ...intent } : {}),
         });
       }}
     >
@@ -172,20 +197,52 @@ export function DemoSeriesSettingsForm({
         {t("demoSeriesReviewToggle")}
       </label>
       {reviewRequested && (
-        <label>
-          {t("demoSeriesReviewSeasonInput")}{" "}
-          <input
-            value={rawSeasons}
-            disabled={pending}
-            placeholder="1, 2"
-            maxLength={200}
-            aria-invalid={reviewSeasons === null}
-            onChange={(event) => {
-              setRawSeasons(event.target.value);
+        <fieldset disabled={pending}>
+          <legend>{t("demoSeriesReviewToggle")}</legend>
+          <label>
+            {t("demoSeriesReviewSeasonInput")}{" "}
+            <input
+              value={rawSeasons}
+              disabled={pending}
+              placeholder="1, 2"
+              maxLength={200}
+              aria-invalid={reviewSeasons === null}
+              onChange={(event) => {
+                setRawSeasons(event.target.value);
+                setShowPreview(false);
+              }}
+            />
+          </label>
+          <label>
+            {t("demoFutureScopeLabel")}{" "}
+            <select
+              value={future ?? ""}
+              onChange={(event) => {
+                setFuture(
+                  demoFutureSeasonPolicies.find(
+                    (value) => value === event.target.value,
+                  ),
+                );
+                setShowPreview(false);
+              }}
+            >
+              <option value="">{t("demoFutureScopeUnspecified")}</option>
+              {demoFutureSeasonPolicies.map((value) => (
+                <option key={value} value={value}>
+                  {t(futureLabels[value])}
+                </option>
+              ))}
+            </select>
+          </label>
+          <DemoSonarrIntentFields
+            t={t}
+            intent={intent}
+            onChange={(value) => {
+              setIntent(value);
               setShowPreview(false);
             }}
           />
-        </label>
+        </fieldset>
       )}
       <button type="submit" disabled={pending || !choiceReady}>
         {t("demoSeasonScopeSubmit")}
@@ -233,6 +290,41 @@ export function DemoSeriesSettingsForm({
                       .join(", "),
                   })}
                 </p>
+              )}
+              {value.review.futurePreview && (
+                <p>
+                  {value.review.futurePreview.state === "conflict"
+                    ? t("demoFutureScopeConflict")
+                    : value.review.futurePreview.state === "unavailable"
+                      ? t("demoFutureScopeUnavailable")
+                      : t("demoFutureScopePreview", {
+                          title: t(
+                            futureLabels[value.review.futurePreview.intent],
+                          ),
+                        })}
+                </p>
+              )}
+              {value.review.intentPreview && (
+                <>
+                  {value.review.intentPreview.monitor !== null && (
+                    <p>
+                      {t(
+                        value.review.intentPreview.monitor === "scope"
+                          ? "demoSonarrIntentScope"
+                          : "demoSonarrIntentUnmonitored",
+                      )}
+                    </p>
+                  )}
+                  {value.review.intentPreview.search !== null && (
+                    <p>{t(searchLabels[value.review.intentPreview.search])}</p>
+                  )}
+                  {value.review.intentPreview.state === "needs-scope" && (
+                    <DemoSonarrIntentSummary
+                      t={t}
+                      preview={value.review.intentPreview}
+                    />
+                  )}
+                </>
               )}
               <p>{t(reviewStatus[value.review.state])}</p>
             </>

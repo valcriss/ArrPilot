@@ -1306,6 +1306,9 @@ export function createLocalWebLoginRoutes(
             profileId,
             folderId,
             reviewSeasons: chosenSeasons,
+            future,
+            monitor,
+            search,
             ...selection
           } = input.data;
           const result = await readSeriesSettings(session.userId, selection, {
@@ -1313,6 +1316,9 @@ export function createLocalWebLoginRoutes(
             profileId,
             folderId,
             reviewSeasons: chosenSeasons,
+            future,
+            monitor,
+            search,
           });
           if (response.destroyed) return;
           const confirmed = await resolveSession(token);

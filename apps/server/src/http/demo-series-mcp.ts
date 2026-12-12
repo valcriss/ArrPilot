@@ -1044,7 +1044,7 @@ export function createDemoSeriesMcpHandler(
         "preview_demo_series_settings",
         {
           description:
-            "Read profiles and root folders for the exact authorized Sonarr fixture copy. Optional explicit seriesType (standard, anime, daily), profileId and folderId are previewed without defaults. Current series type was not observed. Optional reviewSeasons (an exact observed selection, or [] to show missing choices) combines these checks in a consultative review. The series is already observed in this fixture; no real capability is verified. Never applies settings.",
+            "Read profiles and root folders for the exact authorized Sonarr fixture copy. Optional explicit seriesType (standard, anime, daily), profileId and folderId are previewed without defaults. Current series type was not observed. Optional reviewSeasons (an exact observed selection, or [] to show missing choices) combines these checks in a consultative review with optional future, monitor and search intentions; nothing is scheduled. The series is already observed in this fixture; no real capability is verified. Never applies settings.",
           inputSchema: demoSeriesSettingsInput,
           outputSchema: demoSeriesSettingsOutput,
           annotations: {
@@ -1058,6 +1058,9 @@ export function createDemoSeriesMcpHandler(
           profileId,
           folderId,
           reviewSeasons,
+          future,
+          monitor,
+          search,
           ...selection
         }) => {
           const result = await readSeriesSettings(selection, {
@@ -1065,6 +1068,9 @@ export function createDemoSeriesMcpHandler(
             profileId,
             folderId,
             reviewSeasons,
+            future,
+            monitor,
+            search,
           });
           return result === null
             ? unavailable()
