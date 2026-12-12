@@ -1,4 +1,5 @@
-import { lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { access, lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { constants } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
@@ -7,6 +8,7 @@ import {
   inspectUpgradeUnderLease,
   withLocalUpgradeSource,
 } from "./local-upgrade-readiness.mjs";
+import { measureUpgradeSpace } from "./local-upgrade-space.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { publishVerifiedCopy } from "./snapshots.mjs";
 
@@ -92,28 +94,79 @@ export async function verifyLocalUpgradeSnapshot(snapshot) {
   return report;
 }
 
+async function withUpgradePaths({ database, snapshot }, action) {
+  if (!isAbsolute(database) || !isAbsolute(snapshot))
+    throw fail("RECOVERY_UPGRADE_SNAPSHOT_UNSAFE");
+  const { canonical: archive, stat: originalArchive } =
+    await privateSnapshotDirectory(dirname(snapshot));
+  const target = join(archive, basename(snapshot));
+  return withLocalUpgradeSource(database, async (source) => {
+    const sourceDir = await entry(dirname(source));
+    const { stat: archiveStat } = await privateSnapshotDirectory(archive);
+    if (
+      archiveStat.dev !== originalArchive.dev ||
+      archiveStat.ino !== originalArchive.ino
+    )
+      throw fail("RECOVERY_UPGRADE_SNAPSHOT_UNSAFE");
+    if (sourceDir?.dev === archiveStat.dev && sourceDir.ino === archiveStat.ino)
+      throw fail("RECOVERY_UPGRADE_SAME_DIRECTORY");
+    try {
+      await access(archive, constants.W_OK | constants.X_OK);
+    } catch {
+      throw fail("RECOVERY_UPGRADE_SNAPSHOT_UNAVAILABLE");
+    }
+    return action({ source, archive, target });
+  });
+}
+
+async function assessUpgradeSpace(
+  { source, archive, target },
+  statDestination,
+) {
+  await requireUnusedSnapshot(target);
+  const before = await inspectUpgradeUnderLease(source, {
+    includeDatabaseBytes: true,
+  });
+  if (before.status !== "migration-required")
+    throw fail("DATABASE_UPGRADE_NOT_REQUIRED");
+  const capacity = await measureUpgradeSpace(
+    archive,
+    before.databaseBytes,
+    statDestination,
+  );
+  return { before, capacity };
+}
+
+export function planLocalUpgradeSpace({ database, snapshot, statDestination }) {
+  // The prediction has no destination side effects, and holds no disk space.
+  return withUpgradePaths({ database, snapshot }, async (paths) => {
+    const { capacity } = await assessUpgradeSpace(paths, statDestination);
+    return capacity;
+  });
+}
+
 /**
  * Test-only offline rehearsal. Preserve a new verified, pre-migration file,
  * but never publish the upgraded copy or run a server on it.
  * The pinned migration runner only sees the unpublished scratch pathname.
  */
-export async function rehearseLocalUpgrade({ database, snapshot, migrate }) {
-  if (!isAbsolute(database) || !isAbsolute(snapshot))
-    throw fail("RECOVERY_UPGRADE_SNAPSHOT_UNSAFE");
-  const { canonical: archive, stat: archiveStat } =
-    await privateSnapshotDirectory(dirname(snapshot));
-  const target = join(archive, basename(snapshot));
-  return withLocalUpgradeSource(database, async (source) => {
-    const sourceDir = await entry(dirname(source));
-    if (sourceDir?.dev === archiveStat.dev && sourceDir.ino === archiveStat.ino)
-      throw fail("RECOVERY_UPGRADE_SAME_DIRECTORY");
+export async function rehearseLocalUpgrade({
+  database,
+  snapshot,
+  migrate,
+  statDestination,
+}) {
+  return withUpgradePaths({ database, snapshot }, (paths) => {
+    const { source, archive, target } = paths;
     return withDatabaseMaintenance(target, async (lockedTarget) => {
       if (lockedTarget !== target)
         throw fail("RECOVERY_UPGRADE_SNAPSHOT_UNSAFE");
-      await requireUnusedSnapshot(target);
-      const before = await inspectUpgradeUnderLease(source);
-      if (before.status !== "migration-required")
-        throw fail("DATABASE_UPGRADE_NOT_REQUIRED");
+      const { before, capacity } = await assessUpgradeSpace(
+        paths,
+        statDestination,
+      );
+      if (capacity.status !== "enough-space")
+        throw fail("RECOVERY_UPGRADE_SPACE_INSUFFICIENT");
 
       try {
         await publishVerifiedCopy(source, target, async (staged) => {

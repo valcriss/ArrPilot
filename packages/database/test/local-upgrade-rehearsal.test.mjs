@@ -18,10 +18,15 @@ import { URL } from "node:url";
 import { acquireDatabaseMaintenance } from "../src/maintenance-lock.mjs";
 import { inspectLocalUpgradeReadiness } from "../src/local-upgrade-readiness.mjs";
 import {
+  planLocalUpgradeSpace,
   rehearseLocalUpgrade,
   verifyLocalUpgradeSnapshot,
 } from "../src/local-upgrade-rehearsal.mjs";
 import { deployPinnedPrismaMigrations } from "../src/pinned-prisma-deploy.mjs";
+import {
+  estimateUpgradeSpace,
+  logicalSqliteBytes,
+} from "../src/local-upgrade-space.mjs";
 import {
   assertDatabaseSchema,
   expectedMigrations,
@@ -215,4 +220,132 @@ test("does not create a backup for a busy database, path collision or already-cu
     code: "DATABASE_UPGRADE_NOT_REQUIRED",
   });
   assert.deepEqual(await readdir(f.archives), []);
+});
+
+test("estimates exact boundary space without reserved blocks, transfer-block rounding, or Number rounding", () => {
+  const pageSize = 4096n;
+  const bytes = logicalSqliteBytes({ page_count: 7n, page_size: pageSize });
+  assert.equal(bytes, 7n * pageSize);
+  const ceiling = bytes * 3n + 16n * 1024n ** 2n;
+  const needed = ceiling / pageSize;
+  const stats = {
+    frsize: pageSize,
+    bsize: 65_536n,
+    blocks: needed + 10n,
+    bfree: needed + 10n,
+    bavail: needed,
+  };
+  assert.deepEqual(estimateUpgradeSpace(bytes, stats), {
+    status: "enough-space",
+    databaseBytes: bytes.toString(),
+    minimumBytes: ceiling.toString(),
+    availableBytes: ceiling.toString(),
+  });
+  assert.equal(
+    estimateUpgradeSpace(bytes, { ...stats, bavail: needed - 1n }).status,
+    "insufficient-space",
+  );
+  const limit = logicalSqliteBytes({
+    page_count: 4_294_967_294n,
+    page_size: 65_536n,
+  });
+  const abundant = 2n ** 60n;
+  assert.equal(
+    estimateUpgradeSpace(limit, {
+      frsize: 4096n,
+      blocks: abundant,
+      bavail: abundant,
+    }).availableBytes,
+    (4096n * abundant).toString(),
+  );
+  for (const bad of [
+    null,
+    { ...stats, frsize: 0n },
+    { ...stats, frsize: undefined },
+    { ...stats, bavail: -1n },
+    { ...stats, bavail: stats.blocks + 1n },
+  ]) {
+    assert.throws(() => estimateUpgradeSpace(bytes, bad), {
+      code: "RECOVERY_UPGRADE_SPACE_UNAVAILABLE",
+    });
+  }
+  for (const [page_count, page_size] of [
+    [0n, 4096n],
+    [4_294_967_295n, 4096n],
+    [2n, 2047n],
+    [2n, 131_072n],
+  ]) {
+    assert.throws(() => logicalSqliteBytes({ page_count, page_size }), {
+      code: "RECOVERY_UPGRADE_SPACE_UNAVAILABLE",
+    });
+  }
+});
+
+test("insufficient or indeterminate capacity is detected before any copy or migration", async (t) => {
+  const f = await precedingDatabase(t);
+  const sourceBytes = await readFile(f.database);
+  async function tiny(target, options) {
+    assert.equal(target, f.archives);
+    assert.deepEqual(options, { bigint: true });
+    return { frsize: 4096n, bsize: 65_536n, bavail: 20n, blocks: 100n };
+  }
+  const plan = await planLocalUpgradeSpace({ ...f, statDestination: tiny });
+  assert.equal(plan.status, "insufficient-space");
+  assert.equal(plan.availableBytes, String(20 * 4096));
+  assert.equal(plan.databaseBytes, String(sourceBytes.length));
+  assert.equal(
+    BigInt(plan.minimumBytes),
+    3n * BigInt(plan.databaseBytes) + 16n * 1024n ** 2n,
+  );
+  assert.deepEqual(await readdir(f.archives), []);
+  await assert.rejects(
+    rehearseLocalUpgrade({ ...f, statDestination: tiny, migrate: assert.fail }),
+    {
+      code: "RECOVERY_UPGRADE_SPACE_INSUFFICIENT",
+    },
+  );
+  const unavailable = () =>
+    Promise.reject(new Error("Fixture stats unavailable"));
+  await assert.rejects(
+    planLocalUpgradeSpace({ ...f, statDestination: unavailable }),
+    { code: "RECOVERY_UPGRADE_SPACE_UNAVAILABLE" },
+  );
+  await assert.rejects(
+    rehearseLocalUpgrade({
+      ...f,
+      statDestination: unavailable,
+      migrate: assert.fail,
+    }),
+    {
+      code: "RECOVERY_UPGRADE_SPACE_UNAVAILABLE",
+    },
+  );
+  assert.deepEqual(await readFile(f.database), sourceBytes);
+  assert.deepEqual(await readdir(f.archives), []);
+});
+
+test("uses committed logical pages in a WAL fixture, not the smaller on-disk main file", async (t) => {
+  const f = await precedingDatabase(t);
+  const writer = new DatabaseSync(f.database);
+  try {
+    writer.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0");
+    // Make existing schema rows bigger without changing the historical layout.
+    writer
+      .prepare("UPDATE _prisma_migrations SET logs = hex(zeroblob(131072))")
+      .run();
+    const st = await stat(f.database);
+    const report = await planLocalUpgradeSpace({
+      ...f,
+      statDestination: () => ({
+        frsize: 4096n,
+        bavail: 20_000n,
+        blocks: 30_000n,
+      }),
+    });
+    assert.equal(report.status, "enough-space");
+    assert.ok(BigInt(report.databaseBytes) > BigInt(st.size));
+    assert.deepEqual(await readdir(f.archives), []);
+  } finally {
+    writer.close();
+  }
 });

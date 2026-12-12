@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { expectedMigrations } from "./schema-check.mjs";
+import { logicalSqliteBytes } from "./local-upgrade-space.mjs";
 
 class UpgradeReadinessError extends Error {
   constructor(code) {
@@ -155,7 +156,10 @@ function assertPrefixLayout(db, manifest, applied) {
 }
 
 // Internal maintenance entry point; caller already owns the source lease.
-export async function inspectUpgradeUnderLease(canonical) {
+export async function inspectUpgradeUnderLease(
+  canonical,
+  { includeDatabaseBytes = false } = {},
+) {
   await refuseUnsafeCompanions(canonical);
   let manifest;
   try {
@@ -174,11 +178,20 @@ export async function inspectUpgradeUnderLease(canonical) {
       "DATABASE_SCHEMA_INTEGRITY_FAILED",
     );
     const { applied, pending } = readPrefix(db, manifest);
+    let databaseBytes;
+    if (includeDatabaseBytes) {
+      const storage = db.prepare(
+        "SELECT page_count, page_size FROM pragma_page_count(), pragma_page_size()",
+      );
+      storage.setReadBigInts(true);
+      databaseBytes = logicalSqliteBytes(storage.get());
+    }
     assertPrefixLayout(db, manifest, applied);
     return {
       status: pending.length === 0 ? "ready" : "migration-required",
       applied: applied.length,
       pending,
+      ...(includeDatabaseBytes ? { databaseBytes } : {}),
     };
   } finally {
     db.close();
