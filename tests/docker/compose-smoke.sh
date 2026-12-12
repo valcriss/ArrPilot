@@ -140,7 +140,7 @@ probe
 stop "$recreated"
 echo "Local Compose plan, explicit initialization and volume persistence verified."
 
-# Offline recovery operates only on the source fixture and two fresh volumes.
+# Offline recovery operates only on the source fixture and fresh test volumes.
 new_volume() {
   local name=$1 matches
   matches=$(docker volume ls --filter "name=^$name$" --format '{{.Name}}')
@@ -179,6 +179,13 @@ maintain() {
   shift
   maintain_from "$operation" "$archive_volume" "$@"
 }
+maintain_dated() {
+  local operation=$1 mounted_archive=$2 id=$3
+  shift 3
+  docker run --rm "${recovery_flags[@]}" \
+    --mount "type=volume,source=$mounted_archive,target=/var/lib/arrpilot-archive" "$@" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation" "$id"
+}
 reject_recovery() {
   local expected=$1 output
   shift
@@ -188,10 +195,28 @@ reject_recovery() {
   fi
   test "$output" = "$expected"
 }
-recovery_fixture seed "${source_mount[@]}"
+# The fixed legacy archive intentionally predates the fixture account and
+# thus cannot satisfy the dated restore checks if selected by accident.
 test "$(maintain backup "${source_mount[@]}")" = snapshot-created
 test "$(maintain verify)" = verified
 reject_recovery RECOVERY_TARGET_EXISTS maintain backup "${source_mount[@]}"
+recovery_fixture seed "${source_mount[@]}"
+dated_id=$(maintain backup-dated "${source_mount[@]}")
+[[ "$dated_id" =~ ^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.arrpilot$ ]]
+test "$(maintain_dated verify-dated "$archive_volume" "$dated_id")" = verified
+ref_time="${dated_id:0:13}:${dated_id:14:2}:${dated_id:17:2}Z"
+dated_preview=$(docker run --rm "${recovery_flags[@]}" \
+  --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" \
+  --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" \
+  retention-preview "$ref_time" Europe/Paris)
+docker run --rm "${recovery_flags[@]}" --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" -e '
+  const assert = require("node:assert/strict");
+  const plan = JSON.parse(process.argv[1]);
+  assert.equal(plan.protectedWithoutDate, 1);
+  assert.deepEqual(plan.entries, [
+    {name: process.argv[2], status: "keep", reasons: ["daily", "weekly", "monthly"]},
+  ]);
+' "$dated_preview" "$dated_id"
 
 # Use only a separate fixture collection. Its source is mounted read-only.
 docker run --rm "${recovery_flags[@]}" \
@@ -230,11 +255,16 @@ docker run --rm "${recovery_flags[@]}" --entrypoint node "$ARRPILOT_LOCAL_SERVER
   ]);
 ' "$preview"
 reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from verify "$tampered_volume"
-test "$(maintain restore "${recovery_mount[@]}")" = restored
+reject_recovery RECOVERY_ARCHIVE_ID maintain_dated restore-dated "$archive_volume" latest "${recovery_mount[@]}"
+reject_recovery RECOVERY_ARCHIVE_UNAVAILABLE maintain_dated restore-dated "$archive_volume" 2001-01-01T00-00-00Z.arrpilot "${recovery_mount[@]}"
+reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_dated restore-dated "$tampered_volume" 2026-12-13T23-12-00Z.arrpilot "${recovery_mount[@]}"
+test "$(maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}")" = restored
+reject_recovery RECOVERY_TARGET_EXISTS maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}"
 reject_recovery RECOVERY_TARGET_EXISTS maintain restore "${recovery_mount[@]}"
 recovery_fixture restored "${recovery_mount[@]}"
 recovery_fixture source "${source_mount[@]}"
 test "$(maintain verify)" = verified
+test "$(maintain_dated verify-dated "$archive_volume" "$dated_id")" = verified
 
 # Boot the recovered database without wiring any external network or Arr service.
 test -z "$(docker ps -aq --filter "name=^/$recovered_container$")"
