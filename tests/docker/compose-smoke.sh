@@ -30,6 +30,7 @@ project="arrpilot-compose-$suffix"
 volume="${project}_fixture-data"
 archive_volume="${project}-archive"
 recovery_volume="${project}-recovered"
+tampered_volume="${project}-tampered"
 recovered_container="${project}-recovered-check"
 extra_volumes=()
 extra_container=""
@@ -153,10 +154,10 @@ new_volume() {
 }
 new_volume "$archive_volume"
 new_volume "$recovery_volume"
+new_volume "$tampered_volume"
 recovery_flags=(--network none --read-only --cap-drop ALL --security-opt no-new-privileges
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --init --stop-timeout 60)
 source_mount=(--mount "type=volume,source=$volume,target=/var/lib/arrpilot")
-archive_mount=(--mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive")
 recovery_mount=(--mount "type=volume,source=$recovery_volume,target=/var/lib/arrpilot")
 recovery_cli=/workspace/packages/database/tools/local-recovery-image.mjs
 recovery_fixture() {
@@ -166,29 +167,49 @@ recovery_fixture() {
     --env "ARRPILOT_SMOKE_RECOVERY_PHASE=$phase" --workdir /app/apps/server \
     --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" --input-type=module < "$here/recovery-fixture.mjs"
 }
+maintain_from() {
+  local operation=$1 mounted_archive=$2
+  shift 2
+  docker run --rm "${recovery_flags[@]}" \
+    --mount "type=volume,source=$mounted_archive,target=/var/lib/arrpilot-archive" "$@" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation"
+}
 maintain() {
   local operation=$1
   shift
-  docker run --rm "${recovery_flags[@]}" "${archive_mount[@]}" "$@" \
-    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation"
+  maintain_from "$operation" "$archive_volume" "$@"
 }
-reject_replacement() {
-  local output
+reject_recovery() {
+  local expected=$1 output
+  shift
   if output=$("$@" 2>&1); then
-    echo "Offline recovery made an unexpected replacement." >&2
+    echo "Offline recovery accepted an invalid operation." >&2
     return 1
   fi
-  test "$output" = RECOVERY_TARGET_EXISTS
+  test "$output" = "$expected"
 }
 recovery_fixture seed "${source_mount[@]}"
 test "$(maintain backup "${source_mount[@]}")" = snapshot-created
-recovery_fixture archive "${archive_mount[@]}"
-reject_replacement maintain backup "${source_mount[@]}"
+test "$(maintain verify)" = verified
+reject_recovery RECOVERY_TARGET_EXISTS maintain backup "${source_mount[@]}"
+
+# Alter only a separate fixture copy. The valid archive stays mounted read-only here.
+docker run --rm "${recovery_flags[@]}" \
+  --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" \
+  --mount "type=volume,source=$tampered_volume,target=/var/lib/arrpilot" \
+  --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" -e '
+    const fs = require("node:fs");
+    const bytes = fs.readFileSync("/var/lib/arrpilot-archive/data/recovery.arrpilot");
+    bytes[bytes.length - 1] ^= 1;
+    fs.writeFileSync("/var/lib/arrpilot/data/recovery.arrpilot", bytes, {flag:"wx",mode:0o600});
+  '
+reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from verify "$tampered_volume"
+reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from restore "$tampered_volume" "${recovery_mount[@]}"
 test "$(maintain restore "${recovery_mount[@]}")" = restored
-reject_replacement maintain restore "${recovery_mount[@]}"
+reject_recovery RECOVERY_TARGET_EXISTS maintain restore "${recovery_mount[@]}"
 recovery_fixture restored "${recovery_mount[@]}"
 recovery_fixture source "${source_mount[@]}"
-recovery_fixture archive "${archive_mount[@]}"
+test "$(maintain verify)" = verified
 
 # Boot the recovered database without wiring any external network or Arr service.
 test -z "$(docker ps -aq --filter "name=^/$recovered_container$")"

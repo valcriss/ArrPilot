@@ -1,0 +1,244 @@
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { constants, createReadStream } from "node:fs";
+import { link, lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  backupLocalInstallation,
+  restoreLocalInstallation,
+} from "./local-recovery.mjs";
+import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
+import { assertDatabaseSchema } from "./schema-check.mjs";
+
+// A fixed header and one payload. No archive member paths or decompression.
+const magic = Buffer.from("ARRPILOT-SQLITE-ARCHIVE\n", "ascii");
+const prefixSize = magic.length + 4;
+const format = "arrpilot-local-sqlite";
+const maxManifest = 512;
+const maxPayload = 512 * 1024 * 1024;
+const block = 64 * 1024;
+
+function fail(code) {
+  return Object.assign(new Error(code), { code });
+}
+
+async function archivePath(file) {
+  if (typeof file !== "string" || !isAbsolute(file) || file.includes("\0"))
+    throw fail("RECOVERY_UNSAFE_PATH");
+  const path = resolve(file);
+  return join(await realpath(dirname(path)), basename(path));
+}
+
+async function entry(path) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function prepareDirectory(archive, use) {
+  const temp = await mkdtemp(join(dirname(archive), ".arrpilot-archive-"));
+  try {
+    return await use(temp);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function describe(payload) {
+  const info = await lstat(payload);
+  if (!info.isFile() || info.nlink !== 1) throw fail("RECOVERY_ARCHIVE_FORMAT");
+  if (info.size > maxPayload) throw fail("RECOVERY_ARCHIVE_LIMIT");
+
+  const digest = createHash("sha256");
+  let payloadBytes = 0;
+  for await (const chunk of createReadStream(payload, {
+    highWaterMark: block,
+  })) {
+    payloadBytes += chunk.length;
+    if (payloadBytes > maxPayload) throw fail("RECOVERY_ARCHIVE_LIMIT");
+    digest.update(chunk);
+  }
+  if (payloadBytes === 0) throw fail("RECOVERY_ARCHIVE_FORMAT");
+  return { format, version: 1, payloadBytes, sha256: digest.digest("hex") };
+}
+
+async function pack(payload, output) {
+  const manifest = await describe(payload);
+  const metadata = Buffer.from(JSON.stringify(manifest), "ascii");
+  const header = Buffer.alloc(prefixSize);
+  magic.copy(header);
+  header.writeUInt32BE(metadata.length, magic.length);
+  const target = await open(output, "wx", 0o600);
+  try {
+    await target.writeFile(header);
+    await target.writeFile(metadata);
+    const digest = createHash("sha256");
+    let bytes = 0;
+    for await (const chunk of createReadStream(payload, {
+      highWaterMark: block,
+    })) {
+      bytes += chunk.length;
+      if (bytes > manifest.payloadBytes)
+        throw fail("RECOVERY_ARCHIVE_INTEGRITY");
+      digest.update(chunk);
+      await target.writeFile(chunk);
+    }
+    if (
+      bytes !== manifest.payloadBytes ||
+      digest.digest("hex") !== manifest.sha256
+    )
+      throw fail("RECOVERY_ARCHIVE_INTEGRITY");
+    await target.sync();
+  } finally {
+    await target.close();
+  }
+}
+
+async function readExact(file, length, offset) {
+  const bytes = Buffer.alloc(length);
+  let progress = 0;
+  while (progress < length) {
+    const { bytesRead } = await file.read(
+      bytes,
+      progress,
+      length - progress,
+      offset + progress,
+    );
+    if (!bytesRead) throw fail("RECOVERY_ARCHIVE_FORMAT");
+    progress += bytesRead;
+  }
+  return bytes;
+}
+
+async function readManifest(file, size) {
+  const header = await readExact(file, prefixSize, 0);
+  if (!header.subarray(0, magic.length).equals(magic))
+    throw fail("RECOVERY_ARCHIVE_FORMAT");
+
+  const length = header.readUInt32BE(magic.length);
+  if (length === 0 || length > maxManifest)
+    throw fail("RECOVERY_ARCHIVE_FORMAT");
+
+  const metadata = await readExact(file, length, prefixSize);
+  let value;
+  try {
+    value = JSON.parse(metadata.toString("utf8"));
+  } catch {
+    throw fail("RECOVERY_ARCHIVE_FORMAT");
+  }
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    value.format !== format ||
+    value.version !== 1 ||
+    !Number.isSafeInteger(value.payloadBytes) ||
+    value.payloadBytes < 1 ||
+    value.payloadBytes > maxPayload ||
+    typeof value.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(value.sha256)
+  )
+    throw fail("RECOVERY_ARCHIVE_FORMAT");
+  const { payloadBytes, sha256 } = value;
+  // Reject ambiguous JSON (including duplicate keys and hidden extra data).
+  const canonical = Buffer.from(
+    JSON.stringify({ format, version: 1, payloadBytes, sha256 }),
+    "ascii",
+  );
+  if (!metadata.equals(canonical)) throw fail("RECOVERY_ARCHIVE_FORMAT");
+
+  const offset = prefixSize + length;
+  if (size - offset !== payloadBytes) throw fail("RECOVERY_ARCHIVE_INTEGRITY");
+  return { offset, payloadBytes, sha256 };
+}
+
+async function unpack(input, payload) {
+  const archive = await open(
+    input,
+    constants.O_RDONLY |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const info = await archive.stat();
+    if (!info.isFile() || info.nlink !== 1) throw fail("RECOVERY_UNSAFE_PATH");
+    const { offset, payloadBytes, sha256 } = await readManifest(
+      archive,
+      info.size,
+    );
+    const target = await open(payload, "wx", 0o600);
+    const hash = createHash("sha256");
+    try {
+      // Verify the exact bytes extracted from this descriptor. The verified
+      // private file, rather than a second read of the archive, is restored.
+      for (let at = 0; at < payloadBytes; at += block) {
+        const bytes = await readExact(
+          archive,
+          Math.min(block, payloadBytes - at),
+          offset + at,
+        );
+        hash.update(bytes);
+        await target.writeFile(bytes);
+      }
+      if (
+        hash.digest("hex") !== sha256 ||
+        (await archive.stat()).size !== info.size
+      )
+        throw fail("RECOVERY_ARCHIVE_INTEGRITY");
+      await target.sync();
+    } finally {
+      await target.close();
+    }
+  } finally {
+    await archive.close();
+  }
+}
+
+export async function createLocalRecoveryArchive(database, output) {
+  const archive = await archivePath(output);
+  if (await entry(archive)) throw fail("RECOVERY_TARGET_EXISTS");
+  return withDatabaseMaintenance(archive, async (locked) => {
+    if (locked !== archive) throw fail("RECOVERY_UNSAFE_PATH");
+    if (await entry(archive)) throw fail("RECOVERY_TARGET_EXISTS");
+    await prepareDirectory(archive, async (temp) => {
+      const payload = join(temp, "snapshot.sqlite");
+      const packed = join(temp, "archive");
+      await backupLocalInstallation(database, payload);
+      await pack(payload, packed);
+      try {
+        await link(packed, archive);
+      } catch (error) {
+        if (error?.code === "EEXIST") throw fail("RECOVERY_TARGET_EXISTS");
+        throw error;
+      }
+    });
+  });
+}
+
+async function withVerifiedPayload(input, operation) {
+  const archive = await archivePath(input);
+  const info = await entry(archive);
+  if (!info?.isFile() || info.nlink !== 1)
+    throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
+  return withDatabaseMaintenance(archive, async (locked) => {
+    if (locked !== archive) throw fail("RECOVERY_UNSAFE_PATH");
+    return prepareDirectory(archive, async (temp) => {
+      const payload = join(temp, "snapshot.sqlite");
+      await unpack(archive, payload);
+      assertDatabaseSchema(payload);
+      return operation(payload);
+    });
+  });
+}
+
+export function verifyLocalRecoveryArchive(archive) {
+  return withVerifiedPayload(archive, () => undefined);
+}
+
+export function restoreLocalRecoveryArchive(archive, destination) {
+  return withVerifiedPayload(archive, (payload) =>
+    restoreLocalInstallation(payload, destination),
+  );
+}

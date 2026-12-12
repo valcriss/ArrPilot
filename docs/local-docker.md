@@ -181,3 +181,21 @@ and disables Arr instances. The restored server starts, but old access
 cannot be reused. A retained TOTP factor still requires its matching external
 key, kept outside the snapshot. This test does not authenticate external
 archives or implement scheduling, retention or in-place restore.
+
+### Vérification d’archive / Archive verification
+
+Dans le conteneur de maintenance, la commande `local-recovery-image.mjs`
+accepte aussi `verify`. Elle vérifie une archive `recovery.arrpilot` écrite
+sans écrasement. Le format local v1 contient un en-tête borné, la longueur
+et l’empreinte SHA-256 du fichier SQLite (512 Mio maximum). La vérification contrôle aussi le
+schéma. Une archive tronquée, altérée, d’une version inconnue ou un ancien
+fichier SQLite brut est refusé. La restauration vérifie les octets qu’elle
+va utiliser avant de créer le nouveau fichier ; le test CI altère seulement
+une copie jetable, puis montre que l’archive intacte peut toujours servir.
+
+The maintenance command also accepts `verify`. Local archive format v1
+contains a bounded header, payload size and SHA-256 checksum. The checksum
+is checked on the actual extracted file before restoration, along with
+SQLite schema compatibility. Truncated, modified, unknown-version and raw
+legacy SQLite inputs are rejected. A checksum detects accidental changes;
+it does not authenticate the publisher. Only use trusted local archives.
