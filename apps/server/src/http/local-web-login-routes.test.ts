@@ -883,6 +883,12 @@ test("the opt-in publication transport only accepts session-bound fixture action
         async () => ({ state: "validated", sourceId: "radarr-test" }) as const,
       ),
       read: vi.fn(async () => ({ state: "not-validated" }) as const),
+      readReferences: vi.fn(async () => ({
+        source: "radarr-test",
+        kind: "radarr" as const,
+        profiles: { state: "available" as const, rows: [] },
+        folders: { state: "unavailable" as const },
+      })),
       publication: { inspect, change },
     };
     expect(() =>
@@ -918,6 +924,20 @@ test("the opt-in publication transport only accepts session-bound fixture action
         })
       ).status,
     ).toBe(200);
+    const ref = root + "/" + draftId + "/destination-references";
+    expect((await fetch(ref)).status).toBe(401);
+    expect(
+      (await fetch(ref, { method: "POST", headers: credential })).status,
+    ).toBe(404);
+    const references = await fetch(ref, { headers: credential });
+    expect(references.status).toBe(200);
+    expect(await references.json()).toStrictEqual({
+      source: "radarr-test",
+      kind: "radarr",
+      profiles: { state: "available", rows: [] },
+      folders: { state: "unavailable" },
+    });
+    expect(member.readReferences).toHaveBeenCalledExactlyOnceWith("fixture");
     expect((await read()).status).toBe(404);
   } finally {
     server.closeAllConnections();

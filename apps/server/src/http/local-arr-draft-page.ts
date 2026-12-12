@@ -50,6 +50,29 @@ const publicationCopy = {
   },
 };
 
+const referenceCopy = {
+  fr: {
+    title: "Références de destination de test",
+    refresh: "Lire les profils et les dossiers",
+    profiles: "Profils de qualité",
+    folders: "Dossiers racines",
+    empty: "Aucune référence configurée.",
+    unavailable: "Lecture indisponible.",
+    hidden: "Source non ajoutée ou accès indisponible.",
+    loading: "Lecture en cours…",
+  },
+  en: {
+    title: "Test destination references",
+    refresh: "Read profiles and folders",
+    profiles: "Quality profiles",
+    folders: "Root folders",
+    empty: "No references configured.",
+    unavailable: "Read unavailable.",
+    hidden: "Source not added or access unavailable.",
+    loading: "Reading…",
+  },
+};
+
 const script = `
 const form = document.querySelector("form");
 const summary = document.querySelector("#summary");
@@ -462,13 +485,15 @@ function attachFixtureLibraryPreview(row, path = "${fixtureDraftLibraryPath}") {
   });
   row.append(document.createElement("br"), button, status, list);
 }
-function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") {
-  let locale = "fr";
+function fixtureLocale() {
   try {
-    if (localStorage.getItem("arrpilot.preview.locale") === "en") locale = "en";
+    return localStorage.getItem("arrpilot.preview.locale") === "en" ? "en" : "fr";
   } catch {
-    // The test panel retains the surrounding page's default language.
+    return "fr";
   }
+}
+function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") {
+  const locale = fixtureLocale();
   const copy = ${JSON.stringify(publicationCopy)}[locale];
   const panel = document.createElement("section");
   panel.lang = locale;
@@ -546,6 +571,58 @@ function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") 
   row.append(panel);
   void refresh().catch(unavailable);
 }
+function attachFixtureReferences(row, path) {
+  const locale = fixtureLocale();
+  const copy = ${JSON.stringify(referenceCopy)}[locale];
+  const panel = document.createElement("section");
+  panel.lang = locale;
+  panel.setAttribute("aria-label", copy.title);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = copy.refresh;
+  const results = document.createElement("div");
+  results.setAttribute("aria-live", "polite");
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    results.textContent = copy.loading;
+    try {
+      const response = await fetch(path, { cache: "no-store" });
+      if (!response.ok) {
+        results.textContent = copy.hidden;
+        return;
+      }
+      const report = await response.json();
+      results.replaceChildren();
+      for (const [collection, field] of [["profiles", "name"], ["folders", "path"]]) {
+        const container = document.createElement("div");
+        const heading = document.createElement("strong");
+        heading.textContent = copy[collection];
+        const list = document.createElement("ul");
+        list.setAttribute("aria-label", copy[collection]);
+        const group = report[collection];
+        const labels = group?.state !== "available"
+          ? [copy.unavailable]
+          : group.rows.length === 0
+            ? [copy.empty]
+            : group.rows.map(item => item[field]);
+        for (const text of labels) {
+          const item = document.createElement("li");
+          item.textContent = text;
+          list.append(item);
+        }
+        container.append(heading, list);
+        results.append(container);
+      }
+    } catch {
+      results.textContent = copy.unavailable;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  panel.append(button, results);
+  row.append(panel);
+}
 function appendDraftNextStep(row, item, capabilities) {
   let instruction;
   if (!item.baseUrl && capabilities.canChangeAddress) {
@@ -592,6 +669,8 @@ async function load() {
       const fixturePath = "${localArrDraftApiPath}/" + encodeURIComponent(item.id);
       attachFixtureLibraryPreview(row, fixturePath + "/library-preview");
       attachFixturePublication(row, fixturePath + "/library-publication");
+      if (payload.fixtureReferenceMemberIds?.includes(item.id))
+        attachFixtureReferences(row, fixturePath + "/destination-references");
     }
     if (payload.canCheckDemoReadiness) {
       const controls = document.createElement("div");

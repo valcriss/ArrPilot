@@ -16,6 +16,27 @@ const referencesSchema = z.object({
 });
 export type ArrDefaultReferences = z.infer<typeof referencesSchema>;
 
+const referenceGroup = <T extends z.ZodType>(rows: T) =>
+  z.discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("available"), rows }),
+    z.strictObject({ state: z.literal("unavailable") }),
+  ]);
+
+export const fixtureReferencesSchema = z.strictObject({
+  profiles: referenceGroup(referencesSchema.shape.profiles),
+  folders: referenceGroup(referencesSchema.shape.folders),
+});
+
+export const fixtureSourceReferencesSchema = fixtureReferencesSchema.extend({
+  source: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u),
+  kind: z.enum(["sonarr", "radarr"]),
+});
+
+export type FixtureReferences = z.infer<typeof fixtureReferencesSchema>;
+export type FixtureSourceReferences = z.infer<
+  typeof fixtureSourceReferencesSchema
+>;
+
 function unique<T extends { id: number }>(rows: readonly T[]): boolean {
   return new Set(rows.map(({ id }) => id)).size === rows.length;
 }

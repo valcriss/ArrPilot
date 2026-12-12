@@ -5,6 +5,7 @@ import { createServer } from "node:https";
 import { connect } from "node:net";
 import {
   createVerifiedArrFixtureCatalogue,
+  createVerifiedArrFixtureReferences,
   createVerifiedArrStatus,
 } from "../dist/application/verified-arr-status.js";
 import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
@@ -53,6 +54,7 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
   let changedVersion = false;
   let trust = true;
   let revision = 0;
+  let referenceScenario = "normal";
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -71,6 +73,19 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
           break;
         case basePath + path:
           payload = rows;
+          break;
+        case basePath + "/api/v3/qualityprofile":
+          if (referenceScenario === "profiles-refused")
+            return res.writeHead(403, headers).end();
+          payload = [{ id: 11, name: product + " HD recette" }];
+          break;
+        case basePath + "/api/v3/rootfolder":
+          if (referenceScenario === "roots-refused")
+            return res.writeHead(403, headers).end();
+          payload =
+            referenceScenario === "roots-empty"
+              ? []
+              : [{ id: 31, path: "/demo/" + kind + "-recette" }];
           break;
         default:
           return res.writeHead(404, headers).end();
@@ -152,6 +167,7 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
     };
     const readStatus = createVerifiedArrStatus(readOptions);
     const readCatalogue = createVerifiedArrFixtureCatalogue(readOptions);
+    const readReferences = createVerifiedArrFixtureReferences(readOptions);
     const input = {
       kind: product,
       instanceId: draftId,
@@ -164,6 +180,18 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
       pinnedVersion: version,
       readStatus: (permit) => readStatus(input, permit),
       readCatalogue: (permit) => readCatalogue(input, permit),
+      async readReferences(permit) {
+        const status = await readStatus(input, permit);
+        if (status.state !== "reachable" || status.version !== version) {
+          return (await permit.canContinue())
+            ? {
+                profiles: { state: "unavailable" },
+                folders: { state: "unavailable" },
+              }
+            : null;
+        }
+        return readReferences(input, permit);
+      },
     };
   };
   return {
@@ -178,6 +206,21 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
         changedVersion = false;
         revision += 1;
       };
+    },
+    setReferenceScenario(value) {
+      if (
+        ![
+          "normal",
+          "profiles-refused",
+          "roots-refused",
+          "roots-empty",
+        ].includes(value)
+      )
+        throw new Error("Unapproved fixture situation");
+      if (referenceScenario !== value) {
+        referenceScenario = value;
+        revision += 1;
+      }
     },
     setTrust(value) {
       if (trust !== value) {

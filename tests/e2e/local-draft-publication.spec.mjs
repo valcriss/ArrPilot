@@ -431,6 +431,57 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
       library: { movies: [{ id: 21 }] },
     });
     expect(await readsAsObserver()).toEqual([series]);
+    const refs = (draft) => api + "/" + draft.id + "/destination-references";
+    const mcpRefs = (token, source) =>
+      callMcp(request, demo, token, "read_demo_source_destination_references", {
+        source,
+      });
+    const checkRefs = async (target, token, draft, source) => {
+      const web = await target.request.get(refs(draft));
+      expect(web.status()).toBe(200);
+      const report = await web.json();
+      expect((await mcpRefs(token, source)).result.structuredContent).toEqual(
+        report,
+      );
+      return report;
+    };
+    expect((await request.get(refs(radarr))).status()).toBe(401);
+    expect((await observer.request.get(refs(radarr))).status()).toBe(404);
+    expect(
+      (await mcpRefs(demo.fixtureObserver.mcpToken, movies.id)).result.isError,
+    ).toBe(true);
+    expect(
+      (await mcpRefs(demo.fixtureMcpToken, "unknown")).result.isError,
+    ).toBe(true);
+    const referencePanel = (row) =>
+      row.getByRole("region", { name: "Références de destination de test" });
+    const readReferences = (row) =>
+      referencePanel(row)
+        .getByRole("button", { name: "Lire les profils et les dossiers" })
+        .click();
+    const profiles = (row) =>
+      referencePanel(row).getByRole("list", { name: "Profils de qualité" });
+    const folders = (row) =>
+      referencePanel(row).getByRole("list", { name: "Dossiers racines" });
+    await readReferences(sonarrRow);
+    await expect(profiles(sonarrRow)).toContainText("Sonarr HD recette");
+    await expect(folders(sonarrRow)).toContainText("/demo/sonarr-recette");
+    await readReferences(radarrRow);
+    await expect(profiles(radarrRow)).toContainText("Radarr HD recette");
+    await expect(folders(radarrRow)).toContainText("/demo/radarr-recette");
+    expect(
+      await checkRefs(page, demo.fixtureMcpToken, sonarr, series.id),
+    ).toMatchObject({
+      kind: "sonarr",
+      profiles: {
+        state: "available",
+        rows: [{ id: 11, name: "Sonarr HD recette" }],
+      },
+      folders: {
+        state: "available",
+        rows: [{ id: 31, path: "/demo/sonarr-recette" }],
+      },
+    });
 
     const sonarrState = await (
       await page.request.get(api + "/" + sonarr.id + "/library-publication")
@@ -447,6 +498,67 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
     await grant(radarrRow).click();
     await expect(revoke(radarrRow)).toBeVisible();
     expect(await readsAsObserver()).toEqual([series, movies]);
+    const expectedRefs = {
+      source: movies.id,
+      kind: "radarr",
+      profiles: {
+        state: "available",
+        rows: [{ id: 11, name: "Radarr HD recette" }],
+      },
+      folders: {
+        state: "available",
+        rows: [{ id: 31, path: "/demo/radarr-recette" }],
+      },
+    };
+    expect(
+      await checkRefs(
+        observer,
+        demo.fixtureObserver.mcpToken,
+        radarr,
+        movies.id,
+      ),
+    ).toEqual(expectedRefs);
+    await command(
+      "fixture-radarr-references-roots-empty",
+      "fixture-radarr-references-ready",
+    );
+    await readReferences(radarrRow);
+    await expect(folders(radarrRow)).toContainText(
+      "Aucune référence configurée.",
+    );
+    expect(
+      await checkRefs(
+        observer,
+        demo.fixtureObserver.mcpToken,
+        radarr,
+        movies.id,
+      ),
+    ).toEqual({
+      ...expectedRefs,
+      folders: { state: "available", rows: [] },
+    });
+    await command(
+      "fixture-radarr-references-profiles-refused",
+      "fixture-radarr-references-ready",
+    );
+    await readReferences(radarrRow);
+    await expect(profiles(radarrRow)).toContainText("Lecture indisponible.");
+    await expect(folders(radarrRow)).toContainText("/demo/radarr-recette");
+    expect(
+      await checkRefs(
+        observer,
+        demo.fixtureObserver.mcpToken,
+        radarr,
+        movies.id,
+      ),
+    ).toEqual({
+      ...expectedRefs,
+      profiles: { state: "unavailable" },
+    });
+    await command(
+      "fixture-radarr-references-normal",
+      "fixture-radarr-references-ready",
+    );
 
     await command("distrust-fixture-radarr", "fixture-radarr-distrusted");
     expect(await readsAsObserver()).toEqual([
@@ -467,6 +579,11 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
       "fixture-radarr-publication-reopened",
     );
     expect(await readsAsObserver()).toEqual([movies]);
+    expect((await observer.request.get(refs(sonarr))).status()).toBe(404);
+    expect(
+      (await mcpRefs(demo.fixtureObserver.mcpToken, series.id)).result.isError,
+    ).toBe(true);
+
     expect(await readsAsAdmin()).toEqual([series, movies]);
     const address = await page.request.post(api + "/address", {
       headers,

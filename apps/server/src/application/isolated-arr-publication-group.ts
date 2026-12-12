@@ -5,7 +5,10 @@ import {
 } from "@arrpilot/core";
 import type { createIsolatedArrPublication } from "./isolated-arr-publication.js";
 
-type Publication = ReturnType<typeof createIsolatedArrPublication>;
+type Publication = Pick<
+  ReturnType<typeof createIsolatedArrPublication>,
+  "inspect" | "change" | "read"
+>;
 type Member = Readonly<{
   draftId: string;
   sourceId: string;

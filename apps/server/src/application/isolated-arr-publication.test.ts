@@ -24,7 +24,11 @@ const available: DemoLibraryResult = {
 const absent = { sources: [] };
 const first = "a".repeat(64);
 
-function fixture() {
+function fixture(
+  readFixtureReferences?: Parameters<
+    typeof createIsolatedArrPublication
+  >[0]["readFixtureReferences"],
+) {
   let record: IsolatedArrPublicationRecord = {
     generation: "initial",
     entry: null,
@@ -56,6 +60,7 @@ function fixture() {
       readBinding: async () => binding,
       readValidatedBinding: async () => (validated ? first : null),
       readFixture,
+      ...(readFixtureReferences ? { readFixtureReferences } : {}),
     });
   const gate = create();
   return {
@@ -165,4 +170,36 @@ test("does not substitute another source or expose rows after config change", as
     throw new Error("fixture store failure");
   });
   expect(await x.gate.read("admin")).toBeNull();
+});
+
+test("test references use the exact published grant and discard in-flight revoked reads", async () => {
+  const values = {
+    profiles: { state: "available", rows: [] },
+    folders: { state: "unavailable" },
+  } as const;
+  const readReferences = vi.fn(async () => ({
+    ...values,
+    profiles: { ...values.profiles, rows: [] },
+  }));
+  const x = fixture(readReferences);
+  expect(await x.gate.readReferences("observer")).toBeNull();
+  expect(readReferences).not.toHaveBeenCalled();
+  x.validate();
+  const published = await x.gate.change("admin", "publish", "initial");
+  if (published.state !== "available") throw new Error("expected publication");
+  expect(await x.gate.readReferences("observer")).toBeNull();
+  expect(await x.gate.readReferences("admin")).toEqual({
+    ...values,
+    source: "approved",
+    kind: "sonarr",
+  });
+  const granted = await x.gate.change("admin", "grant", published.generation);
+  if (granted.state !== "available") throw new Error("expected grant");
+  readReferences.mockImplementationOnce(async () => {
+    await x.gate.change("admin", "revoke", granted.generation);
+    return { ...values, profiles: { ...values.profiles, rows: [] } };
+  });
+  expect(await x.gate.readReferences("observer")).toBeNull();
+  readReferences.mockRejectedValueOnce(new Error("fixture unverified"));
+  expect(await x.gate.readReferences("admin")).toBeNull();
 });
