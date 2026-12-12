@@ -67,12 +67,10 @@ async function libraryFor(page, request, demo, token) {
   return webLibrary;
 }
 
-test("publish an approved fixture and give an observer reversible read access", async ({
-  page,
-  request,
-  browser,
-}, testInfo) => {
-  const child = spawn(process.execPath, [script, "--draft-publication"], {
+async function exercisePublication({ page, request, browser }, testInfo, mode) {
+  const flag =
+    mode === "https" ? "--draft-https-publication" : "--draft-publication";
+  const child = spawn(process.execPath, [script, flag], {
     stdio: ["ignore", "pipe", "ignore", "ipc"],
   });
   const reader = createInterface({ input: child.stdout });
@@ -89,7 +87,9 @@ test("publish an approved fixture and give an observer reversible read access", 
     const command = async (send, expected) => {
       const received = once(child, "message");
       child.send(send);
-      expect(await received).toEqual([expected]);
+      const [value] = await received;
+      if (expected !== undefined) expect(value).toEqual(expected);
+      return value;
     };
 
     expect((await request.get(path)).status()).toBe(401);
@@ -110,11 +110,15 @@ test("publish an approved fixture and give an observer reversible read access", 
       (item) => item.id === list.fixtureDraftPreviewId,
     );
     expect(original.state).toBe("draft");
+    expect(original.baseUrl).toMatch(new RegExp("^" + mode + ":"));
     const headers = { Origin: demo.url, "X-ArrPilot-Csrf": list.csrf };
     const data = { action: "publish", expectedGeneration: "initial" };
     expect(
       (
-        await page.request.post(path, { data, headers: { Origin: demo.url } })
+        await page.request.post(path, {
+          data,
+          headers: { Origin: demo.url },
+        })
       ).status(),
     ).toBe(403);
     expect(
@@ -127,7 +131,9 @@ test("publish an approved fixture and give an observer reversible read access", 
     ).toBe(400);
     const prior = await page.request.post(path, { data, headers });
     expect(prior.status()).toBe(409);
-    expect(await prior.json()).toStrictEqual({ state: "validation-required" });
+    expect(await prior.json()).toStrictEqual({
+      state: "validation-required",
+    });
 
     await page.goto(demo.url + "/configuration/instances");
     await page.evaluate(() =>
@@ -160,6 +166,25 @@ test("publish an approved fixture and give an observer reversible read access", 
     const revoke = panel.getByRole("button", {
       name: "Retirer l’accès à l’observateur",
     });
+    if (mode === "https") {
+      await command(
+        "distrust-fixture-certificate",
+        "fixture-certificate-distrusted",
+      );
+      await validate.click();
+      await expect(
+        page.getByText(
+          "Bibliothèque de test indisponible. Aucun réglage modifié.",
+        ),
+      ).toBeVisible();
+      expect(await command("count-fixture-https-reads")).toEqual({
+        keyReads: 0,
+        received: 0,
+      });
+      expect((await adminCatalogue()).sources).toEqual(baseAdmin);
+      expect((await observerCatalogue()).sources).toEqual(baseObserver);
+      await command("trust-fixture-certificate", "fixture-certificate-trusted");
+    }
     await validate.click();
     await expect(
       page.getByRole("list", { name: "Bibliothèque du brouillon de test" }),
@@ -202,6 +227,25 @@ test("publish an approved fixture and give an observer reversible read access", 
       observer.getByRole("row").filter({ hasText: "Série fictive" }),
     ).toContainText(id);
 
+    if (mode === "https") {
+      const counts = await command("count-fixture-https-reads");
+      expect(counts.keyReads).toBeGreaterThan(0);
+      expect(counts.received).toBe(counts.keyReads);
+      await command(
+        "distrust-fixture-certificate",
+        "fixture-certificate-distrusted",
+      );
+      expect((await observerCatalogue()).sources).toEqual([
+        ...baseObserver,
+        { id, kind: "sonarr", status: "unavailable" },
+      ]);
+      expect(await command("count-fixture-https-reads")).toEqual(counts);
+      await command("trust-fixture-certificate", "fixture-certificate-trusted");
+      expect((await observerCatalogue()).sources).toEqual([
+        ...baseObserver,
+        published,
+      ]);
+    }
     await command("reopen-fixture-publication", "fixture-publication-reopened");
     expect((await observerCatalogue()).sources).toEqual([
       ...baseObserver,
@@ -257,4 +301,14 @@ test("publish an approved fixture and give an observer reversible read access", 
       expect((await stopped)[0]).toBe(0);
     }
   }
-});
+}
+
+for (const mode of ["http", "https"]) {
+  test(
+    "publish an approved " +
+      mode.toUpperCase() +
+      " fixture and give an observer reversible read access",
+    async ({ page, request, browser }, testInfo) =>
+      exercisePublication({ page, request, browser }, testInfo, mode),
+  );
+}

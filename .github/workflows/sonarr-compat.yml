@@ -7,6 +7,8 @@ on:
       - "apps/server/src/infrastructure/local-arr-read-fixture.ts"
       - "apps/server/src/infrastructure/local-arr-status-fixture.ts"
       - "apps/server/src/application/arr-status-response.ts"
+      - "apps/server/src/application/verified-arr-status.ts"
+      - "apps/server/src/infrastructure/local-arr-draft-preview.ts"
       - "apps/server/src/application/local-dual-arr-library.ts"
       - "apps/server/src/infrastructure/local-dual-arr-readers.ts"
       - "apps/server/src/infrastructure/local-radarr-movies-reader.ts"

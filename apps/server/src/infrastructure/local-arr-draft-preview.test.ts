@@ -2,7 +2,10 @@ import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { expect, test, vi } from "vitest";
-import { createLocalArrDraftPreview } from "./local-arr-draft-preview.js";
+import {
+  createBoundLocalArrFixturePreview,
+  createLocalArrDraftPreview,
+} from "./local-arr-draft-preview.js";
 
 const draftId = "arr-12345678-1000-1000-1000-123456789abc";
 const key = "test-adapter-key-42";
@@ -102,3 +105,45 @@ test.each(["sonarr", "radarr"] as const)(
     }
   },
 );
+
+test("the approved binding does not substitute a different vendor catalogue", async () => {
+  const baseUrl = "https://sonarr.fixture.invalid/fixture";
+  const revision = "a".repeat(64);
+  const input = {
+    draftId,
+    kind: "sonarr" as const,
+    sourceId: "test-source",
+    expectedBaseUrl: baseUrl,
+    digest: createHash("sha256").update(key).digest(),
+    pinnedVersion: version,
+    readBinding: vi.fn(async () => ({
+      id: draftId,
+      kind: "sonarr" as const,
+      baseUrl,
+      revision,
+    })),
+    readStatus: async () => ({ state: "reachable", version }),
+    readCatalogue: async () => ({
+      kind: "radarr" as const,
+      library: { movies: [] },
+    }),
+  };
+  expect(() =>
+    createBoundLocalArrFixturePreview({ ...input, digest: new Uint8Array(0) }),
+  ).toThrow("Invalid isolated Arr draft source");
+  const fixture = createBoundLocalArrFixturePreview(input);
+  expect(await fixture.validate("admin", draftId)).toMatchObject({
+    state: "validated",
+  });
+  expect(await fixture.publication.readBinding("admin")).toBe(revision);
+  expect(await fixture.read("admin", draftId)).toStrictEqual({
+    state: "unavailable",
+  });
+  input.readBinding.mockResolvedValueOnce({
+    id: draftId,
+    kind: "sonarr",
+    baseUrl: baseUrl + "/modified",
+    revision,
+  });
+  expect(await fixture.publication.readBinding("admin")).toBeNull();
+});

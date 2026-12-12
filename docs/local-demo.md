@@ -891,3 +891,17 @@ tandis qu’un serveur de test indisponible reste signalé aux comptes autorisé
 Ce réglage est conservé si la base de test est fermée puis rouverte, mais le banc
 supprime cette base temporaire en s’arrêtant. Aucun changement de configuration
 ni téléchargement n’est envoyé à Sonarr.
+
+### Rejouer le même parcours en HTTPS vérifié
+
+```sh
+node apps/server/test/local-demo-harness.mjs --draft-https-publication
+```
+
+Le banc prépare le brouillon, une autorité de test et un certificat HTTPS
+éphémères. Le statut et le catalogue sont lus sur deux connexions vérifiées
+séparément. Si le certificat est refusé, la lecture est indisponible : la clé
+n’est pas remise au transport et aucune requête HTTP n’atteint Sonarr. Une
+source déjà ajoutée reste signalée comme indisponible aux comptes autorisés
+et redevient lisible quand la confiance est rétablie. Aucun repli HTTP,
+aucun certificat ajouté au système et aucune connexion à une instance réelle.
