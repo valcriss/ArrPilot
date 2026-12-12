@@ -409,3 +409,43 @@ preserves the original filename and the exact authenticated ciphertext.
 Restore still requires the separate installation key if retained TOTP or
 Arr draft secrets exist. No plaintext database is written to the archive
 or transfer volume, and neither key is included in the archive.
+
+### Diagnostic avant mise à niveau (volumes de test)
+
+Arrêter ArrPilot et les autres processus qui accèdent à la base. Exécuter
+`upgrade-readiness` avec l’image d’initialisation **de la version cible**,
+sur un volume de test existant, sans monter d’archive ni de clé :
+
+```sh
+docker volume inspect arrpilot-essai-01_fixture-data >/dev/null &&
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount type=volume,source=arrpilot-essai-01_fixture-data,target=/var/lib/arrpilot \
+  --entrypoint node arrpilot-local:init \
+  /workspace/packages/database/tools/local-recovery-image.mjs upgrade-readiness
+```
+
+Utiliser le nom du volume et le tag de votre recette locale. Le diagnostic
+ne modifie ni les données ni le schéma. Le volume doit rester accessible en
+écriture pour le verrou temporaire et les fichiers auxiliaires WAL de SQLite.
+
+- **Code 0, `ready`** : schéma et journal de migrations correspondent à
+  l’image cible. Cela ne vérifie pas les accès ni les clés d’installation.
+- **Code 3, `migration-required`** : le JSON contient le nombre de migrations
+  appliquées et les identifiants `pending` à appliquer dans l’ordre. Le
+  schéma correspond à un ancien préfixe connu. Ce résultat n’applique rien
+  et ne remplace pas une sauvegarde vérifiée avant migration.
+- **Code 1** : diagnostic bloqué, avec un code d’erreur sans chemin ni détail
+  de la base. Un journal troué, modifié, interrompu ou plus récent, une base
+  corrompue et un verrou sont distingués. N’effacer ni le journal ni le verrou
+  pour faire passer le contrôle. **Code 2** : arguments invalides.
+
+La version courante refuse toujours de démarrer sur un ancien schéma. Ce
+diagnostic ne constitue ni une migration en place, ni un mécanisme de retour
+arrière, ni une garantie de succès des migrations sur les données présentes.
+
+For local test volumes, run the target initializer image with
+`upgrade-readiness` and only the stopped database volume mounted. Exit 0
+means the target schema is present; exit 3 lists the known missing migrations
+as JSON; exit 1 reports a stable blocker code. The volume lease and any WAL
+sidecars are temporary; no migration is run and no database data changes.

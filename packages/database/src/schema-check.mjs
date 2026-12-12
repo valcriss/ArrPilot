@@ -21,7 +21,7 @@ function sha256(sql) {
   return createHash("sha256").update(sql).digest("hex");
 }
 
-function expectedMigrations() {
+export function expectedMigrations() {
   const entries = readdirSync(migrationRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .sort((a, b) => (a.name < b.name ? -1 : a.name === b.name ? 0 : 1));
@@ -38,7 +38,14 @@ function expectedMigrations() {
       const lf = sql.toString("utf8").replaceAll("\r\n", "\n");
       return [
         name,
-        new Set([sha256(sql), sha256(lf), sha256(lf.replaceAll("\n", "\r\n"))]),
+        {
+          sql: lf,
+          checksums: new Set([
+            sha256(sql),
+            sha256(lf),
+            sha256(lf.replaceAll("\n", "\r\n")),
+          ]),
+        },
       ];
     }),
   );
@@ -95,7 +102,7 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_MIGRATION_UNFINISHED",
       );
       requireSchema(
-        expected.has(migration.checksum),
+        expected.checksums.has(migration.checksum),
         "DATABASE_SCHEMA_MIGRATION_CHECKSUM",
       );
       requireSchema(
