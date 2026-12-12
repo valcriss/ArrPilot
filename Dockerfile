@@ -42,6 +42,8 @@ RUN pnpm install --frozen-lockfile --prod=false \
 
 # Explicit offline first run on a disposable volume, with Prisma CLI only here.
 FROM build AS local-init
+# Empty mount point for the separate read-only recovery key volume.
+RUN install -d -m 0755 /run/arrpilot-recovery
 USER 10001:10001
 CMD ["node", "/workspace/packages/database/tools/initialize-local-image.mjs"]
 
