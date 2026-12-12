@@ -171,13 +171,17 @@ export function sameRecoveryEntry(before, after) {
   );
 }
 
-async function unpack(input, payload, expected) {
-  const archive = await open(
+function openRecoveryArchive(input) {
+  return open(
     input,
     constants.O_RDONLY |
       (constants.O_NOFOLLOW ?? 0) |
       (constants.O_NONBLOCK ?? 0),
   );
+}
+
+async function unpack(input, payload, expected) {
+  const archive = await openRecoveryArchive(input);
   try {
     const info = await archive.stat({ bigint: true });
     if (!info.isFile() || info.nlink !== 1n) throw fail("RECOVERY_UNSAFE_PATH");
@@ -217,6 +221,15 @@ async function unpack(input, payload, expected) {
   }
 }
 
+async function publishNewArchive(staged, output) {
+  try {
+    await link(staged, output);
+  } catch (error) {
+    if (error?.code === "EEXIST") throw fail("RECOVERY_TARGET_EXISTS");
+    throw error;
+  }
+}
+
 export async function createLocalRecoveryArchive(database, output) {
   const archive = await archivePath(output);
   if (await entry(archive)) throw fail("RECOVERY_TARGET_EXISTS");
@@ -228,12 +241,7 @@ export async function createLocalRecoveryArchive(database, output) {
       const packed = join(temp, "archive");
       await backupLocalInstallation(database, payload);
       await pack(payload, packed);
-      try {
-        await link(packed, archive);
-      } catch (error) {
-        if (error?.code === "EEXIST") throw fail("RECOVERY_TARGET_EXISTS");
-        throw error;
-      }
+      await publishNewArchive(packed, archive);
     });
   });
 }
@@ -292,4 +300,67 @@ export async function inspectLocalRecoveryArchive(
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
+}
+
+async function copyStableArchive(source, expected, staged) {
+  const read = await openRecoveryArchive(source);
+  try {
+    if (!sameRecoveryEntry(expected, await read.stat({ bigint: true })))
+      throw fail("RECOVERY_TRANSFER_SOURCE_CHANGED");
+    const { size } = expected;
+    if (size > localRecoveryArchiveMaxBytes)
+      throw fail("RECOVERY_ARCHIVE_LIMIT");
+    // Reject malformed envelopes before allocating room for the full copy.
+    await readManifest(read, Number(size));
+    const write = await open(staged, "wx", 0o600);
+    try {
+      for (let at = 0; at < Number(size); at += block) {
+        await write.writeFile(
+          await readExact(read, Math.min(block, Number(size) - at), at),
+        );
+      }
+      if (!sameRecoveryEntry(expected, await read.stat({ bigint: true })))
+        throw fail("RECOVERY_TRANSFER_SOURCE_CHANGED");
+      await write.sync();
+    } finally {
+      await write.close();
+    }
+  } finally {
+    await read.close();
+  }
+}
+
+/**
+ * Copy a completed private archive from a read-only source. The target is
+ * linked only after validating the exact staged bytes, never by reopening the
+ * source after verifying it. No archive keys or database mounts are needed.
+ */
+export async function transferLocalRecoveryArchive(source, output, guard) {
+  const initial = await lstat(source, { bigint: true }).catch((error) => {
+    if (error?.code === "ENOENT") throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
+    throw error;
+  });
+  if (
+    !initial.isFile() ||
+    initial.nlink !== 1n ||
+    (initial.mode & 0o077n) !== 0n
+  )
+    throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
+  if (await entry(output)) throw fail("RECOVERY_TARGET_EXISTS");
+  return withDatabaseMaintenance(output, async (locked) => {
+    if (locked !== output) throw fail("RECOVERY_UNSAFE_PATH");
+    if (await entry(output)) throw fail("RECOVERY_TARGET_EXISTS");
+    await prepareDirectory(output, async (temp) => {
+      const staged = join(temp, "archive");
+      const payload = join(temp, "snapshot.sqlite");
+      await copyStableArchive(source, initial, staged);
+      await unpack(staged, payload);
+      assertDatabaseSchema(payload);
+      const current = await lstat(source, { bigint: true }).catch(() => null);
+      if (!current || !sameRecoveryEntry(initial, current))
+        throw fail("RECOVERY_TRANSFER_SOURCE_CHANGED");
+      await guard();
+      await publishNewArchive(staged, output);
+    });
+  });
 }

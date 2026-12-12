@@ -29,6 +29,7 @@ suffix=$(basename "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
 project="arrpilot-compose-$suffix"
 volume="${project}_fixture-data"
 archive_volume="${project}-archive"
+transfer_volume="${project}-transfer"
 recovery_volume="${project}-recovered"
 tampered_volume="${project}-tampered"
 key_volume="${project}-key"
@@ -155,6 +156,7 @@ new_volume() {
   extra_volumes+=("$name")
 }
 new_volume "$archive_volume"
+new_volume "$transfer_volume"
 new_volume "$recovery_volume"
 new_volume "$tampered_volume"
 new_volume "$key_volume"
@@ -193,11 +195,18 @@ maintain_dated() {
     --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" "$operation" "$id"
 }
 preflight_dated() {
-  local id=$1
-  shift
+  local archive_source=$1 id=$2
+  shift 2
   docker run --rm "${recovery_flags[@]}" \
-    --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" "$@" \
+    --mount "type=volume,source=$archive_source,target=/var/lib/arrpilot-archive,readonly" "$@" \
     --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" preflight-dated "$id"
+}
+export_dated() {
+  local archive_source=$1 transfer_target=$2 id=$3
+  docker run --rm "${recovery_flags[@]}" \
+    --mount "type=volume,source=$archive_source,target=/var/lib/arrpilot-archive,readonly" \
+    --mount "type=volume,source=$transfer_target,target=/var/lib/arrpilot-transfer" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" export-dated "$id"
 }
 reject_recovery() {
   local expected=$1 output
@@ -271,22 +280,43 @@ reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_from verify "$tampered_volum
 reject_recovery RECOVERY_ARCHIVE_ID maintain_dated restore-dated "$archive_volume" latest "${recovery_mount[@]}"
 reject_recovery RECOVERY_ARCHIVE_UNAVAILABLE maintain_dated restore-dated "$archive_volume" 2001-01-01T00-00-00Z.arrpilot "${recovery_mount[@]}"
 reject_recovery RECOVERY_ARCHIVE_INTEGRITY maintain_dated restore-dated "$tampered_volume" 2026-12-13T23-12-00Z.arrpilot "${recovery_mount[@]}"
-# Only this temporary secret volume contains the synthetic key bytes. Nothing
-# in the archive volume, environment or CLI arguments supplies the value.
+# Transfer only the explicitly selected archive, without mounting the key
+# or any database. Verify both contents and absence of unrelated files.
+reject_recovery RECOVERY_TRANSFER_SAME_COLLECTION export_dated "$archive_volume" "$archive_volume" "$dated_id"
+reject_recovery RECOVERY_ARCHIVE_INTEGRITY export_dated "$tampered_volume" "$transfer_volume" 2026-12-13T23-12-00Z.arrpilot
+test "$(export_dated "$archive_volume" "$transfer_volume" "$dated_id")" = exported
+reject_recovery RECOVERY_TARGET_EXISTS export_dated "$archive_volume" "$transfer_volume" "$dated_id"
+docker run --rm "${recovery_flags[@]}" \
+  --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" \
+  --mount "type=volume,source=$transfer_volume,target=/var/lib/arrpilot-transfer,readonly" \
+  --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" -e '
+    const assert = require("node:assert/strict");
+    const fs = require("node:fs");
+    const id = process.argv[1];
+    const original = "/var/lib/arrpilot-archive/data";
+    const copy = "/var/lib/arrpilot-transfer/data";
+    assert.deepEqual(fs.readdirSync(original).sort(), [id, "recovery.arrpilot"]);
+    assert.deepEqual(fs.readdirSync(copy), [id]);
+    assert.deepEqual(fs.readFileSync(original + "/" + id), fs.readFileSync(copy + "/" + id));
+    assert.equal(fs.statSync(copy + "/" + id).mode & 0o777, 0o600);
+  ' "$dated_id"
+
+# Only these temporary secret volumes contain the synthetic key bytes.
 recovery_fixture key --mount "type=volume,source=$key_volume,target=/var/lib/arrpilot"
 recovery_fixture wrong-key --mount "type=volume,source=$wrong_key_volume,target=/var/lib/arrpilot"
-reject_recovery RECOVERY_KEY_UNAVAILABLE preflight_dated "$dated_id"
-reject_recovery RECOVERY_KEY_INCOMPATIBLE preflight_dated "$dated_id" "${wrong_key_mount[@]}"
-test "$(preflight_dated "$dated_id" "${key_mount[@]}")" = keys-verified
-reject_recovery RECOVERY_KEY_UNAVAILABLE maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}"
-reject_recovery RECOVERY_KEY_INCOMPATIBLE maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}" "${wrong_key_mount[@]}"
-test "$(maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}" "${key_mount[@]}")" = restored
-reject_recovery RECOVERY_TARGET_EXISTS maintain_dated restore-dated "$archive_volume" "$dated_id" "${recovery_mount[@]}" "${key_mount[@]}"
+reject_recovery RECOVERY_KEY_UNAVAILABLE preflight_dated "$transfer_volume" "$dated_id"
+reject_recovery RECOVERY_KEY_INCOMPATIBLE preflight_dated "$transfer_volume" "$dated_id" "${wrong_key_mount[@]}"
+test "$(preflight_dated "$transfer_volume" "$dated_id" "${key_mount[@]}")" = keys-verified
+reject_recovery RECOVERY_KEY_UNAVAILABLE maintain_dated restore-dated "$transfer_volume" "$dated_id" "${recovery_mount[@]}"
+reject_recovery RECOVERY_KEY_INCOMPATIBLE maintain_dated restore-dated "$transfer_volume" "$dated_id" "${recovery_mount[@]}" "${wrong_key_mount[@]}"
+test "$(maintain_dated restore-dated "$transfer_volume" "$dated_id" "${recovery_mount[@]}" "${key_mount[@]}")" = restored
+reject_recovery RECOVERY_TARGET_EXISTS maintain_dated restore-dated "$transfer_volume" "$dated_id" "${recovery_mount[@]}" "${key_mount[@]}"
 reject_recovery RECOVERY_TARGET_EXISTS maintain restore "${recovery_mount[@]}"
 recovery_fixture restored "${recovery_mount[@]}"
 recovery_fixture source "${source_mount[@]}"
 test "$(maintain verify)" = verified
 test "$(maintain_dated verify-dated "$archive_volume" "$dated_id")" = verified
+test "$(maintain_dated verify-dated "$transfer_volume" "$dated_id")" = verified
 
 # Boot the recovered database without wiring any external network or Arr service.
 test -z "$(docker ps -aq --filter "name=^/$recovered_container$")"
