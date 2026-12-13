@@ -61,11 +61,11 @@ compose_clean=(env -u ARRPILOT_KIT_SERVER_REPOSITORY -u ARRPILOT_KIT_SERVER_TAG 
   docker compose -p "$project" --file compose.yaml)
 compose=("${compose_clean[@]}" --env-file images.env)
 # The model must reject missing explicit tags. This does not start anything.
-if "${compose_clean[@]}" --env-file /dev/null --profile maintenance config >/dev/null 2>&1; then
+if "${compose_clean[@]}" --env-file /dev/null --profile maintenance --profile operator config >/dev/null 2>&1; then
   echo "The kit silently resolved a missing image selection." >&2
   exit 2
 fi
-"${compose[@]}" --profile maintenance config --format json > "$scratch/kit.json"
+"${compose[@]}" --profile maintenance --profile operator config --format json > "$scratch/kit.json"
 node "$here/compose-contract.mjs" "$project" kit "$scratch/kit.json"
 test "$("${compose[@]}" config --services)" = server
 existing=$(resources)
@@ -74,7 +74,7 @@ test -z "$existing"
 cleanup() {
   local status=$?
   trap - EXIT
-  if ! "${compose[@]}" --profile maintenance down --volumes --remove-orphans >/dev/null; then
+  if ! "${compose[@]}" --profile maintenance --profile operator down --volumes --remove-orphans >/dev/null; then
     status=1
   fi
   local remaining
@@ -98,7 +98,8 @@ probe() {
 admin_journey() {
   # Test client via stdin, not an installed kit service or exposed route.
   "${compose[@]}" run --rm -T --no-deps --pull never \
-    --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" --workdir /app/apps/server \
+    --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
+    --workdir /app/apps/server \
     --entrypoint node server --input-type=module < "$here/admin-journey.mjs"
 }
 stop() {
@@ -119,6 +120,7 @@ first=$(server_id)
 test -n "$first"
 isolate "$first"
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=first-run)"
+test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=operator)"
 probe --env ARRPILOT_SMOKE_EMPTY=1
 stop "$first"
 
@@ -132,8 +134,15 @@ start
 test "$(server_id)" = "$first"
 probe
 stop "$first"
-admin_journey bootstrap
-admin_journey enroll
+# Follow the operator commands shipped in the extracted kit. The test only
+# retains its synthetic password and seed so it can play the authenticator
+# after recreating the normal service.
+admin_journey prepare-operator-fixture
+ARRPILOT_FIXTURE_OPERATOR_NAME="${project}-operator-fixture" \
+  ARRPILOT_FIXTURE_LOGIN_WRITER="$here/admin-journey.mjs" \
+  ARRPILOT_FIXTURE_OPERATOR_IMAGE_ID="$server_image" \
+  ARRPILOT_FIXTURE_OPERATOR_VOLUME="$volume" \
+  python3 "$here/operator-terminal-smoke.py" compose "${compose[@]}"
 start --force-recreate
 recreated=$(server_id)
 test -n "$recreated" && test "$recreated" != "$first"
@@ -147,4 +156,4 @@ isolate "$recreated"
 probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_KIT_READ=1
 stop "$recreated"
 test "$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")" = "$init_image"
-echo "The standalone kit preserved its private administrator and verified scoped dual Web/MCP reads, Web destination settings, outage and revocation after recreation."
+echo "The extracted standalone kit bootstrapped its administrator in a private terminal, preserved 2FA and verified scoped dual Web/MCP reads, Web destination settings, outage and revocation after recreation."

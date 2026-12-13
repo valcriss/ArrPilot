@@ -12,7 +12,12 @@ assert.ok(renderedFile, "Expected a completed Compose rendering file");
 // rather than performing a synchronous read on an inherited descriptor.
 const model = JSON.parse(readFileSync(renderedFile, "utf8"));
 assert.equal(model.name, project);
-assert.deepEqual(Object.keys(model.services).sort(), ["first-run", "server"]);
+assert.deepEqual(
+  Object.keys(model.services).sort(),
+  mode === "kit"
+    ? ["first-run", "operator", "server"]
+    : ["first-run", "server"],
+);
 assert.deepEqual(Object.keys(model.volumes), ["fixture-data"]);
 assert.deepEqual(Object.keys(model.networks ?? {}), []);
 
@@ -46,16 +51,22 @@ for (const [name, service] of Object.entries(model.services)) {
     assert.equal(Object.keys(service[field] ?? {}).length, 0, field);
   }
   if (mode === "kit") {
-    for (const field of [
-      "build",
-      "entrypoint",
-      "command",
-      "container_name",
-      "pid",
-      "ipc",
-    ]) {
+    for (const field of ["build", "container_name", "pid", "ipc"]) {
       // An omitted field may be represented as null by some Compose versions.
       assert.equal(service[field] ?? undefined, undefined, field);
+    }
+    if (name === "operator") {
+      assert.deepEqual(service.entrypoint, [
+        "node",
+        "/app/apps/server/dist/local-admin.js",
+      ]);
+      assert.deepEqual(service.command, ["--help"]);
+      assert.equal(service.logging?.driver, "none");
+      assert.deepEqual(service.logging?.options ?? {}, {});
+    } else {
+      assert.equal(service.entrypoint ?? undefined, undefined);
+      assert.equal(service.command ?? undefined, undefined);
+      assert.equal(service.logging?.driver, "json-file");
     }
   } else {
     assert.equal(resolve(service.build.context), resolve(repo));
@@ -65,6 +76,9 @@ for (const [name, service] of Object.entries(model.services)) {
   assert.equal(mount.type, "volume");
   assert.equal(mount.source, "fixture-data");
   assert.equal(mount.target, "/var/lib/arrpilot");
+  assert.ok(
+    !mount.read_only && !mount.bind && !Object.keys(mount.volume ?? {}).length,
+  );
   assert.equal(
     service.labels?.["org.arrpilot.local-smoke"],
     mode === "overlay" ? "true" : undefined,
@@ -86,3 +100,12 @@ assert.equal(initializer.image, process.env.ARRPILOT_LOCAL_INIT_IMAGE);
 if (mode !== "kit") assert.equal(initializer.build.target, "local-init");
 assert.deepEqual(initializer.profiles, ["maintenance"]);
 assert.deepEqual(initializer.environment ?? {}, {});
+
+if (mode === "kit") {
+  const operator = model.services.operator;
+  assert.equal(operator.image, server.image);
+  assert.deepEqual(operator.profiles, ["operator"]);
+  assert.deepEqual(operator.environment, {
+    ARRPILOT_DATABASE_FILE: server.environment.ARRPILOT_DATABASE_FILE,
+  });
+}

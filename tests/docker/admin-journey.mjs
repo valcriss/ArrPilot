@@ -52,7 +52,10 @@ import { startLocalBootstrapSession } from "./dist/infrastructure/local-bootstra
 const database = process.env.ARRPILOT_DATABASE_FILE;
 assert.equal(database, "/var/lib/arrpilot/data/arrpilot.sqlite");
 const host = "127.0.0.1";
-const email = "docker-first-admin@example.invalid";
+const email =
+  process.env.ARRPILOT_SMOKE_TERMINAL_OPERATOR === "1"
+    ? "terminal-first-admin@example.invalid"
+    : "docker-first-admin@example.invalid";
 const sandbox = join(dirname(database), ".admin-journey");
 const passwordFile = join(sandbox, "password-fixture");
 const keyFile = join(sandbox, "key-fixture");
@@ -1031,7 +1034,47 @@ async function login({ kitRead = false } = {}) {
   await rm(sandbox, { recursive: true });
 }
 
+async function recordTerminalFixture() {
+  // The host PTY sends only its synthetic account material directly over an
+  // attached stdin pipe. It never becomes an argument or diagnostic.
+  let record = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) {
+    record += chunk;
+    if (record.length > 200) throw new Error("Invalid operator fixture input");
+  }
+  let fixture;
+  try {
+    fixture = JSON.parse(record);
+  } catch {
+    throw new Error("Invalid operator fixture input");
+  }
+  const { password, seedHex } = fixture ?? {};
+  if (
+    typeof password !== "string" ||
+    !/^[A-Za-z0-9_-]{32}$/u.test(password) ||
+    typeof seedHex !== "string" ||
+    !/^[0-9a-f]{40}$/u.test(seedHex)
+  ) {
+    throw new Error("Invalid operator fixture input");
+  }
+  const active = readDb(
+    "SELECT COUNT(*) AS n FROM user_accounts u JOIN totp_factors f ON u.id = f.user_id WHERE u.email_normalized = 'terminal-first-admin@example.invalid' AND u.is_active = 1 AND u.role_key = 'administrator' AND f.confirmed_at_ms IS NOT NULL",
+  );
+  assert.equal(active.n, 1, "expected the already confirmed operator fixture");
+  const seed = Buffer.from(seedHex, "hex");
+  try {
+    await writeSecret(passwordFile, password);
+    await writeSecret(seedFile, seed);
+  } finally {
+    seed.fill(0);
+  }
+}
+
 switch (process.env.ARRPILOT_SMOKE_ADMIN_PHASE) {
+  case "record-terminal-fixture":
+    await recordTerminalFixture();
+    break;
   case "prepare-operator-fixture":
     await mkdir(sandbox, { mode: 0o700 });
     await writeSecret(keyFile, randomBytes(32).toString("hex"));

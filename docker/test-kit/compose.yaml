@@ -33,5 +33,16 @@ services:
     image: "${ARRPILOT_KIT_INIT_REPOSITORY:?Set the local initializer image repository}:${ARRPILOT_KIT_INIT_TAG:?Set the exact local initializer image tag}"
     profiles: [maintenance]
 
+  operator:
+    <<: *isolated
+    image: "${ARRPILOT_KIT_SERVER_REPOSITORY:?Set the local server image repository}:${ARRPILOT_KIT_SERVER_TAG:?Set the exact local server image tag}"
+    profiles: [operator]
+    entrypoint: ["node", "/app/apps/server/dist/local-admin.js"]
+    command: ["--help"]
+    logging:
+      driver: "none"
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+
 volumes:
   fixture-data: {}
