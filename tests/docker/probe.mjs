@@ -70,6 +70,20 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
         db.prepare("SELECT count(*) AS count FROM user_accounts").get().count,
         process.env.ARRPILOT_SMOKE_EXPECT_ADMIN === "1" ? 1 : 0,
       );
+      if (process.env.ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN === "1") {
+        assert.equal(
+          db
+            .prepare(
+              "SELECT count(*) AS count FROM totp_factors WHERE confirmed_at_ms IS NOT NULL",
+            )
+            .get().count,
+          1,
+        );
+        assert.equal(
+          db.prepare("SELECT count(*) AS count FROM web_sessions").get().count,
+          0,
+        );
+      }
       assert.equal(
         db
           .prepare("SELECT timeZone FROM installation_settings WHERE id = 1")
@@ -86,4 +100,7 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
   const login = await fetchLocal(origin, "/api/v1/demo/session");
   assert.equal(login.status, 404);
   await login.body?.cancel();
+  const library = await fetchLocal(origin, "/api/v1/demo/library");
+  assert.equal(library.status, 404);
+  await library.body?.cancel();
 }

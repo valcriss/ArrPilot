@@ -513,6 +513,19 @@ Ce seuil ne réserve rien et ne garantit ni les quotas, ni la place dans le
 
 ## Kit Compose de test autonome / Standalone offline kit
 
+La recette native du kit vérifie un parcours continu sur le même volume
+Compose jetable : démarrage sans initialisation implicite, initialisation
+explicite, premier administrateur et inscription du second facteur, puis
+recréation du conteneur et nouvelle connexion privée. Le compte peut alors
+lire deux catalogues fictifs en Web et via le gestionnaire MCP du banc, avec
+le même résultat. Le retrait d’un droit masque sa source sans couper
+l’autre. Le serveur ordinaire ne sert aucune de ces routes de test.
+
+La CI exécute le client éphémère à l’intérieur de conteneurs sans réseau
+externe, sans port publié. Cette preuve ne connecte pas une instance
+Sonarr/Radarr réelle ni un client MCP distant et ne livre pas de mécanisme
+d’installation de production.
+
 Le [kit hors ligne](../docker/test-kit/README.md) réunit les trois fichiers
 nécessaires pour cet essai sans checkout, sans build et sans registre.
 Il exige deux images locales préchargées du même build, chacune avec un tag

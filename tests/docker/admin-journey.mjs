@@ -14,6 +14,10 @@ import {
   acquireStartupDatabase,
   issueOfflineBootstrapToken,
 } from "@arrpilot/database";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { createLocalDualArrLibrary } from "./dist/application/local-dual-arr-library.js";
+import { readDemoSeries } from "./dist/application/demo-series.js";
+import { registerDemoLibrarySourcesReadTool } from "./dist/http/demo-series-mcp.js";
 import { createPrivateWebLogin } from "./dist/application/private-web-login.js";
 import { resolveWebSession } from "./dist/application/resolve-web-session.js";
 import { runLocalTotpServe } from "./dist/cli/local-totp-serve.js";
@@ -286,16 +290,230 @@ async function enroll() {
   }
 }
 
-async function login() {
+const kitCataloguePath = "/api/v1/demo/library";
+const kitSourceIds = {
+  sonarr: "sonarr-kit-test",
+  radarr: "radarr-kit-test",
+};
+
+function seedKitCatalogueGrants() {
+  const db = new DatabaseSync(database, { allowExtension: false });
+  try {
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM arr_instances").get().n,
+      0,
+    );
+    const account = db
+      .prepare(
+        "SELECT id FROM user_accounts WHERE email_normalized = ? AND is_active = 1",
+      )
+      .get(email);
+    assert.ok(
+      account?.id,
+      "expected the already enrolled fixture administrator",
+    );
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const insert = db.prepare(
+        "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,?,?,1)",
+      );
+      const grant = db.prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      );
+      for (const [kind, id] of Object.entries(kitSourceIds)) {
+        insert.run(id, kind, id);
+        grant.run(account.id, id);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    return account.id;
+  } finally {
+    db.close();
+  }
+}
+
+function revokeKitSonarr(accountId) {
+  const db = new DatabaseSync(database, { allowExtension: false });
+  try {
+    assert.equal(
+      db
+        .prepare(
+          "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+        )
+        .run(accountId, kitSourceIds.sonarr).changes,
+      1,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function createKitCatalogue(lease) {
+  const item = readDemoSeries().series[0];
+  assert.ok(item, "expected one fictitious series");
+  const series = { series: [item] };
+  const movies = {
+    movies: [
+      {
+        id: 21,
+        title: "Film fictif du kit",
+        year: 2026,
+        monitored: true,
+        hasFile: false,
+      },
+    ],
+  };
+  const requests = [];
+  const read = createLocalDualArrLibrary({
+    sonarr: {
+      id: kitSourceIds.sonarr,
+      read: async (permit) => {
+        assert.equal(await permit.canContinue(), true);
+        requests.push(kitSourceIds.sonarr);
+        return { catalogue: series, episodes: new Map() };
+      },
+    },
+    radarr: {
+      id: kitSourceIds.radarr,
+      read: async (permit) => {
+        assert.equal(await permit.canContinue(), true);
+        requests.push(kitSourceIds.radarr);
+        return { catalogue: movies, films: new Map() };
+      },
+    },
+    asOf: "2026-12-13",
+    getScope: async (actor) => {
+      const current = await lease.readArrReadScope(actor);
+      return current === null ? null : new Set(current);
+    },
+  });
+  const expected = {
+    sources: [
+      {
+        id: kitSourceIds.radarr,
+        kind: "radarr",
+        status: "available",
+        library: movies,
+      },
+      {
+        id: kitSourceIds.sonarr,
+        kind: "sonarr",
+        status: "available",
+        library: series,
+      },
+    ],
+  };
+  return {
+    requests,
+    expected,
+    library: async (actor) => (await read(actor))?.library ?? null,
+  };
+}
+
+async function readKitMcp(origin, lease, catalogue, cookie) {
+  const prefix = "arrpilot-dev-session=";
+  const token = cookie?.startsWith(prefix)
+    ? cookie.slice(prefix.length)
+    : undefined;
+  // This handler is called in memory by the test only. Its subject is the
+  // actual Web session from the two-factor login, never a fixture account ID.
+  const mcp = createMcpHandler(
+    () => {
+      const server = new McpServer({
+        name: "arrpilot-kit-read-fixture",
+        version: "0.0.0",
+      });
+      registerDemoLibrarySourcesReadTool(server, async () => {
+        if (!token) return null;
+        const session = await resolveWebSession(token, lease.readWebSession);
+        return session ? catalogue.library(session.userId) : null;
+      });
+      return server;
+    },
+    { maxRequestBodySize: 64 * 1024 },
+  );
+  try {
+    const response = await mcp.fetch(
+      new globalThis.Request(origin + "/mcp", {
+        method: "POST",
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_demo_library_sources", arguments: {} },
+        }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    const json = response.headers
+      .get("content-type")
+      ?.startsWith("text/event-stream")
+      ? body
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    assert.ok(json);
+    return JSON.parse(json).result;
+  } finally {
+    await mcp.close();
+  }
+}
+
+async function verifyKitRead(origin, lease, catalogue, accountId, session) {
+  const authenticated = await get(origin, kitCataloguePath, session);
+  assert.equal(authenticated.status, 200);
+  assert.equal(authenticated.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await authenticated.json(), catalogue.expected);
+  assert.deepEqual(
+    (await readKitMcp(origin, lease, catalogue, session)).structuredContent,
+    catalogue.expected,
+  );
+  assert.deepEqual([...catalogue.requests].sort(), [
+    kitSourceIds.radarr,
+    kitSourceIds.radarr,
+    kitSourceIds.sonarr,
+    kitSourceIds.sonarr,
+  ]);
+
+  revokeKitSonarr(accountId);
+  catalogue.requests.length = 0;
+  const remaining = { sources: catalogue.expected.sources.slice(0, 1) };
+  const reread = await get(origin, kitCataloguePath, session);
+  assert.equal(reread.status, 200);
+  assert.deepEqual(await reread.json(), remaining);
+  assert.deepEqual(
+    (await readKitMcp(origin, lease, catalogue, session)).structuredContent,
+    remaining,
+  );
+  assert.deepEqual(catalogue.requests, [
+    kitSourceIds.radarr,
+    kitSourceIds.radarr,
+  ]);
+  assert.equal(sessions(), 1);
+}
+
+async function login({ kitRead = false } = {}) {
   const password = (await secret(passwordFile)).toString("utf8");
   const seed = await secret(seedFile);
   const vault = await loadExternalSecretEnvelope(keyConfig, "installation-v1");
   const enrolledStep = readDb(
     "SELECT last_accepted_step AS step FROM totp_factors",
   ).step;
+  const catalogueAccountId = kitRead ? seedKitCatalogueGrants() : undefined;
   const lease = await acquireStartupDatabase(database);
   assert.equal(lease.status, "verified");
   const service = createPrivateWebLogin(lease, vault.open);
+  const catalogue = kitRead ? createKitCatalogue(lease) : undefined;
   let routes;
   const server = createServer((request, response) => {
     if (routes) void routes(request, response);
@@ -312,7 +530,15 @@ async function login() {
       port,
       login: service,
       resolveSession: (token) => resolveWebSession(token, lease.readWebSession),
+      ...(catalogue ? { readLibrary: catalogue.library } : {}),
     });
+    if (catalogue) {
+      await empty(await get(origin, kitCataloguePath), 401);
+      const refused = await readKitMcp(origin, lease, catalogue);
+      assert.equal(refused.isError, true);
+      assert.equal(refused.structuredContent, undefined);
+      assert.deepEqual(catalogue.requests, []);
+    }
     const path = "/api/v1/demo/";
     const start = () =>
       post(origin, path + "login/password", { email, password });
@@ -321,6 +547,14 @@ async function login() {
     const firstCookie = readCookie(challenge, "arrpilot-dev-challenge=");
     await empty(await get(origin, path + "session", firstCookie), 401);
     assert.equal(sessions(), 0);
+    if (catalogue) {
+      await empty(await get(origin, kitCataloguePath, firstCookie), 401);
+      assert.equal(
+        (await readKitMcp(origin, lease, catalogue, firstCookie)).isError,
+        true,
+      );
+      assert.deepEqual(catalogue.requests, []);
+    }
 
     const previous = codeAt(seed, enrolledStep);
     await empty(
@@ -370,6 +604,15 @@ async function login() {
       401,
     );
     assert.equal(sessions(), 1);
+    if (catalogue) {
+      await verifyKitRead(
+        origin,
+        lease,
+        catalogue,
+        catalogueAccountId,
+        session,
+      );
+    }
   } finally {
     seed.fill(0);
     try {
@@ -394,6 +637,9 @@ switch (process.env.ARRPILOT_SMOKE_ADMIN_PHASE) {
     break;
   case "login":
     await login();
+    break;
+  case "kit-login-and-read":
+    await login({ kitRead: true });
     break;
   default:
     throw new Error("Unknown local admin fixture phase");
