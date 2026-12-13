@@ -275,6 +275,64 @@ test("the private setup saves disabled drafts after two factors and never reveal
         });
         return;
       }
+      if (body.kind === "movieCollection") {
+        expect(body.input).toMatchObject({
+          kind: "radarr",
+          selected: testMovie,
+          target: body.input.source,
+          query: { title: "Balises", year: 2026 },
+        });
+        const revision = "a".repeat(64);
+        const members = [
+          {
+            tmdbId: 913,
+            title: testMovie.title,
+            year: 2026,
+            availability: "released",
+            presence: { state: "existing", nativeId: 87 },
+          },
+          {
+            tmdbId: 921,
+            title: "Les Balises, la suite",
+            year: null,
+            availability: "released",
+            presence: { state: "not-observed" },
+          },
+          {
+            tmdbId: 922,
+            title: "Les Balises, le retour",
+            year: null,
+            availability: "future",
+            presence: { state: "indeterminate" },
+          },
+        ];
+        if (body.input.selection) {
+          expect(body.input.selection).toEqual({ revision, ids: [921] });
+          await route.fulfill({
+            json: {
+              state: "selection-preview",
+              mode: "preview-only",
+              collectionId: 41,
+              selected: [{ ...members[1], preparation: "eligible" }],
+            },
+          });
+        } else {
+          await route.fulfill({
+            json: {
+              state: "collection-observed",
+              mode: "fixture-only",
+              revision,
+              collection: {
+                tmdbId: 41,
+                title: "Saga des Balises",
+                completeness: "partial",
+                members,
+              },
+            },
+          });
+        }
+        return;
+      }
       if (body.kind === "titleDetail") {
         const film = body.input.kind === "radarr";
         expect(body.input).toEqual({
@@ -768,6 +826,48 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(movieSheet.getByText("92 min")).toBeVisible();
     await expect(movieSheet.getByText("Non renseigné")).toHaveCount(2);
     await expect(movieSheet.getByText("Aucun genre indiqué")).toBeVisible();
+    await movieSheet
+      .getByRole("button", { name: "Consulter la collection" })
+      .click();
+    const collection = movieSheet.getByRole("group", {
+      name: "Collection de films",
+    });
+    await expect(
+      collection.getByRole("heading", { name: "Saga des Balises" }),
+    ).toBeVisible();
+    await expect(
+      collection.getByText("Métadonnées de collection incomplètes", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      collection.getByText("à venir", { exact: false }),
+    ).toBeVisible();
+    const collectionPreview = collection.getByRole("button", {
+      name: "Prévisualiser la sélection",
+    });
+    await expect(collectionPreview).toBeDisabled();
+    await collection
+      .getByRole("button", { name: "Sélectionner tous les films connus" })
+      .click();
+    await expect(
+      collection.getByRole("checkbox", { checked: true }),
+    ).toHaveCount(3);
+    await collection
+      .getByRole("button", { name: "Vider la sélection" })
+      .click();
+    await expect(collectionPreview).toBeDisabled();
+    await collection
+      .getByRole("checkbox", { name: /Les Balises, la suite/u })
+      .check();
+    await collectionPreview.click();
+    await expect(
+      collection.getByText("Les Balises, la suite : peut être préparé"),
+    ).toBeVisible();
+    await expect(
+      collection.getByText("Aucun film ajouté et aucune surveillance activée."),
+    ).toBeVisible();
+
     await movieDiscovery
       .getByRole("button", { name: "Ajouter ce titre au lot" })
       .click();

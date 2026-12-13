@@ -1,4 +1,8 @@
 import {
+  fixtureMovieCollectionInput,
+  fixtureMovieCollectionResult,
+} from "../application/fixture-movie-collection.js";
+import {
   fixtureTitleDestinationInput,
   fixtureTitleDestinationResult,
 } from "../application/fixture-title-destination.js";
@@ -253,6 +257,26 @@ export function createLocalMcpOAuthCatalogue(options: {
                         authInfo,
                         input,
                         AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
+                      ),
+                ),
+            );
+            server.registerTool(
+              "preview_disposable_arr_movie_collection",
+              {
+                description:
+                  "Read the observed collection for a selected test film and its presence on an authorized Radarr test source. Optionally preview explicit member IDs using the observed revision. No lookup, additions, or monitoring.",
+                inputSchema: fixtureMovieCollectionInput,
+                outputSchema: fixtureMovieCollectionResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.movieCollection(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(13000),
                       ),
                 ),
             );

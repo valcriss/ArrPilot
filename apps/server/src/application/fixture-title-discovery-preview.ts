@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { projectFixtureMovieCollection } from "./fixture-movie-collection.js";
 import type { FixtureSourceReferences } from "./arr-default-references.js";
 import {
   assessFixtureAdditionIntent,
@@ -169,6 +170,33 @@ export function createFixtureTitleDiscoveryPreview(read: ReadFixture) {
           ? { ...identity, ...result, mode: "fixture-only" as const }
           : { ...identity, ...result })
       );
+    },
+    async movieCollection(
+      actor: string,
+      raw: unknown,
+      permission: Permission,
+      project: typeof projectFixtureMovieCollection,
+    ) {
+      const parsed = fixtureTitleDetailInput.safeParse(raw);
+      if (!parsed.success || parsed.data.kind !== "radarr") return null;
+      const { source, query, selected } = parsed.data;
+      const request = { ...query, kind: "radarr" as const };
+      const current = await observe(
+        actor,
+        { source, ...request },
+        permission,
+        false,
+      );
+      if (current.state === "hidden") return null;
+      const lookup = current.state === "available" ? current.lookup : null;
+      const selectedFilm = revalidateFixtureTitle(
+        request,
+        selected,
+        lookup,
+        true,
+      );
+      if (selectedFilm?.state !== "selected") return selectedFilm;
+      return project(selectedFilm.candidate.id, lookup);
     },
     async preview(
       actor: string,

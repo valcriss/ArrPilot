@@ -1,3 +1,4 @@
+import { fixtureMovieCollectionInput } from "../application/fixture-movie-collection.js";
 import { fixtureTitleDestinationInput } from "../application/fixture-title-destination.js";
 import { fixtureTitlePresenceInput } from "../application/fixture-title-presence.js";
 import { fixtureTitleBatchRehearsalInput } from "../application/fixture-title-batch-rehearsal.js";
@@ -299,6 +300,10 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("titlePage"),
     input: fixtureTitlePageInput,
+  }),
+  z.strictObject({
+    kind: z.literal("movieCollection"),
+    input: fixtureMovieCollectionInput,
   }),
   z.strictObject({
     kind: z.literal("titleDestination"),
@@ -1637,7 +1642,8 @@ export function createLocalWebLoginRoutes(
                     stop.signal,
                     AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
                   ])
-                : operation === "titleDestination"
+                : operation === "titleDestination" ||
+                    operation === "movieCollection"
                   ? AbortSignal.any([stop.signal, AbortSignal.timeout(13000)])
                   : stop.signal,
             stillSignedIn,
@@ -1660,7 +1666,8 @@ export function createLocalWebLoginRoutes(
                     operation === "titlePage" ||
                     operation === "titleDetail" ||
                     operation === "titlePresence" ||
-                    operation === "titleDestination"
+                    operation === "titleDestination" ||
+                    operation === "movieCollection"
                   ? ((await privateDraftAddition.discovery?.[
                       operation === "titleSearch"
                         ? "search"
@@ -1672,7 +1679,9 @@ export function createLocalWebLoginRoutes(
                               ? "presence"
                               : operation === "titleDestination"
                                 ? "destination"
-                                : "preview"
+                                : operation === "movieCollection"
+                                  ? "movieCollection"
+                                  : "preview"
                     ](session.userId, input.value.input, permission)) ?? null)
                   : await privateDraftAddition[operation](
                       session.userId,

@@ -198,3 +198,22 @@ parcours.
 
 Pour vérifier les versions épinglées et les résultats des tests isolés, consulte
 [le guide des rapports Arr dans GitHub Actions](arr-compatibility.md).
+
+### Film de recette : collection et sélection
+
+Depuis la fiche d'un film trouvé dans une recherche de recette, choisir une
+source Radarr autorisée et consulter sa collection. La recette doit donner la
+collection explicitement, avec son identifiant et ceux de ses films connus. Une
+collection indéterminée n'est pas assimilée à une absence de collection. Une
+liste tronquée, incertaine ou de taille non confirmée est signalée comme
+incomplète. Le statut « à venir » repose sur un statut observé, pas sur l'année.
+
+La source choisie est lue une seule fois par consultation ou prévisualisation.
+La présence en bibliothèque reste distincte de la disponibilité du film. Pour
+prévisualiser, cocher des titres précis ou sélectionner tous les films connus.
+Le serveur revérifie la sélection de recherche, les droits et les observations :
+une révision périmée ou un identifiant non montré ne peut pas produire un
+aperçu. Le MCP expose le même parcours avec
+`preview_disposable_arr_movie_collection` et une sélection explicite
+`{ revision, ids }`. Rien n'est ajouté, aucune recherche externe ou commande
+n'est lancée, et la surveillance des futurs films n'est pas activée.

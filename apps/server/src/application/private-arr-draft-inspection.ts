@@ -244,6 +244,26 @@ export function createPrivateArrDraftPresenceEvidence(
       },
     );
 }
+/** Isolated Radarr registration snapshot shared by all collection members. */
+export function createPrivateArrDraftMovieCollectionEvidence(
+  options: PrivateReadOptions,
+) {
+  const withDraft = createPrivateRead(options);
+  return (actor: string, target: string, permission: Permission) =>
+    withDraft(
+      actor,
+      target,
+      permission,
+      async (read, input, permit, revision) => {
+        if (input.kind !== "Radarr") return null;
+        const rows = await createVerifiedArrFixtureRegistration(read)(
+          input,
+          permit,
+        );
+        return { revision, rows };
+      },
+    );
+}
 /** Capture registration, profiles and folders under one selected revision.
  * A duplicate or missing catalogue never triggers a settings read. */
 export function createPrivateArrDraftDestinationEvidence(
