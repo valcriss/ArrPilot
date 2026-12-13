@@ -301,11 +301,34 @@ test("a private OAuth preview needs both its exact read consent and the current 
   expect(await review.preview(auth, choice, signal)).toMatchObject({
     registration: { state: "existing" },
   });
+  const lookup = { ...query, title: "titre privé" };
+  expect(
+    await review.catalogueSearch(auth, { source: "x" }, signal),
+  ).toBeNull();
+  expect(await review.cataloguePreview(auth, query, signal)).toBeNull();
+  const found = await review.catalogueSearch(auth, lookup, signal);
+  expect(found).toMatchObject({
+    state: "observed",
+    rows: [{ canonicalId: 401 }],
+  });
+  if (found?.state !== "observed") throw new Error("Missing observation");
+  const checked = { ...selected, selected: found.rows[0] };
+  expect(await review.cataloguePreview(auth, checked, signal)).toMatchObject({
+    state: "present",
+    destination: { state: "confirmed" },
+    copy: { canonicalId: 401 },
+  });
+  expect(
+    await review.catalogueSearch(auth, { ...lookup, kind: "radarr" }, signal),
+  ).toMatchObject({ state: "unavailable" });
   const count = f.paths.length;
   binding.mockResolvedValue(null);
   expect(await scope("observer")).toEqual(new Set());
   expect(await review.preview(auth, choice, signal)).toBeNull();
   expect(await read(auth, draftId, signal)).toBeNull();
+  expect(await review.catalogueSearch(auth, lookup, signal)).toBeNull();
+  expect(await review.cataloguePreview(auth, checked, signal)).toBeNull();
+
   revalidate.mockResolvedValue(null);
   expect(await review.options(auth, query, signal)).toBeNull();
   expect(f.paths).toHaveLength(count);
