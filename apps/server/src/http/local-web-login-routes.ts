@@ -1,3 +1,7 @@
+import {
+  privateCatalogueSearchInput,
+  privateCatalogueSelectionInput,
+} from "../application/private-arr-catalogue-selection.js";
 import { privateAdditionSimulationRequest } from "../application/private-arr-draft-simulation.js";
 import {
   privateAdditionReferenceQuery,
@@ -266,6 +270,14 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("simulate"),
     input: privateAdditionSimulationRequest,
+  }),
+  z.strictObject({
+    kind: z.literal("catalogueSearch"),
+    input: privateCatalogueSearchInput,
+  }),
+  z.strictObject({
+    kind: z.literal("cataloguePreview"),
+    input: privateCatalogueSelectionInput,
   }),
 ]);
 const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
