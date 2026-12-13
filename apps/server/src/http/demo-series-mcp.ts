@@ -882,6 +882,64 @@ export function registerLocalOAuthLibraryBrowseTool(
   );
 }
 
+export function registerDemoMissingFilmsTool(
+  server: McpServer,
+  readMissingFilms: DemoReader<DemoMissingFilms>,
+) {
+  server.registerTool(
+    "list_demo_missing_films",
+    {
+      description:
+        "Read synthetic films with no file declared and eligibility evidence and authorized copies grouped by TMDB work, plus source-local resolution checks and observed Radarr profile settings on present files and collection read status and known members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
+      inputSchema: z.strictObject({}),
+      outputSchema: missingFilmsSchema,
+      annotations: {
+        title: "List missing demo films",
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      const snapshot = await readMissingFilms();
+      if (snapshot === null) return unavailable();
+      return {
+        content: [{ type: "text", text: JSON.stringify(snapshot) }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+}
+
+export function registerDemoMissingEpisodesTool(
+  server: McpServer,
+  readMissingEpisodes: DemoReader<DemoMissingEpisodes>,
+) {
+  server.registerTool(
+    "list_demo_missing_episodes",
+    {
+      description:
+        "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus series lifecycle, ended series with observed gaps, per-series episode observation (observed, empty or unavailable), comparison of observed season/episode positions across authorized copies of the same TVDB series, and optional synthetic candidate scope. Does not search for releases or download.",
+      inputSchema: z.strictObject({}),
+      outputSchema: missingEpisodesSchema,
+      annotations: {
+        title: "List missing demo episodes",
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      const snapshot = await readMissingEpisodes();
+      if (snapshot === null) return unavailable();
+      return {
+        content: [{ type: "text", text: JSON.stringify(snapshot) }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+}
+
 export function registerDemoLibrarySourcesReadTool(
   server: McpServer,
   readLibrary: DemoReader<DemoLibraryResult>,
@@ -1541,29 +1599,7 @@ export function createDemoSeriesMcpHandler(
       );
     }
     if (readMissingFilms !== undefined) {
-      server.registerTool(
-        "list_demo_missing_films",
-        {
-          description:
-            "Read synthetic films with no file declared and eligibility evidence and authorized copies grouped by TMDB work, plus source-local resolution checks and observed Radarr profile settings on present files and collection read status and known members by source without assuming total membership. Scoped to the current account. Does not search for releases, download, or access real instances.",
-          inputSchema: z.strictObject({}),
-          outputSchema: missingFilmsSchema,
-          annotations: {
-            title: "List missing demo films",
-            readOnlyHint: true,
-            destructiveHint: false,
-            openWorldHint: false,
-          },
-        },
-        async () => {
-          const snapshot = await readMissingFilms();
-          if (snapshot === null) return unavailable();
-          return {
-            content: [{ type: "text", text: JSON.stringify(snapshot) }],
-            structuredContent: snapshot,
-          };
-        },
-      );
+      registerDemoMissingFilmsTool(server, readMissingFilms);
       server.registerTool(
         "list_demo_film_candidates",
         {
@@ -1768,29 +1804,7 @@ export function createDemoSeriesMcpHandler(
       );
     }
     if (readMissingEpisodes !== undefined) {
-      server.registerTool(
-        "list_demo_missing_episodes",
-        {
-          description:
-            "Read synthetic episodes with a declared missing file. Includes season completeness per source from known aired episodes, excluding specials, future and unknown dates from the denominator, plus series lifecycle, ended series with observed gaps, per-series episode observation (observed, empty or unavailable), comparison of observed season/episode positions across authorized copies of the same TVDB series, and optional synthetic candidate scope. Does not search for releases or download.",
-          inputSchema: z.strictObject({}),
-          outputSchema: missingEpisodesSchema,
-          annotations: {
-            title: "List missing demo episodes",
-            readOnlyHint: true,
-            destructiveHint: false,
-            openWorldHint: false,
-          },
-        },
-        async () => {
-          const snapshot = await readMissingEpisodes();
-          if (snapshot === null) return unavailable();
-          return {
-            content: [{ type: "text", text: JSON.stringify(snapshot) }],
-            structuredContent: snapshot,
-          };
-        },
-      );
+      registerDemoMissingEpisodesTool(server, readMissingEpisodes);
     }
     if (readMissingEpisodes !== undefined) {
       server.registerTool(

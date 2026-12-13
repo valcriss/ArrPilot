@@ -1,3 +1,4 @@
+import type { createLocalMcpOAuthAccountView } from "../application/local-mcp-oauth-account-library.js";
 import { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
 import {
   createMcpHandler,
@@ -5,10 +6,11 @@ import {
   type AuthInfo,
   type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
-import type { DemoLibraryResult } from "@arrpilot/core";
 import {
   registerDemoLibrarySourcesReadTool,
   registerDemoSeriesReadTool,
+  registerDemoMissingEpisodesTool,
+  registerDemoMissingFilmsTool,
   registerLocalOAuthLibraryBrowseTool,
 } from "./demo-series-mcp.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
@@ -19,10 +21,12 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
-  readAccountLibrary?: (auth: AuthInfo) => Promise<DemoLibraryResult | null>;
+  readAccountView?: ReturnType<typeof createLocalMcpOAuthAccountView>;
 }) {
-  const readAccountLibrary = options.readAccountLibrary;
-  const browse = readAccountLibrary
+  const readView = options.readAccountView;
+  const readAccountLibrary = async (auth: AuthInfo) =>
+    (await readView?.(auth))?.library ?? null;
+  const browse = readView
     ? createLocalMcpLibraryBrowse(readAccountLibrary)
     : undefined;
   const transport = createMcpHandler(
@@ -31,11 +35,21 @@ export function createLocalMcpOAuthCatalogue(options: {
         name: "arrpilot-oauth-fixture-reader",
         version: "0.0.0",
       });
-      if (readAccountLibrary === undefined) {
+      if (!readView) {
         registerDemoSeriesReadTool(server);
       } else {
         registerDemoLibrarySourcesReadTool(server, async () =>
           authInfo === undefined ? null : readAccountLibrary(authInfo),
+        );
+        registerDemoMissingFilmsTool(server, async () =>
+          authInfo === undefined
+            ? null
+            : ((await readView(authInfo))?.missingFilms ?? null),
+        );
+        registerDemoMissingEpisodesTool(server, async () =>
+          authInfo === undefined
+            ? null
+            : ((await readView(authInfo))?.missingEpisodes ?? null),
         );
         if (browse)
           registerLocalOAuthLibraryBrowseTool(server, async (query) =>

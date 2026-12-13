@@ -18,7 +18,7 @@ import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { Provider, errors } from "oidc-provider";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
-import { createLocalMcpOAuthAccountLibrary } from "../dist/application/local-mcp-oauth-account-library.js";
+import { createLocalMcpOAuthAccountView } from "../dist/application/local-mcp-oauth-account-library.js";
 import { fixture } from "./bootstrap-fixture.mjs";
 import { readDemoSeries } from "../dist/application/demo-series.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
@@ -350,6 +350,8 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.equal(lease.status, "verified");
   release = lease.release;
   let sonarrUnavailable = false;
+  let radarrUnavailable = false;
+  let radarrEmpty = false;
   let revokeOnRead = null;
   let sourceReads = [];
   const readLibrary = createLocalDualArrLibrary({
@@ -360,7 +362,42 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
         sourceReads.push(sonarrId);
         if (revokeOnRead) await revokeOnRead();
         if (sonarrUnavailable) throw new Error("Fixture unavailable");
-        return { catalogue: readDemoSeries(), episodes: new Map() };
+        const catalogue = readDemoSeries();
+        const seriesId = catalogue.series.find((series) => series.monitored).id;
+        return {
+          catalogue,
+          queue: "observed",
+          episodes: new Map([
+            [
+              seriesId,
+              [
+                {
+                  season: 1,
+                  episode: 1,
+                  monitored: true,
+                  hasFile: false,
+                  airedOn: "2026-12-01",
+                  inProgress: false,
+                },
+                {
+                  season: 1,
+                  episode: 2,
+                  monitored: true,
+                  hasFile: false,
+                  airedOn: "2026-12-02",
+                  inProgress: true,
+                },
+                {
+                  season: 1,
+                  episode: 3,
+                  monitored: true,
+                  hasFile: false,
+                  inProgress: false,
+                },
+              ],
+            ],
+          ]),
+        };
       },
     },
     radarr: {
@@ -368,19 +405,47 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       async read(permit) {
         assert.ok(await permit.canContinue());
         sourceReads.push(radarrId);
+        if (radarrUnavailable) throw new Error("Fixture unavailable");
         return {
           catalogue: {
-            movies: [
-              {
-                id: 2,
-                title: "L’atelier des nuages",
-                year: 2025,
-                monitored: true,
-                hasFile: true,
-              },
-            ],
+            movies: radarrEmpty
+              ? []
+              : [
+                  {
+                    id: 2,
+                    title: "L’atelier des nuages",
+                    year: 2025,
+                    monitored: true,
+                    hasFile: true,
+                  },
+                  {
+                    id: 3,
+                    title: "L’autre horizon",
+                    year: 2024,
+                    monitored: true,
+                    hasFile: false,
+                  },
+                  {
+                    id: 4,
+                    title: "La pierre muette",
+                    year: 2024,
+                    monitored: true,
+                    hasFile: false,
+                  },
+                  {
+                    id: 5,
+                    title: "Le bord de la nuit",
+                    year: 2025,
+                    monitored: true,
+                    hasFile: false,
+                  },
+                ],
           },
-          films: new Map(),
+          queue: "observed",
+          films: new Map([
+            [3, { minimum: "released", digitalOn: "2026-11-25" }],
+            [4, { inProgress: true }],
+          ]),
         };
       },
     },
@@ -422,6 +487,10 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       return null;
     },
     readLibrary: async (user) => (await readLibrary(user))?.library ?? null,
+    readMissingFilms: async (user) =>
+      (await readLibrary(user))?.missingFilms ?? null,
+    readMissingEpisodes: async (user) =>
+      (await readLibrary(user))?.missingEpisodes ?? null,
     oauthGrants: consents,
     oauthConsent: pending,
   });
@@ -636,7 +705,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
         return accepted;
       },
     },
-    readAccountLibrary: createLocalMcpOAuthAccountLibrary({
+    readAccountView: createLocalMcpOAuthAccountView({
       readLibrary,
       readConsent: async (id) => consents.read(id),
       revalidate: async ({ token }) => resolve(token),
@@ -842,8 +911,13 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     "arrpilot-oauth-fixture-reader",
   );
   assert.deepEqual(
-    (await client.listTools()).tools.map(({ name }) => name),
-    ["list_demo_library_sources", "search_demo_library"],
+    (await client.listTools()).tools.map(({ name }) => name).sort(),
+    [
+      "list_demo_library_sources",
+      "list_demo_missing_episodes",
+      "list_demo_missing_films",
+      "search_demo_library",
+    ],
   );
   const args = { name: "list_demo_library_sources", arguments: {} };
   const expectedA = await webLibrary(accountId);
@@ -877,6 +951,54 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   ]);
   assert.deepEqual(sourceReads.sort(), [radarrId, sonarrId]);
   assert.deepEqual(await read(clientB), expectedB);
+  const missing = (agent, kind) =>
+    agent.callTool({
+      name: "list_demo_missing_" + kind,
+      arguments: {},
+    });
+  async function webMissing(user, kind) {
+    const response = await fetch(
+      webOrigin + "/api/v1/demo/library/missing-" + kind,
+      {
+        headers: { cookie: "arrpilot-dev-session=" + webTokens.get(user) },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const episodes = (await missing(client, "episodes")).structuredContent;
+  const films = (await missing(clientB, "films")).structuredContent;
+  assert.deepEqual(episodes, await webMissing(accountId, "episodes"));
+  assert.deepEqual(films, await webMissing(secondAccountId, "films"));
+  for (const summary of [episodes, films]) {
+    assert.deepEqual(summary.rows.map(({ state }) => state).sort(), [
+      "eligible",
+      "in-progress",
+      "unknown",
+    ]);
+    const eligible = summary.rows.find(({ state }) => state === "eligible");
+    assert.ok(eligible.airedOn || eligible.eligibleOn);
+  }
+  assert.deepEqual(
+    (await missing(client, "films")).structuredContent.sources,
+    [],
+  );
+  assert.deepEqual(
+    (await missing(clientB, "episodes")).structuredContent.sources,
+    [],
+  );
+  radarrEmpty = true;
+  const empty = (await missing(clientB, "films")).structuredContent;
+  assert.equal(empty.sources[0].status, "available");
+  assert.deepEqual(empty.rows, []);
+  radarrUnavailable = true;
+  const outage = (await missing(clientB, "films")).structuredContent;
+  assert.deepEqual(outage.sources, [{ id: radarrId, status: "unavailable" }]);
+  assert.deepEqual(outage.rows, []);
+  radarrUnavailable = false;
+  radarrEmpty = false;
+  assert.deepEqual((await missing(clientB, "films")).structuredContent, films);
   const substitution = await client
     .callTool({ ...args, arguments: { accountId: secondAccountId } })
     .catch(() => undefined);
@@ -956,6 +1078,14 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   });
   assert.equal((await browse(client, next)).isError, true);
   assert.equal((await browse(client, moviePage)).isError, true);
+  assert.deepEqual(
+    (await missing(client, "films")).structuredContent.sources,
+    [],
+  );
+  assert.deepEqual(
+    (await missing(client, "episodes")).structuredContent.sources,
+    [{ id: sonarrId, status: "unavailable" }],
+  );
 
   assert.deepEqual(await read(clientB), expectedB);
   sonarrUnavailable = false;
@@ -969,7 +1099,12 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     );
     revokeOnRead = null;
   };
+  assert.deepEqual(
+    (await missing(client, "episodes")).structuredContent.sources,
+    [],
+  );
   assert.deepEqual(await read(client), { sources: [] });
+  assert.deepEqual((await missing(clientB, "films")).structuredContent, films);
   assert.deepEqual(await read(clientB), expectedB);
   withDb((db) =>
     db
