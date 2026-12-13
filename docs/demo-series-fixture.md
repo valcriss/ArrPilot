@@ -149,3 +149,12 @@ Une référence copiée d’une autre ligne, une correspondance trop large ou
 incertaine, ou un résultat rejeté ne permettent pas d’obtenir un avis
 compatible. L’aperçu compatible indique un éventuel risque de remplacement
 du fichier, mais ne vérifie pas la file native et ne lance rien.
+
+Avant de présenter un résultat compatible, l’aperçu relit aussi la file
+de la source de recette en HTTP sur boucle locale. Il n’accepte qu’une
+page complète et interprétable. Un transfert pour la même série et le
+même épisode natif bloque l’aperçu, tandis qu’un transfert sur l’autre
+source ou pour un autre épisode ne l’affecte pas. Un refus, une panne ou
+une page incomplète rendent la file invérifiable, même si aucun transfert
+n’apparaît sur la page reçue. Le passage de la vérification ne dit rien
+sur l’historique, un client de téléchargement ou une instance réelle.

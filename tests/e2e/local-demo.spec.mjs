@@ -4218,6 +4218,7 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
       scope: "exact-episode",
       effect: "none",
       nativeQueue: "not-checked",
+      fixtureQueue: "observed-clear",
       potentialReplacement: false,
     });
     expect(
@@ -4237,7 +4238,59 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
         "candidate-1 : compatible dans la simulation pour S01E02 seul.",
       ),
     ).toBeVisible();
-    await expect(recap.getByText(/rien n’a été lancé/u)).toBeVisible();
+    await expect(recap.getByText(/rien n’a été lancé/iu)).toBeVisible();
+    await expect(recap.getByText(/aucun transfert observé/iu)).toBeVisible();
+    async function queueMode(mode) {
+      const confirmed = once(child, "message");
+      child.send("fixture-episode-review-queue-" + mode);
+      expect((await confirmed)[0]).toBe("fixture-episode-review-queue-changed");
+    }
+    await queueMode("active-main");
+    const activeReply = page.waitForResponse(reviewUrl);
+    await compare
+      .getByRole("button", { name: "Vérifier le résultat candidate-1" })
+      .click();
+    const active = await (await activeReply).json();
+    expect(active).toEqual({
+      status: "blocked",
+      reason: "fixture-transfer-active",
+    });
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
+    ).toEqual(active);
+    await expect(recap.getByRole("alert")).toContainText(
+      "un transfert est déjà observé",
+    );
+
+    await queueMode("incomplete");
+    const partialReply = page.waitForResponse(reviewUrl);
+    await compare
+      .getByRole("button", { name: "Vérifier le résultat candidate-1" })
+      .click();
+    const partial = await (await partialReply).json();
+    expect(partial).toEqual({
+      status: "blocked",
+      reason: "fixture-queue-unavailable",
+    });
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
+    ).toEqual(partial);
+    await expect(recap.getByRole("alert")).toContainText(
+      "file de recette ne peut pas être vérifiée",
+    );
+
+    await queueMode("unavailable");
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
+    ).toEqual({
+      status: "blocked",
+      reason: "fixture-queue-unavailable",
+    });
+    await queueMode("active-east");
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
+    ).toEqual(reviewed);
+    await queueMode("normal");
 
     const allReply = page.waitForResponse(episodePageUrl);
     await compare.getByRole("button", { name: "Tous les résultats" }).click();
@@ -4433,6 +4486,18 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     await expect(
       fileScope.getByText(/pourrait remplacer le fichier présent/u),
     ).toBeVisible();
+    await queueMode("active-east");
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
+    ).toEqual({
+      status: "blocked",
+      reason: "fixture-transfer-active",
+    });
+    await queueMode("active-main");
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
+    ).toEqual(presentRecap);
+    await queueMode("normal");
 
     const allFile = page.waitForResponse(episodePageUrl);
     await fileScope.getByRole("button", { name: "Tous les résultats" }).click();

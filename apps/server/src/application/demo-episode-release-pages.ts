@@ -84,6 +84,8 @@ export const demoEpisodeReleaseReviewResult = z.discriminatedUnion("status", [
       "scope-broader",
       "scope-unknown",
       "decision-unverified",
+      "fixture-transfer-active",
+      "fixture-queue-unavailable",
     ]),
   }),
   identity.extend({
@@ -92,6 +94,7 @@ export const demoEpisodeReleaseReviewResult = z.discriminatedUnion("status", [
     scope: z.literal("exact-episode"),
     effect: z.literal("none"),
     nativeQueue: z.literal("not-checked"),
+    fixtureQueue: z.literal("observed-clear"),
     tvdbId: z.int().positive(),
     candidateId: z.string().regex(demoCandidateId),
     candidate,
@@ -214,6 +217,24 @@ type Snapshot = {
   existingFile?: File;
 };
 type Request = DemoEpisodeReleaseRequest;
+type FixtureQueueState = "observed-clear" | "active" | "unavailable";
+
+export function classifyDemoEpisodeReviewQueue(
+  queue: ReadonlySet<string> | null | undefined,
+  seriesId: number,
+  nativeEpisodeId: number,
+): FixtureQueueState {
+  if (
+    !queue ||
+    ![seriesId, nativeEpisodeId].every(
+      (id) => Number.isSafeInteger(id) && id > 0,
+    )
+  )
+    return "unavailable";
+  return queue.has(seriesId + ":" + nativeEpisodeId)
+    ? "active"
+    : "observed-clear";
+}
 type Entry = {
   owner: string;
   query: Omit<Request, "page" | "sessionId">;
@@ -385,11 +406,14 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     };
   }
 
-  function review(
+  async function review(
     owner: string,
     request: DemoEpisodeReleaseReviewRequest,
     observed: Snapshot | null,
-  ): DemoEpisodeReleaseReviewResult {
+    readFixtureQueue?: (
+      target: Identity & { nativeEpisodeId: number },
+    ) => Promise<FixtureQueueState | null>,
+  ): Promise<DemoEpisodeReleaseReviewResult> {
     const now = clock();
     if (!owner || !Number.isFinite(now)) return unavailable;
     sweep(now);
@@ -438,6 +462,32 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
       };
     if (selected.decision !== "approved")
       return { status: "blocked", reason: "decision-unverified" };
+    // Authorize and validate the selection before reading even a fixture queue.
+    // The adapter returns null if the authorization/observation was lost during
+    // the read. A timeout or unusable queue is not evidence of no transfer.
+    const queue = readFixtureQueue
+      ? await Promise.resolve()
+          .then(() =>
+            readFixtureQueue({
+              ...identity,
+              nativeEpisodeId: observed.nativeEpisodeId,
+            }),
+          )
+          .catch((): FixtureQueueState => "unavailable")
+      : "unavailable";
+    if (queue === null || entries.get(sessionId) !== entry) return unavailable;
+    const finishedAt = clock();
+    if (!Number.isFinite(finishedAt) || finishedAt < now) return unavailable;
+    if (entry.expires <= finishedAt || entry.observation === null)
+      return { status: "expired" };
+    if (queue !== "observed-clear")
+      return {
+        status: "blocked",
+        reason:
+          queue === "active"
+            ? "fixture-transfer-active"
+            : "fixture-queue-unavailable",
+      };
     return {
       ...identity,
       tvdbId: observed.tvdbId,
@@ -446,6 +496,7 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
       scope: "exact-episode",
       effect: "none",
       nativeQueue: "not-checked",
+      fixtureQueue: "observed-clear",
       candidateId,
       candidate: selected,
       potentialReplacement: observed.existingFile !== undefined,

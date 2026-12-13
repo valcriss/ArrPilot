@@ -5,6 +5,7 @@ import {
 } from "@arrpilot/core";
 import { describe, expect, it } from "vitest";
 import {
+  classifyDemoEpisodeReviewQueue,
   createDemoEpisodeReleasePages,
   demoEpisodeReleaseRequest,
   demoEpisodeReleaseReviewRequest,
@@ -399,13 +400,21 @@ describe("existing episode files", () => {
 });
 
 describe("read-only selection of one displayed episode result", () => {
+  type Reader = ReturnType<typeof createDemoEpisodeReleasePages>;
+  const verify = (
+    read: Reader,
+    owner: string,
+    request: Parameters<Reader["review"]>[1],
+    observed: Parameters<Reader["review"]>[2],
+  ) => read.review(owner, request, observed, async () => "observed-clear");
+
   const request = demoEpisodeReleaseRequest.parse({
     ...target,
     filter: "all",
     pageSize: 1,
   });
 
-  it("only reviews an explicitly shown row with its own opaque reference", () => {
+  it("only reviews an explicitly shown row with its own opaque reference", async () => {
     const read = createDemoEpisodeReleasePages(() => 0);
     const input = snapshot();
     const first = read("owner", request, input);
@@ -418,38 +427,49 @@ describe("read-only selection of one displayed episode result", () => {
       candidateId: id,
       reviewRef,
     });
-    const good = read.review("owner", review, input);
+    const good = await verify(read, "owner", review, input);
     expect(demoEpisodeReleaseReviewResult.safeParse(good).success).toBe(true);
     expect(good).toMatchObject({
       status: "review",
       scope: "exact-episode",
       effect: "none",
       nativeQueue: "not-checked",
+      fixtureQueue: "observed-clear",
       candidateId: id,
       potentialReplacement: false,
     });
-    expect(read.review("owner", review, input)).toEqual(good);
+    expect(await verify(read, "owner", review, input)).toEqual(good);
     expect(
       read("owner", { ...request, sessionId: first.sessionId }, input),
     ).toEqual(first);
-    expect(read.review("observer", review, input)).toEqual(unavail);
+    expect(await verify(read, "observer", review, input)).toEqual(unavail);
     expect(
-      read.review("owner", { ...review, source: "sonarr-east" }, input),
-    ).toEqual(unavail);
-    expect(read.review("owner", { ...review, episode: 3 }, input)).toEqual(
-      unavail,
-    );
-    expect(read.review("owner", { ...review, season: 2 }, input)).toEqual(
-      unavail,
-    );
-    expect(read.review("owner", { ...review, seriesId: 99 }, input)).toEqual(
-      unavail,
-    );
-    expect(
-      read.review("owner", { ...review, reviewRef: "x".repeat(32) }, input),
+      await verify(read, "owner", { ...review, source: "sonarr-east" }, input),
     ).toEqual(unavail);
     expect(
-      read.review("owner", { ...review, candidateId: "candidate-2" }, input),
+      await verify(read, "owner", { ...review, episode: 3 }, input),
+    ).toEqual(unavail);
+    expect(
+      await verify(read, "owner", { ...review, season: 2 }, input),
+    ).toEqual(unavail);
+    expect(
+      await verify(read, "owner", { ...review, seriesId: 99 }, input),
+    ).toEqual(unavail);
+    expect(
+      await verify(
+        read,
+        "owner",
+        { ...review, reviewRef: "x".repeat(32) },
+        input,
+      ),
+    ).toEqual(unavail);
+    expect(
+      await verify(
+        read,
+        "owner",
+        { ...review, candidateId: "candidate-2" },
+        input,
+      ),
     ).toEqual(unavail);
     for (const [page, reason] of [
       [2, "rejected"],
@@ -465,7 +485,8 @@ describe("read-only selection of one displayed episode result", () => {
         throw new Error("Missing page");
       expect(shown.candidates[0].reviewRef).not.toBe(reviewRef);
       expect(
-        read.review(
+        await verify(
+          read,
           "owner",
           {
             ...review,
@@ -484,7 +505,8 @@ describe("read-only selection of one displayed episode result", () => {
     if (anotherFilter.status !== "available")
       throw new Error("Missing compatible page");
     expect(
-      read.review(
+      await verify(
+        read,
         "owner",
         { ...review, sessionId: anotherFilter.sessionId },
         input,
@@ -498,7 +520,7 @@ describe("read-only selection of one displayed episode result", () => {
     ).toBe(false);
   });
 
-  it("rechecks the episode, file and permission without treating unknown decisions as approved", () => {
+  it("rechecks the episode, file and permission without treating unknown decisions as approved", async () => {
     const read = createDemoEpisodeReleasePages(() => 0);
     const file = {
       nativeId: 55,
@@ -528,18 +550,18 @@ describe("read-only selection of one displayed episode result", () => {
       candidateId: first.candidates[0].id,
       reviewRef: first.candidates[0].reviewRef,
     };
-    expect(read.review("owner", payload, obs)).toMatchObject({
+    expect(await verify(read, "owner", payload, obs)).toMatchObject({
       status: "review",
       potentialReplacement: true,
       existingFile: file.view,
     });
     expect(
-      read.review("owner", payload, {
+      await verify(read, "owner", payload, {
         ...obs,
         existingFile: { ...file, nativeId: 56 },
       }),
     ).toEqual(unavail);
-    expect(read.review("owner", payload, obs)).toEqual(unavail);
+    expect(await verify(read, "owner", payload, obs)).toEqual(unavail);
     const changed = projectDemoEpisodeReleaseSnapshot(
       scope,
       900023,
@@ -560,16 +582,16 @@ describe("read-only selection of one displayed episode result", () => {
       sessionId: now.sessionId,
       reviewRef: now.candidates[0].reviewRef,
     };
-    expect(read.review("owner", linked, changed)).toEqual({
+    expect(await verify(read, "owner", linked, changed)).toEqual({
       status: "blocked",
       reason: "decision-unverified",
     });
-    expect(read.review("owner", linked, null)).toEqual(unavail);
-    expect(read.review("owner", linked, changed)).toEqual(unavail);
-    expect(read.review("", linked, changed)).toEqual(unavail);
+    expect(await verify(read, "owner", linked, null)).toEqual(unavail);
+    expect(await verify(read, "owner", linked, changed)).toEqual(unavail);
+    expect(await verify(read, "", linked, changed)).toEqual(unavail);
   });
 
-  it("expires without revealing the result to another account", () => {
+  it("expires without revealing the result to another account", async () => {
     let now = 0;
     const read = createDemoEpisodeReleasePages(() => now);
     const input = snapshot();
@@ -583,9 +605,131 @@ describe("read-only selection of one displayed episode result", () => {
       reviewRef: first.candidates[0].reviewRef,
     };
     now = demoCandidateTtlMs;
-    expect(read.review("observer", payload, input)).toEqual(unavail);
-    expect(read.review("owner", payload, input)).toEqual({ status: "expired" });
+    expect(await verify(read, "observer", payload, input)).toEqual(unavail);
+    expect(await verify(read, "owner", payload, input)).toEqual({
+      status: "expired",
+    });
     now += 5 * 60_000;
-    expect(read.review("owner", payload, input)).toEqual(unavail);
+    expect(await verify(read, "owner", payload, input)).toEqual(unavail);
+  });
+});
+
+describe("exact episode queue preflight", () => {
+  it("treats absence in a complete fixture page differently from unknown or active", () => {
+    expect(classifyDemoEpisodeReviewQueue(undefined, 23, 2300102)).toBe(
+      "unavailable",
+    );
+    expect(classifyDemoEpisodeReviewQueue(null, 23, 2300102)).toBe(
+      "unavailable",
+    );
+    expect(classifyDemoEpisodeReviewQueue(new Set(), 23, 2300102)).toBe(
+      "observed-clear",
+    );
+    expect(
+      classifyDemoEpisodeReviewQueue(
+        new Set(["23:2300103", "24:2300102"]),
+        23,
+        2300102,
+      ),
+    ).toBe("observed-clear");
+    expect(
+      classifyDemoEpisodeReviewQueue(new Set(["23:2300102"]), 23, 2300102),
+    ).toBe("active");
+    expect(
+      classifyDemoEpisodeReviewQueue(new Set(["23:2300102"]), 0, 2300102),
+    ).toBe("unavailable");
+  });
+
+  it("checks only an authenticated visible selection and never promotes an uncertain queue", async () => {
+    let now = 0;
+    const read = createDemoEpisodeReleasePages(() => now);
+    const input = snapshot();
+    const first = read("owner", request, input);
+    if (
+      first.status !== "available" ||
+      !first.candidates[0] ||
+      !first.candidates[1]
+    )
+      throw new Error("Missing first page");
+    const cmd = {
+      ...target,
+      sessionId: first.sessionId,
+      candidateId: first.candidates[0].id,
+      reviewRef: first.candidates[0].reviewRef,
+    };
+    let reads = 0;
+    const active = async () => {
+      reads++;
+      return "active" as const;
+    };
+    expect(await read.review("other", cmd, input, active)).toEqual(unavail);
+    expect(
+      await read.review(
+        "owner",
+        {
+          ...cmd,
+          candidateId: first.candidates[1].id,
+          reviewRef: first.candidates[1].reviewRef,
+        },
+        input,
+        active,
+      ),
+    ).toEqual({ status: "blocked", reason: "rejected" });
+    expect(reads).toBe(0);
+    expect(await read.review("owner", cmd, input, active)).toEqual({
+      status: "blocked",
+      reason: "fixture-transfer-active",
+    });
+    expect(reads).toBe(1);
+    expect(await read.review("owner", cmd, input)).toEqual({
+      status: "blocked",
+      reason: "fixture-queue-unavailable",
+    });
+    expect(
+      await read.review("owner", cmd, input, async () => {
+        throw new Error("fixture timeout");
+      }),
+    ).toEqual({ status: "blocked", reason: "fixture-queue-unavailable" });
+    expect(await read.review("owner", cmd, input, async () => null)).toEqual(
+      unavail,
+    );
+    expect(
+      await read.review("owner", cmd, input, async (exact) => {
+        expect(exact).toEqual({ ...target, nativeEpisodeId: 5 });
+        return "observed-clear";
+      }),
+    ).toMatchObject({
+      status: "review",
+      fixtureQueue: "observed-clear",
+      nativeQueue: "not-checked",
+    });
+    expect(
+      await read.review("owner", cmd, input, async () => {
+        now = demoCandidateTtlMs;
+        return "observed-clear";
+      }),
+    ).toEqual({ status: "expired" });
+  });
+
+  it("does not publish an in-flight queue result after the reference was invalidated", async () => {
+    const read = createDemoEpisodeReleasePages(() => 0);
+    const input = snapshot();
+    const first = read("owner", request, input);
+    if (first.status !== "available" || !first.candidates[0])
+      throw new Error("Missing first page");
+    const cmd = {
+      ...target,
+      sessionId: first.sessionId,
+      candidateId: first.candidates[0].id,
+      reviewRef: first.candidates[0].reviewRef,
+    };
+    expect(
+      await read.review("owner", cmd, input, async () => {
+        expect(
+          await read.review("owner", cmd, { ...input, nativeEpisodeId: 6 }),
+        ).toEqual(unavail);
+        return "observed-clear";
+      }),
+    ).toEqual(unavail);
   });
 });

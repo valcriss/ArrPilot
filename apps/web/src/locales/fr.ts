@@ -1039,7 +1039,7 @@ export default {
   demoEpisodeReviewReady:
     "{{title}} : compatible dans la simulation pour {{episode}} seul.",
   demoEpisodeReviewNoAction:
-    "Aperçu de démonstration. La file native n’a pas été vérifiée et rien n’a été lancé.",
+    "Aucun transfert observé pour cet épisode dans la file de recette consultée. Ni l’historique ni la file native n’ont été vérifiés. Rien n’a été lancé.",
   demoEpisodeReviewReplacement:
     "Une amélioration réelle pourrait remplacer le fichier présent. Ce fichier n’a pas été modifié.",
   "demoEpisodeReviewBlocked-rejected":
@@ -1050,6 +1050,10 @@ export default {
     "Sélection refusée : périmètre exact non confirmé.",
   "demoEpisodeReviewBlocked-decision-unverified":
     "Sélection refusée : compatibilité non confirmée.",
+  "demoEpisodeReviewBlocked-fixture-transfer-active":
+    "Sélection refusée : un transfert est déjà observé pour cet épisode dans la file de recette.",
+  "demoEpisodeReviewBlocked-fixture-queue-unavailable":
+    "Sélection refusée : la file de recette ne peut pas être vérifiée pour cet épisode.",
   demoEpisodeReviewExpired:
     "La référence a expiré. Rouvre la liste des résultats.",
   demoEpisodeReviewUnavailable:
