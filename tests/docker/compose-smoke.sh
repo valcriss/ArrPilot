@@ -528,7 +528,35 @@ reject_recovery RECOVERY_SEALED_KEY_UNAVAILABLE preflight_archive preflight-encr
 reject_recovery RECOVERY_KEY_UNAVAILABLE preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}"
 test "$(preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}" "${key_mount[@]}")" = keys-verified
 reject_recovery RECOVERY_SEALED_INTEGRITY preflight_archive preview-encrypted "$sealed_transfer_volume" "$sealed_id" "${wrong_archive_key_mount[@]}" "${key_mount[@]}"
-sealed_impact=$(preflight_archive preview-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}" "${key_mount[@]}")
+inventory_sealed() {
+  docker run --rm "${recovery_flags[@]}" \
+    --mount "type=volume,source=$sealed_transfer_volume,target=/var/lib/arrpilot-archive,readonly" "$@" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" \
+    retention-preview "$sealed_time" Europe/Paris --verify-encrypted
+}
+sealed_time="${sealed_id:0:13}:${sealed_id:14:2}:${sealed_id:17:2}Z"
+missing_inventory=$(inventory_sealed)
+wrong_inventory=$(inventory_sealed "${wrong_archive_key_mount[@]}")
+verified_inventory=$(inventory_sealed "${archive_key_mount[@]}")
+selected_id=$(node --input-type=module -e '
+  import assert from "node:assert/strict";
+  const [id, without, wrong, valid] = process.argv.slice(1);
+  for (const [value, reason] of [
+    [without, "archive-key-unavailable"],
+    [wrong, "verification-failed"],
+  ]) {
+    assert.deepEqual(JSON.parse(value).entries, [{ name: id, status: "protected", reasons: [reason] }]);
+  }
+  const plan = JSON.parse(valid);
+  assert.deepEqual(plan.entries, [{
+    name: id, status: "keep", reasons: ["daily", "weekly", "monthly"],
+    restorePreview: { command: "preview-encrypted", archiveId: id },
+  }]);
+  console.log(plan.entries[0].restorePreview.archiveId);
+' "$sealed_id" "$missing_inventory" "$wrong_inventory" "$verified_inventory")
+test "$selected_id" = "$sealed_id"
+sealed_impact=$(preflight_archive preview-encrypted "$sealed_transfer_volume" "$selected_id" "${archive_key_mount[@]}" "${key_mount[@]}")
+echo "Verified key-aware read-only retention and exact restore preview on a transferred encrypted fixture."
 node --input-type=module -e '
   import assert from "node:assert/strict";
   const plain = JSON.parse(process.argv[1]);

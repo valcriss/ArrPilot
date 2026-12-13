@@ -12,7 +12,11 @@ import {
   resolveRecoveryCollection,
 } from "./local-recovery-collection.mjs";
 
-import { parseSealedRecoveryArchiveName } from "./local-recovery-sealed.mjs";
+import {
+  localSealedRecoveryArchiveMaxBytes,
+  parseSealedRecoveryArchiveName,
+  verifySealedRecoveryArchiveContent,
+} from "./local-recovery-sealed.mjs";
 
 const dayMs = 86_400_000;
 const policy = { daily: 7, weekly: 4, monthly: 6 };
@@ -112,12 +116,13 @@ function applyPolicy(entries, local, reference) {
 }
 
 /**
- * Read-only advisory inventory, not an instruction to delete. Date labels are
- * provided by the operator in filenames and are not authenticated metadata.
+ * Read-only advisory inventory, not an instruction to delete. Dates come from
+ * the filenames. Sealed names are authenticated when a key is supplied;
+ * that binds the label to this archive, not to an independent clock.
  */
 export async function previewLocalRecoveryRetention(
   directory,
-  { asOf, timeZone },
+  { asOf, timeZone, sealed },
 ) {
   const reference = parseRecoveryInstant(asOf);
   if (reference === null) throw fail("RECOVERY_RETENTION_TIME");
@@ -127,6 +132,10 @@ export async function previewLocalRecoveryRetention(
   const { files, unidentified } = await scanDirectory(root);
   let remaining = maxReadBytes;
   const entries = [];
+  let archiveKey;
+  // Resolve the private key at most once, and only if a candidate needs it.
+  const loadKey = () =>
+    (archiveKey ??= Promise.resolve().then(() => sealed.loadKey()));
   for (const { name, at, encrypted } of files) {
     const entry = { name, at, status: "protected", reasons: [] };
     entries.push(entry);
@@ -134,9 +143,7 @@ export async function previewLocalRecoveryRetention(
       entry.reasons.push("future-date");
       continue;
     }
-    if (encrypted) {
-      // The inventory has no archive key. An encrypted entry is visible
-      // but never suggested for rotation without a key-aware verification.
+    if (encrypted && !sealed) {
       entry.reasons.push("encrypted-not-verified");
       continue;
     }
@@ -151,18 +158,41 @@ export async function previewLocalRecoveryRetention(
         entry.reasons.push("unsafe-entry");
         continue;
       }
-      if (stats.size > localRecoveryArchiveMaxBytes || stats.size > remaining) {
+      const limit = encrypted
+        ? localSealedRecoveryArchiveMaxBytes
+        : localRecoveryArchiveMaxBytes;
+      if (stats.size > limit || stats.size > remaining) {
         entry.reasons.push("verification-limit");
         continue;
       }
       remaining -= stats.size;
-      await inspectLocalRecoveryArchive(archive, stats);
+      if (encrypted) {
+        await verifySealedRecoveryArchiveContent(
+          root,
+          name,
+          sealed.scratch,
+          loadKey,
+          stats,
+        );
+        if (!sameRecoveryEntry(stats, await lstat(archive, { bigint: true })))
+          throw fail("RECOVERY_INVENTORY_CHANGED");
+        entry.restorePreview = {
+          command: "preview-encrypted",
+          archiveId: name,
+        };
+      } else {
+        await inspectLocalRecoveryArchive(archive, stats);
+      }
       entry.status = "verified";
     } catch (error) {
       entry.reasons.push(
         error?.code === "RECOVERY_INVENTORY_CHANGED"
           ? "changed-during-check"
-          : "verification-failed",
+          : error?.code === "RECOVERY_SEALED_KEY_UNAVAILABLE"
+            ? "archive-key-unavailable"
+            : error?.code === "RECOVERY_SEALED_SCRATCH"
+              ? "scratch-unavailable"
+              : "verification-failed",
       );
     }
   }
@@ -177,10 +207,11 @@ export async function previewLocalRecoveryRetention(
     dateSource: "filename",
     policy: { ...policy },
     protectedWithoutDate: unidentified,
-    entries: entries.map(({ name, status, reasons }) => ({
+    entries: entries.map(({ name, status, reasons, restorePreview }) => ({
       name,
       status,
       reasons,
+      ...(restorePreview ? { restorePreview } : {}),
     })),
   };
 }

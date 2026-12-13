@@ -41,6 +41,10 @@ const recoveryKey = "/run/arrpilot-recovery/data/encryption_key";
 const sealedArchiveKey = "/run/arrpilot-archive-key/data/encryption_key";
 const sealedScratch = "/tmp";
 const [mode, ...args] = process.argv.slice(2);
+const verifyEncrypted =
+  mode === "retention-preview" &&
+  args.length === 3 &&
+  args[2] === "--verify-encrypted";
 const arity = new Map([
   ["upgrade-readiness", 0],
   ["plan-upgrade-space", 0],
@@ -199,6 +203,9 @@ async function run() {
         await previewLocalRecoveryRetention(archiveDirectory, {
           asOf: args[0],
           timeZone: args[1],
+          ...(verifyEncrypted
+            ? { sealed: { scratch: sealedScratch, loadKey: loadArchiveKey } }
+            : {}),
         }),
       );
     default:
@@ -206,9 +213,9 @@ async function run() {
   }
 }
 
-if (arity.get(mode) !== args.length) {
+if (arity.get(mode) !== args.length && !verifyEncrypted) {
   console.error(
-    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
+    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
   );
   process.exitCode = 2;
 } else {

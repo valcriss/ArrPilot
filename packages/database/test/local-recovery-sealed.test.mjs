@@ -13,6 +13,7 @@ import {
   stat,
   statfs,
   truncate,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,7 +22,10 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createSecretEnvelope } from "@arrpilot/security";
-import { verifyDatedRecoveryArchive } from "../src/local-recovery-collection.mjs";
+import {
+  createDatedRecoveryArchive,
+  verifyDatedRecoveryArchive,
+} from "../src/local-recovery-collection.mjs";
 import { previewLocalRecoveryRetention } from "../src/local-recovery-retention.mjs";
 import {
   createSealedRecoveryArchive,
@@ -329,6 +333,176 @@ test("rejects ciphertext, header, tag, length, oversize and name changes without
     await preflightSealedRecoveryArchive(archives, name, scratch, loadKey),
     "keys-not-required",
   );
+});
+
+test("classifies authenticated sealed IDs with plain archives and previews the selected archive", async (t) => {
+  const f = await setup(t);
+  if (!f) return;
+  const { scratch, archives, database, restored } = f;
+  const older = Date.parse("2025-11-07T10:00:00Z");
+  const regular = Date.parse("2026-12-11T09:00:00Z");
+  const old = await createSealedRecoveryArchive(
+    database,
+    archives,
+    scratch,
+    older,
+    loadKey,
+  );
+  const dated = await createDatedRecoveryArchive(database, archives, regular);
+  await createSealedRecoveryArchive(database, archives, scratch, at, loadKey);
+  const future = await createSealedRecoveryArchive(
+    database,
+    archives,
+    scratch,
+    at + 86_400_000,
+    loadKey,
+  );
+  const renamed = "2026-12-13T23-11-00Z.arrpilot.enc";
+  await copyFile(join(archives, name), join(archives, renamed));
+  const corrupted = await createSealedRecoveryArchive(
+    database,
+    archives,
+    scratch,
+    at + 120_000,
+    loadKey,
+  );
+  const bytes = await readFile(join(archives, corrupted));
+  bytes[bytes.length - 1] ^= 1;
+  await writeFile(join(archives, corrupted), bytes);
+  const oversized = "2026-12-13T23-13-00Z.arrpilot.enc";
+  await writeFile(join(archives, oversized), Buffer.alloc(0), { mode: 0o600 });
+  await truncate(join(archives, oversized), 513 * 1024 ** 2);
+
+  const observed = [old, dated, name, future, renamed, corrupted];
+  const before = await Promise.all(
+    observed.map((id) => readFile(join(archives, id))),
+  );
+  const original = await readFile(database);
+  await chmod(archives, 0o500);
+
+  const options = { asOf: "2026-12-14T01:00:00Z", timeZone: "Europe/Paris" };
+  let keyReads = 0;
+  const verified = await previewLocalRecoveryRetention(archives, {
+    ...options,
+    sealed: {
+      scratch,
+      loadKey: () => {
+        keyReads++;
+        return loadKey();
+      },
+    },
+  });
+  assert.equal(keyReads, 1);
+  const entries = new Map(verified.entries.map((entry) => [entry.name, entry]));
+  assert.deepEqual(entries.get(name), {
+    name,
+    status: "keep",
+    reasons: ["daily", "weekly", "monthly"],
+    restorePreview: { command: "preview-encrypted", archiveId: name },
+  });
+  assert.deepEqual(entries.get(dated), {
+    name: dated,
+    status: "keep",
+    reasons: ["daily", "weekly"],
+  });
+  assert.deepEqual(entries.get(old), {
+    name: old,
+    status: "outside-policy",
+    reasons: [],
+    restorePreview: { command: "preview-encrypted", archiveId: old },
+  });
+  for (const [protectedId, reason] of [
+    [future, "future-date"],
+    [renamed, "verification-failed"],
+    [corrupted, "verification-failed"],
+    [oversized, "verification-limit"],
+  ]) {
+    assert.deepEqual(entries.get(protectedId), {
+      name: protectedId,
+      status: "protected",
+      reasons: [reason],
+    });
+  }
+
+  for (const [key, reason] of [
+    [undefined, "archive-key-unavailable"],
+    [wrongKey, "verification-failed"],
+  ]) {
+    const report = await previewLocalRecoveryRetention(archives, {
+      ...options,
+      sealed: { scratch, loadKey: key },
+    });
+    assert.deepEqual(
+      report.entries.find((entry) => entry.name === name),
+      {
+        name,
+        status: "protected",
+        reasons: [reason],
+      },
+    );
+    assert.equal(
+      report.entries.find(({ name: id }) => id === dated).status,
+      "keep",
+    );
+  }
+
+  const selected = entries.get(name).restorePreview.archiveId;
+  await assert.rejects(
+    previewSealedRecoveryArchive(archives, selected, scratch, loadKey),
+    {
+      code: "RECOVERY_KEY_UNAVAILABLE",
+    },
+  );
+  const assessment = await previewSealedRecoveryArchive(
+    archives,
+    selected,
+    scratch,
+    loadKey,
+    loadVault,
+  );
+  assert.equal(assessment.archive, name);
+  assert.equal(assessment.installationKey, "keys-verified");
+  assert.deepEqual(assessment.preserved, { accounts: 1, confirmedFactors: 1 });
+  assert.equal(
+    JSON.stringify({ verified, assessment }).includes(marker),
+    false,
+  );
+  assert.deepEqual(await readdir(scratch), []);
+  await assert.rejects(stat(restored), { code: "ENOENT" });
+  assert.deepEqual(await readdir(archives), [...observed, oversized].sort());
+  assert.deepEqual(
+    await Promise.all(observed.map((id) => readFile(join(archives, id)))),
+    before,
+  );
+  assert.deepEqual(await readFile(database), original);
+});
+
+test("binds inventory verification to the file examined before loading a key", async (t) => {
+  const f = await setup(t, false);
+  if (!f) return;
+  const { scratch, archives, database } = f;
+  await createSealedRecoveryArchive(database, archives, scratch, at, loadKey);
+  const path = join(archives, name);
+  const original = await readFile(path);
+  const report = await previewLocalRecoveryRetention(archives, {
+    asOf: "2026-12-14T01:00:00Z",
+    timeZone: "UTC",
+    sealed: {
+      scratch,
+      async loadKey() {
+        // Even a rewrite with identical ciphertext must not bypass the
+        // metadata binding or cause the same archive to be counted twice.
+        await writeFile(path, original);
+        await utimes(path, 0, 0);
+        return loadKey();
+      },
+    },
+  });
+  assert.deepEqual(report.entries, [
+    { name, status: "protected", reasons: ["changed-during-check"] },
+  ]);
+  assert.deepEqual(await readdir(scratch), []);
+  assert.deepEqual(await readFile(path), original);
 });
 
 test("refuses a disk-backed scratch directory before creating a plaintext file", async (t) => {
