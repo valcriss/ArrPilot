@@ -13,6 +13,7 @@ import {
   registerDemoMissingFilmsTool,
   registerLocalOAuthLibraryBrowseTool,
 } from "./demo-series-mcp.js";
+import { registerDemoAgenda } from "./demo-calendar-mcp.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
 
 /** Only mounted by a dedicated local test harness. The regular server and
@@ -50,6 +51,11 @@ export function createLocalMcpOAuthCatalogue(options: {
           authInfo === undefined
             ? null
             : ((await readView(authInfo))?.missingEpisodes ?? null),
+        );
+        registerDemoAgenda(server, async () =>
+          authInfo === undefined
+            ? null
+            : ((await readView(authInfo))?.calendar ?? null),
         );
         if (browse)
           registerLocalOAuthLibraryBrowseTool(server, async (query) =>

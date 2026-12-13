@@ -977,8 +977,9 @@ pnpm --filter @arrpilot/server test:mcp-oauth-fixture
 Le client du SDK MCP découvre le fournisseur à partir de la réponse
 d’authentification, obtient un jeton court par Authorization Code avec PKCE
 S256, vérifie l’émetteur du retour et ne voit que des outils de lecture :
-`list_demo_library_sources`, `search_demo_library`, `list_demo_missing_films`
-et `list_demo_missing_episodes`. Deux clients de test lisent les mêmes catalogues
+`list_demo_library_sources`, `search_demo_library`, `list_demo_missing_films`,
+`list_demo_missing_episodes`, `get_demo_calendar` et
+`get_demo_calendar_statistics`. Deux clients de test lisent les mêmes catalogues
 fictifs que le Web, chacun avec son compte et sa session séparée. Le MCP
 applique à la fois les sources approuvées lors du consentement et les droits
 courants du compte dans la base SQLite jetable. Une nouvelle source autorisée
@@ -1060,3 +1061,11 @@ date inconnue restent distincts. Un client sans autorisation sur une source
 ne voit ni son état ni ses données ; si le droit disparaît pendant une
 lecture, ses résultats sont écartés. Aucun appel de recherche ou de
 téléchargement n’est déclenché.
+
+Le banc OAuth affiche aussi les diffusions Sonarr et les sorties Radarr
+avec les mêmes filtres de source, de type et de période que le Web. Le jour
+annoncé reste distinct de l’heure UTC observée ; une date inconnue ne
+correspond à aucun filtre de dates. Les statistiques utilisent exactement
+le même périmètre : une panne donne un total inconnu pour cette source,
+pas zéro. Le banc ne propose ni abonnement iCal, ni notifications, ni
+planification par OAuth.
