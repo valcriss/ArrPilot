@@ -175,6 +175,20 @@ identifiable, identifiants manquants, conflit et source indisponible.
 ou au moins un fichier pour la série. Ce n’est ni une lecture du disque
 ni une validation d’un téléchargement.
 
+Pour un titre non enregistré sur une autre source, clique sur **Préparer
+sur** à côté de cette source. ArrPilot relit d’abord son catalogue puis
+propose ses propres profils et dossiers. Les deux choix sont explicites
+et leur libellé est relu avant confirmation. Ni l’instance de recherche
+ni une autre destination ne les remplacent si la source a changé.
+
+Dans le MCP local, `prepare_disposable_arr_title_on_destination` prend
+le choix de la fiche et un `target` différent de `source`. La première
+lecture renvoie `references` et une preuve liée à ce compte, à cette
+recherche et à cette révision. La seconde fournit `choice` avec cette
+preuve, le profil et le dossier sélectionnés. Une copie apparue entre
+les deux lectures bloque l’aperçu. Le résultat confirme des paramètres
+de recette, pas un ajout.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

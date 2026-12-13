@@ -1,3 +1,4 @@
+import { fixtureTitleDestinationInput } from "../application/fixture-title-destination.js";
 import { fixtureTitlePresenceInput } from "../application/fixture-title-presence.js";
 import { fixtureTitleBatchRehearsalInput } from "../application/fixture-title-batch-rehearsal.js";
 import {
@@ -298,6 +299,10 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("titlePage"),
     input: fixtureTitlePageInput,
+  }),
+  z.strictObject({
+    kind: z.literal("titleDestination"),
+    input: fixtureTitleDestinationInput,
   }),
   z.strictObject({
     kind: z.literal("titlePresence"),
@@ -1632,7 +1637,9 @@ export function createLocalWebLoginRoutes(
                     stop.signal,
                     AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
                   ])
-                : stop.signal,
+                : operation === "titleDestination"
+                  ? AbortSignal.any([stop.signal, AbortSignal.timeout(13000)])
+                  : stop.signal,
             stillSignedIn,
           };
           const result =
@@ -1652,7 +1659,8 @@ export function createLocalWebLoginRoutes(
                     operation === "titlePreview" ||
                     operation === "titlePage" ||
                     operation === "titleDetail" ||
-                    operation === "titlePresence"
+                    operation === "titlePresence" ||
+                    operation === "titleDestination"
                   ? ((await privateDraftAddition.discovery?.[
                       operation === "titleSearch"
                         ? "search"
@@ -1662,7 +1670,9 @@ export function createLocalWebLoginRoutes(
                             ? "detail"
                             : operation === "titlePresence"
                               ? "presence"
-                              : "preview"
+                              : operation === "titleDestination"
+                                ? "destination"
+                                : "preview"
                     ](session.userId, input.value.input, permission)) ?? null)
                   : await privateDraftAddition[operation](
                       session.userId,

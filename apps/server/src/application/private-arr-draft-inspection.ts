@@ -1,6 +1,9 @@
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { z } from "zod";
-import type { fixtureCandidateIdentity } from "./fixture-addition-registration.js";
+import {
+  assessFixtureRegistration,
+  type fixtureCandidateIdentity,
+} from "./fixture-addition-registration.js";
 import type { fixtureTitleSearchInput } from "./fixture-title-discovery-preview.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -237,6 +240,44 @@ export function createPrivateArrDraftPresenceEvidence(
         return {
           revision,
           presence: presence ?? { state: "unavailable" as const },
+        };
+      },
+    );
+}
+/** Capture registration, profiles and folders under one selected revision.
+ * A duplicate or missing catalogue never triggers a settings read. */
+export function createPrivateArrDraftDestinationEvidence(
+  options: PrivateReadOptions,
+) {
+  const withDraft = createPrivateRead(options);
+  return (
+    actor: string,
+    target: z.infer<typeof fixtureCandidateIdentity>,
+    permission: Permission,
+  ) =>
+    withDraft(
+      actor,
+      target.source,
+      permission,
+      async (read, input, permit, revision) => {
+        const { source, kind } = target;
+        if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== kind)
+          return null;
+        const rows = await createVerifiedArrFixtureRegistration(read)(
+          input,
+          permit,
+        );
+        const registration = rows === null ? null : { source, kind, rows };
+        const seen =
+          registration && assessFixtureRegistration(target, registration);
+        const refs =
+          seen?.state === "not-observed" && (await permit.canContinue())
+            ? await createVerifiedArrFixtureReferences(read)(input, permit)
+            : null;
+        return {
+          revision,
+          registration,
+          references: refs === null ? null : { source, kind, ...refs },
         };
       },
     );

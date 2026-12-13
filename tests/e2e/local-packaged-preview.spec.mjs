@@ -200,6 +200,56 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "titleDestination") {
+        const profile = { id: 21, name: "Profil autre instance" };
+        const folder = { id: 32, path: "/autre-instance-test" };
+        expect(body.input.target).toBe(secondSonarr);
+        expect(body.input.selected).toEqual(testTitle);
+        expect(body.input.searchId).toBe(
+          "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
+        );
+        const identity = {
+          source: body.input.source,
+          kind: body.input.kind,
+          target: secondSonarr,
+          mode: "preview-only",
+        };
+        if (body.input.choice === undefined) {
+          await route.fulfill({
+            json: {
+              ...identity,
+              state: "references",
+              proof: "a".repeat(43),
+              references: {
+                source: secondSonarr,
+                kind: "sonarr",
+                profiles: { state: "available", rows: [profile] },
+                folders: { state: "available", rows: [folder] },
+              },
+            },
+          });
+        } else {
+          expect(body.input.choice).toEqual({
+            proof: "a".repeat(43),
+            profile,
+            folder,
+          });
+          await route.fulfill({
+            json: {
+              ...identity,
+              state: "preview",
+              destination: {
+                source: secondSonarr,
+                kind: "sonarr",
+                state: "confirmed",
+                profile: { state: "confirmed", value: profile },
+                folder: { state: "confirmed", value: folder },
+              },
+            },
+          });
+        }
+        return;
+      }
       if (body.kind === "titlePresence") {
         expect(body.input.kind).toBe("sonarr");
         expect(body.input.selected).toEqual(testTitle);
@@ -219,7 +269,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                   fileObserved: false,
                 },
               },
-              { source: secondSonarr, presence: { state: "indeterminate" } },
+              { source: secondSonarr, presence: { state: "not-observed" } },
             ],
           },
         });
@@ -626,8 +676,32 @@ test("the private setup saves disabled drafts after two factors and never reveal
       ),
     ).toBeVisible();
     await expect(
-      presence.getByText(
-        "Autre instance séries : Catalogue partiellement identifiable",
+      presence.getByText("Autre instance séries : Non enregistré"),
+    ).toBeVisible();
+    await presence
+      .getByRole("button", { name: "Préparer sur Autre instance séries" })
+      .click();
+    const preparation = sheet.getByRole("region", {
+      name: "Préparation sur une autre source",
+    });
+    const newProfile = preparation.getByRole("combobox", {
+      name: "Profils de qualité",
+    });
+    const newFolder = preparation.getByRole("combobox", {
+      name: "Dossiers racines",
+    });
+    await expect(newProfile).toHaveValue("");
+    await expect(newFolder).toHaveValue("");
+    const checkDestination = preparation.getByRole("button", {
+      name: "Vérifier cette destination",
+    });
+    await expect(checkDestination).toBeDisabled();
+    await newProfile.selectOption({ label: "Profil autre instance" });
+    await newFolder.selectOption({ label: "/autre-instance-test" });
+    await checkDestination.click();
+    await expect(
+      preparation.getByText(
+        "Profil et dossier confirmés. Rien n’a été ajouté.",
       ),
     ).toBeVisible();
     await discovery.getByRole("button", { name: "Page suivante" }).click();

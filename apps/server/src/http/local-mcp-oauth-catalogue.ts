@@ -1,4 +1,8 @@
 import {
+  fixtureTitleDestinationInput,
+  fixtureTitleDestinationResult,
+} from "../application/fixture-title-destination.js";
+import {
   fixtureTitlePresenceInput,
   fixtureTitlePresenceResult,
 } from "../application/fixture-title-presence.js";
@@ -249,6 +253,26 @@ export function createLocalMcpOAuthCatalogue(options: {
                         authInfo,
                         input,
                         AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
+                      ),
+                ),
+            );
+            server.registerTool(
+              "prepare_disposable_arr_title_on_destination",
+              {
+                description:
+                  "Read another authorized test destination for this exact search result, then preview only its explicit profile and folder with the returned proof. Never changes Arr.",
+                inputSchema: fixtureTitleDestinationInput,
+                outputSchema: fixtureTitleDestinationResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.destination(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(13000),
                       ),
                 ),
             );

@@ -1,4 +1,8 @@
 import {
+  createFixtureTitleDestination,
+  fixtureTitleDestinationInput,
+} from "./fixture-title-destination.js";
+import {
   createFixtureTitleSearchSessions,
   fixtureTitlePagedSearchInput,
   fixtureTitlePageInput,
@@ -35,6 +39,7 @@ import {
   createPrivateArrDraftTitleVisibility,
   createPrivateArrDraftTitleRevision,
   createPrivateArrDraftPresenceEvidence,
+  createPrivateArrDraftDestinationEvidence,
   type DisposableTitleLookup,
 } from "./private-arr-draft-inspection.js";
 
@@ -62,6 +67,8 @@ export function createPrivateArrDraftAddition(
   const revision = createPrivateArrDraftTitleRevision(options);
   const sessions = createFixtureTitleSearchSessions();
   const readPresence = createPrivateArrDraftPresenceEvidence(options);
+  const observeDestination = createPrivateArrDraftDestinationEvidence(options);
+  const inspectDestination = createFixtureTitleDestination();
   type DiscoveryPermission = Parameters<typeof revision>[3];
   async function withSelectedPage<
     T,
@@ -219,6 +226,56 @@ export function createPrivateArrDraftAddition(
                 mode: "fixture-only" as const,
                 items,
               };
+        },
+      );
+    },
+    async destination(
+      actor: string,
+      raw: unknown,
+      permission: DiscoveryPermission,
+      scope = actor,
+      canReadTarget: (source: string) => Promise<boolean> = async () => true,
+    ) {
+      const parsed = fixtureTitleDestinationInput.safeParse(raw);
+      if (!parsed.success) return null;
+      const { source, kind, target, query, selected, searchId } = parsed.data;
+      if (!(await canReadTarget(target))) return null;
+      return withSelectedPage(
+        actor,
+        { source, kind, query, selected, searchId },
+        permission,
+        scope,
+        async (anchor) => {
+          const observed = await individual.detail(actor, anchor, permission);
+          if (!observed || observed.state !== "selected") return observed;
+          const request = fixtureCandidateIdentity.safeParse({
+            source: target,
+            kind,
+            candidate: { service: selected.service, id: selected.id },
+          });
+          if (!request.success) return null;
+          const targetPermission = {
+            signal: permission.signal,
+            stillSignedIn: async () =>
+              (await permission.stillSignedIn()) &&
+              (await canReadTarget(target)),
+          };
+          const targetRevision = () =>
+            revision(actor, target, kind, targetPermission);
+          const result = await inspectDestination(
+            scope,
+            parsed.data,
+            targetRevision,
+            async () => {
+              const evidence = await observeDestination(
+                actor,
+                request.data,
+                targetPermission,
+              );
+              return evidence.state === "available" ? evidence.value : null;
+            },
+          );
+          return (await targetPermission.stillSignedIn()) ? result : null;
         },
       );
     },

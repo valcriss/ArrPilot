@@ -176,6 +176,16 @@ const disposableTitleCopy = {
     detail: "Voir la fiche du titre",
     detailTitle: "Fiche de test",
     compare: "Vérifier la présence par source",
+    prepareElsewhere: "Préparer sur",
+    otherDestination: "Préparation sur une autre source",
+    reviewDestination: "Vérifier cette destination",
+    destinationReady: "Profil et dossier confirmés. Rien n’a été ajouté.",
+    destinationIncomplete:
+      "Profil ou dossier absent ou indisponible sur cette destination.",
+    destinationChanged:
+      "Le profil ou le dossier a changé. Relis les choix de cette source.",
+    "target-changed": "La destination a changé. Relance la préparation.",
+
     chooseSources: "Brouillons à vérifier (8 maximum)",
     results: "Présence par source de test",
     noneVisible: "Aucune source sélectionnée consultable.",
@@ -230,6 +240,16 @@ const disposableTitleCopy = {
     detail: "View title details",
     detailTitle: "Test title details",
     compare: "Check presence by source",
+    prepareElsewhere: "Prepare on",
+    otherDestination: "Prepare on another source",
+    reviewDestination: "Check this destination",
+    destinationReady: "Profile and folder confirmed. Nothing was added.",
+    destinationIncomplete:
+      "Profile or folder missing or unavailable on this destination.",
+    destinationChanged:
+      "The profile or folder has changed. Read the choices from this source again.",
+    "target-changed": "The destination has changed. Start preparation again.",
+
     chooseSources: "Draft sources to check (8 at most)",
     results: "Presence by test source",
     noneVisible: "None of the selected sources can be read.",
@@ -1395,6 +1415,9 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     const output = document.createElement("section");
     output.setAttribute("aria-label", cat.results);
     output.setAttribute("aria-live", "polite");
+    const preparation = document.createElement("section");
+    preparation.setAttribute("aria-label", cat.otherDestination);
+    preparation.setAttribute("aria-live", "polite");
     let running = false;
     let version = 0;
     const selected = () => checkboxes.filter(({ field }) => field.checked).map(({ draft }) => draft.id);
@@ -1403,16 +1426,125 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       compare.disabled = running || count === 0;
       for (const { field } of checkboxes) field.disabled = running || (!field.checked && count >= 8);
     }
-    group.addEventListener("change", () => { version++; output.replaceChildren(); syncCompare(); });
+    group.addEventListener("change", () => {
+      version++;
+      output.replaceChildren();
+      preparation.replaceChildren();
+      syncCompare();
+    });
+    function applyBusy(busy) {
+      running = busy;
+      selection.disabled = busy;
+      syncCompare();
+      sync();
+    }
+    function destinationMessage(report) {
+      return report.state === "blocked"
+        ? (cat.presenceStates[report.registration.state] || cat.unavailable)
+        : cat[report.state] || cat.unavailable;
+    }
+    async function prepare(draft) {
+      if (!active() || selection.disabled) return;
+      const requestVersion = ++version;
+      const current = () => active() && version === requestVersion;
+      applyBusy(true);
+      preparation.textContent = copy.loading;
+      const anchor = { ...input, target: draft.id };
+      try {
+        const response = await request("titleDestination", anchor);
+        if (!current()) return;
+        if (!response.ok) throw new Error();
+        const report = await response.json();
+        if (!current()) return;
+        if (report.state !== "references") {
+          preparation.textContent = destinationMessage(report);
+          return;
+        }
+        const { profiles, folders } = report.references;
+        const heading = document.createElement("h4");
+        heading.textContent = cat.otherDestination + " : " + draft.name;
+        const status = document.createElement("p");
+        status.setAttribute("role", "status");
+        const choose = (labelText, values, field) => {
+          const label = document.createElement("label");
+          label.textContent = labelText + " ";
+          const control = document.createElement("select");
+          const empty = document.createElement("option");
+          empty.textContent = copy.choose;
+          empty.value = "";
+          control.append(empty);
+          for (const [index, item] of values.entries()) {
+            const option = document.createElement("option");
+            option.value = String(index);
+            option.textContent = item[field];
+            control.append(option);
+          }
+          label.append(control);
+          return { label, control };
+        };
+        const profileRows = profiles.state === "available" ? profiles.rows : [];
+        const folderRows = folders.state === "available" ? folders.rows : [];
+        if (profileRows.length === 0 || folderRows.length === 0) {
+          status.textContent = cat.destinationIncomplete;
+          preparation.replaceChildren(heading, status);
+          return;
+        }
+        const profile = choose(copy.profiles, profileRows, "name");
+        const folder = choose(copy.folders, folderRows, "path");
+        const review = document.createElement("button");
+        review.type = "button";
+        review.textContent = cat.reviewDestination;
+        const syncReview = () => {
+          review.disabled = running || profile.control.value === "" || folder.control.value === "";
+        };
+        for (const { control } of [profile, folder]) control.addEventListener("change", () => {
+          status.textContent = "";
+          syncReview();
+        });
+        review.addEventListener("click", async () => {
+          if (!current() || review.disabled || selection.disabled) return;
+          const choice = {
+            proof: report.proof,
+            profile: profileRows[Number(profile.control.value)],
+            folder: folderRows[Number(folder.control.value)],
+          };
+          applyBusy(true);
+          syncReview();
+          status.textContent = copy.loading;
+          try {
+            const checked = await request("titleDestination", { ...anchor, choice });
+            if (!current()) return;
+            if (!checked.ok) throw new Error();
+            const result = await checked.json();
+            if (!current()) return;
+            status.textContent = result.state === "preview"
+              ? result.destination.state === "confirmed" ? cat.destinationReady : cat.destinationChanged
+              : destinationMessage(result);
+          } catch {
+            if (current()) status.textContent = cat.unavailable;
+          } finally {
+            applyBusy(false);
+            syncReview();
+          }
+        });
+        preparation.replaceChildren(heading, profile.label, folder.label, review, status);
+        syncReview();
+      } catch {
+        if (current()) preparation.textContent = cat.unavailable;
+      } finally {
+        applyBusy(false);
+        const review = preparation.querySelector("button");
+        // Both explicit destination selections start empty.
+        if (review) review.disabled = true;
+      }
+    }
     compare.addEventListener("click", async () => {
       if (compare.disabled || !active() || selection.disabled) return;
       const targets = selected();
       const requestVersion = ++version;
       const current = () => active() && version === requestVersion;
-      running = true;
-      selection.disabled = true;
-      syncCompare();
-      sync();
+      applyBusy(true);
+      preparation.replaceChildren();
       output.textContent = copy.loading;
       try {
         const response = await request("titlePresence", { ...input, targets });
@@ -1434,6 +1566,13 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
             " · " + (presence.fileObserved === null ? cat.unknownFile :
               presence.fileObserved ? cat.hasFile : cat.noFile);
           row.textContent = draft.name + " : " + cat.presenceStates[presence.state] + file;
+          if (item.source !== source.source && presence.state === "not-observed") {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = cat.prepareElsewhere + " " + draft.name;
+            button.addEventListener("click", () => void prepare(draft));
+            row.append(" ", button);
+          }
           list.append(row);
         }
         const shown = list.children.length;
@@ -1442,14 +1581,11 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       } catch {
         if (current()) output.textContent = cat.unavailable;
       } finally {
-        running = false;
-        selection.disabled = false;
-        syncCompare();
-        sync();
+        applyBusy(false);
       }
     });
     group.append(compare);
-    detailPanel.append(group, output);
+    detailPanel.append(group, output, preparation);
     syncCompare();
   }
   detail?.addEventListener("click", async () => {
