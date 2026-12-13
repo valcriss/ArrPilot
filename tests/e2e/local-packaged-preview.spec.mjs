@@ -130,6 +130,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
       });
     });
     let requests = 0;
+    const catalogCopy = {
+      nativeId: 71,
+      canonicalId: 702,
+      provider: "tvdb",
+      title: "Série du catalogue",
+      year: 2026,
+      seasons: [0, 3],
+    };
     let readyForSimulation = false;
     const rehearsalIds = [];
     await page.route(draftApi + "/private-addition", async (route) => {
@@ -137,6 +145,37 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "catalogueSearch") {
+        const { title } = body.input;
+        await route.fulfill({
+          json:
+            title === "Panne"
+              ? { state: "unavailable" }
+              : {
+                  state: "observed",
+                  rows: title === "Absent" ? [] : [catalogCopy],
+                  truncated: false,
+                  unidentified: 0,
+                },
+        });
+        return;
+      }
+      if (body.kind === "cataloguePreview") {
+        expect(body.input.selected).toEqual(catalogCopy);
+        expect(body.input.profile.name).toBe("Profil local");
+        await route.fulfill({
+          json: {
+            state: "present",
+            copy: catalogCopy,
+            mode: "read-only",
+            destination: {
+              profile: { state: "confirmed" },
+              folder: { state: "confirmed" },
+            },
+          },
+        });
+        return;
+      }
       if (body.kind === "simulate") {
         expect(body.input.confirmed).toBe(true);
         expect(body.input.requestId).toMatch(/^[a-f0-9-]{36}$/u);
@@ -255,6 +294,34 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByRole("combobox", { name: "Film ou série de test" })
       .selectOption("0");
     await expect(rehearse).toHaveCount(0);
+    const catalogue = page.getByRole("region", {
+      name: "Rechercher une copie dans le catalogue",
+    });
+    const text = catalogue.getByRole("searchbox", {
+      name: "Titre à rechercher",
+    });
+    const submit = catalogue.getByRole("button", { name: "Chercher le titre" });
+    await text.fill("Absent");
+    await submit.click();
+    await expect(
+      catalogue.getByText("Aucune copie ne correspond à ce titre."),
+    ).toBeVisible();
+    await text.fill("Panne");
+    await submit.click();
+    await expect(catalogue.getByText("Catalogue indisponible.")).toBeVisible();
+    await text.fill("Série");
+    await submit.click();
+    await catalogue
+      .getByRole("combobox", { name: "Copie trouvée" })
+      .selectOption({
+        label: "Série du catalogue (2026) · TVDB 702 · #71",
+      });
+    await catalogue
+      .getByRole("button", { name: "Vérifier cette copie" })
+      .click();
+    await expect(
+      catalogue.getByText("Saisons observées : 0, 3", { exact: false }),
+    ).toBeVisible();
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
