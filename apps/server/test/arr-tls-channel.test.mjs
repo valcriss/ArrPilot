@@ -379,6 +379,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const radarrProfile = "Profil de film";
   let vendorUnavailable = false;
   let onCatalogue;
+  let thirdReply = [];
   const vendor = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -414,6 +415,12 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
                 : movies,
             ),
           );
+        return;
+      }
+      if (req.url === "/third/api/v3/series") {
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify(thirdReply));
         return;
       }
       if (vendorUnavailable) {
@@ -477,6 +484,18 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     vault,
   );
   assert.ok(second);
+  const thirdUrl = "https://" + identity + ":" + port + "/third/";
+  const third = await lease.createArrDraft(
+    f.adminId,
+    {
+      kind: "sonarr",
+      name: "Troisième source TLS",
+      baseUrl: thirdUrl,
+      apiKey: onlyKey,
+    },
+    vault,
+  );
+  assert.ok(third);
   const grant = (id) =>
     f.withDb((db) => {
       db.prepare(
@@ -493,19 +512,25 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   // intentionally rejects loopback, and normal runtime does not use this rule.
   const approval = {
     find: (id) =>
-      id === draft.id || id === second.id
+      id === draft.id || id === second.id || id === third.id
         ? {
             draftId: id,
-            baseUrl: id === draft.id ? baseUrl : otherUrl,
+            baseUrl:
+              id === draft.id
+                ? baseUrl
+                : id === second.id
+                  ? otherUrl
+                  : thirdUrl,
             address,
             keySha256: createHash("sha256")
-              .update(id === draft.id ? onlyKey : otherKey)
+              .update(id === second.id ? otherKey : onlyKey)
               .digest("hex"),
           }
         : null,
     admit: (id, url, pins) =>
       ((id === draft.id && url === baseUrl) ||
-        (id === second.id && url === otherUrl)) &&
+        (id === second.id && url === otherUrl) ||
+        (id === third.id && url === thirdUrl)) &&
       pins.length === 1 &&
       pins[0] === address
         ? {
@@ -513,7 +538,12 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
             authority: identity + ":" + port,
             port,
             secure: true,
-            basePath: id === draft.id ? "/fixture" : "/other",
+            basePath:
+              id === draft.id
+                ? "/fixture"
+                : id === second.id
+                  ? "/other"
+                  : "/third",
             addresses: [address],
             allowsPeer: ({ address: actual, port: peerPort, tls }) =>
               actual === address &&
@@ -534,6 +564,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const scoped = createLocalMcpPrivateArrFixtureScope(scopedOptions, [
     draft.id,
     second.id,
+    third.id,
   ]);
   assert.deepEqual(await scoped(f.adminId), new Set());
   grant(draft.id);
@@ -547,7 +578,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         clientId,
         {
           accountId: f.adminId,
-          consentSources: [draft.id, second.id],
+          consentSources: [draft.id, second.id, third.id],
           label: "Client local privé",
         },
       ],
@@ -718,6 +749,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const tokenEndpoint = new URL(metadata.token_endpoint);
   assert.equal(authorization.origin, issuer);
   assert.equal(tokenEndpoint.origin, issuer);
+  let includeThird = false;
   const authorize = (decision) =>
     protocol.callIssuerForCode(
       authorization,
@@ -732,7 +764,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         assert.equal(consent.scope, "library:read");
         assert.deepEqual(
           [...consent.sources].sort(),
-          [draft.id, second.id].sort(),
+          [draft.id, second.id, ...(includeThird ? [third.id] : [])].sort(),
         );
         const posted = await browserJson(path, decision, consent.csrf);
         assert.equal(posted.status, 204);
@@ -779,6 +811,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const discoveryTool = "search_disposable_arr_titles";
   const pageTool = "page_disposable_arr_title_search";
   const detailTool = "read_disposable_arr_title_detail";
+  const presenceTool = "compare_disposable_arr_title_presence";
   const titleBatchTool = "preview_disposable_arr_title_batch";
   const rehearseTitleBatchTool = "rehearse_disposable_arr_title_batch";
   const discoveryPreviewTool = "preview_disposable_arr_title_selection";
@@ -792,6 +825,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       discoveryTool,
       pageTool,
       detailTool,
+      presenceTool,
       discoveryPreviewTool,
       optionsTool,
       previewTool,
@@ -1461,6 +1495,103 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   );
   assert.equal(lookupCount, lookupBeforeRevocation);
   grant(draft.id);
+  fixtureMetadata = [{ title: "Les Balises", tvdbId: 912, year: 2026 }];
+  rows = [{ ...media[0], tvdbId: 912, statistics: { episodeFileCount: 2 } }];
+  thirdReply = [];
+  movies = [{ ...film, tmdbId: 913, hasFile: false }];
+  includeThird = true;
+  grant(third.id);
+  const comparisonClient = await connectClient([draft.id, third.id]);
+  const webTitle = await readReview("titleSearch", discoveryInput);
+  const mcpTitle = await mcpSearch(comparisonClient, discoveryInput);
+  const reducedClientTitle = await mcpSearch(review, discoveryInput);
+  const presence = {
+    ...privateSource,
+    query: { title: "balises" },
+    searchId: webTitle.searchId,
+    selected: webTitle.candidates[0],
+    targets: [third.id, draft.id],
+  };
+  const expected = {
+    ...privateSource,
+    state: "compared",
+    mode: "fixture-only",
+    items: [
+      { source: third.id, presence: { state: "not-observed" } },
+      {
+        source: draft.id,
+        presence: { state: "existing", nativeId: 83, fileObserved: true },
+      },
+    ],
+  };
+  const knownHits = hits.length;
+  assert.deepEqual(await readReview("titlePresence", presence), expected);
+  assert.deepEqual(hits.slice(knownHits), [
+    "/third/api/v3/series",
+    "/fixture/api/v3/series",
+  ]);
+  const mcpPresence = { ...presence, searchId: mcpTitle.searchId };
+  assert.deepEqual(
+    (await call(comparisonClient, presenceTool, mcpPresence)).structuredContent,
+    expected,
+  );
+  const beforeReduced = hits.length;
+  assert.deepEqual(
+    (
+      await call(review, presenceTool, {
+        ...presence,
+        searchId: reducedClientTitle.searchId,
+      })
+    ).structuredContent,
+    { ...expected, items: [expected.items[1]] },
+  );
+  assert.deepEqual(hits.slice(beforeReduced), ["/fixture/api/v3/series"]);
+  onCatalogue = () => ungrant(third.id);
+  assert.deepEqual(
+    (await call(comparisonClient, presenceTool, mcpPresence)).structuredContent,
+    { ...expected, items: [expected.items[1]] },
+  );
+  onCatalogue = undefined;
+  grant(third.id);
+  thirdReply = [{ id: 76 }];
+  assert.deepEqual((await readReview("titlePresence", presence)).items[0], {
+    source: third.id,
+    presence: { state: "indeterminate" },
+  });
+  vendorUnavailable = true;
+  assert.deepEqual((await readReview("titlePresence", presence)).items[1], {
+    source: draft.id,
+    presence: { state: "unavailable" },
+  });
+  vendorUnavailable = false;
+  const beforeInvalid = hits.length;
+  assert.deepEqual(
+    await readReview("titlePresence", {
+      ...presence,
+      selected: { ...presence.selected, id: 911 },
+    }),
+    { ...privateSource, state: "expired" },
+  );
+  assert.equal(hits.length, beforeInvalid);
+  const movieForPresence = await mcpSearch(secondMcp, {
+    ...privateFilm,
+    title: "balises",
+  });
+  const deniedKind = await call(secondMcp, presenceTool, {
+    ...privateFilm,
+    selected: movieForPresence.candidates[0],
+    searchId: movieForPresence.searchId,
+    query: { title: "balises" },
+    targets: [second.id, third.id],
+  });
+  assert.deepEqual(deniedKind.structuredContent.items, [
+    {
+      source: second.id,
+      presence: { state: "existing", nativeId: 83, fileObserved: false },
+    },
+  ]);
+  assert.deepEqual(hits.slice(beforeInvalid), ["/other/api/v3/movie"]);
+  ungrant(third.id);
   const beforeChange = hits.length;
 
   const changed = await lease.changeArrDraftAddress(f.adminId, {

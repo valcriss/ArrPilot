@@ -1,3 +1,4 @@
+import { fixtureTitlePresenceInput } from "./fixture-title-presence.js";
 import { createFixtureTitleBatchRehearsal } from "./fixture-title-batch-rehearsal.js";
 import {
   createFixtureTitleBatchPreview,
@@ -246,6 +247,36 @@ export function createLocalMcpPrivateArrAddition(
                   permission,
                   searchScope(auth, actor),
                 ),
+            );
+          },
+          presence(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const query = fixtureTitlePresenceInput.safeParse(input);
+            if (!query.success) return Promise.resolve(null);
+            const binding = bind(auth);
+            if (binding === null) return Promise.resolve(null);
+            return authorize(
+              auth,
+              query.data.source,
+              signal,
+              async (actor, permission) => {
+                const result = await titleDiscovery.presence(
+                  actor,
+                  query.data,
+                  permission,
+                  searchScope(auth, actor),
+                  async (target) =>
+                    (await binding.readRestriction())?.has(target) === true,
+                );
+                if (result?.state !== "compared") return result;
+                const finalScope = await binding.readRestriction();
+                if (signal.aborted || finalScope === null) return null;
+                return {
+                  ...result,
+                  items: result.items.filter(({ source }) =>
+                    finalScope.has(source),
+                  ),
+                };
+              },
             );
           },
           detail(auth: AuthInfo, input: unknown, signal: AbortSignal) {

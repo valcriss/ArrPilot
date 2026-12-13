@@ -1,4 +1,8 @@
 import {
+  fixtureTitlePresenceInput,
+  fixtureTitlePresenceResult,
+} from "../application/fixture-title-presence.js";
+import {
   fixtureTitlePagedSearchInput,
   fixtureTitlePagedResult,
   fixtureTitlePageInput,
@@ -225,6 +229,26 @@ export function createLocalMcpOAuthCatalogue(options: {
                         authInfo,
                         input,
                         AbortSignal.timeout(6000),
+                      ),
+                ),
+            );
+            server.registerTool(
+              "compare_disposable_arr_title_presence",
+              {
+                description:
+                  "Compare an exact previously shown title across up to eight requested test sources of the same kind. Hidden sources are omitted. No changes or downloads.",
+                inputSchema: fixtureTitlePresenceInput,
+                outputSchema: fixtureTitlePresenceResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.presence(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
                       ),
                 ),
             );
