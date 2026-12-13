@@ -1,5 +1,16 @@
-import { createHash } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import { z } from "zod";
+import {
+  createFixtureDestinationPreview,
+  fixtureDestinationChoiceSchema,
+  fixtureDestinationPreviewSchema,
+} from "./fixture-destination-preview.js";
+import { fixtureSourceReferencesSchema } from "./arr-default-references.js";
 import {
   assessFixtureRegistration,
   fixtureRegistrationRows,
@@ -26,11 +37,27 @@ const selection = z.strictObject({
     .refine((ids) => new Set(ids).size === ids.length, "Select each film once"),
 });
 
+const proof = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
+const destinationChoice = fixtureDestinationChoiceSchema.pick({
+  profile: true,
+  folder: true,
+});
+const preparation = z.discriminatedUnion("stage", [
+  z.strictObject({ stage: z.literal("references") }),
+  destinationChoice.extend({ stage: z.literal("review") }),
+  destinationChoice.extend({
+    stage: z.literal("simulate"),
+    confirmed: z.literal(true),
+    proof,
+  }),
+]);
+
 export const fixtureMovieCollectionInput =
   fixtureTitleSessionDetailInput.extend({
     kind: z.literal("radarr"),
     target: identity.shape.source,
     selection: selection.optional(),
+    preparation: preparation.optional(),
   });
 
 const member = z.strictObject({
@@ -63,6 +90,23 @@ const collection = z.strictObject({
   members: z.array(memberPresence).min(1).max(maxMembers),
 });
 
+const selectedFilm = memberPresence.extend({
+  preparation: z.enum(["eligible", "already-present", "future", "unconfirmed"]),
+});
+const selectedFilms = z.array(selectedFilm).min(1).max(maxMembers);
+const selectionBase = identity.extend({
+  target: identity.shape.source,
+  collectionId: id,
+  selected: selectedFilms,
+});
+const simulationItem = selectedFilm.extend({
+  preparation: z.enum([
+    "simulated",
+    "already-present",
+    "future",
+    "unconfirmed",
+  ]),
+});
 export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
   identity.extend({
     state: z.enum([
@@ -74,6 +118,8 @@ export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
       "collection-unconfirmed",
       "selection-stale",
       "selection-invalid",
+      "destination-unavailable",
+      "review-stale",
     ]),
   }),
   identity.extend({
@@ -83,24 +129,26 @@ export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
     revision,
     mode: z.literal("fixture-only"),
   }),
-  identity.extend({
+  selectionBase.extend({
     state: z.literal("selection-preview"),
-    target: identity.shape.source,
-    collectionId: id,
-    selected: z
-      .array(
-        memberPresence.extend({
-          preparation: z.enum([
-            "eligible",
-            "already-present",
-            "future",
-            "unconfirmed",
-          ]),
-        }),
-      )
-      .min(1)
-      .max(maxMembers),
     mode: z.literal("preview-only"),
+  }),
+  selectionBase.extend({
+    state: z.literal("destination-references"),
+    mode: z.literal("preview-only"),
+    references: fixtureSourceReferencesSchema,
+  }),
+  selectionBase.extend({
+    state: z.literal("destination-review"),
+    mode: z.literal("preview-only"),
+    destination: fixtureDestinationPreviewSchema,
+    proof: proof.nullable(),
+  }),
+  selectionBase.extend({
+    state: z.literal("collection-simulated"),
+    mode: z.literal("simulation-only"),
+    destination: fixtureDestinationPreviewSchema,
+    selected: z.array(simulationItem).min(1).max(maxMembers),
   }),
 ]);
 
@@ -239,5 +287,94 @@ export function assessFixtureMovieCollection(
                 : "unconfirmed",
       };
     }),
+  };
+}
+
+type CollectionResult = z.infer<typeof fixtureMovieCollectionResult>;
+type SelectionPreview = Extract<
+  CollectionResult,
+  { state: "selection-preview" }
+>;
+
+/** Has no writer. A short-lived search owns both the collection observation and
+ * the reviewed configuration. The signed review cannot be forged from input. */
+export function createFixtureMovieCollectionPreparation() {
+  const localKey = randomBytes(32);
+  return async (
+    scope: string,
+    data: SelectionPreview,
+    observedSelection: z.infer<typeof selection>,
+    request: z.infer<typeof preparation>,
+    readReferences: () => Promise<unknown>,
+  ): Promise<CollectionResult> => {
+    const { source, kind, target, collectionId, selected } = data;
+    const origin = { source, kind };
+    if (!selected.some((film) => film.preparation === "eligible")) {
+      return request.stage === "simulate"
+        ? { ...origin, state: "review-stale" }
+        : data;
+    }
+    const current = fixtureSourceReferencesSchema.safeParse(
+      await readReferences(),
+    );
+    if (
+      !current.success ||
+      current.data.source !== target ||
+      current.data.kind !== kind
+    )
+      return { ...origin, state: "destination-unavailable" };
+
+    const base = {
+      ...origin,
+      target,
+      collectionId,
+      selected,
+      mode: "preview-only" as const,
+    };
+    if (request.stage === "references")
+      return {
+        ...base,
+        state: "destination-references",
+        references: current.data,
+      };
+
+    const destination = await createFixtureDestinationPreview(
+      async () => current.data,
+    )(scope, {
+      source: target,
+      kind,
+      profile: request.profile,
+      folder: request.folder,
+    });
+    if (destination === null)
+      return { ...origin, state: "destination-unavailable" };
+    const seal =
+      destination.state === "confirmed"
+        ? createHmac("sha256", localKey)
+            .update(
+              JSON.stringify([scope, observedSelection, base, destination]),
+            )
+            .digest("base64url")
+        : null;
+    if (request.stage === "review")
+      return { ...base, state: "destination-review", destination, proof: seal };
+    if (
+      seal === null ||
+      !proof.safeParse(request.proof).success ||
+      !timingSafeEqual(Buffer.from(request.proof), Buffer.from(seal))
+    )
+      return { ...origin, state: "review-stale" };
+
+    return {
+      ...base,
+      state: "collection-simulated",
+      mode: "simulation-only",
+      destination,
+      selected: selected.map((film) => ({
+        ...film,
+        preparation:
+          film.preparation === "eligible" ? "simulated" : film.preparation,
+      })),
+    };
   };
 }

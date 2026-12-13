@@ -217,3 +217,12 @@ aperçu. Le MCP expose le même parcours avec
 `preview_disposable_arr_movie_collection` et une sélection explicite
 `{ revision, ids }`. Rien n'est ajouté, aucune recherche externe ou commande
 n'est lancée, et la surveillance des futurs films n'est pas activée.
+
+Pour poursuivre jusqu'à une simulation, joindre `preparation: { stage:
+"references" }` à la sélection. Aucun réglage n'est lu sans titre éligible.
+Choisir explicitement le profil qualité et le dossier de la source, puis les
+soumettre avec `stage: "review"`. La simulation exige `stage: "simulate"`,
+les mêmes références, `confirmed: true` et la preuve de cette revue. Un autre
+consentement, une sélection différente, un doublon apparu ou une référence
+modifiée invalide l'aperçu. Le résultat indique par film « simulé », « déjà
+présent », « à venir » ou « à vérifier », sans effet sur la source.

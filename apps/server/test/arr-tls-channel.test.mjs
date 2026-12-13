@@ -376,7 +376,8 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   let rows = media;
   let movies = [film];
   let sonarrProfile = "Profil de série";
-  const radarrProfile = "Profil de film";
+  let radarrProfile = "Profil de film";
+  let onRadarrReferences;
   let vendorUnavailable = false;
   let onCatalogue;
   let thirdReply = [];
@@ -400,6 +401,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         req.url.endsWith("/rootfolder")
       ) {
         const profile = req.url.endsWith("/qualityprofile");
+        if (radarr && profile) onRadarrReferences?.();
         const selected = profile
           ? {
               id: 5,
@@ -1806,6 +1808,116 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     true,
   );
   assert.equal(hits.length, notAllowed);
+  const webLot = {
+    ...movieCollection,
+    selection: { revision: webCollection.revision, ids: [916, 917, 913] },
+  };
+  const sdkLot = {
+    ...mcpMovieCollection,
+    selection: { revision: sdkCollection.revision, ids: [916, 917, 913] },
+  };
+  const collectionWeb = (preparation, expected) =>
+    readReview("movieCollection", { ...webLot, preparation }, expected);
+  const collectionSdk = async (preparation) =>
+    call(secondMcp, collectionTool, { ...sdkLot, preparation });
+  const expectedRequests = [
+    "/other/api/v3/movie",
+    "/other/api/v3/qualityprofile",
+    "/other/api/v3/rootfolder",
+  ];
+  const beforeReferences = hits.length;
+  const webRefs = await collectionWeb({ stage: "references" });
+  const sdkRefs = (await collectionSdk({ stage: "references" }))
+    .structuredContent;
+  assert.equal(webRefs.state, "destination-references");
+  assert.deepEqual(webRefs, sdkRefs);
+  assert.deepEqual(hits.slice(beforeReferences), [
+    ...expectedRequests,
+    ...expectedRequests,
+  ]);
+  const values = {
+    profile: webRefs.references.profiles.rows[0],
+    folder: webRefs.references.folders.rows[0],
+  };
+  assert.deepEqual(values, {
+    profile: { id: 5, name: "Profil de film" },
+    folder: { id: 9, path: "/test-films" },
+  });
+  const webReview = await collectionWeb({ stage: "review", ...values });
+  const sdkReview = (await collectionSdk({ stage: "review", ...values }))
+    .structuredContent;
+  assert.equal(webReview.state, "destination-review");
+  assert.equal(webReview.destination.state, "confirmed");
+  assert.notEqual(sdkReview.proof, webReview.proof);
+  assert.deepEqual({ ...sdkReview, proof: webReview.proof }, webReview);
+  assert.equal(
+    (
+      await collectionSdk({
+        stage: "simulate",
+        ...values,
+        confirmed: false,
+        proof: sdkReview.proof,
+      })
+    ).isError,
+    true,
+  );
+  const simulate = {
+    stage: "simulate",
+    ...values,
+    confirmed: true,
+    proof: webReview.proof,
+  };
+  const beforeSimulation = hits.length;
+  const webSimulated = await collectionWeb(simulate);
+  assert.equal(webSimulated.state, "collection-simulated");
+  assert.deepEqual(
+    webSimulated.selected.map(({ tmdbId, preparation }) => [
+      tmdbId,
+      preparation,
+    ]),
+    [
+      [916, "simulated"],
+      [917, "future"],
+      [913, "already-present"],
+    ],
+  );
+  assert.equal(
+    (await collectionSdk(simulate)).structuredContent.state,
+    "review-stale",
+  );
+  assert.deepEqual(
+    (await collectionSdk({ ...simulate, proof: sdkReview.proof }))
+      .structuredContent,
+    webSimulated,
+  );
+  assert.deepEqual(hits.slice(beforeSimulation), [
+    ...expectedRequests,
+    ...expectedRequests,
+    ...expectedRequests,
+  ]);
+  radarrProfile = "Profil de film modifié";
+  assert.equal((await collectionWeb(simulate)).state, "review-stale");
+  radarrProfile = "Profil de film";
+  const oldMovies = movies;
+  movies = [...movies, { id: 101, tmdbId: 916 }];
+  const beforeCollectionDuplicate = hits.length;
+  assert.equal((await collectionWeb(simulate)).state, "selection-stale");
+  assert.deepEqual(hits.slice(beforeCollectionDuplicate), [
+    "/other/api/v3/movie",
+  ]);
+  movies = oldMovies;
+  onRadarrReferences = () => ungrant(second.id);
+  const beforeCollectionRevocation = hits.length;
+  assert.equal(
+    (await collectionSdk({ ...simulate, proof: sdkReview.proof })).isError,
+    true,
+  );
+  assert.deepEqual(hits.slice(beforeCollectionRevocation), [
+    "/other/api/v3/movie",
+    "/other/api/v3/qualityprofile",
+  ]);
+  onRadarrReferences = undefined;
+  grant(second.id);
   const beforeChange = hits.length;
 
   const changed = await lease.changeArrDraftAddress(f.adminId, {

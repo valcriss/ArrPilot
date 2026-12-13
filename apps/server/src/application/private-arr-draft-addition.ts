@@ -1,5 +1,6 @@
 import {
   assessFixtureMovieCollection,
+  createFixtureMovieCollectionPreparation,
   fixtureMovieCollectionInput,
   projectFixtureMovieCollection,
 } from "./fixture-movie-collection.js";
@@ -45,6 +46,7 @@ import {
   createPrivateArrDraftTitleRevision,
   createPrivateArrDraftPresenceEvidence,
   createPrivateArrDraftMovieCollectionEvidence,
+  createPrivateArrDraftMovieCollectionReferences,
   createPrivateArrDraftDestinationEvidence,
   type DisposableTitleLookup,
 } from "./private-arr-draft-inspection.js";
@@ -75,6 +77,9 @@ export function createPrivateArrDraftAddition(
   const readPresence = createPrivateArrDraftPresenceEvidence(options);
   const observeCollection =
     createPrivateArrDraftMovieCollectionEvidence(options);
+  const collectionReferences =
+    createPrivateArrDraftMovieCollectionReferences(options);
+  const prepareCollection = createFixtureMovieCollectionPreparation();
   const observeDestination = createPrivateArrDraftDestinationEvidence(options);
   const inspectDestination = createFixtureTitleDestination();
   type DiscoveryPermission = Parameters<typeof revision>[3];
@@ -246,8 +251,17 @@ export function createPrivateArrDraftAddition(
     ) {
       const parsed = fixtureMovieCollectionInput.safeParse(raw);
       if (!parsed.success) return null;
-      const { source, kind, target, selection, query, selected, searchId } =
-        parsed.data;
+      const {
+        source,
+        kind,
+        target,
+        selection,
+        query,
+        selected,
+        searchId,
+        preparation,
+      } = parsed.data;
+      if (preparation && !selection) return null;
       const targetPermission = {
         signal: permission.signal,
         stillSignedIn: async () =>
@@ -281,7 +295,7 @@ export function createPrivateArrDraftAddition(
             catalogue.value.revision !== start
           )
             return null;
-          return assessFixtureMovieCollection(
+          const observed = assessFixtureMovieCollection(
             source,
             target,
             JSON.stringify([scope, searchId, selected.id]),
@@ -289,6 +303,29 @@ export function createPrivateArrDraftAddition(
             metadata,
             catalogue.value.rows,
             selection,
+          );
+          if (
+            observed.state !== "selection-preview" ||
+            !selection ||
+            !preparation
+          )
+            return observed;
+          return prepareCollection(
+            scope,
+            observed,
+            selection,
+            preparation,
+            async () => {
+              const references = await collectionReferences(
+                actor,
+                target,
+                targetPermission,
+              );
+              return references.state === "available" &&
+                references.value.revision === start
+                ? references.value.references
+                : null;
+            },
           );
         },
       );
