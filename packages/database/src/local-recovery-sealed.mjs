@@ -37,6 +37,9 @@ const nonceOffset = saltOffset + saltSize;
 const headerSize = nonceOffset + nonceSize;
 const maxPlain = 512 * 1024 ** 2;
 const block = 64 * 1024;
+export const localSealedRecoveryArchiveMaxBytes = BigInt(
+  headerSize + maxPlain + tagSize,
+);
 const tmpfsMagic = 0x01021994n;
 const keyContext = Buffer.from(
   "arrpilot-sealed-recovery/aes-256-gcm/v1",
@@ -202,15 +205,17 @@ async function readSealedHeader(source, fileSize) {
   return { header, size };
 }
 
-async function authenticate(archive, name, key, consume) {
+async function authenticate(archive, name, key, consume, observed) {
   const before = await entry(archive);
   if (!before?.isFile() || before.nlink !== 1n || (before.mode & 0o077n) !== 0n)
     throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
+  if (observed && !sameRecoveryEntry(observed, before))
+    throw fail("RECOVERY_INVENTORY_CHANGED");
   const source = await readBoundedFile(archive);
   try {
     if (!sameRecoveryEntry(before, await source.stat({ bigint: true })))
       throw fail("RECOVERY_SEALED_INTEGRITY");
-    if (before.size > BigInt(headerSize + maxPlain + tagSize))
+    if (before.size > localSealedRecoveryArchiveMaxBytes)
       throw fail("RECOVERY_SEALED_LIMIT");
     const { header, size } = await readSealedHeader(
       source,
@@ -300,13 +305,17 @@ export async function createSealedRecoveryArchive(
   return name;
 }
 
-function withAuthenticatedSnapshot(archive, name, scratch, key, use) {
+function withAuthenticatedSnapshot(archive, name, scratch, key, use, observed) {
   return makeScratch(scratch, async (payload) => {
     const output = await open(payload, "wx", 0o600);
     try {
       // Bytes are quarantined on private tmpfs until the entire tag passes.
-      await authenticate(archive, name, key, (bytes) =>
-        output.writeFile(bytes),
+      await authenticate(
+        archive,
+        name,
+        key,
+        (bytes) => output.writeFile(bytes),
+        observed,
       );
     } finally {
       await output.close();
@@ -322,6 +331,7 @@ async function withPlainRecoveryArchive(
   scratch,
   loadKey,
   use,
+  observed,
 ) {
   if (parseSealedRecoveryArchiveName(name) === null)
     throw fail("RECOVERY_ARCHIVE_ID");
@@ -332,6 +342,7 @@ async function withPlainRecoveryArchive(
     scratch,
     await archiveKey(loadKey),
     use,
+    observed,
   );
 }
 
@@ -346,12 +357,30 @@ export async function exportSealedRecoveryArchive(
     throw fail("RECOVERY_ARCHIVE_ID");
   const key = await archiveKey(loadKey);
   return transferRecoveryCollectionFile(source, destination, name, {
-    maxBytes: BigInt(headerSize + maxPlain + tagSize),
+    maxBytes: localSealedRecoveryArchiveMaxBytes,
     checkHeader: readSealedHeader,
     // Authenticate the staged ciphertext; decrypted bytes are only in tmpfs.
     verify: (staged) =>
       withAuthenticatedSnapshot(staged, name, scratch, key, () => undefined),
   });
+}
+
+/** Authenticate the exact ID and validate the SQLite snapshot, not its keys. */
+export function verifySealedRecoveryArchiveContent(
+  directory,
+  name,
+  scratch,
+  loadKey,
+  observed,
+) {
+  return withPlainRecoveryArchive(
+    directory,
+    name,
+    scratch,
+    loadKey,
+    () => undefined,
+    observed,
+  );
 }
 
 export function preflightSealedRecoveryArchive(

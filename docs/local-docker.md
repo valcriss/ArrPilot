@@ -239,12 +239,43 @@ privée, sans exposer de chemins ni de noms libres. L’état est indicatif, à
 l’instant du contrôle. La commande ne crée, ne supprime, ni ne planifie
 aucune sauvegarde.
 
+Pour inclure les archives chiffrées dans le même classement, monte la **clé
+d’archive de test**, pas la clé d’installation, en lecture seule et ajoute
+`--verify-encrypted` à la fin. Garde le volume d’archives en lecture seule
+et le `/tmp` en tmpfs. Sans ce choix explicite, elles restent protégées et
+l’inventaire ne lit aucune clé d’archive.
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=544m \
+  --mount "type=volume,source=$ARCHIVE_VOLUME,target=/var/lib/arrpilot-archive,readonly" \
+  --mount "type=volume,source=$ARCHIVE_KEY_VOLUME,target=/run/arrpilot-archive-key,readonly" \
+  --entrypoint node arrpilot-local:init \
+  /workspace/packages/database/tools/local-recovery-image.mjs \
+  retention-preview 2026-12-13T23:15:00Z Europe/Paris --verify-encrypted
+```
+
+Le nom UTC d’une archive chiffrée fait partie des données authentifiées :
+un simple renommage la rend non vérifiable. Une clé absente, incompatible,
+ou l’impossibilité de vérifier l’archive laisse l’entrée protégée. Seule
+une archive chiffrée dont le tag et le schéma SQLite passent fournit un
+objet `restorePreview`. Pour examiner son contenu sans le restaurer, passe
+l’identifiant exact donné dans `archiveId` à `preview-encrypted`, avec
+la même clé d’archive et la clé d’installation séparée si elle est requise.
+Ne monte pas de destination pour cet aperçu. Le classement ne certifie pas
+la clé d’installation, l’espace du volume cible ni le résultat d’une
+restauration réelle.
+
 The offline, read-only `retention-preview` command simulates 7 daily, 4
 weekly and 6 monthly windows using the supplied UTC reference instant and
 installation timezone. It retains the latest verified archive in each
 window and always retains the latest verified archive if all are old.
-The strict UTC filename label is operator-supplied, not authenticated.
-Unknown, future and unverifiable archives stay protected. Files outside
+Plain archive date labels are operator-supplied. With `--verify-encrypted`,
+sealed archive names and SQLite snapshots are authenticated and checked
+using a separate archive-key file and private tmpfs. Use a verified item's
+exact `restorePreview.archiveId` for `preview-encrypted`, not for an
+automatic restore. Unknown, future and unverifiable archives stay protected. Files outside
 the policy are only reported; no archives are removed and no tasks are
 scheduled. Mount only the disposable archive volume, read-only.
 
@@ -422,8 +453,9 @@ Conserver le nom exact, y compris `.enc`. Une erreur de tag, une mauvaise
 clé ou un format inconnu arrête l’opération sans créer la destination.
 `keys-not-required` au contrôle préalable signifie uniquement que la clé
 d’installation n’est pas nécessaire : la clé d’archive l’est toujours.
-L’inventaire ordinaire affiche les archives chiffrées comme protégées :
-il ne reçoit pas leur clé et n’en propose pas la rotation. Les commandes
+L’inventaire ordinaire affiche les archives chiffrées comme protégées.
+L’option explicite `--verify-encrypted` les classe uniquement après
+vérification, sans rotation ni changement de données. Les commandes
 `.arrpilot` historiques restent explicites et ne sont jamais utilisées comme
 solution de repli. Aucun transfert en ligne, aucune rotation de clés ni
 aucune planification ne sont activés par ce parcours local.
