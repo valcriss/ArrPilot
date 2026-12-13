@@ -1,3 +1,7 @@
+import {
+  privateCatalogueSearchInput,
+  privateCatalogueSelectionInput,
+} from "./private-arr-catalogue-selection.js";
 import { privateAdditionSimulationRequest } from "./private-arr-draft-simulation.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -157,6 +161,24 @@ export function createLocalMcpPrivateArrAddition(options: FixtureReadOptions) {
               ),
             };
       });
+    },
+    async catalogueSearch(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const query = privateCatalogueSearchInput.safeParse(input);
+      if (!query.success) return null;
+      return authorize(auth, query.data.source, signal, (actor, permission) =>
+        review.catalogueSearch(actor, query.data, permission),
+      );
+    },
+    async cataloguePreview(
+      auth: AuthInfo,
+      input: unknown,
+      signal: AbortSignal,
+    ) {
+      const query = privateCatalogueSelectionInput.safeParse(input);
+      if (!query.success) return null;
+      return authorize(auth, query.data.source, signal, (actor, permission) =>
+        review.cataloguePreview(actor, query.data, permission),
+      );
     },
     async simulate(auth: AuthInfo, input: unknown, signal: AbortSignal) {
       const query = privateAdditionSimulationRequest.safeParse(input);

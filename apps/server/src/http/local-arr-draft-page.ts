@@ -117,6 +117,48 @@ const referenceCopy = {
   },
 };
 
+const privateCatalogueCopy = {
+  fr: {
+    title: "Rechercher une copie dans le catalogue",
+    hint: "Recherche dans cette source uniquement, pas dans un catalogue externe.",
+    phrase: "Titre à rechercher",
+    search: "Chercher le titre",
+    unavailable: "Catalogue indisponible.",
+    empty: "Aucune copie ne correspond à ce titre.",
+    omitted:
+      "Certains résultats sans identifiant ne peuvent pas être sélectionnés.",
+    more: "Affichage limité aux 20 premiers résultats.",
+    choose: "Copie trouvée",
+    unknownYear: "année inconnue",
+    review: "Vérifier cette copie",
+    present: "Copie présente. Rien n’a été modifié.",
+    changed: "La copie a changé. Relance la recherche.",
+    conflict: "Identités en conflit. Rien n’a été modifié.",
+    unseen: "Saisons non renseignées.",
+    noSeasons: "Aucune saison observée.",
+    seasons: "Saisons observées : ",
+  },
+  en: {
+    title: "Find a copy in the catalogue",
+    hint: "Searches this source only, not an external catalogue.",
+    phrase: "Title to search",
+    search: "Search for title",
+    unavailable: "Catalogue unavailable.",
+    empty: "No copy matches this title.",
+    omitted: "Some results without an identifier cannot be selected.",
+    more: "Only the first 20 results are shown.",
+    choose: "Observed copy",
+    unknownYear: "unknown year",
+    review: "Check this copy",
+    present: "Copy present. Nothing was changed.",
+    changed: "The copy changed. Search again.",
+    conflict: "Conflicting identities. Nothing was changed.",
+    unseen: "Seasons not provided.",
+    noSeasons: "No seasons observed.",
+    seasons: "Observed seasons: ",
+  },
+};
+
 const intentCopy = {
   fr: {
     mode: "Mode de surveillance (facultatif)",
@@ -940,6 +982,113 @@ function makeFixtureAdditionBatch() {
   return { add, invalidate, addLabel: copy.add };
 }
 
+function attachPrivateCatalogueSearch(selection, source, copy, request, getDestination, locale) {
+  const cat = ${JSON.stringify(privateCatalogueCopy)}[locale];
+  const panel = document.createElement("section");
+  panel.setAttribute("aria-label", cat.title);
+  const title = document.createElement("h3");
+  title.textContent = cat.title;
+  const note = document.createElement("p");
+  note.textContent = cat.hint;
+  const searchLabel = document.createElement("label");
+  searchLabel.textContent = cat.phrase + " ";
+  const query = document.createElement("input");
+  query.type = "search";
+  query.maxLength = 100;
+  searchLabel.append(query);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = cat.search;
+  const choiceLabel = document.createElement("label");
+  choiceLabel.textContent = cat.choose + " ";
+  const choices = document.createElement("select");
+  choiceLabel.append(choices);
+  const review = document.createElement("button");
+  review.type = "button";
+  review.textContent = cat.review;
+  const summary = document.createElement("p");
+  summary.setAttribute("role", "status");
+  const check = document.createElement("p");
+  check.setAttribute("role", "status");
+  let rows = [];
+  function sync() {
+    button.disabled = query.value.trim().length < 2;
+    choiceLabel.hidden = rows.length === 0;
+    review.hidden = rows.length === 0;
+    review.disabled = choices.value === "" || !getDestination();
+  }
+  function reset() {
+    rows = [];
+    choices.replaceChildren();
+    summary.textContent = "";
+    check.textContent = "";
+    sync();
+  }
+  query.addEventListener("input", reset);
+  choices.addEventListener("change", () => { check.textContent = ""; sync(); });
+  selection.addEventListener("change", () => { check.textContent = ""; sync(); });
+  button.addEventListener("click", async () => {
+    if (selection.disabled || button.disabled) return;
+    reset();
+    selection.disabled = true;
+    summary.textContent = copy.loading;
+    try {
+      const result = await request("catalogueSearch", { ...source, title: query.value.trim() });
+      if (!selection.isConnected) return;
+      if (!result.ok) throw new Error();
+      const report = await result.json();
+      if (report.state !== "observed") throw new Error();
+      rows = report.rows;
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = copy.choose;
+      choices.append(empty);
+      rows.forEach((row, i) => {
+        const option = document.createElement("option");
+        option.value = String(i);
+        option.textContent = row.title + " (" + (row.year ?? cat.unknownYear) + ") · " +
+          row.provider.toUpperCase() + " " + row.canonicalId + " · #" + row.nativeId;
+        choices.append(option);
+      });
+      summary.textContent = (rows.length === 0 && !report.unidentified ? cat.empty : "") +
+        (report.unidentified ? cat.omitted : "") + (report.truncated ? " " + cat.more : "");
+    } catch {
+      summary.textContent = cat.unavailable;
+    } finally {
+      selection.disabled = false;
+      sync();
+    }
+  });
+  review.addEventListener("click", async () => {
+    const destination = getDestination();
+    if (selection.disabled || review.disabled || !destination) return;
+    selection.disabled = true;
+    check.textContent = copy.loading;
+    try {
+      const result = await request("cataloguePreview", { ...destination, selected: rows[Number(choices.value)] });
+      if (!selection.isConnected) return;
+      if (!result.ok) throw new Error();
+      const report = await result.json();
+      if (report.state !== "present") {
+        check.textContent = cat[report.state] || cat.unavailable;
+        return;
+      }
+      check.textContent = cat.present + " " + copy.profiles + " : " + copy[report.destination.profile.state] +
+        " " + copy.folders + " : " + copy[report.destination.folder.state] +
+        (source.kind === "sonarr" ? " " + (report.copy.seasons === null ? cat.unseen :
+          report.copy.seasons.length ? cat.seasons + report.copy.seasons.join(", ") : cat.noSeasons) : "");
+    } catch {
+      check.textContent = cat.unavailable;
+    } finally {
+      selection.disabled = false;
+      sync();
+    }
+  });
+  panel.append(title, note, searchLabel, button, summary, choiceLabel, review, check);
+  selection.append(panel);
+  sync();
+}
+
 function attachFixtureReferences(row, path, additionAvailable, privateSource) {
   const locale = fixtureLocale();
   const copy = ${JSON.stringify(referenceCopy)}[locale];
@@ -1205,6 +1354,10 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource) {
       if (simulate) selection.append(simulate);
       if (queueAddition) selection.append(queueAddition);
       selection.append(output);
+      if (privateSource) attachPrivateCatalogueSearch(
+        selection, { source: report.source, kind: report.kind }, copy, privateRequest,
+        () => profile.value && folder.value ? selectChoice(false) : null, locale,
+      );
       syncButtons();
       results.append(selection);
     } catch {

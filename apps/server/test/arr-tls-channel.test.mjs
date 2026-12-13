@@ -374,6 +374,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     { id: 83, title: "Catalogue privé fictif", year: 2026, monitored: true },
   ];
   let rows = media;
+  let movies = [film];
   let sonarrProfile = "Profil de série";
   const radarrProfile = "Profil de film";
   let vendorUnavailable = false;
@@ -410,7 +411,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
             JSON.stringify(
               req.url.endsWith("/system/status")
                 ? { appName: "Radarr", version: "7.0.3.10918" }
-                : [film],
+                : movies,
             ),
           );
         return;
@@ -735,11 +736,13 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const name = "read_private_arr_fixture_catalogue";
   const optionsTool = "list_private_arr_fixture_addition_options";
   const previewTool = "preview_private_arr_fixture_addition";
+  const lookupTool = "search_private_arr_fixture_catalogue";
+  const selectionTool = "preview_private_arr_fixture_catalogue_selection";
   const simulateTool = "simulate_private_arr_fixture_addition";
   const tools = await mcp.listTools();
   assert.deepEqual(
     tools.tools.map((tool) => tool.name),
-    [name, optionsTool, previewTool, simulateTool],
+    [name, optionsTool, previewTool, simulateTool, lookupTool, selectionTool],
   );
   assert.ok(
     tools.tools.every(
@@ -992,6 +995,89 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.equal((await call(review, previewTool, seriesChoice)).isError, true);
   assert.equal((await rehearseMcp()).isError, true);
   assert.equal(hits.length, atRead + 3);
+  grant(draft.id);
+  rows = [
+    {
+      ...media[0],
+      title: "Épreuve de recette",
+      tvdbId: 401,
+      year: 2024,
+      seasons: [{ seasonNumber: 2 }],
+    },
+    {
+      ...media[0],
+      title: "Épreuve de recette",
+      id: 84,
+      tvdbId: 402,
+      year: 2026,
+      seasons: [{ seasonNumber: 3 }, { seasonNumber: 0 }],
+    },
+  ];
+  movies = [{ ...film, tmdbId: 71, title: "L’Épreuve du film" }];
+  const filmQuery = { ...privateFilm, title: "epreuve", year: 2026 };
+  const filmWebResult = await readReview("catalogueSearch", filmQuery);
+  assert.deepEqual(
+    (await call(secondMcp, lookupTool, filmQuery)).structuredContent,
+    filmWebResult,
+  );
+  assert.deepEqual(
+    filmWebResult.rows.map(({ provider, canonicalId, seasons }) => ({
+      provider,
+      canonicalId,
+      seasons,
+    })),
+    [{ provider: "tmdb", canonicalId: 71, seasons: null }],
+  );
+  assert.equal((await call(review, lookupTool, filmQuery)).isError, true);
+  const titleQuery = { ...privateSource, title: "epreuve" };
+  const lookupWeb = await readReview("catalogueSearch", titleQuery);
+  assert.deepEqual(
+    (await call(review, lookupTool, titleQuery)).structuredContent,
+    lookupWeb,
+  );
+  assert.deepEqual(
+    lookupWeb.rows.map((row) => [row.nativeId, row.canonicalId, row.year]),
+    [
+      [84, 402, 2026],
+      [83, 401, 2024],
+    ],
+  );
+  const empty = await readReview("catalogueSearch", {
+    ...titleQuery,
+    title: "absent",
+  });
+  assert.equal(empty.state, "observed");
+  assert.deepEqual(empty.rows, []);
+  vendorUnavailable = true;
+  assert.deepEqual(
+    (await call(review, lookupTool, titleQuery)).structuredContent,
+    { state: "unavailable", ...privateSource },
+  );
+  vendorUnavailable = false;
+  const target = {
+    ...privateSource,
+    profile: { id: 5, name: sonarrProfile },
+    folder: seriesChoice.folder,
+    selected: lookupWeb.rows[0],
+  };
+  const existingCopy = await readReview("cataloguePreview", target);
+  assert.deepEqual(
+    (await call(review, selectionTool, target)).structuredContent,
+    existingCopy,
+  );
+  assert.equal(existingCopy.mode, "read-only");
+  assert.deepEqual(existingCopy.copy.seasons, [0, 3]);
+  rows[1] = { ...rows[1], year: 2027 };
+  assert.deepEqual(
+    (await call(review, selectionTool, target)).structuredContent,
+    { state: "changed", ...privateSource },
+  );
+  const beforeRevocation = hits.length;
+  onCatalogue = () => ungrant(draft.id);
+  assert.equal((await call(review, lookupTool, titleQuery)).isError, true);
+  onCatalogue = undefined;
+  assert.equal((await call(review, selectionTool, target)).isError, true);
+  assert.equal(hits.length, beforeRevocation + 1);
   grant(draft.id);
   const beforeChange = hits.length;
 

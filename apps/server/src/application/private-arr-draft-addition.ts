@@ -1,3 +1,4 @@
+import { createPrivateCatalogueSelection } from "./private-arr-catalogue-selection.js";
 import { createPrivateAdditionSimulation } from "./private-arr-draft-simulation.js";
 import { fixtureSourceReferencesSchema } from "./arr-default-references.js";
 import {
@@ -8,7 +9,10 @@ import {
   createFixtureDestinationPreview,
   fixtureDestinationChoiceSchema,
 } from "./fixture-destination-preview.js";
-import { createPrivateArrDraftAdditionEvidence } from "./private-arr-draft-inspection.js";
+import {
+  createPrivateArrDraftCatalogueEvidence,
+  createPrivateArrDraftAdditionEvidence,
+} from "./private-arr-draft-inspection.js";
 
 export const privateAdditionReferenceQuery = fixtureSourceReferencesSchema.pick(
   {
@@ -24,6 +28,9 @@ export function createPrivateArrDraftAddition(
   options: Parameters<typeof createPrivateArrDraftAdditionEvidence>[0],
 ) {
   const simulateAddition = createPrivateAdditionSimulation();
+  const library = createPrivateCatalogueSelection(
+    createPrivateArrDraftCatalogueEvidence(options),
+  );
   const observe = createPrivateArrDraftAdditionEvidence(options);
   type Permission = Parameters<typeof observe>[3];
   async function references(
@@ -73,5 +80,12 @@ export function createPrivateArrDraftAddition(
         : null;
     });
   }
-  return { references, destination, addition, simulate };
+  return {
+    references,
+    destination,
+    addition,
+    simulate,
+    catalogueSearch: library.search,
+    cataloguePreview: library.preview,
+  };
 }

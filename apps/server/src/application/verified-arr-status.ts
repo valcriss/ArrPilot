@@ -1,3 +1,4 @@
+import { projectPrivateCatalogueRows } from "./private-arr-catalogue-selection.js";
 import { projectFixtureRegistrationRows } from "./fixture-addition-registration.js";
 import { readDemoMoviesResult, readDemoSeriesResult } from "@arrpilot/core";
 import {
@@ -341,5 +342,35 @@ export function createVerifiedArrFixtureRegistration(options: Options) {
       permit,
     );
     return result.state === "registration" ? result.rows : null;
+  };
+}
+
+/** Read the existing catalogue only; the user query is filtered in memory
+ * and is never part of a URL sent to the source. */
+export function createVerifiedPrivateCatalogueRows(options: Options) {
+  const branch = (
+    kind: "sonarr" | "radarr",
+    path: "/api/v3/series" | "/api/v3/movie",
+  ) =>
+    createVerifiedRead(
+      options,
+      path,
+      (_kind, bytes) => ({
+        state: "selection" as const,
+        rows: projectPrivateCatalogueRows(
+          kind,
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+        ),
+      }),
+      256 * 1024,
+    );
+  const sonarr = branch("sonarr", "/api/v3/series");
+  const radarr = branch("radarr", "/api/v3/movie");
+  return async (input: Input, permit: ReadAdmission) => {
+    const current = await (input.kind === "Sonarr" ? sonarr : radarr)(
+      input,
+      permit,
+    );
+    return current.state === "selection" ? current.rows : null;
   };
 }
