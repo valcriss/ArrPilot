@@ -74,6 +74,61 @@ async function readLocalFixture(
   }
 }
 
+// A fresh read of a local HTTP fixture, never an address or provider
+// supplied by the browser/MCP. No queue URL or transfer identifier escapes.
+export async function readDemoFixtureQueue(
+  source,
+  { unavailable = false, incomplete = false, activeEpisode } = {},
+) {
+  const records =
+    source.id === "radarr-west"
+      ? [
+          {
+            id: 501,
+            movieId: 73,
+            status: "downloading",
+            title: "private-demo-queue-label",
+          },
+        ]
+      : source.id === "sonarr-east"
+        ? [
+            {
+              id: 502,
+              seriesId: 21,
+              episodeId: 2100104,
+              status: "completed",
+              trackedDownloadState: "importing",
+            },
+          ]
+        : [];
+  if (activeEpisode && source.kind === "sonarr") {
+    records.push({
+      id: 503,
+      seriesId: activeEpisode.seriesId,
+      episodeId: activeEpisode.episodeId,
+      status: "downloading",
+    });
+  }
+  return readLocalFixture(
+    "/" + source.id,
+    "/api/v3/queue?page=1&pageSize=" + demoQueuePageSize,
+    unavailable
+      ? null
+      : {
+          page: 1,
+          pageSize: demoQueuePageSize,
+          totalRecords: records.length + (incomplete ? demoQueuePageSize : 0),
+          records,
+        },
+    (options) =>
+      createLocalArrQueueFixture(
+        source.kind === "sonarr" ? "Sonarr" : "Radarr",
+        (value) => projectDemoArrQueue(source.kind, value),
+        { ...options, timeoutMs: 500 },
+      ),
+  ).catch(() => undefined);
+}
+
 const episode = (seriesId, episodeNumber, options = {}) => ({
   id: seriesId * 100000 + (options.seasonNumber ?? 1) * 100 + episodeNumber,
   seriesId,
@@ -315,48 +370,11 @@ export async function readDemoFixtureSnapshot({
   for (let cursor = 0; cursor < readable.length; cursor += 2) {
     await Promise.all(
       readable.slice(cursor, cursor + 2).map(async (source) => {
-        const records =
-          source.id === "radarr-west"
-            ? [
-                {
-                  id: 501,
-                  movieId: 73,
-                  status: "downloading",
-                  title: "private-demo-queue-label",
-                },
-              ]
-            : source.id === "sonarr-east"
-              ? [
-                  {
-                    id: 502,
-                    seriesId: 21,
-                    episodeId: 2100104,
-                    status: "completed",
-                    trackedDownloadState: "importing",
-                  },
-                ]
-              : [];
-        const fixturePayload =
-          loseWest &&
-          (source.id === "radarr-main" || source.id === "sonarr-east")
-            ? null
-            : {
-                page: 1,
-                pageSize: demoQueuePageSize,
-                totalRecords: records.length,
-                records,
-              };
-        const queue = await readLocalFixture(
-          "/" + source.id,
-          "/api/v3/queue?page=1&pageSize=" + demoQueuePageSize,
-          fixturePayload,
-          (options) =>
-            createLocalArrQueueFixture(
-              source.kind === "sonarr" ? "Sonarr" : "Radarr",
-              (value) => projectDemoArrQueue(source.kind, value),
-              { ...options, timeoutMs: 500 },
-            ),
-        ).catch(() => undefined);
+        const queue = await readDemoFixtureQueue(source, {
+          unavailable:
+            loseWest &&
+            (source.id === "radarr-main" || source.id === "sonarr-east"),
+        });
         if (queue !== undefined) queues.set(source.id, queue);
       }),
     );

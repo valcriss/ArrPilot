@@ -1,5 +1,6 @@
 import { performance } from "node:perf_hooks";
 import {
+  classifyDemoEpisodeReviewQueue,
   createDemoEpisodeReleasePages,
   observeDemoEpisodeReleaseFile,
   projectDemoEpisodeReleaseSnapshot,
@@ -59,7 +60,10 @@ import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { fixture } from "./bootstrap-fixture.mjs";
 import { startLocalArrStatusFixture } from "./arr-tls-fixture.mjs";
-import { readDemoFixtureSnapshot } from "./arr-http-fixtures.mjs";
+import {
+  readDemoFixtureQueue,
+  readDemoFixtureSnapshot,
+} from "./arr-http-fixtures.mjs";
 
 import { startDualArrHttpFixture } from "./dual-arr-http-fixture.mjs";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
@@ -1159,6 +1163,8 @@ async function serveFixture({
       },
     ];
     let episodeFileReplacement = false;
+    let episodeReviewQueueMode = "normal";
+    let episodeReviewQueueRevision = 0;
     let episodeReleaseClockOffset = 0;
     const episodeReleasePages = createDemoEpisodeReleasePages(
       () => performance.now() + episodeReleaseClockOffset,
@@ -1168,6 +1174,7 @@ async function serveFixture({
       const observerRevision =
         userId === observer.id ? observerAccessRevision : 0;
       const capturedRevision = episodeSnapshotRevision;
+      const replaced = episodeFileReplacement;
       const observed = await observeMissingEpisodes(userId);
       const hasScope = async () =>
         (await lease.readArrReadScope(userId))?.includes(input.source) === true;
@@ -1197,7 +1204,7 @@ async function serveFixture({
         copy.canonicalId === 900092 &&
         position
           ? observeDemoEpisodeReleaseFile(
-              episodeFileReplacement
+              replaced
                 ? {
                     ...copy,
                     episodeReleaseFiles: copy.episodeReleaseFiles?.map((row) =>
@@ -1241,15 +1248,18 @@ async function serveFixture({
             ],
           )
         : missingScope;
+      const stillCurrent = async () =>
+        (await hasScope()) &&
+        current === snapshot &&
+        replaced === episodeFileReplacement &&
+        (userId !== observer.id || observerRevision === observerAccessRevision);
       const report =
         scope &&
         copies?.length === 1 &&
         copy?.canonicalId === (present ? 900092 : 900023) &&
         position &&
         position.hasFile === (present !== null) &&
-        (await hasScope()) &&
-        current === snapshot &&
-        (userId !== observer.id || observerRevision === observerAccessRevision)
+        (await stillCurrent())
           ? projectDemoEpisodeReleaseSnapshot(
               scope,
               copy.canonicalId,
@@ -1259,20 +1269,59 @@ async function serveFixture({
               present ?? undefined,
             )
           : null;
-      return report;
+      return { report, stillCurrent };
     }
     const readEpisodeReleasePage = async (userId, input) =>
       episodeReleasePages(
         userId,
         input,
-        await observeEpisodeRelease(userId, input),
+        (await observeEpisodeRelease(userId, input)).report,
       );
-    const reviewEpisodeRelease = async (userId, input) =>
-      episodeReleasePages.review(
+    const reviewEpisodeRelease = async (userId, input) => {
+      const observed = await observeEpisodeRelease(userId, input);
+      return episodeReleasePages.review(
         userId,
         input,
-        await observeEpisodeRelease(userId, input),
+        observed.report,
+        async (target) => {
+          if (!(await observed.stillCurrent())) return null;
+          const mode = episodeReviewQueueMode;
+          const queueRevision = episodeReviewQueueRevision;
+          const activeSource =
+            mode === "active-main"
+              ? "sonarr-main"
+              : mode === "active-east"
+                ? "sonarr-east"
+                : null;
+          const transfer =
+            target.source === activeSource
+              ? activeSource === "sonarr-main"
+                ? { seriesId: 23, episodeId: 2300102 }
+                : { seriesId: 21, episodeId: 2100106 }
+              : undefined;
+          const queue = await readDemoFixtureQueue(
+            { id: target.source, kind: "sonarr" },
+            {
+              unavailable:
+                mode === "unavailable" ||
+                (healthScenario === "failure" &&
+                  target.source === "sonarr-east"),
+              incomplete: mode === "incomplete",
+              activeEpisode: transfer,
+            },
+          );
+          if (!(await observed.stillCurrent())) return null;
+          // Don't accept a response from an earlier queue revision.
+          if (queueRevision !== episodeReviewQueueRevision)
+            return "unavailable";
+          return classifyDemoEpisodeReviewQueue(
+            queue,
+            target.seriesId,
+            target.nativeEpisodeId,
+          );
+        },
       );
+    };
     let refreshing = false;
     const fixtureHealth = {
       async read(userId) {
@@ -1562,6 +1611,26 @@ async function serveFixture({
               .run(admin.id),
           );
           process.send("fixture-administrator-demoted");
+        }
+        if (
+          episodeCandidates &&
+          typeof message === "string" &&
+          message.startsWith("fixture-episode-review-queue-")
+        ) {
+          const mode = message.slice("fixture-episode-review-queue-".length);
+          if (
+            [
+              "normal",
+              "active-main",
+              "active-east",
+              "unavailable",
+              "incomplete",
+            ].includes(mode)
+          ) {
+            episodeReviewQueueMode = mode;
+            episodeReviewQueueRevision++;
+            process.send("fixture-episode-review-queue-changed");
+          }
         }
         if (message === "replace-fixture-episode-file" && episodeCandidates) {
           episodeFileReplacement = true;

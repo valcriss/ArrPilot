@@ -66,6 +66,8 @@ const reviewBlockReasons = [
   "scope-broader",
   "scope-unknown",
   "decision-unverified",
+  "fixture-transfer-active",
+  "fixture-queue-unavailable",
 ] as const;
 type Review =
   | {
@@ -380,6 +382,7 @@ export function DemoEpisodeReleaseComparison({
         data.provenance !== "synthetic-sonarr-release" ||
         data.effect !== "none" ||
         data.nativeQueue !== "not-checked" ||
+        data.fixtureQueue !== "observed-clear" ||
         data.source !== source ||
         data.seriesId !== seriesId ||
         data.season !== season ||

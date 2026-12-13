@@ -1019,7 +1019,7 @@ export default {
   demoEpisodeReviewReady:
     "{{title}}: compatible in the simulation for {{episode}} alone.",
   demoEpisodeReviewNoAction:
-    "Demonstration only. The native queue was not checked and nothing was started.",
+    "No transfer for this episode was observed in the checked fixture queue. Native queue and history were not checked. Nothing was started.",
   demoEpisodeReviewReplacement:
     "A real upgrade could replace the existing file. This file was not changed.",
   "demoEpisodeReviewBlocked-rejected":
@@ -1030,6 +1030,10 @@ export default {
     "Selection refused: exact scope not confirmed.",
   "demoEpisodeReviewBlocked-decision-unverified":
     "Selection refused: compatibility not confirmed.",
+  "demoEpisodeReviewBlocked-fixture-transfer-active":
+    "Selection refused: a transfer for this episode was already observed in the fixture queue.",
+  "demoEpisodeReviewBlocked-fixture-queue-unavailable":
+    "Selection refused: the fixture queue could not be verified for this episode.",
   demoEpisodeReviewExpired: "The reference expired. Open the results again.",
   demoEpisodeReviewUnavailable:
     "Review unavailable: the source, result, or file changed.",

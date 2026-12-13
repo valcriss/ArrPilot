@@ -1820,7 +1820,7 @@ export function createDemoSeriesMcpHandler(
         "review_demo_episode_release",
         {
           description:
-            "Read a consultative recap of an explicitly shown fictional episode result. Use the same episode, session ID, candidate ID and opaque reviewRef from its page. Rejections, packs, uncertain scope and other accounts are refused. Never checks a native queue or starts any action.",
+            "Read a consultative recap of an explicitly shown fictional episode result. Use the same episode, session ID, candidate ID and opaque reviewRef from its page. Rejections, packs, uncertain scope and other accounts are refused. Re-reads only an isolated fixture queue for this exact episode. An active transfer or unavailable fixture queue blocks the recap. Never checks a real native queue or starts any action.",
           inputSchema: demoEpisodeReleaseReviewRequest,
           outputSchema: demoEpisodeReleaseReviewResult,
           annotations: {
