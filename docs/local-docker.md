@@ -687,8 +687,12 @@ explicitement, avec profil, dossier et saisons propres à chaque ligne.
 Le Web et le MCP renvoient le résultat dans l’ordre des choix : une source
 indisponible, une identité en conflit, un titre devenu obsolète ou un
 doublon ne bloquent pas les autres titres. Une source devenue invisible
-ne renvoie aucun détail, même si sa lecture avait commencé. Il n’y a pas
-d’enregistrement, de confirmation d’ajout ni de téléchargement.
+ne renvoie aucun détail, même si sa lecture avait commencé. Après un aperçu,
+la validation explicitement confirmée ne simule que les lignes inchangées
+et prêtes. Une répétition identique retrouve le même reçu pendant dix
+minutes dans le même processus, pour le même compte ou consentement,
+seulement si les observations restent valides. Aucun ajout, recherche de
+versions ou téléchargement ne se produit ; les reçus restent en mémoire.
 
 ## Kit Compose de test autonome / Standalone offline kit
 

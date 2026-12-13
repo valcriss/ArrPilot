@@ -182,6 +182,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     };
     let readyForSimulation = false;
     const rehearsalIds = [];
+    const titleBatchRequestIds = [];
     await page.route(draftApi + "/private-addition", async (route) => {
       requests++;
       expect(route.request().method()).toBe("POST");
@@ -196,6 +197,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
             candidates: [body.input.kind === "radarr" ? testMovie : testTitle],
             conflicting: 0,
             truncated: false,
+          },
+        });
+        return;
+      }
+      if (body.kind === "rehearseTitleBatch") {
+        expect(body.input.confirmed).toBe(true);
+        expect(body.input.observed.items[1].state).toBe("unavailable");
+        expect(
+          body.input.choice.items.map(({ selected }) => selected.id),
+        ).toEqual([912, 913]);
+        expect(body.input.requestId).toMatch(/^[a-f0-9-]{36}$/u);
+        titleBatchRequestIds.push(body.input.requestId);
+        await route.fulfill({
+          json: {
+            mode: "simulation-only",
+            state: "simulated",
+            receipt: "15109fc1-0dd8-4451-b5af-6a83633d520e",
+            repeated: titleBatchRequestIds.length > 1,
+            items: [
+              { ordinal: 1, state: "simulated" },
+              { ordinal: 2, state: "unavailable" },
+            ],
           },
         });
         return;
@@ -221,7 +244,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 state: "preview",
                 report: {
                   registration: { state: "not-observed" },
+                  intent: {
+                    kind: "sonarr",
+                    state: "described",
+                    numbers: [3],
+                    futureSeasons: false,
+                    intent: {
+                      mode: "manual-later",
+                      monitored: true,
+                      initialSearch: false,
+                    },
+                  },
                   destination: {
+                    state: "confirmed",
                     profile: { state: "confirmed" },
                     folder: { state: "confirmed" },
                   },
@@ -522,7 +557,23 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       batch.getByText(/TVDB 912.+Profils de qualité :/u),
     ).toBeVisible();
+    expect(titleBatchRequestIds).toHaveLength(0);
+    const rehearseBatch = batch.getByRole("button", {
+      name: "Confirmer la simulation du lot",
+    });
+    await rehearseBatch.click();
+    await expect(
+      batch.getByText("Simulation du lot enregistrée.", { exact: false }),
+    ).toBeVisible();
+    await expect(batch.getByText("1. Simulé, sans ajout.")).toBeVisible();
+    await rehearseBatch.click();
+    await expect(
+      batch.getByText("Même reçu de simulation retrouvé.", { exact: false }),
+    ).toBeVisible();
+    expect(titleBatchRequestIds).toHaveLength(2);
+    expect(new Set(titleBatchRequestIds).size).toBe(1);
     await batch.getByRole("button", { name: "Retirer la ligne 2" }).click();
+    await expect(rehearseBatch).toHaveCount(0);
     await expect(
       batch.getByText("2. Source ou lecture indisponible."),
     ).toHaveCount(0);

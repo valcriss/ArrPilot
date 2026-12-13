@@ -772,12 +772,14 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const simulateTool = "simulate_private_arr_fixture_addition";
   const discoveryTool = "search_disposable_arr_titles";
   const titleBatchTool = "preview_disposable_arr_title_batch";
+  const rehearseTitleBatchTool = "rehearse_disposable_arr_title_batch";
   const discoveryPreviewTool = "preview_disposable_arr_title_selection";
   const tools = await mcp.listTools();
   assert.deepEqual(
     tools.tools.map((tool) => tool.name),
     [
       name,
+      rehearseTitleBatchTool,
       titleBatchTool,
       discoveryTool,
       discoveryPreviewTool,
@@ -791,7 +793,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.ok(
     tools.tools.every(
       ({ name, annotations }) =>
-        (name === simulateTool
+        (name === simulateTool || name === rehearseTitleBatchTool
           ? annotations.idempotentHint
           : annotations.readOnlyHint) && !annotations.destructiveHint,
     ),
@@ -1205,6 +1207,32 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     (await call(review, titleBatchTool, batchInput)).structuredContent.items[1],
     { ordinal: 2, state: "not-visible" },
   );
+  const rehearsal = {
+    requestId: "15109fc1-0dd8-4451-b5af-6a83633d520e",
+    confirmed: true,
+    choice: batchInput,
+    observed: grouped,
+  };
+  const rehearsalWeb = await readReview("rehearseTitleBatch", rehearsal);
+  assert.equal(rehearsalWeb.mode, "simulation-only");
+  assert.deepEqual(
+    rehearsalWeb.items.map(({ state }) => state),
+    ["simulated", "simulated", "duplicate", "duplicate"],
+  );
+  assert.deepEqual(await readReview("rehearseTitleBatch", rehearsal), {
+    ...rehearsalWeb,
+    repeated: true,
+  });
+  const rehearsalMcp = (
+    await call(mixedClient, rehearseTitleBatchTool, rehearsal)
+  ).structuredContent;
+  assert.equal(rehearsalMcp.state, "simulated");
+  assert.notEqual(rehearsalMcp.receipt, rehearsalWeb.receipt);
+  assert.deepEqual(
+    (await call(mixedClient, rehearseTitleBatchTool, rehearsal))
+      .structuredContent,
+    { ...rehearsalMcp, repeated: true },
+  );
   onFixtureLookup = (kind) => {
     if (kind === "radarr") ungrant(draft.id);
   };
@@ -1215,6 +1243,15 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   });
   assert.equal(afterRevocation.structuredContent.items[1].state, "preview");
   assert.ok(!JSON.stringify(afterRevocation).includes("TVDB"));
+  const afterRehearsalRevocation = (
+    await call(mixedClient, rehearseTitleBatchTool, rehearsal)
+  ).structuredContent;
+  assert.equal(afterRehearsalRevocation.state, "changed");
+  assert.deepEqual(afterRehearsalRevocation.items[0], {
+    ordinal: 1,
+    state: "not-visible",
+  });
+  assert.equal("receipt" in afterRehearsalRevocation, false);
   onFixtureLookup = undefined;
   grant(draft.id);
   fixtureMetadata[1] = { ...fixtureMetadata[1], seasons: [] };

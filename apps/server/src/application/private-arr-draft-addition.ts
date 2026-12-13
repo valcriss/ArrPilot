@@ -1,3 +1,4 @@
+import { createFixtureTitleBatchRehearsal } from "./fixture-title-batch-rehearsal.js";
 import {
   createFixtureTitleBatchPreview,
   type FixtureTitleBatchChoice,
@@ -72,6 +73,23 @@ export function createPrivateArrDraftAddition(
       createFixtureTitleBatchPreview((choice) =>
         discovery.prepareBatchItem(actor, choice, permission),
       )(input, permission.signal));
+  const rehearse = createFixtureTitleBatchRehearsal();
+  const rehearseBatch =
+    batch &&
+    ((
+      actor: string,
+      input: unknown,
+      permission: Parameters<typeof captureVisibility>[3],
+    ) =>
+      rehearse(
+        actor,
+        input,
+        async (choice) => {
+          const current = await batch(actor, choice, permission);
+          return (await permission.stillSignedIn()) ? current : null;
+        },
+        permission.signal,
+      ));
   const simulateAddition = createPrivateAdditionSimulation();
   const library = createPrivateCatalogueSelection(
     createPrivateArrDraftCatalogueEvidence(options),
@@ -134,5 +152,6 @@ export function createPrivateArrDraftAddition(
     cataloguePreview: library.preview,
     discovery,
     batch,
+    rehearseBatch,
   };
 }

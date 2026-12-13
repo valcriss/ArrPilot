@@ -1,4 +1,8 @@
 import {
+  fixtureTitleBatchRehearsalInput,
+  fixtureTitleBatchRehearsalResult,
+} from "../application/fixture-title-batch-rehearsal.js";
+import {
   fixtureTitleBatchInput,
   fixtureTitleBatchResult,
   fixtureTitleBatchTimeoutMs,
@@ -115,6 +119,30 @@ export function createLocalMcpOAuthCatalogue(options: {
                 };
           const discovery = review.discovery;
           if (discovery) {
+            server.registerTool(
+              "rehearse_disposable_arr_title_batch",
+              {
+                description:
+                  "Explicitly rehearse an observed batch after user confirmation. No media or Arr state changes; repeats only recover the same eligible receipt.",
+                inputSchema: fixtureTitleBatchRehearsalInput,
+                outputSchema: fixtureTitleBatchRehearsalResult,
+                annotations: {
+                  ...annotations,
+                  readOnlyHint: false,
+                  idempotentHint: true,
+                },
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.rehearse(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
+                      ),
+                ),
+            );
             server.registerTool(
               "preview_disposable_arr_title_batch",
               {
