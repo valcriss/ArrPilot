@@ -936,3 +936,130 @@ test("collection review rechecks the exact Radarr selection, catalogue and conse
   expect(await mcp.movieCollection(auth, mcpInput, signal)).toBeNull();
   expect(f.paths).toHaveLength(prior);
 });
+
+test("binds series recording to the Web session and freezes the exact observed season numbers", async () => {
+  const f = fixture();
+  const catalog = new Map<
+    string,
+    import("./fixture-rehearsal-catalogue.js").FixtureRehearsedSeries[]
+  >();
+  let readable = true;
+  let writable = true;
+  let observed = [0, 1, 3, 5];
+  const series = {
+    read: vi.fn((namespace: string) =>
+      readable ? (catalog.get(namespace) ?? []) : null,
+    ),
+    record: vi.fn(
+      (
+        namespace: string,
+        rows: ReadonlyArray<
+          import("./fixture-rehearsal-catalogue.js").FixtureRehearsedSeries
+        >,
+      ) => {
+        if (!writable) return "unavailable" as const;
+        if (catalog.has(namespace)) return "duplicate" as const;
+        catalog.set(namespace, [...rows]);
+        return "recorded" as const;
+      },
+    ),
+  };
+  const lookup = async () => [
+    {
+      tvdbId: 912,
+      title: "Test Balises",
+      seasons: observed.map((seasonNumber) => ({ seasonNumber })),
+    },
+  ];
+  const web = createPrivateArrDraftAddition(f.options, lookup, {
+    series,
+    read: () => [],
+    record: () => "unavailable",
+  });
+  const permission = f.permission;
+  const source = { source: draftId, kind: "sonarr" };
+  const query = { title: "Balises" };
+  const page = await web.discovery?.search(
+    "admin",
+    { ...source, ...query },
+    permission,
+  );
+  if (page?.state !== "observed") throw new Error("Missing test search");
+  const selection = {
+    ...source,
+    query,
+    searchId: page.searchId,
+    selected: page.candidates[0],
+    intent: {
+      kind: "sonarr",
+      mode: "manual-later",
+      seasons: { mode: "latest", count: 2, includeSpecials: false },
+      futureSeasons: false,
+    },
+    profile: { id: 5, name: "Profil privé" },
+    folder: { id: 6, path: "/test" },
+  };
+  const read = (actor = "admin") =>
+    web.seriesRehearsalRead(actor, source, permission);
+  const review = (input = selection) =>
+    web.seriesRehearsal(
+      "admin",
+      { stage: "review", selection: input },
+      permission,
+      "session-1",
+    );
+  expect(
+    await f.review.seriesRehearsalRead("admin", source, permission),
+  ).toBeNull();
+  expect(await web.seriesRehearsalRead("admin", {}, permission)).toBeNull();
+  expect(await web.seriesRehearsal("admin", {}, permission, "")).toBeNull();
+  expect(await read()).toMatchObject({ rows: [] });
+  readable = false;
+  expect(await read()).toBeNull();
+  expect(await review()).toMatchObject({ state: "series-unavailable" });
+  readable = true;
+  expect(
+    await review({
+      ...selection,
+      intent: {
+        ...selection.intent,
+        seasons: {
+          ...selection.intent.seasons,
+          count: 4,
+        },
+      },
+    }),
+  ).toMatchObject({ state: "series-not-ready" });
+  const checked = await review();
+  if (checked?.state !== "series-review")
+    throw new Error("Missing review proof");
+  expect(checked.row.seasons).toEqual([3, 5]);
+  const command = {
+    stage: "record",
+    confirmed: true,
+    selection,
+    proof: checked.proof,
+  };
+  const place = (session = "session-1") =>
+    web.seriesRehearsal("admin", command, permission, session);
+  expect(await place("session-2")).toMatchObject({ state: "series-stale" });
+  expect(series.record).not.toHaveBeenCalled();
+  writable = false;
+  expect(await place()).toMatchObject({ state: "series-unavailable" });
+  writable = true;
+  expect(await place()).toMatchObject({
+    state: "series-recorded",
+    row: checked.row,
+  });
+  expect(await place()).toMatchObject({ state: "series-duplicate" });
+  expect(await review()).toMatchObject({ state: "series-duplicate" });
+  observed = [0, 1, 3, 5, 6];
+  expect(await read()).toMatchObject({ rows: [{ seasons: [3, 5] }] });
+  expect(await read("another-account")).toMatchObject({ rows: [] });
+  f.mutate();
+  expect(await read()).toMatchObject({ rows: [] });
+  expect(await place()).toMatchObject({ state: "series-not-ready" });
+  permission.stillSignedIn.mockResolvedValue(false);
+  expect(await read()).toBeNull();
+  expect(await place()).toBeNull();
+});

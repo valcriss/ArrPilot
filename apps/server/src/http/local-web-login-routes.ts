@@ -1,4 +1,8 @@
 import {
+  fixtureSeriesRehearsalRead,
+  fixtureSeriesRehearsalRequest,
+} from "../application/fixture-series-rehearsal.js";
+import {
   fixtureMovieCollectionInput,
   fixtureMovieCollectionRecordInput,
 } from "../application/fixture-movie-collection.js";
@@ -317,6 +321,14 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("movieCollectionRecord"),
     input: fixtureMovieCollectionRecordInput,
+  }),
+  z.strictObject({
+    kind: z.literal("seriesRehearsalRead"),
+    input: fixtureSeriesRehearsalRead,
+  }),
+  z.strictObject({
+    kind: z.literal("seriesRehearsal"),
+    input: fixtureSeriesRehearsalRequest,
   }),
   z.strictObject({
     kind: z.literal("titleDestination"),
@@ -1661,53 +1673,61 @@ export function createLocalWebLoginRoutes(
                   ])
                 : operation === "titleDestination" ||
                     operation === "movieCollection" ||
-                    operation === "movieCollectionRecord"
+                    operation === "movieCollectionRecord" ||
+                    operation === "seriesRehearsal"
                   ? AbortSignal.any([stop.signal, AbortSignal.timeout(13000)])
                   : stop.signal,
             stillSignedIn,
           };
           const result =
-            operation === "rehearseTitleBatch"
-              ? ((await privateDraftAddition.rehearseBatch?.(
+            operation === "seriesRehearsal"
+              ? await privateDraftAddition.seriesRehearsal(
                   session.userId,
                   input.value.input,
                   permission,
-                )) ?? null)
-              : operation === "titleBatch"
-                ? ((await privateDraftAddition.batch?.(
+                  csrf,
+                )
+              : operation === "rehearseTitleBatch"
+                ? ((await privateDraftAddition.rehearseBatch?.(
                     session.userId,
                     input.value.input,
                     permission,
                   )) ?? null)
-                : operation === "titleSearch" ||
-                    operation === "titlePreview" ||
-                    operation === "titlePage" ||
-                    operation === "titleDetail" ||
-                    operation === "titlePresence" ||
-                    operation === "titleDestination" ||
-                    operation === "movieCollection" ||
-                    operation === "movieCollectionRecord"
-                  ? ((await privateDraftAddition.discovery?.[
-                      operation === "titleSearch"
-                        ? "search"
-                        : operation === "titlePage"
-                          ? "page"
-                          : operation === "titleDetail"
-                            ? "detail"
-                            : operation === "titlePresence"
-                              ? "presence"
-                              : operation === "titleDestination"
-                                ? "destination"
-                                : operation === "movieCollection" ||
-                                    operation === "movieCollectionRecord"
-                                  ? "movieCollection"
-                                  : "preview"
-                    ](session.userId, input.value.input, permission)) ?? null)
-                  : await privateDraftAddition[operation](
+                : operation === "titleBatch"
+                  ? ((await privateDraftAddition.batch?.(
                       session.userId,
                       input.value.input,
                       permission,
-                    );
+                    )) ?? null)
+                  : operation === "titleSearch" ||
+                      operation === "titlePreview" ||
+                      operation === "titlePage" ||
+                      operation === "titleDetail" ||
+                      operation === "titlePresence" ||
+                      operation === "titleDestination" ||
+                      operation === "movieCollection" ||
+                      operation === "movieCollectionRecord"
+                    ? ((await privateDraftAddition.discovery?.[
+                        operation === "titleSearch"
+                          ? "search"
+                          : operation === "titlePage"
+                            ? "page"
+                            : operation === "titleDetail"
+                              ? "detail"
+                              : operation === "titlePresence"
+                                ? "presence"
+                                : operation === "titleDestination"
+                                  ? "destination"
+                                  : operation === "movieCollection" ||
+                                      operation === "movieCollectionRecord"
+                                    ? "movieCollection"
+                                    : "preview"
+                      ](session.userId, input.value.input, permission)) ?? null)
+                    : await privateDraftAddition[operation](
+                        session.userId,
+                        input.value.input,
+                        permission,
+                      );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);
           return result === null

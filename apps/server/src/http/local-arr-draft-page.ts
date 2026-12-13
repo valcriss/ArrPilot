@@ -117,6 +117,47 @@ const referenceCopy = {
   },
 };
 
+const seriesRehearsalCopy = {
+  fr: {
+    title: "Catalogue de séries de recette",
+    empty: "Aucune série enregistrée en recette.",
+    refresh: "Relire les séries de recette",
+    review: "Vérifier l’inscription en recette",
+    confirm: "Confirmer cette inscription de recette",
+    record: "Inscrire la série en recette",
+    recorded: "Série inscrite en recette. Sonarr n’a pas été modifié.",
+    duplicate: "Cette série est déjà inscrite en recette.",
+    stale: "Le choix ou la source a changé. Vérifie de nouveau le parcours.",
+    notReady:
+      "Impossible de vérifier le périmètre ou la destination. Rien n’a été inscrit.",
+    all: "Toutes les saisons observées",
+    latest: "Saisons récentes observées",
+    futureYes: "Saisons futures : souhaitées (non appliqué)",
+    futureNo: "Saisons futures : exclues",
+    searchYes: "Recherche initiale : souhaitée (non lancée)",
+    searchNo: "Sans recherche initiale",
+  },
+  en: {
+    title: "Series rehearsal catalogue",
+    empty: "No series recorded in rehearsal.",
+    refresh: "Reload rehearsed series",
+    review: "Review rehearsal registration",
+    confirm: "Confirm this rehearsal registration",
+    record: "Record series in rehearsal",
+    recorded: "Series recorded in rehearsal. Sonarr was not changed.",
+    duplicate: "This series is already recorded in rehearsal.",
+    stale: "The selection or source changed. Review it again.",
+    notReady:
+      "The scope or destination could not be verified. Nothing was recorded.",
+    all: "All observed seasons",
+    latest: "Recent observed seasons",
+    futureYes: "Future seasons: requested (not applied)",
+    futureNo: "Future seasons: excluded",
+    searchYes: "Initial search: requested (not run)",
+    searchNo: "No initial search",
+  },
+};
+
 const privateCatalogueCopy = {
   fr: {
     title: "Rechercher une copie dans le catalogue",
@@ -1389,7 +1430,108 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   let checkRevision = 0;
   let detailRevision = 0;
   const clearDetail = () => { detailRevision++; detailPanel?.replaceChildren(); };
-  const clearCheck = () => { checkRevision++; check.textContent = ""; };
+  const rehearsedSeries = discover && source.kind === "sonarr"
+    ? document.createElement("section") : null;
+  const seriesAction = rehearsedSeries ? document.createElement("div") : null;
+  const seriesCopy = ${JSON.stringify(seriesRehearsalCopy)}[locale];
+  rehearsedSeries?.setAttribute("aria-label", seriesCopy.title);
+  let seriesAvailable = false;
+  let seriesReadRevision = 0;
+  let seriesRecording = false;
+  function showSeries(row) {
+    return row.title + " · TVDB " + row.tvdbId + " · " +
+      row.profile.name + " · " + row.folder.path + " · " +
+      seriesCopy[row.selection] + " : " + row.seasons.join(", ") + " · " +
+      (row.futureSeasons ? seriesCopy.futureYes : seriesCopy.futureNo) + " · " +
+      (row.initialSearch ? seriesCopy.searchYes : seriesCopy.searchNo);
+  }
+  async function loadRehearsedSeries() {
+    if (!rehearsedSeries) return;
+    const generation = ++seriesReadRevision;
+    try {
+      const response = await request("seriesRehearsalRead", source);
+      const report = response.ok ? await response.json() : null;
+      if (!rehearsedSeries.isConnected || generation !== seriesReadRevision) return;
+      if (report?.state !== "series-catalogue") throw new Error();
+      const heading = document.createElement("h4");
+      heading.textContent = seriesCopy.title;
+      const refresh = document.createElement("button");
+      refresh.type = "button";
+      refresh.textContent = seriesCopy.refresh;
+      refresh.addEventListener("click", loadRehearsedSeries);
+      const items = document.createElement("ul");
+      for (const row of report.rows) {
+        const item = document.createElement("li");
+        item.textContent = showSeries(row);
+        items.append(item);
+      }
+      const empty = document.createElement("p");
+      empty.textContent = seriesCopy.empty;
+      rehearsedSeries.replaceChildren(heading, refresh, report.rows.length ? items : empty);
+      seriesAvailable = true;
+    } catch {
+      if (generation === seriesReadRevision) {
+        rehearsedSeries.replaceChildren();
+        seriesAction?.replaceChildren();
+        seriesAvailable = false;
+      }
+    }
+  }
+  function showSeriesReview(input, generation) {
+    if (!seriesAvailable || !seriesAction || !input.intent?.seasons ||
+        !["all", "latest"].includes(input.intent.seasons.mode)) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = seriesCopy.review;
+    const active = () => seriesAction.isConnected && generation === checkRevision;
+    const describe = (result) => result?.state === "series-duplicate" ? seriesCopy.duplicate
+      : result?.state === "series-stale" ? seriesCopy.stale : seriesCopy.notReady;
+    async function perform(command) {
+      try {
+        const response = await request("seriesRehearsal", { ...command, selection: input });
+        return response.ok ? await response.json() : null;
+      } catch {
+        return null;
+      }
+    }
+    button.addEventListener("click", async () => {
+      if (!active() || button.disabled || seriesRecording) return;
+      button.disabled = true;
+      const observed = await perform({ stage: "review" });
+      if (!active()) return;
+      const summary = document.createElement("p");
+      summary.setAttribute("role", "status");
+      if (observed?.state !== "series-review") {
+        summary.textContent = describe(observed);
+        seriesAction.replaceChildren(summary);
+        return;
+      }
+      summary.textContent = showSeries(observed.row);
+      const label = document.createElement("label");
+      const confirm = document.createElement("input");
+      confirm.type = "checkbox";
+      label.append(confirm, " " + seriesCopy.confirm);
+      const record = document.createElement("button");
+      record.type = "button";
+      record.textContent = seriesCopy.record;
+      record.disabled = true;
+      confirm.addEventListener("change", () => { record.disabled = !confirm.checked; });
+      record.addEventListener("click", async () => {
+        if (!active() || !confirm.checked || seriesRecording) return;
+        seriesRecording = confirm.disabled = record.disabled = true;
+        const result = await perform({ stage: "record", confirmed: true, proof: observed.proof });
+        seriesRecording = false;
+        if (result?.state === "series-recorded") void loadRehearsedSeries();
+        if (!active()) return;
+        summary.textContent = result?.state === "series-recorded"
+          ? seriesCopy.recorded : describe(result);
+        seriesAction.replaceChildren(summary);
+      });
+      seriesAction.replaceChildren(summary, label, record);
+    });
+    seriesAction.replaceChildren(button);
+  }
+  const clearCheck = () => { checkRevision++; check.textContent = ""; seriesAction?.replaceChildren(); };
   const intent = discover ? makeFixtureIntentControls(source.kind, locale, clearCheck, copy.choose) : null;
   function sync() {
     button.disabled = query.value.trim().length < 2 || !year.validity.valid;
@@ -1424,7 +1566,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   year.addEventListener("input", reset);
   choices.addEventListener("change", () => { clearCheck(); clearDetail(); sync(); });
   selection.addEventListener("change", (event) => {
-    if (detailPanel?.contains(event.target)) return;
+    if (detailPanel?.contains(event.target) || seriesAction?.contains(event.target)) return;
     clearCheck(); clearDetail(); sync();
   });
   button.addEventListener("click", async () => {
@@ -2068,6 +2210,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     const input = selectedInput();
     if (!input) return;
     const previewRevision = ++checkRevision;
+    seriesAction?.replaceChildren();
     selection.disabled = true;
     check.textContent = copy.loading;
     try {
@@ -2088,6 +2231,8 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
         (source.kind === "sonarr" ? " " + (media.seasons === null ? cat.unseen :
           media.seasons.length ? cat.seasons + media.seasons.join(", ") : cat.noSeasons) : "") +
         (intent && report.intent ? " " + intent.describe(report.intent) : "");
+      if (report.intent?.state === "described" && report.intent.numbers?.length)
+        showSeriesReview(input, previewRevision);
     } catch {
       if (previewRevision === checkRevision) check.textContent = cat.unavailable;
     } finally {
@@ -2109,7 +2254,9 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   panel.append(review);
   if (add) panel.append(add);
   panel.append(check);
+  if (seriesAction && rehearsedSeries) panel.append(seriesAction, rehearsedSeries);
   selection.append(panel);
+  if (rehearsedSeries) void loadRehearsedSeries();
   sync();
 }
 

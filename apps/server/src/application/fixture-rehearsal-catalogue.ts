@@ -11,19 +11,49 @@ export const fixtureRehearsedFilm = z.strictObject({
   folder: fixtureDestinationChoiceSchema.shape.folder,
 });
 
-export const maxFixtureRehearsedFilms = 64;
+export const fixtureRehearsedSeries = fixtureRehearsedFilm
+  .omit({ tmdbId: true, collectionId: true })
+  .extend({
+    tvdbId: z.int().positive().max(2_147_483_647),
+    selection: z.enum(["all", "latest"]),
+    seasons: z
+      .array(z.int().min(0).max(9999))
+      .min(1)
+      .max(128)
+      .refine((numbers) =>
+        numbers.every(
+          (number, index) => index === 0 || number > (numbers[index - 1] ?? -1),
+        ),
+      ),
+    futureSeasons: z.boolean(),
+    monitored: z.boolean(),
+    initialSearch: z.boolean(),
+  });
+
+export type FixtureRehearsedSeries = z.infer<typeof fixtureRehearsedSeries>;
+
+export const maxFixtureRehearsedRows = 64;
 export const fixtureRehearsalRows = z
   .array(fixtureRehearsedFilm)
-  .max(maxFixtureRehearsedFilms);
+  .max(maxFixtureRehearsedRows);
 export type FixtureRehearsedFilm = z.infer<typeof fixtureRehearsedFilm>;
 
-export type FixtureRehearsalCatalogue = {
-  read(namespace: string): FixtureRehearsedFilm[] | null;
+export const fixtureRehearsedSeriesRows = z
+  .array(fixtureRehearsedSeries)
+  .max(maxFixtureRehearsedRows);
+
+type FixtureRehearsalStore<Row> = {
+  read(namespace: string): Row[] | null;
   record(
     namespace: string,
-    rows: readonly FixtureRehearsedFilm[],
+    rows: readonly Row[],
   ): "recorded" | "duplicate" | "unavailable";
 };
+
+export type FixtureRehearsalCatalogue =
+  FixtureRehearsalStore<FixtureRehearsedFilm> & {
+    series?: FixtureRehearsalStore<FixtureRehearsedSeries>;
+  };
 
 /** Same authenticated account and approved revision across transports.
  * No token, key, URL, or user ID stored in the catalogue. */

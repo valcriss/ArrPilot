@@ -600,6 +600,10 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const rehearsalCatalogue = {
     read: (scope) => catalogue.read(scope),
     record: (...args) => catalogue.record(...args),
+    series: {
+      read: (...args) => catalogue.series.read(...args),
+      record: (...args) => catalogue.series.record(...args),
+    },
   };
   const scopedOptions = { approval, store: lease, openEnvelope: vault.open };
   const scoped = createLocalMcpPrivateArrFixtureScope(scopedOptions, [
@@ -876,6 +880,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const pageTool = "page_disposable_arr_title_search";
   const detailTool = "read_disposable_arr_title_detail";
   const presenceTool = "compare_disposable_arr_title_presence";
+  const seriesRehearsalTool = "read_disposable_arr_series_rehearsal";
   const collectionTool = "preview_disposable_arr_movie_collection";
   const destinationTool = "prepare_disposable_arr_title_on_destination";
   const titleBatchTool = "preview_disposable_arr_title_batch";
@@ -892,6 +897,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       pageTool,
       detailTool,
       presenceTool,
+      seriesRehearsalTool,
       collectionTool,
       destinationTool,
       discoveryPreviewTool,
@@ -1980,9 +1986,128 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       folder: { id: 9, path: "/test-films" },
     },
   ]);
+  assert.deepEqual(
+    (await readReview("seriesRehearsalRead", privateSource)).rows,
+    [],
+  );
+  const firstObservation = fixtureMetadata[0];
+  fixtureMetadata[0] = {
+    ...firstObservation,
+    seasons: [0, 1, 3, 5].map((seasonNumber) => ({ seasonNumber })),
+  };
+  const pageForRehearsal = await readReview("titleSearch", discoveryInput);
+  assert.equal(pageForRehearsal.state, "observed");
+  const selectedForRehearsal = {
+    ...titleSelection,
+    searchId: pageForRehearsal.searchId,
+    selected: pageForRehearsal.candidates[0],
+  };
+  assert.equal(
+    (
+      await readReview("seriesRehearsal", {
+        stage: "review",
+        selection: selectedForRehearsal,
+      })
+    ).state,
+    "series-not-ready",
+    "a native duplicate cannot be recorded",
+  );
+  rows = [];
+  const reviewAll = await readReview("seriesRehearsal", {
+    stage: "review",
+    selection: selectedForRehearsal,
+  });
+  assert.equal(reviewAll.state, "series-review");
+  assert.deepEqual(reviewAll.row.seasons, [1, 3, 5]);
+  const latest = {
+    ...selectedForRehearsal,
+    intent: {
+      ...selectedForRehearsal.intent,
+      seasons: { mode: "latest", count: 2, includeSpecials: false },
+    },
+  };
+  const reviewLatest = await readReview("seriesRehearsal", {
+    stage: "review",
+    selection: latest,
+  });
+  assert.equal(reviewLatest.state, "series-review");
+  assert.deepEqual(reviewLatest.row.seasons, [3, 5]);
+  const confirmSeries = {
+    stage: "record",
+    selection: latest,
+    confirmed: true,
+    proof: reviewLatest.proof,
+  };
+  assert.equal(
+    (
+      await call(review, seriesRehearsalTool, {
+        ...privateSource,
+        ...confirmSeries,
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(
+    (await call(secondMcp, seriesRehearsalTool, privateSource)).isError,
+    true,
+  );
+  await readReview(
+    "seriesRehearsal",
+    { ...confirmSeries, confirmed: false },
+    400,
+  );
+  assert.equal(
+    (
+      await readReview("seriesRehearsal", {
+        ...confirmSeries,
+        proof: reviewAll.proof,
+      })
+    ).state,
+    "series-stale",
+  );
+  const previousProfile = sonarrProfile;
+  sonarrProfile = "Profil changé pendant la confirmation";
+  assert.equal(
+    (await readReview("seriesRehearsal", confirmSeries)).state,
+    "series-not-ready",
+  );
+  sonarrProfile = previousProfile;
+  const storedSeries = await readReview("seriesRehearsal", confirmSeries);
+  assert.equal(storedSeries.state, "series-recorded");
+  assert.deepEqual(storedSeries.row, reviewLatest.row);
+  assert.equal(
+    (await readReview("seriesRehearsal", confirmSeries)).state,
+    "series-duplicate",
+  );
+  fixtureMetadata[0].seasons.push({ seasonNumber: 7 });
   rehearsalDb.close();
   rehearsalDb = new DatabaseSync(rehearsalFile);
   catalogue = createSqliteFixtureRehearsalCatalogue(rehearsalDb);
+  const seriesViaWeb = await readReview("seriesRehearsalRead", privateSource);
+  assert.deepEqual(seriesViaWeb.rows, [storedSeries.row]);
+  assert.deepEqual(
+    (await call(review, seriesRehearsalTool, privateSource)).structuredContent,
+    seriesViaWeb,
+  );
+  const newNativePage = await readReview("titleSearch", discoveryInput);
+  const currentSeries = await readReview("titlePreview", {
+    ...latest,
+    searchId: newNativePage.searchId,
+    selected: newNativePage.candidates[0],
+  });
+  assert.equal(currentSeries.registration.state, "not-observed");
+  assert.deepEqual(currentSeries.intent.numbers, [5, 7]);
+  ungrant(draft.id);
+  assert.equal(
+    (await call(review, seriesRehearsalTool, privateSource)).isError,
+    true,
+  );
+  assert.deepEqual(
+    await readReview("seriesRehearsalRead", privateSource),
+    seriesViaWeb,
+    "revoking the MCP source grant does not revoke the independent Web administrator session",
+  );
+  grant(draft.id);
   const storedViaWeb = await readReview("movieCollection", movieCollection);
   const storedViaMcp = (
     await call(secondMcp, collectionTool, mcpMovieCollection)
@@ -2020,6 +2145,11 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.equal(changed, "changed");
   assert.deepEqual(await readWeb(), { state: "draft-changed" });
   await readReview("addition", seriesChoice, 404);
+  await readReview("seriesRehearsalRead", privateSource, 404);
+  assert.equal(
+    (await call(review, seriesRehearsalTool, privateSource)).isError,
+    true,
+  );
   assert.equal((await call(review, previewTool, seriesChoice)).isError, true);
   assert.equal(hits.length, beforeChange);
   ungrant(draft.id);
