@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { fixtureDiscoveredTitle } from "./fixture-title-discovery.js";
 import {
+  fixtureTitleDetailInput,
   fixtureTitlePreviewInput,
   fixtureTitleSearchInput,
 } from "./fixture-title-discovery-preview.js";
@@ -15,6 +16,9 @@ export const fixtureTitlePagedSearchInput = fixtureTitleSearchInput.extend({
 export const fixtureTitlePageInput = source.extend({
   searchId: z.uuidv4(),
   page,
+});
+export const fixtureTitleSessionDetailInput = fixtureTitleDetailInput.extend({
+  searchId: z.uuidv4(),
 });
 export const fixtureTitleSessionPreviewInput = fixtureTitlePreviewInput.extend({
   searchId: z.uuidv4(),

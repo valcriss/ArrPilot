@@ -6,6 +6,7 @@ import {
 import {
   fixtureTitlePagedSearchInput,
   fixtureTitlePageInput,
+  fixtureTitleSessionDetailInput,
   fixtureTitleSessionPreviewInput,
 } from "./fixture-title-search-sessions.js";
 import type { DisposableTitleLookup } from "./private-arr-draft-inspection.js";
@@ -240,6 +241,22 @@ export function createLocalMcpPrivateArrAddition(
               signal,
               (actor, permission) =>
                 titleDiscovery.page(
+                  actor,
+                  query.data,
+                  permission,
+                  searchScope(auth, actor),
+                ),
+            );
+          },
+          detail(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const query = fixtureTitleSessionDetailInput.safeParse(input);
+            if (!query.success) return Promise.resolve(null);
+            return authorize(
+              auth,
+              query.data.source,
+              signal,
+              (actor, permission) =>
+                titleDiscovery.detail(
                   actor,
                   query.data,
                   permission,

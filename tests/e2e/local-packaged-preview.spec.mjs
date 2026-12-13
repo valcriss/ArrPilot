@@ -169,7 +169,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       service: "tvdb",
       id: 912,
       title: "Les Balises",
-      originalTitle: null,
+      originalTitle: "The Beacons",
       year: 2026,
       seasons: [0, 3],
     };
@@ -178,6 +178,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       id: 913,
       service: "tmdb",
       title: "Balises, le film",
+      originalTitle: null,
       seasons: null,
     };
     let readyForSimulation = false;
@@ -188,6 +189,37 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "titleDetail") {
+        const film = body.input.kind === "radarr";
+        expect(body.input).toEqual({
+          source: expect.any(String),
+          kind: film ? "radarr" : "sonarr",
+          searchId: "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
+          query: { title: "Balises", year: 2026 },
+          selected: film ? testMovie : testTitle,
+        });
+        await route.fulfill({
+          json: {
+            state: "selected",
+            mode: "fixture-only",
+            candidate: film ? testMovie : testTitle,
+            details: film
+              ? {
+                  synopsis: null,
+                  genres: [],
+                  status: "released",
+                  runtimeMinutes: 92,
+                }
+              : {
+                  synopsis: '<img src="https://example.invalid/balise">',
+                  genres: ["Drame"],
+                  status: "continuing",
+                  runtimeMinutes: 42,
+                },
+          },
+        });
+        return;
+      }
       if (body.kind === "titlePage") {
         expect(body.input.searchId).toBe(
           "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
@@ -528,8 +560,18 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await discovery
       .getByRole("combobox", { name: "Titre de test trouvé" })
       .selectOption({ label: "Les Balises (2026) · TVDB 912" });
+    await discovery
+      .getByRole("button", { name: "Voir la fiche du titre" })
+      .click();
+    const sheet = discovery.getByRole("region", { name: "Fiche de test" });
+    await expect(sheet.getByText("The Beacons")).toBeVisible();
+    await expect(sheet.getByText("42 min")).toBeVisible();
+    await expect(sheet.getByText("0, 3", { exact: true })).toBeVisible();
+    await expect(sheet.getByText(/<img src=/u)).toBeVisible();
+    await expect(sheet.locator("img")).toHaveCount(0);
     await discovery.getByRole("button", { name: "Page suivante" }).click();
     await expect(discovery.getByText("Page 2/2")).toBeVisible();
+    await expect(sheet).toBeEmpty();
     await expect(
       discovery.getByRole("option", {
         name: "Autres Balises (2026) · TVDB 914",
@@ -582,6 +624,15 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await movieDiscovery
       .getByRole("combobox", { name: "Titre de test trouvé" })
       .selectOption({ label: "Balises, le film (2026) · TMDB 913" });
+    await movieDiscovery
+      .getByRole("button", { name: "Voir la fiche du titre" })
+      .click();
+    const movieSheet = movieDiscovery.getByRole("region", {
+      name: "Fiche de test",
+    });
+    await expect(movieSheet.getByText("92 min")).toBeVisible();
+    await expect(movieSheet.getByText("Non renseigné")).toHaveCount(2);
+    await expect(movieSheet.getByText("Aucun genre indiqué")).toBeVisible();
     await movieDiscovery
       .getByRole("button", { name: "Ajouter ce titre au lot" })
       .click();

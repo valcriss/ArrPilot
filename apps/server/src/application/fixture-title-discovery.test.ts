@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  projectFixtureTitleDetail,
   projectFixtureTitleSearch,
   revalidateFixtureTitle,
 } from "./fixture-title-discovery.js";
@@ -126,5 +127,89 @@ describe("native-shaped title lookup fixture", () => {
       state: "unavailable",
     });
     expect(revalidateFixtureTitle(query, selected, films)).toBeNull();
+  });
+  it("keeps details separate from identity and omits unrequested metadata", () => {
+    const found = projectFixtureTitleSearch(query, films);
+    if (found?.state !== "observed") throw new Error("Missing observation");
+    const selected = found.candidates[0];
+    const evidence = films.map((film) => ({
+      ...film,
+      overview: film.tmdbId === 2 ? " Film synopsis " : "Another film",
+      genres: [" Thriller "],
+      runtime: 92,
+      status: "released",
+      images: [{ remoteUrl: "https://example.invalid/never-load" }],
+    }));
+    expect(projectFixtureTitleDetail(query, selected, evidence)).toEqual({
+      state: "selected",
+      candidate: selected,
+      details: {
+        synopsis: "Film synopsis",
+        genres: ["Thriller"],
+        status: "released",
+        runtimeMinutes: 92,
+      },
+    });
+    expect(
+      projectFixtureTitleDetail(query, selected, [...evidence, evidence[2]]),
+    ).toEqual({ state: "conflict" });
+    expect(
+      projectFixtureTitleDetail(
+        query,
+        selected,
+        evidence.filter(({ tmdbId }) => tmdbId !== 2),
+      ),
+    ).toEqual({ state: "changed" });
+    expect(projectFixtureTitleDetail(query, selected, null)).toEqual({
+      state: "unavailable",
+    });
+    expect(projectFixtureTitleDetail(query, null, evidence)).toBeNull();
+  });
+
+  it("reports missing or out-of-bounds fields separately from known empty genres", () => {
+    const q = { kind: "sonarr", title: "Test" };
+    const source = [{ title: "Test", tvdbId: 90 }];
+    const found = projectFixtureTitleSearch(q, source);
+    if (found?.state !== "observed") throw new Error("Missing observation");
+    expect(
+      projectFixtureTitleDetail(q, found.candidates[0], source),
+    ).toMatchObject({
+      state: "selected",
+      details: {
+        synopsis: null,
+        genres: null,
+        status: null,
+        runtimeMinutes: null,
+      },
+    });
+    expect(
+      projectFixtureTitleDetail(q, found.candidates[0], [
+        {
+          ...source[0],
+          overview: "z".repeat(2049),
+          genres: [],
+          status: "unrecognized",
+          runtime: 0,
+        },
+      ]),
+    ).toMatchObject({
+      state: "selected",
+      details: {
+        synopsis: null,
+        genres: [],
+        status: null,
+        runtimeMinutes: null,
+      },
+    });
+  });
+  it("limits the synopsis to 500 characters without splitting non-BMP characters", () => {
+    const found = projectFixtureTitleSearch(query, films);
+    if (found?.state !== "observed") throw new Error("Missing observation");
+    const film = { ...films[2], overview: "😀".repeat(501) };
+    expect(
+      projectFixtureTitleDetail(query, found.candidates[0], [film]),
+    ).toMatchObject({
+      details: { synopsis: "😀".repeat(499) + "…" },
+    });
   });
 });

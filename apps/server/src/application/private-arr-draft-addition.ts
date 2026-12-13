@@ -2,6 +2,7 @@ import {
   createFixtureTitleSearchSessions,
   fixtureTitlePagedSearchInput,
   fixtureTitlePageInput,
+  fixtureTitleSessionDetailInput,
   fixtureTitleSessionPreviewInput,
 } from "./fixture-title-search-sessions.js";
 import { createFixtureTitleBatchRehearsal } from "./fixture-title-batch-rehearsal.js";
@@ -9,7 +10,11 @@ import {
   createFixtureTitleBatchPreview,
   type FixtureTitleBatchChoice,
 } from "./fixture-title-discovery-batch.js";
-import { createFixtureTitleDiscoveryPreview } from "./fixture-title-discovery-preview.js";
+import { z } from "zod";
+import {
+  createFixtureTitleDiscoveryPreview,
+  fixtureTitleDetailInput,
+} from "./fixture-title-discovery-preview.js";
 import { createPrivateCatalogueSelection } from "./private-arr-catalogue-selection.js";
 import { createPrivateAdditionSimulation } from "./private-arr-draft-simulation.js";
 import { fixtureSourceReferencesSchema } from "./arr-default-references.js";
@@ -54,6 +59,31 @@ export function createPrivateArrDraftAddition(
   const revision = createPrivateArrDraftTitleRevision(options);
   const sessions = createFixtureTitleSearchSessions();
   type DiscoveryPermission = Parameters<typeof revision>[3];
+  async function withSelectedPage<
+    T,
+    C extends z.infer<typeof fixtureTitleDetailInput>,
+  >(
+    actor: string,
+    data: C & { searchId: string },
+    permission: DiscoveryPermission,
+    scope: string,
+    present: (choice: Omit<C, "searchId">) => Promise<T>,
+  ) {
+    const { searchId, ...choice } = data;
+    const { source, kind } = choice;
+    const rev = await revision(actor, source, kind, permission);
+    if (rev === null) return null;
+    const expired = { source, kind, state: "expired" as const };
+    const query = { source, kind, ...choice.query };
+    if (!sessions.canSelect(scope, rev, searchId, query, choice.selected))
+      return expired;
+    const result = await present(choice);
+    const current = await revision(actor, source, kind, permission);
+    if (current === null) return null;
+    return sessions.canSelect(scope, current, searchId, query, choice.selected)
+      ? result
+      : expired;
+  }
   async function previewPageSelection(
     actor: string,
     raw: unknown,
@@ -62,20 +92,9 @@ export function createPrivateArrDraftAddition(
   ) {
     const parsed = fixtureTitleSessionPreviewInput.safeParse(raw);
     if (!parsed.success || individual === undefined) return null;
-    const { searchId, ...choice } = parsed.data;
-    const { source, kind } = choice;
-    const rev = await revision(actor, source, kind, permission);
-    if (rev === null) return null;
-    const expired = { source, kind, state: "expired" as const };
-    const query = { source, kind, ...choice.query };
-    if (!sessions.canSelect(scope, rev, searchId, query, choice.selected))
-      return expired;
-    const result = await individual.preview(actor, choice, permission, true);
-    const current = await revision(actor, source, kind, permission);
-    if (current === null) return null;
-    return sessions.canSelect(scope, current, searchId, query, choice.selected)
-      ? result
-      : expired;
+    return withSelectedPage(actor, parsed.data, permission, scope, (choice) =>
+      individual.preview(actor, choice, permission, true),
+    );
   }
   const discovery = individual && {
     async search(
@@ -115,6 +134,18 @@ export function createPrivateArrDraftAddition(
       return rev === null ? null : sessions.page(scope, rev, parsed.data);
     },
     preview: previewPageSelection,
+    async detail(
+      actor: string,
+      raw: unknown,
+      permission: DiscoveryPermission,
+      scope = actor,
+    ) {
+      const parsed = fixtureTitleSessionDetailInput.safeParse(raw);
+      if (!parsed.success) return null;
+      return withSelectedPage(actor, parsed.data, permission, scope, (choice) =>
+        individual.detail(actor, choice, permission),
+      );
+    },
     async prepareBatchItem(
       actor: string,
       choice: FixtureTitleBatchChoice,

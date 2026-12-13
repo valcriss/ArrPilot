@@ -144,6 +144,26 @@ la source d’origine et des IDs uniques issus de sa liste. Une liste vide
 n’est pas une source indisponible et laisser les étiquettes de côté ne
 bloque pas le bilan. Aucun ajout ni création d’étiquette n’est effectué.
 
+## Vérifier la fiche d’un résultat Sonarr ou Radarr fictif
+
+Dans le banc de recette privé, sélectionne un résultat de la recherche
+et clique sur **Voir la fiche du titre**. Le profil de qualité et le dossier
+ne sont pas nécessaires pour consulter cette fiche. Elle montre l’identité
+exacte (titre, année et identifiant fournisseur), le titre original, le
+synopsis (500 caractères au plus), les genres, l’état, la durée et les
+saisons connues pour une série lorsqu’ils sont fournis. « Non
+renseigné » n’est pas une valeur déduite ; une liste de genres vide affiche
+« Aucun genre indiqué ». Le synopsis est rendu en texte, sans poster ni lien.
+
+En MCP local, appelle `read_disposable_arr_title_detail` avec la source,
+le type d’instance, la recherche d’origine (`query`), son `searchId` et le
+candidat exact renvoyé sur une page déjà consultée. Le résultat
+`fixture-only` représente uniquement le banc isolé, et les champs
+non renseignés valent `null`. La session, les droits et l’identité sont
+revérifiés ; une sélection périmée ou modifiée ne bascule pas sur un
+autre titre. Aucun appel à un fournisseur, accès à une image distante
+ou changement d’état Arr n’a lieu.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse
