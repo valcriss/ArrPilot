@@ -1,3 +1,4 @@
+import type { checkLocalFixtureMcpConnection } from "../application/local-mcp-connection-check.js";
 import type { createLocalFixtureConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
 import type { createLocalFixtureOAuthGrants } from "../application/local-mcp-oauth-grants.js";
 import {
@@ -157,6 +158,7 @@ type Login = Pick<
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
 const status = "/api/v1/demo/session";
+const mcpConnectionCheckPath = "/api/v1/demo/mcp/connection-check";
 const oauthConsentPath = "/api/v1/demo/mcp/oauth-consent";
 const consentHandle = /^[a-f0-9]{32}$/u;
 const oauthConsentDecision = z.discriminatedUnion("kind", [
@@ -425,6 +427,9 @@ export function createLocalWebLoginRoutes(
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
+    checkMcpConnection?: () => ReturnType<
+      typeof checkLocalFixtureMcpConnection
+    >;
     oauthConsent?: Pick<
       ReturnType<typeof createLocalFixtureConsentRequests>,
       "preview" | "decide"
@@ -585,6 +590,7 @@ export function createLocalWebLoginRoutes(
     resolveSession,
     oauthGrants,
     oauthConsent,
+    checkMcpConnection,
     readInstallationDiagnostics,
     readSeries,
     readMovies,
@@ -702,6 +708,7 @@ export function createLocalWebLoginRoutes(
           .update(token, "utf8")
           .digest("base64url");
   let probeRunning = false;
+  let mcpCheckRunning = false;
   const csrfFor = (token: string) =>
     csrfKey === null
       ? null
@@ -729,6 +736,25 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (request.url === mcpConnectionCheckPath && checkMcpConnection) {
+        if (request.method !== "GET") return reply(response, 405);
+        const token = cookies.read("session", request.rawHeaders);
+        if (!token) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (!session) return reply(response, 401);
+        if (mcpCheckRunning) return reply(response, 503);
+        mcpCheckRunning = true;
+        try {
+          const report = await checkMcpConnection();
+          if ((await resolveSession(token))?.userId !== session.userId)
+            return reply(response, 401);
+          return reply(response, 200, undefined, report);
+        } catch {
+          return reply(response, 503);
+        } finally {
+          mcpCheckRunning = false;
+        }
+      }
       if (
         request.url?.startsWith(oauthConsentPath + "/") &&
         oauthConsent &&

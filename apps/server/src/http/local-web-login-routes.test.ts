@@ -1050,3 +1050,84 @@ test("the opt-in publication transport only accepts session-bound fixture action
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("the opt-in MCP check is private, bounded to one probe, and discards results after logout", async () => {
+  let signedIn = true;
+  let enabled = false;
+  let fail = false;
+  let start!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const report = {
+    environment: "local_fixture",
+    realHost: "not_tested",
+    results: [],
+  } as const;
+  const run = vi.fn(async () => {
+    if (fail) throw new Error("private diagnostic detail");
+    start();
+    await gate;
+    return { ...report, results: [] };
+  });
+  const noop = vi.fn(async () => null);
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res));
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing test socket");
+    const makeRoutes = () =>
+      createLocalWebLoginRoutes({
+        port: address.port,
+        login: {
+          beginBrowser: noop,
+          completeBrowser: noop,
+          cancelBrowser: async () => {},
+        },
+        resolveSession: async (token) =>
+          signedIn && token === session ? { userId: "owner" } : null,
+        ...(enabled ? { checkMcpConnection: run } : {}),
+      });
+    routes = makeRoutes();
+    const url =
+      "http://127.0.0.1:" + address.port + "/api/v1/demo/mcp/connection-check";
+    const headers = { cookie: "arrpilot-dev-session=" + session };
+    expect((await fetch(url, { headers })).status).toBe(404);
+    enabled = true;
+    routes = makeRoutes();
+    expect((await fetch(url, { headers, method: "POST" })).status).toBe(405);
+    expect((await fetch(url)).status).toBe(401);
+    expect(run).not.toHaveBeenCalled();
+    const pending = fetch(url, { headers });
+    await started;
+    expect((await fetch(url, { headers })).status).toBe(503);
+    expect(run).toHaveBeenCalledTimes(1);
+    signedIn = false;
+    release();
+    expect((await pending).status).toBe(401);
+    expect((await fetch(url, { headers })).status).toBe(401);
+    signedIn = true;
+    const recovered = await fetch(url, { headers });
+    expect(recovered.status).toBe(200);
+    expect(recovered.headers.get("cache-control")).toContain("no-store");
+    expect(await recovered.json()).toEqual(report);
+    fail = true;
+    const unavailable = await fetch(url, { headers });
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.text()).not.toContain("private diagnostic detail");
+  } finally {
+    release();
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  }
+});

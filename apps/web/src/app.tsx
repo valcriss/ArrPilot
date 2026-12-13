@@ -1,3 +1,4 @@
+import { DemoMcpConnectionCheck } from "./demo-mcp-connection-check";
 import {
   demoMixedMonitoringItemKey,
   maxDemoSeriesReviewBatch,
@@ -132,7 +133,12 @@ function McpPanel({
       {consent && (
         <DemoOAuthConsentPanel key={consent} handle={consent} t={t} />
       )}
-      {oauthFixture && <DemoOAuthGrantsPanel t={t} />}
+      {oauthFixture && (
+        <>
+          <DemoMcpConnectionCheck t={t} />
+          <DemoOAuthGrantsPanel t={t} />
+        </>
+      )}
       <McpSelectionPanel t={t} />
     </>
   );

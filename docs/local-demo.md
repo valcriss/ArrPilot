@@ -1032,3 +1032,12 @@ le nouveau jeton d’accès continue à lire uniquement les sources approuvées,
 qu’un jeton de renouvellement retiré ou déjà remplacé est refusé et que
 l’autre compte conserve son accès. Le Web interactif affiche le choix avec
 une demande fictive ; c’est le banc d’intégration qui utilise le fournisseur.
+
+Dans **Connexion MCP**, le bouton **Lancer la vérification locale** vérifie
+la découverte du document de métadonnées de la ressource, le refus d’une
+lecture sans jeton, puis la lecture d’un catalogue fictif via le SDK MCP.
+Chaque étape est marquée vérifiée, en échec ou non exécutée si une étape
+préalable a échoué. Le bouton n’apparaît que dans la démo OAuth et le
+rapport exige une session. Le serveur ne reçoit pas d’URL à vérifier et
+n’ouvre aucune connexion réseau pour ce rapport. Il n’atteste ni une
+connexion à Claude ou ChatGPT, ni la configuration d’un proxy HTTPS public.

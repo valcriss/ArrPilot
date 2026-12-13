@@ -369,6 +369,19 @@ export default {
   demoConsentTitle: "Authorize a demo MCP client",
   demoConsentNote:
     "This client requests read access. Choose which sources to share.",
+  demoMcpCheckTitle: "Local MCP connection check",
+  demoMcpCheckNotice:
+    "Sample data only. This check does not test Claude, ChatGPT or public HTTPS.",
+  demoMcpCheckRun: "Run the local check",
+  demoMcpCheckUnavailable:
+    "Check unavailable. Try again from an active session.",
+  demoMcpCheckDiscovery: "Resource metadata discovery",
+  demoMcpCheckProtected: "Unauthenticated read refused",
+  demoMcpCheckCatalogue: "Sample catalogue read through the MCP SDK",
+  demoMcpCheckPassed: "Passed",
+  demoMcpCheckFailed: "Failed",
+  demoMcpCheckSkipped: "Not run",
+  demoMcpCheckResults: "Local check results",
   demoConsentRenew: "Allow this demo connection to renew",
   demoConsentSources: "Sources to share",
   demoConsentApprove: "Authorize selected sources",
