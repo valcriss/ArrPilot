@@ -88,3 +88,83 @@ test("conceals inaccessible sources and distinguishes unavailable catalogue from
     await createFixtureAdditionPreview(async () => null)("observer", choice),
   ).toBeNull();
 });
+
+test("projects the optional mode only with confirmed references and a catalogue without a matching copy", async () => {
+  const film = { ...choice, intent: { kind: "radarr", mode: "manual-later" } };
+  const read = vi.fn(
+    async (): Promise<{
+      references: typeof evidence.references;
+      registration: typeof evidence.registration | null;
+    }> => evidence,
+  );
+  const preview = createFixtureAdditionPreview(read);
+  expect(await preview("owner", film)).toMatchObject({
+    intent: { state: "existing-unchanged" },
+  });
+  read.mockResolvedValueOnce({ ...evidence, registration: null });
+  expect(await preview("owner", film)).toMatchObject({
+    intent: { state: "registration-unconfirmed" },
+  });
+  const alternate = { ...film, candidate: { service: "tmdb", id: 402 } };
+  expect(
+    await preview("owner", { ...alternate, profile: { id: 11, name: "Old" } }),
+  ).toMatchObject({ intent: { state: "destination-unconfirmed" } });
+  expect(
+    fixtureAdditionPreviewSchema.parse(await preview("owner", alternate)),
+  ).toMatchObject({
+    intent: {
+      state: "described",
+      intent: { mode: "manual-later", monitored: true, initialSearch: false },
+    },
+  });
+  const calls = read.mock.calls.length;
+  expect(
+    await preview("owner", {
+      ...film,
+      intent: {
+        kind: "sonarr",
+        mode: "unmonitored",
+        seasons: null,
+        futureSeasons: false,
+      },
+    }),
+  ).toBeNull();
+  expect(read).toHaveBeenCalledTimes(calls);
+});
+
+test("uses the chosen series fixture's metadata, without borrowing an identically named series", async () => {
+  const sonarrSource = "sonarr-test";
+  const request = {
+    ...choice,
+    source: sonarrSource,
+    kind: "sonarr",
+    candidate: { service: "tvdb", id: 402 },
+    intent: {
+      kind: "sonarr",
+      mode: "monitor-only",
+      seasons: { mode: "latest", count: 2, includeSpecials: true },
+      futureSeasons: true,
+    },
+  };
+  const preview = createFixtureAdditionPreview(async () => ({
+    references: {
+      ...evidence.references,
+      source: sonarrSource,
+      kind: "sonarr",
+    },
+    registration: { source: sonarrSource, kind: "sonarr", rows: [] },
+  }));
+  expect(
+    fixtureAdditionPreviewSchema.parse(await preview("admin", request)),
+  ).toMatchObject({
+    intent: { state: "described", numbers: [0, 3, 5], futureSeasons: true },
+  });
+  expect(
+    await preview("admin", {
+      ...request,
+      candidate: { service: "tvdb", id: 401 },
+    }),
+  ).toMatchObject({
+    intent: { state: "scope-unresolved", reason: "unknown-season" },
+  });
+});

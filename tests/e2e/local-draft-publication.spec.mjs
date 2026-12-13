@@ -678,6 +678,141 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
         })
       ).result.isError,
     ).toBe(true);
+    const chooseIntent = (row) =>
+      referencePanel(row).getByRole("combobox", {
+        name: "Mode de surveillance (facultatif)",
+      });
+    await chooseIntent(radarrRow).selectOption("manual-later");
+    await addButton.click();
+    await expect(output).toContainText(
+      "Surveiller, recherche manuelle plus tard.",
+    );
+    await expect(output).toContainText("Rien n’a été lancé.");
+    const filmPlan = {
+      ...separateWork,
+      intent: { kind: "radarr", mode: "manual-later" },
+    };
+    await checkAddition(filmPlan, {
+      intent: {
+        kind: "radarr",
+        state: "described",
+        intent: { monitored: true, initialSearch: false },
+      },
+    });
+    await checkAddition(
+      { ...filmPlan, candidate: addChoice.candidate },
+      {
+        intent: { kind: "radarr", state: "existing-unchanged" },
+      },
+    );
+    await candidateField.selectOption({
+      label: "Film fictif (2025) · TMDB 401",
+    });
+    await expect(chooseIntent(radarrRow)).toHaveValue("");
+    await expect(output).toHaveText("");
+    expect(
+      (
+        await mcpAddition(demo.fixtureMcpToken, {
+          ...filmPlan,
+          intent: {
+            kind: "sonarr",
+            mode: "unmonitored",
+            seasons: null,
+            futureSeasons: false,
+          },
+        })
+      ).result.isError,
+    ).toBe(true);
+
+    const sonarrPanel = referencePanel(sonarrRow);
+    await sonarrPanel
+      .getByRole("combobox", { name: "Profils de qualité" })
+      .selectOption({ label: "Sonarr HD recette" });
+    await sonarrPanel
+      .getByRole("combobox", { name: "Dossiers racines" })
+      .selectOption({ label: "/demo/sonarr-recette" });
+    await sonarrPanel
+      .getByRole("combobox", { name: "Film ou série de test" })
+      .selectOption({ label: "Série fictive (2026) · TVDB 402" });
+    await chooseIntent(sonarrRow).selectOption("monitor-only");
+    const scope = sonarrPanel.getByRole("combobox", {
+      name: "Saisons à inclure",
+    });
+    const checkSonarr = sonarrPanel.getByRole("button", {
+      name: "Prévisualiser l’ajout",
+    });
+    const sonarrOutput = sonarrPanel.getByRole("status");
+    await scope.selectOption("latest");
+    await sonarrPanel
+      .getByRole("textbox", { name: "Nombre de saisons" })
+      .fill("2");
+    await sonarrPanel
+      .getByRole("checkbox", {
+        name: "Inclure les saisons futures dans le scénario",
+      })
+      .check();
+    await checkSonarr.click();
+    await expect(sonarrOutput).toContainText("Saisons retenues : S03, S05.");
+    await expect(sonarrOutput).toContainText(
+      "Saisons futures : intention seulement.",
+    );
+    const sonarrPlan = {
+      source: series.id,
+      kind: "sonarr",
+      profile: { id: 11, name: "Sonarr HD recette" },
+      folder: { id: 31, path: "/demo/sonarr-recette" },
+      candidate: { service: "tvdb", id: 402 },
+      intent: {
+        kind: "sonarr",
+        mode: "monitor-only",
+        seasons: { mode: "latest", count: 2, includeSpecials: false },
+        futureSeasons: true,
+      },
+    };
+    await checkAddition(
+      sonarrPlan,
+      {
+        intent: {
+          kind: "sonarr",
+          state: "described",
+          numbers: [3, 5],
+          futureSeasons: true,
+        },
+      },
+      sonarr,
+    );
+    await sonarrPanel
+      .getByRole("checkbox", { name: "Inclure les épisodes spéciaux (S00)" })
+      .check();
+    await checkSonarr.click();
+    await expect(sonarrOutput).toContainText(
+      "Saisons retenues : S00, S03, S05.",
+    );
+    await scope.selectOption("exact");
+    const exact = sonarrPanel.getByRole("textbox", {
+      name: "Numéros de saisons, séparés par des virgules",
+    });
+    await exact.fill("3,3");
+    await checkSonarr.click();
+    await expect(sonarrOutput).toContainText(
+      "Saisis un nombre valide ou des numéros distincts.",
+    );
+    await exact.fill("2");
+    await checkSonarr.click();
+    await expect(sonarrOutput).toContainText(
+      "Saison non connue dans le catalogue de test.",
+    );
+    await scope.selectOption("none");
+    await chooseIntent(sonarrRow).selectOption("monitor-and-search");
+    await checkSonarr.click();
+    await expect(sonarrOutput).toContainText(
+      "Choisis des saisons déjà connues ou un scénario futur sans recherche initiale.",
+    );
+    await chooseIntent(sonarrRow).selectOption("unmonitored");
+    await checkSonarr.click();
+    await expect(sonarrOutput).toContainText(
+      "Impossible de sélectionner des saisons sans surveillance.",
+    );
     for (const [scenario, state] of [
       ["registration-conflict", "conflicting"],
       ["registration-incomplete", "indeterminate"],
@@ -714,6 +849,9 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
     );
     await previewButton.click();
     await expect(output).toContainText("Référence modifiée depuis la lecture.");
+    await checkAddition(filmPlan, {
+      intent: { state: "destination-unconfirmed" },
+    });
     await checkAddition(addChoice, {
       registration: { state: "existing" },
       destination: { state: "needs-review", profile: { state: "changed" } },

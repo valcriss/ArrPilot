@@ -942,7 +942,7 @@ export function createDemoSeriesMcpHandler(
         "preview_demo_source_addition",
         {
           description:
-            "Preview a fixed fictional film (TMDB 401 or 402) or series (TVDB 401 or 402) on one selected HTTPS test source. Check the current profile, folder and registration. Never adds or searches.",
+            "Preview a fixed fictional film (TMDB 401 or 402) or series (TVDB 401 or 402) on one selected HTTPS test source. Check the current profile, folder and registration, and optionally describe monitoring and the exact season scope. Never adds, changes or searches.",
           inputSchema: fixtureAdditionChoiceSchema,
           outputSchema: fixtureAdditionPreviewSchema,
           annotations: {
