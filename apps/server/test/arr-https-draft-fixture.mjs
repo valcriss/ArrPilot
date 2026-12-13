@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import {
   createVerifiedArrFixtureCatalogue,
   createVerifiedArrFixtureReferences,
+  createVerifiedArrFixtureRegistration,
   createVerifiedArrStatus,
 } from "../dist/application/verified-arr-status.js";
 import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
@@ -19,7 +20,15 @@ const vendors = new Map([
       product: "Sonarr",
       version: "4.0.20.3014",
       path: "/api/v3/series",
-      rows: [{ id: 21, title: "Série fictive", year: 2024, monitored: true }],
+      rows: [
+        {
+          id: 21,
+          tvdbId: 401,
+          title: "Série fictive",
+          year: 2024,
+          monitored: true,
+        },
+      ],
     },
   ],
   [
@@ -31,6 +40,7 @@ const vendors = new Map([
       rows: [
         {
           id: 21,
+          tmdbId: 401,
           title: "Film fictif",
           year: 2025,
           monitored: true,
@@ -72,7 +82,18 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
           };
           break;
         case basePath + path:
-          payload = rows;
+          if (referenceScenario === "registration-refused")
+            return res.writeHead(503, headers).end();
+          payload =
+            referenceScenario === "registration-conflict"
+              ? [...rows, { ...rows[0], id: 22 }]
+              : referenceScenario === "registration-incomplete"
+                ? rows.map((row) => ({
+                    ...row,
+                    tvdbId: undefined,
+                    tmdbId: undefined,
+                  }))
+                : rows;
           break;
         case basePath + "/api/v3/qualityprofile":
           if (referenceScenario === "profiles-refused")
@@ -177,6 +198,7 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
     const readStatus = createVerifiedArrStatus(readOptions);
     const readCatalogue = createVerifiedArrFixtureCatalogue(readOptions);
     const readReferences = createVerifiedArrFixtureReferences(readOptions);
+    const readRegistration = createVerifiedArrFixtureRegistration(readOptions);
     const input = {
       kind: product,
       instanceId: draftId,
@@ -189,6 +211,12 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
       pinnedVersion: version,
       readStatus: (permit) => readStatus(input, permit),
       readCatalogue: (permit) => readCatalogue(input, permit),
+      async readRegistration(permit) {
+        const status = await readStatus(input, permit);
+        if (status.state !== "reachable" || status.version !== version)
+          return null;
+        return readRegistration(input, permit);
+      },
       async readReferences(permit) {
         const status = await readStatus(input, permit);
         if (status.state !== "reachable" || status.version !== version) {
@@ -224,6 +252,9 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
           "roots-refused",
           "roots-empty",
           "profile-renamed",
+          "registration-conflict",
+          "registration-incomplete",
+          "registration-refused",
         ].includes(value)
       )
         throw new Error("Unapproved fixture situation");

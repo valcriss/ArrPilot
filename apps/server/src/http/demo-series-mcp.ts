@@ -1,4 +1,8 @@
 import {
+  fixtureAdditionChoiceSchema,
+  fixtureAdditionPreviewSchema,
+} from "../application/fixture-addition-preview.js";
+import {
   fixtureDestinationChoiceSchema,
   fixtureDestinationPreviewSchema,
 } from "../application/fixture-destination-preview.js";
@@ -802,6 +806,9 @@ export function createDemoSeriesMcpHandler(
       source: string,
     ) =>
       FixtureSourceReferences | null | Promise<FixtureSourceReferences | null>;
+    previewFixtureAddition?: (
+      input: z.infer<typeof fixtureAdditionChoiceSchema>,
+    ) => Promise<z.infer<typeof fixtureAdditionPreviewSchema> | null>;
     previewFixtureDestination?: (
       input: z.infer<typeof fixtureDestinationChoiceSchema>,
     ) => Promise<z.infer<typeof fixtureDestinationPreviewSchema> | null>;
@@ -925,6 +932,31 @@ export function createDemoSeriesMcpHandler(
           return {
             content: [{ type: "text", text: JSON.stringify(report.data) }],
             structuredContent: report.data,
+          };
+        },
+      );
+    }
+    const previewFixtureAddition = fixtureCapabilities?.previewFixtureAddition;
+    if (previewFixtureAddition) {
+      server.registerTool(
+        "preview_demo_source_addition",
+        {
+          description:
+            "Preview a fixed fictional film (TMDB 401 or 402) or series (TVDB 401 or 402) on one selected HTTPS test source. Check the current profile, folder and registration. Never adds or searches.",
+          inputSchema: fixtureAdditionChoiceSchema,
+          outputSchema: fixtureAdditionPreviewSchema,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await previewFixtureAddition(args);
+          if (!preview) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
           };
         },
       );

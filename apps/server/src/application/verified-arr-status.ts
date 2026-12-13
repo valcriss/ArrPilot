@@ -1,3 +1,4 @@
+import { projectFixtureRegistrationRows } from "./fixture-addition-registration.js";
 import { readDemoMoviesResult, readDemoSeriesResult } from "@arrpilot/core";
 import {
   readArrProfiles,
@@ -309,5 +310,36 @@ export function createVerifiedArrFixtureCatalogue(options: Options) {
       default:
         return null;
     }
+  };
+}
+
+/** Side-effect-free identity reading for the isolated addition preview. */
+export function createVerifiedArrFixtureRegistration(options: Options) {
+  const read = (
+    kind: "sonarr" | "radarr",
+    path: "/api/v3/series" | "/api/v3/movie",
+  ) =>
+    createVerifiedRead(
+      options,
+      path,
+      (_kind, bytes) => ({
+        state: "registration" as const,
+        rows: projectFixtureRegistrationRows(
+          kind,
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+        ),
+      }),
+      256 * 1024,
+    );
+  const series = read("sonarr", "/api/v3/series");
+  const movies = read("radarr", "/api/v3/movie");
+  return async (input: Input, permit: ReadAdmission) => {
+    if (!permit || (input.kind !== "Sonarr" && input.kind !== "Radarr"))
+      return null;
+    const result = await (input.kind === "Sonarr" ? series : movies)(
+      input,
+      permit,
+    );
+    return result.state === "registration" ? result.rows : null;
   };
 }

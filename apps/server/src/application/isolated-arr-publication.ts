@@ -1,3 +1,5 @@
+import { fixtureRegistrationRows } from "./fixture-addition-registration.js";
+import type { z } from "zod";
 import {
   fixtureReferencesSchema,
   type FixtureReferences,
@@ -52,6 +54,7 @@ export function createIsolatedArrPublication({
   readValidatedBinding,
   readFixture,
   readFixtureReferences,
+  readFixtureRegistration,
 }: {
   owner: string;
   viewer: string;
@@ -64,6 +67,9 @@ export function createIsolatedArrPublication({
   readValidatedBinding: () => Promise<string | null>;
   readFixture: (permit: Permit) => Promise<DemoLibraryResult | null>;
   readFixtureReferences?: (permit: Permit) => Promise<FixtureReferences | null>;
+  readFixtureRegistration?: (
+    permit: Permit,
+  ) => Promise<z.infer<typeof fixtureRegistrationRows> | null>;
 }) {
   if (
     !owner ||
@@ -184,6 +190,29 @@ export function createIsolatedArrPublication({
         );
         return {
           sources: [exact ?? { id: sourceId, kind, status: "unavailable" }],
+        };
+      } catch {
+        return null;
+      }
+    },
+    async readAdditionEvidence(subject: string) {
+      if (!readFixtureRegistration || !readFixtureReferences) return null;
+      const signal = AbortSignal.timeout(3000);
+      try {
+        const permit = await preparePublishedRead(subject, signal);
+        if (!permit || signal.aborted) return null;
+        const nativeRows = await readFixtureRegistration(permit);
+        if (!(await permit.canContinue())) return null;
+        const nativeRefs = await readFixtureReferences(permit);
+        if (!(await permit.canContinue())) return null;
+        const rows = fixtureRegistrationRows.safeParse(nativeRows);
+        const references = fixtureReferencesSchema.safeParse(nativeRefs);
+        if (!references.success) return null;
+        return {
+          references: { source: sourceId, kind, ...references.data },
+          registration: rows.success
+            ? { source: sourceId, kind, rows: rows.data }
+            : null,
         };
       } catch {
         return null;

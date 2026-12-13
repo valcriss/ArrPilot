@@ -591,6 +591,111 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
       profile: { state: "confirmed", value: choice.profile },
       folder: { state: "confirmed", value: choice.folder },
     });
+    const additionPath = (draft) => api + "/" + draft.id + "/addition-preview";
+    const mcpAddition = (token, input) =>
+      callMcp(request, demo, token, "preview_demo_source_addition", input);
+    const addChoice = { ...choice, candidate: { service: "tmdb", id: 401 } };
+    const separateWork = { ...choice, candidate: { service: "tmdb", id: 402 } };
+    const checkAddition = async (input, expected, draft = radarr) => {
+      const web = await page.request.post(additionPath(draft), {
+        headers,
+        data: input,
+      });
+      expect(web.status()).toBe(200);
+      const report = await web.json();
+      expect(report).toMatchObject({ mode: "preview-only", ...expected });
+      expect(
+        (await mcpAddition(demo.fixtureMcpToken, input)).result
+          .structuredContent,
+      ).toEqual(report);
+    };
+    const addButton = destination.getByRole("button", {
+      name: "Prévisualiser l’ajout",
+    });
+    await expect(addButton).toBeDisabled();
+    const candidateField = destination.getByRole("combobox", {
+      name: "Film ou série de test",
+    });
+    await candidateField.selectOption({
+      label: "Film fictif (2025) · TMDB 401",
+    });
+    await addButton.click();
+    await expect(output).toContainText("Déjà présent sur cette source.");
+    await checkAddition(addChoice, {
+      registration: { state: "existing", nativeId: 21 },
+      destination: { state: "confirmed" },
+    });
+    await candidateField.selectOption({
+      label: "Film fictif (2026) · TMDB 402",
+    });
+    await addButton.click();
+    await expect(output).toContainText(
+      "Aucune copie observée sur cette source.",
+    );
+    await checkAddition(separateWork, {
+      registration: { state: "not-observed" },
+    });
+    await checkAddition(
+      {
+        source: series.id,
+        kind: "sonarr",
+        profile: { id: 11, name: "Sonarr HD recette" },
+        folder: { id: 31, path: "/demo/sonarr-recette" },
+        candidate: { service: "tvdb", id: 401 },
+      },
+      {
+        registration: { state: "existing", nativeId: 21 },
+        candidate: { service: "tvdb" },
+      },
+      sonarr,
+    );
+    expect(
+      (
+        await page.request.post(additionPath(sonarr), {
+          headers,
+          data: addChoice,
+        })
+      ).status(),
+    ).toBe(404);
+    expect(
+      (
+        await page.request.post(additionPath(radarr), { data: addChoice })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await mcpAddition(demo.fixtureMcpToken, {
+          ...addChoice,
+          candidate: { service: "tvdb", id: 401 },
+        })
+      ).result.isError,
+    ).toBe(true);
+    expect(
+      (
+        await mcpAddition(demo.fixtureMcpToken, {
+          ...addChoice,
+          candidate: { service: "tmdb", id: 999 },
+        })
+      ).result.isError,
+    ).toBe(true);
+    for (const [scenario, state] of [
+      ["registration-conflict", "conflicting"],
+      ["registration-incomplete", "indeterminate"],
+      ["registration-refused", "unavailable"],
+    ]) {
+      await command(
+        "fixture-radarr-references-" + scenario,
+        "fixture-radarr-references-ready",
+      );
+      await checkAddition(addChoice, {
+        registration: { state },
+        destination: { state: "confirmed" },
+      });
+    }
+    await command(
+      "fixture-radarr-references-normal",
+      "fixture-radarr-references-ready",
+    );
     await checkPreview(
       {
         ...choice,
@@ -609,6 +714,10 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
     );
     await previewButton.click();
     await expect(output).toContainText("Référence modifiée depuis la lecture.");
+    await checkAddition(addChoice, {
+      registration: { state: "existing" },
+      destination: { state: "needs-review", profile: { state: "changed" } },
+    });
     await checkPreview(choice, {
       state: "needs-review",
       profile: { state: "changed" },
@@ -684,6 +793,10 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
     await expect(grant(radarrRow)).toBeVisible();
     expect(
       (await mcpPreview(demo.fixtureObserver.mcpToken, choice)).result.isError,
+    ).toBe(true);
+    expect(
+      (await mcpAddition(demo.fixtureObserver.mcpToken, addChoice)).result
+        .isError,
     ).toBe(true);
     await grant(radarrRow).click();
     await expect(revoke(radarrRow)).toBeVisible();
