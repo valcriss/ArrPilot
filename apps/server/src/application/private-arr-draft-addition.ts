@@ -1,3 +1,4 @@
+import { createPrivateAdditionSimulation } from "./private-arr-draft-simulation.js";
 import { fixtureSourceReferencesSchema } from "./arr-default-references.js";
 import {
   createFixtureAdditionPreview,
@@ -22,6 +23,7 @@ export const privateAdditionReferenceQuery = fixtureSourceReferencesSchema.pick(
 export function createPrivateArrDraftAddition(
   options: Parameters<typeof createPrivateArrDraftAdditionEvidence>[0],
 ) {
+  const simulateAddition = createPrivateAdditionSimulation();
   const observe = createPrivateArrDraftAdditionEvidence(options);
   type Permission = Parameters<typeof observe>[3];
   async function references(
@@ -56,5 +58,20 @@ export function createPrivateArrDraftAddition(
       return evidence.state === "available" ? evidence.value : null;
     })(actor, choice.data);
   }
-  return { references, destination, addition };
+  async function simulate(
+    actor: string,
+    raw: unknown,
+    permission: Permission,
+    scope = actor,
+  ) {
+    return simulateAddition(scope, raw, async (choice) => {
+      const current = await addition(actor, choice, permission);
+      return !permission.signal.aborted &&
+        (await permission.stillSignedIn()) &&
+        !permission.signal.aborted
+        ? current
+        : null;
+    });
+  }
+  return { references, destination, addition, simulate };
 }

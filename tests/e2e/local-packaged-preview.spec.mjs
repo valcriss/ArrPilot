@@ -130,11 +130,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
       });
     });
     let requests = 0;
+    let readyForSimulation = false;
+    const rehearsalIds = [];
     await page.route(draftApi + "/private-addition", async (route) => {
       requests++;
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "simulate") {
+        expect(body.input.confirmed).toBe(true);
+        expect(body.input.requestId).toMatch(/^[a-f0-9-]{36}$/u);
+        expect(body.input.observed.destination.state).toBe("confirmed");
+        rehearsalIds.push(body.input.requestId);
+        await route.fulfill({
+          json: {
+            state: "simulated",
+            mode: "simulation-only",
+            receipt: "15109fc1-0dd8-4451-b5af-6a83633d520e",
+            repeated: rehearsalIds.length > 1,
+          },
+        });
+        return;
+      }
       expect(body.input.kind).toBe("sonarr");
       expect(body.input.source).toMatch(/^arr-/);
       if (body.kind === "references") {
@@ -165,10 +182,25 @@ test("the private setup saves disabled drafts after two factors and never reveal
             mode: "preview-only",
             registration: { state: "not-observed" },
             destination: {
-              state: "needs-review",
-              profile: { state: "changed" },
+              state: readyForSimulation ? "confirmed" : "needs-review",
+              profile: { state: readyForSimulation ? "confirmed" : "changed" },
               folder: { state: "confirmed" },
             },
+            ...(readyForSimulation
+              ? {
+                  intent: {
+                    kind: "sonarr",
+                    state: "described",
+                    numbers: [],
+                    futureSeasons: false,
+                    intent: {
+                      mode: "unmonitored",
+                      monitored: false,
+                      initialSearch: false,
+                    },
+                  },
+                }
+              : {}),
           },
         });
       }
@@ -196,6 +228,33 @@ test("the private setup saves disabled drafts after two factors and never reveal
       page.getByText("Aperçu de test uniquement, aucun réglage enregistré."),
     ).toBeVisible();
     expect(requests).toBe(2);
+    const rehearse = page.getByRole("button", {
+      name: "Simuler cette demande",
+    });
+    await expect(rehearse).toHaveCount(0);
+    readyForSimulation = true;
+    await page
+      .getByRole("combobox", { name: "Mode de surveillance (facultatif)" })
+      .selectOption("unmonitored");
+    await page.getByRole("button", { name: "Prévisualiser l’ajout" }).click();
+    await expect(rehearse).toBeVisible();
+    expect(rehearsalIds).toHaveLength(0);
+    await rehearse.click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Simulation enregistrée." }),
+    ).toBeVisible();
+    await rehearse.click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Même simulation retrouvée." }),
+    ).toBeVisible();
+    expect(rehearsalIds).toHaveLength(2);
+    expect(new Set(rehearsalIds).size).toBe(1);
+    await page
+      .getByRole("combobox", { name: "Film ou série de test" })
+      .selectOption("0");
+    await expect(rehearse).toHaveCount(0);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

@@ -1,3 +1,4 @@
+import { privateAdditionSimulationRequest } from "../application/private-arr-draft-simulation.js";
 import {
   privateAdditionReferenceQuery,
   type createPrivateArrDraftAddition,
@@ -261,6 +262,10 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("addition"),
     input: fixtureAdditionChoiceSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("simulate"),
+    input: privateAdditionSimulationRequest,
   }),
 ]);
 const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
@@ -1547,7 +1552,7 @@ export function createLocalWebLoginRoutes(
         const input = await readBoundedLocalJson(
           request.rawHeaders,
           request,
-          4096,
+          8192,
           privateAdditionQuery,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));

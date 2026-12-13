@@ -1,4 +1,8 @@
 import {
+  privateAdditionSimulationRequest,
+  privateAdditionSimulationResult,
+} from "../application/private-arr-draft-simulation.js";
+import {
   localArrDiagnosticSelection,
   localArrDiagnosticSnapshot,
 } from "../application/local-arr-source-diagnostics.js";
@@ -126,6 +130,30 @@ export function createLocalMcpOAuthCatalogue(options: {
                 authInfo === undefined
                   ? null
                   : await review.preview(
+                      authInfo,
+                      input,
+                      AbortSignal.timeout(6000),
+                    ),
+              ),
+          );
+          server.registerTool(
+            "simulate_private_arr_fixture_addition",
+            {
+              description:
+                "Rehearse the exact reviewed fixture preview only after explicit user confirmation. Supply a UUID request ID and the unmodified preview. No Arr write, search or download occurs. Repeat an identical request within ten minutes to retrieve the same rehearsal receipt.",
+              inputSchema: privateAdditionSimulationRequest,
+              outputSchema: privateAdditionSimulationResult,
+              annotations: {
+                ...annotations,
+                readOnlyHint: false,
+                idempotentHint: true,
+              },
+            },
+            async (input) =>
+              reply(
+                authInfo === undefined
+                  ? null
+                  : await review.simulate(
                       authInfo,
                       input,
                       AbortSignal.timeout(6000),

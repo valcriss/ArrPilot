@@ -70,6 +70,12 @@ const referenceCopy = {
     preview: "Vérifier cette destination",
     candidate: "Film ou série de test",
     addition: "Prévisualiser l’ajout",
+    simulate: "Simuler cette demande",
+    simulated: "Simulation enregistrée. Rien n’a été ajouté ni téléchargé.",
+    repeated: "Même simulation retrouvée. Aucun nouveau résultat enregistré.",
+    recheck:
+      "Le choix n’est plus valide. Relis les références et refais l’aperçu.",
+    capacity: "Trop de simulations récentes. Réessaie dans quelques minutes.",
     existing: "Déjà présent sur cette source.",
     conflicting: "Plusieurs identités correspondent. Aucun choix automatique.",
     indeterminate: "Catalogue incomplet. Impossible de conclure.",
@@ -93,6 +99,12 @@ const referenceCopy = {
     preview: "Check this destination",
     candidate: "Test film or series",
     addition: "Preview addition",
+    simulate: "Rehearse this request",
+    simulated: "Rehearsal recorded. Nothing was added or downloaded.",
+    repeated: "Same rehearsal found. No new result was recorded.",
+    recheck:
+      "This selection is no longer valid. Read the references and preview again.",
+    capacity: "Too many recent rehearsals. Try again in a few minutes.",
     existing: "Already present on this source.",
     conflicting: "Conflicting identities. No automatic selection.",
     indeterminate: "Incomplete catalogue. Cannot determine.",
@@ -1024,6 +1036,13 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource) {
       let addition;
       let queueAddition;
       let intentControls;
+      let pendingSimulation;
+      const simulate = privateSource ? document.createElement("button") : null;
+      if (simulate) {
+        simulate.type = "button";
+        simulate.textContent = copy.simulate;
+        simulate.hidden = true;
+      }
       if (candidates.length) {
         const label = document.createElement("label");
         label.textContent = copy.candidate + " ";
@@ -1056,7 +1075,12 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource) {
         if (addition) addition.disabled = preview.disabled || candidateField.value === "";
         if (queueAddition) queueAddition.disabled = addition.disabled;
       }
+      function clearSimulation() {
+        pendingSimulation = undefined;
+        if (simulate) simulate.hidden = true;
+      }
       function selectionChanged() {
+        clearSimulation();
         output.textContent = "";
         syncButtons();
       }
@@ -1098,6 +1122,7 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource) {
         if ((isAddition ? addition : preview).disabled) return;
         const chosen = selectChoice(isAddition);
         if (!chosen) return;
+        clearSimulation();
         selection.disabled = true;
         syncButtons();
         output.textContent = copy.loading;
@@ -1125,6 +1150,16 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource) {
             copy.profiles + " : " + copy[destination.profile.state] + " " +
             copy.folders + " : " + copy[destination.folder.state] +
             (isAddition && check.intent ? " " + intentControls.describe(check.intent) : "");
+          if (simulate && isAddition && check.mode === "preview-only" &&
+            check.destination.state === "confirmed" &&
+            check.registration.state === "not-observed" &&
+            check.intent?.state === "described") {
+            pendingSimulation = {
+              confirmed: true, requestId: globalThis.crypto.randomUUID(),
+              choice: chosen, observed: check,
+            };
+            simulate.hidden = false;
+          }
         } catch {
           output.textContent = copy.unavailable;
         } finally {
@@ -1132,10 +1167,42 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource) {
           syncButtons();
         }
       }
+      simulate?.addEventListener("click", async () => {
+        if (selection.disabled || !pendingSimulation) return;
+        selection.disabled = true;
+        syncButtons();
+        output.textContent = copy.loading;
+        try {
+          const response = await privateRequest("simulate", pendingSimulation);
+          if (!selection.isConnected) return;
+          if (!response.ok) {
+            if (response.status < 500) clearSimulation();
+            output.textContent = response.status < 500 ? copy.hidden : copy.unavailable;
+            return;
+          }
+          const result = await response.json();
+          if (!selection.isConnected) return;
+          if (result.mode !== "simulation-only") throw new Error();
+          if (result.state === "simulated") {
+            output.textContent = result.repeated ? copy.repeated : copy.simulated;
+          } else if (result.state === "capacity") {
+            output.textContent = copy.capacity;
+          } else {
+            clearSimulation();
+            output.textContent = copy.recheck;
+          }
+        } catch {
+          output.textContent = copy.unavailable;
+        } finally {
+          selection.disabled = false;
+          syncButtons();
+        }
+      });
       preview.addEventListener("click", () => void verify(false));
       addition?.addEventListener("click", () => void verify(true));
       selection.append(preview);
       if (addition) selection.append(addition);
+      if (simulate) selection.append(simulate);
       if (queueAddition) selection.append(queueAddition);
       selection.append(output);
       syncButtons();
