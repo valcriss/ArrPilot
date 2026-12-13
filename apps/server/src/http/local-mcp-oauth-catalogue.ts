@@ -1,9 +1,14 @@
 import {
   createMcpHandler,
   McpServer,
+  type AuthInfo,
   type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
-import { registerDemoSeriesReadTool } from "./demo-series-mcp.js";
+import type { DemoLibraryResult } from "@arrpilot/core";
+import {
+  registerDemoLibrarySourcesReadTool,
+  registerDemoSeriesReadTool,
+} from "./demo-series-mcp.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
 
 /** Only mounted by a dedicated local test harness. The regular server and
@@ -12,14 +17,22 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
+  readAccountLibrary?: (auth: AuthInfo) => Promise<DemoLibraryResult | null>;
 }) {
   const transport = createMcpHandler(
-    () => {
+    ({ authInfo }) => {
       const server = new McpServer({
         name: "arrpilot-oauth-fixture-reader",
         version: "0.0.0",
       });
-      registerDemoSeriesReadTool(server);
+      const readAccountLibrary = options.readAccountLibrary;
+      if (readAccountLibrary === undefined) {
+        registerDemoSeriesReadTool(server);
+      } else {
+        registerDemoLibrarySourcesReadTool(server, async () =>
+          authInfo === undefined ? null : readAccountLibrary(authInfo),
+        );
+      }
       return server;
     },
     { maxRequestBodySize: 256 * 1024 },

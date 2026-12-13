@@ -98,15 +98,31 @@ export function createLocalDualArrLibrary({
     return pending;
   }
 
-  return async (userId: string) => {
-    const initial = await liveScope(userId);
+  return async (
+    userId: string,
+    readRestriction?: () => Promise<ReadonlySet<string> | null>,
+  ) => {
+    async function readScope() {
+      const current = await liveScope(userId);
+      if (current === null || readRestriction === undefined) return current;
+      try {
+        const restriction = await readRestriction();
+        return restriction === null
+          ? null
+          : new Set([...current].filter((source) => restriction.has(source)));
+      } catch {
+        return null;
+      }
+    }
+
+    const initial = await readScope();
     if (initial === null) return null;
     const signal = AbortSignal.timeout(3000);
     const admission = (sourceId: string): LocalDualArrAdmission => ({
       signal,
       canContinue: async () => {
         if (signal.aborted) return false;
-        const scope = await liveScope(userId);
+        const scope = await readScope();
         return !signal.aborted && scope?.has(sourceId) === true;
       },
     });
@@ -167,7 +183,7 @@ export function createLocalDualArrLibrary({
     ]);
     // Never return a result for a permission granted midway through a read,
     // a source since revoked, or a subject whose lookup is now unavailable.
-    const final = await liveScope(userId);
+    const final = await readScope();
     if (final === null) return null;
     const series = final.has(sonarrId) ? sonarrResult : null;
     const movies = final.has(radarrId) ? radarrResult : null;

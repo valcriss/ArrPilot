@@ -826,6 +826,35 @@ export function registerDemoSeriesReadTool(
   );
 }
 
+export function registerDemoLibrarySourcesReadTool(
+  server: McpServer,
+  readLibrary: DemoReader<DemoLibraryResult>,
+) {
+  server.registerTool(
+    "list_demo_library_sources",
+    {
+      description:
+        "Read synthetic films and series grouped by local fixture. An unavailable source is not an empty library. No real instance or writes.",
+      inputSchema: z.strictObject({}),
+      outputSchema: libraryResultSchema,
+      annotations: {
+        title: "List demo library sources",
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      const snapshot = await readLibrary();
+      if (snapshot === null) return unavailable();
+      return {
+        content: [{ type: "text", text: JSON.stringify(snapshot) }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+}
+
 /** Unmounted. Hosts must apply their own transport and authorization policy. */
 export function createDemoSeriesMcpHandler(
   readSeries: DemoReader<DemoSeriesResult> = readDemoSeries,
@@ -1307,29 +1336,7 @@ export function createDemoSeriesMcpHandler(
       );
     }
     if (readLibrary !== undefined) {
-      server.registerTool(
-        "list_demo_library_sources",
-        {
-          description:
-            "Read synthetic films and series grouped by local fixture. An unavailable source is not an empty library. No real instance or writes.",
-          inputSchema: z.strictObject({}),
-          outputSchema: libraryResultSchema,
-          annotations: {
-            title: "List demo library sources",
-            readOnlyHint: true,
-            destructiveHint: false,
-            openWorldHint: false,
-          },
-        },
-        async () => {
-          const snapshot = await readLibrary();
-          if (snapshot === null) return unavailable();
-          return {
-            content: [{ type: "text", text: JSON.stringify(snapshot) }],
-            structuredContent: snapshot,
-          };
-        },
-      );
+      registerDemoLibrarySourcesReadTool(server, readLibrary);
       server.registerTool(
         "search_demo_library",
         {

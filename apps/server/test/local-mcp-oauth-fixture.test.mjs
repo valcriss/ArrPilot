@@ -12,7 +12,12 @@ import {
 } from "@modelcontextprotocol/client";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { Provider, errors } from "oidc-provider";
+import { acquireStartupDatabase } from "@arrpilot/database";
+import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
+import { createLocalMcpOAuthAccountLibrary } from "../dist/application/local-mcp-oauth-account-library.js";
+import { fixture } from "./bootstrap-fixture.mjs";
 import { readDemoSeries } from "../dist/application/demo-series.js";
+import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { createLocalMcpOAuthCatalogue } from "../dist/http/local-mcp-oauth-catalogue.js";
 
 const { AbortSignal, Request, fetch } = globalThis;
@@ -20,6 +25,14 @@ const host = "127.0.0.1";
 const redirectUri = `http://${host}:49153/callback`;
 const clientId = "arrpilot-fixture-client";
 const accountId = "fake-catalogue-reader";
+const secondClientId = "arrpilot-fixture-second-client";
+const secondAccountId = "fake-second-catalogue-reader";
+const sonarrId = "sonarr-fixture";
+const radarrId = "radarr-fixture";
+const accounts = new Map([
+  [clientId, { accountId, consentSources: [sonarrId] }],
+  [secondClientId, { accountId: secondAccountId, consentSources: [radarrId] }],
+]);
 const scope = "library:read";
 const version = "2025-11-25";
 const bodyLimit = 256 * 1024;
@@ -27,7 +40,13 @@ const bodyLimit = 256 * 1024;
 async function listen(t, handler) {
   const server = createServer(handler);
   server.listen(0, host);
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      }),
+  );
   await once(server, "listening");
   return `http://${host}:${server.address().port}`;
 }
@@ -44,16 +63,14 @@ function refuseForwarded(request, expectedOrigin) {
 
 function createFixtureIssuer(issuerOrigin, resource) {
   return new Provider(issuerOrigin, {
-    clients: [
-      {
-        client_id: clientId,
-        application_type: "native",
-        grant_types: ["authorization_code"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-        redirect_uris: [redirectUri],
-      },
-    ],
+    clients: [...accounts.keys()].map((id) => ({
+      client_id: id,
+      application_type: "native",
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+      redirect_uris: [redirectUri],
+    })),
     responseTypes: ["code"],
     pkce: { required: () => true },
     ttl: {
@@ -86,25 +103,28 @@ function createFixtureIssuer(issuerOrigin, resource) {
       },
     },
     async findAccount(_ctx, id) {
-      if (id !== accountId) return undefined;
+      if (![accountId, secondAccountId].includes(id)) return undefined;
       return {
-        accountId,
+        accountId: id,
         async claims() {
-          return { sub: accountId };
+          return { sub: id };
         },
       };
     },
   });
 }
 
-async function consentForFixture(provider, req, res) {
+async function consentForFixture(provider, consents, req, res) {
   // Not an app sign-in or a shortcut in a production login. Only this test
-  // process can grant a single fictitious account's fixed read capability.
+  // process can grant each preconfigured account its fixed read capability.
   const { prompt, params, session } = await provider.interactionDetails(
     req,
     res,
   );
-  assert.equal(params.client_id, clientId);
+  const bound = accounts.get(params.client_id);
+  assert.ok(bound);
+  const { accountId, consentSources } = bound;
+  const clientId = params.client_id;
   assert.equal(params.redirect_uri, redirectUri);
   if (prompt.name === "login") {
     await provider.interactionFinished(req, res, { login: { accountId } });
@@ -116,9 +136,14 @@ async function consentForFixture(provider, req, res) {
       assert.deepEqual(value, [scope]);
       grant.addResourceScope(resource, scope);
     }
-    await provider.interactionFinished(req, res, {
-      consent: { grantId: await grant.save() },
+    const grantId = await grant.save();
+    consents.set(grantId, {
+      id: grantId,
+      accountId,
+      clientId,
+      sources: consentSources,
     });
+    await provider.interactionFinished(req, res, { consent: { grantId } });
   } else {
     throw new Error("Unexpected fixture interaction");
   }
@@ -159,7 +184,7 @@ function cookieJar() {
   };
 }
 
-async function callIssuerForCode(authorization, issuer, resource) {
+async function callIssuerForCode(authorization, issuer, resource, clientId) {
   const state = randomBytes(24).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -212,7 +237,109 @@ async function followConsent(next, issuer, state) {
   );
 }
 
-test("a local client discovers OAuth, uses PKCE and lists only its read tool until revocation", async (t) => {
+test("local OAuth consent bounds two independent catalogue accounts and stays current", async (t) => {
+  const clients = [];
+  let release;
+  t.after(async () => {
+    await Promise.all(clients.map((client) => client.close()));
+    await release?.();
+  });
+  const { file, withDb } = await fixture(t);
+  withDb((db) => {
+    const user = db.prepare(
+      "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,1,'observer',?)",
+    );
+    for (const id of [accountId, secondAccountId])
+      user.run(id, id + "@example.invalid", "2026-12-10T00:00:00.000Z");
+    const source = db.prepare(
+      "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,?,?,1)",
+    );
+    source.run(sonarrId, "sonarr", sonarrId);
+    source.run(radarrId, "radarr", radarrId);
+    const grant = db.prepare(
+      "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+    );
+    grant.run(accountId, sonarrId);
+    grant.run(secondAccountId, radarrId);
+  });
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  release = lease.release;
+  let sonarrUnavailable = false;
+  let revokeOnRead = null;
+  let sourceReads = [];
+  const readLibrary = createLocalDualArrLibrary({
+    sonarr: {
+      id: sonarrId,
+      async read(permit) {
+        assert.ok(await permit.canContinue());
+        sourceReads.push(sonarrId);
+        if (revokeOnRead) revokeOnRead();
+        if (sonarrUnavailable) throw new Error("Fixture unavailable");
+        return { catalogue: readDemoSeries(), episodes: new Map() };
+      },
+    },
+    radarr: {
+      id: radarrId,
+      async read(permit) {
+        assert.ok(await permit.canContinue());
+        sourceReads.push(radarrId);
+        return {
+          catalogue: {
+            movies: [
+              {
+                id: 2,
+                title: "L’atelier des nuages",
+                year: 2025,
+                monitored: true,
+                hasFile: true,
+              },
+            ],
+          },
+          films: new Map(),
+        };
+      },
+    },
+    getScope: async (account) => {
+      const current = await lease.readArrReadScope(account);
+      return current === null ? null : new Set(current);
+    },
+    asOf: "2026-12-10",
+  });
+  const webTokens = new Map(
+    [accountId, secondAccountId].map((id) => [
+      id,
+      "ws1_" + randomBytes(32).toString("base64url"),
+    ]),
+  );
+  let web;
+  const webOrigin = await listen(t, (req, res) => void web(req, res));
+  const noLogin = async () => {
+    throw new Error("Not a login fixture");
+  };
+  web = createLocalWebLoginRoutes({
+    port: Number(new URL(webOrigin).port),
+    login: {
+      beginBrowser: noLogin,
+      completeBrowser: noLogin,
+      cancelBrowser: noLogin,
+    },
+    resolveSession: async (token) => {
+      for (const [userId, testToken] of webTokens)
+        if (testToken === token) return { userId };
+      return null;
+    },
+    readLibrary: async (user) => (await readLibrary(user))?.library ?? null,
+  });
+  async function webLibrary(user) {
+    const response = await fetch(webOrigin + "/api/v1/demo/library", {
+      headers: { cookie: "arrpilot-dev-session=" + webTokens.get(user) },
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const consents = new Map();
   let catalogue;
   const resourceOrigin = await listen(t, (req, res) => {
     void (async () => {
@@ -262,7 +389,7 @@ test("a local client discovers OAuth, uses PKCE and lists only its read tool unt
       req.method === "GET" &&
       /^\/fixture-consent\/[A-Za-z0-9_-]+$/u.test(req.url ?? "")
     ) {
-      void consentForFixture(provider, req, res).catch(() =>
+      void consentForFixture(provider, consents, req, res).catch(() =>
         res.writeHead(500).end(),
       );
     } else {
@@ -270,32 +397,46 @@ test("a local client discovers OAuth, uses PKCE and lists only its read tool unt
     }
   });
   provider = createFixtureIssuer(issuer, resource);
+  async function resolve(token) {
+    const grantToken = await provider.AccessToken.find(token);
+    const intent = accounts.get(grantToken?.clientId);
+    if (
+      !grantToken ||
+      !grantToken.isValid ||
+      grantToken.aud !== resource.href ||
+      !intent ||
+      grantToken.accountId !== intent.accountId ||
+      !consents.has(grantToken.grantId)
+    )
+      return null;
+    return {
+      token,
+      clientId: grantToken.clientId,
+      resource,
+      expiresAt: grantToken.exp,
+      scopes: grantToken.scope.split(" "),
+      extra: { accountId: grantToken.accountId, consentId: grantToken.grantId },
+    };
+  }
   catalogue = createLocalMcpOAuthCatalogue({
     resourceOrigin,
     issuer,
     verifier: {
       async verifyAccessToken(token) {
-        const grantToken = await provider.AccessToken.find(token);
-        if (
-          !grantToken ||
-          !grantToken.isValid ||
-          grantToken.aud !== resource.href ||
-          grantToken.clientId !== clientId ||
-          grantToken.accountId !== accountId
-        )
+        const accepted = await resolve(token);
+        if (!accepted)
           throw new OAuthError(
             OAuthErrorCode.InvalidToken,
             "Invalid access token",
           );
-        return {
-          token,
-          clientId,
-          resource,
-          expiresAt: grantToken.exp,
-          scopes: grantToken.scope.split(" "),
-        };
+        return accepted;
       },
     },
+    readAccountLibrary: createLocalMcpOAuthAccountLibrary({
+      readLibrary,
+      readConsent: async (id) => consents.get(id) ?? null,
+      revalidate: async ({ token }) => resolve(token),
+    }),
   });
   t.after(() => catalogue.close());
 
@@ -344,15 +485,20 @@ test("a local client discovers OAuth, uses PKCE and lists only its read tool unt
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
 
   const issue = () =>
-    callIssuerForCode(metadata.authorization_endpoint, issuer, resource);
-  function redeem({ code, verifier }) {
+    callIssuerForCode(
+      metadata.authorization_endpoint,
+      issuer,
+      resource,
+      clientId,
+    );
+  function redeem({ code, verifier }, id = clientId) {
     return fetch(metadata.token_endpoint, {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(5000),
       body: new URLSearchParams({
         grant_type: "authorization_code",
-        client_id: clientId,
+        client_id: id,
         redirect_uri: redirectUri,
         resource: resource.href,
         code,
@@ -417,7 +563,7 @@ test("a local client discovers OAuth, uses PKCE and lists only its read tool unt
       },
     });
   const challengeClient = new Client({ name: clientId, version: "1.0.0" });
-  t.after(() => challengeClient.close());
+  clients.push(challengeClient);
   const challengeTransport = makeTransport();
   await assert.rejects(
     () => challengeClient.connect(challengeTransport),
@@ -437,9 +583,18 @@ test("a local client discovers OAuth, uses PKCE and lists only its read tool unt
   assert.equal(tokens.refresh_token, undefined);
   const token = tokens.access_token;
   assert.equal(typeof token, "string");
+  const webWithOAuth = await fetch(webOrigin + "/api/v1/demo/library", {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(webWithOAuth.status, 401);
+  assert.equal(
+    (await send("tools/call", webTokens.get(accountId), {})).status,
+    401,
+  );
 
   const client = new Client({ name: clientId, version: "1.0.0" });
-  t.after(() => client.close());
+  clients.push(client);
   await client.connect(makeTransport());
   assert.equal(
     client.getServerVersion()?.name,
@@ -447,13 +602,78 @@ test("a local client discovers OAuth, uses PKCE and lists only its read tool unt
   );
   assert.deepEqual(
     (await client.listTools()).tools.map(({ name }) => name),
-    ["list_library_series"],
+    ["list_demo_library_sources"],
   );
-  const args = { name: "list_library_series", arguments: {} };
-  assert.deepEqual(
-    (await client.callTool(args)).structuredContent,
-    readDemoSeries(),
+  const args = { name: "list_demo_library_sources", arguments: {} };
+  const expectedA = await webLibrary(accountId);
+  const expectedB = await webLibrary(secondAccountId);
+  const secondCode = await callIssuerForCode(
+    metadata.authorization_endpoint,
+    issuer,
+    resource,
+    secondClientId,
   );
+  const secondGrant = await redeem(secondCode, secondClientId);
+  assert.equal(secondGrant.status, 200);
+  const tokenB = (await secondGrant.json()).access_token;
+  const clientB = new Client({ name: secondClientId, version: "1.0.0" });
+  clients.push(clientB);
+  await clientB.connect(
+    new StreamableHTTPClientTransport(resource, {
+      authProvider: { token: async () => tokenB },
+    }),
+  );
+
+  async function read(client) {
+    return (await client.callTool(args)).structuredContent;
+  }
+  sourceReads = [];
+  assert.deepEqual(await Promise.all([read(client), read(clientB)]), [
+    expectedA,
+    expectedB,
+  ]);
+  assert.deepEqual(sourceReads.sort(), [radarrId, sonarrId]);
+  assert.deepEqual(await read(clientB), expectedB);
+  const substitution = await client
+    .callTool({ ...args, arguments: { accountId: secondAccountId } })
+    .catch(() => undefined);
+  assert.equal(substitution?.structuredContent, undefined);
+
+  withDb((db) =>
+    db
+      .prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      )
+      .run(accountId, radarrId),
+  );
+  assert.equal((await webLibrary(accountId)).sources.length, 2);
+  assert.deepEqual(await read(client), expectedA);
+  sonarrUnavailable = true;
+  assert.deepEqual(await read(client), {
+    sources: [{ id: sonarrId, kind: "sonarr", status: "unavailable" }],
+  });
+  assert.deepEqual(await read(clientB), expectedB);
+  sonarrUnavailable = false;
+  revokeOnRead = () => {
+    withDb((db) =>
+      db
+        .prepare(
+          "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+        )
+        .run(accountId, sonarrId),
+    );
+    revokeOnRead = null;
+  };
+  assert.deepEqual(await read(client), { sources: [] });
+  assert.deepEqual(await read(clientB), expectedB);
+  withDb((db) =>
+    db
+      .prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      )
+      .run(accountId, sonarrId),
+  );
+  assert.deepEqual(await read(client), expectedA);
   // An unadvertised action remains unusable even with a valid token.
   const unlisted = await client
     .callTool({ ...args, name: "add_series" })
@@ -461,7 +681,28 @@ test("a local client discovers OAuth, uses PKCE and lists only its read tool unt
   assert.equal(unlisted?.structuredContent, undefined);
   const storedGrantToken = await provider.AccessToken.find(token);
   assert.ok(storedGrantToken);
-  await storedGrantToken.destroy();
+  revokeOnRead = () => {
+    consents.delete(storedGrantToken.grantId);
+    revokeOnRead = null;
+  };
+  assert.equal(await read(client), undefined);
   assert.equal((await send("tools/call", token, args)).status, 401);
+  assert.deepEqual(await read(clientB), expectedB);
+  withDb((db) =>
+    db
+      .prepare("UPDATE user_accounts SET is_active = 0 WHERE id = ?")
+      .run(secondAccountId),
+  );
+  assert.equal(await read(clientB), undefined);
+  const inactiveWeb = await fetch(webOrigin + "/api/v1/demo/library", {
+    headers: {
+      cookie: "arrpilot-dev-session=" + webTokens.get(secondAccountId),
+    },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(inactiveWeb.status, 404);
+  const grantB = await provider.AccessToken.find(tokenB);
+  await grantB.destroy();
+  assert.equal((await send("tools/call", tokenB, args)).status, 401);
   assert.equal((await redeem({ code, verifier: codeVerifier })).status, 400);
 });
