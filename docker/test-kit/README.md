@@ -5,7 +5,8 @@ les images et n’est pas destiné à la production. Garde ensemble les trois
 fichiers du kit. Sur le poste de test, il faut seulement un moteur Docker
 local, Docker Compose v2 et **deux images déjà chargées**, du même build et
 de l’architecture du poste : serveur et initialisation. Pas de dépôt, de
-compilation, de registre, de clé ni de service Arr.
+compilation, de registre ni de service Arr. La clé de test n’est nécessaire
+que si tu suis l’étape facultative d’activation de la 2FA ci-dessous.
 
 Copie `images.env.example` dans `images.env`. Indique un dépôt et un tag exact
 pour chaque image locale. N’utilise pas `latest`. Les valeurs d’exemple sont
@@ -19,7 +20,7 @@ d’exemple :
 
 ```sh
 docker image inspect arrpilot-local:smoke arrpilot-local:init
-docker compose --env-file images.env -p arrpilot-essai-01 --profile maintenance config --images
+docker compose --env-file images.env -p arrpilot-essai-01 --profile maintenance --profile operator config --images
 docker compose --env-file images.env -p arrpilot-essai-01 --profile maintenance run --rm -T --no-deps --pull never first-run
 docker compose --env-file images.env -p arrpilot-essai-01 up -d --no-build --pull never server
 docker compose --env-file images.env -p arrpilot-essai-01 ps
@@ -39,19 +40,67 @@ diagnostic peut afficher `busy` pour la base, car le serveur détient le verrou.
 docker compose --env-file images.env -p arrpilot-essai-01 stop server
 ```
 
+## Créer le premier administrateur et activer la 2FA
+
+Une fois la base initialisée et le serveur arrêté, reste dans le dossier du
+kit et conserve le même nom de projet. Utilise un terminal privé qui
+n’enregistre pas sa session. Le service ponctuel `operator` ne publie aucun
+port et ne conserve pas de logs Docker.
+
+```sh
+docker compose --env-file images.env -p arrpilot-essai-01 --profile operator run --rm --no-deps --pull never operator bootstrap-token
+docker compose --env-file images.env -p arrpilot-essai-01 --profile operator run --rm --no-deps --pull never operator bootstrap-terminal
+```
+
+Saisis le jeton à usage unique, une adresse fictive et un mot de passe de
+test quand le terminal les demande. Ne mets aucune de ces valeurs dans la
+commande. Les réponses ne s’affichent pas.
+
+Pour la 2FA, prépare dans un **nouveau fichier privé** 32 octets aléatoires
+en hexadécimal. Par exemple, sur Linux, utilise
+`(umask 077; set -C; openssl rand -hex 32 > /chemin/prive/arrpilot-essai.key)`
+avec un chemin de test qui n’existe pas encore. Le fichier doit rester
+accessible à l’utilisateur du conteneur (10001 sur un moteur Linux sans
+remappage), mais pas au groupe ni aux autres utilisateurs. N’élargis pas
+ses droits si le montage ne fonctionne pas. Remplace le chemin ci-dessous
+par celui du fichier privé, monté en lecture seule :
+
+```sh
+docker compose --env-file images.env -p arrpilot-essai-01 --profile operator run --rm --no-deps --pull never \
+  --volume /chemin/prive/arrpilot-essai.key:/run/arrpilot-operator.key:ro \
+  --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-operator.key \
+  operator totp-terminal
+```
+
+Entre l’adresse fictive et son mot de passe. Importe l’URI affichée dans
+ton application d’authentification locale, ou saisis manuellement le
+paramètre `secret` (TOTP, SHA-1, 6 chiffres, 30 secondes). Ne transmets pas
+l’URI à un générateur de QR en ligne. Termine en saisissant le code affiché
+par ton application. Si tu annules après l’affichage de l’URI, attends
+l’expiration de l’inscription en cours avant de réessayer. Ce parcours ne
+réinitialise pas un facteur déjà confirmé.
+
+Le kit ne rend pas la connexion Web ou MCP publique après cette étape.
+Tu peux relancer le serveur ou recréer le conteneur avec le même projet :
+le compte et son facteur restent dans le volume. Ne réutilise pas la clé
+ou le mot de passe d’essai ailleurs.
+
+## Arrêter ou supprimer l’essai
+
 `stop` garde le volume. Pour terminer, la commande suivante supprime les
 conteneurs **et le volume du projet choisi**. Ne l’exécute que pour ton
 projet de test jetable :
 
 ```sh
-docker compose --env-file images.env -p arrpilot-essai-01 --profile maintenance down --volumes
+docker compose --env-file images.env -p arrpilot-essai-01 --profile maintenance --profile operator down --volumes
 ```
 
 ## Ce que la recette du dépôt vérifie
 
 La CI éprouve les mêmes fichiers et les mêmes images locales sur un volume
 jetable. Elle initialise la base, crée un premier administrateur fictif et
-confirme le second facteur dans des processus de test temporaires. Après
+confirme le second facteur avec les commandes du kit dans un vrai terminal
+de test. Le test vérifie les identités des images et le volume exact. Après
 recréation du conteneur, elle se reconnecte avec ce compte et compare une
 lecture Web et MCP de deux catalogues fictifs réellement servis en HTTP
 sur la boucle locale du conteneur. Le Web vérifie aussi le profil et le
@@ -69,8 +118,9 @@ Use a local Docker Engine and Compose v2 with two preloaded images from the
 same build and CPU architecture. Set the exact repositories and tags in
 `images.env`, choose a fresh disposable project name, verify the images,
 run the one-off initializer, then start the server without a build or pull.
-No ports are published and no host paths or existing volumes are mounted.
-Stopping keeps data. Only remove the volume for a disposable test project.
+No ports are published. To exercise terminal setup, stop the server first,
+use the opt-in `operator` service and supply a private, read-only fixture key
+file only for TOTP enrollment. Stopping keeps data. Only remove the volume for a disposable test project.
 
 ## Transférer les deux images de test (facultatif)
 
@@ -89,7 +139,9 @@ node offline-images.mjs export nouveau-dossier linux/amd64 arrpilot-local:smoke 
 Transfère `images.tar` et `images.manifest.json`. Communique séparément
 l’empreinte `manifestSha256` affichée à la fin, par un canal de confiance.
 Cette empreinte détecte une modification du manifeste ou de l’archive ; elle
-ne signe pas les images et ne prouve pas l’identité de l’émetteur.
+ne signe pas les images et ne prouve pas l’identité de l’émetteur. Elle
+ne vérifie pas les fichiers Compose : récupère séparément le kit depuis
+la même source de confiance et le même build.
 
 Sur un moteur Docker **dédié aux essais**, sans téléchargement ni changement
 de tags en parallèle, vérifie le transfert ainsi :

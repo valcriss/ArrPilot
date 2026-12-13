@@ -7,7 +7,9 @@ import base64
 import errno
 import fcntl
 import hmac
+import json
 import os
+from pathlib import Path
 import pty
 import re
 import secrets
@@ -86,11 +88,14 @@ def session(cmd, prompts=(), result=0, success=None, reject=()):
             os.waitpid(pid, 0)
 
 
-def authenticator(capture):
+def authenticator_seed(capture):
     m = re.search(rb"otpauth://totp/[^\r\n]+\?secret=([A-Z2-7]{32})&", capture)
     require(m is not None, "Expected exactly one private setup URI")
     require(capture.count(b"otpauth://") == 1, "Duplicate setup URI")
-    seed = base64.b32decode(m.group(1))
+    return base64.b32decode(m.group(1))
+
+
+def authenticator_code(seed):
     # Avoid a step rollover between generating and confirming the code.
     now = time.time()
     if now % 30 > 28:
@@ -102,7 +107,7 @@ def authenticator(capture):
     return f"{value % 1000000:06d}\n".encode()
 
 
-def exercise(operator, enrollment, inspect=None):
+def exercise(operator, enrollment, inspect=None, record=None):
     token_capture = session(operator + ["bootstrap-token"])
     token = re.search(rb"(?:^|\r?\n)([A-Za-z0-9_-]{43})\r?\n", token_capture)
     require(token is not None, "Expected private first-run proof")
@@ -133,7 +138,7 @@ def exercise(operator, enrollment, inspect=None):
     def answer(capture):
         if inspect:
             inspect()
-        value = authenticator(capture)
+        value = authenticator_code(authenticator_seed(capture))
         emitted.append(value.strip())
         return value
 
@@ -160,6 +165,8 @@ def exercise(operator, enrollment, inspect=None):
         result=1,
         reject=never_echo + (b"otpauth://",),
     )
+    if record:
+        record(password, authenticator_seed(response))
 
 
 def main(args):
@@ -169,20 +176,49 @@ def main(args):
         exercise(command, command)
     elif mode == "compose":
         name = os.environ["ARRPILOT_FIXTURE_OPERATOR_NAME"]
+        helper = os.environ.get("ARRPILOT_FIXTURE_LOGIN_WRITER")
+        image_identity = os.environ.get("ARRPILOT_FIXTURE_OPERATOR_IMAGE_ID")
+        volume_name = os.environ.get("ARRPILOT_FIXTURE_OPERATOR_VOLUME")
+        require(bool(image_identity) == bool(volume_name), "Incomplete fixture identity check")
         base = command + ["--profile", "operator", "run", "--rm", "--no-deps", "--pull", "never"]
 
         def inspect():
+            layout = "{{.HostConfig.LogConfig.Type}}:{{.HostConfig.NetworkMode}}:{{len .HostConfig.PortBindings}}:{{.HostConfig.ReadonlyRootfs}}"
+            expected = "none:none:0:true"
+            if image_identity:
+                layout += ':{{.Image}}:{{range .Mounts}}{{if eq .Destination "/var/lib/arrpilot"}}{{.Type}}:{{.Name}}{{end}}{{end}}'
+                expected += f":{image_identity}:volume:{volume_name}"
             result = subprocess.run(
-                ["docker", "inspect", "--format",
-                 "{{.HostConfig.LogConfig.Type}}:{{.HostConfig.NetworkMode}}:{{len .HostConfig.PortBindings}}:{{.HostConfig.ReadonlyRootfs}}",
-                 name],
+                ["docker", "inspect", "--format", layout, name],
                 capture_output=True,
                 timeout=5,
             )
             require(
-                result.returncode == 0 and result.stdout.strip() == b"none:none:0:true",
+                result.returncode == 0 and result.stdout.strip() == expected.encode(),
                 "Operator is not running without a log driver, network, and host ports",
             )
+
+        def record(password, seed):
+            # Login tests run only after Compose recreates the normal service.
+            # Pass the ephemeral fixture on stdin to a log-free one-off
+            # container, not through arguments, environment or a host file.
+            script = Path(helper).read_text(encoding="utf-8")
+            payload = json.dumps(
+                {"password": password.decode("ascii"), "seedHex": seed.hex()}
+            ).encode()
+            result = subprocess.run(
+                base
+                + [
+                    "-T", "--workdir", "/app/apps/server",
+                    "--env", "ARRPILOT_SMOKE_ADMIN_PHASE=record-terminal-fixture",
+                    "--entrypoint", "node",
+                    "operator", "--input-type=module", "-e", script,
+                ],
+                input=payload,
+                capture_output=True,
+                timeout=20,
+            )
+            require(result.returncode == 0, "Could not prepare private post-recreation fixture")
 
         exercise(
             base + ["operator"],
@@ -190,6 +226,7 @@ def main(args):
                     "ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture",
                     "operator"],
             inspect,
+            record if helper else None,
         )
     else:
         raise RuntimeError("Unknown operator test mode")
