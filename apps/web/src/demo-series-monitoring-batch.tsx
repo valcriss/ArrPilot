@@ -1,5 +1,6 @@
 import {
   demoMixedMonitoringBatchPath,
+  demoMonitoringSimulationPath,
   demoMixedMonitoringItemKey,
   readDemoMixedMonitoringBatch,
   type DemoMonitoringBatchRow,
@@ -23,11 +24,13 @@ export function DemoSeriesMonitoringBatch({
   items,
   onRemove,
   onRemoveSource,
+  recordSimulation = false,
 }: {
   t: Copy;
   items: readonly DemoMixedMonitoringBatchItem[];
   onRemove: (index: number) => void;
   onRemoveSource: (source: string) => void;
+  recordSimulation?: boolean;
 }) {
   const [target, setTarget] = useState<"" | "enable" | "disable">("");
   const { request, setRequest, current } = useDemoMonitoringPreview<
@@ -36,6 +39,45 @@ export function DemoSeriesMonitoringBatch({
   >(demoMixedMonitoringBatchPath, readDemoMixedMonitoringBatch);
   const pending = request !== undefined && current === undefined;
   const rows = current?.result?.rows;
+  const [recording, setRecording] = useState(false);
+  const [saved, setSaved] = useState<{
+    request: DemoMixedMonitoringBatchRequest;
+    ok: boolean;
+  }>();
+  const canRecord =
+    recordSimulation &&
+    request !== undefined &&
+    rows !== undefined &&
+    rows.some(({ state }) => state === "will-change") &&
+    rows.every(({ state }) => state === "unchanged" || state === "will-change");
+  async function save(reviewed: DemoMixedMonitoringBatchRequest) {
+    setRecording(true);
+    let ok = false;
+    try {
+      const response = await fetch(demoMonitoringSimulationPath, {
+        method: "POST",
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ...reviewed, confirmed: true }),
+      });
+      const result: unknown = response.ok ? await response.json() : null;
+      ok =
+        typeof result === "object" &&
+        result !== null &&
+        "state" in result &&
+        result.state === "recorded";
+    } catch {
+      // The service may already have saved it; never retry a write automatically.
+    } finally {
+      setSaved({ request: reviewed, ok });
+      setRecording(false);
+    }
+  }
   const bySource = new Map<
     string,
     Extract<DemoMonitoringBatchRow, { observedMonitored: boolean }>[]
@@ -118,6 +160,24 @@ export function DemoSeriesMonitoringBatch({
             )}
           </p>
         )
+      )}
+      {canRecord && request !== undefined && (
+        <div>
+          <button
+            type="button"
+            disabled={recording || saved?.request === request}
+            onClick={() => void save(request)}
+          >
+            {t("demoSimulationConfirm")}
+          </button>
+          {saved?.request === request && (
+            <p role="status">
+              {t(
+                saved.ok ? "demoSimulationSaved" : "demoSimulationNotConfirmed",
+              )}
+            </p>
+          )}
+        </div>
       )}
       {Array.from(bySource, ([source, group]) => (
         <article key={source} aria-label={source}>

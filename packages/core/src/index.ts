@@ -292,6 +292,7 @@ export {
   readDemoSeriesSeasons,
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
+  type DemoSeriesSnapshot,
 } from "./demo-series-seasons.js";
 export {
   demoSeasonScopeStates,
@@ -417,6 +418,8 @@ export {
 
 export {
   demoMonitoringHistoryPath,
+  demoMonitoringSimulationPath,
+  demoMonitoringSimulationUndoPath,
   demoMonitoringUndoPreviewPath,
   demoMonitoringHistoryIdPattern,
   demoMonitoringHistoryActors,

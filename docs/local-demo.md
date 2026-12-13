@@ -1108,3 +1108,26 @@ effectue une nouvelle consultation et efface les données précédentes tant
 que le contrôle n’a pas répondu. Un catalogue vide, une file inconnue et
 une lecture refusée ont des libellés différents. L’écran ne modifie ni la
 configuration, ni la file de transferts, et ne déclenche pas de recherche.
+
+### Journal privé des simulations de surveillance
+
+Pour essayer le parcours complet, lance
+`node apps/server/test/local-demo-harness.mjs --monitoring-journal` après
+avoir construit le dépôt. Ouvre l’interface de recette, ajoute un film ou une
+série au suivi groupé, puis choisis la cible. Prévisualise et confirme
+l’enregistrement séparément. La section « Journal privé des simulations »
+affiche les 24 derniers événements par compte et permet de prévisualiser
+l’annulation d’un résultat fictif pendant 30 jours.
+
+Le MCP local de cette même recette propose `record_demo_monitoring_simulation`
+(avec `confirmed: true` après accord explicite), `get_demo_monitoring_simulations`
+et `preview_demo_monitoring_simulation_undo`. Le serveur relit le suivi
+observé avant d’enregistrer ; un groupe devenu incohérent ou non accessible
+n’est pas enregistré partiellement. Un résultat plus récent, une observation
+devenue différente ou le retrait du droit empêchent la prévisualisation.
+
+Le journal est séparé du catalogue, de l’historique fictif prédéfini et de
+la base d’installation. Les événements survivent à la réouverture de la base
+SQLite de recette ; l’arrêt du banc de test supprime les fichiers temporaires.
+Aucune opération n’est appliquée à Sonarr ou Radarr et aucune recherche,
+règle active ou annulation réelle n’est lancée.

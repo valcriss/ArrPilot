@@ -18,9 +18,16 @@ import {
 } from "../application/arr-default-references.js";
 import {
   demoMonitoringHistoryOutput,
+  demoMonitoringSimulationInput,
+  demoMonitoringSimulationReceipt,
+  demoMonitoringSimulationUndoOutput,
   demoMonitoringUndoInput,
   demoMonitoringUndoOutput,
 } from "./demo-monitoring-history-schema.js";
+import type {
+  DemoMonitoringSimulationReceipt,
+  DemoMonitoringSimulationUndo,
+} from "../application/demo-monitoring-simulation-journal.js";
 import type {
   DemoMonitoringHistory,
   DemoMonitoringUndoPreview,
@@ -1081,6 +1088,13 @@ export function createDemoSeriesMcpHandler(
     previewFixtureDestination?: (
       input: z.infer<typeof fixtureDestinationChoiceSchema>,
     ) => Promise<z.infer<typeof fixtureDestinationPreviewSchema> | null>;
+    monitoringSimulations?: {
+      record: (
+        input: z.infer<typeof demoMonitoringSimulationInput>,
+      ) => Promise<DemoMonitoringSimulationReceipt | null>;
+      read: () => Promise<DemoMonitoringHistory | null>;
+      undo: (eventId: string) => Promise<DemoMonitoringSimulationUndo | null>;
+    };
     readMonitoringHistory?: () => Promise<DemoMonitoringHistory | null>;
     readMonitoringUndo?: (
       request: DemoMonitoringUndoRequest,
@@ -1337,6 +1351,65 @@ export function createDemoSeriesMcpHandler(
             structuredContent: preview,
           };
         },
+      );
+    }
+    const simulation = fixtureCapabilities?.monitoringSimulations;
+    if (simulation) {
+      function simulationResult(result: object | null) {
+        return result === null
+          ? unavailable()
+          : {
+              content: [
+                { type: "text" as const, text: JSON.stringify(result) },
+              ],
+              structuredContent: { ...result },
+            };
+      }
+      server.registerTool(
+        "record_demo_monitoring_simulation",
+        {
+          description:
+            "After explicit review and confirmation, record a fictional monitoring simulation in this account’s private demo journal. No monitoring, external service, file or download changes.",
+          inputSchema: demoMonitoringSimulationInput,
+          outputSchema: demoMonitoringSimulationReceipt,
+          annotations: {
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => simulationResult(await simulation.record(args)),
+      );
+      server.registerTool(
+        "get_demo_monitoring_simulations",
+        {
+          description:
+            "Read this account’s most recent confirmed monitoring simulations in the private demo journal. Shows hypothetical values, not actual changes.",
+          inputSchema: z.strictObject({}),
+          outputSchema: demoMonitoringHistoryOutput,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async () => simulationResult(await simulation.read()),
+      );
+      server.registerTool(
+        "preview_demo_monitoring_simulation_undo",
+        {
+          description:
+            "Only preview reversing one saved hypothetical result. Requires current source access and unchanged observation. Does not undo or change anything.",
+          inputSchema: demoMonitoringUndoInput,
+          outputSchema: demoMonitoringSimulationUndoOutput,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ eventId }) => simulationResult(await simulation.undo(eventId)),
       );
     }
     const readMonitoringHistory = fixtureCapabilities?.readMonitoringHistory;

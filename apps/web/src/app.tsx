@@ -1,3 +1,4 @@
+import { DemoMonitoringSimulations } from "./demo-monitoring-simulations";
 import { DemoMcpConnectionCheck } from "./demo-mcp-connection-check";
 import {
   demoMixedMonitoringItemKey,
@@ -149,6 +150,7 @@ export function App({
   sonarrFixture = false,
   radarrFixture = false,
   libraryFixture = false,
+  monitoringSimulationFixture = false,
   healthFixture = false,
   arrSourceDiagnosticsFixture = false,
   calendarFixture = false,
@@ -162,6 +164,7 @@ export function App({
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
   libraryFixture?: boolean;
+  monitoringSimulationFixture?: boolean;
   healthFixture?: boolean;
   arrSourceDiagnosticsFixture?: boolean;
   calendarFixture?: boolean;
@@ -564,6 +567,13 @@ export function App({
                   t={t}
                 />
               )}
+              {monitoringSimulationFixture &&
+                (fixtureSeriesPage || fixtureMoviesPage) && (
+                  <DemoMonitoringSimulations
+                    key={"simulation-history:" + page}
+                    t={t}
+                  />
+                )}
               {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
                 <DemoWorksPanel
                   key={"works:" + page}
@@ -578,6 +588,7 @@ export function App({
                     key={JSON.stringify([page, monitoringBatch])}
                     t={t}
                     items={monitoringBatch}
+                    recordSimulation={monitoringSimulationFixture}
                     onRemove={(index) =>
                       setMonitoringBatch((items) =>
                         items.filter((_, n) => n !== index),

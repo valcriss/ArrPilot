@@ -2,6 +2,8 @@ import { runLocalMcpConnectionProbe } from "./local-mcp-connection-probe.mjs";
 import { openLocalOAuthGrantsFixture } from "./local-oauth-grants-storage.mjs";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
+import { createDemoMonitoringSimulationJournal } from "../dist/application/demo-monitoring-simulation-journal.js";
+import { createSqliteDemoMonitoringSimulationStore } from "../dist/infrastructure/demo-monitoring-simulation-sqlite.js";
 import { demoMonitoringHistoryFixture } from "../dist/application/demo-monitoring-history-fixture.js";
 import { Buffer } from "node:buffer";
 import {
@@ -115,7 +117,36 @@ function fixtureCode() {
 
 const output = new URL("../../web/dist/", import.meta.url);
 
-async function assetsForFixture(calendar, oauth, dualArr) {
+function openMonitoringSimulationFixture(cleanup) {
+  const directory = mkdtempSync(join(tmpdir(), "arrpilot-monitoring-journal-"));
+  const file = join(directory, "fixture.sqlite");
+  let database;
+  let active;
+  function reopen() {
+    active = undefined;
+    database?.close();
+    database = undefined;
+    database = new DatabaseSync(file);
+    active = createSqliteDemoMonitoringSimulationStore(database);
+  }
+  cleanup.push(() => {
+    try {
+      database?.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  reopen();
+  return {
+    reopen,
+    store: {
+      read: (owner) => active?.read(owner) ?? null,
+      append: (owner, events) => active?.append(owner, events) ?? false,
+    },
+  };
+}
+
+async function assetsForFixture(calendar, oauth, dualArr, monitoringJournal) {
   const index = await readFile(new URL("index.html", output), "utf8");
   if (!index.includes('<div id="root"></div>'))
     throw new Error("Missing demo root");
@@ -136,6 +167,7 @@ async function assetsForFixture(calendar, oauth, dualArr) {
       '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-missing-episodes-fixture data-instance-draft-fixture' +
         (calendar ? " data-calendar-fixture" : "") +
         (oauth ? " data-oauth-grants-fixture" : "") +
+        (monitoringJournal ? " data-monitoring-simulation-fixture" : "") +
         (dualArr ? " data-arr-source-diagnostics-fixture" : "") +
         "></div>",
     ),
@@ -218,6 +250,7 @@ async function serveFixture({
   includeObserver,
   calendar,
   calendarStorage,
+  monitoringJournal,
   oauth,
   oauthStorage,
   compareCopies,
@@ -346,7 +379,12 @@ async function serveFixture({
   }
 
   try {
-    const page = await assetsForFixture(calendar, oauth, dualArr);
+    const page = await assetsForFixture(
+      calendar,
+      oauth,
+      dualArr,
+      monitoringJournal,
+    );
     if (oauthStorage)
       oauthPersistence = openLocalOAuthGrantsFixture((dispose) =>
         cleanup.push(dispose),
@@ -703,6 +741,15 @@ async function serveFixture({
           [...snapshot.collections].filter(([source]) => scope.has(source)),
         ),
     });
+    const journalFixture = monitoringJournal
+      ? openMonitoringSimulationFixture(cleanup)
+      : undefined;
+    const monitoringSimulations = journalFixture
+      ? createDemoMonitoringSimulationJournal({
+          observationFor: access.observationFor,
+          store: journalFixture.store,
+        })
+      : undefined;
     const readBaseLibrary = readDual
       ? async (userId) => (await readDual(userId))?.library ?? null
       : access.libraryFor;
@@ -1275,6 +1322,14 @@ async function serveFixture({
           );
           process.send("fixture-sonarr-profiles-mode-changed");
         }
+        if (message === "reopen-fixture-monitoring-store" && journalFixture) {
+          try {
+            journalFixture.reopen();
+            process.send("fixture-monitoring-store-reopened");
+          } catch {
+            process.send("fixture-monitoring-store-unavailable");
+          }
+        }
         if (
           message === "reopen-fixture-calendar-store" &&
           calendarPersistence
@@ -1389,6 +1444,17 @@ async function serveFixture({
                       .find((member) => member.sourceId === choice.source)
                       ?.previewDestination?.(userId, choice) ??
                     Promise.resolve(null),
+                }
+              : {}),
+            ...(monitoringSimulations
+              ? {
+                  monitoringSimulations: {
+                    record: (input) =>
+                      monitoringSimulations.record(userId, "mcp", input),
+                    read: () => monitoringSimulations.read(userId),
+                    undo: (eventId) =>
+                      monitoringSimulations.undo(userId, eventId),
+                  },
                 }
               : {}),
             readMonitoringHistory: () => access.monitoringHistoryFor(userId),
@@ -1515,6 +1581,7 @@ async function serveFixture({
       readSeriesMonitoringBatch: access.seriesMonitoringBatchFor,
       readMixedMonitoringBatch: access.mixedMonitoringBatchFor,
       readMonitoringHistory: access.monitoringHistoryFor,
+      monitoringSimulations,
       readMonitoringUndo: access.monitoringUndoFor,
       readMonitoringEvidence: access.monitoringEvidenceFor,
       readMonitoringSummary: access.monitoringSummaryFor,
@@ -1641,6 +1708,7 @@ if (args.length === 1 && args[0] === "--code") {
       "--walkthrough",
       "--calendar",
       "--calendar-storage",
+      "--monitoring-journal",
       "--oauth-grants",
       "--oauth-grants-storage",
     ].includes(args[0]))
@@ -1655,6 +1723,7 @@ if (args.length === 1 && args[0] === "--code") {
         "--walkthrough",
         "--calendar",
         "--calendar-storage",
+        "--monitoring-journal",
         "--oauth-grants",
         "--oauth-grants-storage",
       ].includes(args[0]),
@@ -1662,6 +1731,7 @@ if (args.length === 1 && args[0] === "--code") {
         args[0],
       ),
       calendarStorage: args[0] === "--calendar-storage",
+      monitoringJournal: args[0] === "--monitoring-journal",
       oauth:
         args[0] === "--oauth-grants" || args[0] === "--oauth-grants-storage",
       oauthStorage: args[0] === "--oauth-grants-storage",
@@ -1698,7 +1768,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --dual-draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage | --oauth-grants | --oauth-grants-storage]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --dual-draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage | --monitoring-journal | --oauth-grants | --oauth-grants-storage]\n",
   );
   process.exitCode = 2;
 }

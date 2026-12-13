@@ -1,4 +1,16 @@
 export default {
+  demoSimulationConfirm: "Confirmer et enregistrer la simulation",
+  demoSimulationSaved:
+    "Simulation enregistrée. Rien n’a changé dans Sonarr ou Radarr.",
+  demoSimulationNotConfirmed:
+    "Enregistrement non confirmé. Consulte le journal avant de réessayer.",
+  demoSimulationJournal: "Journal privé des simulations",
+  demoSimulationJournalDisclaimer:
+    "Vos 24 dernières simulations de recette. Aucun événement n’a modifié Sonarr ou Radarr. L’aperçu d’annulation ne change que le résultat hypothétique affiché.",
+  demoSimulationBefore: "Suivi observé : {{title}}",
+  demoSimulationAfter: "Suivi simulé : {{title}}",
+  demoSimulationUndo:
+    "Annulation fictive : {{title}} → {{source}}. Le suivi réel reste inchangé.",
   demoMonitoringJournalIdentity: "{{title}} ({{year}}) · {{source}}",
   demoMonitoringJournalConflict:
     "Le suivi observé ne correspond plus, ou un changement plus récent existe. Aucune annulation simulée.",

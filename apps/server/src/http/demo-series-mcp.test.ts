@@ -240,3 +240,121 @@ test("monitoring summary is opt-in, read-only and evaluates the reader on every 
     await handler.close();
   }
 });
+
+test("monitoring simulation tools advertise local writes separately and require explicit confirmation", async () => {
+  const history = { asOf: "2026-12-13T19:00:00.000Z", events: [] };
+  let saved = 0;
+  let available = true;
+  const handler = createDemoSeriesMcpHandler(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      monitoringSimulations: {
+        async record() {
+          saved++;
+          return { state: "recorded", eventIds: ["mh-trial"] };
+        },
+        async read() {
+          return available ? history : null;
+        },
+        async undo() {
+          return { state: "unavailable" };
+        },
+      },
+    },
+  );
+  async function call(method: string, params?: unknown) {
+    const response = await handler.fetch(
+      new Request("http://127.0.0.1:31437/mcp", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    const data = response.headers
+      .get("content-type")
+      ?.startsWith("text/event-stream")
+      ? raw
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : raw;
+    if (!data) throw new Error("Missing MCP response");
+    return JSON.parse(data) as unknown;
+  }
+  const input = {
+    items: [
+      {
+        kind: "series",
+        source: "sonarr-east",
+        seriesId: 7,
+        title: "Test",
+        year: 2020,
+        expectedMonitored: false,
+      },
+    ],
+    targetMonitored: true,
+  };
+  const exec = (name: string, args: object) =>
+    call("tools/call", { name, arguments: args });
+  try {
+    expect(await call("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: "record_demo_monitoring_simulation",
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: false,
+              openWorldHint: false,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(
+      await exec("record_demo_monitoring_simulation", input),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(saved).toBe(0);
+    expect(
+      await exec("record_demo_monitoring_simulation", {
+        ...input,
+        confirmed: true,
+      }),
+    ).toHaveProperty("result.structuredContent", {
+      state: "recorded",
+      eventIds: ["mh-trial"],
+    });
+    expect(saved).toBe(1);
+    expect(await exec("get_demo_monitoring_simulations", {})).toHaveProperty(
+      "result.structuredContent",
+      history,
+    );
+    expect(
+      await exec("preview_demo_monitoring_simulation_undo", {
+        eventId: "mh-trial",
+      }),
+    ).toHaveProperty("result.structuredContent", { state: "unavailable" });
+    available = false;
+    expect(
+      await exec("get_demo_monitoring_simulations", {}),
+    ).not.toHaveProperty("result.structuredContent");
+  } finally {
+    await handler.close();
+  }
+});
