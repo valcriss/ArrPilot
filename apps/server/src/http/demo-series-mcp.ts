@@ -792,6 +792,40 @@ function unavailable() {
 
 type DemoReader<T> = () => T | null | Promise<T | null>;
 
+export function registerDemoSeriesReadTool(
+  server: McpServer,
+  readSeries: DemoReader<DemoSeriesResult> = readDemoSeries,
+) {
+  server.registerTool(
+    "list_library_series",
+    {
+      description:
+        "List series in the fixed Sonarr demo fixture. Returns synthetic titles, years and monitoring status. Does not connect to a real Sonarr instance or change anything.",
+      inputSchema: z.strictObject({}),
+      outputSchema: seriesResultSchema,
+      annotations: {
+        title: "List Sonarr demo series",
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      const snapshot = await readSeries();
+      if (snapshot === null) return unavailable();
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(snapshot),
+          },
+        ],
+        structuredContent: snapshot,
+      };
+    },
+  );
+}
+
 /** Unmounted. Hosts must apply their own transport and authorization policy. */
 export function createDemoSeriesMcpHandler(
   readSeries: DemoReader<DemoSeriesResult> = readDemoSeries,
@@ -859,34 +893,7 @@ export function createDemoSeriesMcpHandler(
       name: "arrpilot-sonarr-fixture",
       version: "0.0.0",
     });
-    server.registerTool(
-      "list_library_series",
-      {
-        description:
-          "List series in the fixed Sonarr demo fixture. Returns synthetic titles, years and monitoring status. Does not connect to a real Sonarr instance or change anything.",
-        inputSchema: z.strictObject({}),
-        outputSchema: seriesResultSchema,
-        annotations: {
-          title: "List Sonarr demo series",
-          readOnlyHint: true,
-          destructiveHint: false,
-          openWorldHint: false,
-        },
-      },
-      async () => {
-        const snapshot = await readSeries();
-        if (snapshot === null) return unavailable();
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(snapshot),
-            },
-          ],
-          structuredContent: snapshot,
-        };
-      },
-    );
+    registerDemoSeriesReadTool(server, readSeries);
     const readDraftLibrary = fixtureCapabilities?.readDraftLibraryPreview;
     if (readDraftLibrary) {
       server.registerTool(

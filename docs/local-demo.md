@@ -961,3 +961,29 @@ le même titre et la même source sont refusées sans choisir l’une d’elles.
 Une source indisponible ou dont les droits ont été retirés ne masque pas
 les autres. Le lot disparaît quand tu recharges la page. Aucun ajout,
 changement de surveillance, téléchargement ou recherche n’est lancé.
+
+## Vérifier la connexion OAuth du MCP dans un banc local
+
+Ce test d’intégration lance temporairement deux écouteurs sur `127.0.0.1` : un
+fournisseur OAuth en mémoire et une ressource MCP protégée. Il est séparé du
+serveur normal et de la démo Web. Pour le rejouer :
+
+```sh
+pnpm build
+pnpm --filter @arrpilot/server test:mcp-oauth-fixture
+```
+
+Le client du SDK MCP découvre le fournisseur à partir de la réponse
+d’authentification, obtient un jeton court par Authorization Code avec PKCE
+S256, vérifie l’émetteur du retour et ne voit que l’outil de lecture
+`list_library_series`. La lecture utilise le même catalogue fictif que la démo
+Web. Le test vérifie également qu’un mauvais vérificateur PKCE ou un code déjà
+utilisé sont refusés, et que la révocation prend effet avant l’expiration du
+jeton. Le scope unique est `library:read` et le jeton est destiné à une seule
+URL MCP.
+
+L’unique compte et le client sont fictifs et préenregistrés. Le consentement
+est simulé par le test. Aucune route OAuth ou MCP n’est ajoutée au serveur de
+production. Cette preuve ne couvre pas les comptes réels, la persistance des
+autorisations, la rotation des jetons de renouvellement, DCR/CIMD, Claude ou
+ChatGPT. Aucune instance Arr n’est contactée.

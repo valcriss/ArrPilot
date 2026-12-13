@@ -79,6 +79,14 @@ test("the default app does not mount either of the demo transports", async () =>
       (await server.inject({ method: "GET", url: "/api/v1/demo/series" }))
         .statusCode,
     ).toBe(404);
+    for (const url of [
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-authorization-server",
+    ]) {
+      expect((await server.inject({ method: "GET", url })).statusCode).toBe(
+        404,
+      );
+    }
     expect(
       (await server.inject({ method: "POST", url: "/mcp", payload: {} }))
         .statusCode,

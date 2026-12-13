@@ -1,0 +1,110 @@
+import {
+  getOAuthProtectedResourceMetadataUrl,
+  buildOAuthProtectedResourceMetadata,
+  OAuthError,
+  OAuthErrorCode,
+  requireBearerAuth,
+  type OAuthMetadata,
+  type OAuthTokenVerifier,
+  type AuthInfo,
+} from "@modelcontextprotocol/server";
+
+const scope = "library:read";
+
+function loopbackOrigin(value: string) {
+  const url = new URL(value);
+  if (
+    url.hostname !== "127.0.0.1" ||
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    !url.port ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== "/" ||
+    value !== url.origin
+  )
+    throw new Error("Expected an exact loopback fixture origin");
+  return url.origin;
+}
+
+/** Resource-side proof for an opt-in fixture. No verifier, authorization
+ * server, public listener or caller identity is created here. */
+export function createLocalMcpOAuthResource({
+  resourceOrigin,
+  issuer,
+  verifier,
+  read,
+}: {
+  resourceOrigin: string;
+  issuer: string;
+  verifier: OAuthTokenVerifier;
+  read: (request: Request, auth: AuthInfo) => Promise<Response>;
+}) {
+  const expectedOrigin = loopbackOrigin(resourceOrigin);
+  const authorizationOrigin = loopbackOrigin(issuer);
+  const resource = new URL("/mcp", expectedOrigin);
+  const resourceMetadata = new URL(
+    getOAuthProtectedResourceMetadataUrl(resource),
+  );
+  const document = buildOAuthProtectedResourceMetadata({
+    oauthMetadata: {
+      issuer: authorizationOrigin,
+      authorization_endpoint: authorizationOrigin + "/authorize",
+      token_endpoint: authorizationOrigin + "/token",
+      response_types_supported: ["code"],
+    } satisfies OAuthMetadata,
+    resourceServerUrl: resource,
+    scopesSupported: [scope],
+    resourceName: "ArrPilot local OAuth fixture",
+  });
+  const requireRead = requireBearerAuth({
+    verifier: {
+      async verifyAccessToken(token) {
+        const auth = await verifier.verifyAccessToken(token);
+        if (
+          auth.token !== token ||
+          auth.resource?.href !== resource.href ||
+          !Number.isSafeInteger(auth.expiresAt)
+        )
+          throw new OAuthError(
+            OAuthErrorCode.InvalidToken,
+            "Invalid access token",
+          );
+        return auth;
+      },
+    },
+    requiredScopes: [scope],
+    expectedResource: resource,
+    resourceMetadataUrl: resourceMetadata.href,
+  });
+  return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const origin = request.headers.get("origin");
+    if (url.origin !== expectedOrigin || (origin && origin !== expectedOrigin))
+      return new Response(null, { status: 403 });
+    if (url.search) return new Response(null, { status: 404 });
+    if (url.pathname === resourceMetadata.pathname) {
+      if (request.method === "GET") return Response.json(document);
+      return new Response(null, { status: 405, headers: { Allow: "GET" } });
+    }
+    if (url.pathname !== resource.pathname)
+      return new Response(null, { status: 404 });
+    // Fetch coalesces duplicate Authorization fields into a comma list.
+    const authorized = await requireRead(
+      request.headers.get("authorization")?.includes(",")
+        ? new Request(resource.href)
+        : request,
+    );
+    const result =
+      authorized instanceof Response
+        ? authorized
+        : await read(request, authorized);
+    const responseHeaders = new Headers(result.headers);
+    responseHeaders.set("cache-control", "no-store");
+    return new Response(result.body, {
+      status: result.status,
+      headers: responseHeaders,
+    });
+  };
+}
