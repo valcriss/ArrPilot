@@ -1447,6 +1447,7 @@ async function serveFixture({
             providerRequest: "browser-approve",
             accountId: admin.id,
             client: "Client local Orion",
+            renewalAvailable: true,
             sources: ["sonarr-main", "radarr-main"],
           }),
           deny: pending.open({

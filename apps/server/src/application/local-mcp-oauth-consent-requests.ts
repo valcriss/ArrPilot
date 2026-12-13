@@ -5,10 +5,12 @@ type OpenRequest = Readonly<{
   providerRequest: string;
   accountId: string;
   client: string;
+  renewalAvailable?: boolean;
   sources: readonly string[];
 }>;
 type Decision =
-  { kind: "deny" } | { kind: "approve"; sources: readonly string[] };
+  | { kind: "deny" }
+  | { kind: "approve"; sources: readonly string[]; renew?: true | undefined };
 type Entry = OpenRequest & {
   handle: string;
   expiresAt: number;
@@ -92,6 +94,9 @@ export function createLocalFixtureConsentRequests({
     return {
       client: entry.client,
       scope: "library:read" as const,
+      ...(entry.renewalAvailable === true
+        ? { renewalAvailable: true as const }
+        : {}),
       sources: entry.sources.filter((id) => allowed.has(id)),
     };
   }
@@ -104,6 +109,8 @@ export function createLocalFixtureConsentRequests({
   ) {
     const entry = current(handle, accountId);
     if (entry?.phase !== "pending") return false;
+    const renew = request.kind === "approve" && request.renew === true;
+    if (renew && entry.renewalAvailable !== true) return false;
     const selected = request.kind === "approve" ? [...request.sources] : null;
     if (
       selected !== null &&
@@ -129,6 +136,7 @@ export function createLocalFixtureConsentRequests({
           : Object.freeze({
               kind: "approve",
               sources: Object.freeze(selected),
+              ...(renew ? { renew: true as const } : {}),
             });
       entry.phase = "decided";
       return true;

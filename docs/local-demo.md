@@ -987,11 +987,10 @@ utilisé sont refusés, et que la révocation prend effet avant l’expiration d
 jeton. Le scope unique est `library:read` et le jeton est destiné à une seule
 URL MCP.
 
-Les comptes et leurs clients sont fictifs et préenregistrés. Le consentement
-est simulé par le test, sans interface réelle de consentement. Aucune route OAuth ou MCP n’est ajoutée au serveur de
-production. Cette preuve ne couvre pas les comptes réels, la persistance des
-autorisations, la rotation des jetons de renouvellement, DCR/CIMD, Claude ou
-ChatGPT. Aucune instance Arr n’est contactée.
+Les comptes et leurs clients sont fictifs et préenregistrés. Le test appelle
+les mêmes routes de consentement que le Web de démo. Aucune route OAuth ou MCP
+n’est ajoutée au serveur de production. Cette preuve ne couvre pas les comptes
+réels, DCR/CIMD, Claude ou ChatGPT. Aucune instance Arr n’est contactée.
 
 Pour essayer la gestion de ces autorisations dans le Web de démo après
 `pnpm build`, lancer :
@@ -1023,3 +1022,13 @@ l’arrêt du banc. La recette vérifie qu’une fermeture puis réouverture du
 **même stockage**, avec le fournisseur de test toujours actif, conserve la
 liste et ne réactive pas un consentement retiré. Elle ne restaure aucune
 session du fournisseur après un arrêt complet.
+
+Le renouvellement de la connexion est désactivé par défaut. Quand le banc le
+propose, le compte doit cocher une case distincte pour l’autoriser. Le
+consentement, y compris ce choix, survit à la réouverture du stockage de démo.
+Le fournisseur garde les jetons en mémoire, vérifie les droits à chaque
+renouvellement et remplace le jeton de renouvellement. Le test vérifie que
+le nouveau jeton d’accès continue à lire uniquement les sources approuvées,
+qu’un jeton de renouvellement retiré ou déjà remplacé est refusé et que
+l’autre compte conserve son accès. Le Web interactif affiche le choix avec
+une demande fictive ; c’est le banc d’intégration qui utilise le fournisseur.

@@ -42,17 +42,18 @@ export function createLocalSqliteMcpOAuthGrantStore(
       client_id TEXT NOT NULL CHECK(length(client_id) BETWEEN 1 AND 128),
       client_name TEXT NOT NULL CHECK(length(client_name) BETWEEN 1 AND 60),
       sources TEXT NOT NULL CHECK(length(sources) BETWEEN 1 AND 1400),
+      renew INTEGER NOT NULL DEFAULT 0 CHECK(renew IN (0, 1)),
       revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0, 1))
     ) STRICT
   `);
   const insert = db.prepare(`
     INSERT INTO fixture_mcp_consent_v1
-      (grant_digest, public_id, account_id, client_id, client_name, sources)
-    SELECT ?, ?, ?, ?, ?, ?
+      (grant_digest, public_id, account_id, client_id, client_name, sources, renew)
+    SELECT ?, ?, ?, ?, ?, ?, ?
     WHERE (SELECT COUNT(*) FROM fixture_mcp_consent_v1) < 64
   `);
   const read = db.prepare(`
-    SELECT account_id, client_id, sources FROM fixture_mcp_consent_v1
+    SELECT account_id, client_id, sources, renew FROM fixture_mcp_consent_v1
     WHERE grant_digest = ? AND revoked = 0
   `);
   const list = db.prepare(`
@@ -62,6 +63,10 @@ export function createLocalSqliteMcpOAuthGrantStore(
   const revoke = db.prepare(`
     UPDATE fixture_mcp_consent_v1 SET revoked = 1
     WHERE account_id = ? AND public_id = ? AND revoked = 0
+  `);
+  const revokeProvider = db.prepare(`
+    UPDATE fixture_mcp_consent_v1 SET revoked = 1
+    WHERE grant_digest = ? AND revoked = 0
   `);
   return {
     add({ publicId, client, consent }: LocalFixtureStoredGrant) {
@@ -82,6 +87,7 @@ export function createLocalSqliteMcpOAuthGrantStore(
           consent.clientId,
           client,
           sources,
+          consent.renew === true ? 1 : 0,
         ).changes !== 1
       )
         throw new Error("Fixture grant limit reached");
@@ -96,6 +102,7 @@ export function createLocalSqliteMcpOAuthGrantStore(
             id,
             accountId: row.account_id,
             clientId: row.client_id,
+            ...(row.renew === 1 ? { renew: true as const } : {}),
             sources: readSourceColumn(row.sources),
           }
         : null;
@@ -114,6 +121,11 @@ export function createLocalSqliteMcpOAuthGrantStore(
           sources: readSourceColumn(row.sources),
         };
       });
+    },
+    revokeProviderGrant(id) {
+      return (
+        !!id && id.length <= 128 && revokeProvider.run(digest(id)).changes === 1
+      );
     },
     revoke(accountId: string, publicId: string) {
       return (

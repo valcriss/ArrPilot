@@ -6,6 +6,7 @@ export type LocalFixtureReadConsent = Readonly<{
   id: string;
   accountId: string;
   clientId: string;
+  renew?: true;
   sources: readonly string[];
 }>;
 
