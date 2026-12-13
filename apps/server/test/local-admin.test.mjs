@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -144,7 +144,13 @@ test("compiled CLI refuses piped stdout without changing the pending proof", asy
   const entry = fileURLToPath(
     new URL("../dist/local-admin.js", import.meta.url),
   );
-  for (const command of ["bootstrap-token", "bootstrap-serve", "totp-serve"]) {
+  for (const command of [
+    "bootstrap-token",
+    "bootstrap-serve",
+    "totp-serve",
+    "bootstrap-terminal",
+    "totp-terminal",
+  ]) {
     const result = spawnSync(process.execPath, [entry, command], {
       encoding: "utf8",
       env: { ...process.env, ...env },
@@ -429,4 +435,149 @@ test("version and doctor can be piped without relaxing setup TTY guards", async 
   });
   assert.equal(c.err.length, 0);
   assert.equal(digest(), null);
+});
+
+test("terminal bootstrap requires hidden input, a live proof and exclusive database access", async (t) => {
+  const { env, file, digest } = await fixture(t);
+  const c = consoleCapture();
+  assert.equal(await runLocalAdmin(["bootstrap-terminal"], env, c.io), 2);
+  assert.match(c.err.pop(), /Private terminal input is unavailable/u);
+  const neverPrompt = {
+    ...c.io,
+    prompt: () => assert.fail("input should not be requested"),
+  };
+  assert.equal(
+    await runLocalAdmin(["bootstrap-terminal"], env, neverPrompt),
+    1,
+  );
+
+  const issued = consoleCapture();
+  assert.equal(await runLocalAdmin(["bootstrap-token"], env, issued.io), 0);
+  const token = issued.out[0].trim();
+  const before = digest();
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  try {
+    assert.equal(
+      await runLocalAdmin(["bootstrap-terminal"], env, neverPrompt),
+      1,
+    );
+    assert.match(c.err.pop(), /Stop the regular server/u);
+  } finally {
+    await lease.release();
+  }
+
+  const email = "fixture-operator@example.invalid";
+  const password = "fictitious-operator-password";
+  const run = (values) =>
+    runLocalAdmin(["bootstrap-terminal"], env, {
+      ...c.io,
+      prompt: async () => {
+        assert.ok(values.length > 0, "unexpected hidden prompt");
+        return values.shift();
+      },
+    });
+  assert.equal(await run([token, email, null]), 1);
+  assert.equal(await run([token, email, password, "mismatch"]), 1);
+  assert.equal(digest(), before);
+  assert.equal(await run([token, email, password, password]), 0);
+  assert.equal(digest(), null);
+  assert.equal(
+    await runLocalAdmin(["bootstrap-terminal"], env, neverPrompt),
+    1,
+  );
+  assert.deepEqual(c.out, [
+    "First administrator created. Enroll two-factor authentication next.\n",
+  ]);
+  assert.ok(!(c.out.join("") + c.err.join("")).includes(password));
+  assert.ok(!(c.out.join("") + c.err.join("")).includes(token));
+});
+
+test("terminal 2FA rejects non-private keys and cancellation does not retain the database lease", async (t) => {
+  const { env, file } = await fixture(t);
+  const keyFile = file + ".key";
+  await writeFile(keyFile, "ab".repeat(32), { mode: 0o644 });
+  const c = consoleCapture();
+  const io = { ...c.io, prompt: async () => null };
+  assert.equal(
+    await runLocalAdmin(
+      ["totp-terminal"],
+      { ...env, ARRPILOT_ENCRYPTION_KEY_FILE: keyFile },
+      io,
+    ),
+    1,
+  );
+  assert.equal(
+    await runLocalAdmin(
+      ["totp-terminal"],
+      { ...env, ARRPILOT_ENCRYPTION_KEY: "ab".repeat(32) },
+      io,
+    ),
+    1,
+  );
+  assert.deepEqual(c.out, []);
+  assert.ok(c.err.every((line) => /private encryption key file/u.test(line)));
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  await lease.release();
+});
+
+test("cancelling after the private URI leaves only the existing expiring pending factor", async (t) => {
+  const { env, file, withDb } = await fixture(t);
+  const keyFile = file + ".key";
+  await writeFile(keyFile, "ab".repeat(32), { mode: 0o600 });
+  const issued = consoleCapture();
+  assert.equal(await runLocalAdmin(["bootstrap-token"], env, issued.io), 0);
+  const email = "fixture-operator@example.invalid";
+  const password = "fictitious-operator-password";
+  const values = [issued.out[0].trim(), email, password, password];
+  const c = consoleCapture();
+  assert.equal(
+    await runLocalAdmin(["bootstrap-terminal"], env, {
+      ...c.io,
+      prompt: async () => values.shift() ?? null,
+    }),
+    0,
+  );
+
+  const readFactor = () =>
+    withDb((db) =>
+      db.prepare("SELECT id, confirmed_at_ms FROM totp_factors").get(),
+    );
+  const stopping = new globalThis.AbortController();
+  const keyEnv = { ...env, ARRPILOT_ENCRYPTION_KEY_FILE: keyFile };
+  let uriCount = 0;
+  let codePrompts = 0;
+  const noTranscript = {
+    ...c.io,
+    stdout: (line) => {
+      if (line.includes("otpauth://")) uriCount += 1;
+    },
+    prompt: async (label) => {
+      if (label.startsWith("Administrator email")) return email;
+      if (label.startsWith("Current administrator password")) return password;
+      codePrompts += 1;
+      stopping.abort();
+      return null;
+    },
+  };
+  assert.equal(
+    await runLocalAdmin(
+      ["totp-terminal"],
+      keyEnv,
+      noTranscript,
+      stopping.signal,
+    ),
+    1,
+  );
+  const pending = readFactor();
+  assert.ok(pending?.id);
+  assert.equal(pending.confirmed_at_ms, null);
+  assert.equal(await runLocalAdmin(["totp-terminal"], keyEnv, noTranscript), 1);
+  assert.equal(uriCount, 1);
+  assert.equal(codePrompts, 1);
+  assert.deepEqual(readFactor(), pending);
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  await lease.release();
 });

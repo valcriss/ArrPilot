@@ -24,7 +24,7 @@ docker image inspect arrpilot-local:smoke arrpilot-local:init >/dev/null
 # Use a private, disposable rendered file; do not paste it into a public log.
 rendered=$(mktemp)
 result=0
-docker compose --env-file .env --profile preflight --profile maintenance \
+docker compose --env-file .env --profile preflight --profile maintenance --profile operator \
   config --format json > "$rendered" &&
   node docker/installation-preflight.mjs "$rendered" || result=$?
 rm -f -- "$rendered"
@@ -62,7 +62,62 @@ Do not use `down --volumes` on a volume you want to keep. CI uses a unique
 temporary project and checks initialization, startup, clean shutdown and
 persistence after recreating the container, without accessing an Arr instance.
 
-## First administrator verification in CI
+## Set up the first administrator from a private terminal
+
+Use a non-recorded terminal on the Docker host. Keep the Web rehearsal
+stopped and run the initializer first. Use the same Compose project and
+`.env` file for each step. The dedicated `operator` container has no
+network access, published port or persistent Docker logs. Use neither
+`-T` nor redirection or a terminal logging program for the interactive
+commands.
+
+```sh
+docker compose --env-file .env --profile preflight stop server
+docker compose --env-file .env --profile operator run --rm --no-deps --pull never operator bootstrap-token
+docker compose --env-file .env --profile operator run --rm --no-deps --pull never operator bootstrap-terminal
+```
+
+The token is displayed once and expires. Enter it, the administrator email
+and the password at the prompts, not in command arguments. None of those
+answers are echoed. The password must be entered twice. The token can be
+used for only one successful setup, and these commands do not reset an
+existing administrator. Don't paste multiple answers into one prompt.
+
+Prepare a **dedicated rehearsal key** in a private local file before
+enrolling the authenticator. The file must contain 32 random bytes encoded
+as 64 hex characters (for example, generate it with
+`(umask 077; set -C; openssl rand -hex 32 > /private/path/arrpilot-operator.key)`
+using a new path). Keep it readable by the container's user (UID/GID
+10001 on a standard Linux Docker host) and inaccessible to group and
+other users (mode `0600` or stricter). Do not loosen permissions to make
+a mount work. With user namespace mapping, use a host filesystem and file
+ownership that preserve the private mode and allow that mapped user to
+read. Keep the file separate from the database backup.
+
+```sh
+docker compose --env-file .env --profile operator run --rm --no-deps --pull never \
+  --volume /private/path/arrpilot-operator.key:/run/arrpilot-operator.key:ro \
+  --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-operator.key \
+  operator totp-terminal
+```
+
+Enter the same email and current password. The terminal shows an
+authenticator setup URI only after verification. Import it in your local
+authenticator, or manually enter its `secret` using a time-based account
+with SHA-1, six digits and a 30-second period. Do not copy the URI into an
+online QR generator, logs or chat. Enter the code the authenticator shows
+to complete the enrollment, then clear the terminal scrollback. Keep the
+key securely if you want to use this factor again. The encryption key is
+not supplied in the environment or stored in the Compose configuration;
+only the private mounted file path is supplied to the one-off container.
+
+Press Ctrl+C to cancel. A command gives you up to five minutes. If you
+cancel after the URI appears, or the code is refused, there is no
+confirmed factor. The existing pending enrollment must expire before you
+can start a fresh one. An already confirmed factor cannot be replaced by
+this command. Use the doctor below to check the state before retrying.
+
+## Verify the first administrator and 2FA
 
 On the same temporary Compose volume, the native test creates the first
 administrator through the existing private bootstrap, enrolls two-factor
@@ -71,7 +126,10 @@ administrator persist; the normal process still does not serve the setup,
 login or MCP routes. With that process stopped, a one-off container runs the
 actual packaged private preview and proves that a fresh authenticator code
 opens the preview, a password alone cannot, and a used code or an old preview
-cookie cannot be reused. The script removes its temporary test credentials.
+cookie cannot be reused. The script removes its temporary test credentials. CI also runs the private
+terminal commands on a separate temporary volume: it cancels both setup
+commands, verifies the proof cannot be reused, confirms 2FA from a real
+PTY, and checks that the operator container cannot save a Docker log.
 
 To inspect a stopped rehearsal, run the packaged doctor without unlocking
 the database for writes. The result distinguishes a missing first
@@ -83,9 +141,8 @@ docker compose --env-file .env --profile preflight run --rm --no-deps --pull nev
   --entrypoint node server /app/apps/server/dist/local-admin.js doctor
 ```
 
-This checks the private administration path. It does not add a host browser
-entry point or configure a real administrator for you. Do not copy the test
-harness or its credentials into a real installation.
+These commands do not enable a host browser entry point. Do not copy the
+test harness or its credentials into a real installation.
 
 The production distribution and ingress are a later step: a release-matched
 image and package, serving an authenticated interface, verifying reverse-proxy

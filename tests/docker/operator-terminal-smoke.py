@@ -1,0 +1,207 @@
+"""Exercise the actual operator command through a private disposable PTY.
+
+No terminal transcript, proof, password, setup URI or code is written to CI
+logs. The same driver can test a compiled CLI locally without a Docker daemon.
+"""
+import base64
+import errno
+import fcntl
+import hmac
+import os
+import pty
+import re
+import secrets
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def session(cmd, prompts=(), result=0, success=None, reject=()):
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execvp(cmd[0], cmd)
+        finally:
+            os._exit(127)
+
+    capture = bytearray()
+    last = 0
+    deadline = time.monotonic() + 40
+    waited = False
+    try:
+        # Docker's attached console asks for dimensions even though the
+        # test runner itself has no controlling terminal.
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+        while True:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "Operator fixture timed out")
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                continue
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError as exc:
+                if exc.errno != errno.EIO:  # Linux PTY hangup.
+                    raise
+                chunk = b""
+            if not chunk:
+                break
+            capture.extend(chunk)
+            require(len(capture) <= 8192, "Unexpected operator transcript size")
+            if last < len(prompts):
+                label, answer = prompts[last]
+                if capture.endswith(label):
+                    os.write(fd, answer(capture) if callable(answer) else answer)
+                    last += 1
+        while True:
+            finished, status = os.waitpid(pid, os.WNOHANG)
+            if finished:
+                break
+            require(time.monotonic() < deadline, "Operator did not exit after closing the terminal")
+            time.sleep(0.05)
+        waited = True
+        action = cmd[-1]
+        status = os.waitstatus_to_exitcode(status)
+        require(status == result, f"Unexpected {action} exit: {status}, expected {result}")
+        require(last == len(prompts), "Expected hidden prompts were not reached")
+        require(success is None or success in capture, "Expected operator result missing")
+        require(not any(item in capture for item in reject), "Hidden fixture input was echoed")
+        return capture
+    finally:
+        os.close(fd)
+        if not waited:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+
+
+def authenticator(capture):
+    m = re.search(rb"otpauth://totp/[^\r\n]+\?secret=([A-Z2-7]{32})&", capture)
+    require(m is not None, "Expected exactly one private setup URI")
+    require(capture.count(b"otpauth://") == 1, "Duplicate setup URI")
+    seed = base64.b32decode(m.group(1))
+    # Avoid a step rollover between generating and confirming the code.
+    now = time.time()
+    if now % 30 > 28:
+        time.sleep(30 - now % 30 + 0.1)
+    step = int(time.time()) // 30
+    digest = hmac.digest(seed, step.to_bytes(8, "big"), "sha1")
+    offset = digest[-1] & 15
+    value = int.from_bytes(digest[offset : offset + 4], "big") & 0x7FFFFFFF
+    return f"{value % 1000000:06d}\n".encode()
+
+
+def exercise(operator, enrollment, inspect=None):
+    token_capture = session(operator + ["bootstrap-token"])
+    token = re.search(rb"(?:^|\r?\n)([A-Za-z0-9_-]{43})\r?\n", token_capture)
+    require(token is not None, "Expected private first-run proof")
+    token = token.group(1)
+    password = secrets.token_urlsafe(24).encode()
+    email = b"terminal-first-admin@example.invalid"
+    never_echo = (token, password, email)
+    bootstrap = operator + ["bootstrap-terminal"]
+    factor = enrollment + ["totp-terminal"]
+    identity = (b"Administrator email (hidden): ", email + b"\n")
+
+    session(bootstrap, [(b"First-run token: ", b"\x03")], result=1, reject=never_echo)
+    session(
+        bootstrap,
+        [
+            (b"First-run token: ", token + b"\n"),
+            identity,
+            (b"New administrator password: ", password + b"\n"),
+            (b"Repeat the password: ", password + b"\n"),
+        ],
+        success=b"First administrator created",
+        reject=never_echo,
+    )
+    session(bootstrap, result=1, reject=never_echo)
+    session(operator + ["bootstrap-token"], result=1, reject=never_echo)
+
+    emitted = []
+    def answer(capture):
+        if inspect:
+            inspect()
+        value = authenticator(capture)
+        emitted.append(value.strip())
+        return value
+
+    credentials = [identity, (b"Current administrator password: ", password + b"\n")]
+    session(
+        factor,
+        [identity, (b"Current administrator password: ", b"\x03")],
+        result=1,
+        reject=never_echo + (b"otpauth://",),
+    )
+    response = session(
+        factor,
+        credentials + [(b"Authenticator code: ", answer)],
+        success=b"Two-factor authentication confirmed.",
+        reject=never_echo,
+    )
+    # The code can coincidentally occur in an encoded seed or email/URI,
+    # so test echo after its prompt, not in preceding fixture material.
+    after_prompt = response.split(b"Authenticator code: ", 1)[1]
+    require(emitted and emitted[0] not in after_prompt, "Authenticator code was echoed")
+    session(
+        factor,
+        credentials,
+        result=1,
+        reject=never_echo + (b"otpauth://",),
+    )
+
+
+def main(args):
+    mode, *command = args
+    require(command, "Missing operator command")
+    if mode == "local":
+        exercise(command, command)
+    elif mode == "compose":
+        name = os.environ["ARRPILOT_FIXTURE_OPERATOR_NAME"]
+        base = command + ["--profile", "operator", "run", "--rm", "--no-deps", "--pull", "never"]
+
+        def inspect():
+            result = subprocess.run(
+                ["docker", "inspect", "--format",
+                 "{{.HostConfig.LogConfig.Type}}:{{.HostConfig.NetworkMode}}:{{len .HostConfig.PortBindings}}:{{.HostConfig.ReadonlyRootfs}}",
+                 name],
+                capture_output=True,
+                timeout=5,
+            )
+            require(
+                result.returncode == 0 and result.stdout.strip() == b"none:none:0:true",
+                "Operator is not running without a log driver, network, and host ports",
+            )
+
+        exercise(
+            base + ["operator"],
+            base + ["--name", name, "--env",
+                    "ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture",
+                    "operator"],
+            inspect,
+        )
+    else:
+        raise RuntimeError("Unknown operator test mode")
+    print("Private operator bootstrap and two-factor setup passed.")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except RuntimeError as err:
+        print(str(err), file=sys.stderr)
+        sys.exit(1)
+    except Exception:
+        print("Private operator test could not complete.", file=sys.stderr)
+        sys.exit(1)
