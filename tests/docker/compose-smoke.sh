@@ -467,6 +467,26 @@ recovery_fixture wrong-key --mount "type=volume,source=$wrong_key_volume,target=
 reject_recovery RECOVERY_KEY_UNAVAILABLE preflight_dated "$transfer_volume" "$dated_id"
 reject_recovery RECOVERY_KEY_INCOMPATIBLE preflight_dated "$transfer_volume" "$dated_id" "${wrong_key_mount[@]}"
 test "$(preflight_dated "$transfer_volume" "$dated_id" "${key_mount[@]}")" = keys-verified
+reject_recovery RECOVERY_KEY_INCOMPATIBLE preflight_archive preview-dated "$transfer_volume" "$dated_id" "${wrong_key_mount[@]}"
+dated_impact=$(preflight_archive preview-dated "$transfer_volume" "$dated_id" "${key_mount[@]}")
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  const report = JSON.parse(process.argv[1]);
+  assert.deepEqual(report, {
+    status: "archive-verified",
+    archive: process.argv[2],
+    format: "plain",
+    installationKey: "keys-verified",
+    preserved: { accounts: 1, confirmedFactors: 1 },
+    reset: {
+      sessionsInvalidated: 1,
+      grantsRemoved: 1,
+      sourcesDisabled: 1,
+      pendingFactorsDiscarded: 0,
+      bootstrapTokensCleared: 0,
+    },
+  });
+' "$dated_impact" "$dated_id"
 reject_recovery RECOVERY_KEY_UNAVAILABLE maintain_dated restore-dated "$transfer_volume" "$dated_id" "${recovery_mount[@]}"
 reject_recovery RECOVERY_KEY_INCOMPATIBLE maintain_dated restore-dated "$transfer_volume" "$dated_id" "${recovery_mount[@]}" "${wrong_key_mount[@]}"
 test "$(maintain_dated restore-dated "$transfer_volume" "$dated_id" "${recovery_mount[@]}" "${key_mount[@]}")" = restored
@@ -507,6 +527,18 @@ docker run --rm "${recovery_flags[@]}" \
 reject_recovery RECOVERY_SEALED_KEY_UNAVAILABLE preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${key_mount[@]}"
 reject_recovery RECOVERY_KEY_UNAVAILABLE preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}"
 test "$(preflight_archive preflight-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}" "${key_mount[@]}")" = keys-verified
+reject_recovery RECOVERY_SEALED_INTEGRITY preflight_archive preview-encrypted "$sealed_transfer_volume" "$sealed_id" "${wrong_archive_key_mount[@]}" "${key_mount[@]}"
+sealed_impact=$(preflight_archive preview-encrypted "$sealed_transfer_volume" "$sealed_id" "${archive_key_mount[@]}" "${key_mount[@]}")
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  const plain = JSON.parse(process.argv[1]);
+  const sealed = JSON.parse(process.argv[2]);
+  assert.deepEqual(sealed, {
+    ...plain,
+    archive: process.argv[3],
+    format: "encrypted",
+  });
+' "$dated_impact" "$sealed_impact" "$sealed_id"
 reject_recovery RECOVERY_SEALED_INTEGRITY maintain_dated restore-encrypted "$sealed_transfer_volume" "$sealed_id" "${sealed_recovery_mount[@]}" "${wrong_archive_key_mount[@]}" "${key_mount[@]}"
 reject_recovery RECOVERY_KEY_UNAVAILABLE maintain_dated restore-encrypted "$sealed_transfer_volume" "$sealed_id" "${sealed_recovery_mount[@]}" "${archive_key_mount[@]}"
 test "$(maintain_dated restore-encrypted "$sealed_transfer_volume" "$sealed_id" "${sealed_recovery_mount[@]}" "${archive_key_mount[@]}" "${key_mount[@]}")" = restored

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -15,8 +16,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { previewRestoreImpact } from "../src/local-recovery-impact.mjs";
 import {
   createDatedRecoveryArchive,
+  previewDatedRecoveryArchive,
   restoreDatedRecoveryArchive,
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
@@ -99,6 +103,20 @@ test("creates dated entries and restores the explicit older choice, not the late
   );
 
   await verifyDatedRecoveryArchive(collection, first);
+  assert.deepEqual(await previewDatedRecoveryArchive(collection, first), {
+    status: "archive-verified",
+    archive: first,
+    format: "plain",
+    installationKey: "keys-not-required",
+    preserved: { accounts: 0, confirmedFactors: 0 },
+    reset: {
+      sessionsInvalidated: 0,
+      grantsRemoved: 0,
+      sourcesDisabled: 0,
+      pendingFactorsDiscarded: 0,
+      bootstrapTokensCleared: 0,
+    },
+  });
   await restoreDatedRecoveryArchive(collection, first, restored);
   assert.equal(timeZone(restored), "Europe/Paris");
   assert.equal(timeZone(source), "UTC");
@@ -153,6 +171,9 @@ test("protects new destinations from corrupt, linked, unsupported or busy select
   const invalid = Buffer.from(original);
   invalid[invalid.length - 1] ^= 1;
   await writeFile(laterPath, invalid, { mode: 0o600 });
+  await assert.rejects(previewDatedRecoveryArchive(collection, later), {
+    code: "RECOVERY_ARCHIVE_INTEGRITY",
+  });
   await assert.rejects(
     restoreDatedRecoveryArchive(collection, later, restored),
     { code: "RECOVERY_ARCHIVE_INTEGRITY" },
@@ -187,4 +208,107 @@ test("protects new destinations from corrupt, linked, unsupported or busy select
   });
   await assert.rejects(stat(restored), { code: "ENOENT" });
   assert.deepEqual(await readFile(firstPath), original);
+});
+
+test("previews the exact restore reset without changing the source, archive or destination", async (t) => {
+  const { collection, source, restored } = await setup(t);
+  const loadVault = () =>
+    createSecretEnvelope(
+      "fixture",
+      new Map([["fixture", Buffer.alloc(32, 12)]]),
+    );
+  const db = new DatabaseSync(source);
+  const email = "preview-fixture@example.invalid";
+  try {
+    db.prepare(
+      "INSERT INTO user_accounts VALUES ('admin-preview', ?, 1, 'administrator', CURRENT_TIMESTAMP)",
+    ).run(email);
+    db.prepare(
+      "INSERT INTO user_accounts VALUES ('observer-preview', 'observer@example.invalid', 1, 'observer', CURRENT_TIMESTAMP)",
+    ).run();
+    const factor = Buffer.alloc(20, 2);
+    try {
+      const confirmed = loadVault().seal(factor, {
+        purpose: "totp",
+        recordId: "confirmed-factor",
+        ownerId: "admin-preview",
+      });
+      const pending = loadVault().seal(factor, {
+        purpose: "totp",
+        recordId: "pending-factor",
+        ownerId: "observer-preview",
+      });
+      db.prepare(
+        "INSERT INTO totp_factors VALUES ('confirmed-factor', 'admin-preview', ?, 1, 2, 0)",
+      ).run(confirmed);
+      db.prepare(
+        "INSERT INTO totp_factors VALUES ('pending-factor', 'observer-preview', ?, 1, NULL, NULL)",
+      ).run(pending);
+    } finally {
+      factor.fill(0);
+    }
+    db.prepare(
+      "INSERT INTO arr_instances VALUES ('enabled-fixture','sonarr','fixture',1), ('disabled-fixture','radarr','fixture',0)",
+    ).run();
+    db.prepare(
+      "INSERT INTO arr_instance_grants VALUES ('admin-preview','enabled-fixture','read')",
+    ).run();
+    db.prepare(
+      "INSERT INTO web_sessions VALUES ('archive-session','admin-preview',?,1,1,100,NULL)",
+    ).run(Buffer.alloc(32, 5));
+    db.prepare(
+      "UPDATE bootstrap_state SET token_digest = ?, expires_at_ms = 100 WHERE id = 1",
+    ).run("22".repeat(32));
+  } finally {
+    db.close();
+  }
+  assert.equal(
+    await createDatedRecoveryArchive(source, collection, firstTime),
+    first,
+  );
+  const archive = join(collection, first);
+  const sourceBytes = await readFile(source);
+  const archiveBytes = await readFile(archive);
+  await chmod(collection, 0o500);
+  t.after(() => chmod(collection, 0o700).catch(() => undefined));
+  await assert.rejects(previewDatedRecoveryArchive(collection, first), {
+    code: "RECOVERY_KEY_UNAVAILABLE",
+  });
+  await assert.rejects(
+    previewDatedRecoveryArchive(collection, "latest", loadVault),
+    {
+      code: "RECOVERY_ARCHIVE_ID",
+    },
+  );
+  const preview = await previewDatedRecoveryArchive(
+    collection,
+    first,
+    loadVault,
+  );
+  assert.deepEqual(preview, {
+    status: "archive-verified",
+    archive: first,
+    format: "plain",
+    installationKey: "keys-verified",
+    preserved: { accounts: 2, confirmedFactors: 1 },
+    reset: {
+      sessionsInvalidated: 1,
+      grantsRemoved: 1,
+      sourcesDisabled: 1,
+      pendingFactorsDiscarded: 1,
+      bootstrapTokensCleared: 1,
+    },
+  });
+  assert.equal(JSON.stringify(preview).includes(email), false);
+  assert.deepEqual(await readdir(collection), [first]);
+  await assert.rejects(stat(restored), { code: "ENOENT" });
+  assert.deepEqual(await readFile(source), sourceBytes);
+  assert.deepEqual(await readFile(archive), archiveBytes);
+  await chmod(collection, 0o700);
+  await restoreDatedRecoveryArchive(collection, first, restored, loadVault);
+  const after = previewRestoreImpact(restored, first, "plain", "keys-verified");
+  assert.deepEqual(after.preserved, preview.preserved);
+  assert.deepEqual(Object.values(after.reset), [0, 0, 0, 0, 0]);
+  assert.deepEqual(await readFile(source), sourceBytes);
+  assert.deepEqual(await readFile(archive), archiveBytes);
 });

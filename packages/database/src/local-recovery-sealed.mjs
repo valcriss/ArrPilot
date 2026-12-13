@@ -1,3 +1,4 @@
+import { previewRestoreImpact } from "./local-recovery-impact.mjs";
 import { Buffer } from "node:buffer";
 import {
   createCipheriv,
@@ -366,6 +367,28 @@ export function preflightSealedRecoveryArchive(
     scratch,
     loadKey,
     (payload) => checkLocalRecoveryKeys(payload, loadInstallationVault),
+  );
+}
+
+export function previewSealedRecoveryArchive(
+  directory,
+  name,
+  scratch,
+  loadKey,
+  loadInstallationVault,
+) {
+  return withPlainRecoveryArchive(
+    directory,
+    name,
+    scratch,
+    loadKey,
+    async (payload) =>
+      previewRestoreImpact(
+        payload,
+        name,
+        "encrypted",
+        await checkLocalRecoveryKeys(payload, loadInstallationVault),
+      ),
   );
 }
 
