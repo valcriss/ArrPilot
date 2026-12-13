@@ -117,6 +117,28 @@ test("deployment settings review works without an interactive terminal and redac
   );
 });
 
+test("preview serve requires an interactive terminal and respects an already-aborted invocation", async () => {
+  const env = {
+    ARRPILOT_DATABASE_FILE: "/tmp/arrpilot-preview-do-not-open.sqlite",
+  };
+  const redirected = consoleCapture(false);
+  assert.equal(await runLocalAdmin(["preview-serve"], env, redirected.io), 2);
+  assert.equal(redirected.out.length, 0);
+  assert.match(redirected.err.join(""), /interactive terminal/u);
+  const active = consoleCapture();
+  assert.equal(
+    await runLocalAdmin(
+      ["preview-serve"],
+      env,
+      active.io,
+      globalThis.AbortSignal.abort(),
+    ),
+    0,
+  );
+  assert.deepEqual(active.out, []);
+  assert.deepEqual(active.err, []);
+});
+
 test("compiled CLI refuses piped stdout without changing the pending proof", async (t) => {
   const { env, digest } = await fixture(t);
   const entry = fileURLToPath(

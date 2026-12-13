@@ -21,6 +21,7 @@ import { registerDemoLibrarySourcesReadTool } from "./dist/http/demo-series-mcp.
 import { createPrivateWebLogin } from "./dist/application/private-web-login.js";
 import { resolveWebSession } from "./dist/application/resolve-web-session.js";
 import { runLocalTotpServe } from "./dist/cli/local-totp-serve.js";
+import { runLocalPreviewServe } from "./dist/cli/local-preview-serve.js";
 import { localBootstrapPath } from "./dist/http/local-bootstrap-endpoint.js";
 import { localEnrollmentAdmissionPath } from "./dist/http/local-enrollment-admission-transport.js";
 import {
@@ -28,6 +29,7 @@ import {
   localEnrollmentConfirmPath,
 } from "./dist/http/local-enrollment-routes.js";
 import { createLocalWebLoginRoutes } from "./dist/http/local-web-login-routes.js";
+import { loadLocalWebPreviewBundle } from "./dist/infrastructure/local-web-preview-bundle.js";
 import { loadExternalSecretEnvelope } from "./dist/infrastructure/external-encryption-key.js";
 import { startLocalBootstrapSession } from "./dist/infrastructure/local-bootstrap-session.js";
 
@@ -502,7 +504,45 @@ async function verifyKitRead(origin, lease, catalogue, accountId, session) {
   assert.equal(sessions(), 1);
 }
 
+async function verifyPackagedPreviewBoot() {
+  const stopping = new globalThis.AbortController();
+  const address = Promise.withResolvers();
+  let errors = 0;
+  const task = runLocalPreviewServe(
+    database,
+    keyConfig,
+    {
+      stdout: (out) => address.resolve(out.trim()),
+      stderr: () => errors++,
+    },
+    stopping.signal,
+  );
+  try {
+    const origin = await Promise.race([
+      address.promise,
+      task.then(() => {
+        throw new Error("The packaged preview did not start");
+      }),
+    ]);
+    const port = Number(new URL(origin).port);
+    requireLoopback(port);
+    const response = await globalThis.fetch(origin, {
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(6000),
+    });
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("location"), "/login");
+    await response.body?.cancel();
+  } finally {
+    stopping.abort();
+    assert.equal(await task, 0);
+  }
+  assert.equal(errors, 0);
+  assert.equal(sessions(), 0);
+}
+
 async function login({ kitRead = false } = {}) {
+  if (kitRead) await verifyPackagedPreviewBoot();
   const password = (await secret(passwordFile)).toString("utf8");
   const seed = await secret(seedFile);
   const vault = await loadExternalSecretEnvelope(keyConfig, "installation-v1");
@@ -510,6 +550,7 @@ async function login({ kitRead = false } = {}) {
     "SELECT last_accepted_step AS step FROM totp_factors",
   ).step;
   const catalogueAccountId = kitRead ? seedKitCatalogueGrants() : undefined;
+  const page = kitRead ? await loadLocalWebPreviewBundle() : undefined;
   const lease = await acquireStartupDatabase(database);
   assert.equal(lease.status, "verified");
   const service = createPrivateWebLogin(lease, vault.open);
@@ -531,8 +572,16 @@ async function login({ kitRead = false } = {}) {
       login: service,
       resolveSession: (token) => resolveWebSession(token, lease.readWebSession),
       ...(catalogue ? { readLibrary: catalogue.library } : {}),
+      ...(page ? { page } : {}),
     });
     if (catalogue) {
+      const anonymousPage = await globalThis.fetch(origin, {
+        redirect: "manual",
+        signal: globalThis.AbortSignal.timeout(6000),
+      });
+      assert.equal(anonymousPage.status, 303);
+      assert.equal(anonymousPage.headers.get("location"), "/login");
+      await anonymousPage.body?.cancel();
       await empty(await get(origin, kitCataloguePath), 401);
       const refused = await readKitMcp(origin, lease, catalogue);
       assert.equal(refused.isError, true);
@@ -605,6 +654,9 @@ async function login({ kitRead = false } = {}) {
     );
     assert.equal(sessions(), 1);
     if (catalogue) {
+      const preview = await get(origin, "/", session);
+      assert.equal(preview.status, 200);
+      assert.match(await preview.text(), /data-packaged-preview/u);
       await verifyKitRead(
         origin,
         lease,

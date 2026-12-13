@@ -127,8 +127,7 @@ test("highlights file declarations, duplicate sources and conflicting inputs wit
   expect(
     reviewDeploymentConfiguration({
       ...environment,
-      ARRPILOT_SESSION_SECRET:
-        environment.ARRPILOT_ENCRYPTION_KEY.toUpperCase(),
+      ARRPILOT_SESSION_SECRET: environment.ARRPILOT_ENCRYPTION_KEY,
     }).checks.secrets,
   ).toBe("same-material");
 });
@@ -158,4 +157,12 @@ test("records defaults, unconfigured values and possible exposure separately", (
       ARRPILOT_BIND_IP: "hostname-not-an-address",
     }).checks.bindAddress,
   ).toBe("invalid");
+});
+
+test("matches the existing key loader's canonical lowercase hexadecimal format", () => {
+  const result = reviewDeploymentConfiguration({
+    ...environment,
+    ARRPILOT_ENCRYPTION_KEY: environment.ARRPILOT_ENCRYPTION_KEY.toUpperCase(),
+  });
+  expect(result.checks.encryptionKey).toBe("invalid");
 });

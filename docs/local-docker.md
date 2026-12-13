@@ -554,6 +554,24 @@ ni l’accessibilité de l’installation ne sont vérifiés. Cette commande
 n’active aucune option du serveur. `needs-review` renvoie le code de sortie
 3 pour que le contrôle puisse aussi servir dans un script de préparation.
 
+## Prévisualisation privée de l’interface empaquetée
+
+Après création et inscription du second facteur d’un administrateur de test,
+arrête le serveur normal pour libérer le verrou SQLite. Dans un terminal
+privé de l’environnement local de test, utilise
+`node apps/server/dist/local-admin.js preview-serve` avec le chemin absolu
+de la base de test et sa clé d’installation dans un fichier privé, via
+`ARRPILOT_ENCRYPTION_KEY_FILE`. La clé n’est pas acceptée en clair dans la
+variable d’environnement de valeur. La commande affiche une adresse
+`127.0.0.1` sur un port temporaire, sans identifiant ni secret dans l’URL.
+
+La page exige une nouvelle connexion à deux facteurs, même si le navigateur
+avait un cookie d’une autre séance. Elle présente uniquement l’interface
+et des données fictives : aucune API de catalogue ou MCP n’est activée.
+`Ctrl+C` ferme la prévisualisation et libère SQLite. Le démarrage ordinaire
+reste inchangé et un conteneur du kit sans port publié n’est pas accessible
+depuis le réseau hôte. Ne publie pas son port pour faire fonctionner le test.
+
 ## Fichiers de l’interface dans l’image locale
 
 L’image serveur embarque les fichiers compilés de l’interface, séparés de

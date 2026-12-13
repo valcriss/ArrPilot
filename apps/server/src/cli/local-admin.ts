@@ -2,6 +2,7 @@ import { issueOfflineBootstrapToken } from "@arrpilot/database";
 import { reviewDeploymentConfiguration } from "../application/deployment-configuration-review.js";
 import { readDatabaseFile } from "../config.js";
 import { runLocalTotpServe } from "./local-totp-serve.js";
+import { runLocalPreviewServe } from "./local-preview-serve.js";
 import {
   installationDoctor,
   localServerVersion,
@@ -16,7 +17,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-serve|totp-serve>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-serve|totp-serve|preview-serve>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -47,7 +48,8 @@ export async function runLocalAdmin(
     argv.length !== 1 ||
     (command !== "bootstrap-token" &&
       command !== "bootstrap-serve" &&
-      command !== "totp-serve")
+      command !== "totp-serve" &&
+      command !== "preview-serve")
   ) {
     // Don't echo arguments: someone may have accidentally pasted a credential.
     io.stderr(usage);
@@ -78,6 +80,9 @@ export async function runLocalAdmin(
 
   if (command === "totp-serve")
     return runLocalTotpServe(databaseFile, env, io, signal);
+
+  if (command === "preview-serve")
+    return runLocalPreviewServe(databaseFile, env, io, signal);
 
   let result: Awaited<ReturnType<typeof issueOfflineBootstrapToken>>;
   try {

@@ -156,6 +156,7 @@ export function App({
   missingEpisodesFixture = false,
   instanceDraftFixture = false,
   oauthFixture = false,
+  packagedPreview = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
@@ -167,6 +168,7 @@ export function App({
   missingEpisodesFixture?: boolean;
   instanceDraftFixture?: boolean;
   oauthFixture?: boolean;
+  packagedPreview?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
@@ -324,6 +326,12 @@ export function App({
           </div>
         </header>
         <main id="content" ref={content} tabIndex={-1}>
+          {packagedPreview && (
+            <p className="notice" role="status">
+              {t("packagedPreviewNotice")}
+            </p>
+          )}
+
           <div className="intro">
             <div>
               <p className="eyebrow"> {t("mediaConsole")} </p>
