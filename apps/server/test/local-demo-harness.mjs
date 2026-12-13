@@ -1,3 +1,4 @@
+import { runLocalMcpConnectionProbe } from "./local-mcp-connection-probe.mjs";
 import { openLocalOAuthGrantsFixture } from "./local-oauth-grants-storage.mjs";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
@@ -1486,7 +1487,12 @@ async function serveFixture({
       port,
       login,
       page,
-      ...(grants ? { oauthGrants: grants } : {}),
+      ...(grants
+        ? {
+            oauthGrants: grants,
+            checkMcpConnection: runLocalMcpConnectionProbe,
+          }
+        : {}),
       ...(pending ? { oauthConsent: pending } : {}),
       readInstallationDiagnostics: async (actorId) => {
         const result = await lease.readAdministratorInstallation(actorId);

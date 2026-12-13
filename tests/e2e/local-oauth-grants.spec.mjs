@@ -22,6 +22,8 @@ test("the local Web keeps grant lists and selective revocation after SQLite reop
     const demo = JSON.parse(ready.value);
     const endpoint = demo.url + "/api/v1/demo/mcp/oauth-grants";
     expect((await request.get(endpoint)).status()).toBe(401);
+    const check = demo.url + "/api/v1/demo/mcp/connection-check";
+    expect((await request.get(check)).status()).toBe(401);
 
     const consentPanel = (target) =>
       target.getByRole("region", { name: "Autoriser un client MCP de démo" });
@@ -76,6 +78,67 @@ test("the local Web keeps grant lists and selective revocation after SQLite reop
       child.send("reopen-fixture-oauth-store");
       expect((await completed)[0]).toBe("fixture-oauth-store-reopened");
     }
+    const diagnostic = page.getByRole("region", {
+      name: "Vérification locale du MCP",
+    });
+    const run = diagnostic.getByRole("button", {
+      name: "Lancer la vérification locale",
+    });
+    const result = () =>
+      diagnostic.getByRole("list", {
+        name: "Résultats de la vérification locale",
+      });
+    await expect(result()).toHaveCount(0);
+    await expect(diagnostic).toContainText(
+      "Claude, ChatGPT et le HTTPS public ne sont pas testés ici.",
+    );
+    expect((await page.request.post(check)).status()).toBe(405);
+    await run.click();
+    await expect(result().getByRole("listitem")).toHaveText([
+      "Découverte des métadonnées : Vérifié",
+      "Refus de lecture sans jeton : Vérifié",
+      "Lecture du catalogue fictif via le SDK MCP : Vérifié",
+    ]);
+    await page.route(check, (route) =>
+      route.fulfill({
+        json: {
+          environment: "local_fixture",
+          realHost: "not_tested",
+          results: [
+            { stage: "discovery", outcome: "passed" },
+            { stage: "protectedRead", outcome: "failed" },
+            { stage: "catalogueRead", outcome: "not_run" },
+          ],
+        },
+      }),
+    );
+    await run.click();
+    await expect(result().getByRole("listitem")).toHaveText([
+      "Découverte des métadonnées : Vérifié",
+      "Refus de lecture sans jeton : Échec",
+      "Lecture du catalogue fictif via le SDK MCP : Non exécuté",
+    ]);
+    await page.unroute(check);
+    await page.route(check, (route) => route.fulfill({ status: 503 }));
+    await run.click();
+    await expect(diagnostic.getByRole("alert")).toBeVisible();
+    await expect(result()).toHaveCount(0);
+    await page.unroute(check);
+    await run.click();
+    await expect(result().getByRole("listitem")).toHaveCount(3);
+    await page.getByLabel("Langue", { exact: true }).selectOption("en");
+    const english = page.getByRole("region", {
+      name: "Local MCP connection check",
+    });
+    await expect(english).toContainText(
+      "This check does not test Claude, ChatGPT or public HTTPS.",
+    );
+    await expect(english.getByRole("listitem")).toHaveText([
+      "Resource metadata discovery : Passed",
+      "Unauthenticated read refused : Passed",
+      "Sample catalogue read through the MCP SDK : Passed",
+    ]);
+    await page.getByLabel("Language", { exact: true }).selectOption("fr");
     const before = await (await page.request.get(endpoint)).json();
     await reopen();
     expect((await (await page.request.get(endpoint)).json()).grants).toEqual(

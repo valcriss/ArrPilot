@@ -377,6 +377,19 @@ export default {
   demoConsentTitle: "Autoriser un client MCP de démo",
   demoConsentNote:
     "Ce client demande un accès en lecture. Choisis les sources à partager.",
+  demoMcpCheckTitle: "Vérification locale du MCP",
+  demoMcpCheckNotice:
+    "Données fictives uniquement. Claude, ChatGPT et le HTTPS public ne sont pas testés ici.",
+  demoMcpCheckRun: "Lancer la vérification locale",
+  demoMcpCheckUnavailable:
+    "Vérification indisponible. Réessaie depuis une session ouverte.",
+  demoMcpCheckDiscovery: "Découverte des métadonnées",
+  demoMcpCheckProtected: "Refus de lecture sans jeton",
+  demoMcpCheckCatalogue: "Lecture du catalogue fictif via le SDK MCP",
+  demoMcpCheckPassed: "Vérifié",
+  demoMcpCheckFailed: "Échec",
+  demoMcpCheckSkipped: "Non exécuté",
+  demoMcpCheckResults: "Résultats de la vérification locale",
   demoConsentRenew: "Autoriser le renouvellement de cette connexion de démo",
   demoConsentSources: "Sources à partager",
   demoConsentApprove: "Autoriser les sources choisies",
