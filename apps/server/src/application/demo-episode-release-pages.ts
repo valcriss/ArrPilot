@@ -5,6 +5,7 @@ import {
   demoCandidateId,
   demoCandidateReasons,
   demoCandidateTtlMs,
+  demoFileSizeDelta,
   demoEpisodeScopeKinds,
   demoEpisodeScopeMatches,
   demoFilmResolutions,
@@ -13,6 +14,7 @@ import {
   maxDemoCandidatesPerFilm,
   maxDemoDeclaredEpisodes,
   type DemoEpisodeCandidateScopes,
+  type DemoWorkCopy,
 } from "@arrpilot/core";
 import { z } from "zod";
 
@@ -33,10 +35,26 @@ export const demoEpisodeReleaseRequest = identity.extend({
   pageSize: size.default(10),
   sessionId: ticket.optional(),
 });
+const resolution = z.literal(demoFilmResolutions);
+const score = z.int().min(-2147483648).max(2147483647);
+const bytes = z.int().positive();
+const fileView = z.strictObject({
+  resolution: resolution.nullable(),
+  sizeBytes: bytes.nullable(),
+  customFormatScore: score.nullable(),
+  qualityId: z.int().positive().nullable(),
+  cutoff: z.enum(["at-or-above", "below", "unknown"]),
+});
+const differences = z.strictObject({
+  resolutionDelta: z.int().nullable(),
+  sizeDeltaBytes: z.int().nullable(),
+  scoreDelta: z.int().nullable(),
+});
 const media = z.strictObject({
   id: z.string().regex(demoCandidateId),
-  resolution: z.union(demoFilmResolutions.map((v) => z.literal(v))).nullable(),
-  customFormatScore: z.int().min(-2147483648).max(2147483647).nullable(),
+  resolution: resolution.nullable(),
+  customFormatScore: score.nullable(),
+  advertisedSizeBytes: bytes.nullable().optional(),
   decision: z.enum(demoCandidateDecisions),
   reasons: z
     .array(z.enum(demoCandidateReasons))
@@ -44,6 +62,7 @@ const media = z.strictObject({
     .nullable(),
 });
 const candidate = media.extend({
+  differences: differences.optional(),
   kind: z.enum(demoEpisodeScopeKinds),
   match: z.enum(demoEpisodeScopeMatches),
   fullSeason: z.boolean().nullable(),
@@ -69,6 +88,7 @@ export const demoEpisodeReleaseResult = z.discriminatedUnion("status", [
       unconfirmed: count,
     }),
     hasNext: z.boolean(),
+    existingFile: fileView.optional(),
     candidates: z.array(candidate).max(maxDemoCandidatesPerFilm),
   }),
 ]);
@@ -79,12 +99,83 @@ export type DemoEpisodeReleaseRequest = z.infer<
 export type DemoEpisodeReleaseResult = z.infer<typeof demoEpisodeReleaseResult>;
 type Identity = z.infer<typeof identity>;
 type Candidate = z.infer<typeof candidate>;
+type File = { nativeId: number; view: z.infer<typeof fileView> };
+const fileEvidence = fileView
+  .pick({ resolution: true, sizeBytes: true, customFormatScore: true })
+  .extend({
+    episodeId: z.int().positive(),
+    fileId: z.int().positive(),
+  });
+type Series = Extract<DemoWorkCopy, { kind: "sonarr" }>;
+
+/** Compare metadata of one known existing file only, using the order of the
+ * native fixture profile (its quality IDs are opaque and unordered). */
+export function observeDemoEpisodeReleaseFile(
+  copy: Series,
+  episode: NonNullable<Series["episodeEvidence"]>[number],
+): File | null {
+  if (!episode.hasFile) return null;
+  const rows = copy.episodeReleaseFiles?.filter(
+    (row) => row.episodeId === episode.nativeId,
+  );
+  if (rows?.length !== 1) return null;
+  const parsed = fileEvidence.safeParse(rows[0]);
+  if (!parsed.success) return null;
+  const { resolution, sizeBytes, customFormatScore, fileId } = parsed.data;
+  const profile = copy.episodeQualityProfile;
+  const linked = profile?.files.filter(
+    (file) => file.episodeId === episode.nativeId,
+  );
+  const same =
+    linked?.length === 1 && linked[0]?.profileId === profile?.id
+      ? linked[0]
+      : undefined;
+  const ranks = profile?.ranks ?? [];
+  const qualityId = same?.qualityId ?? null;
+  const validRanks =
+    ranks.every((id) => Number.isSafeInteger(id) && id > 0) &&
+    new Set(ranks).size === ranks.length;
+  const cutoffRank = profile && validRanks ? ranks.indexOf(profile.cutoff) : -1;
+  const fileRank = qualityId === null ? -1 : ranks.indexOf(qualityId);
+  const view = fileView.safeParse({
+    resolution,
+    sizeBytes,
+    customFormatScore,
+    qualityId,
+    cutoff:
+      cutoffRank < 0 || fileRank < 0
+        ? "unknown"
+        : fileRank < cutoffRank
+          ? "below"
+          : "at-or-above",
+  });
+  return view.success ? { nativeId: fileId, view: view.data } : null;
+}
+
+function compareFile(file: File, item: z.infer<typeof media>) {
+  const current = file.view;
+  return {
+    resolutionDelta:
+      item.resolution === null || current.resolution === null
+        ? null
+        : item.resolution - current.resolution,
+    sizeDeltaBytes: demoFileSizeDelta(
+      item.advertisedSizeBytes ?? null,
+      current.sizeBytes,
+    ),
+    scoreDelta:
+      item.customFormatScore === null || current.customFormatScore === null
+        ? null
+        : item.customFormatScore - current.customFormatScore,
+  };
+}
 type Snapshot = {
   identity: Identity;
   tvdbId: number;
   nativeEpisodeId: number;
   revision: string;
   candidates: Candidate[];
+  existingFile?: File;
 };
 type Request = DemoEpisodeReleaseRequest;
 type Entry = {
@@ -100,6 +191,7 @@ export function projectDemoEpisodeReleaseSnapshot(
   nativeEpisodeId: number,
   raw: unknown,
   revision = "fixture-initial",
+  existingFile?: File,
 ): Snapshot | null {
   const qualities = z.array(media).max(maxDemoCandidatesPerFilm).safeParse(raw);
   if (
@@ -120,7 +212,13 @@ export function projectDemoEpisodeReleaseSnapshot(
   for (const row of scope.candidates) {
     const quality = byId.get(row.id);
     if (!quality) return null;
-    candidates.push({ ...row, ...quality });
+    candidates.push({
+      ...row,
+      ...quality,
+      ...(existingFile && row.match === "exact"
+        ? { differences: compareFile(existingFile, quality) }
+        : {}),
+    });
   }
   const { source, seriesId, season, episode } = scope;
   return {
@@ -129,6 +227,7 @@ export function projectDemoEpisodeReleaseSnapshot(
     nativeEpisodeId,
     revision,
     candidates,
+    ...(existingFile ? { existingFile } : {}),
   };
 }
 
@@ -224,6 +323,9 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
         unconfirmed: rows.filter(({ match }) => match === "unconfirmed").length,
       },
       hasNext: offset + pageSize < filtered.length,
+      ...(observed.existingFile
+        ? { existingFile: observed.existingFile.view }
+        : {}),
       candidates: filtered.slice(offset, offset + pageSize),
     };
   };

@@ -7,6 +7,7 @@ import {
   type DemoSeriesSelection,
 } from "@arrpilot/core";
 import { useEffect, useId, useState } from "react";
+import { DemoEpisodeReleaseComparison } from "./demo-episode-release-comparison";
 import { fetchDemoSeriesEpisodes } from "./demo-series-client";
 import {
   DemoSonarrIntentFields,
@@ -187,6 +188,17 @@ export function DemoEpisodeScopeForm({
                         : "demoEpisodeNoFile",
                     )}
                   </small>
+                )}
+                {facts?.fileComparisonAvailable && (
+                  <DemoEpisodeReleaseComparison
+                    scope={{
+                      source: selection.source,
+                      seriesId: selection.seriesId,
+                      season: position.season,
+                      episode: position.episode,
+                    }}
+                    t={t}
+                  />
                 )}
               </div>
             );

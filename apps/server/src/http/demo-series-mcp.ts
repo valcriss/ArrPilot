@@ -1813,7 +1813,7 @@ export function createDemoSeriesMcpHandler(
         "read_demo_episode_release_page",
         {
           description:
-            "Compare fictional Sonarr candidates for an exact episode. Filter exact compatible offers by default or read all in fixture order, including reasons for rejection and broader packs. No native search, queue, or download.",
+            "Compare fictional Sonarr candidates for an exact episode. Filter exact compatible offers by default or read all in fixture order, including rejection reasons and broader packs. If the exact episode has a fixture file, include known differences against that file without implying an upgrade. No native search, queue, or download.",
           inputSchema: demoEpisodeReleaseRequest,
           outputSchema: demoEpisodeReleaseResult,
           annotations: {

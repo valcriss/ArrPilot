@@ -1,6 +1,12 @@
 import {
   demoCandidateDecisions,
   demoCandidateReasons,
+  demoCandidateId,
+  demoEpisodeScopeKinds,
+  demoEpisodeScopeMatches,
+  readDemoFileSize,
+  demoFileSizeDelta,
+  maxDemoCandidatesPerFilm,
   demoEpisodeReleasePagePath,
   demoFilmResolutions,
   demoReleaseSessionPattern,
@@ -10,11 +16,32 @@ import { useEffect, useRef, useState } from "react";
 import type { Copy } from "./i18n";
 
 type Filter = "compatible" | "all";
-type Row = DemoEpisodeCandidateScopes["candidates"][number] & {
+type Target = Pick<
+  DemoEpisodeCandidateScopes,
+  "source" | "seriesId" | "season" | "episode"
+> &
+  Partial<Pick<DemoEpisodeCandidateScopes, "candidates">>;
+type Comparison = {
+  resolutionDelta: number | null;
+  sizeDeltaBytes: number | null;
+  scoreDelta: number | null;
+};
+type File = {
+  resolution: (typeof demoFilmResolutions)[number] | null;
+  sizeBytes: number | null;
+  customFormatScore: number | null;
+  cutoff: "at-or-above" | "below" | "unknown";
+};
+type Row = {
+  id: string;
+  kind: (typeof demoEpisodeScopeKinds)[number];
+  match: (typeof demoEpisodeScopeMatches)[number];
   decision: (typeof demoCandidateDecisions)[number];
   reasons: (typeof demoCandidateReasons)[number][] | null;
   resolution: (typeof demoFilmResolutions)[number] | null;
   customFormatScore: number | null;
+  advertisedSizeBytes: number | null;
+  differences?: Comparison;
 };
 type Page = {
   status: "available";
@@ -28,6 +55,7 @@ type Page = {
     unconfirmed: number;
   };
   candidates: Row[];
+  existingFile?: File;
 };
 type View = Page | { status: "pending" | "unavailable" | "expired" } | null;
 const pageSize = 2;
@@ -40,7 +68,7 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function readPage(
   raw: unknown,
-  scope: DemoEpisodeCandidateScopes,
+  scope: Target,
   filter: Filter,
   page: number,
   ticket?: string,
@@ -71,20 +99,53 @@ function readPage(
     typeof n.broader !== "number" ||
     typeof n.unconfirmed !== "number" ||
     [n.compatible, n.rejected, n.broader, n.unconfirmed].some(
-      (v) => !Number.isInteger(v) || v < 0 || v > scope.candidates.length,
+      (v) =>
+        !Number.isInteger(v) ||
+        v < 0 ||
+        v > (scope.candidates?.length ?? maxDemoCandidatesPerFilm),
     )
   )
     return { status: "unavailable" };
+  const file = record(x.existingFile);
+  let existingFile: File | undefined;
+  if (scope.candidates === undefined) {
+    const resolution = demoFilmResolutions.find(
+      (value) => value === file?.resolution,
+    );
+    const size = readDemoFileSize(file?.sizeBytes);
+    const score = file?.customFormatScore;
+    const cutoff = file?.cutoff;
+    if (
+      !file ||
+      (file.resolution !== null && resolution === undefined) ||
+      (file.sizeBytes !== null && size === null) ||
+      (score !== null && !isScore(score)) ||
+      (cutoff !== "at-or-above" && cutoff !== "below" && cutoff !== "unknown")
+    )
+      return { status: "unavailable" };
+    existingFile = {
+      resolution: resolution ?? null,
+      sizeBytes: size,
+      customFormatScore: score,
+      cutoff,
+    };
+  } else if (x.existingFile !== undefined) return { status: "unavailable" };
   const candidates: Row[] = [];
   for (const raw of x.candidates as unknown[]) {
     const row = record(raw);
-    const declared = scope.candidates.find(({ id }) => id === row?.id);
+    const id = row?.id;
+    const kind = demoEpisodeScopeKinds.find((v) => v === row?.kind);
+    const match = demoEpisodeScopeMatches.find((v) => v === row?.match);
+    const declared = scope.candidates?.find((item) => item.id === id);
     if (
       !row ||
-      !declared ||
-      declared.kind !== row.kind ||
-      declared.match !== row.match ||
-      candidates.some(({ id }) => id === declared.id)
+      typeof id !== "string" ||
+      !demoCandidateId.test(id) ||
+      !kind ||
+      !match ||
+      (scope.candidates !== undefined &&
+        (!declared || declared.kind !== kind || declared.match !== match)) ||
+      candidates.some((item) => item.id === id)
     )
       return { status: "unavailable" };
     const decision = demoCandidateDecisions.find((d) => d === row.decision);
@@ -98,21 +159,44 @@ function readPage(
     if (
       !decision ||
       (row.resolution !== null && resolution === undefined) ||
-      (score !== null &&
-        (typeof score !== "number" ||
-          !Number.isInteger(score) ||
-          score < -2147483648 ||
-          score > 2147483647)) ||
+      (score !== null && !isScore(score)) ||
       (row.reasons !== null &&
         (reasons === null ||
           reasons.length > demoCandidateReasons.length ||
           reasons.some((reason) => reason === undefined))) ||
       (filter === "compatible" &&
-        (decision !== "approved" || declared.match !== "exact"))
+        (decision !== "approved" || match !== "exact"))
     )
       return { status: "unavailable" };
+    const size = readDemoFileSize(row.advertisedSizeBytes);
+    if (row.advertisedSizeBytes != null && size === null)
+      return { status: "unavailable" };
+    let differences: Comparison | undefined;
+    if (existingFile && match === "exact") {
+      const provided = record(row.differences);
+      differences = {
+        resolutionDelta:
+          resolution === undefined || existingFile.resolution === null
+            ? null
+            : resolution - existingFile.resolution,
+        sizeDeltaBytes: demoFileSizeDelta(size, existingFile.sizeBytes),
+        scoreDelta:
+          score === null || existingFile.customFormatScore === null
+            ? null
+            : score - existingFile.customFormatScore,
+      };
+      if (
+        !provided ||
+        Object.entries(differences).some(([k, v]) => provided[k] !== v)
+      )
+        return { status: "unavailable" };
+    } else if (row.differences !== undefined) return { status: "unavailable" };
     candidates.push({
-      ...declared,
+      id,
+      kind,
+      match,
+      advertisedSizeBytes: size,
+      ...(differences ? { differences } : {}),
       decision,
       resolution: resolution ?? null,
       customFormatScore: score,
@@ -134,16 +218,52 @@ function readPage(
       unconfirmed: n.unconfirmed,
     },
     candidates,
+    ...(existingFile ? { existingFile } : {}),
   };
+}
+
+function isScore(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= -2147483648 &&
+    value <= 2147483647
+  );
+}
+
+function declaredSize(t: Copy, bytes: number | null, delta = false) {
+  if (bytes === null)
+    return t(
+      delta ? "demoEpisodeFileSizeDeltaUnknown" : "demoEpisodeFileSizeUnknown",
+    );
+  const unit = 1024 ** 3;
+  const gib = bytes % unit === 0;
+  const value = gib ? bytes / unit : bytes;
+  if (delta)
+    return t(
+      gib ? "demoEpisodeFileSizeDeltaGiB" : "demoEpisodeFileSizeDeltaBytes",
+      {
+        title: value > 0 ? "+" + value : String(value),
+      },
+    );
+  return t(gib ? "demoEpisodeFileSizeGiB" : "demoEpisodeFileSizeBytes", {
+    value,
+  });
 }
 
 export function DemoEpisodeReleaseComparison({
   scope,
   t,
 }: {
-  scope: DemoEpisodeCandidateScopes;
+  scope: Target;
   t: Copy;
 }) {
+  const compareFile = scope.candidates === undefined;
+  const episode =
+    "S" +
+    String(scope.season).padStart(2, "0") +
+    "E" +
+    String(scope.episode).padStart(2, "0");
   const [result, setResult] = useState<View>(null);
   const [filter, setFilter] = useState<Filter>("compatible");
   const pending = useRef<AbortController | null>(null);
@@ -184,12 +304,20 @@ export function DemoEpisodeReleaseComparison({
   }
 
   return (
-    <section aria-label={t("demoEpisodeReleaseComparison")}>
+    <section
+      aria-label={
+        compareFile
+          ? t("demoEpisodeFileComparison", { episode })
+          : t("demoEpisodeReleaseComparison")
+      }
+    >
       {result === null ||
       result.status === "expired" ||
       result.status === "unavailable" ? (
         <button type="button" onClick={() => void load(filter, 1)}>
-          {t("demoEpisodeReleaseOpen")}
+          {compareFile
+            ? t("demoEpisodeFileOpen", { episode })
+            : t("demoEpisodeReleaseOpen")}
         </button>
       ) : null}
       {result?.status === "pending" ? (
@@ -203,6 +331,28 @@ export function DemoEpisodeReleaseComparison({
       ) : null}
       {result?.status === "available" ? (
         <>
+          {result.existingFile && (
+            <div className="demo-source-filter">
+              <strong>{t("demoEpisodeFileCurrent")}</strong>
+              <p>{t(`demoEpisodeFileCutoff-${result.existingFile.cutoff}`)}</p>
+              <p>
+                {result.existingFile.resolution === null
+                  ? t("demoEpisodeFileResolutionUnknown")
+                  : t("demoEpisodeFileResolution", {
+                      value: result.existingFile.resolution,
+                    })}
+              </p>
+              <p>{declaredSize(t, result.existingFile.sizeBytes)}</p>
+              <p>
+                {result.existingFile.customFormatScore === null
+                  ? t("demoEpisodeReleaseScoreUnknown")
+                  : t("demoEpisodeReleaseScore", {
+                      value: result.existingFile.customFormatScore,
+                    })}
+              </p>
+              <p>{t("demoEpisodeFileNote")}</p>
+            </div>
+          )}
           <fieldset>
             <legend>{t("demoEpisodeReleaseFilter")}</legend>
             <button
@@ -257,6 +407,44 @@ export function DemoEpisodeReleaseComparison({
                           value: row.customFormatScore,
                         })}
                   </p>
+                  {compareFile && (
+                    <>
+                      <p>{declaredSize(t, row.advertisedSizeBytes)}</p>
+                      {row.differences ? (
+                        <>
+                          <p>
+                            {row.differences.resolutionDelta === null
+                              ? t("demoEpisodeFileResolutionDeltaUnknown")
+                              : t("demoEpisodeFileResolutionDelta", {
+                                  title:
+                                    (row.differences.resolutionDelta > 0
+                                      ? "+"
+                                      : "") + row.differences.resolutionDelta,
+                                })}
+                          </p>
+                          <p>
+                            {declaredSize(
+                              t,
+                              row.differences.sizeDeltaBytes,
+                              true,
+                            )}
+                          </p>
+                          <p>
+                            {row.differences.scoreDelta === null
+                              ? t("demoEpisodeFileScoreDeltaUnknown")
+                              : t("demoEpisodeFileScoreDelta", {
+                                  title:
+                                    (row.differences.scoreDelta > 0
+                                      ? "+"
+                                      : "") + row.differences.scoreDelta,
+                                })}
+                          </p>
+                        </>
+                      ) : (
+                        <p>{t("demoEpisodeFileNoExactDifference")}</p>
+                      )}
+                    </>
+                  )}
                   {row.reasons?.map((reason) => (
                     <p key={reason}>{t(`demoFilmCandidateReason-${reason}`)}</p>
                   ))}

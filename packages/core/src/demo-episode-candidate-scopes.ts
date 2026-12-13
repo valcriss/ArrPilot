@@ -144,6 +144,21 @@ function targets(rows: readonly DemoMissingEpisode[]): EpisodeKey[] {
     }));
 }
 
+/** Scope metadata only; callers supply one exact authorized episode. */
+export function projectDemoEpisodeCandidateScope(
+  target: EpisodeKey,
+  raw: unknown,
+): DemoEpisodeCandidateScopes | null {
+  const list = candidates(target, raw, false);
+  return (
+    list && {
+      ...target,
+      provenance: "synthetic-sonarr-release",
+      candidates: list,
+    }
+  );
+}
+
 /** Scope metadata only, for exact available, authorized episode rows. */
 export function projectDemoEpisodeCandidateScopes(
   rows: readonly DemoMissingEpisode[],
@@ -151,13 +166,9 @@ export function projectDemoEpisodeCandidateScopes(
 ): DemoEpisodeCandidateScopes[] {
   const result: DemoEpisodeCandidateScopes[] = [];
   for (const target of targets(rows)) {
-    const list = candidates(target, fixtureFor(target), false);
-    if (!list) continue;
-    result.push({
-      ...target,
-      provenance: "synthetic-sonarr-release",
-      candidates: list,
-    });
+    const scoped = projectDemoEpisodeCandidateScope(target, fixtureFor(target));
+    if (!scoped) continue;
+    result.push(scoped);
     if (result.length >= maxDemoEpisodeScopeGroups) break;
   }
   return result;

@@ -4264,6 +4264,101 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     expect(fresh).toMatchObject({ status: "available" });
     expect(fresh.sessionId).not.toBe(all.sessionId);
 
+    await page
+      .getByRole("button", {
+        name: /^Voir les saisons de Les Archives de l’Est/,
+      })
+      .click();
+    await page
+      .getByRole("button", { name: "Choisir des épisodes précis" })
+      .click();
+    const fileScope = page.getByRole("region", {
+      name: "Comparaison du fichier de S01E06",
+    });
+    const presentReply = page.waitForResponse(episodePageUrl);
+    await fileScope
+      .getByRole("button", { name: "Comparer le fichier de S01E06" })
+      .click();
+    const present = await (await presentReply).json();
+    const fileTarget = {
+      source: "sonarr-east",
+      seriesId: 21,
+      season: 1,
+      episode: 6,
+      pageSize: 2,
+    };
+    expect(present).toMatchObject({
+      status: "available",
+      tvdbId: 900092,
+      existingFile: {
+        resolution: 1080,
+        sizeBytes: 3 * 1024 ** 3,
+        customFormatScore: 25,
+        cutoff: "at-or-above",
+      },
+      candidates: [
+        {
+          id: "candidate-2",
+          differences: { resolutionDelta: 0, sizeDeltaBytes: 0, scoreDelta: 5 },
+        },
+      ],
+    });
+    expect(
+      await readMcp(demo.fixtureMcpToken, episodeTool, {
+        ...fileTarget,
+        sessionId: present.sessionId,
+      }),
+    ).toEqual(present);
+    await expect(fileScope.getByText("Seuil du profil atteint")).toBeVisible();
+    await expect(fileScope.getByText("Écart de score : +5")).toBeVisible();
+    const allFile = page.waitForResponse(episodePageUrl);
+    await fileScope.getByRole("button", { name: "Tous les résultats" }).click();
+    const allPresent = await (await allFile).json();
+    expect(allPresent.candidates[0]).toMatchObject({
+      id: "candidate-1",
+      decision: "rejected",
+      differences: {
+        resolutionDelta: 1080,
+        sizeDeltaBytes: 1024 ** 3,
+        scoreDelta: -20,
+      },
+    });
+    await expect(fileScope.getByText("Écart de taille : +1 Gio")).toBeVisible();
+    const fileSecond = page.waitForResponse(episodePageUrl);
+    await fileScope.getByRole("button", { name: "Page suivante" }).click();
+    const packsPresent = await (await fileSecond).json();
+    expect(packsPresent.candidates[0]).not.toHaveProperty("differences");
+    await expect(
+      fileScope.getByRole("listitem").filter({ hasText: "candidate-3" }),
+    ).toContainText("Pas de comparaison chiffrée");
+    const unknownFile = page.getByRole("region", {
+      name: "Comparaison du fichier de S01E09",
+    });
+    await unknownFile
+      .getByRole("button", { name: "Comparer le fichier de S01E09" })
+      .click();
+    await expect(
+      unknownFile.getByText("En dessous du seuil du profil"),
+    ).toBeVisible();
+    await expect(
+      unknownFile.getByText("Écart de taille inconnu"),
+    ).toBeVisible();
+    const replaced = once(child, "message");
+    child.send("replace-fixture-episode-file");
+    expect((await replaced)[0]).toBe("fixture-episode-file-replaced");
+    expect(
+      await readMcp(demo.fixtureMcpToken, episodeTool, {
+        ...fileTarget,
+        filter: "all",
+        page: 1,
+        sessionId: allPresent.sessionId,
+      }),
+    ).toEqual({ status: "unavailable" });
+    await fileScope.getByRole("button", { name: "Page précédente" }).click();
+    await expect(fileScope.getByRole("alert")).toContainText(
+      "Comparaison indisponible",
+    );
+
     await page.getByRole("button", { name: "Instances", exact: true }).click();
     await page
       .getByRole("button", { name: "Simuler la panne de démonstration" })

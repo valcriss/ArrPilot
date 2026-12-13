@@ -122,3 +122,17 @@ fourni par la fixture, les rejets et leurs motifs, et distingue un pack de
 saison d’un épisode unique. La résolution et le score sont des déclarations
 fictives, pas des mesures d’un fichier. Aucune URL, aucun indexeur, aucune
 recherche native et aucun téléchargement ne sont utilisés.
+
+Quand un fichier de recette est déjà présent, ouvrir les saisons de la
+copie Sonarr, choisir les épisodes précis, puis ouvrir « Comparer le fichier »
+sur la position proposée. La résolution, la taille et le score du fichier
+sont affichés séparément des valeurs annoncées par un candidat. Les écarts
+ne sont calculés que pour l’épisode exact lorsque les deux valeurs sont
+connues, jamais pour un pack. Le seuil utilise l’ordre du profil observé, pas
+la valeur numérique des identifiants de qualité.
+
+Le même outil MCP accepte la position du fichier présent. Un changement de
+fichier rend la référence précédente indisponible. Un meilleur nombre
+n’annule pas un rejet de la fixture et ne garantit ni amélioration ni
+remplacement. Sur le second épisode de la fixture, des caractéristiques
+restent inconnues et sont affichées comme telles.

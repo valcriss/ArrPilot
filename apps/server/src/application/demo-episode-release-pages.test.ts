@@ -1,6 +1,7 @@
 import {
   demoCandidateTtlMs,
   type DemoEpisodeCandidateScopes,
+  type DemoWorkCopy,
 } from "@arrpilot/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +9,7 @@ import {
   demoEpisodeReleaseRequest,
   demoEpisodeReleaseResult,
   projectDemoEpisodeReleaseSnapshot,
+  observeDemoEpisodeReleaseFile,
 } from "./demo-episode-release-pages.js";
 
 const target = { source: "sonarr-main", seriesId: 23, season: 1, episode: 2 };
@@ -228,5 +230,168 @@ describe("synthetic exact-episode comparison", () => {
         downloadUrl: "https://example.invalid/",
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("existing episode files", () => {
+  const episode = {
+    season: 1,
+    episode: 2,
+    nativeId: 5,
+    hasFile: true,
+    monitored: true,
+  };
+  const declared = {
+    episodeId: 5,
+    fileId: 52,
+    resolution: 1080,
+    sizeBytes: 3 * 1024 ** 3,
+    customFormatScore: 25,
+  };
+  const profile = {
+    id: 17,
+    cutoff: 3,
+    ranks: [8, 3, 5],
+    files: [{ episodeId: 5, profileId: 17, qualityId: 8 }],
+  };
+  const copy: Extract<DemoWorkCopy, { kind: "sonarr" }> = {
+    kind: "sonarr",
+    source: target.source,
+    media: { id: 23, title: "L’Épreuve", year: 2026, monitored: true },
+    episodeEvidence: [episode],
+    episodeReleaseFiles: [declared],
+    episodeQualityProfile: profile,
+  };
+  it("uses the declared profile order rather than numerical quality IDs", () => {
+    expect(observeDemoEpisodeReleaseFile(copy, episode)).toMatchObject({
+      nativeId: 52,
+      view: { cutoff: "below", qualityId: 8, sizeBytes: 3 * 1024 ** 3 },
+    });
+    expect(
+      observeDemoEpisodeReleaseFile(
+        {
+          ...copy,
+          episodeQualityProfile: {
+            ...profile,
+            files: [{ ...profile.files[0]!, qualityId: 3 }],
+          },
+        },
+        episode,
+      ),
+    ).toMatchObject({ view: { cutoff: "at-or-above" } });
+    expect(
+      observeDemoEpisodeReleaseFile(
+        { ...copy, episodeQualityProfile: { ...profile, ranks: [8, 3, 3, 5] } },
+        episode,
+      ),
+    ).toMatchObject({ view: { cutoff: "unknown" } });
+    expect(
+      observeDemoEpisodeReleaseFile(
+        {
+          ...copy,
+          episodeQualityProfile: {
+            ...profile,
+            files: [{ ...profile.files[0]!, profileId: 99 }],
+          },
+        },
+        episode,
+      ),
+    ).toMatchObject({ view: { cutoff: "unknown", qualityId: null } });
+    expect(
+      observeDemoEpisodeReleaseFile(
+        { ...copy, episodeReleaseFiles: [declared, declared] },
+        episode,
+      ),
+    ).toBeNull();
+    expect(
+      observeDemoEpisodeReleaseFile(
+        { ...copy, episodeReleaseFiles: [{ ...declared, sizeBytes: 0 }] },
+        episode,
+      ),
+    ).toBeNull();
+    expect(
+      observeDemoEpisodeReleaseFile(copy, { ...episode, hasFile: false }),
+    ).toBeNull();
+  });
+
+  it("compares only exact candidates, leaves missing fields unknown and invalidates on replaced files", () => {
+    const file = observeDemoEpisodeReleaseFile(copy, episode);
+    if (!file) throw new Error("Missing file");
+    const qualities = evidence.map((item) =>
+      item.id === "candidate-1"
+        ? {
+            ...item,
+            resolution: 2160,
+            advertisedSizeBytes: 4 * 1024 ** 3,
+            decision: "rejected",
+            reasons: ["minimum-score"],
+          }
+        : item,
+    );
+    const getSnapshot = (asset = file) =>
+      projectDemoEpisodeReleaseSnapshot(
+        scope,
+        900023,
+        episode.nativeId,
+        qualities,
+        "stable",
+        asset,
+      );
+    const read = createDemoEpisodeReleasePages(() => 0);
+    const first = read("owner", request, getSnapshot());
+    if (first.status !== "available") throw new Error("Missing page");
+    expect(first.existingFile).toEqual(file.view);
+    expect(first.candidates[0]).toMatchObject({
+      id: "candidate-1",
+      decision: "rejected",
+      differences: {
+        resolutionDelta: 1080,
+        sizeDeltaBytes: 1024 ** 3,
+        scoreDelta: -10,
+      },
+    });
+    expect(first.candidates[1]).not.toHaveProperty("differences");
+    expect(
+      read("owner", { ...request, filter: "compatible" }, getSnapshot()),
+    ).toMatchObject({
+      total: 0,
+      candidates: [],
+    });
+    const detailsUnavailable = observeDemoEpisodeReleaseFile(
+      {
+        ...copy,
+        episodeReleaseFiles: [
+          {
+            ...declared,
+            resolution: null,
+            sizeBytes: null,
+            customFormatScore: null,
+          },
+        ],
+      },
+      episode,
+    );
+    if (!detailsUnavailable) throw new Error("Missing presence");
+    expect(
+      read("owner", request, getSnapshot(detailsUnavailable)),
+    ).toMatchObject({
+      candidates: [
+        {
+          differences: {
+            resolutionDelta: null,
+            sizeDeltaBytes: null,
+            scoreDelta: null,
+          },
+        },
+        {},
+      ],
+    });
+    expect(
+      read(
+        "owner",
+        { ...request, page: 2, sessionId: first.sessionId },
+        getSnapshot({ ...file, nativeId: 99 }),
+      ),
+    ).toEqual(unavail);
   });
 });
