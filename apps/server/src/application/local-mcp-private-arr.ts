@@ -1,4 +1,8 @@
 import {
+  createFixtureTitleBatchPreview,
+  fixtureTitleBatchInput,
+} from "./fixture-title-discovery-batch.js";
+import {
   fixtureTitleSearchInput,
   fixtureTitlePreviewInput,
 } from "./fixture-title-discovery-preview.js";
@@ -149,11 +153,46 @@ export function createLocalMcpPrivateArrAddition(
     fixtureReader(options),
     fixtureLookup,
   );
+  const bind = createLocalMcpOAuthReadBinding(options.oauth);
   const titleDiscovery = review.discovery;
   const discovery =
     titleDiscovery === undefined
       ? undefined
       : {
+          async batch(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const parsed = fixtureTitleBatchInput.safeParse(input);
+            if (!parsed.success) return null;
+            try {
+              const current = bind(auth);
+              if (
+                signal.aborted ||
+                current === null ||
+                (await current.readRestriction()) === null
+              )
+                return null;
+              const batch = createFixtureTitleBatchPreview((choice) =>
+                authorize(auth, choice.source, signal, (actor, permission) =>
+                  titleDiscovery.prepareBatchItem(actor, choice, permission),
+                ),
+              );
+              const result = await batch(parsed.data, signal);
+              if (result === null || signal.aborted) return null;
+              // Revalidate the OAuth binding once more for the whole response.
+              const permitted = await current.readRestriction();
+              if (permitted === null || signal.aborted) return null;
+              return {
+                ...result,
+                items: result.items.map((row) =>
+                  row.state === "duplicate" ||
+                  permitted.has(parsed.data.items[row.ordinal - 1]!.source)
+                    ? row
+                    : { ordinal: row.ordinal, state: "not-visible" as const },
+                ),
+              };
+            } catch {
+              return null;
+            }
+          },
           search(auth: AuthInfo, input: unknown, signal: AbortSignal) {
             const query = fixtureTitleSearchInput.safeParse(input);
             if (!query.success) return Promise.resolve(null);

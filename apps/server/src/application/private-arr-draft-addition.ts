@@ -1,3 +1,7 @@
+import {
+  createFixtureTitleBatchPreview,
+  type FixtureTitleBatchChoice,
+} from "./fixture-title-discovery-batch.js";
 import { createFixtureTitleDiscoveryPreview } from "./fixture-title-discovery-preview.js";
 import { createPrivateCatalogueSelection } from "./private-arr-catalogue-selection.js";
 import { createPrivateAdditionSimulation } from "./private-arr-draft-simulation.js";
@@ -14,6 +18,7 @@ import {
   createPrivateArrDraftCatalogueEvidence,
   createPrivateArrDraftAdditionEvidence,
   createPrivateArrDraftTitleDiscoveryEvidence,
+  createPrivateArrDraftTitleVisibility,
   type DisposableTitleLookup,
 } from "./private-arr-draft-inspection.js";
 
@@ -31,12 +36,42 @@ export function createPrivateArrDraftAddition(
   options: Parameters<typeof createPrivateArrDraftAdditionEvidence>[0],
   fixtureLookup?: DisposableTitleLookup,
 ) {
-  const discovery =
+  const individual =
     fixtureLookup === undefined
       ? undefined
       : createFixtureTitleDiscoveryPreview(
           createPrivateArrDraftTitleDiscoveryEvidence(options, fixtureLookup),
         );
+  const captureVisibility = createPrivateArrDraftTitleVisibility(options);
+  const discovery = individual && {
+    ...individual,
+    async prepareBatchItem(
+      actor: string,
+      choice: FixtureTitleBatchChoice,
+      permission: Parameters<typeof captureVisibility>[3],
+    ) {
+      const stillVisible = await captureVisibility(
+        actor,
+        choice.source,
+        choice.kind,
+        permission,
+      );
+      if (stillVisible === null) return null;
+      const report = await individual.preview(actor, choice, permission);
+      if (report === null) return null;
+      return { report, stillVisible };
+    },
+  };
+  const batch =
+    discovery &&
+    ((
+      actor: string,
+      input: unknown,
+      permission: Parameters<typeof captureVisibility>[3],
+    ) =>
+      createFixtureTitleBatchPreview((choice) =>
+        discovery.prepareBatchItem(actor, choice, permission),
+      )(input, permission.signal));
   const simulateAddition = createPrivateAdditionSimulation();
   const library = createPrivateCatalogueSelection(
     createPrivateArrDraftCatalogueEvidence(options),
@@ -98,5 +133,6 @@ export function createPrivateArrDraftAddition(
     catalogueSearch: library.search,
     cataloguePreview: library.preview,
     discovery,
+    batch,
   };
 }

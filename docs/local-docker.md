@@ -682,6 +682,14 @@ le démarrage standard et la configuration privée ordinaire ne la proposent
 pas. Ni service de métadonnées externe, ni API de recherche native Arr,
 ni ajout ou téléchargement ne sont déclenchés.
 
+Dans ce même banc, le lot temporaire mélange au plus huit titres choisis
+explicitement, avec profil, dossier et saisons propres à chaque ligne.
+Le Web et le MCP renvoient le résultat dans l’ordre des choix : une source
+indisponible, une identité en conflit, un titre devenu obsolète ou un
+doublon ne bloquent pas les autres titres. Une source devenue invisible
+ne renvoie aucun détail, même si sa lecture avait commencé. Il n’y a pas
+d’enregistrement, de confirmation d’ajout ni de téléchargement.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume

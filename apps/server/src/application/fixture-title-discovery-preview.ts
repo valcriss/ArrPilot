@@ -44,18 +44,19 @@ export const fixtureTitleSearchResult = z.discriminatedUnion("state", [
     truncated: z.boolean(),
   }),
 ]);
+export const fixtureTitleSelectedReport = sourceIdentity.extend({
+  state: z.literal("selected"),
+  candidate: fixtureDiscoveredTitle,
+  destination: fixtureDestinationPreviewSchema,
+  registration: fixtureRegistrationState,
+  intent: fixtureAdditionIntentResult.optional(),
+  mode: z.literal("preview-only"),
+});
 export const fixtureTitlePreviewResult = z.discriminatedUnion("state", [
   sourceIdentity.extend({
     state: z.enum(["unavailable", "conflict", "changed"]),
   }),
-  sourceIdentity.extend({
-    state: z.literal("selected"),
-    candidate: fixtureDiscoveredTitle,
-    destination: fixtureDestinationPreviewSchema,
-    registration: fixtureRegistrationState,
-    intent: fixtureAdditionIntentResult.optional(),
-    mode: z.literal("preview-only"),
-  }),
+  fixtureTitleSelectedReport,
 ]);
 
 type Permission = {

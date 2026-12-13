@@ -302,6 +302,25 @@ const batchCopy = {
   },
 };
 
+const disposableBatchCopy = {
+  fr: {
+    title: "Lot de titres de test",
+    add: "Ajouter ce titre au lot",
+    preview: "Prévisualiser les titres du lot",
+    changed: "Titre modifié, relance la recherche.",
+    conflict: "Identité du titre en conflit.",
+    "not-visible": "Source non visible ou autorisation retirée.",
+  },
+  en: {
+    title: "Test title batch",
+    add: "Add this title to the batch",
+    preview: "Preview titles in the batch",
+    changed: "Title changed; search again.",
+    conflict: "Conflicting title identity.",
+    "not-visible": "Source not visible or permission withdrawn.",
+  },
+};
+
 const script = `
 const form = document.querySelector("form");
 const summary = document.querySelector("#summary");
@@ -309,6 +328,7 @@ const status = document.querySelector("#status");
 const rows = document.querySelector("#draft-rows");
 const batchHost = document.querySelector("#fixture-addition-batch");
 let additionBatch;
+let disposableTitleBatch;
 const submit = document.querySelector("button[type=submit]");
 const probe = document.querySelector("#probe");
 const probeStatus = document.querySelector("#probe-status");
@@ -747,6 +767,7 @@ function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") 
       const hadFocus = document.activeElement === button;
       busy = true;
       additionBatch?.invalidate();
+      disposableTitleBatch?.invalidate();
       for (const control of buttons) control.disabled = true;
       try {
         const response = await fetch(path, {
@@ -910,9 +931,12 @@ function makeFixtureIntentControls(kind, locale, changed, emptyChoice) {
   return { root, reset, choice, describe, invalid: copy.invalid };
 }
 
-function makeFixtureAdditionBatch() {
+function makeFixtureAdditionBatch(disposable = false) {
   const locale = fixtureLocale();
-  const copy = ${JSON.stringify(batchCopy)}[locale];
+  const copy = {
+    ...${JSON.stringify(batchCopy)}[locale],
+    ...(disposable ? ${JSON.stringify(disposableBatchCopy)}[locale] : {}),
+  };
   const references = ${JSON.stringify(referenceCopy)}[locale];
   const intent = makeFixtureIntentControls("sonarr", locale, () => {}, references.choose);
   const title = document.createElement("h2");
@@ -970,11 +994,12 @@ function makeFixtureAdditionBatch() {
     draw();
     status.textContent = copy.pending;
     try {
-      const response = await fetch("${localArrDraftApiPath}/addition-batch-preview", {
+      const response = await fetch(disposable
+        ? "${privateArrDraftAdditionPath}" : "${localArrDraftApiPath}/addition-batch-preview", {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify({ items }),
+        body: JSON.stringify(disposable ? { kind: "titleBatch", input: { items } } : { items }),
       });
       if (!response.ok) throw new Error("unavailable");
       const data = await response.json();
@@ -983,7 +1008,8 @@ function makeFixtureAdditionBatch() {
         throw new Error("unavailable");
       for (const result of data.items) {
         const row = document.createElement("li");
-        if (result.state !== "preview") row.textContent = copy[result.state];
+        if (result.state !== "preview") row.textContent =
+          (disposable ? result.ordinal + ". " : "") + copy[result.state];
         else {
           const report = result.report;
           row.textContent = drafts[result.ordinal - 1].label + " : " +
@@ -1048,6 +1074,11 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   const review = document.createElement("button");
   review.type = "button";
   review.textContent = cat.review;
+  const add = discover && disposableTitleBatch ? document.createElement("button") : null;
+  if (add) {
+    add.type = "button";
+    add.textContent = disposableTitleBatch.addLabel;
+  }
   const summary = document.createElement("p");
   summary.setAttribute("role", "status");
   const check = document.createElement("p");
@@ -1063,6 +1094,10 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     choiceLabel.hidden = rows.length === 0;
     review.hidden = rows.length === 0;
     review.disabled = choices.value === "" || !getDestination();
+    if (add) {
+      add.hidden = rows.length === 0;
+      add.disabled = review.disabled;
+    }
   }
   function reset() {
     revision++;
@@ -1115,23 +1150,37 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       sync();
     }
   });
-  review.addEventListener("click", async () => {
+  function selectedInput() {
     const destination = getDestination();
-    if (selection.disabled || review.disabled || !destination || !observedQuery) return;
+    if (selection.disabled || review.disabled || !destination || !observedQuery) return null;
     const requestedIntent = intent?.choice();
     if (requestedIntent === null) {
       check.textContent = intent.invalid;
-      return;
+      return null;
     }
+    return {
+      ...destination,
+      selected: rows[Number(choices.value)],
+      ...(discover ? { query: observedQuery, ...(requestedIntent ? { intent: requestedIntent } : {}) } : {}),
+    };
+  }
+  add?.addEventListener("click", () => {
+    const input = selectedInput();
+    if (!input) return;
+    const c = input.selected;
+    const label = c.title + " (" + (c.year ?? cat.unknownYear) + ") · " +
+      c.service.toUpperCase() + " " + c.id + " · " +
+      input.profile.name + " · " + input.folder.path;
+    check.textContent = disposableTitleBatch.add(input, label);
+  });
+  review.addEventListener("click", async () => {
+    const input = selectedInput();
+    if (!input) return;
     const previewRevision = ++checkRevision;
     selection.disabled = true;
     check.textContent = copy.loading;
     try {
-      const result = await request(discover ? "titlePreview" : "cataloguePreview", {
-        ...destination,
-        selected: rows[Number(choices.value)],
-        ...(discover ? { query: observedQuery, ...(requestedIntent ? { intent: requestedIntent } : {}) } : {}),
-      });
+      const result = await request(discover ? "titlePreview" : "cataloguePreview", input);
       if (!selection.isConnected || previewRevision !== checkRevision) return;
       if (!result.ok) throw new Error();
       const report = await result.json();
@@ -1159,7 +1208,9 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   if (discover) panel.append(yearLabel);
   panel.append(button, summary, choiceLabel);
   if (intent) panel.append(intent.root);
-  panel.append(review, check);
+  panel.append(review);
+  if (add) panel.append(add);
+  panel.append(check);
   selection.append(panel);
   sync();
 }
@@ -1187,6 +1238,7 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource, di
     if (button.disabled) return;
     button.disabled = true;
     additionBatch?.invalidate();
+      disposableTitleBatch?.invalidate();
     results.textContent = copy.loading;
     try {
       const response = privateSource
@@ -1516,7 +1568,9 @@ function attachPrivateRead(row, item) {
 }
 async function load() {
   additionBatch?.invalidate();
+  disposableTitleBatch?.invalidate();
   additionBatch = undefined;
+  disposableTitleBatch = undefined;
   batchHost.replaceChildren();
   batchHost.hidden = true;
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
@@ -1526,7 +1580,8 @@ async function load() {
   document.querySelector("#probe-section").hidden = !payload.probeAvailable;
   canSave = payload.canSaveDemoDefaults;
   localDrafts = payload.items;
-  if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
+  if (payload.disposableTitleDiscoveryAvailable) disposableTitleBatch = makeFixtureAdditionBatch(true);
+  else if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
   updateTargets();
   rows.replaceChildren();
   for (const item of payload.items) {
