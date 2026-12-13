@@ -30,6 +30,7 @@ import {
   type DemoSeriesSelection,
 } from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
+import { DemoOAuthGrantsPanel } from "./demo-oauth-grants-panel";
 import { DemoMovieSearchPanel } from "./demo-movie-search-panel";
 
 const pages = {
@@ -104,7 +105,7 @@ function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
   );
 }
 
-function McpPanel({ t }: { t: Copy }) {
+function McpPanel({ t, oauthFixture }: { t: Copy; oauthFixture: boolean }) {
   return (
     <>
       <Panel title={t("mcpClients")} note={t("noConnection")}>
@@ -116,6 +117,7 @@ function McpPanel({ t }: { t: Copy }) {
         ))}
         <p className="notice"> {t("oauthNote")} </p>
       </Panel>
+      {oauthFixture && <DemoOAuthGrantsPanel t={t} />}
       <McpSelectionPanel t={t} />
     </>
   );
@@ -130,6 +132,7 @@ export function App({
   missingFilmsFixture = false,
   missingEpisodesFixture = false,
   instanceDraftFixture = false,
+  oauthFixture = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
@@ -139,6 +142,7 @@ export function App({
   missingFilmsFixture?: boolean;
   missingEpisodesFixture?: boolean;
   instanceDraftFixture?: boolean;
+  oauthFixture?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
@@ -438,7 +442,7 @@ export function App({
             ) : (
               instancePanel
             ))}
-          {page === "mcp" && <McpPanel t={t} />}
+          {page === "mcp" && <McpPanel t={t} oauthFixture={oauthFixture} />}
           {calendarFixture &&
             page === "calendar" &&
             (agendaObservation === undefined ? (

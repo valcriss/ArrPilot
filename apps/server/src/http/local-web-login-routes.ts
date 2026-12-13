@@ -1,3 +1,4 @@
+import type { createLocalFixtureOAuthGrants } from "../application/local-mcp-oauth-grants.js";
 import {
   fixtureAdditionBatchChoice,
   fixtureAdditionBatchResult,
@@ -155,6 +156,10 @@ type Login = Pick<
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
 const status = "/api/v1/demo/session";
+const oauthGrantsPath = "/api/v1/demo/mcp/oauth-grants";
+const revokeOAuthGrantInput = z.strictObject({
+  id: z.string().regex(/^[a-f0-9]{32}$/u),
+});
 const calendarFeedsPath = "/api/v1/demo/library/calendar-feeds";
 const calendarFeedPath = "/api/v1/demo/library/calendar-feed.ics";
 const calendarFeedAction = z.discriminatedUnion("action", [
@@ -406,6 +411,10 @@ export function createLocalWebLoginRoutes(
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
+    oauthGrants?: Pick<
+      ReturnType<typeof createLocalFixtureOAuthGrants>,
+      "list" | "revoke"
+    >;
     readInstallationDiagnostics?: (actorId: string) => Promise<
       | Readonly<{ state: "forbidden" | "unavailable" }>
       | Readonly<{
@@ -556,6 +565,7 @@ export function createLocalWebLoginRoutes(
     port,
     login,
     resolveSession,
+    oauthGrants,
     readInstallationDiagnostics,
     readSeries,
     readMovies,
@@ -654,6 +664,7 @@ export function createLocalWebLoginRoutes(
     transport: "loopback-development",
   });
 
+  const oauthCsrfKey = oauthGrants ? randomBytes(32) : null;
   const csrfKey = drafts || fixtureHealth ? randomBytes(32) : null;
   const calendarCsrfKey = calendarFeeds ? randomBytes(32) : null;
   const calendarCsrf = (token: string) =>
@@ -698,6 +709,49 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (request.url === oauthGrantsPath && oauthGrants && oauthCsrfKey) {
+        if (request.method !== "GET" && request.method !== "POST")
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const csrf = createHmac("sha256", oauthCsrfKey)
+          .update(token, "utf8")
+          .digest("base64url");
+        if (request.method === "GET") {
+          const grants = await oauthGrants.list(session.userId);
+          if ((await resolveSession(token))?.userId !== session.userId)
+            return reply(response, 401);
+          return grants === null
+            ? reply(response, 403)
+            : reply(response, 200, undefined, { csrf, grants });
+        }
+        if (
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          256,
+          revokeOAuthGrantInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        if ((await oauthGrants.list(session.userId)) === null)
+          return reply(response, 403);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        if (response.destroyed) return;
+        return reply(
+          response,
+          oauthGrants.revoke(session.userId, body.value.id) ? 204 : 404,
+        );
+      }
       if (request.url === demoInstallationDiagnosticsPath) {
         if (!readInstallationDiagnostics || request.method !== "GET")
           return reply(response, 404);

@@ -992,3 +992,18 @@ est simulé par le test, sans interface réelle de consentement. Aucune route OA
 production. Cette preuve ne couvre pas les comptes réels, la persistance des
 autorisations, la rotation des jetons de renouvellement, DCR/CIMD, Claude ou
 ChatGPT. Aucune instance Arr n’est contactée.
+
+Pour essayer la gestion de ces autorisations dans le Web de démo après
+`pnpm build`, lancer :
+
+```sh
+node apps/server/test/local-demo-harness.mjs --oauth-grants
+```
+
+Dans **Connexion MCP**, chaque compte voit uniquement ses propres
+autorisations fictives et leurs sources encore autorisées. Le retrait demande
+une confirmation et n’affiche ni jeton ni identifiant interne du fournisseur.
+Ces autorisations sont en mémoire et réinitialisées à chaque lancement.
+Le test d’intégration OAuth vérifie séparément qu’un retrait effectué par
+la route Web coupe la lecture d’un jeton encore valide, sans révoquer celui
+d’un autre compte.
