@@ -209,3 +209,77 @@ export function revalidateFixtureTitle(
     return { state: "changed" as const };
   return { state: "selected" as const, candidate: exact };
 }
+
+const synopsis = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .refine((value) => [...value].length <= 500);
+const rawSynopsis = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .transform((value) => {
+    const characters = [...value];
+    return characters.length > 500
+      ? characters.slice(0, 499).join("") + "…"
+      : value;
+  });
+const genres = z.array(z.string().trim().min(1).max(64)).max(24);
+const status = z.enum([
+  "continuing",
+  "ended",
+  "upcoming",
+  "announced",
+  "inCinemas",
+  "released",
+  "deleted",
+]);
+const runtime = z.int().positive().max(1440);
+export const fixtureTitleDetails = z.strictObject({
+  synopsis: synopsis.nullable(),
+  genres: genres.nullable(),
+  status: status.nullable(),
+  runtimeMinutes: runtime.nullable(),
+});
+
+/** Fields outside this allowlist (images, URLs, etc.) never leave the fixture.
+ * Optional fields are independent of identity and of each other's validity. */
+export function projectFixtureTitleDetail(
+  raw: unknown,
+  selection: unknown,
+  payload: unknown,
+) {
+  const match = revalidateFixtureTitle(raw, selection, payload, true);
+  if (!match || match.state !== "selected") return match;
+  const rows = z
+    .array(
+      z.object({
+        tmdbId: z.unknown().optional(),
+        tvdbId: z.unknown().optional(),
+        overview: z.unknown().optional(),
+        genres: z.unknown().optional(),
+        status: z.unknown().optional(),
+        runtime: z.unknown().optional(),
+      }),
+    )
+    .max(maxRows)
+    .safeParse(payload);
+  if (!rows.success) return { state: "unavailable" as const };
+  const candidate = match.candidate;
+  const row = rows.data.find(
+    (row) =>
+      (candidate.service === "tvdb" ? row.tvdbId : row.tmdbId) === candidate.id,
+  );
+  return {
+    ...match,
+    details: {
+      synopsis: rawSynopsis.safeParse(row?.overview).data ?? null,
+      genres: genres.safeParse(row?.genres).data ?? null,
+      status: status.safeParse(row?.status).data ?? null,
+      runtimeMinutes: runtime.safeParse(row?.runtime).data ?? null,
+    },
+  };
+}

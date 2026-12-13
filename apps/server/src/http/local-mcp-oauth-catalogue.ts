@@ -2,6 +2,7 @@ import {
   fixtureTitlePagedSearchInput,
   fixtureTitlePagedResult,
   fixtureTitlePageInput,
+  fixtureTitleSessionDetailInput,
   fixtureTitleSessionPreviewInput,
 } from "../application/fixture-title-search-sessions.js";
 import {
@@ -13,7 +14,10 @@ import {
   fixtureTitleBatchResult,
   fixtureTitleBatchTimeoutMs,
 } from "../application/fixture-title-discovery-batch.js";
-import { fixtureTitlePreviewResult } from "../application/fixture-title-discovery-preview.js";
+import {
+  fixtureTitleDetailResult,
+  fixtureTitlePreviewResult,
+} from "../application/fixture-title-discovery-preview.js";
 import {
   privateCatalogueSearchInput,
   privateCatalogueSearchResult,
@@ -198,6 +202,26 @@ export function createLocalMcpOAuthCatalogue(options: {
                   authInfo === undefined
                     ? null
                     : await discovery.page(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(6000),
+                      ),
+                ),
+            );
+            server.registerTool(
+              "read_disposable_arr_title_detail",
+              {
+                description:
+                  "Read observed details for an exact, previously shown fixture result. Missing fields are null; no external provider or image is loaded.",
+                inputSchema: fixtureTitleSessionDetailInput,
+                outputSchema: fixtureTitleDetailResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.detail(
                         authInfo,
                         input,
                         AbortSignal.timeout(6000),

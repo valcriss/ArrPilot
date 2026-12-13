@@ -569,6 +569,12 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       title: "Les Balises",
       tvdbId: 912,
       year: 2026,
+      originalTitle: "The Beacons",
+      overview: "Synopsis de test.",
+      status: "continuing",
+      genres: ["Drama"],
+      runtime: 42,
+      images: [{ remoteUrl: "https://example.invalid/do-not-load" }],
       seasons: [{ seasonNumber: 0 }, { seasonNumber: 3 }],
     },
   ];
@@ -772,6 +778,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const simulateTool = "simulate_private_arr_fixture_addition";
   const discoveryTool = "search_disposable_arr_titles";
   const pageTool = "page_disposable_arr_title_search";
+  const detailTool = "read_disposable_arr_title_detail";
   const titleBatchTool = "preview_disposable_arr_title_batch";
   const rehearseTitleBatchTool = "rehearse_disposable_arr_title_batch";
   const discoveryPreviewTool = "preview_disposable_arr_title_selection";
@@ -784,6 +791,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       titleBatchTool,
       discoveryTool,
       pageTool,
+      detailTool,
       discoveryPreviewTool,
       optionsTool,
       previewTool,
@@ -1147,6 +1155,59 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     firstPage.candidates.map((c) => c.id),
     [912],
   );
+  const firstDetails = {
+    ...privateSource,
+    query: { title: "balises" },
+    searchId: firstPage.searchId,
+    selected: discovered.candidates[0],
+  };
+  assert.deepEqual(
+    await readReview("titleDetail", {
+      ...firstDetails,
+      selected: discovered.candidates[1],
+    }),
+    { ...privateSource, state: "expired" },
+  );
+  const seriesDetail = await readReview("titleDetail", firstDetails);
+  assert.deepEqual(seriesDetail, {
+    ...privateSource,
+    state: "selected",
+    mode: "fixture-only",
+    candidate: firstDetails.selected,
+    details: {
+      synopsis: "Synopsis de test.",
+      genres: ["Drama"],
+      status: "continuing",
+      runtimeMinutes: 42,
+    },
+  });
+  assert.deepEqual(
+    (await call(review, detailTool, firstDetails)).structuredContent,
+    { ...privateSource, state: "expired" },
+  );
+  assert.deepEqual(
+    (
+      await call(review, detailTool, {
+        ...firstDetails,
+        searchId: discoveredMcp.searchId,
+      })
+    ).structuredContent,
+    seriesDetail,
+  );
+  assert.equal((await call(secondMcp, detailTool, firstDetails)).isError, true);
+  onFixtureLookup = () => ungrant(draft.id);
+  assert.equal(
+    (
+      await call(review, detailTool, {
+        ...firstDetails,
+        searchId: discoveredMcp.searchId,
+      })
+    ).isError,
+    true,
+  );
+  onFixtureLookup = undefined;
+  grant(draft.id);
+  assert.equal(hits.length, noArrLookup);
   const secondPage = await readReview("titlePage", {
     ...privateSource,
     searchId: firstPage.searchId,
@@ -1204,6 +1265,35 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     title: "balises",
   });
   assert.equal(foundFilm.candidates[0].service, "tmdb");
+  const foundFilmMcp = await mcpSearch(secondMcp, {
+    ...privateFilm,
+    title: "balises",
+  });
+  const movieDetails = {
+    ...privateFilm,
+    query: { title: "balises" },
+    selected: foundFilm.candidates[0],
+  };
+  const renderedMovie = await readReview("titleDetail", {
+    ...movieDetails,
+    searchId: foundFilm.searchId,
+  });
+  assert.deepEqual(renderedMovie.details, {
+    synopsis: null,
+    genres: null,
+    status: null,
+    runtimeMinutes: null,
+  });
+  assert.deepEqual(
+    (
+      await call(secondMcp, detailTool, {
+        ...movieDetails,
+        searchId: foundFilmMcp.searchId,
+      })
+    ).structuredContent,
+    renderedMovie,
+  );
+  assert.equal(hits.length, noArrLookup);
   const count = lookupCount;
   assert.equal(
     (await call(review, discoveryTool, { ...privateFilm, title: "balises" }))

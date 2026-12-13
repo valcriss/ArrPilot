@@ -17,6 +17,8 @@ import {
 } from "./fixture-destination-preview.js";
 import {
   fixtureDiscoveredTitle,
+  fixtureTitleDetails,
+  projectFixtureTitleDetail,
   fixtureTitleQuery,
   projectFixtureTitleSearch,
   projectFixtureTitleCandidates,
@@ -36,6 +38,21 @@ const sourceIdentity = fixtureTitleSearchInput.pick({
   source: true,
   kind: true,
 });
+export const fixtureTitleDetailInput = sourceIdentity.extend({
+  query: fixtureTitleQuery.omit({ kind: true }),
+  selected: fixtureDiscoveredTitle,
+});
+export const fixtureTitleDetailResult = z.discriminatedUnion("state", [
+  sourceIdentity.extend({
+    state: z.enum(["unavailable", "conflict", "changed", "expired"]),
+  }),
+  sourceIdentity.extend({
+    state: z.literal("selected"),
+    candidate: fixtureDiscoveredTitle,
+    details: fixtureTitleDetails,
+    mode: z.literal("fixture-only"),
+  }),
+]);
 export const fixtureTitleSearchResult = z.discriminatedUnion("state", [
   sourceIdentity.extend({ state: z.literal("unavailable") }),
   sourceIdentity.extend({
@@ -125,6 +142,32 @@ export function createFixtureTitleDiscoveryPreview(read: ReadFixture) {
       return projectFixtureTitleCandidates(
         query,
         current.state === "available" ? current.lookup : null,
+      );
+    },
+    async detail(actor: string, raw: unknown, permission: Permission) {
+      const parsed = fixtureTitleDetailInput.safeParse(raw);
+      if (!parsed.success) return null;
+      const { source, kind, query, selected } = parsed.data;
+      const identity = { source, kind };
+      const request = { ...query, kind };
+      if (revalidateFixtureTitle(request, selected, []) === null) return null;
+      const current = await observe(
+        actor,
+        { source, ...request },
+        permission,
+        false,
+      );
+      if (current.state === "hidden") return null;
+      const result = projectFixtureTitleDetail(
+        request,
+        selected,
+        current.state === "available" ? current.lookup : null,
+      );
+      return (
+        result &&
+        (result.state === "selected"
+          ? { ...identity, ...result, mode: "fixture-only" as const }
+          : { ...identity, ...result })
       );
     },
     async preview(

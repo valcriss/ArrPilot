@@ -173,6 +173,26 @@ const disposableTitleCopy = {
     search: "Chercher le titre de test",
     choose: "Titre de test trouvé",
     review: "Prévisualiser ce titre",
+    detail: "Voir la fiche du titre",
+    detailTitle: "Fiche de test",
+    knownSeasons: "Saisons connues",
+    originalTitle: "Titre original",
+    synopsis: "Synopsis",
+    genres: "Genres",
+    status: "État",
+    runtime: "Durée",
+    unknown: "Non renseigné",
+    noGenres: "Aucun genre indiqué",
+    minutes: "min",
+    statuses: {
+      continuing: "En cours",
+      ended: "Terminée",
+      upcoming: "À venir",
+      announced: "Annoncé",
+      inCinemas: "En salles",
+      released: "Sorti",
+      deleted: "Retiré",
+    },
     unavailable: "Source de métadonnées de test indisponible.",
     empty: "Aucun titre de test ne correspond.",
     omitted: "Certains résultats ont des identifiants en conflit.",
@@ -192,6 +212,26 @@ const disposableTitleCopy = {
     search: "Find test title",
     choose: "Observed test title",
     review: "Preview this title",
+    detail: "View title details",
+    detailTitle: "Test title details",
+    knownSeasons: "Known seasons",
+    originalTitle: "Original title",
+    synopsis: "Synopsis",
+    genres: "Genres",
+    status: "Status",
+    runtime: "Runtime",
+    unknown: "Not provided",
+    noGenres: "No genres listed",
+    minutes: "min",
+    statuses: {
+      continuing: "Continuing",
+      ended: "Ended",
+      upcoming: "Upcoming",
+      announced: "Announced",
+      inCinemas: "In cinemas",
+      released: "Released",
+      deleted: "Removed",
+    },
     unavailable: "Test metadata source unavailable.",
     empty: "No test title matches.",
     omitted: "Some results have conflicting identifiers.",
@@ -1160,6 +1200,14 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   const review = document.createElement("button");
   review.type = "button";
   review.textContent = cat.review;
+  const detail = discover ? document.createElement("button") : null;
+  const detailPanel = discover ? document.createElement("section") : null;
+  if (detail && detailPanel) {
+    detail.type = "button";
+    detail.textContent = cat.detail;
+    detailPanel.setAttribute("aria-label", cat.detailTitle);
+    detailPanel.setAttribute("aria-live", "polite");
+  }
   const add = discover && disposableTitleBatch ? document.createElement("button") : null;
   if (add) {
     add.type = "button";
@@ -1181,6 +1229,8 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   let observedQuery;
   let revision = 0;
   let checkRevision = 0;
+  let detailRevision = 0;
+  const clearDetail = () => { detailRevision++; detailPanel?.replaceChildren(); };
   const clearCheck = () => { checkRevision++; check.textContent = ""; };
   const intent = discover ? makeFixtureIntentControls(source.kind, locale, clearCheck, copy.choose) : null;
   function sync() {
@@ -1192,6 +1242,10 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     choiceLabel.hidden = rows.length === 0;
     review.hidden = rows.length === 0;
     review.disabled = choices.value === "" || !getDestination();
+    if (detail) {
+      detail.hidden = rows.length === 0;
+      detail.disabled = selection.disabled || choices.value === "";
+    }
     if (add) {
       add.hidden = rows.length === 0;
       add.disabled = review.disabled;
@@ -1205,12 +1259,13 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     choices.replaceChildren();
     summary.textContent = "";
     clearCheck();
+    clearDetail();
     sync();
   }
   query.addEventListener("input", reset);
   year.addEventListener("input", reset);
-  choices.addEventListener("change", () => { clearCheck(); sync(); });
-  selection.addEventListener("change", () => { clearCheck(); sync(); });
+  choices.addEventListener("change", () => { clearCheck(); clearDetail(); sync(); });
+  selection.addEventListener("change", () => { clearCheck(); clearDetail(); sync(); });
   button.addEventListener("click", async () => {
     if (selection.disabled || button.disabled) return;
     reset();
@@ -1260,6 +1315,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     const observed = revision;
     selection.disabled = true;
     clearCheck();
+    clearDetail();
     sync();
     try {
       const response = await request("titlePage", { ...source, searchId, page: index });
@@ -1282,6 +1338,58 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   }
   previous.addEventListener("click", () => void goToPage(currentPage?.page - 1));
   next.addEventListener("click", () => void goToPage(currentPage?.page + 1));
+  detail?.addEventListener("click", async () => {
+    if (!detailPanel || detail.disabled || !currentPage || !observedQuery) return;
+    const input = {
+      ...source,
+      query: observedQuery,
+      selected: rows[Number(choices.value)],
+      searchId: currentPage.searchId,
+    };
+    const requestRevision = ++detailRevision;
+    const active = () => selection.isConnected && requestRevision === detailRevision;
+    selection.disabled = true;
+    sync();
+    detailPanel.textContent = copy.loading;
+    try {
+      const response = await request("titleDetail", input);
+      if (!active()) return;
+      if (!response.ok) throw new Error();
+      const report = await response.json();
+      if (!active()) return;
+      if (report.state !== "selected") {
+        detailPanel.textContent = cat[report.state] || cat.unavailable;
+        return;
+      }
+      const { candidate, details } = report;
+      const heading = document.createElement("h4");
+      heading.textContent = candidate.title + " (" + (candidate.year ?? cat.unknownYear) + ") · " +
+        candidate.service.toUpperCase() + " " + candidate.id;
+      const list = document.createElement("dl");
+      list.style.overflowWrap = "anywhere";
+      const field = (label, value) => {
+        const term = document.createElement("dt");
+        const description = document.createElement("dd");
+        term.textContent = label;
+        description.textContent = value ?? cat.unknown;
+        list.append(term, description);
+      };
+      field(cat.originalTitle, candidate.originalTitle);
+      field(cat.synopsis, details.synopsis);
+      field(cat.genres, details.genres === null ? null : details.genres.join(", ") || cat.noGenres);
+      field(cat.status, Object.hasOwn(cat.statuses, details.status) ? cat.statuses[details.status] : null);
+      if (source.kind === "sonarr") {
+        field(cat.knownSeasons, candidate.seasons === null ? null : candidate.seasons.join(", ") || cat.noSeasons);
+      }
+      field(cat.runtime, details.runtimeMinutes === null ? null : details.runtimeMinutes + " " + cat.minutes);
+      detailPanel.replaceChildren(heading, list);
+    } catch {
+      if (active()) detailPanel.textContent = cat.unavailable;
+    } finally {
+      selection.disabled = false;
+      sync();
+    }
+  });
   function selectedInput() {
     const destination = getDestination();
     if (selection.disabled || review.disabled || !destination || !observedQuery) return null;
@@ -1345,6 +1453,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     panel.append(format, previous, pager, next);
   }
   panel.append(choiceLabel);
+  if (detail && detailPanel) panel.append(detail, detailPanel);
   if (intent) panel.append(intent.root);
   panel.append(review);
   if (add) panel.append(add);

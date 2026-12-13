@@ -6,6 +6,7 @@ import {
 import {
   fixtureTitlePagedSearchInput,
   fixtureTitlePageInput,
+  fixtureTitleSessionDetailInput,
   fixtureTitleSessionPreviewInput,
 } from "../application/fixture-title-search-sessions.js";
 import {
@@ -296,6 +297,10 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("titlePage"),
     input: fixtureTitlePageInput,
+  }),
+  z.strictObject({
+    kind: z.literal("titleDetail"),
+    input: fixtureTitleSessionDetailInput,
   }),
   z.strictObject({
     kind: z.literal("titlePreview"),
@@ -1638,13 +1643,16 @@ export function createLocalWebLoginRoutes(
                   )) ?? null)
                 : operation === "titleSearch" ||
                     operation === "titlePreview" ||
-                    operation === "titlePage"
+                    operation === "titlePage" ||
+                    operation === "titleDetail"
                   ? ((await privateDraftAddition.discovery?.[
                       operation === "titleSearch"
                         ? "search"
                         : operation === "titlePage"
                           ? "page"
-                          : "preview"
+                          : operation === "titleDetail"
+                            ? "detail"
+                            : "preview"
                     ](session.userId, input.value.input, permission)) ?? null)
                   : await privateDraftAddition[operation](
                       session.userId,
