@@ -53,6 +53,7 @@ function createPrivateRead({
       options: ReadOptions,
       input: ReadInput,
       permit: ReadAdmission,
+      revision: string,
     ) => Promise<T | null>,
   ) => {
     const selected = approval.find(draftId);
@@ -110,7 +111,7 @@ function createPrivateRead({
         storedBaseUrl: snapshot.baseUrl,
         addresses: [selected.address],
       };
-      const value = await observe(options, input, permit);
+      const value = await observe(options, input, permit, snapshot.revision);
       if (!(await permit.canContinue()))
         return { state: "draft-changed" } as const;
       return value === null
@@ -262,5 +263,34 @@ export function createPrivateArrDraftTitleDiscoveryEvidence(
     return evidence.state === "unavailable"
       ? { state: "unavailable" as const }
       : { state: "hidden" as const };
+  };
+}
+
+/** A short-lived internal ticket to mask earlier observations if their exact
+ * source binding changes before the rest of the batch finishes. No Arr IO. */
+export function createPrivateArrDraftTitleVisibility(
+  options: PrivateReadOptions,
+) {
+  const withDraft = createPrivateRead(options);
+  return async (
+    actor: string,
+    source: string,
+    kind: "sonarr" | "radarr",
+    permission: Permission,
+  ) => {
+    const revision = async () => {
+      const snapshot = await withDraft(
+        actor,
+        source,
+        permission,
+        async (_read, input, _permit, revision) =>
+          (input.kind === "Sonarr" ? "sonarr" : "radarr") === kind
+            ? revision
+            : null,
+      );
+      return snapshot.state === "available" ? snapshot.value : null;
+    };
+    const exact = await revision();
+    return exact === null ? null : async () => (await revision()) === exact;
   };
 }

@@ -120,6 +120,29 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       page.getByRole("button", { name: "Lire les profils et les dossiers" }),
     ).toHaveCount(0);
+    await expect(
+      page.getByRole("region", { name: "Lot de titres de test" }),
+    ).toHaveCount(0);
+    await page.getByLabel("Nom", { exact: true }).fill("Radarr de recette");
+    await page.getByLabel("Type", { exact: true }).selectOption("radarr");
+    await page
+      .getByLabel("Adresse de base (facultative)")
+      .fill("https://film.example.invalid/");
+    await page
+      .getByLabel("Clé API (facultative)")
+      .fill("fictitious-radarr-browser-key");
+    await page
+      .getByRole("button", { name: "Enregistrer le brouillon" })
+      .click();
+    await expect(
+      page.getByText("Radarr de recette", { exact: false }),
+    ).toBeVisible();
+    const seriesRow = page
+      .getByRole("listitem")
+      .filter({ hasText: "Sonarr de recette" });
+    const movieRow = page
+      .getByRole("listitem")
+      .filter({ hasText: "Radarr de recette" });
     const draftApi = "**/api/v1/demo/instance-drafts";
     await page.route(draftApi, async (route) => {
       const current = await route.fetch();
@@ -150,6 +173,13 @@ test("the private setup saves disabled drafts after two factors and never reveal
       year: 2026,
       seasons: [0, 3],
     };
+    const testMovie = {
+      ...testTitle,
+      id: 913,
+      service: "tmdb",
+      title: "Balises, le film",
+      seasons: null,
+    };
     let readyForSimulation = false;
     const rehearsalIds = [];
     await page.route(draftApi + "/private-addition", async (route) => {
@@ -163,9 +193,42 @@ test("the private setup saves disabled drafts after two factors and never reveal
         await route.fulfill({
           json: {
             state: "observed",
-            candidates: [testTitle],
+            candidates: [body.input.kind === "radarr" ? testMovie : testTitle],
             conflicting: 0,
             truncated: false,
+          },
+        });
+        return;
+      }
+      if (body.kind === "titleBatch") {
+        expect(
+          body.input.items.map(({ kind, selected, profile, folder }) => [
+            kind,
+            selected.id,
+            profile.name,
+            folder.path,
+          ]),
+        ).toEqual([
+          ["sonarr", 912, "Profil local", "/test-series"],
+          ["radarr", 913, "Profil films", "/test-films"],
+        ]);
+        await route.fulfill({
+          json: {
+            mode: "preview-only",
+            items: [
+              {
+                ordinal: 1,
+                state: "preview",
+                report: {
+                  registration: { state: "not-observed" },
+                  destination: {
+                    profile: { state: "confirmed" },
+                    folder: { state: "confirmed" },
+                  },
+                },
+              },
+              { ordinal: 2, state: "unavailable" },
+            ],
           },
         });
         return;
@@ -238,7 +301,6 @@ test("the private setup saves disabled drafts after two factors and never reveal
         });
         return;
       }
-      expect(body.input.kind).toBe("sonarr");
       expect(body.input.source).toMatch(/^arr-/);
       if (body.kind === "references") {
         await route.fulfill({
@@ -246,11 +308,27 @@ test("the private setup saves disabled drafts after two factors and never reveal
             ...body.input,
             profiles: {
               state: "available",
-              rows: [{ id: 5, name: "Profil local" }],
+              rows: [
+                {
+                  id: 5,
+                  name:
+                    body.input.kind === "radarr"
+                      ? "Profil films"
+                      : "Profil local",
+                },
+              ],
             },
             folders: {
               state: "available",
-              rows: [{ id: 8, path: "/test-series" }],
+              rows: [
+                {
+                  id: 8,
+                  path:
+                    body.input.kind === "radarr"
+                      ? "/test-films"
+                      : "/test-series",
+                },
+              ],
             },
           },
         });
@@ -292,7 +370,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       }
     });
     await page.reload();
-    await page
+    await seriesRow
       .getByRole("button", { name: "Lire les profils et les dossiers" })
       .click();
     await page
@@ -370,7 +448,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       catalogue.getByText("Saisons observées : 0, 3", { exact: false }),
     ).toBeVisible();
-    const discovery = page.getByRole("region", {
+    const discovery = seriesRow.getByRole("region", {
       name: "Rechercher un nouveau titre de test",
     });
     await discovery
@@ -399,6 +477,55 @@ test("the private setup saves disabled drafts after two factors and never reveal
         exact: false,
       }),
     ).toBeVisible();
+    await discovery
+      .getByRole("button", { name: "Ajouter ce titre au lot" })
+      .click();
+    await movieRow
+      .getByRole("button", { name: "Lire les profils et les dossiers" })
+      .click();
+    await movieRow
+      .getByRole("combobox", { name: "Profils de qualité" })
+      .selectOption({ label: "Profil films" });
+    await movieRow
+      .getByRole("combobox", { name: "Dossiers racines" })
+      .selectOption({ label: "/test-films" });
+    const movieDiscovery = movieRow.getByRole("region", {
+      name: "Rechercher un nouveau titre de test",
+    });
+    await movieDiscovery
+      .getByRole("searchbox", { name: "Titre de test à rechercher" })
+      .fill("Balises");
+    await movieDiscovery
+      .getByRole("spinbutton", { name: "Année (facultative)" })
+      .fill("2026");
+    await movieDiscovery
+      .getByRole("button", { name: "Chercher le titre de test" })
+      .click();
+    await movieDiscovery
+      .getByRole("combobox", { name: "Titre de test trouvé" })
+      .selectOption({ label: "Balises, le film (2026) · TMDB 913" });
+    await movieDiscovery
+      .getByRole("button", { name: "Ajouter ce titre au lot" })
+      .click();
+    const batch = page.getByRole("region", { name: "Lot de titres de test" });
+    await expect(
+      batch.getByText("TMDB 913 · Profil films · /test-films", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await batch
+      .getByRole("button", { name: "Prévisualiser les titres du lot" })
+      .click();
+    await expect(
+      batch.getByText("2. Source ou lecture indisponible."),
+    ).toBeVisible();
+    await expect(
+      batch.getByText(/TVDB 912.+Profils de qualité :/u),
+    ).toBeVisible();
+    await batch.getByRole("button", { name: "Retirer la ligne 2" }).click();
+    await expect(
+      batch.getByText("2. Source ou lecture indisponible."),
+    ).toHaveCount(0);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

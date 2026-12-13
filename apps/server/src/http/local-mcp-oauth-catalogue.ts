@@ -1,4 +1,9 @@
 import {
+  fixtureTitleBatchInput,
+  fixtureTitleBatchResult,
+  fixtureTitleBatchTimeoutMs,
+} from "../application/fixture-title-discovery-batch.js";
+import {
   fixtureTitleSearchInput,
   fixtureTitleSearchResult,
   fixtureTitlePreviewInput,
@@ -110,6 +115,26 @@ export function createLocalMcpOAuthCatalogue(options: {
                 };
           const discovery = review.discovery;
           if (discovery) {
+            server.registerTool(
+              "preview_disposable_arr_title_batch",
+              {
+                description:
+                  "Recheck up to eight explicitly selected fixture titles and destinations; reports each row separately and never adds or downloads media.",
+                inputSchema: fixtureTitleBatchInput,
+                outputSchema: fixtureTitleBatchResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.batch(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
+                      ),
+                ),
+            );
             server.registerTool(
               "search_disposable_arr_titles",
               {

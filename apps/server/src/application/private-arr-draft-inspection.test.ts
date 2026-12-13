@@ -333,3 +333,113 @@ test("a private OAuth preview needs both its exact read consent and the current 
   expect(await review.options(auth, query, signal)).toBeNull();
   expect(f.paths).toHaveLength(count);
 });
+
+const batchTitles = [
+  { title: "Balises", tvdbId: 555, year: 2020, seasons: [{ seasonNumber: 1 }] },
+  { title: "Balises", tvdbId: 556, year: 2021, seasons: [{ seasonNumber: 2 }] },
+];
+const batchChoice = (id: number, year: number, season: number) => ({
+  ...selected,
+  query: { title: "balises" },
+  selected: {
+    service: "tvdb",
+    id,
+    title: "Balises",
+    originalTitle: null,
+    year,
+    seasons: [season],
+  },
+});
+const batchInput = {
+  items: [batchChoice(555, 2020, 1), batchChoice(556, 2021, 2)],
+};
+
+test("a later fixture row cannot expose an earlier preview from a changed draft revision", async () => {
+  const f = fixture();
+  expect(f.review.batch).toBeUndefined();
+  const lookup = vi.fn(async () => batchTitles);
+  lookup
+    .mockImplementationOnce(async () => batchTitles)
+    .mockImplementationOnce(async () => {
+      f.mutate();
+      return batchTitles;
+    });
+  const review = createPrivateArrDraftAddition(f.options, lookup);
+  expect(await review.batch?.("admin", batchInput, f.permission)).toEqual({
+    mode: "preview-only",
+    items: [
+      { ordinal: 1, state: "not-visible" },
+      { ordinal: 2, state: "not-visible" },
+    ],
+  });
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(f.paths).toEqual([
+    "/private/api/v3/qualityprofile",
+    "/private/api/v3/rootfolder",
+    "/private/api/v3/series",
+  ]);
+  expect(
+    await review.batch?.(
+      "admin",
+      { items: [{ ...batchInput.items[0]!, source: "other-source" }] },
+      f.permission,
+    ),
+  ).toMatchObject({ items: [{ state: "not-visible" }] });
+  expect(lookup).toHaveBeenCalledTimes(2);
+});
+
+test("MCP batch returns no detail after consent removal and does not attach without fixtures", async () => {
+  const f = fixture();
+  const auth = {
+    token: "fixture-token",
+    clientId: "fixture-client",
+    scopes: ["library:read"],
+    extra: { accountId: "observer", consentId: "fixture-consent" },
+  };
+  const options = {
+    ...f.options,
+    store: {
+      readFixtureGrantedDraftBinding: f.binding,
+      readFixtureGrantedDraftKey: f.readKey,
+    },
+    oauth: {
+      revalidate: vi.fn(async () => auth as typeof auth | null),
+      readConsent: vi.fn(async () => ({
+        id: "fixture-consent",
+        clientId: "fixture-client",
+        accountId: "observer",
+        sources: [draftId],
+      })),
+    },
+  };
+  expect(createLocalMcpPrivateArrAddition(options).discovery).toBeUndefined();
+  const lookup = vi.fn(async () => batchTitles);
+  const review = createLocalMcpPrivateArrAddition(options, lookup);
+  const { signal } = f.permission;
+  expect(await review.discovery?.batch(auth, { items: [] }, signal)).toBeNull();
+  expect(
+    await review.discovery?.batch({ ...auth, scopes: [] }, batchInput, signal),
+  ).toBeNull();
+  expect(lookup).not.toHaveBeenCalled();
+  expect(await review.discovery?.batch(auth, batchInput, signal)).toMatchObject(
+    {
+      items: [{ state: "preview" }, { state: "preview" }],
+    },
+  );
+  options.oauth.readConsent.mockResolvedValue({
+    id: "fixture-consent",
+    clientId: "fixture-client",
+    accountId: "observer",
+    sources: [],
+  });
+  expect(await review.discovery?.batch(auth, batchInput, signal)).toEqual({
+    mode: "preview-only",
+    items: [
+      { ordinal: 1, state: "not-visible" },
+      { ordinal: 2, state: "not-visible" },
+    ],
+  });
+  expect(lookup).toHaveBeenCalledTimes(2);
+  options.oauth.revalidate.mockRejectedValue(new Error("Revoked"));
+  expect(await review.discovery?.batch(auth, batchInput, signal)).toBeNull();
+});
