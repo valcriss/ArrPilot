@@ -549,6 +549,19 @@ and never publishes or starts the migrated database.
 
 #### Espace à prévoir
 
+Pour ajouter la répétition du retour arrière, remplace la fin de la même
+commande par `rehearse-upgrade --verify-rollback <dernière-migration>`,
+en indiquant le nom exact de la dernière migration de la version de recette
+à retrouver (par exemple `20261207114500_installation_settings` pour la
+fixture à une seule migration). Un préfixe différent est refusé avant
+d’écrire. Après la migration du candidat sur une copie, l’outil supprime
+ce candidat, relit la sauvegarde et vérifie l’intégrité et le schéma historique
+d’une nouvelle copie privée, identique octet pour octet. Cette dernière
+copie est aussi supprimée. Le résultat `historical-copy-verified` ne démarre
+pas d’ancienne image et ne prouve ni sa compatibilité applicative ni la
+validité d’une clé de restauration. Rien n’est servi ou réactivé ; ne pas
+utiliser cette commande pour faire un downgrade ou une restauration réelle.
+
 Avec les deux mêmes volumes de test, remplace `rehearse-upgrade` par
 `plan-upgrade-space` pour voir l’espace disponible avant de lancer
 l’essai. Le JSON donne la taille logique SQLite, le minimum estimé et les

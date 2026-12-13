@@ -1,4 +1,13 @@
-import { access, lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  access,
+  copyFile,
+  lstat,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+} from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +18,7 @@ import {
   withLocalUpgradeSource,
 } from "./local-upgrade-readiness.mjs";
 import { measureUpgradeSpace } from "./local-upgrade-space.mjs";
-import { assertDatabaseSchema } from "./schema-check.mjs";
+import { assertDatabaseSchema, expectedMigrations } from "./schema-check.mjs";
 import { publishVerifiedCopy } from "./snapshots.mjs";
 
 function fail(code) {
@@ -145,6 +154,61 @@ export function planLocalUpgradeSpace({ database, snapshot, statDestination }) {
   });
 }
 
+async function fingerprint(file) {
+  const descriptor = await open(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW,
+  );
+  try {
+    const before = await descriptor.stat({ bigint: true });
+    if (
+      !before.isFile() ||
+      before.nlink !== 1n ||
+      (before.mode & 0o077n) !== 0n
+    )
+      throw fail("RECOVERY_UPGRADE_SNAPSHOT_INVALID");
+    const hash = createHash("sha256");
+    for await (const chunk of descriptor.createReadStream({ autoClose: false }))
+      hash.update(chunk);
+    const after = await descriptor.stat({ bigint: true });
+    const path = await entry(file);
+    for (const key of ["dev", "ino", "size", "mtimeNs", "ctimeNs"]) {
+      if (before[key] !== after[key] || before[key] !== path?.[key])
+        throw fail("RECOVERY_UPGRADE_SNAPSHOT_CHANGED");
+    }
+    return hash.digest("hex");
+  } finally {
+    await descriptor.close();
+  }
+}
+
+async function verifyRollbackCopy({
+  target,
+  archive,
+  before,
+  digest,
+  expected,
+}) {
+  // Unlike the migration candidate, this copy is never handed to a runner.
+  // Delete its private directory before returning any result.
+  const scratch = await mkdtemp(join(archive, ".arrpilot-rollback-"));
+  const file = join(scratch, "candidate.sqlite");
+  try {
+    await requireStandalone(target);
+    if ((await fingerprint(target)) !== digest)
+      throw fail("RECOVERY_UPGRADE_SNAPSHOT_CHANGED");
+    await copyFile(target, file, constants.COPYFILE_EXCL);
+    if ((await fingerprint(file)) !== digest)
+      throw fail("RECOVERY_UPGRADE_SNAPSHOT_CHANGED");
+    expectSamePrefix(before, await verifyLocalUpgradeSnapshot(file));
+    if ((await fingerprint(target)) !== digest)
+      throw fail("RECOVERY_UPGRADE_SNAPSHOT_CHANGED");
+    return { status: "historical-copy-verified", lastMigration: expected };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 /**
  * Test-only offline rehearsal. Preserve a new verified, pre-migration file,
  * but never publish the upgraded copy or run a server on it.
@@ -155,6 +219,7 @@ export async function rehearseLocalUpgrade({
   snapshot,
   migrate,
   statDestination,
+  rollbackTo,
 }) {
   return withUpgradePaths({ database, snapshot }, (paths) => {
     const { source, archive, target } = paths;
@@ -165,6 +230,11 @@ export async function rehearseLocalUpgrade({
         paths,
         statDestination,
       );
+      if (
+        rollbackTo !== undefined &&
+        [...expectedMigrations().keys()][before.applied - 1] !== rollbackTo
+      )
+        throw fail("RECOVERY_ROLLBACK_MIGRATION_MISMATCH");
       if (capacity.status !== "enough-space")
         throw fail("RECOVERY_UPGRADE_SPACE_INSUFFICIENT");
 
@@ -182,8 +252,11 @@ export async function rehearseLocalUpgrade({
       // A failure after publishing the pre-upgrade copy never removes it.
       await flush(archive);
 
+      const digest =
+        rollbackTo === undefined ? undefined : await fingerprint(target);
       const scratch = await mkdtemp(join(archive, ".arrpilot-rehearsal-"));
       const working = join(scratch, "candidate.sqlite");
+      let after;
       try {
         await publishVerifiedCopy(target, working, async (staged) => {
           expectSamePrefix(before, await inspectLocalUpgradeReadiness(staged));
@@ -194,17 +267,28 @@ export async function rehearseLocalUpgrade({
           throw fail("DATABASE_UPGRADE_REHEARSAL_MIGRATION_FAILED");
         }
         assertDatabaseSchema(working);
-        const after = await inspectLocalUpgradeReadiness(working);
+        after = await inspectLocalUpgradeReadiness(working);
         if (after.status !== "ready")
           throw fail("DATABASE_UPGRADE_REHEARSAL_INCOMPLETE");
-        return {
-          status: "rehearsed",
-          applied: after.applied,
-          upgraded: before.pending,
-        };
       } finally {
         await rm(scratch, { recursive: true, force: true });
       }
+      return {
+        status: "rehearsed",
+        applied: after.applied,
+        upgraded: before.pending,
+        ...(digest === undefined
+          ? {}
+          : {
+              rollback: await verifyRollbackCopy({
+                target,
+                archive,
+                before,
+                digest,
+                expected: rollbackTo,
+              }),
+            }),
+      };
     });
   });
 }

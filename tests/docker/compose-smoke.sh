@@ -349,7 +349,13 @@ node --input-type=module -e '
   assert.ok(BigInt(normal.availableBytes) >= BigInt(normal.minimumBytes));
 ' "$plan" "$tiny_plan"
 reject_recovery RECOVERY_UPGRADE_SPACE_INSUFFICIENT tiny_upgrade rehearse-upgrade
-rehearsed=$(maintain_from rehearse-upgrade "$upgrade_snapshot_volume" "${upgrade_mount[@]}")
+rehearse_rollback() {
+  docker run --rm "${recovery_flags[@]}" "${upgrade_mount[@]}" \
+    --mount "type=volume,source=$upgrade_snapshot_volume,target=/var/lib/arrpilot-archive" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" "$recovery_cli" rehearse-upgrade --verify-rollback "$1"
+}
+reject_recovery RECOVERY_ROLLBACK_MIGRATION_MISMATCH rehearse_rollback 20261207164000_accounts_roles
+rehearsed=$(rehearse_rollback 20261207114500_installation_settings)
 verified=$(maintain_from verify-upgrade-snapshot "$upgrade_snapshot_volume")
 test "$verified" = "$old_report"
 test "$(upgrade_checksum)" = "$upgrade_before"
@@ -359,8 +365,12 @@ node --input-type=module -e '
   assert.equal(result.status, "rehearsed");
   assert.equal(result.applied, current.applied);
   assert.deepEqual(result.upgraded, before.pending);
+  assert.deepEqual(result.rollback, {
+    status: "historical-copy-verified",
+    lastMigration: "20261207114500_installation_settings",
+  });
 ' "$rehearsed" "$old_report" "$readiness"
-reject_recovery RECOVERY_TARGET_EXISTS maintain_from rehearse-upgrade "$upgrade_snapshot_volume" "${upgrade_mount[@]}"
+reject_recovery RECOVERY_TARGET_EXISTS rehearse_rollback 20261207114500_installation_settings
 docker run --rm "${recovery_flags[@]}" \
   --mount "type=volume,source=$upgrade_snapshot_volume,target=/var/lib/arrpilot-archive,readonly" \
   --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" --input-type=module -e '
@@ -376,6 +386,8 @@ docker run --rm "${recovery_flags[@]}" \
       assert.equal(db.prepare("SELECT locale FROM installation_settings WHERE id = 1").get().locale, "fr");
     } finally { db.close(); }
   '
+
+echo "Rehearsed return to the exact historical schema without retaining or running a rollback copy."
 
 # The fixed legacy archive intentionally predates the fixture account and
 # thus cannot satisfy the dated restore checks if selected by accident.

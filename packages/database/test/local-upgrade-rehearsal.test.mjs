@@ -137,6 +137,68 @@ test("rehearses using the pinned updater, never migrates the source, and preserv
   assert.deepEqual(await readFile(f.snapshot), backupBytes);
 });
 
+test("checks an explicitly selected historical prefix after a successful rehearsal without leaving a rollback target", async (t) => {
+  const f = await precedingDatabase(t);
+  const bytes = await readFile(f.database);
+  await assert.rejects(
+    rehearseLocalUpgrade({ ...f, rollbackTo: names[0], migrate: assert.fail }),
+    { code: "RECOVERY_ROLLBACK_MIGRATION_MISMATCH" },
+  );
+  assert.deepEqual(await readdir(f.archives), []);
+  let saved;
+  const result = await rehearseLocalUpgrade({
+    ...f,
+    rollbackTo: names[f.applied - 1],
+    async migrate(file) {
+      saved = await readFile(f.snapshot);
+      deployPinnedPrismaMigrations(file);
+      const db = new DatabaseSync(file);
+      try {
+        db.prepare("UPDATE installation_settings SET locale = 'en'").run();
+      } finally {
+        db.close();
+      }
+    },
+  });
+  assert.deepEqual(result.rollback, {
+    status: "historical-copy-verified",
+    lastMigration: names[f.applied - 1],
+  });
+  assert.deepEqual(await readFile(f.database), bytes);
+  assert.deepEqual(await readFile(f.snapshot), saved);
+  assert.deepEqual(await readdir(f.archives), ["pre-upgrade.sqlite"]);
+  checkLocale(f.snapshot);
+});
+
+test("rejects a changed snapshot even if its previous schema is still valid", async (t) => {
+  const f = await precedingDatabase(t);
+  const bytes = await readFile(f.database);
+  await assert.rejects(
+    rehearseLocalUpgrade({
+      ...f,
+      rollbackTo: names[f.applied - 1],
+      migrate(file) {
+        deployPinnedPrismaMigrations(file);
+        const snapshot = new DatabaseSync(f.snapshot);
+        try {
+          snapshot
+            .prepare("UPDATE installation_settings SET locale = 'en'")
+            .run();
+        } finally {
+          snapshot.close();
+        }
+      },
+    }),
+    { code: "RECOVERY_UPGRADE_SNAPSHOT_CHANGED" },
+  );
+  assert.deepEqual(await readFile(f.database), bytes);
+  assert.equal(
+    (await verifyLocalUpgradeSnapshot(f.snapshot)).applied,
+    f.applied,
+  );
+  assert.deepEqual(await readdir(f.archives), ["pre-upgrade.sqlite"]);
+});
+
 test("cleans a failing scratch migration but keeps an unchanged private backup", async (t) => {
   const f = await precedingDatabase(t);
   const sourceBytes = await readFile(f.database);
