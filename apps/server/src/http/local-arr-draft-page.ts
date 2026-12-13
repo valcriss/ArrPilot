@@ -177,6 +177,36 @@ const disposableTitleCopy = {
     detailTitle: "Fiche de test",
     compare: "Vérifier la présence par source",
     prepareElsewhere: "Préparer sur",
+    collectionLabel: "Collection de films",
+    collectionTarget: "Source Radarr pour la collection",
+    collectionRead: "Consulter la collection",
+    collectionPartial:
+      "Métadonnées de collection incomplètes : seuls les titres connus sont affichés.",
+    collectionPreview: "Prévisualiser la sélection",
+    collectionSelectAll: "Sélectionner tous les films connus",
+    collectionClear: "Vider la sélection",
+    collectionNote: "Aucun film ajouté et aucune surveillance activée.",
+    collectionStates: {
+      "not-in-collection": "Ce film n’appartient à aucune collection.",
+      "collection-unconfirmed":
+        "Collection non confirmée par la source de recette.",
+      "selection-stale":
+        "Les informations ont changé. Consultez à nouveau la collection.",
+      "selection-invalid":
+        "Un titre sélectionné n’appartient pas à cette collection.",
+    },
+    collectionAvailability: {
+      future: "à venir",
+      released: "sorti",
+      unknown: "sortie inconnue",
+    },
+    collectionPreparation: {
+      eligible: "peut être préparé",
+      "already-present": "déjà présent",
+      future: "à venir",
+      unconfirmed: "à vérifier",
+    },
+
     otherDestination: "Préparation sur une autre source",
     reviewDestination: "Vérifier cette destination",
     destinationReady: "Profil et dossier confirmés. Rien n’a été ajouté.",
@@ -241,6 +271,36 @@ const disposableTitleCopy = {
     detailTitle: "Test title details",
     compare: "Check presence by source",
     prepareElsewhere: "Prepare on",
+    collectionLabel: "Movie collection",
+    collectionTarget: "Radarr source for the collection",
+    collectionRead: "View collection",
+    collectionPartial:
+      "Incomplete collection metadata: only known titles are shown.",
+    collectionPreview: "Preview selection",
+    collectionSelectAll: "Select all known movies",
+    collectionClear: "Clear selection",
+    collectionNote:
+      "No film has been added and monitoring has not been enabled.",
+    collectionStates: {
+      "not-in-collection": "This movie does not belong to a collection.",
+      "collection-unconfirmed":
+        "The collection is not confirmed by the test source.",
+      "selection-stale": "Information has changed. View the collection again.",
+      "selection-invalid":
+        "A selected title does not belong to this collection.",
+    },
+    collectionAvailability: {
+      future: "upcoming",
+      released: "released",
+      unknown: "unknown release status",
+    },
+    collectionPreparation: {
+      eligible: "eligible for preparation",
+      "already-present": "already present",
+      future: "upcoming",
+      unconfirmed: "needs verification",
+    },
+
     otherDestination: "Prepare on another source",
     reviewDestination: "Check this destination",
     destinationReady: "Profile and folder confirmed. Nothing was added.",
@@ -1588,6 +1648,141 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     detailPanel.append(group, output, preparation);
     syncCompare();
   }
+  function appendCollectionControls(input, active) {
+    const group = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = cat.collectionLabel;
+    const label = document.createElement("label");
+    label.textContent = cat.collectionTarget + " ";
+    const target = document.createElement("select");
+    const candidates = localDrafts.filter((item) => item.kind === "radarr" && item.baseUrl && item.hasApiKey);
+    for (const draft of candidates) {
+      const option = document.createElement("option");
+      option.value = draft.id;
+      option.textContent = draft.name;
+      target.append(option);
+    }
+    target.value = source.source;
+    label.append(target);
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = cat.collectionRead;
+    open.disabled = !target.value;
+    const result = document.createElement("div");
+    const status = document.createElement("div");
+    status.setAttribute("role", "status");
+    let version = 0;
+    async function read(data, pending) {
+      status.textContent = copy.loading;
+      try {
+        const response = await request("movieCollection", data);
+        if (!active() || pending !== version) return null;
+        if (!response.ok) throw new Error();
+        const report = await response.json();
+        if (!active() || pending !== version) return null;
+        status.textContent = "";
+        return report;
+      } catch {
+        if (active() && pending === version) status.textContent = cat.unavailable;
+        return null;
+      }
+    }
+    const showState = (report) => {
+      if (report) status.textContent = cat.collectionStates[report.state] || cat[report.state] || cat.unavailable;
+    };
+    target.addEventListener("change", () => {
+      version++;
+      status.textContent = "";
+      result.replaceChildren();
+      open.disabled = !target.value;
+    });
+    open.addEventListener("click", async () => {
+      const pending = ++version;
+      const data = { ...input, target: target.value };
+      result.replaceChildren();
+      const report = await read(data, pending);
+      if (!active() || pending !== version || !report) return;
+      if (report.state !== "collection-observed") { showState(report); return; }
+      const heading = document.createElement("h5");
+      heading.textContent = report.collection.title;
+      result.append(heading);
+      if (report.collection.completeness === "partial") {
+        const warning = document.createElement("p");
+        warning.textContent = cat.collectionPartial;
+        result.append(warning);
+      }
+      const list = document.createElement("ul");
+      const fields = [];
+      const selectAll = document.createElement("button");
+      selectAll.type = "button";
+      selectAll.textContent = cat.collectionSelectAll;
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.textContent = cat.collectionClear;
+      clear.disabled = true;
+      const review = document.createElement("button");
+      review.type = "button";
+      review.textContent = cat.collectionPreview;
+      review.disabled = true;
+      const preview = document.createElement("section");
+      preview.setAttribute("aria-label", cat.collectionPreview);
+      let checking = false;
+      for (const film of report.collection.members) {
+        const row = document.createElement("li");
+        const field = document.createElement("input");
+        field.type = "checkbox";
+        fields.push({ field, id: film.tmdbId });
+        const title = document.createElement("label");
+        title.append(field, " " + film.title + " (" + (film.year ?? cat.unknownYear) + ") · TMDB " + film.tmdbId);
+        row.append(title, " · " + cat.collectionAvailability[film.availability] + " · " +
+          (cat.presenceStates[film.presence.state] || cat.unavailable));
+        list.append(row);
+      }
+      function syncReview() {
+        const count = fields.filter(({ field }) => field.checked).length;
+        review.disabled = checking || count === 0;
+        clear.disabled = review.disabled;
+        selectAll.disabled = checking || count === fields.length;
+        for (const { field } of fields) field.disabled = checking;
+      }
+      list.addEventListener("change", () => {
+        preview.replaceChildren();
+        syncReview();
+      });
+      function selectKnown(checked) {
+        if (checking) return;
+        for (const { field } of fields) field.checked = checked;
+        preview.replaceChildren();
+        syncReview();
+      }
+      selectAll.addEventListener("click", () => selectKnown(true));
+      clear.addEventListener("click", () => selectKnown(false));
+      review.addEventListener("click", async () => {
+        const ids = fields.filter(({ field }) => field.checked).map(({ id }) => id);
+        if (checking || !ids.length) return;
+        checking = true;
+        syncReview();
+        preview.replaceChildren();
+        const checked = await read({ ...data, selection: { revision: report.revision, ids } }, pending);
+        if (!active() || pending !== version) return;
+        checking = false;
+        syncReview();
+        if (checked?.state !== "selection-preview") { showState(checked); return; }
+        const items = document.createElement("ul");
+        for (const film of checked.selected) {
+          const row = document.createElement("li");
+          row.textContent = film.title + " : " + cat.collectionPreparation[film.preparation];
+          items.append(row);
+        }
+        const note = document.createElement("p");
+        note.textContent = cat.collectionNote;
+        preview.append(items, note);
+      });
+      result.append(selectAll, clear, list, review, preview);
+    });
+    group.append(legend, label, open, status, result);
+    detailPanel.append(group);
+  }
   detail?.addEventListener("click", async () => {
     if (!detailPanel || detail.disabled || !currentPage || !observedQuery) return;
     const input = {
@@ -1634,6 +1829,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       field(cat.runtime, details.runtimeMinutes === null ? null : details.runtimeMinutes + " " + cat.minutes);
       detailPanel.replaceChildren(heading, list);
       appendPresenceControls(input, active);
+      if (source.kind === "radarr") appendCollectionControls(input, active);
     } catch {
       if (active()) detailPanel.textContent = cat.unavailable;
     } finally {

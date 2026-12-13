@@ -1,4 +1,9 @@
 import {
+  assessFixtureMovieCollection,
+  fixtureMovieCollectionInput,
+  projectFixtureMovieCollection,
+} from "./fixture-movie-collection.js";
+import {
   createFixtureTitleDestination,
   fixtureTitleDestinationInput,
 } from "./fixture-title-destination.js";
@@ -39,6 +44,7 @@ import {
   createPrivateArrDraftTitleVisibility,
   createPrivateArrDraftTitleRevision,
   createPrivateArrDraftPresenceEvidence,
+  createPrivateArrDraftMovieCollectionEvidence,
   createPrivateArrDraftDestinationEvidence,
   type DisposableTitleLookup,
 } from "./private-arr-draft-inspection.js";
@@ -67,6 +73,8 @@ export function createPrivateArrDraftAddition(
   const revision = createPrivateArrDraftTitleRevision(options);
   const sessions = createFixtureTitleSearchSessions();
   const readPresence = createPrivateArrDraftPresenceEvidence(options);
+  const observeCollection =
+    createPrivateArrDraftMovieCollectionEvidence(options);
   const observeDestination = createPrivateArrDraftDestinationEvidence(options);
   const inspectDestination = createFixtureTitleDestination();
   type DiscoveryPermission = Parameters<typeof revision>[3];
@@ -228,6 +236,63 @@ export function createPrivateArrDraftAddition(
               };
         },
       );
+    },
+    async movieCollection(
+      actor: string,
+      raw: unknown,
+      permission: DiscoveryPermission,
+      scope = actor,
+      canReadTarget: (source: string) => Promise<boolean> = async () => true,
+    ) {
+      const parsed = fixtureMovieCollectionInput.safeParse(raw);
+      if (!parsed.success) return null;
+      const { source, kind, target, selection, query, selected, searchId } =
+        parsed.data;
+      const targetPermission = {
+        signal: permission.signal,
+        stillSignedIn: async () =>
+          (await permission.stillSignedIn()) && (await canReadTarget(target)),
+      };
+      const targetRevision = () =>
+        revision(actor, target, kind, targetPermission);
+      const start = await targetRevision();
+      if (start === null) return null;
+      const result = await withSelectedPage(
+        actor,
+        { source, kind, query, selected, searchId },
+        permission,
+        scope,
+        async (anchor) => {
+          const metadata = await individual.movieCollection(
+            actor,
+            anchor,
+            permission,
+            projectFixtureMovieCollection,
+          );
+          if (!metadata || !("tmdbId" in metadata))
+            return metadata && { source, kind, state: metadata.state };
+          const catalogue = await observeCollection(
+            actor,
+            target,
+            targetPermission,
+          );
+          if (
+            catalogue.state !== "available" ||
+            catalogue.value.revision !== start
+          )
+            return null;
+          return assessFixtureMovieCollection(
+            source,
+            target,
+            JSON.stringify([scope, searchId, selected.id]),
+            start,
+            metadata,
+            catalogue.value.rows,
+            selection,
+          );
+        },
+      );
+      return (await targetRevision()) === start ? result : null;
     },
     async destination(
       actor: string,

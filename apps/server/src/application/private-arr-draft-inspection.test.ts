@@ -642,3 +642,166 @@ test("prepares on a separately approved target and rechecks its binding in Web a
   sources = [draftId];
   expect(await mcp.destination(auth, mcpRaw, signal)).toBeNull();
 });
+
+test("collection review rechecks the exact Radarr selection, catalogue and consent before answering", async () => {
+  const f = fixture("radarr");
+  const target = "arr-fcfbfb77-37f3-4533-89e9-b7c996d1ddd2";
+  const targetUrl = "https://" + identity + "/other-private/";
+  const approvals = parsePrivateArrApproval({
+    version: 1,
+    sources: [
+      { draftId, baseUrl, address, keySha256: "ab".repeat(32) },
+      {
+        draftId: target,
+        baseUrl: targetUrl,
+        address,
+        keySha256: "ab".repeat(32),
+      },
+    ],
+  });
+  const first = { tmdbId: 321, title: "Test Balises", status: "released" };
+  const sequel = { tmdbId: 322, title: "Suite", status: "announced" };
+  let metadata: unknown = {
+    tmdbId: 41,
+    title: "Saga démo",
+    memberCount: 2,
+    members: [first, sequel],
+  };
+  let rejectedLookup = false;
+  const lookup = vi.fn(async () => {
+    if (rejectedLookup) throw new Error("Lookup unavailable");
+    return [{ ...first, collection: metadata }];
+  });
+  let revision = "demo-one";
+  let kind: "sonarr" | "radarr" = "radarr";
+  const options = {
+    ...f.options,
+    approval: approvals,
+    store: {
+      readPrivateArrDraftBinding: async (_actor: unknown, id: unknown) =>
+        id === draftId
+          ? f.binding()
+          : id === target
+            ? { id, kind, baseUrl: targetUrl, revision }
+            : null,
+      readApprovedArrDraftKey: f.readKey,
+    },
+  };
+  const web = createPrivateArrDraftAddition(options, lookup).discovery;
+  if (!web) throw new Error("Missing test capability");
+  const query = { title: "balises" };
+  const source = { source: draftId, kind: "radarr" };
+  const page = await web.search("admin", { ...source, ...query }, f.permission);
+  if (page?.state !== "observed") throw new Error("Missing test search");
+  const input = {
+    ...source,
+    target,
+    query,
+    selected: page.candidates[0]!,
+    searchId: page.searchId,
+  };
+  expect(await web.movieCollection("admin", {}, f.permission)).toBeNull();
+  expect(
+    await web.movieCollection(
+      "admin",
+      { ...input, target: "unknown" },
+      f.permission,
+    ),
+  ).toBeNull();
+  expect(
+    await web.movieCollection(
+      "admin",
+      { ...input, selected: { ...input.selected, id: 322 } },
+      f.permission,
+    ),
+  ).toMatchObject({ state: "expired" });
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(f.paths).toEqual([]);
+  const observed = await web.movieCollection("admin", input, f.permission);
+  if (observed?.state !== "collection-observed")
+    throw new Error("Missing collection");
+  expect(observed.collection.members).toHaveLength(2);
+  expect(f.paths).toEqual(["/other-private/api/v3/movie"]);
+  const selection = { revision: observed.revision, ids: [322] };
+  expect(
+    await web.movieCollection("admin", { ...input, selection }, f.permission),
+  ).toMatchObject({
+    state: "selection-preview",
+    selected: [{ tmdbId: 322, preparation: "future" }],
+  });
+  expect(
+    await web.movieCollection(
+      "admin",
+      { ...input, selection: { ...selection, ids: [322, 322] } },
+      f.permission,
+    ),
+  ).toBeNull();
+  kind = "sonarr";
+  expect(await web.movieCollection("admin", input, f.permission)).toBeNull();
+  kind = "radarr";
+  rejectedLookup = true;
+  expect(await web.movieCollection("admin", input, f.permission)).toMatchObject(
+    { state: "unavailable" },
+  );
+  rejectedLookup = false;
+  const previous = metadata;
+  metadata = null;
+  expect(await web.movieCollection("admin", input, f.permission)).toMatchObject(
+    { state: "not-in-collection" },
+  );
+  metadata = previous;
+  f.onRead.callback = () => {
+    revision = "demo-two";
+  };
+  expect(await web.movieCollection("admin", input, f.permission)).toBeNull();
+  f.onRead.callback = () => undefined;
+  expect(
+    await web.movieCollection("admin", { ...input, selection }, f.permission),
+  ).toMatchObject({ state: "selection-stale" });
+  const auth = {
+    token: "fixture-token",
+    clientId: "fixture-client",
+    scopes: ["library:read"],
+    extra: { accountId: "observer", consentId: "fixture-consent" },
+  };
+  let sources = [draftId, target];
+  const mcp = createLocalMcpPrivateArrAddition(
+    {
+      ...options,
+      store: {
+        readFixtureGrantedDraftBinding:
+          options.store.readPrivateArrDraftBinding,
+        readFixtureGrantedDraftKey: f.readKey,
+      },
+      oauth: {
+        revalidate: async () => auth,
+        readConsent: async () => ({
+          id: "fixture-consent",
+          clientId: "fixture-client",
+          accountId: "observer",
+          sources,
+        }),
+      },
+    },
+    lookup,
+  ).discovery;
+  if (!mcp) throw new Error("Missing MCP capability");
+  const { signal } = f.permission;
+  const mcpPage = await mcp.search(auth, { ...source, ...query }, signal);
+  if (mcpPage?.state !== "observed") throw new Error("Missing MCP search");
+  const mcpInput = { ...input, searchId: mcpPage.searchId };
+  expect(await mcp.movieCollection(auth, {}, signal)).toBeNull();
+  expect(
+    await mcp.movieCollection({ ...auth, scopes: [] }, mcpInput, signal),
+  ).toBeNull();
+  expect(await mcp.movieCollection(auth, mcpInput, signal)).toMatchObject({
+    state: "collection-observed",
+  });
+  f.onRead.callback = () => {
+    sources = [draftId];
+  };
+  expect(await mcp.movieCollection(auth, mcpInput, signal)).toBeNull();
+  const prior = f.paths.length;
+  expect(await mcp.movieCollection(auth, mcpInput, signal)).toBeNull();
+  expect(f.paths).toHaveLength(prior);
+});

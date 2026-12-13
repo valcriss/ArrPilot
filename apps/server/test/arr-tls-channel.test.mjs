@@ -635,7 +635,28 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     onFixtureLookup?.(kind);
     return kind === "sonarr"
       ? fixtureMetadata
-      : [{ title: "Les Balises", tmdbId: 913, year: 2026 }];
+      : [
+          {
+            title: "Les Balises",
+            tmdbId: 913,
+            year: 2026,
+            collection: {
+              title: "Les Balises, la collection",
+              tmdbId: 925,
+              memberCount: 4,
+              members: [
+                {
+                  title: "Les Balises",
+                  tmdbId: 913,
+                  year: 2026,
+                  status: "released",
+                },
+                { title: "D’autres balises", tmdbId: 916, status: "released" },
+                { title: "Balises à venir", tmdbId: 917, status: "upcoming" },
+              ],
+            },
+          },
+        ];
   };
   let trust = true;
   const { issuer, resource } = await protocol.start(clientVerbose, {
@@ -830,6 +851,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const pageTool = "page_disposable_arr_title_search";
   const detailTool = "read_disposable_arr_title_detail";
   const presenceTool = "compare_disposable_arr_title_presence";
+  const collectionTool = "preview_disposable_arr_movie_collection";
   const destinationTool = "prepare_disposable_arr_title_on_destination";
   const titleBatchTool = "preview_disposable_arr_title_batch";
   const rehearseTitleBatchTool = "rehearse_disposable_arr_title_batch";
@@ -845,6 +867,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       pageTool,
       detailTool,
       presenceTool,
+      collectionTool,
       destinationTool,
       discoveryPreviewTool,
       optionsTool,
@@ -1703,6 +1726,86 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.deepEqual(hits.slice(beforeHidden), ["/third/api/v3/series"]);
   onThirdCatalogue = undefined;
   ungrant(third.id);
+  const movieCollection = {
+    ...movieDetails,
+    searchId: foundFilm.searchId,
+    target: second.id,
+  };
+  const mcpMovieCollection = {
+    ...movieCollection,
+    searchId: foundFilmMcp.searchId,
+  };
+  const beforeCollection = hits.length;
+  const webCollection = await readReview("movieCollection", movieCollection);
+  const sdkCollection = (
+    await call(secondMcp, collectionTool, mcpMovieCollection)
+  ).structuredContent;
+  assert.equal(webCollection.state, "collection-observed");
+  assert.notEqual(sdkCollection.revision, webCollection.revision);
+  assert.deepEqual(
+    { ...sdkCollection, revision: webCollection.revision },
+    webCollection,
+  );
+  assert.equal(webCollection.collection.completeness, "partial");
+  assert.deepEqual(
+    webCollection.collection.members.map(
+      ({ tmdbId, presence, availability }) => [
+        tmdbId,
+        presence.state,
+        availability,
+      ],
+    ),
+    [
+      [913, "existing", "released"],
+      [916, "not-observed", "released"],
+      [917, "not-observed", "future"],
+    ],
+  );
+  assert.deepEqual(hits.slice(beforeCollection), [
+    "/other/api/v3/movie",
+    "/other/api/v3/movie",
+  ]);
+  const selectedTitles = [916, 917];
+  const previewCollection = await readReview("movieCollection", {
+    ...movieCollection,
+    selection: { revision: webCollection.revision, ids: selectedTitles },
+  });
+  assert.equal(previewCollection.state, "selection-preview");
+  assert.deepEqual(
+    previewCollection.selected.map(({ tmdbId, preparation }) => [
+      tmdbId,
+      preparation,
+    ]),
+    [
+      [916, "eligible"],
+      [917, "future"],
+    ],
+  );
+  assert.deepEqual(
+    (
+      await call(secondMcp, collectionTool, {
+        ...mcpMovieCollection,
+        selection: { revision: sdkCollection.revision, ids: selectedTitles },
+      })
+    ).structuredContent,
+    previewCollection,
+  );
+  const staleCollection = await call(secondMcp, collectionTool, {
+    ...mcpMovieCollection,
+    selection: { revision: webCollection.revision, ids: selectedTitles },
+  });
+  assert.equal(staleCollection.structuredContent.state, "selection-stale");
+  const notAllowed = hits.length;
+  assert.equal(
+    (
+      await call(secondMcp, collectionTool, {
+        ...mcpMovieCollection,
+        target: third.id,
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(hits.length, notAllowed);
   const beforeChange = hits.length;
 
   const changed = await lease.changeArrDraftAddress(f.adminId, {
