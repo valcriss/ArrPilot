@@ -95,8 +95,8 @@ function secret(
 ): SecretState {
   if (value && file) return { state: "conflict" };
   if (value) {
-    return /^[\da-f]{64}$/iu.test(value)
-      ? { state: "value-formatted", value: value.toLowerCase() }
+    return /^[\da-f]{64}$/u.test(value)
+      ? { state: "value-formatted", value }
       : { state: "invalid" };
   }
   if (file) {
