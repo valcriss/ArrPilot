@@ -53,8 +53,8 @@ RUN pnpm --filter @arrpilot/web... install --frozen-lockfile --prod=false \
 
 # Explicit offline first run on a disposable volume, with Prisma CLI only here.
 FROM build AS local-init
-# Empty mount point for the separate read-only recovery key volume.
-RUN install -d -m 0755 /run/arrpilot-recovery /run/arrpilot-archive-key
+# Empty mount points for separate, read-only key volumes or key files.
+RUN install -d -m 0755 /run/arrpilot-recovery/data /run/arrpilot-archive-key/data
 USER 10001:10001
 CMD ["node", "/workspace/packages/database/tools/initialize-local-image.mjs"]
 

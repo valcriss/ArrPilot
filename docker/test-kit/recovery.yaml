@@ -1,0 +1,78 @@
+# Optional, offline recovery rehearsal. Always combine with compose.yaml.
+x-recovery: &recovery
+  image: "${ARRPILOT_KIT_INIT_REPOSITORY:?Set the local initializer image repository}:${ARRPILOT_KIT_INIT_TAG:?Set the exact local initializer image tag}"
+  profiles: [recovery]
+  network_mode: none
+  pull_policy: never
+  restart: "no"
+  user: "10001:10001"
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+  stop_grace_period: 60s
+  logging:
+    driver: "none"
+
+services:
+  backup-rehearsal:
+    <<: *recovery
+    entrypoint:
+      [
+        "node",
+        "/workspace/packages/database/tools/local-recovery-image.mjs",
+        "--kit-backup",
+      ]
+    command: []
+    volumes:
+      - type: volume
+        source: fixture-data
+        target: /var/lib/arrpilot
+        volume:
+          nocopy: true
+      - type: volume
+        source: fixture-archive
+        target: /var/lib/arrpilot-archive
+
+  preview-recovery:
+    <<: *recovery
+    entrypoint:
+      [
+        "node",
+        "/workspace/packages/database/tools/local-recovery-image.mjs",
+        "--kit-preview",
+      ]
+    command: []
+    volumes:
+      - type: volume
+        source: fixture-archive
+        target: /var/lib/arrpilot-archive
+        read_only: true
+        volume:
+          nocopy: true
+
+  restore-rehearsal:
+    <<: *recovery
+    entrypoint:
+      [
+        "node",
+        "/workspace/packages/database/tools/local-recovery-image.mjs",
+        "--kit-restore",
+      ]
+    command: []
+    volumes:
+      - type: volume
+        source: fixture-data
+        target: /var/lib/arrpilot
+      - type: volume
+        source: fixture-archive
+        target: /var/lib/arrpilot-archive
+        read_only: true
+        volume:
+          nocopy: true
+
+volumes:
+  fixture-archive:
+    external: true
+    name: "${ARRPILOT_KIT_ARCHIVE_VOLUME:?Select an existing, dedicated rehearsal archive volume}"

@@ -41,12 +41,12 @@ resources() {
 existing=$(resources)
 test -z "$existing"
 
-# Only these three files cross from the repository to the empty location.
-tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml images.env.example
+# Only the standalone kit files cross from the repository to the empty location.
+tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml images.env.example recovery.yaml
 mkdir "$scratch/standalone"
 cd "$scratch/standalone"
 tar -xf "$scratch/kit.tar"
-test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example'
+test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example\n./recovery.yaml'
 test ! -e .git && test ! -e Dockerfile
 if [[ -n "$prepared_env" ]]; then
   cp -- "$prepared_env" images.env
@@ -58,8 +58,8 @@ fi
 compose_clean=(env -u ARRPILOT_KIT_SERVER_REPOSITORY -u ARRPILOT_KIT_SERVER_TAG \
   -u ARRPILOT_KIT_INIT_REPOSITORY -u ARRPILOT_KIT_INIT_TAG \
   -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES -u COMPOSE_PROJECT_NAME \
-  docker compose -p "$project" --file compose.yaml)
-compose=("${compose_clean[@]}" --env-file images.env)
+  docker compose --file compose.yaml)
+compose=("${compose_clean[@]}" -p "$project" --env-file images.env)
 # The model must reject missing explicit tags. This does not start anything.
 if "${compose_clean[@]}" --env-file /dev/null --profile maintenance --profile operator config >/dev/null 2>&1; then
   echo "The kit silently resolved a missing image selection." >&2
@@ -76,6 +76,19 @@ cleanup() {
   trap - EXIT
   if ! "${compose[@]}" --profile maintenance --profile operator down --volumes --remove-orphans >/dev/null; then
     status=1
+  fi
+  if [[ "${recovery_started:-}" = yes ]]; then
+    for target in "$source_project" "$restore_project"; do
+      if ! "${compose_clean[@]}" -p "$target" --env-file images.env \
+          --profile maintenance down --volumes >/dev/null; then status=1; fi
+      if [[ -n $(docker ps -aq --filter "label=com.docker.compose.project=$target") ]] ||
+         [[ -n $(docker volume ls --filter "name=^${target}_fixture-data$" --format '{{.Name}}') ]]; then
+        status=1
+      fi
+    done
+    for created in "${created_recovery_volumes[@]}"; do
+      if ! docker volume rm "$created" >/dev/null; then status=1; fi
+    done
   fi
   local remaining
   if ! remaining=$(resources) || [[ -n "$remaining" ]]; then status=1; fi
@@ -157,3 +170,164 @@ probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_A
 stop "$recreated"
 test "$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")" = "$init_image"
 echo "The extracted standalone kit bootstrapped its administrator in a private terminal, preserved 2FA and verified scoped dual Web/MCP reads, Web destination settings, outage and revocation after recreation."
+
+# Exercise the extracted kit's opt-in overlay after the base operator path.
+# These resources are never mounted outside the two disposable projects.
+source_project="${project}backup"
+restore_project="${project}restore"
+archive_volume="$project-archive"
+key_volume="$project-installation-key"
+archive_key_volume="$project-archive-key"
+wrong_key_volume="$project-wrong-key"
+wrong_archive_key_volume="$project-wrong-archive-key"
+recovery_volumes=("$archive_volume" "$key_volume" "$archive_key_volume" "$wrong_key_volume" "$wrong_archive_key_volume")
+for target in "$source_project" "$restore_project"; do
+  test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$target")"
+  test -z "$(docker volume ls --filter "name=^${target}_fixture-data$" --format '{{.Name}}')"
+done
+for target in "${recovery_volumes[@]}"; do
+  test -z "$(docker volume ls --filter "name=^$target$" --format '{{.Name}}')"
+done
+created_recovery_volumes=()
+recovery_started=yes
+for target in "${recovery_volumes[@]}"; do
+  docker volume create --label "org.arrpilot.kit-recovery=$project" "$target" >/dev/null
+  test "$(docker volume inspect --format '{{index .Labels "org.arrpilot.kit-recovery"}}' "$target")" = "$project"
+  created_recovery_volumes+=("$target")
+done
+
+kit() {
+  local target=$1
+  shift
+  "${compose_clean[@]}" -p "$target" --env-file images.env "$@"
+}
+recovery() {
+  local target=$1
+  shift
+  ARRPILOT_KIT_ARCHIVE_VOLUME="$archive_volume" kit "$target" --file recovery.yaml --profile recovery "$@"
+}
+recover_run() {
+  local target=$1
+  shift
+  recovery "$target" run --rm -T --no-deps --pull never "$@"
+}
+recovery_source() {
+  local target=$1 phase=$2
+  shift 2
+  kit "$target" run --rm -T --no-deps --pull never "$@" \
+    --env "ARRPILOT_SMOKE_RECOVERY_PHASE=$phase" --workdir /app/apps/server \
+    --entrypoint node server --input-type=module < "$here/recovery-fixture.mjs"
+}
+seed_key() {
+  local phase=$1 target=$2
+  docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+    --mount "type=volume,source=$target,target=/var/lib/arrpilot" \
+    --env "ARRPILOT_SMOKE_RECOVERY_PHASE=$phase" --workdir /app/apps/server \
+    --entrypoint node "$ARRPILOT_LOCAL_SERVER_IMAGE" --input-type=module < "$here/recovery-fixture.mjs"
+}
+expect_rejected() {
+  local expected=$1
+  shift
+  local output
+  if output=$("$@" 2>&1) || ! grep -Fxq "$expected" <<< "$output"; then
+    echo "Expected closed failure: $expected" >&2
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+}
+assert_no_destination() {
+  kit "$restore_project" run --rm -T --no-deps --pull never \
+    --entrypoint node server -e '
+      const assert = require("node:assert/strict");
+      const fs = require("node:fs");
+      assert.deepEqual(fs.readdirSync("/var/lib/arrpilot/data"), []);
+    '
+}
+
+if env -u ARRPILOT_KIT_ARCHIVE_VOLUME "${compose_clean[@]}" -p "$restore_project" \
+    --env-file images.env --file recovery.yaml --profile recovery config >/dev/null 2>&1; then
+  echo "Recovery silently selected an archive volume." >&2
+  exit 2
+fi
+recovery "$restore_project" --profile maintenance --profile operator config --format json > "$scratch/kit-recovery.json"
+node "$here/compose-contract.mjs" "$restore_project" kit-recovery "$scratch/kit-recovery.json" "$archive_volume"
+test "$(kit "$source_project" --profile maintenance run --rm -T --no-deps --pull never first-run)" = initialized
+kit "$source_project" run --rm -T --no-deps --pull never \
+  --env ARRPILOT_SMOKE_SET_PREFERENCE=1 --workdir /app/apps/server \
+  --entrypoint node server --input-type=module < "$here/probe.mjs"
+recovery_source "$source_project" seed
+recovery_source "$source_project" source
+seed_key key "$key_volume"
+seed_key wrong-key "$wrong_key_volume"
+seed_key archive-key "$archive_key_volume"
+seed_key wrong-archive-key "$wrong_archive_key_volume"
+key_flags=(--volume "$key_volume:/run/arrpilot-recovery:ro")
+sealed_flags=(--volume "$archive_key_volume:/run/arrpilot-archive-key:ro")
+wrong_key_flags=(--volume "$wrong_key_volume:/run/arrpilot-recovery:ro")
+wrong_sealed_flags=(--volume "$wrong_archive_key_volume:/run/arrpilot-archive-key:ro")
+expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: backup-encrypted' recover_run "$source_project" backup-rehearsal
+backup_id=$(recover_run "$source_project" "${sealed_flags[@]}" backup-rehearsal backup-encrypted)
+[[ "$backup_id" =~ ^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.arrpilot\.enc$ ]]
+archive_fingerprint() {
+  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" \
+    --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" -e '
+      const { createHash } = require("node:crypto");
+      const { readFileSync, readdirSync } = require("node:fs");
+      const assert = require("node:assert/strict");
+      const [id] = process.argv.slice(1);
+      const root = "/var/lib/arrpilot-archive/data";
+      assert.deepEqual(readdirSync(root), [id]);
+      const raw = readFileSync(root + "/" + id);
+      assert.equal(raw.includes("SQLite format 3"), false);
+      console.log(createHash("sha256").update(raw).digest("hex"));
+    ' "$backup_id"
+}
+before=$(archive_fingerprint)
+expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: preview-encrypted' recover_run "$restore_project" \
+  "${sealed_flags[@]}" "${key_flags[@]}" preview-recovery restore-encrypted "$backup_id"
+expect_rejected RECOVERY_ARCHIVE_ID recover_run "$restore_project" \
+  "${sealed_flags[@]}" "${key_flags[@]}" preview-recovery preview-encrypted latest
+expect_rejected RECOVERY_SEALED_INTEGRITY recover_run "$restore_project" \
+  "${wrong_sealed_flags[@]}" "${key_flags[@]}" preview-recovery preview-encrypted "$backup_id"
+preview=$(recover_run "$restore_project" "${sealed_flags[@]}" "${key_flags[@]}" preview-recovery preview-encrypted "$backup_id")
+node -e '
+  const assert = require("node:assert/strict");
+  const [id, report] = process.argv.slice(1);
+  const data = JSON.parse(report);
+  assert.equal(data.archive, id);
+  assert.equal(data.format, "encrypted");
+  assert.equal(data.status, "archive-verified");
+  assert.deepEqual(data.preserved, { accounts: 1, confirmedFactors: 1 });
+  assert.equal(data.reset.sessionsInvalidated, 1);
+  assert.equal(data.reset.grantsRemoved, 1);
+  assert.equal(data.reset.sourcesDisabled, 1);
+  assert.doesNotMatch(report, /@example\.invalid|fictitious-recovery-credential/u);
+' "$backup_id" "$preview"
+test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --format '{{.Name}}')"
+expect_rejected RECOVERY_KEY_INCOMPATIBLE recover_run "$restore_project" \
+  "${sealed_flags[@]}" "${wrong_key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
+assert_no_destination
+expect_rejected RECOVERY_TARGET_EXISTS recover_run "$source_project" \
+  "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
+test "$(recover_run "$restore_project" "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id")" = restored
+expect_rejected RECOVERY_TARGET_EXISTS recover_run "$restore_project" \
+  "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
+test "$(archive_fingerprint)" = "$before"
+recovery_source "$source_project" source
+recovery_source "$restore_project" restored
+
+kit "$restore_project" up -d --no-build --pull never --no-deps server >/dev/null
+restored=$(kit "$restore_project" ps -q server)
+test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.ReadonlyRootfs}}:{{len .HostConfig.PortBindings}}' "$restored")" = "$server_image:none:true:0"
+test -z "$(docker port "$restored")"
+kit "$restore_project" exec -T --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 \
+  --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 --workdir /app/apps/server \
+  server node --input-type=module < "$here/probe.mjs"
+kit "$restore_project" stop server >/dev/null
+test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$restored")" = 0:false
+recovery_source "$restore_project" restored-wrong-key-login "${wrong_key_flags[@]}"
+recovery_source "$restore_project" restored-fresh-login "${key_flags[@]}"
+test "$(archive_fingerprint)" = "$before"
+echo "The extracted offline kit restored a verified encrypted archive to a new project and proved fresh 2FA with previous access revoked."
