@@ -23,12 +23,12 @@
     "@arrpilot/core": "workspace:*",
     "@arrpilot/database": "workspace:*",
     "@arrpilot/security": "workspace:*",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "fastify": "5.12.8",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "oidc-provider": "9.16.1"
   }
 }
