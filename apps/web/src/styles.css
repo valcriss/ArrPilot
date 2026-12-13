@@ -290,6 +290,10 @@ td strong {
 .installation-diagnostics .arr-status {
   white-space: normal;
 }
+.demo-oauth-grants .line {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
 .line + .line {
   border-top: 1px solid var(--line);
 }

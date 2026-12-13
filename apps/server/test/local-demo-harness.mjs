@@ -1,3 +1,4 @@
+import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import { demoMonitoringHistoryFixture } from "../dist/application/demo-monitoring-history-fixture.js";
 import { Buffer } from "node:buffer";
 import {
@@ -111,7 +112,7 @@ function fixtureCode() {
 
 const output = new URL("../../web/dist/", import.meta.url);
 
-async function assetsForFixture(calendar) {
+async function assetsForFixture(calendar, oauth) {
   const index = await readFile(new URL("index.html", output), "utf8");
   if (!index.includes('<div id="root"></div>'))
     throw new Error("Missing demo root");
@@ -131,6 +132,7 @@ async function assetsForFixture(calendar) {
       '<div id="root"></div>',
       '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-missing-episodes-fixture data-instance-draft-fixture' +
         (calendar ? " data-calendar-fixture" : "") +
+        (oauth ? " data-oauth-grants-fixture" : "") +
         "></div>",
     ),
     assets,
@@ -212,6 +214,7 @@ async function serveFixture({
   includeObserver,
   calendar,
   calendarStorage,
+  oauth,
   compareCopies,
   expiredCandidates,
   episodeCandidates,
@@ -337,7 +340,7 @@ async function serveFixture({
   }
 
   try {
-    const page = await assetsForFixture(calendar);
+    const page = await assetsForFixture(calendar, oauth);
     const statusFixture = await startLocalArrStatusFixture();
     cleanup.push(statusFixture.close);
     let snapshot = await readDemoFixtureSnapshot({
@@ -1415,10 +1418,38 @@ async function serveFixture({
     await listening;
     const { port } = server.address();
     origin = "http://127.0.0.1:" + port;
+    const grants = oauth
+      ? createLocalFixtureOAuthGrants(async (id) => {
+          const current = await lease.readArrReadScope(id);
+          return current === null ? null : new Set(current);
+        })
+      : undefined;
+    if (grants) {
+      grants.add(
+        {
+          id: "fixture-grant-admin",
+          accountId: admin.id,
+          clientId: "demo-client-admin",
+          sources: ["sonarr-main", "radarr-main"],
+        },
+        "Client local Atlas",
+      );
+      grants.add(
+        {
+          id: "fixture-grant-observer",
+          accountId: observer.id,
+          clientId: "demo-client-observer",
+          sources: ["sonarr-east"],
+        },
+        "Client local Boréal",
+      );
+    }
+
     routes = createLocalWebLoginRoutes({
       port,
       login,
       page,
+      ...(grants ? { oauthGrants: grants } : {}),
       readInstallationDiagnostics: async (actorId) => {
         const result = await lease.readAdministratorInstallation(actorId);
         return result.state === "available" && installationDiagnosticsPaused
@@ -1558,6 +1589,7 @@ if (args.length === 1 && args[0] === "--code") {
       "--walkthrough",
       "--calendar",
       "--calendar-storage",
+      "--oauth-grants",
     ].includes(args[0]))
 ) {
   try {
@@ -1570,11 +1602,13 @@ if (args.length === 1 && args[0] === "--code") {
         "--walkthrough",
         "--calendar",
         "--calendar-storage",
+        "--oauth-grants",
       ].includes(args[0]),
       calendar: ["--calendar", "--walkthrough", "--calendar-storage"].includes(
         args[0],
       ),
       calendarStorage: args[0] === "--calendar-storage",
+      oauth: args[0] === "--oauth-grants",
       dualArr: args[0] === "--dual-arr",
       draftPreview: [
         "--draft-preview",
@@ -1608,7 +1642,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --dual-draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --dual-draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage | --oauth-grants]\n",
   );
   process.exitCode = 2;
 }

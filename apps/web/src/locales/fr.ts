@@ -358,6 +358,22 @@ export default {
   mcpClients: "Clients compatibles prévus",
   noConnection: "Aucune connexion réelle",
   notConnected: "Non connecté",
+  demoOAuthGrants: "Autorisations MCP de démo",
+  demoOAuthGrantsNote:
+    "Les clients de test ne lisent que les sources autorisées. Aucun compte réel n’est connecté.",
+  demoOAuthRefresh: "Actualiser les autorisations",
+  demoOAuthLoading: "Chargement des autorisations…",
+  demoOAuthUnavailable:
+    "Impossible de vérifier les autorisations. Actualise la liste.",
+  demoOAuthRevoked: "Autorisation retirée.",
+  demoOAuthEmpty: "Aucune autorisation de démo.",
+  demoOAuthRead: "Lecture de la médiathèque",
+  demoOAuthNoSources: "Aucune source actuellement autorisée",
+  demoOAuthPrompt:
+    "Le client ne pourra plus lire la médiathèque avec cette autorisation.",
+  demoOAuthConfirm: "Confirmer le retrait",
+  demoOAuthCancel: "Annuler",
+  demoOAuthRevoke: "Retirer l’autorisation",
   oauthNote:
     "Dans l’application finale, OAuth ne transmettra pas les clés des instances Arr aux clients IA.",
   mcpSelection: "Sélection MCP simulée",

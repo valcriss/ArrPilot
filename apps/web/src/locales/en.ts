@@ -351,6 +351,21 @@ export default {
   mcpClients: "Planned clients",
   noConnection: "No live connection",
   notConnected: "Not connected",
+  demoOAuthGrants: "Demo MCP authorizations",
+  demoOAuthGrantsNote:
+    "Test clients can read only allowed sources. No real account is connected.",
+  demoOAuthRefresh: "Refresh authorizations",
+  demoOAuthLoading: "Loading authorizations…",
+  demoOAuthUnavailable: "Could not check authorizations. Refresh the list.",
+  demoOAuthRevoked: "Authorization revoked.",
+  demoOAuthEmpty: "No demo authorizations.",
+  demoOAuthRead: "Read the library",
+  demoOAuthNoSources: "No currently allowed sources",
+  demoOAuthPrompt:
+    "The client will lose library access through this authorization.",
+  demoOAuthConfirm: "Confirm revocation",
+  demoOAuthCancel: "Cancel",
+  demoOAuthRevoke: "Revoke authorization",
   oauthNote:
     "OAuth won't share Arr instance API keys with AI clients in the final app.",
   mcpSelection: "Simulated MCP selection",

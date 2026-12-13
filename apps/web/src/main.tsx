@@ -17,6 +17,7 @@ createRoot(root).render(
       healthFixture={root.hasAttribute("data-health-fixture")}
       libraryFixture={root.hasAttribute("data-library-fixture")}
       radarrFixture={root.hasAttribute("data-radarr-fixture")}
+      oauthFixture={root.hasAttribute("data-oauth-grants-fixture")}
       instanceDraftFixture={root.hasAttribute("data-instance-draft-fixture")}
     />
   </StrictMode>,

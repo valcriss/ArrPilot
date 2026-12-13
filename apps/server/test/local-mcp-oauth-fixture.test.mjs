@@ -1,3 +1,4 @@
+import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
@@ -137,12 +138,17 @@ async function consentForFixture(provider, consents, req, res) {
       grant.addResourceScope(resource, scope);
     }
     const grantId = await grant.save();
-    consents.set(grantId, {
-      id: grantId,
-      accountId,
-      clientId,
-      sources: consentSources,
-    });
+    consents.add(
+      {
+        id: grantId,
+        accountId,
+        clientId,
+        sources: consentSources,
+      },
+      clientId === secondClientId
+        ? "Client local Boréal"
+        : "Client local Atlas",
+    );
     await provider.interactionFinished(req, res, { consent: { grantId } });
   } else {
     throw new Error("Unexpected fixture interaction");
@@ -274,7 +280,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       async read(permit) {
         assert.ok(await permit.canContinue());
         sourceReads.push(sonarrId);
-        if (revokeOnRead) revokeOnRead();
+        if (revokeOnRead) await revokeOnRead();
         if (sonarrUnavailable) throw new Error("Fixture unavailable");
         return { catalogue: readDemoSeries(), episodes: new Map() };
       },
@@ -312,6 +318,10 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       "ws1_" + randomBytes(32).toString("base64url"),
     ]),
   );
+  const consents = createLocalFixtureOAuthGrants(async (id) => {
+    const current = await lease.readArrReadScope(id);
+    return current === null ? null : new Set(current);
+  });
   let web;
   const webOrigin = await listen(t, (req, res) => void web(req, res));
   const noLogin = async () => {
@@ -330,6 +340,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       return null;
     },
     readLibrary: async (user) => (await readLibrary(user))?.library ?? null,
+    oauthGrants: consents,
   });
   async function webLibrary(user) {
     const response = await fetch(webOrigin + "/api/v1/demo/library", {
@@ -339,7 +350,29 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     assert.equal(response.status, 200);
     return response.json();
   }
-  const consents = new Map();
+  const manage = webOrigin + "/api/v1/demo/mcp/oauth-grants";
+  async function webGrants(user) {
+    const response = await fetch(manage, {
+      headers: { cookie: "arrpilot-dev-session=" + webTokens.get(user) },
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    return response.json();
+  }
+  async function revoke(user, id, csrf, origin = webOrigin) {
+    return fetch(manage, {
+      method: "POST",
+      headers: {
+        cookie: "arrpilot-dev-session=" + webTokens.get(user),
+        origin,
+        "x-arrpilot-csrf": csrf,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(5000),
+    });
+  }
   let catalogue;
   const resourceOrigin = await listen(t, (req, res) => {
     void (async () => {
@@ -406,7 +439,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       grantToken.aud !== resource.href ||
       !intent ||
       grantToken.accountId !== intent.accountId ||
-      !consents.has(grantToken.grantId)
+      !consents.read(grantToken.grantId)
     )
       return null;
     return {
@@ -434,7 +467,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     },
     readAccountLibrary: createLocalMcpOAuthAccountLibrary({
       readLibrary,
-      readConsent: async (id) => consents.get(id) ?? null,
+      readConsent: async (id) => consents.read(id),
       revalidate: async ({ token }) => resolve(token),
     }),
   });
@@ -515,6 +548,14 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       })
     ).status,
     400,
+  );
+  // Consent precedes the failed exchange. Retire that unused consent before
+  // creating the second, successful authorization for the same client.
+  const unused = await webGrants(accountId);
+  assert.equal(unused.grants.length, 1);
+  assert.equal(
+    (await revoke(accountId, unused.grants[0].id, unused.csrf)).status,
+    204,
   );
   const state = randomBytes(24).toString("base64url");
   let authorization;
@@ -681,11 +722,52 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.equal(unlisted?.structuredContent, undefined);
   const storedGrantToken = await provider.AccessToken.find(token);
   assert.ok(storedGrantToken);
-  revokeOnRead = () => {
-    consents.delete(storedGrantToken.grantId);
+  assert.equal((await fetch(manage)).status, 401);
+  const ownA = await webGrants(accountId);
+  const ownB = await webGrants(secondAccountId);
+  const publicId = ownA.grants[0].id;
+  assert.deepEqual(
+    ownA.grants.map(({ client, scope, sources }) => ({
+      client,
+      scope,
+      sources,
+    })),
+    [{ client: "Client local Atlas", scope, sources: [sonarrId] }],
+  );
+  assert.deepEqual(
+    ownB.grants.map(({ client, scope, sources }) => ({
+      client,
+      scope,
+      sources,
+    })),
+    [{ client: "Client local Boréal", scope, sources: [radarrId] }],
+  );
+  assert.equal(JSON.stringify(ownA).includes(storedGrantToken.grantId), false);
+  assert.equal(JSON.stringify(ownA).includes(token), false);
+  assert.equal(
+    (await revoke(secondAccountId, publicId, ownA.csrf)).status,
+    403,
+  );
+  assert.equal(
+    (await revoke(secondAccountId, publicId, ownB.csrf)).status,
+    404,
+  );
+  assert.equal(
+    (await revoke(accountId, publicId, ownA.csrf, "http://127.0.0.1:49153"))
+      .status,
+    403,
+  );
+  assert.deepEqual(await read(client), expectedA);
+  let removalStatus = 0;
+  revokeOnRead = async () => {
     revokeOnRead = null;
+    removalStatus = (await revoke(accountId, publicId, ownA.csrf)).status;
   };
   assert.equal(await read(client), undefined);
+  assert.equal(removalStatus, 204);
+  assert.deepEqual((await webGrants(accountId)).grants, []);
+  assert.deepEqual((await webGrants(secondAccountId)).grants, ownB.grants);
+  assert.equal((await revoke(accountId, publicId, ownA.csrf)).status, 404);
   assert.equal((await send("tools/call", token, args)).status, 401);
   assert.deepEqual(await read(clientB), expectedB);
   withDb((db) =>
