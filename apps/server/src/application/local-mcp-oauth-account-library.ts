@@ -26,44 +26,64 @@ function verifiedBinding(auth: AuthInfo) {
   return { accountId, consentId, clientId: auth.clientId };
 }
 
-type AuthorizedViewOptions = {
+type ConsentBindingOptions = {
   readConsent: (id: string) => Promise<LocalFixtureReadConsent | null>;
   revalidate: (auth: AuthInfo) => Promise<AuthInfo | null>;
+};
+
+type AuthorizedViewOptions = ConsentBindingOptions & {
   readLibrary: ReturnType<typeof createLocalDualArrLibrary>;
 };
+
+/** Bind a request once, but require a fresh verification whenever its
+ * fixture reader admits a source or publishes a result. */
+export function createLocalMcpOAuthReadBinding({
+  readConsent,
+  revalidate,
+}: ConsentBindingOptions) {
+  return (auth: AuthInfo) => {
+    const binding = verifiedBinding(auth);
+    if (binding === null) return null;
+    return {
+      accountId: binding.accountId,
+      readRestriction: async () => {
+        const fresh = await revalidate(auth);
+        const current = fresh === null ? null : verifiedBinding(fresh);
+        if (
+          current?.accountId !== binding.accountId ||
+          current.clientId !== binding.clientId ||
+          current.consentId !== binding.consentId ||
+          fresh?.token !== auth.token ||
+          fresh.resource?.href !== auth.resource?.href
+        )
+          return null;
+        const consent = await readConsent(binding.consentId);
+        if (
+          consent?.id !== binding.consentId ||
+          consent.accountId !== binding.accountId ||
+          consent.clientId !== binding.clientId ||
+          consent.sources.length > 32 ||
+          !consent.sources.every((id) => demoSourceIdPattern.test(id))
+        )
+          return null;
+        return new Set(consent.sources);
+      },
+    };
+  };
+}
 
 /** The local harness supplies verified OAuth identities and a fresh consent
  * lookup. All projections must come from this same freshly authorized view. */
 export function createLocalMcpOAuthAccountView({
-  readConsent,
-  revalidate,
   readLibrary,
+  ...consent
 }: AuthorizedViewOptions) {
+  const bind = createLocalMcpOAuthReadBinding(consent);
   return async (auth: AuthInfo) => {
-    const binding = verifiedBinding(auth);
-    if (binding === null) return null;
-    return readLibrary(binding.accountId, async () => {
-      const fresh = await revalidate(auth);
-      const current = fresh === null ? null : verifiedBinding(fresh);
-      if (
-        current?.accountId !== binding.accountId ||
-        current.clientId !== binding.clientId ||
-        current.consentId !== binding.consentId ||
-        fresh?.token !== auth.token ||
-        fresh.resource?.href !== auth.resource?.href
-      )
-        return null;
-      const consent = await readConsent(binding.consentId);
-      if (
-        consent?.id !== binding.consentId ||
-        consent.accountId !== binding.accountId ||
-        consent.clientId !== binding.clientId ||
-        consent.sources.length > 32 ||
-        !consent.sources.every((id) => demoSourceIdPattern.test(id))
-      )
-        return null;
-      return new Set(consent.sources);
-    });
+    const grant = bind(auth);
+    return grant === null
+      ? null
+      : readLibrary(grant.accountId, grant.readRestriction);
   };
 }
 

@@ -1,3 +1,9 @@
+import {
+  localFixtureAdditionOptionsQuery,
+  localFixtureAdditionOptionsResult,
+  type createLocalMcpOAuthAdditionOptions,
+  type createLocalMcpOAuthAdditionPreview,
+} from "../application/local-mcp-oauth-addition-preview.js";
 import type { createLocalMcpOAuthAccountView } from "../application/local-mcp-oauth-account-library.js";
 import { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
 import {
@@ -7,6 +13,7 @@ import {
   type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
 import {
+  registerDemoFixtureAdditionBatch,
   registerDemoLibrarySourcesReadTool,
   registerDemoSeriesReadTool,
   registerDemoMissingEpisodesTool,
@@ -23,8 +30,11 @@ export function createLocalMcpOAuthCatalogue(options: {
   issuer: string;
   verifier: OAuthTokenVerifier;
   readAccountView?: ReturnType<typeof createLocalMcpOAuthAccountView>;
+  previewAdditionBatch?: ReturnType<typeof createLocalMcpOAuthAdditionPreview>;
+  readAdditionOptions?: ReturnType<typeof createLocalMcpOAuthAdditionOptions>;
 }) {
   const readView = options.readAccountView;
+  const previewBatch = options.previewAdditionBatch;
   const readAccountLibrary = async (auth: AuthInfo) =>
     (await readView?.(auth))?.library ?? null;
   const browse = readView
@@ -57,6 +67,48 @@ export function createLocalMcpOAuthCatalogue(options: {
             ? null
             : ((await readView(authInfo))?.calendar ?? null),
         );
+        const readOptions = options.readAdditionOptions;
+        if (readOptions)
+          server.registerTool(
+            "list_demo_addition_options",
+            {
+              description:
+                "Read synthetic candidate identities, seasons, quality profiles and root folders for one authorized test source. Pick a specific ID and year if titles match. Results are preview inputs, not an external catalogue lookup or an action.",
+              inputSchema: localFixtureAdditionOptionsQuery,
+              outputSchema: localFixtureAdditionOptionsResult,
+              annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: false,
+              },
+            },
+            async (input) => {
+              const snapshot =
+                authInfo === undefined
+                  ? null
+                  : await readOptions(authInfo, input);
+              return snapshot === null
+                ? {
+                    isError: true,
+                    content: [
+                      {
+                        type: "text",
+                        text: "Demo addition options unavailable.",
+                      },
+                    ],
+                  }
+                : {
+                    content: [{ type: "text", text: JSON.stringify(snapshot) }],
+                    structuredContent: snapshot,
+                  };
+            },
+          );
+        if (previewBatch)
+          registerDemoFixtureAdditionBatch(server, (input) =>
+            authInfo === undefined
+              ? Promise.resolve(null)
+              : previewBatch(authInfo, input),
+          );
         if (browse)
           registerLocalOAuthLibraryBrowseTool(server, async (query) =>
             authInfo === undefined

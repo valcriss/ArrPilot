@@ -911,6 +911,36 @@ export function registerDemoMissingFilmsTool(
   );
 }
 
+export function registerDemoFixtureAdditionBatch(
+  server: McpServer,
+  previewFixtureAdditionBatch: (
+    input: z.infer<typeof fixtureAdditionBatchChoice>,
+  ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>,
+) {
+  server.registerTool(
+    "preview_demo_source_addition_batch",
+    {
+      description:
+        "Preview up to eight fictional film or series additions with one result per item. Identical requests are rejected and no fallback, search, write or execution is allowed.",
+      inputSchema: fixtureAdditionBatchChoice,
+      outputSchema: fixtureAdditionBatchResult,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      const preview = await previewFixtureAdditionBatch(args);
+      if (!preview) return unavailable();
+      return {
+        content: [{ type: "text", text: JSON.stringify(preview) }],
+        structuredContent: preview,
+      };
+    },
+  );
+}
+
 export function registerDemoMissingEpisodesTool(
   server: McpServer,
   readMissingEpisodes: DemoReader<DemoMissingEpisodes>,
@@ -1095,30 +1125,8 @@ export function createDemoSeriesMcpHandler(
     }
     const previewFixtureAdditionBatch =
       fixtureCapabilities?.previewFixtureAdditionBatch;
-    if (previewFixtureAdditionBatch) {
-      server.registerTool(
-        "preview_demo_source_addition_batch",
-        {
-          description:
-            "Preview up to eight fictional film or series additions with one result per item. Identical requests are rejected and no fallback, search, write or execution is allowed.",
-          inputSchema: fixtureAdditionBatchChoice,
-          outputSchema: fixtureAdditionBatchResult,
-          annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            openWorldHint: false,
-          },
-        },
-        async (args) => {
-          const preview = await previewFixtureAdditionBatch(args);
-          if (!preview) return unavailable();
-          return {
-            content: [{ type: "text", text: JSON.stringify(preview) }],
-            structuredContent: preview,
-          };
-        },
-      );
-    }
+    if (previewFixtureAdditionBatch)
+      registerDemoFixtureAdditionBatch(server, previewFixtureAdditionBatch);
     const previewFixtureAddition = fixtureCapabilities?.previewFixtureAddition;
     if (previewFixtureAddition) {
       server.registerTool(
