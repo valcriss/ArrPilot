@@ -1,8 +1,8 @@
 # ArrPilot · Kit Compose de test hors ligne
 
 Ce kit sert à vérifier l’installation sur un volume jetable. Il ne contient pas
-les images et n’est pas destiné à la production. Garde ensemble les trois
-fichiers du kit. Sur le poste de test, il faut seulement un moteur Docker
+les images et n’est pas destiné à la production. Garde ensemble les fichiers
+du kit, dont `recovery.yaml` si tu veux tester la restauration. Sur le poste de test, il faut seulement un moteur Docker
 local, Docker Compose v2 et **deux images déjà chargées**, du même build et
 de l’architecture du poste : serveur et initialisation. Pas de dépôt, de
 compilation, de registre ni de service Arr. La clé de test n’est nécessaire
@@ -84,6 +84,81 @@ Le kit ne rend pas la connexion Web ou MCP publique après cette étape.
 Tu peux relancer le serveur ou recréer le conteneur avec le même projet :
 le compte et son facteur restent dans le volume. Ne réutilise pas la clé
 ou le mot de passe d’essai ailleurs.
+
+## Sauvegarder et restaurer dans un autre projet de test
+
+Ce parcours se fait depuis les fichiers extraits et avec les mêmes images
+vérifiées. Coupe le serveur de test source avant de sauvegarder. Choisis un
+nom de volume d’archives **distinct** des volumes de données. Le volume
+d’archives est externe à Compose : il n’est pas créé par le kit, et le
+`down --volumes` du kit ne le supprime pas. Garde aussi une clé de chiffrement
+d’archives différente de la clé d’installation utilisée pour la 2FA.
+Crée-la sous les mêmes contraintes de format, de lecture et de permissions
+que la clé de 2FA. Ne transporte pas les clés avec l’archive.
+
+Exemple pour un moteur Linux local, uniquement avec des volumes et des
+clés fictifs. Adapte les deux chemins de fichiers privés et choisis des
+noms de projet et de volume qui n’existent pas déjà pour l’archive et la
+destination. N’exécute pas la restauration sur le projet d’origine.
+
+```sh
+source_project=arrpilot-essai-01
+restore_project=arrpilot-restauration-01
+export ARRPILOT_KIT_ARCHIVE_VOLUME=arrpilot-archives-essai-01
+archive_key=/chemin/prive/archive-essai.key
+installation_key=/chemin/prive/arrpilot-essai.key
+
+test -f "$archive_key" && test -f "$installation_key"
+docker compose --env-file images.env -p "$source_project" stop server
+docker volume create "$ARRPILOT_KIT_ARCHIVE_VOLUME"
+
+recette() {
+  projet=$1
+  shift
+  docker compose --env-file images.env -p "$projet" \
+    -f compose.yaml -f recovery.yaml --profile recovery "$@"
+}
+
+recette "$source_project" run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  backup-rehearsal backup-encrypted
+```
+
+La dernière commande écrit une archive et affiche son identifiant exact.
+Copie cet identifiant, extension `.arrpilot.enc` comprise, sans le remplacer
+par « latest ». Lance l’aperçu : il authentifie l’archive et vérifie que la
+clé d’installation ouvre les secrets conservés. Il ne monte même pas le
+volume de destination. La vraie restauration doit rester une commande
+explicite, après un aperçu réussi.
+
+```sh
+archive_id='COLLER_ICI_L_IDENTIFIANT_EXACT'
+recette "$restore_project" run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  --volume "$installation_key:/run/arrpilot-recovery/data/encryption_key:ro" \
+  preview-recovery preview-encrypted "$archive_id"
+```
+
+Lis l’aperçu avant de poursuivre : compte et facteur confirmés sont
+conservés, mais sessions et droits Arr sont réinitialisés et les instances
+désactivées. N’exécute **pas** `first-run` sur la destination. Si l’identifiant,
+la clé ou le chemin sont erronés, corrige-les ; ne contourne pas le refus
+d’écrasement. Les deux commandes montent l’archive en lecture seule.
+
+```sh
+recette "$restore_project" run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  --volume "$installation_key:/run/arrpilot-recovery/data/encryption_key:ro" \
+  restore-rehearsal restore-encrypted "$archive_id"
+docker compose --env-file images.env -p "$restore_project" up -d --no-build --pull never server
+docker compose --env-file images.env -p "$restore_project" ps
+```
+
+Le serveur de test ne publie toujours pas de port ni de page de connexion.
+La CI vérifie une nouvelle connexion 2FA dans son client local isolé,
+refuse l’ancienne session et vérifie que la source et le contenu de l’archive
+n’ont pas changé. Elle teste aussi une mauvaise clé et une destination
+déjà occupée. Le kit ne planifie ni rotation, ni sauvegarde, ni restauration.
 
 ## Arrêter ou supprimer l’essai
 

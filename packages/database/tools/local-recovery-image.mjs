@@ -40,7 +40,14 @@ const transferDirectory = "/var/lib/arrpilot-transfer/data";
 const recoveryKey = "/run/arrpilot-recovery/data/encryption_key";
 const sealedArchiveKey = "/run/arrpilot-archive-key/data/encryption_key";
 const sealedScratch = "/tmp";
-const [mode, ...args] = process.argv.slice(2);
+const command = process.argv.slice(2);
+const kitMode = command[0]?.startsWith("--kit-") ? command.shift() : undefined;
+const kitCommands = new Map([
+  ["--kit-backup", "backup-encrypted"],
+  ["--kit-preview", "preview-encrypted"],
+  ["--kit-restore", "restore-encrypted"],
+]);
+const [mode, ...args] = command;
 const verifyEncrypted =
   mode === "retention-preview" &&
   args.length === 3 &&
@@ -219,7 +226,22 @@ async function run() {
   }
 }
 
-if (arity.get(mode) !== args.length && !verifyEncrypted && !verifyRollback) {
+if (
+  kitMode !== undefined &&
+  (!kitCommands.has(kitMode) || kitCommands.get(kitMode) !== mode)
+) {
+  const permitted = kitCommands.get(kitMode);
+  console.error(
+    permitted
+      ? "RECOVERY_EXPLICIT_COMMAND_REQUIRED: " + permitted
+      : "RECOVERY_UNSUPPORTED_KIT_COMMAND",
+  );
+  process.exitCode = 2;
+} else if (
+  arity.get(mode) !== args.length &&
+  !verifyEncrypted &&
+  !verifyRollback
+) {
   console.error(
     "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
   );

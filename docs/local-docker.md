@@ -768,8 +768,9 @@ externe, sans port publié. Cette preuve ne connecte ni instance Sonarr ou
 Radarr réelle, ni client MCP distant. Les API supplémentaires appartiennent
 au banc seul, pas au mode standard ni à la prévisualisation privée.
 
-Le [kit hors ligne](../docker/test-kit/README.md) réunit les trois fichiers
-nécessaires pour cet essai sans checkout, sans build et sans registre.
+Le [kit hors ligne](../docker/test-kit/README.md) fonctionne sans checkout,
+sans build et sans registre. Son fichier optionnel `recovery.yaml` permet de
+vérifier une archive chiffrée et de restaurer un volume de recette distinct.
 Il exige deux images locales préchargées du même build, chacune avec un tag
 explicite. La CI extrait ces fichiers seuls dans un répertoire vide, lance
 l’initialisation puis vérifie la persistance après recréation, sur AMD64
