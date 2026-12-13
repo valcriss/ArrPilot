@@ -16,6 +16,11 @@ import {
 } from "@modelcontextprotocol/client";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { Provider, errors } from "oidc-provider";
+import {
+  demoCalendarPath,
+  filterDemoCalendar,
+  summarizeDemoCalendar,
+} from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
 import { createLocalMcpOAuthAccountView } from "../dist/application/local-mcp-oauth-account-library.js";
@@ -374,6 +379,9 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
                 {
                   season: 1,
                   episode: 1,
+                  nativeId: 101,
+                  announcedOn: "2026-12-01",
+                  broadcastAt: "2026-12-02T00:30:00.000Z",
                   monitored: true,
                   hasFile: false,
                   airedOn: "2026-12-01",
@@ -382,6 +390,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
                 {
                   season: 1,
                   episode: 2,
+                  nativeId: 102,
                   monitored: true,
                   hasFile: false,
                   airedOn: "2026-12-02",
@@ -390,6 +399,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
                 {
                   season: 1,
                   episode: 3,
+                  nativeId: 103,
                   monitored: true,
                   hasFile: false,
                   inProgress: false,
@@ -491,6 +501,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       (await readLibrary(user))?.missingFilms ?? null,
     readMissingEpisodes: async (user) =>
       (await readLibrary(user))?.missingEpisodes ?? null,
+    readCalendar: async (user) => (await readLibrary(user))?.calendar ?? null,
     oauthGrants: consents,
     oauthConsent: pending,
   });
@@ -913,6 +924,8 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.deepEqual(
     (await client.listTools()).tools.map(({ name }) => name).sort(),
     [
+      "get_demo_calendar",
+      "get_demo_calendar_statistics",
       "list_demo_library_sources",
       "list_demo_missing_episodes",
       "list_demo_missing_films",
@@ -999,6 +1012,76 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   radarrUnavailable = false;
   radarrEmpty = false;
   assert.deepEqual((await missing(clientB, "films")).structuredContent, films);
+  const agenda = async (agent, selection = {}, statistics = false) => {
+    const result = await agent.callTool({
+      name: statistics ? "get_demo_calendar_statistics" : "get_demo_calendar",
+      arguments: selection,
+    });
+    assert.notEqual(result.isError, true, JSON.stringify(result.content));
+    assert.ok(result.structuredContent);
+    return result.structuredContent;
+  };
+  async function webAgenda(user) {
+    const response = await fetch(webOrigin + demoCalendarPath, {
+      headers: { cookie: "arrpilot-dev-session=" + webTokens.get(user) },
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const west = await webAgenda(accountId);
+  const east = await webAgenda(secondAccountId);
+  const broadcast = {
+    source: sonarrId,
+    kind: "broadcast",
+    from: "2026-12-01",
+    to: "2026-12-01",
+  };
+  const digitalRelease = {
+    source: radarrId,
+    kind: "digital",
+    from: "2026-11-25",
+    to: "2026-11-25",
+  };
+  for (const [agent, web, filter] of [
+    [client, west, broadcast],
+    [clientB, east, digitalRelease],
+  ]) {
+    const filteredWeb = filterDemoCalendar(web, filter);
+    assert.deepEqual(await agenda(agent), filterDemoCalendar(web));
+    assert.deepEqual(await agenda(agent, filter), filteredWeb);
+    assert.deepEqual(
+      await agenda(agent, filter, true),
+      summarizeDemoCalendar(filteredWeb),
+    );
+  }
+  const shown = await agenda(client, broadcast);
+  assert.equal(shown.events.length, 1);
+  assert.equal(shown.events[0].date, "2026-12-01");
+  assert.equal(shown.events[0].copies[0].nativeEpisodeId, 101);
+  assert.equal(shown.events[0].copies[0].announcedOn, "2026-12-01");
+  assert.equal(
+    shown.events[0].copies[0].broadcastAt,
+    "2026-12-02T00:30:00.000Z",
+  );
+  assert.equal((await agenda(clientB, digitalRelease)).events.length, 1);
+  assert.ok((await agenda(client)).events.some(({ date }) => date === null));
+  assert.deepEqual((await agenda(clientB, broadcast)).events, []);
+  assert.deepEqual(
+    await agenda(client, { source: sonarrId, period: "week", offset: -1 }),
+    filterDemoCalendar(west, {
+      source: sonarrId,
+      from: "2026-11-30",
+      to: "2026-12-06",
+    }),
+  );
+  radarrEmpty = true;
+  const emptyAgenda = await agenda(clientB);
+  assert.deepEqual(emptyAgenda.events, []);
+  const emptyStats = await agenda(clientB, {}, true);
+  assert.equal(emptyStats.sources[0].status, "available");
+  assert.equal(emptyStats.sources[0].counts.copies, 0);
+  radarrEmpty = false;
   const substitution = await client
     .callTool({ ...args, arguments: { accountId: secondAccountId } })
     .catch(() => undefined);
@@ -1066,6 +1149,11 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       .run(accountId, radarrId),
   );
   assert.equal((await webLibrary(accountId)).sources.length, 2);
+  assert.equal((await webAgenda(accountId)).sources.length, 2);
+  sourceReads = [];
+  assert.deepEqual(await agenda(client), filterDemoCalendar(west));
+  assert.deepEqual((await agenda(client, digitalRelease)).events, []);
+  assert.deepEqual(sourceReads, [sonarrId, sonarrId]);
   assert.deepEqual(await read(client), expectedA);
   sonarrUnavailable = true;
   assert.deepEqual(await read(client), {
@@ -1087,9 +1175,18 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     [{ id: sonarrId, status: "unavailable" }],
   );
 
+  const unavailableAgenda = await agenda(client);
+  assert.deepEqual(unavailableAgenda.sources, [
+    { id: sonarrId, kind: "sonarr", status: "unavailable" },
+  ]);
+  assert.deepEqual(unavailableAgenda.events, []);
+  const outageStats = await agenda(client, {}, true);
+  assert.deepEqual(outageStats, summarizeDemoCalendar(unavailableAgenda));
+  assert.equal(outageStats.sources[0].counts, null);
+  assert.deepEqual(await agenda(clientB), filterDemoCalendar(east));
   assert.deepEqual(await read(clientB), expectedB);
   sonarrUnavailable = false;
-  revokeOnRead = () => {
+  const withdrawSonarrDuringRead = () => {
     withDb((db) =>
       db
         .prepare(
@@ -1099,6 +1196,19 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     );
     revokeOnRead = null;
   };
+  revokeOnRead = withdrawSonarrDuringRead;
+  const withdrawn = await agenda(client, broadcast);
+  assert.deepEqual(withdrawn.sources, []);
+  assert.deepEqual(withdrawn.events, []);
+  assert.deepEqual(await agenda(clientB), filterDemoCalendar(east));
+  withDb((db) =>
+    db
+      .prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      )
+      .run(accountId, sonarrId),
+  );
+  revokeOnRead = withdrawSonarrDuringRead;
   assert.deepEqual(
     (await missing(client, "episodes")).structuredContent.sources,
     [],

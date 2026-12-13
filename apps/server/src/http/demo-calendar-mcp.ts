@@ -265,12 +265,14 @@ function asResult<T extends Record<string, unknown>>(value: T) {
   };
 }
 
-export function registerDemoCalendar(
-  server: McpServer,
-  read: () => DemoCalendar | null | Promise<DemoCalendar | null>,
-  readHistory?: () =>
-    DemoComparison[] | null | Promise<DemoComparison[] | null>,
-) {
+type ReadCalendar = () => DemoCalendar | null | Promise<DemoCalendar | null>;
+const readOnlyAgendaAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  openWorldHint: false,
+};
+
+export function registerDemoAgenda(server: McpServer, read: ReadCalendar) {
   async function selected({
     period,
     offset,
@@ -289,11 +291,7 @@ export function registerDemoCalendar(
       snapshot: filterDemoCalendar(observed, { ...filter, ...range }),
     } as const;
   }
-  const annotations = {
-    readOnlyHint: true,
-    destructiveHint: false,
-    openWorldHint: false,
-  };
+  const annotations = readOnlyAgendaAnnotations;
   server.registerTool(
     "get_demo_calendar",
     {
@@ -332,6 +330,16 @@ export function registerDemoCalendar(
         : asResult(summarizeDemoCalendar(result.snapshot));
     },
   );
+}
+
+export function registerDemoCalendar(
+  server: McpServer,
+  read: ReadCalendar,
+  readHistory?: () =>
+    DemoComparison[] | null | Promise<DemoComparison[] | null>,
+) {
+  registerDemoAgenda(server, read);
+  const annotations = readOnlyAgendaAnnotations;
   server.registerTool(
     "get_demo_notifications",
     {

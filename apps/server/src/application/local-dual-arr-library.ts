@@ -1,3 +1,4 @@
+import { projectLocalArrCalendar } from "./local-arr-calendar.js";
 import {
   demoSourceIdPattern,
   isDay,
@@ -194,6 +195,14 @@ export function createLocalDualArrLibrary({
     };
     return {
       library,
+      calendar: projectLocalArrCalendar(
+        library,
+        asOf,
+        (source, id) =>
+          source === sonarrId ? series?.facts?.episodes.get(id) : undefined,
+        (source, id) =>
+          source === radarrId ? movies?.facts?.films.get(id) : undefined,
+      ),
       missingEpisodes: summarizeDemoMissingEpisodes(
         library,
         asOf,
