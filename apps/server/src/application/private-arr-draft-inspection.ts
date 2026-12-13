@@ -7,6 +7,7 @@ import {
   createVerifiedArrFixtureReferences,
   createVerifiedArrFixtureRegistration,
   createVerifiedArrStatus,
+  createVerifiedPrivateCatalogueRows,
 } from "./verified-arr-status.js";
 
 type Store = Pick<
@@ -176,4 +177,33 @@ export function createPrivateArrDraftAdditionEvidence(
       };
     });
   };
+}
+
+export function createPrivateArrDraftCatalogueEvidence(
+  options: PrivateReadOptions,
+) {
+  const withDraft = createPrivateRead(options);
+  return (
+    actor: string,
+    source: string,
+    kind: "sonarr" | "radarr",
+    permission: Permission,
+    includeReferences = false,
+  ) =>
+    withDraft(actor, source, permission, async (read, input, permit) => {
+      if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== kind) return null;
+      const rows = await createVerifiedPrivateCatalogueRows(read)(
+        input,
+        permit,
+      );
+      if (rows === null) return null;
+      const references = includeReferences
+        ? await createVerifiedArrFixtureReferences(read)(input, permit)
+        : null;
+      return {
+        rows,
+        references:
+          references === null ? null : { source, kind, ...references },
+      };
+    });
 }
