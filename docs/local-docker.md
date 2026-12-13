@@ -628,6 +628,20 @@ source n’est ajouté. Si le fichier d’approbation change, relance ce mode
 pour prendre en compte sa nouvelle version. Le serveur habituel, le mode
 `preview-serve` et le MCP distant restent inchangés.
 
+La recette automatisée ajoute un client MCP local à ce parcours, sans
+l'activer dans `source-setup-serve`. L'opérateur approuve la destination,
+le compte doit avoir un droit de lecture SQLite explicite, puis il
+sélectionne les sources à partager avec le client sur l'écran de
+consentement OAuth. Un cookie Web ne fait pas office de jeton MCP.
+Le SDK MCP lit exactement le même catalogue que le Web sur une source
+HTTPS jetable. Le test vérifie le refus, la source non sélectionnée,
+le catalogue vide, la panne, la révocation du consentement et le retrait
+d'un droit pendant la lecture. Il n'y a pas de serveur OAuth de production,
+d'activation de source ou d'ouverture vers un client distant.
+
+La recette se rejoue après le build avec
+`pnpm --filter @arrpilot/server test:arr-tls`.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume

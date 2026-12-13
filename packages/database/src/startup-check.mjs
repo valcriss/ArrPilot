@@ -60,6 +60,7 @@ export async function acquireStartupDatabase(databasePath) {
       approvedKeyDigest,
       openEnvelope,
       revision,
+      requireFixtureGrant = false,
     ) => {
       if (
         typeof actorId !== "string" ||
@@ -91,6 +92,7 @@ export async function acquireStartupDatabase(databasePath) {
             approvedBaseUrl,
             expected,
             openEnvelope,
+            requireFixtureGrant,
           ];
           return revision === undefined
             ? readPrivateArrDraftBindingUnderLease(...args)
@@ -218,6 +220,27 @@ export async function acquireStartupDatabase(databasePath) {
         revision === undefined
           ? Promise.resolve(null)
           : readApprovedDraft(actorId, draftId, url, digest, open, revision),
+      readFixtureGrantedDraftBinding: (actorId, draftId, url, digest, open) =>
+        readApprovedDraft(actorId, draftId, url, digest, open, undefined, true),
+      readFixtureGrantedDraftKey: (
+        actorId,
+        draftId,
+        url,
+        digest,
+        open,
+        revision,
+      ) =>
+        revision === undefined
+          ? Promise.resolve(null)
+          : readApprovedDraft(
+              actorId,
+              draftId,
+              url,
+              digest,
+              open,
+              revision,
+              true,
+            ),
       readArrReadScope: (userId) => {
         if (
           typeof userId !== "string" ||

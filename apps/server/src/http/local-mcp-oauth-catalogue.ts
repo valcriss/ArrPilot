@@ -8,6 +8,7 @@ import {
   type createLocalMcpOAuthAdditionOptions,
   type createLocalMcpOAuthAdditionPreview,
 } from "../application/local-mcp-oauth-addition-preview.js";
+import type { createLocalMcpPrivateArrRead } from "../application/local-mcp-private-arr.js";
 import type { createLocalMcpOAuthAccountView } from "../application/local-mcp-oauth-account-library.js";
 import { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
 import {
@@ -23,6 +24,7 @@ import {
   registerDemoMissingEpisodesTool,
   registerDemoMissingFilmsTool,
   registerLocalOAuthLibraryBrowseTool,
+  registerLocalOAuthPrivateSourceTool,
 } from "./demo-series-mcp.js";
 import { registerDemoAgenda } from "./demo-calendar-mcp.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
@@ -33,11 +35,13 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
+  readPrivateSource?: ReturnType<typeof createLocalMcpPrivateArrRead>;
   readAccountView?: ReturnType<typeof createLocalMcpOAuthAccountView>;
   previewAdditionBatch?: ReturnType<typeof createLocalMcpOAuthAdditionPreview>;
   readAdditionOptions?: ReturnType<typeof createLocalMcpOAuthAdditionOptions>;
 }) {
   const readView = options.readAccountView;
+  const readPrivateSource = options.readPrivateSource;
   const previewBatch = options.previewAdditionBatch;
   const readAccountLibrary = async (auth: AuthInfo) =>
     (await readView?.(auth))?.library ?? null;
@@ -50,7 +54,13 @@ export function createLocalMcpOAuthCatalogue(options: {
         name: "arrpilot-oauth-fixture-reader",
         version: "0.0.0",
       });
-      if (!readView) {
+      if (readPrivateSource) {
+        registerLocalOAuthPrivateSourceTool(server, (source, signal) =>
+          authInfo === undefined
+            ? Promise.resolve(null)
+            : readPrivateSource(authInfo, source, signal),
+        );
+      } else if (!readView) {
         registerDemoSeriesReadTool(server);
       } else {
         registerDemoLibrarySourcesReadTool(server, async () =>

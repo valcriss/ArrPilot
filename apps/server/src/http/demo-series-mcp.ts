@@ -999,6 +999,61 @@ export function registerDemoLibrarySourcesReadTool(
   );
 }
 
+/** Exact-source tool for the separately authenticated local OAuth recipe. */
+export function registerLocalOAuthPrivateSourceTool(
+  server: McpServer,
+  read: (
+    source: string,
+    signal: AbortSignal,
+  ) => ReturnType<
+    ReturnType<
+      typeof import("../application/local-mcp-private-arr.js").createLocalMcpPrivateArrRead
+    >
+  >,
+) {
+  server.registerTool(
+    "read_private_arr_fixture_catalogue",
+    {
+      description:
+        "Read one explicitly approved source in the local Arr recipe. An unavailable source is not an empty library. No activation or writes.",
+      inputSchema: z.strictObject({
+        source: z
+          .string()
+          .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+      }),
+      outputSchema: z.union([
+        z.strictObject({ state: z.literal("unavailable") }),
+        z.strictObject({
+          state: z.literal("available"),
+          version: z.string(),
+          kind: z.literal("sonarr"),
+          library: seriesResultSchema,
+        }),
+        z.strictObject({
+          state: z.literal("available"),
+          version: z.string(),
+          kind: z.literal("radarr"),
+          library: moviesResultSchema,
+        }),
+      ]),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async ({ source }) => {
+      const result = await read(source, AbortSignal.timeout(6000));
+      return result === null
+        ? unavailable()
+        : {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+    },
+  );
+}
+
 /** Unmounted. Hosts must apply their own transport and authorization policy. */
 export function createDemoSeriesMcpHandler(
   readSeries: DemoReader<DemoSeriesResult> = readDemoSeries,
