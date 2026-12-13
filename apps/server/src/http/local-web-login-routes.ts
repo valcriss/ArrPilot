@@ -1,4 +1,8 @@
 import {
+  fixtureAdditionChoiceSchema,
+  fixtureAdditionPreviewSchema,
+} from "../application/fixture-addition-preview.js";
+import {
   fixtureDestinationChoiceSchema,
   fixtureDestinationPreviewSchema,
 } from "../application/fixture-destination-preview.js";
@@ -383,6 +387,10 @@ type FixtureDraftPreview = Readonly<{
 type FixtureDraftMember = FixtureDraftPreview & {
   publication: FixtureDraftPublication;
   readReferences?: (userId: string) => Promise<FixtureSourceReferences | null>;
+  previewAddition?: (
+    userId: string,
+    choice: z.infer<typeof fixtureAdditionChoiceSchema>,
+  ) => Promise<z.infer<typeof fixtureAdditionPreviewSchema> | null>;
   previewDestination?: (
     userId: string,
     choice: z.infer<typeof fixtureDestinationChoiceSchema>,
@@ -589,6 +597,11 @@ export function createLocalWebLoginRoutes(
     string,
     NonNullable<FixtureDraftMember["previewDestination"]>
   >();
+  const memberAdditionPreviews = new Map<
+    string,
+    NonNullable<FixtureDraftMember["previewAddition"]>
+  >();
+  const additionMemberIds: string[] = [];
   const referenceMemberIds: string[] = [];
   for (const member of fixtureDraftMembers ?? []) {
     if (
@@ -608,6 +621,17 @@ export function createLocalWebLoginRoutes(
         path + "/destination-preview",
         member.previewDestination,
       );
+    if (
+      member.previewAddition &&
+      member.previewDestination &&
+      member.readReferences
+    ) {
+      memberAdditionPreviews.set(
+        path + "/addition-preview",
+        member.previewAddition,
+      );
+      additionMemberIds.push(member.draftId);
+    }
     if (member.readReferences) {
       referenceMemberIds.push(member.draftId);
       memberReferences.set(
@@ -1056,7 +1080,8 @@ export function createLocalWebLoginRoutes(
       const previewDestination = memberDestinationPreviews.get(
         request.url ?? "",
       );
-      if (previewDestination) {
+      const previewAddition = memberAdditionPreviews.get(request.url ?? "");
+      if (previewDestination || previewAddition) {
         if (request.method !== "POST") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
         if (token === null) return reply(response, 401);
@@ -1069,6 +1094,25 @@ export function createLocalWebLoginRoutes(
           return reply(response, 403);
         const session = await resolveSession(token);
         if (session === null) return reply(response, 401);
+        if (previewAddition) {
+          const input = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            4096,
+            fixtureAdditionChoiceSchema,
+          );
+          if (input.kind !== "ok")
+            return reply(response, bodyStatus(input.kind));
+          if (response.destroyed) return;
+          const raw = await previewAddition(session.userId, input.value);
+          if ((await resolveSession(token))?.userId !== session.userId)
+            return reply(response, 401);
+          const result = fixtureAdditionPreviewSchema.safeParse(raw);
+          return result.success
+            ? reply(response, 200, undefined, result.data)
+            : reply(response, 404);
+        }
+        if (!previewDestination) return reply(response, 404);
         const input = await readBoundedLocalJson(
           request.rawHeaders,
           request,
@@ -1301,6 +1345,9 @@ export function createLocalWebLoginRoutes(
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
+            ...(additionMemberIds.length > 0
+              ? { fixtureAdditionMemberIds: additionMemberIds }
+              : {}),
             ...(referenceMemberIds.length > 0
               ? { fixtureReferenceMemberIds: referenceMemberIds }
               : {}),

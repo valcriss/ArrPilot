@@ -1,3 +1,4 @@
+import { fixtureAdditionCandidates } from "../application/fixture-addition-preview.js";
 import { createHash } from "node:crypto";
 
 export const localArrDraftPagePath = "/configuration/instances";
@@ -62,6 +63,12 @@ const referenceCopy = {
     loading: "Lecture en cours…",
     choose: "Choisir…",
     preview: "Vérifier cette destination",
+    candidate: "Film ou série de test",
+    addition: "Prévisualiser l’ajout",
+    existing: "Déjà présent sur cette source.",
+    conflicting: "Plusieurs identités correspondent. Aucun choix automatique.",
+    indeterminate: "Catalogue incomplet. Impossible de conclure.",
+    "not-observed": "Aucune copie observée sur cette source.",
     confirmed: "Référence confirmée.",
     changed: "Référence modifiée depuis la lecture.",
     missing: "Référence absente.",
@@ -79,6 +86,12 @@ const referenceCopy = {
     loading: "Reading…",
     choose: "Select…",
     preview: "Check this destination",
+    candidate: "Test film or series",
+    addition: "Preview addition",
+    existing: "Already present on this source.",
+    conflicting: "Conflicting identities. No automatic selection.",
+    indeterminate: "Incomplete catalogue. Cannot determine.",
+    "not-observed": "No copy observed on this source.",
     confirmed: "Reference confirmed.",
     changed: "Reference changed since it was read.",
     missing: "Reference not found.",
@@ -585,7 +598,7 @@ function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") 
   row.append(panel);
   void refresh().catch(unavailable);
 }
-function attachFixtureReferences(row, path) {
+function attachFixtureReferences(row, path, additionAvailable) {
   const locale = fixtureLocale();
   const copy = ${JSON.stringify(referenceCopy)}[locale];
   const panel = document.createElement("section");
@@ -661,28 +674,62 @@ function attachFixtureReferences(row, path) {
       const preview = document.createElement("button");
       preview.type = "button";
       preview.textContent = copy.preview;
-      preview.disabled = true;
       const output = document.createElement("p");
       output.setAttribute("role", "status");
+      const candidates = additionAvailable
+        ? ${JSON.stringify(fixtureAdditionCandidates)}[report.kind]
+        : [];
+      let candidateField;
+      let addition;
+      if (candidates.length) {
+        const label = document.createElement("label");
+        label.textContent = copy.candidate + " ";
+        candidateField = document.createElement("select");
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = copy.choose;
+        candidateField.append(placeholder);
+        candidates.forEach(({ title, year, service, id }, index) => {
+          const option = document.createElement("option");
+          option.value = String(index);
+          option.textContent = title + " (" + year + ") · " + service.toUpperCase() + " " + id;
+          candidateField.append(option);
+        });
+        label.append(candidateField);
+        selection.append(label);
+        addition = document.createElement("button");
+        addition.type = "button";
+        addition.textContent = copy.addition;
+      }
+      function syncButtons() {
+        preview.disabled = selection.disabled || profile.value === "" || folder.value === "";
+        if (addition) addition.disabled = preview.disabled || candidateField.value === "";
+      }
       function selectionChanged() {
         output.textContent = "";
-        preview.disabled = profile.value === "" || folder.value === "";
+        syncButtons();
       }
       profile.addEventListener("change", selectionChanged);
       folder.addEventListener("change", selectionChanged);
-      preview.addEventListener("click", async () => {
-        if (preview.disabled) return;
+      candidateField?.addEventListener("change", selectionChanged);
+      async function verify(isAddition) {
+        if ((isAddition ? addition : preview).disabled) return;
         const chosen = {
           source: report.source,
           kind: report.kind,
           profile: report.profiles.rows[Number(profile.value)],
           folder: report.folders.rows[Number(folder.value)],
         };
+        if (isAddition) {
+          const { service, id } = candidates[Number(candidateField.value)];
+          chosen.candidate = { service, id };
+        }
         selection.disabled = true;
-        preview.disabled = true;
+        syncButtons();
         output.textContent = copy.loading;
         try {
-          const response = await fetch(path + "/destination-preview", {
+          const route = isAddition ? "/addition-preview" : "/destination-preview";
+          const response = await fetch(path + route, {
             method: "POST",
             cache: "no-store",
             headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
@@ -695,18 +742,25 @@ function attachFixtureReferences(row, path) {
           }
           const check = await response.json();
           if (!selection.isConnected) return;
+          const destination = isAddition ? check.destination : check;
           output.textContent =
-            (check.state === "needs-review" ? copy["needs-review"] + " " : "") +
-            copy.profiles + " : " + copy[check.profile.state] + " " +
-            copy.folders + " : " + copy[check.folder.state];
+            (isAddition ? copy[check.registration.state] + " " : "") +
+            (destination.state === "needs-review" ? copy["needs-review"] + " " : "") +
+            copy.profiles + " : " + copy[destination.profile.state] + " " +
+            copy.folders + " : " + copy[destination.folder.state];
         } catch {
           output.textContent = copy.unavailable;
         } finally {
           selection.disabled = false;
-          preview.disabled = false;
+          syncButtons();
         }
-      });
-      selection.append(preview, output);
+      }
+      preview.addEventListener("click", () => void verify(false));
+      addition?.addEventListener("click", () => void verify(true));
+      selection.append(preview);
+      if (addition) selection.append(addition);
+      selection.append(output);
+      syncButtons();
       results.append(selection);
     } catch {
       results.textContent = copy.unavailable;
@@ -764,7 +818,7 @@ async function load() {
       attachFixtureLibraryPreview(row, fixturePath + "/library-preview");
       attachFixturePublication(row, fixturePath + "/library-publication");
       if (payload.fixtureReferenceMemberIds?.includes(item.id))
-        attachFixtureReferences(row, fixturePath);
+        attachFixtureReferences(row, fixturePath, payload.fixtureAdditionMemberIds?.includes(item.id));
     }
     if (payload.canCheckDemoReadiness) {
       const controls = document.createElement("div");

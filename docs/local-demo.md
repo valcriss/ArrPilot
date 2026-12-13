@@ -934,3 +934,12 @@ déplacée, absente, et une lecture indisponible. Le MCP expose le même aperçu
 avec `preview_demo_source_destination` (source, type, ID et nom du profil,
 ID et chemin du dossier). Une sélection ne change pas les réglages, ne
 lance aucune recherche et ne peut pas être transférée à une autre source.
+
+Pour simuler la préparation d’un ajout, choisis un film ou une série de test
+et la destination, puis clique sur **Prévisualiser l’ajout**. Les homonymes
+ont des identifiants fictifs distincts. L’écran et
+`preview_demo_source_addition` revérifient le couple choisi et le catalogue
+de cette seule source. Ils distinguent une copie déjà présente, une absence
+de correspondance dans le catalogue lu, des preuves incomplètes ou en
+conflit, et une lecture indisponible. Ce résultat n’est pas une autorisation
+d’écrire. Aucun appel de recherche, ajout ou téléchargement n’est envoyé.

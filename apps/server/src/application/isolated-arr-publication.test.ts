@@ -28,6 +28,9 @@ function fixture(
   readFixtureReferences?: Parameters<
     typeof createIsolatedArrPublication
   >[0]["readFixtureReferences"],
+  readFixtureRegistration?: Parameters<
+    typeof createIsolatedArrPublication
+  >[0]["readFixtureRegistration"],
 ) {
   let record: IsolatedArrPublicationRecord = {
     generation: "initial",
@@ -61,6 +64,7 @@ function fixture(
       readValidatedBinding: async () => (validated ? first : null),
       readFixture,
       ...(readFixtureReferences ? { readFixtureReferences } : {}),
+      ...(readFixtureRegistration ? { readFixtureRegistration } : {}),
     });
   const gate = create();
   return {
@@ -202,4 +206,39 @@ test("test references use the exact published grant and discard in-flight revoke
   expect(await x.gate.readReferences("observer")).toBeNull();
   readReferences.mockRejectedValueOnce(new Error("fixture unverified"));
   expect(await x.gate.readReferences("admin")).toBeNull();
+});
+
+test("combines fixture registration and references only while the same grant holds", async () => {
+  const values = {
+    profiles: { state: "available" as const, rows: [] },
+    folders: { state: "unavailable" as const },
+  };
+  const readReferences = vi.fn(async () => values);
+  const rows = [{ nativeId: 21, canonicalId: 401 }];
+  const readRegistration = vi.fn(async (): Promise<typeof rows | null> => rows);
+  const x = fixture(readReferences, readRegistration);
+  expect(await fixture().gate.readAdditionEvidence("admin")).toBeNull();
+  expect(await x.gate.readAdditionEvidence("observer")).toBeNull();
+  expect(readRegistration).not.toHaveBeenCalled();
+  x.validate();
+  const published = await x.gate.change("admin", "publish", "initial");
+  if (published.state !== "available") throw new Error("expected publication");
+  const granted = await x.gate.change("admin", "grant", published.generation);
+  if (granted.state !== "available") throw new Error("expected grant");
+  expect(await x.gate.readAdditionEvidence("observer")).toEqual({
+    references: { source: "approved", kind: "sonarr", ...values },
+    registration: { source: "approved", kind: "sonarr", rows },
+  });
+  readRegistration.mockResolvedValueOnce(null);
+  expect(await x.gate.readAdditionEvidence("admin")).toMatchObject({
+    registration: null,
+  });
+  readReferences.mockImplementationOnce(async () => {
+    await x.gate.change("admin", "revoke", granted.generation);
+    return values;
+  });
+  expect(await x.gate.readAdditionEvidence("observer")).toBeNull();
+  expect(await x.gate.readAdditionEvidence("observer")).toBeNull();
+  readRegistration.mockRejectedValueOnce(new Error("unavailable"));
+  expect(await x.gate.readAdditionEvidence("admin")).toBeNull();
 });

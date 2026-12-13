@@ -4,6 +4,7 @@ import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
   createVerifiedArrFixtureCatalogue,
   createVerifiedArrFixtureReferences,
+  createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
 } from "./verified-arr-status.js";
@@ -434,4 +435,37 @@ test("test references fail closed on an uncertain permission check", async () =>
   expect(f.connect).toHaveBeenCalledOnce();
   expect(f.readKey).not.toHaveBeenCalled();
   expect(f.exchange).not.toHaveBeenCalled();
+});
+
+test("fixture registration selects the fixed HTTPS path and the matching external ID", async () => {
+  const permit = {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  };
+  for (const [kind, path, canonicalId] of [
+    ["Sonarr", "/arr/api/v3/series", 401],
+    ["Radarr", "/arr/api/v3/movie", 402],
+  ] as const) {
+    const f = fixture();
+    f.reply.body = Buffer.from(
+      JSON.stringify([{ id: 21, tvdbId: 401, tmdbId: 402 }]),
+    );
+    const registration = createVerifiedArrFixtureRegistration(f);
+    expect(await registration({ ...input, kind }, permit)).toEqual([
+      { nativeId: 21, canonicalId },
+    ]);
+    expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ method: "GET", path }),
+      256 * 1024,
+      expect.any(AbortSignal),
+    );
+  }
+  const rejected = fixture({
+    tls: { ...fixturePeer().tls, authorized: false },
+  });
+  expect(
+    await createVerifiedArrFixtureRegistration(rejected)(input, permit),
+  ).toBeNull();
+  expect(rejected.readKey).not.toHaveBeenCalled();
+  expect(rejected.exchange).not.toHaveBeenCalled();
 });
