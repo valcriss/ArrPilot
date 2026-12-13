@@ -771,6 +771,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const selectionTool = "preview_private_arr_fixture_catalogue_selection";
   const simulateTool = "simulate_private_arr_fixture_addition";
   const discoveryTool = "search_disposable_arr_titles";
+  const pageTool = "page_disposable_arr_title_search";
   const titleBatchTool = "preview_disposable_arr_title_batch";
   const rehearseTitleBatchTool = "rehearse_disposable_arr_title_batch";
   const discoveryPreviewTool = "preview_disposable_arr_title_selection";
@@ -782,6 +783,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       rehearseTitleBatchTool,
       titleBatchTool,
       discoveryTool,
+      pageTool,
       discoveryPreviewTool,
       optionsTool,
       previewTool,
@@ -1128,9 +1130,66 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const discoveryInput = { ...privateSource, title: "balises" };
   const noArrLookup = hits.length;
   const discovered = await readReview("titleSearch", discoveryInput);
+  const mcpSearch = async (client, input) =>
+    (await call(client, discoveryTool, input)).structuredContent;
+  const discoveredMcp = await mcpSearch(review, discoveryInput);
   assert.deepEqual(
-    (await call(review, discoveryTool, discoveryInput)).structuredContent,
+    { ...discoveredMcp, searchId: discovered.searchId },
     discovered,
+  );
+  assert.notEqual(discoveredMcp.searchId, discovered.searchId);
+  const firstPage = await readReview("titleSearch", {
+    ...discoveryInput,
+    pageSize: 1,
+  });
+  assert.equal(firstPage.pages, 2);
+  assert.deepEqual(
+    firstPage.candidates.map((c) => c.id),
+    [912],
+  );
+  const secondPage = await readReview("titlePage", {
+    ...privateSource,
+    searchId: firstPage.searchId,
+    page: 2,
+  });
+  assert.deepEqual(
+    secondPage.candidates.map((c) => c.id),
+    [911],
+  );
+  assert.deepEqual(
+    (
+      await call(review, pageTool, {
+        ...privateSource,
+        searchId: firstPage.searchId,
+        page: 1,
+      })
+    ).structuredContent,
+    { ...privateSource, state: "expired" },
+  );
+  const firstMcpPage = await mcpSearch(review, {
+    ...discoveryInput,
+    pageSize: 1,
+  });
+  const beforeNextPage = lookupCount;
+  const secondMcpPage = (
+    await call(review, pageTool, {
+      ...privateSource,
+      searchId: firstMcpPage.searchId,
+      page: 2,
+    })
+  ).structuredContent;
+  assert.deepEqual(
+    { ...secondMcpPage, searchId: secondPage.searchId },
+    secondPage,
+  );
+  assert.equal(lookupCount, beforeNextPage);
+  const exact = await mcpSearch(review, {
+    ...privateSource,
+    title: "tvdb:911",
+  });
+  assert.deepEqual(
+    exact.candidates.map((c) => c.id),
+    [911],
   );
   assert.equal(hits.length, noArrLookup);
   assert.deepEqual(
@@ -1155,6 +1214,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const titleSelection = {
     ...target,
     query: { title: "balises" },
+    searchId: discovered.searchId,
     selected: discovered.candidates[0],
     intent: {
       kind: "sonarr",
@@ -1165,8 +1225,12 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   };
   const prepared = await readReview("titlePreview", titleSelection);
   assert.deepEqual(
-    (await call(review, discoveryPreviewTool, titleSelection))
-      .structuredContent,
+    (
+      await call(review, discoveryPreviewTool, {
+        ...titleSelection,
+        searchId: discoveredMcp.searchId,
+      })
+    ).structuredContent,
     prepared,
   );
   assert.equal(prepared.mode, "preview-only");
@@ -1175,6 +1239,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const mixedClient = await connectClient([draft.id, second.id]);
   const discoveredMovie = {
     ...privateFilm,
+    searchId: foundFilm.searchId,
     profile: filmChoice.profile,
     folder: filmChoice.folder,
     intent: filmChoice.intent,
@@ -1188,13 +1253,25 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const batchInput = {
     items: [titleSelection, discoveredMovie, duplicateSeries, duplicateSeries],
   };
+  const mixedSeries = await mcpSearch(mixedClient, discoveryInput);
+  const mixedMovie = await mcpSearch(mixedClient, {
+    ...privateFilm,
+    title: "balises",
+  });
+  const boundBatch = {
+    items: batchInput.items.map((row) => ({
+      ...row,
+      searchId:
+        row.kind === "sonarr" ? mixedSeries.searchId : mixedMovie.searchId,
+    })),
+  };
   const grouped = await readReview("titleBatch", batchInput);
   assert.deepEqual(
     grouped.items.map((row) => row.state),
     ["preview", "preview", "duplicate", "duplicate"],
   );
   assert.deepEqual(
-    (await call(mixedClient, titleBatchTool, batchInput)).structuredContent,
+    (await call(mixedClient, titleBatchTool, boundBatch)).structuredContent,
     grouped,
   );
   assert.equal(grouped.items[0].report.candidate.id, 912);
@@ -1223,20 +1300,21 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     ...rehearsalWeb,
     repeated: true,
   });
+  const boundRehearsal = { ...rehearsal, choice: boundBatch };
   const rehearsalMcp = (
-    await call(mixedClient, rehearseTitleBatchTool, rehearsal)
+    await call(mixedClient, rehearseTitleBatchTool, boundRehearsal)
   ).structuredContent;
   assert.equal(rehearsalMcp.state, "simulated");
   assert.notEqual(rehearsalMcp.receipt, rehearsalWeb.receipt);
   assert.deepEqual(
-    (await call(mixedClient, rehearseTitleBatchTool, rehearsal))
+    (await call(mixedClient, rehearseTitleBatchTool, boundRehearsal))
       .structuredContent,
     { ...rehearsalMcp, repeated: true },
   );
   onFixtureLookup = (kind) => {
     if (kind === "radarr") ungrant(draft.id);
   };
-  const afterRevocation = await call(mixedClient, titleBatchTool, batchInput);
+  const afterRevocation = await call(mixedClient, titleBatchTool, boundBatch);
   assert.deepEqual(afterRevocation.structuredContent.items[0], {
     ordinal: 1,
     state: "not-visible",
@@ -1244,7 +1322,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.equal(afterRevocation.structuredContent.items[1].state, "preview");
   assert.ok(!JSON.stringify(afterRevocation).includes("TVDB"));
   const afterRehearsalRevocation = (
-    await call(mixedClient, rehearseTitleBatchTool, rehearsal)
+    await call(mixedClient, rehearseTitleBatchTool, boundRehearsal)
   ).structuredContent;
   assert.equal(afterRehearsalRevocation.state, "changed");
   assert.deepEqual(afterRehearsalRevocation.items[0], {
@@ -1275,7 +1353,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.deepEqual(
     (
       await call(mixedClient, titleBatchTool, {
-        items: [titleSelection, discoveredMovie],
+        items: boundBatch.items.slice(0, 2),
       })
     ).structuredContent.items.map((row) => row.state),
     ["unavailable", "preview"],

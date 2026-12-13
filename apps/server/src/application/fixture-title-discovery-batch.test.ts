@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { createFixtureTitleBatchPreview } from "./fixture-title-discovery-batch.js";
 
 const series = {
+  searchId: "15109fc1-0dd8-4451-b5af-6a83633d520e",
   source: "sonarr-test",
   kind: "sonarr" as const,
   profile: { id: 2, name: "HD" },

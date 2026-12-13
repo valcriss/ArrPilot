@@ -20,6 +20,7 @@ const rowStates = z.enum([
   "duplicate",
   "unavailable",
   "conflict",
+  "expired",
   "not-visible",
 ]);
 const result = z.strictObject({

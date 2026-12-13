@@ -4,9 +4,10 @@ import {
   fixtureTitleBatchInput,
 } from "./fixture-title-discovery-batch.js";
 import {
-  fixtureTitleSearchInput,
-  fixtureTitlePreviewInput,
-} from "./fixture-title-discovery-preview.js";
+  fixtureTitlePagedSearchInput,
+  fixtureTitlePageInput,
+  fixtureTitleSessionPreviewInput,
+} from "./fixture-title-search-sessions.js";
 import type { DisposableTitleLookup } from "./private-arr-draft-inspection.js";
 import {
   privateCatalogueSearchInput,
@@ -157,6 +158,8 @@ export function createLocalMcpPrivateArrAddition(
   const bind = createLocalMcpOAuthReadBinding(options.oauth);
   const titleDiscovery = review.discovery;
   const rehearse = createFixtureTitleBatchRehearsal();
+  const searchScope = (auth: AuthInfo, actor: string) =>
+    JSON.stringify([actor, auth.clientId, auth.extra?.["consentId"]]);
   async function batch(auth: AuthInfo, input: unknown, signal: AbortSignal) {
     const parsed = fixtureTitleBatchInput.safeParse(input);
     if (!parsed.success || titleDiscovery === undefined) return null;
@@ -170,7 +173,12 @@ export function createLocalMcpPrivateArrAddition(
         return null;
       const batch = createFixtureTitleBatchPreview((choice) =>
         authorize(auth, choice.source, signal, (actor, permission) =>
-          titleDiscovery.prepareBatchItem(actor, choice, permission),
+          titleDiscovery.prepareBatchItem(
+            actor,
+            choice,
+            permission,
+            searchScope(auth, actor),
+          ),
         ),
       );
       const result = await batch(parsed.data, signal);
@@ -208,25 +216,51 @@ export function createLocalMcpPrivateArrAddition(
             );
           },
           search(auth: AuthInfo, input: unknown, signal: AbortSignal) {
-            const query = fixtureTitleSearchInput.safeParse(input);
+            const query = fixtureTitlePagedSearchInput.safeParse(input);
             if (!query.success) return Promise.resolve(null);
             return authorize(
               auth,
               query.data.source,
               signal,
               (actor, permission) =>
-                titleDiscovery.search(actor, query.data, permission),
+                titleDiscovery.search(
+                  actor,
+                  query.data,
+                  permission,
+                  searchScope(auth, actor),
+                ),
+            );
+          },
+          page(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const query = fixtureTitlePageInput.safeParse(input);
+            if (!query.success) return Promise.resolve(null);
+            return authorize(
+              auth,
+              query.data.source,
+              signal,
+              (actor, permission) =>
+                titleDiscovery.page(
+                  actor,
+                  query.data,
+                  permission,
+                  searchScope(auth, actor),
+                ),
             );
           },
           preview(auth: AuthInfo, input: unknown, signal: AbortSignal) {
-            const query = fixtureTitlePreviewInput.safeParse(input);
+            const query = fixtureTitleSessionPreviewInput.safeParse(input);
             if (!query.success) return Promise.resolve(null);
             return authorize(
               auth,
               query.data.source,
               signal,
               (actor, permission) =>
-                titleDiscovery.preview(actor, query.data, permission),
+                titleDiscovery.preview(
+                  actor,
+                  query.data,
+                  permission,
+                  searchScope(auth, actor),
+                ),
             );
           },
         };

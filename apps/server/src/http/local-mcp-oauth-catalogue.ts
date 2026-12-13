@@ -1,4 +1,10 @@
 import {
+  fixtureTitlePagedSearchInput,
+  fixtureTitlePagedResult,
+  fixtureTitlePageInput,
+  fixtureTitleSessionPreviewInput,
+} from "../application/fixture-title-search-sessions.js";
+import {
   fixtureTitleBatchRehearsalInput,
   fixtureTitleBatchRehearsalResult,
 } from "../application/fixture-title-batch-rehearsal.js";
@@ -7,12 +13,7 @@ import {
   fixtureTitleBatchResult,
   fixtureTitleBatchTimeoutMs,
 } from "../application/fixture-title-discovery-batch.js";
-import {
-  fixtureTitleSearchInput,
-  fixtureTitleSearchResult,
-  fixtureTitlePreviewInput,
-  fixtureTitlePreviewResult,
-} from "../application/fixture-title-discovery-preview.js";
+import { fixtureTitlePreviewResult } from "../application/fixture-title-discovery-preview.js";
 import {
   privateCatalogueSearchInput,
   privateCatalogueSearchResult,
@@ -168,8 +169,8 @@ export function createLocalMcpOAuthCatalogue(options: {
               {
                 description:
                   "Search the isolated test metadata fixture by title and optional year. No external provider is contacted.",
-                inputSchema: fixtureTitleSearchInput,
-                outputSchema: fixtureTitleSearchResult,
+                inputSchema: fixtureTitlePagedSearchInput,
+                outputSchema: fixtureTitlePagedResult,
                 annotations,
               },
               async (input) =>
@@ -184,11 +185,31 @@ export function createLocalMcpOAuthCatalogue(options: {
                 ),
             );
             server.registerTool(
+              "page_disposable_arr_title_search",
+              {
+                description:
+                  "Read a numbered page from an authorized fixture search, holding the same observation for up to 30 minutes.",
+                inputSchema: fixtureTitlePageInput,
+                outputSchema: fixtureTitlePagedResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.page(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(6000),
+                      ),
+                ),
+            );
+            server.registerTool(
               "preview_disposable_arr_title_selection",
               {
                 description:
                   "Preview the selected fixture title with current registration, profile, folder and observed seasons. No addition or download.",
-                inputSchema: fixtureTitlePreviewInput,
+                inputSchema: fixtureTitleSessionPreviewInput,
                 outputSchema: fixtureTitlePreviewResult,
                 annotations,
               },

@@ -338,7 +338,13 @@ const batchTitles = [
   { title: "Balises", tvdbId: 555, year: 2020, seasons: [{ seasonNumber: 1 }] },
   { title: "Balises", tvdbId: 556, year: 2021, seasons: [{ seasonNumber: 2 }] },
 ];
-const batchChoice = (id: number, year: number, season: number) => ({
+const batchChoice = (
+  id: number,
+  year: number,
+  season: number,
+  searchId = "15109fc1-0dd8-4451-b5af-6a83633d520e",
+) => ({
+  searchId,
   ...selected,
   query: { title: "balises" },
   selected: {
@@ -358,21 +364,33 @@ test("a later fixture row cannot expose an earlier preview from a changed draft 
   const f = fixture();
   expect(f.review.batch).toBeUndefined();
   const lookup = vi.fn(async () => batchTitles);
+  const review = createPrivateArrDraftAddition(f.options, lookup);
+  const started = await review.discovery?.search(
+    "admin",
+    { source: draftId, kind: "sonarr", title: "balises" },
+    f.permission,
+  );
+  if (started?.state !== "observed") throw new Error("Missing session");
   lookup
     .mockImplementationOnce(async () => batchTitles)
     .mockImplementationOnce(async () => {
       f.mutate();
       return batchTitles;
     });
-  const review = createPrivateArrDraftAddition(f.options, lookup);
-  expect(await review.batch?.("admin", batchInput, f.permission)).toEqual({
+  const bound = {
+    items: batchInput.items.map((row) => ({
+      ...row,
+      searchId: started.searchId,
+    })),
+  };
+  expect(await review.batch?.("admin", bound, f.permission)).toEqual({
     mode: "preview-only",
     items: [
       { ordinal: 1, state: "not-visible" },
       { ordinal: 2, state: "not-visible" },
     ],
   });
-  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(lookup).toHaveBeenCalledTimes(3);
   expect(f.paths).toEqual([
     "/private/api/v3/qualityprofile",
     "/private/api/v3/rootfolder",
@@ -385,7 +403,7 @@ test("a later fixture row cannot expose an earlier preview from a changed draft 
       f.permission,
     ),
   ).toMatchObject({ items: [{ state: "not-visible" }] });
-  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(lookup).toHaveBeenCalledTimes(3);
 });
 
 test("MCP batch returns no detail after consent removal and does not attach without fixtures", async () => {
@@ -421,25 +439,35 @@ test("MCP batch returns no detail after consent removal and does not attach with
     await review.discovery?.batch({ ...auth, scopes: [] }, batchInput, signal),
   ).toBeNull();
   expect(lookup).not.toHaveBeenCalled();
-  expect(await review.discovery?.batch(auth, batchInput, signal)).toMatchObject(
-    {
-      items: [{ state: "preview" }, { state: "preview" }],
-    },
+  const started = await review.discovery?.search(
+    auth,
+    { source: draftId, kind: "sonarr", title: "balises" },
+    signal,
   );
+  if (started?.state !== "observed") throw new Error("Missing session");
+  const bound = {
+    items: batchInput.items.map((row) => ({
+      ...row,
+      searchId: started.searchId,
+    })),
+  };
+  expect(await review.discovery?.batch(auth, bound, signal)).toMatchObject({
+    items: [{ state: "preview" }, { state: "preview" }],
+  });
   options.oauth.readConsent.mockResolvedValue({
     id: "fixture-consent",
     clientId: "fixture-client",
     accountId: "observer",
     sources: [],
   });
-  expect(await review.discovery?.batch(auth, batchInput, signal)).toEqual({
+  expect(await review.discovery?.batch(auth, bound, signal)).toEqual({
     mode: "preview-only",
     items: [
       { ordinal: 1, state: "not-visible" },
       { ordinal: 2, state: "not-visible" },
     ],
   });
-  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(lookup).toHaveBeenCalledTimes(3);
   options.oauth.revalidate.mockRejectedValue(new Error("Revoked"));
-  expect(await review.discovery?.batch(auth, batchInput, signal)).toBeNull();
+  expect(await review.discovery?.batch(auth, bound, signal)).toBeNull();
 });

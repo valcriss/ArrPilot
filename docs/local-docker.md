@@ -682,6 +682,15 @@ le démarrage standard et la configuration privée ordinaire ne la proposent
 pas. Ni service de métadonnées externe, ni API de recherche native Arr,
 ni ajout ou téléchargement ne sont déclenchés.
 
+La recette permet aussi une recherche exacte avec un identifiant
+`tvdb:<numéro>` ou `tmdb:<numéro>`. Les résultats d’une recherche sont
+paginés (10 par défaut, au plus 30) et disponibles au maximum 30 minutes.
+Le Web et le MCP ne peuvent sélectionner qu’un résultat déjà affiché
+dans leur propre session, avec la même source et la même révision. Une
+session expirée ou modifiée demande de relancer la recherche ; elle ne
+sélectionne pas un autre titre. L’aperçu, le lot et sa validation simulée
+revalident le choix et les droits. Les sessions restent en mémoire.
+
 Dans ce même banc, le lot temporaire mélange au plus huit titres choisis
 explicitement, avec profil, dossier et saisons propres à chaque ligne.
 Le Web et le MCP renvoient le résultat dans l’ordre des choix : une source

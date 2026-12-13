@@ -99,20 +99,33 @@ function rowsOf(kind: Kind, payload: unknown): Row[] | null {
     : null;
 }
 
+const providerFor = (kind: Kind) => (kind === "sonarr" ? "tvdb" : "tmdb");
+function termFor(query: Query) {
+  const title = normalize(query.title);
+  if (title.length < 2) return null;
+  const exact = /^(tmdb|tvdb):([0-9]+)$/u.exec(title);
+  if (!exact) return /^(tmdb|tvdb):/u.test(title) ? null : { title };
+  const number = id.safeParse(Number(exact[2]));
+  return exact[1] === providerFor(query.kind) && number.success
+    ? { id: number.data }
+    : null;
+}
+
 function relevantRows(rows: Row[], query: Query): Row[] {
-  const term = normalize(query.title);
-  if (term.length < 2) return [];
+  const term = termFor(query);
+  if (term === null) return [];
   return rows
     .flatMap((row) => {
       if (query.year !== undefined && row.year !== query.year) return [];
+      if ("id" in term) return row.id === term.id ? [{ row, score: 0 }] : [];
       const name = normalize(row.title);
       const alternate = row.aliases.map(normalize);
       const score =
-        name === term
+        name === term.title
           ? 0
-          : alternate.includes(term)
+          : alternate.includes(term.title)
             ? 1
-            : [name, ...alternate].some((value) => value.includes(term))
+            : [name, ...alternate].some((value) => value.includes(term.title))
               ? 2
               : null;
       return score === null ? [] : [{ row, score }];
@@ -139,9 +152,9 @@ function candidateOf({
 
 /** Project a bounded, already observed fixture reply, never perform lookup I/O.
  * A provider identity is selectable only when unique in the whole reply. */
-export function projectFixtureTitleSearch(raw: unknown, payload: unknown) {
+export function projectFixtureTitleCandidates(raw: unknown, payload: unknown) {
   const query = fixtureTitleQuery.safeParse(raw);
-  if (!query.success || normalize(query.data.title).length < 2) return null;
+  if (!query.success || termFor(query.data) === null) return null;
   const rows = rowsOf(query.data.kind, payload);
   if (rows === null) return { state: "unavailable" as const };
   const relevant = relevantRows(rows, query.data);
@@ -150,9 +163,18 @@ export function projectFixtureTitleSearch(raw: unknown, payload: unknown) {
   const selectable = relevant.filter(({ id }) => counts.get(id) === 1);
   return {
     state: "observed" as const,
-    candidates: selectable.slice(0, maxResults).map(candidateOf),
+    candidates: selectable.map(candidateOf),
     conflicting: relevant.length - selectable.length,
-    truncated: selectable.length > maxResults,
+  };
+}
+
+export function projectFixtureTitleSearch(raw: unknown, payload: unknown) {
+  const report = projectFixtureTitleCandidates(raw, payload);
+  if (report?.state !== "observed") return report;
+  return {
+    ...report,
+    candidates: report.candidates.slice(0, maxResults),
+    truncated: report.candidates.length > maxResults,
   };
 }
 
@@ -161,21 +183,24 @@ export function revalidateFixtureTitle(
   raw: unknown,
   selection: unknown,
   payload: unknown,
+  allPages = false,
 ) {
   const query = fixtureTitleQuery.safeParse(raw);
   const requested = fixtureDiscoveredTitle.safeParse(selection);
   if (
     !query.success ||
-    normalize(query.data.title).length < 2 ||
+    termFor(query.data) === null ||
     !requested.success ||
-    requested.data.service !== (query.data.kind === "sonarr" ? "tvdb" : "tmdb")
+    requested.data.service !== providerFor(query.data.kind)
   )
     return null;
   const rows = rowsOf(query.data.kind, payload);
   if (rows === null) return { state: "unavailable" as const };
   if (rows.filter(({ id }) => id === requested.data.id).length > 1)
     return { state: "conflict" as const };
-  const search = projectFixtureTitleSearch(query.data, payload);
+  const search = allPages
+    ? projectFixtureTitleCandidates(query.data, payload)
+    : projectFixtureTitleSearch(query.data, payload);
   const exact =
     search?.state === "observed"
       ? search.candidates.find(({ id }) => id === requested.data.id)

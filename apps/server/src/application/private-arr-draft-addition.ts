@@ -1,3 +1,9 @@
+import {
+  createFixtureTitleSearchSessions,
+  fixtureTitlePagedSearchInput,
+  fixtureTitlePageInput,
+  fixtureTitleSessionPreviewInput,
+} from "./fixture-title-search-sessions.js";
 import { createFixtureTitleBatchRehearsal } from "./fixture-title-batch-rehearsal.js";
 import {
   createFixtureTitleBatchPreview,
@@ -20,6 +26,7 @@ import {
   createPrivateArrDraftAdditionEvidence,
   createPrivateArrDraftTitleDiscoveryEvidence,
   createPrivateArrDraftTitleVisibility,
+  createPrivateArrDraftTitleRevision,
   type DisposableTitleLookup,
 } from "./private-arr-draft-inspection.js";
 
@@ -44,12 +51,75 @@ export function createPrivateArrDraftAddition(
           createPrivateArrDraftTitleDiscoveryEvidence(options, fixtureLookup),
         );
   const captureVisibility = createPrivateArrDraftTitleVisibility(options);
+  const revision = createPrivateArrDraftTitleRevision(options);
+  const sessions = createFixtureTitleSearchSessions();
+  type DiscoveryPermission = Parameters<typeof revision>[3];
+  async function previewPageSelection(
+    actor: string,
+    raw: unknown,
+    permission: DiscoveryPermission,
+    scope = actor,
+  ) {
+    const parsed = fixtureTitleSessionPreviewInput.safeParse(raw);
+    if (!parsed.success || individual === undefined) return null;
+    const { searchId, ...choice } = parsed.data;
+    const { source, kind } = choice;
+    const rev = await revision(actor, source, kind, permission);
+    if (rev === null) return null;
+    const expired = { source, kind, state: "expired" as const };
+    const query = { source, kind, ...choice.query };
+    if (!sessions.canSelect(scope, rev, searchId, query, choice.selected))
+      return expired;
+    const result = await individual.preview(actor, choice, permission, true);
+    const current = await revision(actor, source, kind, permission);
+    if (current === null) return null;
+    return sessions.canSelect(scope, current, searchId, query, choice.selected)
+      ? result
+      : expired;
+  }
   const discovery = individual && {
-    ...individual,
+    async search(
+      actor: string,
+      raw: unknown,
+      permission: DiscoveryPermission,
+      scope = actor,
+    ) {
+      const parsed = fixtureTitlePagedSearchInput.safeParse(raw);
+      if (!parsed.success) return null;
+      const { pageSize = 10, ...query } = parsed.data;
+      const { source, kind } = query;
+      const rev = await revision(actor, source, kind, permission);
+      if (rev === null) return null;
+      const result = await individual.all(actor, query, permission);
+      if (!result || (await revision(actor, source, kind, permission)) !== rev)
+        return null;
+      return result.state === "observed"
+        ? sessions.start(scope, rev, {
+            query,
+            pageSize,
+            candidates: result.candidates,
+            conflicting: result.conflicting,
+          })
+        : { source, kind, state: "unavailable" as const };
+    },
+    async page(
+      actor: string,
+      raw: unknown,
+      permission: DiscoveryPermission,
+      scope = actor,
+    ) {
+      const parsed = fixtureTitlePageInput.safeParse(raw);
+      if (!parsed.success) return null;
+      const { source, kind } = parsed.data;
+      const rev = await revision(actor, source, kind, permission);
+      return rev === null ? null : sessions.page(scope, rev, parsed.data);
+    },
+    preview: previewPageSelection,
     async prepareBatchItem(
       actor: string,
       choice: FixtureTitleBatchChoice,
-      permission: Parameters<typeof captureVisibility>[3],
+      permission: DiscoveryPermission,
+      scope = actor,
     ) {
       const stillVisible = await captureVisibility(
         actor,
@@ -58,7 +128,12 @@ export function createPrivateArrDraftAddition(
         permission,
       );
       if (stillVisible === null) return null;
-      const report = await individual.preview(actor, choice, permission);
+      const report = await previewPageSelection(
+        actor,
+        choice,
+        permission,
+        scope,
+      );
       if (report === null) return null;
       return { report, stillVisible };
     },

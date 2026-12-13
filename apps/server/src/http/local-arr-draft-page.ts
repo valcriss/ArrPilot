@@ -165,6 +165,11 @@ const disposableTitleCopy = {
     hint: "Métadonnées fictives, même pour les titres absents de la bibliothèque. Aucun service externe n’est interrogé.",
     phrase: "Titre de test à rechercher",
     year: "Année (facultative)",
+    format: "Par titre ou identifiant, par exemple tvdb:912 ou tmdb:913.",
+    previous: "Page précédente",
+    next: "Page suivante",
+    page: "Page",
+    expired: "Recherche expirée ou modifiée. Relance la recherche.",
     search: "Chercher le titre de test",
     choose: "Titre de test trouvé",
     review: "Prévisualiser ce titre",
@@ -179,6 +184,11 @@ const disposableTitleCopy = {
     hint: "Fictional metadata, even for titles outside the library. No external service is contacted.",
     phrase: "Test title to search",
     year: "Year (optional)",
+    format: "Search by title or identifier, e.g. tvdb:912 or tmdb:913.",
+    previous: "Previous page",
+    next: "Next page",
+    page: "Page",
+    expired: "Search expired or changed. Search again.",
     search: "Find test title",
     choose: "Observed test title",
     review: "Preview this title",
@@ -309,6 +319,7 @@ const disposableBatchCopy = {
     preview: "Prévisualiser les titres du lot",
     changed: "Titre modifié, relance la recherche.",
     conflict: "Identité du titre en conflit.",
+    expired: "Recherche expirée, sélectionne à nouveau le titre.",
     "not-visible": "Source non visible ou autorisation retirée.",
     rehearse: "Confirmer la simulation du lot",
     done: "Simulation du lot enregistrée.",
@@ -325,6 +336,7 @@ const disposableBatchCopy = {
     preview: "Preview titles in the batch",
     changed: "Title changed; search again.",
     conflict: "Conflicting title identity.",
+    expired: "Search expired; select the title again.",
     "not-visible": "Source not visible or permission withdrawn.",
     rehearse: "Confirm batch rehearsal",
     done: "Batch rehearsal recorded.",
@@ -1157,6 +1169,14 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   summary.setAttribute("role", "status");
   const check = document.createElement("p");
   check.setAttribute("role", "status");
+  const previous = document.createElement("button");
+  const next = document.createElement("button");
+  const pager = document.createElement("span");
+  previous.type = next.type = "button";
+  previous.textContent = cat.previous || "";
+  next.textContent = cat.next || "";
+  pager.setAttribute("role", "status");
+  let currentPage;
   let rows = [];
   let observedQuery;
   let revision = 0;
@@ -1165,6 +1185,10 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   const intent = discover ? makeFixtureIntentControls(source.kind, locale, clearCheck, copy.choose) : null;
   function sync() {
     button.disabled = query.value.trim().length < 2 || !year.validity.valid;
+    previous.hidden = next.hidden = !currentPage || currentPage.pages < 2;
+    previous.disabled = !currentPage || selection.disabled || currentPage.page <= 1;
+    next.disabled = !currentPage || selection.disabled || currentPage.page >= currentPage.pages;
+    pager.textContent = currentPage ? cat.page + " " + currentPage.page + "/" + currentPage.pages : "";
     choiceLabel.hidden = rows.length === 0;
     review.hidden = rows.length === 0;
     review.disabled = choices.value === "" || !getDestination();
@@ -1177,6 +1201,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     revision++;
     rows = [];
     observedQuery = undefined;
+    currentPage = undefined;
     choices.replaceChildren();
     summary.textContent = "";
     clearCheck();
@@ -1201,7 +1226,18 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       if (revision !== searchRevision) return;
       if (report.state !== "observed") throw new Error();
       observedQuery = term;
+      drawResults(report);
+    } catch {
+      if (revision === searchRevision) summary.textContent = cat.unavailable;
+    } finally {
+      selection.disabled = false;
+      sync();
+    }
+  });
+  function drawResults(report) {
       rows = discover ? report.candidates : report.rows;
+      currentPage = discover ? report : undefined;
+      choices.replaceChildren();
       const empty = document.createElement("option");
       empty.value = "";
       empty.textContent = copy.choose;
@@ -1217,13 +1253,35 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       const omitted = discover ? report.conflicting : report.unidentified;
       summary.textContent = (rows.length === 0 && !omitted ? cat.empty : "") +
         (omitted ? cat.omitted : "") + (report.truncated ? " " + cat.more : "");
+  }
+  async function goToPage(index) {
+    if (!currentPage || selection.disabled) return;
+    const searchId = currentPage.searchId;
+    const observed = revision;
+    selection.disabled = true;
+    clearCheck();
+    sync();
+    try {
+      const response = await request("titlePage", { ...source, searchId, page: index });
+      if (!selection.isConnected || revision !== observed) return;
+      if (!response.ok) throw new Error();
+      const page = await response.json();
+      if (revision !== observed) return;
+      if (page.state !== "observed") {
+        reset();
+        summary.textContent = cat[page.state] || cat.unavailable;
+        return;
+      }
+      drawResults(page);
     } catch {
-      if (revision === searchRevision) summary.textContent = cat.unavailable;
+      if (revision === observed) { reset(); summary.textContent = cat.unavailable; }
     } finally {
       selection.disabled = false;
       sync();
     }
-  });
+  }
+  previous.addEventListener("click", () => void goToPage(currentPage?.page - 1));
+  next.addEventListener("click", () => void goToPage(currentPage?.page + 1));
   function selectedInput() {
     const destination = getDestination();
     if (selection.disabled || review.disabled || !destination || !observedQuery) return null;
@@ -1235,7 +1293,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     return {
       ...destination,
       selected: rows[Number(choices.value)],
-      ...(discover ? { query: observedQuery, ...(requestedIntent ? { intent: requestedIntent } : {}) } : {}),
+      ...(discover ? { query: observedQuery, searchId: currentPage.searchId, ...(requestedIntent ? { intent: requestedIntent } : {}) } : {}),
     };
   }
   add?.addEventListener("click", () => {
@@ -1280,7 +1338,13 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   });
   panel.append(title, note, searchLabel);
   if (discover) panel.append(yearLabel);
-  panel.append(button, summary, choiceLabel);
+  panel.append(button, summary);
+  if (discover) {
+    const format = document.createElement("p");
+    format.textContent = cat.format;
+    panel.append(format, previous, pager, next);
+  }
+  panel.append(choiceLabel);
   if (intent) panel.append(intent.root);
   panel.append(review);
   if (add) panel.append(add);

@@ -4,9 +4,10 @@ import {
   fixtureTitleBatchTimeoutMs,
 } from "../application/fixture-title-discovery-batch.js";
 import {
-  fixtureTitleSearchInput,
-  fixtureTitlePreviewInput,
-} from "../application/fixture-title-discovery-preview.js";
+  fixtureTitlePagedSearchInput,
+  fixtureTitlePageInput,
+  fixtureTitleSessionPreviewInput,
+} from "../application/fixture-title-search-sessions.js";
 import {
   privateCatalogueSearchInput,
   privateCatalogueSelectionInput,
@@ -290,11 +291,15 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("titleSearch"),
-    input: fixtureTitleSearchInput,
+    input: fixtureTitlePagedSearchInput,
+  }),
+  z.strictObject({
+    kind: z.literal("titlePage"),
+    input: fixtureTitlePageInput,
   }),
   z.strictObject({
     kind: z.literal("titlePreview"),
-    input: fixtureTitlePreviewInput,
+    input: fixtureTitleSessionPreviewInput,
   }),
   z.strictObject({
     kind: z.literal("titleBatch"),
@@ -1631,9 +1636,15 @@ export function createLocalWebLoginRoutes(
                     input.value.input,
                     permission,
                   )) ?? null)
-                : operation === "titleSearch" || operation === "titlePreview"
+                : operation === "titleSearch" ||
+                    operation === "titlePreview" ||
+                    operation === "titlePage"
                   ? ((await privateDraftAddition.discovery?.[
-                      operation === "titleSearch" ? "search" : "preview"
+                      operation === "titleSearch"
+                        ? "search"
+                        : operation === "titlePage"
+                          ? "page"
+                          : "preview"
                     ](session.userId, input.value.input, permission)) ?? null)
                   : await privateDraftAddition[operation](
                       session.userId,
