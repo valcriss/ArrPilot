@@ -69,6 +69,42 @@ const candidate = media.extend({
   seasonNumber: ordinal.nullable(),
   episodeNumbers: z.array(ordinal).max(maxDemoDeclaredEpisodes).nullable(),
 });
+export const demoEpisodeReleaseReviewRequest = identity.extend({
+  sessionId: ticket,
+  candidateId: z.string().regex(demoCandidateId),
+  reviewRef: ticket,
+});
+const reviewRef = candidate.extend({ reviewRef: ticket });
+export const demoEpisodeReleaseReviewResult = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.enum(["unavailable", "expired"]) }),
+  z.strictObject({
+    status: z.literal("blocked"),
+    reason: z.enum([
+      "rejected",
+      "scope-broader",
+      "scope-unknown",
+      "decision-unverified",
+    ]),
+  }),
+  identity.extend({
+    status: z.literal("review"),
+    provenance: z.literal("synthetic-sonarr-release"),
+    scope: z.literal("exact-episode"),
+    effect: z.literal("none"),
+    nativeQueue: z.literal("not-checked"),
+    tvdbId: z.int().positive(),
+    candidateId: z.string().regex(demoCandidateId),
+    candidate,
+    potentialReplacement: z.boolean(),
+    existingFile: fileView.optional(),
+  }),
+]);
+export type DemoEpisodeReleaseReviewRequest = z.infer<
+  typeof demoEpisodeReleaseReviewRequest
+>;
+export type DemoEpisodeReleaseReviewResult = z.infer<
+  typeof demoEpisodeReleaseReviewResult
+>;
 const count = z.int().min(0).max(maxDemoCandidatesPerFilm);
 export const demoEpisodeReleaseResult = z.discriminatedUnion("status", [
   z.strictObject({ status: z.enum(["unavailable", "expired", "no-page"]) }),
@@ -89,7 +125,7 @@ export const demoEpisodeReleaseResult = z.discriminatedUnion("status", [
     }),
     hasNext: z.boolean(),
     existingFile: fileView.optional(),
-    candidates: z.array(candidate).max(maxDemoCandidatesPerFilm),
+    candidates: z.array(reviewRef).max(maxDemoCandidatesPerFilm),
   }),
 ]);
 
@@ -183,6 +219,7 @@ type Entry = {
   query: Omit<Request, "page" | "sessionId">;
   expires: number;
   observation: Snapshot | null;
+  reviews: Map<string, string>;
 };
 
 export function projectDemoEpisodeReleaseSnapshot(
@@ -239,7 +276,17 @@ const compatible = ({ match, decision }: Candidate) =>
 export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
   const entries = new Map<string, Entry>();
   const unavailable = { status: "unavailable" } as const;
-  return function read(
+  function sweep(now: number) {
+    for (const [id, entry] of entries) {
+      if (now >= entry.expires + 5 * 60_000) entries.delete(id);
+      else if (now >= entry.expires) {
+        entry.observation = null;
+        entry.reviews.clear();
+      }
+    }
+  }
+
+  function read(
     owner: string,
     request: Request,
     observed: Snapshot | null,
@@ -248,10 +295,7 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     const { sessionId, page, ...query } = request;
     const { source, seriesId, season, episode, filter, pageSize } = query;
     if (!owner || !Number.isFinite(now)) return unavailable;
-    for (const [id, entry] of entries) {
-      if (now >= entry.expires + 5 * 60_000) entries.delete(id);
-      else if (now >= entry.expires) entry.observation = null;
-    }
+    sweep(now);
     const identity = { source, seriesId, season, episode };
     const previous =
       sessionId === undefined ? undefined : entries.get(sessionId);
@@ -302,7 +346,18 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
         query,
         expires: now + demoCandidateTtlMs,
         observation: structuredClone(observed),
+        reviews: new Map(),
       });
+    const recorded = entries.get(id);
+    if (!recorded) return unavailable;
+    const visible = filtered.slice(offset, offset + pageSize).map((current) => {
+      let ref = recorded.reviews.get(current.id);
+      if (ref === undefined) {
+        ref = randomBytes(24).toString("base64url");
+        recorded.reviews.set(current.id, ref);
+      }
+      return { ...current, reviewRef: ref };
+    });
     return {
       ...identity,
       tvdbId: observed.tvdbId,
@@ -326,7 +381,79 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
       ...(observed.existingFile
         ? { existingFile: observed.existingFile.view }
         : {}),
-      candidates: filtered.slice(offset, offset + pageSize),
+      candidates: visible,
     };
-  };
+  }
+
+  function review(
+    owner: string,
+    request: DemoEpisodeReleaseReviewRequest,
+    observed: Snapshot | null,
+  ): DemoEpisodeReleaseReviewResult {
+    const now = clock();
+    if (!owner || !Number.isFinite(now)) return unavailable;
+    sweep(now);
+    const {
+      source,
+      seriesId,
+      season,
+      episode,
+      sessionId,
+      candidateId,
+      reviewRef: ref,
+    } = request;
+    const entry = entries.get(sessionId);
+    if (
+      !entry ||
+      entry.owner !== owner ||
+      entry.query.source !== source ||
+      entry.query.seriesId !== seriesId ||
+      entry.query.season !== season ||
+      entry.query.episode !== episode
+    )
+      return unavailable;
+    const identity = { source, seriesId, season, episode };
+    if (!observed || !isDeepStrictEqual(observed.identity, identity)) {
+      entries.delete(sessionId);
+      return unavailable;
+    }
+    if (entry.observation === null) return { status: "expired" };
+    if (!isDeepStrictEqual(entry.observation, observed)) {
+      entries.delete(sessionId);
+      return unavailable;
+    }
+    if (entry.reviews.get(candidateId) !== ref) return unavailable;
+    const selected = observed.candidates.find(({ id }) => id === candidateId);
+    if (!selected) return unavailable;
+    if (
+      selected.decision === "rejected" ||
+      selected.decision === "temporarily-rejected"
+    )
+      return { status: "blocked", reason: "rejected" };
+    if (selected.match !== "exact")
+      return {
+        status: "blocked",
+        reason:
+          selected.match === "broader" ? "scope-broader" : "scope-unknown",
+      };
+    if (selected.decision !== "approved")
+      return { status: "blocked", reason: "decision-unverified" };
+    return {
+      ...identity,
+      tvdbId: observed.tvdbId,
+      status: "review",
+      provenance: "synthetic-sonarr-release",
+      scope: "exact-episode",
+      effect: "none",
+      nativeQueue: "not-checked",
+      candidateId,
+      candidate: selected,
+      potentialReplacement: observed.existingFile !== undefined,
+      ...(observed.existingFile
+        ? { existingFile: observed.existingFile.view }
+        : {}),
+    };
+  }
+
+  return Object.assign(read, { review });
 }

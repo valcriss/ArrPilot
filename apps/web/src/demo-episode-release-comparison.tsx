@@ -8,6 +8,7 @@ import {
   demoFileSizeDelta,
   maxDemoCandidatesPerFilm,
   demoEpisodeReleasePagePath,
+  demoEpisodeReleaseReviewPath,
   demoFilmResolutions,
   demoReleaseSessionPattern,
   type DemoEpisodeCandidateScopes,
@@ -34,6 +35,7 @@ type File = {
 };
 type Row = {
   id: string;
+  reviewRef: string;
   kind: (typeof demoEpisodeScopeKinds)[number];
   match: (typeof demoEpisodeScopeMatches)[number];
   decision: (typeof demoCandidateDecisions)[number];
@@ -59,6 +61,23 @@ type Page = {
 };
 type View = Page | { status: "pending" | "unavailable" | "expired" } | null;
 const pageSize = 2;
+const reviewBlockReasons = [
+  "rejected",
+  "scope-broader",
+  "scope-unknown",
+  "decision-unverified",
+] as const;
+type Review =
+  | {
+      status: "review";
+      row: Row;
+      potentialReplacement: boolean;
+    }
+  | {
+      status: "blocked";
+      reason: (typeof reviewBlockReasons)[number];
+    }
+  | { status: "expired" | "unavailable" | "pending" };
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -134,6 +153,7 @@ function readPage(
   for (const raw of x.candidates as unknown[]) {
     const row = record(raw);
     const id = row?.id;
+    const ref = row?.reviewRef;
     const kind = demoEpisodeScopeKinds.find((v) => v === row?.kind);
     const match = demoEpisodeScopeMatches.find((v) => v === row?.match);
     const declared = scope.candidates?.find((item) => item.id === id);
@@ -141,6 +161,8 @@ function readPage(
       !row ||
       typeof id !== "string" ||
       !demoCandidateId.test(id) ||
+      typeof ref !== "string" ||
+      !demoReleaseSessionPattern.test(ref) ||
       !kind ||
       !match ||
       (scope.candidates !== undefined &&
@@ -193,6 +215,7 @@ function readPage(
     } else if (row.differences !== undefined) return { status: "unavailable" };
     candidates.push({
       id,
+      reviewRef: ref,
       kind,
       match,
       advertisedSizeBytes: size,
@@ -267,9 +290,19 @@ export function DemoEpisodeReleaseComparison({
   const [result, setResult] = useState<View>(null);
   const [filter, setFilter] = useState<Filter>("compatible");
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  const reviewPending = useRef<AbortController | null>(null);
+  const [recap, setRecap] = useState<Review | null>(null);
+  useEffect(
+    () => () => {
+      pending.current?.abort();
+      reviewPending.current?.abort();
+    },
+    [],
+  );
   async function load(mode: Filter, page: number, sessionId?: string) {
     pending.current?.abort();
+    reviewPending.current?.abort();
+    setRecap(null);
     const controller = new AbortController();
     pending.current = controller;
     setFilter(mode);
@@ -300,6 +333,74 @@ export function DemoEpisodeReleaseComparison({
         setResult(readPage(payload, scope, mode, page, sessionId));
     } catch {
       if (!controller.signal.aborted) setResult({ status: "unavailable" });
+    }
+  }
+
+  async function review(page: Page, row: Row) {
+    reviewPending.current?.abort();
+    const controller = new AbortController();
+    reviewPending.current = controller;
+    setRecap({ status: "pending" });
+    try {
+      const { source, seriesId, season, episode } = scope;
+      const response = await fetch(demoEpisodeReleaseReviewPath, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        signal: controller.signal,
+        body: JSON.stringify({
+          source,
+          seriesId,
+          season,
+          episode,
+          sessionId: page.sessionId,
+          candidateId: row.id,
+          reviewRef: row.reviewRef,
+        }),
+      });
+      if (!response.ok) throw new Error("Review unavailable");
+      const data = record(await response.json());
+      if (controller.signal.aborted) return;
+      if (data?.status === "expired") {
+        setRecap({ status: "expired" });
+        return;
+      }
+      if (data?.status === "blocked") {
+        const reason = reviewBlockReasons.find((item) => item === data.reason);
+        if (reason) {
+          setRecap({ status: "blocked", reason });
+          return;
+        }
+      }
+      const checked = record(data?.candidate);
+      if (
+        data?.status !== "review" ||
+        data.provenance !== "synthetic-sonarr-release" ||
+        data.effect !== "none" ||
+        data.nativeQueue !== "not-checked" ||
+        data.source !== source ||
+        data.seriesId !== seriesId ||
+        data.season !== season ||
+        data.episode !== episode ||
+        data.candidateId !== row.id ||
+        data.scope !== "exact-episode" ||
+        checked?.id !== row.id ||
+        checked.match !== "exact" ||
+        checked.decision !== "approved" ||
+        checked.resolution !== row.resolution ||
+        checked.customFormatScore !== row.customFormatScore ||
+        data.potentialReplacement !== (page.existingFile !== undefined)
+      )
+        throw new Error("Invalid review");
+      setRecap({
+        status: "review",
+        row,
+        potentialReplacement: data.potentialReplacement,
+      });
+    } catch {
+      if (!controller.signal.aborted) setRecap({ status: "unavailable" });
     }
   }
 
@@ -448,9 +549,55 @@ export function DemoEpisodeReleaseComparison({
                   {row.reasons?.map((reason) => (
                     <p key={reason}>{t(`demoFilmCandidateReason-${reason}`)}</p>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => void review(result, row)}
+                  >
+                    {t("demoEpisodeReviewButton", { title: row.id })}
+                  </button>
                 </li>
               ))}
             </ul>
+          )}
+          {recap && (
+            <section
+              aria-label={t("demoEpisodeReviewTitle")}
+              className="demo-source-filter"
+            >
+              {recap.status === "review" ? (
+                <div role="status">
+                  <strong>
+                    {t("demoEpisodeReviewReady", {
+                      title: recap.row.id,
+                      episode,
+                    })}
+                  </strong>
+                  <p>{t("demoEpisodeReviewNoAction")}</p>
+                  {recap.potentialReplacement && (
+                    <p>{t("demoEpisodeReviewReplacement")}</p>
+                  )}
+                </div>
+              ) : recap.status === "blocked" ? (
+                <p role="alert">
+                  {t(`demoEpisodeReviewBlocked-${recap.reason}`)}
+                </p>
+              ) : recap.status === "pending" ? (
+                <p role="status">{t("demoWorksLoading")}</p>
+              ) : (
+                <p role="alert">
+                  {t(
+                    recap.status === "expired"
+                      ? "demoEpisodeReviewExpired"
+                      : "demoEpisodeReviewUnavailable",
+                  )}
+                </p>
+              )}
+              {recap.status === "expired" || recap.status === "unavailable" ? (
+                <button type="button" onClick={() => void load(filter, 1)}>
+                  {t("demoEpisodeReviewRestart")}
+                </button>
+              ) : null}
+            </section>
           )}
           <p role="status">
             {t("demoReleasePageNumber", { value: result.number })}
