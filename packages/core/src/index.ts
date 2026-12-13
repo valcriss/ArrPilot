@@ -165,6 +165,8 @@ export {
   demoReleasePagePath,
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
+  demoEpisodeReleaseSimulationPath,
+  demoEpisodeReleaseReceiptPath,
   demoReleaseSessionPattern,
 } from "./demo-release-page.js";
 

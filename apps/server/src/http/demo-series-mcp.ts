@@ -1,6 +1,10 @@
 import {
   demoEpisodeReleaseRequest,
   demoEpisodeReleaseReviewRequest,
+  demoEpisodeReleaseReceiptRequest,
+  demoEpisodeReleaseReceiptResult,
+  type DemoEpisodeReleaseReceiptRequest,
+  type DemoEpisodeReleaseReceiptResult,
   demoEpisodeReleaseReviewResult,
   type DemoEpisodeReleaseReviewRequest,
   type DemoEpisodeReleaseReviewResult,
@@ -1085,6 +1089,9 @@ export function createDemoSeriesMcpHandler(
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
+    readEpisodeReleaseReceipt?: (
+      input: DemoEpisodeReleaseReceiptRequest,
+    ) => Promise<DemoEpisodeReleaseReceiptResult>;
     reviewEpisodeRelease?: (
       input: DemoEpisodeReleaseReviewRequest,
     ) => Promise<DemoEpisodeReleaseReviewResult>;
@@ -1814,6 +1821,31 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
+    const readEpisodeReleaseReceipt =
+      fixtureCapabilities?.readEpisodeReleaseReceipt;
+    if (readEpisodeReleaseReceipt)
+      server.registerTool(
+        "read_demo_episode_release_receipt",
+        {
+          description:
+            "Read a prior fictional confirmation receipt for this account, exact episode and request ID. Never creates a receipt, queues anything or writes to Arr.",
+          inputSchema: demoEpisodeReleaseReceiptRequest,
+          outputSchema: demoEpisodeReleaseReceiptResult,
+          annotations: {
+            readOnlyHint: true,
+            idempotentHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readEpisodeReleaseReceipt(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
     const reviewEpisodeRelease = fixtureCapabilities?.reviewEpisodeRelease;
     if (reviewEpisodeRelease)
       server.registerTool(

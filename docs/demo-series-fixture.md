@@ -158,3 +158,13 @@ source ou pour un autre épisode ne l’affecte pas. Un refus, une panne ou
 une page incomplète rendent la file invérifiable, même si aucun transfert
 n’apparaît sur la page reçue. Le passage de la vérification ne dit rien
 sur l’historique, un client de téléchargement ou une instance réelle.
+
+Depuis un récapitulatif valable, le Web peut confirmer une **simulation
+uniquement**. Aucun transfert, ajout, changement de surveillance ou
+demande Sonarr n’est effectué. Le reçu temporaire est conservé dix minutes
+en mémoire, pour le même compte, la même source et le même épisode. Le
+bouton « Retrouver le reçu » et l’outil MCP en lecture seule
+`read_demo_episode_release_receipt` utilisent le même identifiant de
+demande (`requestId`), avec source, série, saison et épisode. Si la réponse
+de la simulation a été perdue, un nouvel essai avec ce même identifiant
+retourne le même reçu au lieu d’en créer un autre.

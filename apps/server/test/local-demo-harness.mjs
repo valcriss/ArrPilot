@@ -1277,50 +1277,67 @@ async function serveFixture({
         input,
         (await observeEpisodeRelease(userId, input)).report,
       );
+    const fixtureQueueReader =
+      (observed, stillSignedIn = async () => true) =>
+      async (target) => {
+        if (!(await observed.stillCurrent()) || !(await stillSignedIn()))
+          return null;
+        const mode = episodeReviewQueueMode;
+        const queueRevision = episodeReviewQueueRevision;
+        const activeSource =
+          mode === "active-main"
+            ? "sonarr-main"
+            : mode === "active-east"
+              ? "sonarr-east"
+              : null;
+        const transfer =
+          target.source === activeSource
+            ? activeSource === "sonarr-main"
+              ? { seriesId: 23, episodeId: 2300102 }
+              : { seriesId: 21, episodeId: 2100106 }
+            : undefined;
+        const queue = await readDemoFixtureQueue(
+          { id: target.source, kind: "sonarr" },
+          {
+            unavailable:
+              mode === "unavailable" ||
+              (healthScenario === "failure" && target.source === "sonarr-east"),
+            incomplete: mode === "incomplete",
+            activeEpisode: transfer,
+          },
+        );
+        if (!(await observed.stillCurrent()) || !(await stillSignedIn()))
+          return null;
+        // Don't accept a response from an earlier queue revision.
+        if (queueRevision !== episodeReviewQueueRevision) return "unavailable";
+        return classifyDemoEpisodeReviewQueue(
+          queue,
+          target.seriesId,
+          target.nativeEpisodeId,
+        );
+      };
     const reviewEpisodeRelease = async (userId, input) => {
       const observed = await observeEpisodeRelease(userId, input);
       return episodeReleasePages.review(
         userId,
         input,
         observed.report,
-        async (target) => {
-          if (!(await observed.stillCurrent())) return null;
-          const mode = episodeReviewQueueMode;
-          const queueRevision = episodeReviewQueueRevision;
-          const activeSource =
-            mode === "active-main"
-              ? "sonarr-main"
-              : mode === "active-east"
-                ? "sonarr-east"
-                : null;
-          const transfer =
-            target.source === activeSource
-              ? activeSource === "sonarr-main"
-                ? { seriesId: 23, episodeId: 2300102 }
-                : { seriesId: 21, episodeId: 2100106 }
-              : undefined;
-          const queue = await readDemoFixtureQueue(
-            { id: target.source, kind: "sonarr" },
-            {
-              unavailable:
-                mode === "unavailable" ||
-                (healthScenario === "failure" &&
-                  target.source === "sonarr-east"),
-              incomplete: mode === "incomplete",
-              activeEpisode: transfer,
-            },
-          );
-          if (!(await observed.stillCurrent())) return null;
-          // Don't accept a response from an earlier queue revision.
-          if (queueRevision !== episodeReviewQueueRevision)
-            return "unavailable";
-          return classifyDemoEpisodeReviewQueue(
-            queue,
-            target.seriesId,
-            target.nativeEpisodeId,
-          );
-        },
+        fixtureQueueReader(observed),
       );
+    };
+    const simulateEpisodeRelease = async (userId, input, stillSignedIn) => {
+      const observed = await observeEpisodeRelease(userId, input);
+      if (!(await stillSignedIn())) return { status: "unavailable" };
+      return episodeReleasePages.simulate(
+        userId,
+        input,
+        observed.report,
+        fixtureQueueReader(observed, stillSignedIn),
+      );
+    };
+    const readEpisodeReleaseReceipt = async (userId, input) => {
+      const observed = await observeEpisodeRelease(userId, input);
+      return episodeReleasePages.readReceipt(userId, input, observed.report);
     };
     let refreshing = false;
     const fixtureHealth = {
@@ -1691,6 +1708,8 @@ async function serveFixture({
                     readEpisodeReleasePage(userId, input),
                   reviewEpisodeRelease: (input) =>
                     reviewEpisodeRelease(userId, input),
+                  readEpisodeReleaseReceipt: (input) =>
+                    readEpisodeReleaseReceipt(userId, input),
                 }
               : {}),
             ...(!dualHttpsPublication &&
@@ -1877,7 +1896,12 @@ async function serveFixture({
       readMissingEpisodes,
       ...(compareCopies ? { readReleasePage } : {}),
       ...(episodeCandidates
-        ? { readEpisodeReleasePage, reviewEpisodeRelease }
+        ? {
+            readEpisodeReleasePage,
+            reviewEpisodeRelease,
+            simulateEpisodeRelease,
+            readEpisodeReleaseReceipt,
+          }
         : {}),
       ...(calendar
         ? {
