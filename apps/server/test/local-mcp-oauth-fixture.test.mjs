@@ -23,7 +23,17 @@ import {
 } from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
-import { createLocalMcpOAuthAccountView } from "../dist/application/local-mcp-oauth-account-library.js";
+import {
+  createLocalMcpOAuthAccountView,
+  createLocalMcpOAuthReadBinding,
+} from "../dist/application/local-mcp-oauth-account-library.js";
+import {
+  createLocalMcpOAuthAdditionOptions,
+  createLocalMcpOAuthAdditionPreview,
+} from "../dist/application/local-mcp-oauth-addition-preview.js";
+import { createFixtureAdditionBatchPreview } from "../dist/application/fixture-addition-batch.js";
+import { createFixtureAdditionPreview } from "../dist/application/fixture-addition-preview.js";
+import { localArrDraftApiPath } from "../dist/http/local-arr-draft-page.js";
 import { fixture } from "./bootstrap-fixture.mjs";
 import { readDemoSeries } from "../dist/application/demo-series.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
@@ -475,6 +485,69 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     const current = await lease.readArrReadScope(id);
     return current === null ? null : new Set(current);
   };
+  const references = new Map([
+    [
+      sonarrId,
+      {
+        source: sonarrId,
+        kind: "sonarr",
+        profiles: { state: "available", rows: [{ id: 11, name: "Séries HD" }] },
+        folders: {
+          state: "available",
+          rows: [{ id: 21, path: "/demo/series" }],
+        },
+      },
+    ],
+    [
+      radarrId,
+      {
+        source: radarrId,
+        kind: "radarr",
+        profiles: { state: "available", rows: [{ id: 12, name: "Films HD" }] },
+        folders: {
+          state: "available",
+          rows: [{ id: 22, path: "/demo/films" }],
+        },
+      },
+    ],
+  ]);
+  let additionReads = [];
+  let duringAddition = null;
+  let additionActionCount = 0;
+  async function loadAdditionFacts(subject, source, permit) {
+    if (!(await permit())) return null;
+    const refs = references.get(source);
+    if (!refs) return null;
+    additionReads.push([subject, source]);
+    if (duringAddition) await duringAddition(source);
+    if (
+      (source === sonarrId && sonarrUnavailable) ||
+      (source === radarrId && radarrUnavailable)
+    )
+      return null;
+    return {
+      references: refs,
+      registration: {
+        source,
+        kind: refs.kind,
+        rows: [{ nativeId: 77, canonicalId: 401 }],
+      },
+    };
+  }
+  async function prepareAddition(subject, choice, permit) {
+    const preview = createFixtureAdditionPreview((account, source) =>
+      loadAdditionFacts(account, source, permit),
+    );
+    const value = await preview(subject, choice);
+    return value === null ? null : () => value;
+  }
+  const webMayReadAddition = async (id, source) =>
+    (await scoped(id))?.has(source) === true;
+  const webPreviewBatch = createFixtureAdditionBatchPreview(
+    (id, choice) =>
+      prepareAddition(id, choice, () => webMayReadAddition(id, choice.source)),
+    (id, choice) => webMayReadAddition(id, choice.source),
+  );
   const durable = openLocalOAuthGrantsFixture((dispose) => t.after(dispose));
   const consents = createLocalFixtureOAuthGrants(scoped, durable.store);
   const pending = createLocalFixtureConsentRequests({ readScope: scoped });
@@ -502,6 +575,14 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     readMissingEpisodes: async (user) =>
       (await readLibrary(user))?.missingEpisodes ?? null,
     readCalendar: async (user) => (await readLibrary(user))?.calendar ?? null,
+    previewFixtureAdditionBatch: webPreviewBatch,
+    drafts: {
+      list: async () => ({ items: [], truncated: false }),
+      create: async () => {
+        additionActionCount++;
+        throw new Error("This preview fixture cannot create a draft");
+      },
+    },
     oauthGrants: consents,
     oauthConsent: pending,
   });
@@ -702,6 +783,14 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       extra: { accountId: grantToken.accountId, consentId: grantToken.grantId },
     };
   }
+  const consentAccess = {
+    readConsent: async (id) => consents.read(id),
+    revalidate: async ({ token }) => resolve(token),
+  };
+  const fixtureAccess = {
+    bind: createLocalMcpOAuthReadBinding(consentAccess),
+    getScope: scoped,
+  };
   catalogue = createLocalMcpOAuthCatalogue({
     resourceOrigin,
     issuer,
@@ -718,8 +807,18 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     },
     readAccountView: createLocalMcpOAuthAccountView({
       readLibrary,
-      readConsent: async (id) => consents.read(id),
-      revalidate: async ({ token }) => resolve(token),
+      ...consentAccess,
+    }),
+    readAdditionOptions: createLocalMcpOAuthAdditionOptions({
+      ...fixtureAccess,
+      readReferences: async (id, { source, kind }, permit) =>
+        references.get(source)?.kind === kind
+          ? (await loadAdditionFacts(id, source, permit))?.references
+          : null,
+    }),
+    previewAdditionBatch: createLocalMcpOAuthAdditionPreview({
+      ...fixtureAccess,
+      prepare: prepareAddition,
     }),
   });
   t.after(() => catalogue.close());
@@ -926,9 +1025,11 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     [
       "get_demo_calendar",
       "get_demo_calendar_statistics",
+      "list_demo_addition_options",
       "list_demo_library_sources",
       "list_demo_missing_episodes",
       "list_demo_missing_films",
+      "preview_demo_source_addition_batch",
       "search_demo_library",
     ],
   );
@@ -1388,6 +1489,173 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.equal((await rejected.json()).error, "invalid_grant");
   assert.deepEqual((await webGrants(accountId)).grants, []);
   assert.deepEqual(await read(clientB), expectedB);
+  // A new explicit consent permits the whole mixed preview. The earlier
+  // one-source consent never inherited the new Web grant.
+  const mixedAuthorization = await issue((handle) =>
+    webDecision(
+      accountId,
+      { kind: "approve", sources: [sonarrId, radarrId] },
+      handle,
+    ),
+  );
+  const mixedExchange = await redeem(mixedAuthorization);
+  assert.equal(mixedExchange.status, 200);
+  const mixedToken = (await mixedExchange.json()).access_token;
+  const mixedClient = new Client({ name: clientId, version: "1.0.0" });
+  clients.push(mixedClient);
+  await mixedClient.connect(
+    new StreamableHTTPClientTransport(resource, {
+      authProvider: { token: async () => mixedToken },
+    }),
+  );
+  const optionCall = (agent, source, kind) =>
+    agent.callTool({
+      name: "list_demo_addition_options",
+      arguments: { source, kind },
+    });
+  const previewCall = (agent, items) =>
+    agent.callTool({
+      name: "preview_demo_source_addition_batch",
+      arguments: { items },
+    });
+  const seriesOptions = (await optionCall(mixedClient, sonarrId, "sonarr"))
+    .structuredContent;
+  const movieOptions = (await optionCall(mixedClient, radarrId, "radarr"))
+    .structuredContent;
+  for (const catalogue of [seriesOptions, movieOptions]) {
+    assert.equal(catalogue.state, "observed");
+    assert.equal(catalogue.candidates.length, 2);
+    assert.equal(catalogue.candidates[0].title, catalogue.candidates[1].title);
+    assert.notEqual(catalogue.candidates[0].year, catalogue.candidates[1].year);
+  }
+  const pick = (options, year, intent) => {
+    const { id, service } = options.candidates.find((row) => row.year === year);
+    return {
+      source: options.source,
+      kind: options.kind,
+      profile: options.profiles.rows[0],
+      folder: options.folders.rows[0],
+      candidate: { id, service },
+      intent,
+    };
+  };
+  const seasonChoice = pick(seriesOptions, 2026, {
+    kind: "sonarr",
+    mode: "monitor-only",
+    seasons: { mode: "latest", count: 2, includeSpecials: false },
+    futureSeasons: false,
+  });
+  const existingMovie = pick(movieOptions, 2025, {
+    kind: "radarr",
+    mode: "monitor-and-search",
+  });
+  assert.equal(existingMovie.candidate.id, 401);
+  assert.equal(seasonChoice.candidate.id, 402);
+  assert.deepEqual(
+    seriesOptions.candidates.find(({ id }) => id === 402).testSeasons,
+    [0, 1, 3, 5],
+  );
+
+  const cookie = (user) => ({
+    cookie: "arrpilot-dev-session=" + webTokens.get(user),
+  });
+  async function fetchWebPreview(user, items) {
+    const setup = await fetch(webOrigin + localArrDraftApiPath, {
+      headers: cookie(user),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(setup.status, 200);
+    const { csrf } = await setup.json();
+    const response = await fetch(
+      webOrigin + localArrDraftApiPath + "/addition-batch-preview",
+      {
+        method: "POST",
+        headers: {
+          ...cookie(user),
+          Origin: webOrigin,
+          "X-ArrPilot-Csrf": csrf,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ items }),
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const selection = [seasonChoice, existingMovie];
+  const preview = (await previewCall(mixedClient, selection)).structuredContent;
+  assert.equal(preview.mode, "preview-only");
+  assert.deepEqual(preview, await fetchWebPreview(accountId, selection));
+  assert.deepEqual(preview.items[0].report.intent.numbers, [3, 5]);
+  assert.equal(preview.items[0].report.intent.futureSeasons, false);
+  assert.deepEqual(preview.items[1].report.registration, {
+    state: "existing",
+    nativeId: 77,
+  });
+  assert.equal(preview.items[1].report.intent.state, "existing-unchanged");
+
+  const stale = {
+    ...seasonChoice,
+    profile: { ...seasonChoice.profile, name: "Ancien" },
+  };
+  const stalePreview = (await previewCall(mixedClient, [stale]))
+    .structuredContent;
+  assert.equal(
+    stalePreview.items[0].report.destination.profile.state,
+    "changed",
+  );
+  assert.equal(
+    stalePreview.items[0].report.intent.state,
+    "destination-unconfirmed",
+  );
+  const duplicate = (
+    await previewCall(mixedClient, [...selection, seasonChoice])
+  ).structuredContent;
+  assert.deepEqual(
+    duplicate.items.map(({ state }) => state),
+    ["duplicate", "preview", "duplicate"],
+  );
+  additionReads = [];
+  assert.equal((await optionCall(clientB, sonarrId, "sonarr")).isError, true);
+  const narrow = (await previewCall(clientB, selection)).structuredContent;
+  assert.deepEqual(narrow.items[0], { ordinal: 1, state: "unavailable" });
+  assert.deepEqual(narrow.items[1], preview.items[1]);
+  assert.deepEqual(additionReads, [[secondAccountId, radarrId]]);
+  assert.deepEqual(
+    (await previewCall(clientB, [existingMovie])).structuredContent,
+    await fetchWebPreview(secondAccountId, [existingMovie]),
+  );
+
+  radarrUnavailable = true;
+  assert.deepEqual(
+    (await optionCall(mixedClient, radarrId, "radarr")).structuredContent,
+    { source: radarrId, kind: "radarr", state: "unavailable" },
+  );
+  const partial = (await previewCall(mixedClient, selection)).structuredContent;
+  assert.equal(partial.items[0].state, "preview");
+  assert.deepEqual(partial.items[1], { ordinal: 2, state: "unavailable" });
+  assert.deepEqual(partial, await fetchWebPreview(accountId, selection));
+  radarrUnavailable = false;
+
+  duringAddition = (source) => {
+    if (source !== radarrId) return;
+    duringAddition = null;
+    changeSource("remove", sonarrId);
+  };
+  const changed = (await previewCall(mixedClient, selection)).structuredContent;
+  assert.deepEqual(changed.items[0], { ordinal: 1, state: "unavailable" });
+  assert.equal(changed.items[1].state, "preview");
+  assert.equal(
+    (await optionCall(mixedClient, sonarrId, "sonarr")).isError,
+    true,
+  );
+  assert.deepEqual(
+    (await previewCall(clientB, selection)).structuredContent,
+    narrow,
+  );
+  assert.equal(additionActionCount, 0);
+
   withDb((db) =>
     db
       .prepare("UPDATE user_accounts SET is_active = 0 WHERE id = ?")

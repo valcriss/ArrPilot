@@ -978,8 +978,9 @@ Le client du SDK MCP découvre le fournisseur à partir de la réponse
 d’authentification, obtient un jeton court par Authorization Code avec PKCE
 S256, vérifie l’émetteur du retour et ne voit que des outils de lecture :
 `list_demo_library_sources`, `search_demo_library`, `list_demo_missing_films`,
-`list_demo_missing_episodes`, `get_demo_calendar` et
-`get_demo_calendar_statistics`. Deux clients de test lisent les mêmes catalogues
+`list_demo_missing_episodes`, `get_demo_calendar`,
+`get_demo_calendar_statistics`, `list_demo_addition_options` et
+`preview_demo_source_addition_batch`. Deux clients de test lisent les mêmes catalogues
 fictifs que le Web, chacun avec son compte et sa session séparée. Le MCP
 applique à la fois les sources approuvées lors du consentement et les droits
 courants du compte dans la base SQLite jetable. Une nouvelle source autorisée
@@ -1069,3 +1070,18 @@ correspond à aucun filtre de dates. Les statistiques utilisent exactement
 le même périmètre : une panne donne un total inconnu pour cette source,
 pas zéro. Le banc ne propose ni abonnement iCal, ni notifications, ni
 planification par OAuth.
+
+Pour préparer plusieurs ajouts fictifs, le client SDK du banc OAuth utilise
+`list_demo_addition_options` pour la source Sonarr ou Radarr choisie. Il peut
+distinguer les homonymes par année et identifiant, voir les saisons de test
+et choisir un profil et un dossier racine de cette source. Il transmet ses
+choix explicites à `preview_demo_source_addition_batch` (huit titres maximum).
+L’aperçu ne bascule pas sur une autre source si un dossier a changé ou
+qu’une instance est indisponible. Un film déjà présent n’est pas modifié ;
+les saisons proposées ne promettent ni diffusion ni téléchargement.
+
+Le banc compare l’aperçu groupé du Web à celui du MCP. Seules les sources
+encore accessibles et approuvées par le compte peuvent livrer des données au
+MCP. Une révocation pendant le lot retire les lignes de cette source sans
+masquer les autres. Le MCP expose une simulation de lecture, ni une recherche
+externe, ni une opération d’ajout ou de téléchargement.
