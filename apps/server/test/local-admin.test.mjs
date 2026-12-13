@@ -81,6 +81,42 @@ test("help and invalid arguments never print supplied values; path validation fa
   assert.doesNotMatch(c.err.join(""), /fixture-extra|fixture-private-relative/);
 });
 
+test("deployment settings review works without an interactive terminal and redacts input", async () => {
+  const c = consoleCapture(false);
+  const marker = "fixture-input-do-not-print";
+  assert.equal(
+    await runLocalAdmin(
+      ["review-deployment"],
+      {
+        ARRPILOT_PUBLIC_URL: "http://" + marker,
+      },
+      c.io,
+    ),
+    3,
+  );
+  assert.equal(JSON.parse(c.out[0]).checks.publicOrigin, "invalid");
+  assert.doesNotMatch(c.out[0], new RegExp(marker));
+  c.out.length = 0;
+  assert.equal(
+    await runLocalAdmin(
+      ["review-deployment"],
+      {
+        ARRPILOT_PUBLIC_URL: "https://arrpilot.example.invalid",
+        ARRPILOT_ENCRYPTION_KEY: "ab".repeat(32),
+        ARRPILOT_SESSION_SECRET: "cd".repeat(32),
+      },
+      c.io,
+    ),
+    0,
+  );
+  assert.equal(JSON.parse(c.out[0]).readiness, "not-assessed");
+  assert.equal(c.err.length, 0);
+  assert.doesNotMatch(
+    c.out[0],
+    /arrpilot\.example\.invalid|(?:ab){32}|(?:cd){32}/u,
+  );
+});
+
 test("compiled CLI refuses piped stdout without changing the pending proof", async (t) => {
   const { env, digest } = await fixture(t);
   const entry = fileURLToPath(
