@@ -877,7 +877,23 @@ test("the opt-in publication transport only accepts session-bound fixture action
     expect((await read()).status).toBe(401);
     active = true;
     const draftId = "arr-12345678-1000-1000-1000-123456789abc";
+    const choice = {
+      source: "radarr-test",
+      kind: "radarr" as const,
+      profile: { id: 11, name: "HD" },
+      folder: { id: 31, path: "/demo/radarr" },
+    };
+    const confirmed = {
+      source: choice.source,
+      kind: choice.kind,
+      state: "confirmed" as const,
+      profile: { state: "confirmed" as const, value: choice.profile },
+      folder: { state: "confirmed" as const, value: choice.folder },
+    };
     const member = {
+      previewDestination: vi.fn(
+        async (): Promise<typeof confirmed | null> => confirmed,
+      ),
       draftId,
       validate: vi.fn(
         async () => ({ state: "validated", sourceId: "radarr-test" }) as const,
@@ -938,6 +954,46 @@ test("the opt-in publication transport only accepts session-bound fixture action
       folders: { state: "unavailable" },
     });
     expect(member.readReferences).toHaveBeenCalledExactlyOnceWith("fixture");
+    const destination = root + "/" + draftId + "/destination-preview";
+    const { csrf: currentCsrf } = await (
+      await fetch(root, { headers: credential })
+    ).json();
+    const check = (body: unknown, csrf = currentCsrf, requestOrigin = origin) =>
+      fetch(destination, {
+        method: "POST",
+        headers: {
+          ...credential,
+          origin: requestOrigin,
+          "content-type": "application/json",
+          "x-arrpilot-csrf": csrf,
+        },
+        body: JSON.stringify(body),
+      });
+    expect((await fetch(destination, { headers: credential })).status).toBe(
+      404,
+    );
+    expect((await fetch(destination, { method: "POST" })).status).toBe(401);
+    expect((await check(choice, "wrong")).status).toBe(403);
+    expect(
+      (await check(choice, currentCsrf, "http://example.invalid")).status,
+    ).toBe(403);
+    expect((await check({ ...choice, unexpected: true })).status).toBe(400);
+    expect(member.previewDestination).not.toHaveBeenCalled();
+    const response = await check(choice);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toStrictEqual(confirmed);
+    expect(member.previewDestination).toHaveBeenCalledExactlyOnceWith(
+      "fixture",
+      choice,
+    );
+    member.previewDestination.mockResolvedValueOnce(null);
+    expect((await check(choice)).status).toBe(404);
+    member.previewDestination.mockImplementationOnce(async () => {
+      active = false;
+      return confirmed;
+    });
+    expect((await check(choice)).status).toBe(401);
+    active = true;
     expect((await read()).status).toBe(404);
   } finally {
     server.closeAllConnections();

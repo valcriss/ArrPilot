@@ -59,6 +59,7 @@ import {
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 
 import { createIsolatedArrPublicationGroup } from "../dist/application/isolated-arr-publication-group.js";
+import { createFixtureDestinationPreview } from "../dist/application/fixture-destination-preview.js";
 import { createIsolatedArrPublication } from "../dist/application/isolated-arr-publication.js";
 import { openIsolatedArrPublicationStore } from "./isolated-arr-publication-store.mjs";
 
@@ -518,6 +519,19 @@ async function serveFixture({
         readFixture: preview.publication.readFixture,
         readFixtureReferences: exactFixture?.readReferences,
       });
+      const readReferences = async (subject) => {
+        try {
+          const before = generation();
+          const report = await publication.readReferences(subject);
+          return before === generation() ? report : null;
+        } catch {
+          return null;
+        }
+      };
+      const previewDestination = createFixtureDestinationPreview(
+        (subject, source) =>
+          source === sourceId ? readReferences(subject) : Promise.resolve(null),
+      );
       return {
         draftId,
         sourceId,
@@ -527,15 +541,11 @@ async function serveFixture({
         generation,
         ...(exactFixture && dualHttpsPublication
           ? {
-              readReferences: async (subject) => {
-                try {
-                  const before = generation();
-                  const report = await publication.readReferences(subject);
-                  return before === generation() ? report : null;
-                } catch {
-                  return null;
-                }
-              },
+              readReferences,
+              previewDestination: (subject, choice) =>
+                choice.kind === kind
+                  ? previewDestination(subject, choice)
+                  : Promise.resolve(null),
             }
           : {}),
         validate: (actor) => preview.validate(actor, draftId),
@@ -1150,6 +1160,7 @@ async function serveFixture({
         for (const scenario of [
           "normal",
           "roots-empty",
+          "profile-renamed",
           "profiles-refused",
           "roots-refused",
         ]) {
@@ -1300,6 +1311,11 @@ async function serveFixture({
                     members
                       .find((member) => member.sourceId === source)
                       ?.readReferences?.(userId) ?? null,
+                  previewFixtureDestination: (choice) =>
+                    members
+                      .find((member) => member.sourceId === choice.source)
+                      ?.previewDestination?.(userId, choice) ??
+                    Promise.resolve(null),
                 }
               : {}),
             readMonitoringHistory: () => access.monitoringHistoryFor(userId),

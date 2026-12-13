@@ -60,6 +60,13 @@ const referenceCopy = {
     unavailable: "Lecture indisponible.",
     hidden: "Source non ajoutée ou accès indisponible.",
     loading: "Lecture en cours…",
+    choose: "Choisir…",
+    preview: "Vérifier cette destination",
+    confirmed: "Référence confirmée.",
+    changed: "Référence modifiée depuis la lecture.",
+    missing: "Référence absente.",
+    "needs-review": "Choix à revoir.",
+    notice: "Aperçu de test uniquement, aucun réglage enregistré.",
   },
   en: {
     title: "Test destination references",
@@ -70,6 +77,13 @@ const referenceCopy = {
     unavailable: "Read unavailable.",
     hidden: "Source not added or access unavailable.",
     loading: "Reading…",
+    choose: "Select…",
+    preview: "Check this destination",
+    confirmed: "Reference confirmed.",
+    changed: "Reference changed since it was read.",
+    missing: "Reference not found.",
+    "needs-review": "Review your selection.",
+    notice: "Test preview only. No settings are saved.",
   },
 };
 
@@ -587,7 +601,7 @@ function attachFixtureReferences(row, path) {
     button.disabled = true;
     results.textContent = copy.loading;
     try {
-      const response = await fetch(path, { cache: "no-store" });
+      const response = await fetch(path + "/destination-references", { cache: "no-store" });
       if (!response.ok) {
         results.textContent = copy.hidden;
         return;
@@ -614,6 +628,86 @@ function attachFixtureReferences(row, path) {
         container.append(heading, list);
         results.append(container);
       }
+
+      if (!report.profiles?.rows?.length || !report.folders?.rows?.length) return;
+      const selection = document.createElement("fieldset");
+      selection.className = "fixture-destination";
+      const legend = document.createElement("legend");
+      legend.textContent = copy.preview;
+      const note = document.createElement("p");
+      note.textContent = copy.notice;
+      selection.append(legend, note);
+      function addPicker(group, field) {
+        const label = document.createElement("label");
+        label.textContent = copy[group] + " ";
+        const select = document.createElement("select");
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = copy.choose;
+        select.append(placeholder);
+        report[group].rows.forEach((value, index) => {
+          const option = document.createElement("option");
+          option.value = String(index);
+          option.textContent = value[field];
+          select.append(option);
+        });
+        select.value = "";
+        label.append(select);
+        selection.append(label);
+        return select;
+      }
+      const profile = addPicker("profiles", "name");
+      const folder = addPicker("folders", "path");
+      const preview = document.createElement("button");
+      preview.type = "button";
+      preview.textContent = copy.preview;
+      preview.disabled = true;
+      const output = document.createElement("p");
+      output.setAttribute("role", "status");
+      function selectionChanged() {
+        output.textContent = "";
+        preview.disabled = profile.value === "" || folder.value === "";
+      }
+      profile.addEventListener("change", selectionChanged);
+      folder.addEventListener("change", selectionChanged);
+      preview.addEventListener("click", async () => {
+        if (preview.disabled) return;
+        const chosen = {
+          source: report.source,
+          kind: report.kind,
+          profile: report.profiles.rows[Number(profile.value)],
+          folder: report.folders.rows[Number(folder.value)],
+        };
+        selection.disabled = true;
+        preview.disabled = true;
+        output.textContent = copy.loading;
+        try {
+          const response = await fetch(path + "/destination-preview", {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+            body: JSON.stringify(chosen),
+          });
+          if (!selection.isConnected) return;
+          if (!response.ok) {
+            results.textContent = copy.hidden;
+            return;
+          }
+          const check = await response.json();
+          if (!selection.isConnected) return;
+          output.textContent =
+            (check.state === "needs-review" ? copy["needs-review"] + " " : "") +
+            copy.profiles + " : " + copy[check.profile.state] + " " +
+            copy.folders + " : " + copy[check.folder.state];
+        } catch {
+          output.textContent = copy.unavailable;
+        } finally {
+          selection.disabled = false;
+          preview.disabled = false;
+        }
+      });
+      selection.append(preview, output);
+      results.append(selection);
     } catch {
       results.textContent = copy.unavailable;
     } finally {
@@ -670,7 +764,7 @@ async function load() {
       attachFixtureLibraryPreview(row, fixturePath + "/library-preview");
       attachFixturePublication(row, fixturePath + "/library-publication");
       if (payload.fixtureReferenceMemberIds?.includes(item.id))
-        attachFixtureReferences(row, fixturePath + "/destination-references");
+        attachFixtureReferences(row, fixturePath);
     }
     if (payload.canCheckDemoReadiness) {
       const controls = document.createElement("div");
@@ -848,6 +942,7 @@ input, select { box-sizing: border-box; width: 100%; margin: .25rem 0 1rem; }
 input, select, button { font: inherit; padding: .5rem; }
 li { overflow-wrap: anywhere; margin: .4rem 0; }
 .draft-next-step { margin: .4rem 0; }
+.fixture-destination { min-inline-size: 0; margin: .5rem 0; }
 `;
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("base64");
