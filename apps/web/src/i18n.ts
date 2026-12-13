@@ -23,6 +23,10 @@ export type Copy = (
   key: Message,
   options?: {
     count?: number;
+    compatible?: number;
+    rejected?: number;
+    broader?: number;
+    unconfirmed?: number;
     value?: number;
     title?: string;
     year?: number;

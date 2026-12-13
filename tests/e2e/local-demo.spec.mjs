@@ -4065,7 +4065,27 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const demo = JSON.parse(ready.value);
     const path = demo.url + "/api/v1/demo/library/missing-episodes";
     expect((await request.get(path)).status()).toBe(401);
-    async function readMcp(token = demo.fixtureMcpToken) {
+    const episodePageUrl = demo.url + "/api/v1/demo/episode-release-page";
+    const episodeTool = "read_demo_episode_release_page";
+    const target = {
+      source: "sonarr-main",
+      seriesId: 23,
+      season: 1,
+      episode: 2,
+    };
+    expect(
+      (
+        await request.post(episodePageUrl, {
+          headers: { Origin: demo.url },
+          data: target,
+        })
+      ).status(),
+    ).toBe(401);
+    async function readMcp(
+      token = demo.fixtureMcpToken,
+      name = "list_demo_missing_episodes",
+      args = {},
+    ) {
       const response = await request.post(demo.mcpUrl, {
         headers: {
           Accept: accept,
@@ -4076,7 +4096,7 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "list_demo_missing_episodes", arguments: {} },
+          params: { name, arguments: args },
         },
       });
       expect(response.status()).toBe(200);
@@ -4144,6 +4164,105 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const limited = await readMcp(demo.fixtureObserver.mcpToken);
     expect(limited.sources.map(({ id }) => id)).toEqual(["sonarr-east"]);
     expect(limited.candidateScopes).toEqual([]);
+    const compare = panel.getByRole("region", {
+      name: "Comparer les résultats fictifs de cet épisode",
+    });
+    const firstReply = page.waitForResponse(episodePageUrl);
+    await compare
+      .getByRole("button", { name: "Ouvrir la comparaison de cet épisode" })
+      .click();
+    const first = await (await firstReply).json();
+    expect(first).toMatchObject({
+      status: "available",
+      tvdbId: 900023,
+      filter: "compatible",
+      total: 1,
+      counts: { compatible: 1, rejected: 1, broader: 2, unconfirmed: 1 },
+      candidates: [{ id: "candidate-1", match: "exact", decision: "approved" }],
+    });
+    await expect(compare.getByRole("listitem")).toHaveCount(1);
+    const allReply = page.waitForResponse(episodePageUrl);
+    await compare.getByRole("button", { name: "Tous les résultats" }).click();
+    const all = await (await allReply).json();
+    const input = {
+      ...target,
+      sessionId: all.sessionId,
+      filter: "all",
+      page: 1,
+      pageSize: 2,
+    };
+    expect(await readMcp(demo.fixtureMcpToken, episodeTool, input)).toEqual(
+      all,
+    );
+    await expect(compare.getByText("Score déclaré : -10")).toBeVisible();
+    await expect(
+      compare.getByRole("listitem").filter({ hasText: "candidate-2" }),
+    ).toContainText("rejeté");
+    const pageTwo = page.waitForResponse(episodePageUrl);
+    await compare.getByRole("button", { name: "Page suivante" }).click();
+    const second = await (await pageTwo).json();
+    expect(
+      await readMcp(demo.fixtureMcpToken, episodeTool, { ...input, page: 2 }),
+    ).toEqual(second);
+    await expect(
+      compare.getByRole("listitem").filter({ hasText: "candidate-3" }),
+    ).toContainText("Pack de saison");
+    await expect(
+      compare.getByRole("listitem").filter({ hasText: "candidate-4" }),
+    ).toContainText("non confirmée");
+
+    const base = await page.request.get(
+      demo.url + "/api/v1/demo/instance-drafts",
+    );
+    const { csrf } = await base.json();
+    async function grant(allow) {
+      const response = await page.request.post(
+        demo.url + "/api/v1/demo/observer-access",
+        {
+          headers: { Origin: demo.url, "X-ArrPilot-Csrf": csrf },
+          data: { sourceId: target.source, expected: !allow, allow },
+        },
+      );
+      expect(response.status()).toBe(204);
+    }
+    const observer = demo.fixtureObserver.mcpToken;
+    expect(await readMcp(observer, episodeTool, target)).toEqual({
+      status: "unavailable",
+    });
+    await grant(true);
+    expect(await readMcp(observer, episodeTool, input)).toEqual({
+      status: "unavailable",
+    });
+    const observerPage = await readMcp(observer, episodeTool, target);
+    expect(observerPage).toMatchObject({ status: "available", total: 1 });
+    await grant(false);
+    expect(
+      await readMcp(observer, episodeTool, {
+        ...target,
+        sessionId: observerPage.sessionId,
+      }),
+    ).toEqual({ status: "unavailable" });
+    expect(
+      await readMcp(demo.fixtureMcpToken, episodeTool, {
+        ...input,
+        episode: 3,
+      }),
+    ).toEqual({ status: "unavailable" });
+    const expired = once(child, "message");
+    child.send("expire-fixture-episode-releases");
+    expect((await expired)[0]).toBe("fixture-episode-releases-expired");
+    expect(await readMcp(demo.fixtureMcpToken, episodeTool, input)).toEqual({
+      status: "expired",
+    });
+    await compare.getByRole("button", { name: "Page précédente" }).click();
+    await expect(compare.getByRole("alert")).toContainText("Session expirée");
+    const freshReply = page.waitForResponse(episodePageUrl);
+    await compare
+      .getByRole("button", { name: "Ouvrir la comparaison de cet épisode" })
+      .click();
+    const fresh = await (await freshReply).json();
+    expect(fresh).toMatchObject({ status: "available" });
+    expect(fresh.sessionId).not.toBe(all.sessionId);
 
     await page.getByRole("button", { name: "Instances", exact: true }).click();
     await page
@@ -4165,6 +4284,12 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     ).toContainText("Liste d’épisodes indisponible");
     await expect(panel).toHaveCount(0);
     expect((await readMcp()).candidateScopes).toEqual([]);
+    expect(
+      await readMcp(demo.fixtureMcpToken, episodeTool, {
+        ...input,
+        sessionId: fresh.sessionId,
+      }),
+    ).toEqual({ status: "unavailable" });
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

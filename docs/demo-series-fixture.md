@@ -105,3 +105,20 @@ requête ; ni règle, ni calendrier, ni recherche ne sont créés.
 « Vérifier l'inscription en recette », puis la confirmation explicite, enregistrent le choix dans la base SQLite jetable du banc de test, et seulement dans cette base. La confirmation relit la sélection, la source autorisée, la présence native et les références. Un profil, un dossier ou un aperçu qui a changé exige une nouvelle vérification ; une série déjà observée dans Sonarr ou déjà inscrite dans le catalogue n'est pas réinscrite.
 
 « Relire les séries de recette » montre les inscriptions du compte sur cette seule source. Le MCP OAuth lit le même catalogue via `read_disposable_arr_series_rehearsal` (`library:read`) sans pouvoir le modifier. Les deux modes vérifient les permissions et la révision de la source ; une inscription de recette n'est pas une présence native. Aucun changement de surveillance, recherche initiale, téléchargement ou écriture n'est envoyé à Sonarr.
+
+## Comparer les résultats fictifs d’un épisode
+
+Le parcours avec candidats d’épisode (`--episode-candidates` ou
+`--walkthrough`) permet d’ouvrir la comparaison depuis un épisode manquant
+exact. Les deux canaux utilisent la même observation : dans le Web depuis
+l’épisode affiché, et dans le MCP via `read_demo_episode_release_page`.
+Une référence associe le compte, la source, la copie TVDb et l’épisode
+observés. Les pages sont consultables pendant quinze minutes, à condition
+que l’observation et les droits soient toujours valides.
+
+La vue « Épisode seul, compatible » ne contient ni pack plus large, ni
+résultat rejeté ou non vérifié. « Tous les résultats » préserve l’ordre
+fourni par la fixture, les rejets et leurs motifs, et distingue un pack de
+saison d’un épisode unique. La résolution et le score sont des déclarations
+fictives, pas des mesures d’un fichier. Aucune URL, aucun indexeur, aucune
+recherche native et aucun téléchargement ne sont utilisés.

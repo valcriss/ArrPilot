@@ -154,6 +154,7 @@ export {
 export { readDemoFileSize } from "./demo-file-size.js";
 export {
   demoEpisodeScopeKinds,
+  type DemoEpisodeCandidateScopes,
   demoEpisodeScopeMatches,
   maxDemoEpisodeScopeGroups,
   maxDemoDeclaredEpisodes,
@@ -161,6 +162,7 @@ export {
 
 export {
   demoReleasePagePath,
+  demoEpisodeReleasePagePath,
   demoReleaseSessionPattern,
 } from "./demo-release-page.js";
 

@@ -1,3 +1,8 @@
+import { performance } from "node:perf_hooks";
+import {
+  createDemoEpisodeReleasePages,
+  projectDemoEpisodeReleaseSnapshot,
+} from "../dist/application/demo-episode-release-pages.js";
 import { runLocalMcpConnectionProbe } from "./local-mcp-connection-probe.mjs";
 import { openLocalOAuthGrantsFixture } from "./local-oauth-grants-storage.mjs";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
@@ -393,6 +398,7 @@ async function serveFixture({
     cleanup.push(statusFixture.close);
     let snapshot = await readDemoFixtureSnapshot({
       compareCopies,
+      episodeCandidates,
       calendarMilestones: calendar,
     });
     let previousCalendarSnapshot;
@@ -405,6 +411,7 @@ async function serveFixture({
     );
     const observerHistorySince = new Map();
     let observerAccessRevision = 0;
+    let episodeSnapshotRevision = 0;
     let calendarShifted = false;
     let filesAppeared = false;
     let healthScenario;
@@ -1020,6 +1027,9 @@ async function serveFixture({
     ]);
     async function readMissingEpisodes(userId) {
       if (readDual) return (await readDual(userId))?.missingEpisodes ?? null;
+      return (await observeMissingEpisodes(userId))?.report ?? null;
+    }
+    async function observeMissingEpisodes(userId) {
       const observation = await access.observationFor(userId);
       if (observation === null) return null;
       const evidence = new Map(
@@ -1036,7 +1046,7 @@ async function serveFixture({
             })),
           ]),
       );
-      return summarizeDemoMissingEpisodes(
+      const report = summarizeDemoMissingEpisodes(
         observation.library,
         "2026-12-09",
         (source, id) => evidence.get(source + ":" + id),
@@ -1080,6 +1090,85 @@ async function serveFixture({
                 : undefined
           : undefined,
       );
+      return { report, copies: observation.copies };
+    }
+    const episodeQuality = [
+      {
+        id: "candidate-1",
+        resolution: 1080,
+        customFormatScore: 15,
+        decision: "approved",
+        reasons: [],
+      },
+      {
+        id: "candidate-2",
+        resolution: 2160,
+        customFormatScore: -10,
+        decision: "rejected",
+        reasons: ["minimum-score"],
+      },
+      {
+        id: "candidate-3",
+        resolution: 1080,
+        customFormatScore: 25,
+        decision: "approved",
+        reasons: [],
+      },
+      {
+        id: "candidate-4",
+        resolution: null,
+        customFormatScore: null,
+        decision: "unknown",
+        reasons: null,
+      },
+    ];
+    let episodeReleaseClockOffset = 0;
+    const episodeReleasePages = createDemoEpisodeReleasePages(
+      () => performance.now() + episodeReleaseClockOffset,
+    );
+    async function readEpisodeReleasePage(userId, input) {
+      const current = snapshot;
+      const observerRevision =
+        userId === observer.id ? observerAccessRevision : 0;
+      const capturedRevision = episodeSnapshotRevision;
+      const observed = await observeMissingEpisodes(userId);
+      const hasScope = async () =>
+        (await lease.readArrReadScope(userId))?.includes(input.source) === true;
+      const { source, seriesId, season, episode } = input;
+      const matches = (entry) =>
+        entry.source === source &&
+        entry.seriesId === seriesId &&
+        entry.season === season &&
+        entry.episode === episode;
+      const scope = observed?.report?.candidateScopes?.find(matches);
+      const copies = observed?.copies.filter(
+        (entry) =>
+          entry.kind === "sonarr" &&
+          entry.source === source &&
+          entry.media.id === seriesId,
+      );
+      const [copy] = copies ?? [];
+      const position = copy?.episodeEvidence?.find(
+        (row) => row.season === season && row.episode === episode,
+      );
+      const report =
+        scope &&
+        copies?.length === 1 &&
+        copy?.canonicalId === 900023 &&
+        position &&
+        !position.hasFile &&
+        (await hasScope()) &&
+        current === snapshot &&
+        (userId !== observer.id || observerRevision === observerAccessRevision)
+          ? projectDemoEpisodeReleaseSnapshot(
+              scope,
+              copy.canonicalId,
+              position.nativeId,
+              episodeQuality,
+              capturedRevision + ":" + observerRevision,
+            )
+          : null;
+      return episodeReleasePages(userId, input, report);
     }
     let refreshing = false;
     const fixtureHealth = {
@@ -1133,6 +1222,7 @@ async function serveFixture({
             filesAppeared: appeared,
             calendarMilestones: calendar,
             compareCopies,
+            episodeCandidates,
             clock: () => Math.max(Date.now(), Date.parse(snapshot.checkedAt)),
           });
           recordHealth(next);
@@ -1153,6 +1243,7 @@ async function serveFixture({
           filesAppeared = appeared;
           healthScenario = nextHealth;
           snapshot = next;
+          episodeSnapshotRevision++;
           return true;
         } finally {
           refreshing = false;
@@ -1163,6 +1254,8 @@ async function serveFixture({
       ["sonarr-east", "Sonarr Est"],
       ["radarr-main", "Radarr principal"],
     ]);
+    if (episodeCandidates)
+      managedSources.set("sonarr-main", "Sonarr principal");
     if (
       ![...managedSources.keys()].every((id) =>
         sources.some((source) => source.id === id),
@@ -1367,6 +1460,13 @@ async function serveFixture({
           );
           process.send("fixture-administrator-demoted");
         }
+        if (
+          message === "expire-fixture-episode-releases" &&
+          episodeCandidates
+        ) {
+          episodeReleaseClockOffset += 15 * 60_000;
+          process.send("fixture-episode-releases-expired");
+        }
         if (message === "disable-fixture-observer") {
           withDb((db) =>
             db
@@ -1409,6 +1509,12 @@ async function serveFixture({
               }
             : undefined,
           {
+            ...(episodeCandidates
+              ? {
+                  readEpisodeReleasePage: (input) =>
+                    readEpisodeReleasePage(userId, input),
+                }
+              : {}),
             ...(!dualHttpsPublication &&
             localPreview &&
             previewDraft &&
@@ -1592,6 +1698,7 @@ async function serveFixture({
       readMissingFilms,
       readMissingEpisodes,
       ...(compareCopies ? { readReleasePage } : {}),
+      ...(episodeCandidates ? { readEpisodeReleasePage } : {}),
       ...(calendar
         ? {
             readCalendar,
