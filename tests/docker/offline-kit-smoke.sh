@@ -141,5 +141,10 @@ isolate "$recreated"
 probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1
 stop "$recreated"
 admin_journey kit-login-and-read
+start
+test "$(server_id)" = "$recreated"
+isolate "$recreated"
+probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_KIT_READ=1
+stop "$recreated"
 test "$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")" = "$init_image"
-echo "The standalone kit preserved its private administrator and enabled the first scoped Web/MCP fixture read after recreation."
+echo "The standalone kit preserved its private administrator and verified scoped dual Web/MCP reads, Web destination settings, outage and revocation after recreation."

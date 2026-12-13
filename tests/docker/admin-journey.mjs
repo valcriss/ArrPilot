@@ -14,7 +14,16 @@ import {
   acquireStartupDatabase,
   issueOfflineBootstrapToken,
 } from "@arrpilot/database";
+import { demoDestinationSettingsPath } from "@arrpilot/core";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import {
+  readArrProfiles,
+  readArrRootFolders,
+} from "./dist/application/arr-default-references.js";
+import {
+  projectDemoRadarrWorks,
+  projectDemoSonarrWorks,
+} from "./dist/application/demo-work-projection.js";
 import { createLocalDualArrLibrary } from "./dist/application/local-dual-arr-library.js";
 import { readDemoSeries } from "./dist/application/demo-series.js";
 import { registerDemoLibrarySourcesReadTool } from "./dist/http/demo-series-mcp.js";
@@ -29,6 +38,11 @@ import {
   localEnrollmentConfirmPath,
 } from "./dist/http/local-enrollment-routes.js";
 import { createLocalWebLoginRoutes } from "./dist/http/local-web-login-routes.js";
+import {
+  createLocalArrNativeProfileFixture,
+  createLocalArrReadFixture,
+  createLocalArrRootFolderFixture,
+} from "./dist/infrastructure/local-arr-read-fixture.js";
 import { loadLocalWebPreviewBundle } from "./dist/infrastructure/local-web-preview-bundle.js";
 import { loadExternalSecretEnvelope } from "./dist/infrastructure/external-encryption-key.js";
 import { startLocalBootstrapSession } from "./dist/infrastructure/local-bootstrap-session.js";
@@ -353,66 +367,181 @@ function revokeKitSonarr(accountId) {
   }
 }
 
-function createKitCatalogue(lease) {
+async function openKitArr(kind, cataloguePath, entries, profile, folders) {
+  const key = randomBytes(24).toString("hex");
+  const requests = [];
+  let catalogue = entries;
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    if (request.method !== "GET" || request.headers["x-api-key"] !== key) {
+      response.writeHead(403).end();
+      return;
+    }
+    const data =
+      request.url === cataloguePath
+        ? catalogue
+        : request.url === "/api/v3/qualityprofile"
+          ? [profile]
+          : request.url === "/api/v3/rootfolder"
+            ? folders
+            : null;
+    if (data === null) {
+      response.writeHead(503).end();
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(data));
+  });
+  const close = async () => {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+      server.closeAllConnections();
+    });
+  };
+  const listening = once(server, "listening");
+  server.listen(0, host);
+  try {
+    await listening;
+    const { port } = server.address();
+    requireLoopback(port);
+    const options = { port, key };
+    const encode = (value) => Buffer.from(JSON.stringify(value));
+    const readProfiles = createLocalArrNativeProfileFixture(
+      kind,
+      (value) => readArrProfiles(encode(value)),
+      options,
+    );
+    const readFolders = createLocalArrRootFolderFixture(
+      kind,
+      (value) => readArrRootFolders(encode(value)),
+      options,
+    );
+    return {
+      options,
+      requests,
+      expectedSettings: {
+        profiles: [{ id: profile.id, label: profile.name }],
+        folders: folders.map(({ id, path }) => ({ id, label: path })),
+      },
+      setCatalogue: (value) => {
+        catalogue = value;
+      },
+      async settings() {
+        const [profiles, folders] = await Promise.all([
+          readProfiles(),
+          readFolders(),
+        ]);
+        return { profiles, folders };
+      },
+      close,
+    };
+  } catch (error) {
+    if (server.listening) await close();
+    throw error;
+  }
+}
+
+async function createKitCatalogue(lease) {
   const item = readDemoSeries().series[0];
   assert.ok(item, "expected one fictitious series");
-  const series = { series: [item] };
-  const movies = {
-    movies: [
-      {
-        id: 21,
-        title: "Film fictif du kit",
-        year: 2026,
-        monitored: true,
-        hasFile: false,
-      },
-    ],
+  const movie = {
+    id: 21,
+    title: "Film fictif du kit",
+    year: 2026,
+    monitored: true,
+    hasFile: false,
   };
-  const requests = [];
-  const read = createLocalDualArrLibrary({
-    sonarr: {
-      id: kitSourceIds.sonarr,
-      read: async (permit) => {
-        assert.equal(await permit.canContinue(), true);
-        requests.push(kitSourceIds.sonarr);
-        return { catalogue: series, episodes: new Map() };
-      },
-    },
-    radarr: {
-      id: kitSourceIds.radarr,
-      read: async (permit) => {
-        assert.equal(await permit.canContinue(), true);
-        requests.push(kitSourceIds.radarr);
-        return { catalogue: movies, films: new Map() };
-      },
-    },
-    asOf: "2026-12-13",
-    getScope: async (actor) => {
-      const current = await lease.readArrReadScope(actor);
-      return current === null ? null : new Set(current);
-    },
-  });
-  const expected = {
-    sources: [
-      {
-        id: kitSourceIds.radarr,
-        kind: "radarr",
-        status: "available",
-        library: movies,
-      },
-      {
+  // Same native IDs on the two services, to prove the destination is explicit.
+  const sonarr = await openKitArr(
+    "Sonarr",
+    "/api/v3/series",
+    [item],
+    { id: 7, name: "Séries HD du kit" },
+    [{ id: 1, path: "/fictif/series" }],
+  );
+  let radarr;
+  try {
+    radarr = await openKitArr(
+      "Radarr",
+      "/api/v3/movie",
+      [movie],
+      { id: 7, name: "Films HD du kit" },
+      [{ id: 1, path: "/fictif/films" }],
+    );
+    const readSeries = createLocalArrReadFixture(
+      "Sonarr",
+      (value) => projectDemoSonarrWorks(kitSourceIds.sonarr, value),
+      sonarr.options,
+    );
+    const readMovies = createLocalArrReadFixture(
+      "Radarr",
+      (value) => projectDemoRadarrWorks(kitSourceIds.radarr, value),
+      radarr.options,
+    );
+    const read = createLocalDualArrLibrary({
+      sonarr: {
         id: kitSourceIds.sonarr,
-        kind: "sonarr",
-        status: "available",
-        library: series,
+        read: async ({ signal }) => ({
+          catalogue: (await readSeries(signal)).catalogue,
+          episodes: new Map(),
+        }),
       },
-    ],
-  };
-  return {
-    requests,
-    expected,
-    library: async (actor) => (await read(actor))?.library ?? null,
-  };
+      radarr: {
+        id: kitSourceIds.radarr,
+        read: async ({ signal }) => ({
+          catalogue: (await readMovies(signal)).catalogue,
+          films: new Map(),
+        }),
+      },
+      asOf: "2026-12-13",
+      getScope: async (actor) => {
+        const current = await lease.readArrReadScope(actor);
+        return current === null ? null : new Set(current);
+      },
+    });
+    const library = async (actor) => (await read(actor))?.library ?? null;
+    return {
+      sonarr,
+      radarr,
+      expected: {
+        sources: [
+          {
+            id: kitSourceIds.radarr,
+            kind: "radarr",
+            status: "available",
+            library: { movies: [movie] },
+          },
+          {
+            id: kitSourceIds.sonarr,
+            kind: "sonarr",
+            status: "available",
+            library: { series: [item] },
+          },
+        ],
+      },
+      library,
+      async health(actor) {
+        const view = await library(actor);
+        return view === null
+          ? null
+          : {
+              sources: view.sources.map(({ id, status }) => ({
+                id,
+                state: status,
+              })),
+            };
+      },
+      settings(source) {
+        if (source === kitSourceIds.sonarr) return sonarr.settings();
+        if (source === kitSourceIds.radarr) return radarr.settings();
+        return null;
+      },
+      close: () => Promise.all([sonarr.close(), radarr.close()]),
+    };
+  } catch (error) {
+    await Promise.all([sonarr.close(), radarr?.close()]);
+    throw error;
+  }
 }
 
 async function readKitMcp(origin, lease, catalogue, cookie) {
@@ -472,35 +601,96 @@ async function readKitMcp(origin, lease, catalogue, cookie) {
 }
 
 async function verifyKitRead(origin, lease, catalogue, accountId, session) {
-  const authenticated = await get(origin, kitCataloguePath, session);
-  assert.equal(authenticated.status, 200);
-  assert.equal(authenticated.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await authenticated.json(), catalogue.expected);
-  assert.deepEqual(
-    (await readKitMcp(origin, lease, catalogue, session)).structuredContent,
-    catalogue.expected,
+  const { sonarr, radarr, expected } = catalogue;
+  const verifyBoth = async (view) => {
+    const web = await get(origin, kitCataloguePath, session);
+    assert.equal(web.status, 200);
+    assert.equal(web.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await web.json(), view);
+    assert.deepEqual(
+      (await readKitMcp(origin, lease, catalogue, session)).structuredContent,
+      view,
+    );
+  };
+  await verifyBoth(expected);
+  assert.deepEqual(sonarr.requests, ["/api/v3/series", "/api/v3/series"]);
+  assert.deepEqual(radarr.requests, ["/api/v3/movie", "/api/v3/movie"]);
+
+  for (const [kind, fixture] of [
+    ["sonarr", sonarr],
+    ["radarr", radarr],
+  ]) {
+    const other = kind === "sonarr" ? radarr : sonarr;
+    const source = kitSourceIds[kind];
+    const otherCount = other.requests.filter((route) =>
+      route.endsWith("folder"),
+    ).length;
+    const web = await get(
+      origin,
+      demoDestinationSettingsPath + "?source=" + source,
+      session,
+    );
+    assert.equal(web.status, 200);
+    assert.deepEqual(await web.json(), { source, ...fixture.expectedSettings });
+    assert.equal(
+      fixture.requests.filter((route) => route === "/api/v3/qualityprofile")
+        .length,
+      1,
+    );
+    assert.equal(
+      fixture.requests.filter((route) => route === "/api/v3/rootfolder").length,
+      1,
+    );
+    assert.equal(
+      other.requests.filter((route) => route.endsWith("folder")).length,
+      otherCount,
+    );
+  }
+
+  sonarr.setCatalogue(null);
+  await verifyBoth({
+    sources: [
+      expected.sources[0],
+      { id: kitSourceIds.sonarr, kind: "sonarr", status: "unavailable" },
+    ],
+  });
+  const unavailable = await get(
+    origin,
+    demoDestinationSettingsPath + "?source=" + kitSourceIds.sonarr,
+    session,
   );
-  assert.deepEqual([...catalogue.requests].sort(), [
-    kitSourceIds.radarr,
-    kitSourceIds.radarr,
-    kitSourceIds.sonarr,
-    kitSourceIds.sonarr,
-  ]);
+  await empty(unavailable, 404);
+  assert.equal(
+    sonarr.requests.filter((route) => route === "/api/v3/qualityprofile")
+      .length,
+    1,
+  );
+
+  sonarr.setCatalogue([]);
+  await verifyBoth({
+    sources: [
+      expected.sources[0],
+      { ...expected.sources[1], library: { series: [] } },
+    ],
+  });
+  sonarr.setCatalogue(expected.sources[1].library.series);
+  await verifyBoth(expected);
 
   revokeKitSonarr(accountId);
-  catalogue.requests.length = 0;
-  const remaining = { sources: catalogue.expected.sources.slice(0, 1) };
-  const reread = await get(origin, kitCataloguePath, session);
-  assert.equal(reread.status, 200);
-  assert.deepEqual(await reread.json(), remaining);
-  assert.deepEqual(
-    (await readKitMcp(origin, lease, catalogue, session)).structuredContent,
-    remaining,
+  sonarr.requests.length = 0;
+  radarr.requests.length = 0;
+  await verifyBoth({ sources: [expected.sources[0]] });
+  const revoked = await get(
+    origin,
+    demoDestinationSettingsPath + "?source=" + kitSourceIds.sonarr,
+    session,
   );
-  assert.deepEqual(catalogue.requests, [
-    kitSourceIds.radarr,
-    kitSourceIds.radarr,
-  ]);
+  await empty(revoked, 404);
+  assert.deepEqual(sonarr.requests, []);
+  assert.ok(
+    radarr.requests.length >= 2 &&
+      radarr.requests.every((route) => route === "/api/v3/movie"),
+  );
   assert.equal(sessions(), 1);
 }
 
@@ -554,7 +744,7 @@ async function login({ kitRead = false } = {}) {
   const lease = await acquireStartupDatabase(database);
   assert.equal(lease.status, "verified");
   const service = createPrivateWebLogin(lease, vault.open);
-  const catalogue = kitRead ? createKitCatalogue(lease) : undefined;
+  let catalogue;
   let routes;
   const server = createServer((request, response) => {
     if (routes) void routes(request, response);
@@ -567,11 +757,21 @@ async function login({ kitRead = false } = {}) {
     const { port } = server.address();
     requireLoopback(port);
     const origin = `http://${host}:${port}`;
+    catalogue = kitRead ? await createKitCatalogue(lease) : undefined;
     routes = createLocalWebLoginRoutes({
       port,
       login: service,
       resolveSession: (token) => resolveWebSession(token, lease.readWebSession),
-      ...(catalogue ? { readLibrary: catalogue.library } : {}),
+      ...(catalogue
+        ? {
+            readLibrary: catalogue.library,
+            fixtureHealth: {
+              read: catalogue.health,
+              refresh: async () => false,
+            },
+            readFixtureDestinationReferences: catalogue.settings,
+          }
+        : {}),
       ...(page ? { page } : {}),
     });
     if (catalogue) {
@@ -583,10 +783,18 @@ async function login({ kitRead = false } = {}) {
       assert.equal(anonymousPage.headers.get("location"), "/login");
       await anonymousPage.body?.cancel();
       await empty(await get(origin, kitCataloguePath), 401);
+      await empty(
+        await get(
+          origin,
+          demoDestinationSettingsPath + "?source=" + kitSourceIds.sonarr,
+        ),
+        401,
+      );
       const refused = await readKitMcp(origin, lease, catalogue);
       assert.equal(refused.isError, true);
       assert.equal(refused.structuredContent, undefined);
-      assert.deepEqual(catalogue.requests, []);
+      assert.deepEqual(catalogue.sonarr.requests, []);
+      assert.deepEqual(catalogue.radarr.requests, []);
     }
     const path = "/api/v1/demo/";
     const start = () =>
@@ -602,7 +810,8 @@ async function login({ kitRead = false } = {}) {
         (await readKitMcp(origin, lease, catalogue, firstCookie)).isError,
         true,
       );
-      assert.deepEqual(catalogue.requests, []);
+      assert.deepEqual(catalogue.sonarr.requests, []);
+      assert.deepEqual(catalogue.radarr.requests, []);
     }
 
     const previous = codeAt(seed, enrolledStep);
@@ -656,7 +865,27 @@ async function login({ kitRead = false } = {}) {
     if (catalogue) {
       const preview = await get(origin, "/", session);
       assert.equal(preview.status, 200);
-      assert.match(await preview.text(), /data-packaged-preview/u);
+      const html = await preview.text();
+      assert.match(html, /data-packaged-preview/u);
+      const references = [
+        ...html.matchAll(/\b(?:src|href)=(["'])(.*?)\1/gu),
+      ].map((match) => match[2]);
+      assert.ok(references.some((route) => route.endsWith(".js")));
+      assert.ok(references.some((route) => route.endsWith(".css")));
+      for (const route of references) {
+        const bundleAsset = page.assets.get(route);
+        assert.ok(bundleAsset);
+        const asset = await get(origin, route, session);
+        assert.equal(asset.status, 200);
+        assert.equal(
+          asset.headers.get("content-type"),
+          bundleAsset.contentType,
+        );
+        assert.deepEqual(
+          Buffer.from(await asset.arrayBuffer()),
+          bundleAsset.body,
+        );
+      }
       await verifyKitRead(
         origin,
         lease,
@@ -673,8 +902,12 @@ async function login({ kitRead = false } = {}) {
         server.close((error) => (error ? reject(error) : resolve())),
       );
     } finally {
-      await service.close();
-      await lease.release();
+      try {
+        await catalogue?.close();
+        await service.close();
+      } finally {
+        await lease.release();
+      }
     }
   }
   await rm(sandbox, { recursive: true });
