@@ -660,6 +660,17 @@ de la même autorisation. Le reçu tient en mémoire et ne prétend pas
 indiquer un ajout, une recherche ou un téléchargement. L’aperçu seul
 ne crée aucun reçu.
 
+La recherche de copies déjà présentes filtre les titres du catalogue de
+la source approuvée. Le texte cherché reste local à ArrPilot : aucun
+catalogue de métadonnées externe ni recherche de versions n’est sollicité.
+Les homonymes présentent année et identifiants séparément. Après sélection,
+l’aperçu vérifie la copie exacte, les références actuelles et les saisons
+observées, sans modifier la copie. Un catalogue indisponible est distinct
+d’une recherche sans résultat, et les éléments sans identifiant sont
+signalés plutôt que sélectionnés par défaut. Cette recette lit au plus
+128 entrées par catalogue et présente au plus 20 correspondances.
+Elle ne remplace pas la recherche native de titres absents de la bibliothèque.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume
