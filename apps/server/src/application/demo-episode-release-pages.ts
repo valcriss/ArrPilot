@@ -12,6 +12,7 @@ import {
   demoCandidateReasons,
   demoCandidateTtlMs,
   demoFileSizeDelta,
+  demoEpisodeReviewBlockReasons,
   demoEpisodeScopeKinds,
   demoEpisodeScopeMatches,
   demoFilmResolutions,
@@ -23,6 +24,10 @@ import {
   type DemoWorkCopy,
 } from "@arrpilot/core";
 import { z } from "zod";
+import {
+  demoHistoryWindow,
+  type DemoEpisodeHistoryState,
+} from "./demo-episode-history.js";
 
 const ordinal = z.int().min(1).max(9999);
 const identity = z.strictObject({
@@ -103,6 +108,10 @@ export const demoEpisodeReleaseReceiptResult = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("unavailable") }),
   simulated,
 ]);
+const blocked = z.strictObject({
+  status: z.literal("blocked"),
+  reason: z.enum(demoEpisodeReviewBlockReasons),
+});
 export const demoEpisodeReleaseSimulationResult = z.discriminatedUnion(
   "status",
   [
@@ -110,12 +119,12 @@ export const demoEpisodeReleaseSimulationResult = z.discriminatedUnion(
       status: z.enum([
         "unavailable",
         "expired",
-        "blocked",
         "request-conflict",
         "confirmation-used",
         "capacity",
       ]),
     }),
+    blocked,
     simulated,
   ],
 );
@@ -134,17 +143,7 @@ export type DemoEpisodeReleaseSimulationResult = z.infer<
 
 export const demoEpisodeReleaseReviewResult = z.discriminatedUnion("status", [
   z.strictObject({ status: z.enum(["unavailable", "expired"]) }),
-  z.strictObject({
-    status: z.literal("blocked"),
-    reason: z.enum([
-      "rejected",
-      "scope-broader",
-      "scope-unknown",
-      "decision-unverified",
-      "fixture-transfer-active",
-      "fixture-queue-unavailable",
-    ]),
-  }),
+  blocked,
   identity.extend({
     status: z.literal("review"),
     provenance: z.literal("synthetic-sonarr-release"),
@@ -152,6 +151,12 @@ export const demoEpisodeReleaseReviewResult = z.discriminatedUnion("status", [
     effect: z.literal("none"),
     nativeQueue: z.literal("not-checked"),
     fixtureQueue: z.literal("observed-clear"),
+    nativeHistory: z.literal("not-checked"),
+    fixtureHistory: z.strictObject({
+      state: z.enum(["no-match", "failed"]),
+      from: z.literal(demoHistoryWindow.from),
+      before: z.literal(demoHistoryWindow.before),
+    }),
     simulationRef: ticket,
     tvdbId: z.int().positive(),
     candidateId: z.string().regex(demoCandidateId),
@@ -275,9 +280,17 @@ type Snapshot = {
   existingFile?: File;
 };
 type Request = DemoEpisodeReleaseRequest;
-type ReviewedQueue = (
-  target: Identity & { nativeEpisodeId: number },
-) => Promise<FixtureQueueState | null>;
+type FixtureReadiness =
+  | Exclude<FixtureQueueState, "observed-clear">
+  | DemoEpisodeHistoryState
+  | "history-unavailable";
+type ReadFixtureReadiness = (
+  target: Identity & {
+    tvdbId: number;
+    nativeEpisodeId: number;
+    candidateId: string;
+  },
+) => Promise<FixtureReadiness | null>;
 type StoredReceipt = {
   owner: string;
   bodyDigest: string;
@@ -552,7 +565,7 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     owner: string,
     request: DemoEpisodeReleaseReviewRequest,
     observed: Snapshot | null,
-    readFixtureQueue?: ReviewedQueue,
+    readFixtureReadiness?: ReadFixtureReadiness,
   ): Promise<DemoEpisodeReleaseReviewResult> {
     const now = clock();
     if (!owner || !Number.isFinite(now)) return unavailable;
@@ -605,29 +618,34 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     // Authorize and validate the selection before reading even a fixture queue.
     // The adapter returns null if the authorization/observation was lost during
     // the read. A timeout or unusable queue is not evidence of no transfer.
-    const queue = readFixtureQueue
+    const readiness = readFixtureReadiness
       ? await Promise.resolve()
           .then(() =>
-            readFixtureQueue({
+            readFixtureReadiness({
               ...identity,
               nativeEpisodeId: observed.nativeEpisodeId,
+              tvdbId: observed.tvdbId,
+              candidateId,
             }),
           )
-          .catch((): FixtureQueueState => "unavailable")
+          .catch((): FixtureReadiness => "unavailable")
       : "unavailable";
-    if (queue === null || entries.get(sessionId) !== entry) return unavailable;
+    if (readiness === null || entries.get(sessionId) !== entry)
+      return unavailable;
     const finishedAt = clock();
     if (!Number.isFinite(finishedAt) || finishedAt < now) return unavailable;
     if (entry.expires <= finishedAt || entry.observation === null)
       return { status: "expired" };
-    if (queue !== "observed-clear")
-      return {
-        status: "blocked",
-        reason:
-          queue === "active"
-            ? "fixture-transfer-active"
-            : "fixture-queue-unavailable",
-      };
+    if (readiness !== "failed" && readiness !== "no-match") {
+      const reasons = {
+        active: "fixture-transfer-active",
+        unavailable: "fixture-queue-unavailable",
+        requested: "fixture-history-requested",
+        imported: "fixture-history-imported",
+        "history-unavailable": "fixture-history-unavailable",
+      } as const;
+      return { status: "blocked", reason: reasons[readiness] };
+    }
     return {
       ...identity,
       tvdbId: observed.tvdbId,
@@ -637,6 +655,8 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
       effect: "none",
       nativeQueue: "not-checked",
       fixtureQueue: "observed-clear",
+      nativeHistory: "not-checked",
+      fixtureHistory: { state: readiness, ...demoHistoryWindow },
       simulationRef: simulationRef(owner, request),
       candidateId,
       candidate: selected,
@@ -651,7 +671,7 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     owner: string,
     raw: DemoEpisodeReleaseSimulationRequest,
     observed: Snapshot | null,
-    readFixtureQueue?: ReviewedQueue,
+    readFixtureReadiness?: ReadFixtureReadiness,
   ): Promise<DemoEpisodeReleaseSimulationResult> {
     const parsed = demoEpisodeReleaseSimulationRequest.safeParse(raw);
     if (!parsed.success || !owner || observed === null) return unavailable;
@@ -699,8 +719,13 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     const expected = simulationRef(owner, choice);
     if (!timingSafeEqual(Buffer.from(supplied), Buffer.from(expected)))
       return unavailable;
-    const reviewed = await review(owner, choice, observed, readFixtureQueue);
-    if (reviewed.status !== "review") return { status: reviewed.status };
+    const reviewed = await review(
+      owner,
+      choice,
+      observed,
+      readFixtureReadiness,
+    );
+    if (reviewed.status !== "review") return reviewed;
     // Linearization point: no await between the second lookup and the insert.
     // If two requests were checked concurrently, the second returns that receipt.
     const committedAt = clock();

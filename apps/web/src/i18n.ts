@@ -44,6 +44,8 @@ export type Copy = (
     observed?: number;
     configured?: number;
     effectiveBefore?: number;
+    historyFrom?: string;
+    historyBefore?: string;
   },
 ) => string;
 

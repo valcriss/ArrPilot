@@ -165,6 +165,7 @@ export {
   demoReleasePagePath,
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
+  demoEpisodeReviewBlockReasons,
   demoEpisodeReleaseSimulationPath,
   demoEpisodeReleaseReceiptPath,
   demoReleaseSessionPattern,

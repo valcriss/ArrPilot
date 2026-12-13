@@ -1,3 +1,5 @@
+import { demoHistoryPath } from "../application/demo-episode-history.js";
+
 export type LocalArrOptions = Readonly<{
   port: number;
   key: string;
@@ -173,6 +175,21 @@ export function createLocalArrQueueFixture<T>(
   );
 }
 
+/** Dedicated synthetic endpoint; never reads an actual Arr history endpoint. */
+export function createLocalSonarrHistoryFixture<T>(
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    "Sonarr",
+    demoHistoryPath,
+    project,
+    options,
+    maxBytes,
+    "Local fixture episode history unavailable",
+  );
+}
+
 export function projectLocalFixtureHealth(
   value: unknown,
 ): "clear" | "indexer-degraded" | null {
@@ -217,6 +234,7 @@ function createLoopbackReader<T>(
     | "/api/v3/rootfolder"
     | "/api/v3/health"
     | "/api/v3/queue?page=1&pageSize=25"
+    | typeof demoHistoryPath
     | `/api/v3/episode?seriesId=${number}`
     | `/api/v3/moviefile?movieId=${number}`,
   project: (value: unknown) => T | null,

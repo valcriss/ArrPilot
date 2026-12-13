@@ -4244,6 +4244,84 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     ).toBeVisible();
     await expect(recap.getByText(/rien n’a été lancé/iu)).toBeVisible();
     await expect(recap.getByText(/aucun transfert observé/iu)).toBeVisible();
+    await expect(
+      recap.getByText(
+        /2026-12-13 au 2026-12-14.*aucun événement pour ce résultat exact/iu,
+      ),
+    ).toBeVisible();
+    async function historyMode(mode) {
+      const confirmed = once(child, "message");
+      child.send("fixture-episode-review-history-" + mode);
+      expect((await confirmed)[0]).toBe(
+        "fixture-episode-review-history-changed",
+      );
+    }
+    async function reviewThroughBoth() {
+      const pending = page.waitForResponse(reviewUrl);
+      await compare
+        .getByRole("button", { name: "Vérifier le résultat candidate-1" })
+        .click();
+      const result = await (await pending).json();
+      expect(
+        await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
+      ).toEqual(result);
+      return result;
+    }
+    for (const [mode, reason, message] of [
+      [
+        "requested",
+        "fixture-history-requested",
+        "Cela ne prouve pas qu’un fichier est présent",
+      ],
+      ["imported", "fixture-history-imported", "Un import est déjà observé"],
+      [
+        "incomplete",
+        "fixture-history-unavailable",
+        "indisponible ou incomplet",
+      ],
+      [
+        "unavailable",
+        "fixture-history-unavailable",
+        "indisponible ou incomplet",
+      ],
+    ]) {
+      await historyMode(mode);
+      expect(await reviewThroughBoth()).toEqual({ status: "blocked", reason });
+      await expect(recap.getByRole("alert")).toContainText(message);
+      await expect(recap.getByRole("checkbox")).toHaveCount(0);
+    }
+    await historyMode("failed");
+    expect(await reviewThroughBoth()).toMatchObject({
+      status: "review",
+      nativeHistory: "not-checked",
+      fixtureHistory: { state: "failed" },
+    });
+    await expect(recap.getByText(/un échec est observé/iu)).toBeVisible();
+    // A history change after review cannot create a fresh fictional receipt.
+    await historyMode("requested");
+    const refusal = page.waitForResponse(simulationUrl);
+    await recap.getByRole("checkbox").check();
+    await recap
+      .getByRole("button", { name: "Confirmer la simulation" })
+      .click();
+    const refused = await refusal;
+    const refusedId = refused.request().postDataJSON().requestId;
+    expect(await refused.json()).toEqual({
+      status: "blocked",
+      reason: "fixture-history-requested",
+    });
+    await expect(recap.getByRole("alert")).toContainText(
+      "Une demande de transfert existe déjà",
+    );
+    expect(
+      await readMcp(demo.fixtureMcpToken, receiptTool, {
+        ...target,
+        requestId: refusedId,
+      }),
+    ).toEqual({
+      status: "unavailable",
+    });
+    await historyMode("normal");
     async function queueMode(mode) {
       const confirmed = once(child, "message");
       child.send("fixture-episode-review-queue-" + mode);
@@ -4342,6 +4420,7 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     await expect(
       recap.getByText(concealedReceipt.receiptId, { exact: true }),
     ).toBeVisible();
+    await historyMode("imported");
     const lookupReceipt = { ...target, requestId: firstCommand.requestId };
     expect(
       await readMcp(demo.fixtureMcpToken, receiptTool, lookupReceipt),
@@ -4363,6 +4442,7 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
       ).status(),
     ).toBe(400);
 
+    await historyMode("normal");
     const allReply = page.waitForResponse(episodePageUrl);
     await compare.getByRole("button", { name: "Tous les résultats" }).click();
     const all = await (await allReply).json();
@@ -4557,6 +4637,11 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     await expect(
       fileScope.getByText(/pourrait remplacer le fichier présent/u),
     ).toBeVisible();
+    await historyMode("imported");
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
+    ).toEqual(presentRecap);
+    await historyMode("normal");
     await queueMode("active-east");
     expect(
       await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),

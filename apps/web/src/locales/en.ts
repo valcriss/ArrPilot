@@ -1032,7 +1032,17 @@ export default {
   demoEpisodeReviewReady:
     "{{title}}: compatible in the simulation for {{episode}} alone.",
   demoEpisodeReviewNoAction:
-    "No transfer for this episode was observed in the checked fixture queue. Native queue and history were not checked. Nothing was started.",
+    "No transfer observed for this episode in the fixture queue. Neither native queue nor native history was checked. Nothing was started.",
+  demoEpisodeReviewHistoryNoMatch:
+    "Fixture history from {{historyFrom}} to {{historyBefore}} (UTC, end excluded): no event for this exact result.",
+  demoEpisodeReviewHistoryFailed:
+    "Fixture history from {{historyFrom}} to {{historyBefore}} (UTC, end excluded): a failure was observed for this result, with no request or import observed in this period.",
+  "demoEpisodeReviewBlocked-fixture-history-requested":
+    "A transfer was already requested for this result in fixture history. This does not prove a file exists.",
+  "demoEpisodeReviewBlocked-fixture-history-imported":
+    "An import was already observed for this result in fixture history.",
+  "demoEpisodeReviewBlocked-fixture-history-unavailable":
+    "Fixture history is unavailable or incomplete. This result cannot be verified.",
   demoEpisodeReviewReplacement:
     "A real upgrade could replace the existing file. This file was not changed.",
   "demoEpisodeReviewBlocked-rejected":

@@ -1,6 +1,7 @@
 import {
   demoEpisodeReleaseReceiptPath,
   demoEpisodeReleaseSimulationPath,
+  demoEpisodeReviewBlockReasons,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
 import type { Copy } from "./i18n";
@@ -20,6 +21,7 @@ const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 type Status =
   | { kind: "pending" | "uncertain" | "missing" | "refused" }
+  | { kind: "blocked"; reason: (typeof demoEpisodeReviewBlockReasons)[number] }
   | { kind: "simulated"; receiptId: string };
 
 export function DemoEpisodeSimulationConfirmation({
@@ -78,11 +80,16 @@ export function DemoEpisodeSimulationConfirmation({
       if (data.status !== "simulated") {
         if (lookup && data.status === "unavailable")
           setStatus({ kind: "missing" });
-        else if (
+        else if (!lookup && data.status === "blocked" && "reason" in data) {
+          const reason = demoEpisodeReviewBlockReasons.find(
+            (item) => item === data.reason,
+          );
+          if (!reason) throw new Error("Invalid reason");
+          setStatus({ kind: "blocked", reason });
+        } else if (
           !lookup &&
           (data.status === "unavailable" ||
             data.status === "expired" ||
-            data.status === "blocked" ||
             data.status === "capacity" ||
             data.status === "request-conflict" ||
             data.status === "confirmation-used")
@@ -159,6 +166,9 @@ export function DemoEpisodeSimulationConfirmation({
       {status?.kind === "refused" && (
         <p role="alert">{t("demoEpisodeSimulationRefused")}</p>
       )}
+      {status?.kind === "blocked" && (
+        <p role="alert">{t(`demoEpisodeReviewBlocked-${status.reason}`)}</p>
+      )}
       {status?.kind === "uncertain" && (
         <p role="alert">{t("demoEpisodeSimulationUncertain")}</p>
       )}
@@ -167,7 +177,8 @@ export function DemoEpisodeSimulationConfirmation({
       )}
       {(status?.kind === "uncertain" ||
         status?.kind === "missing" ||
-        status?.kind === "refused") && (
+        status?.kind === "refused" ||
+        status?.kind === "blocked") && (
         <button type="button" onClick={() => void send(true)}>
           {t("demoEpisodeSimulationFind")}
         </button>

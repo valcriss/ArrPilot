@@ -7,3 +7,15 @@ export const demoEpisodeReleaseSimulationPath =
   "/api/v1/demo/episode-release-simulation";
 export const demoEpisodeReleaseReceiptPath =
   "/api/v1/demo/episode-release-receipt";
+
+export const demoEpisodeReviewBlockReasons = [
+  "rejected",
+  "scope-broader",
+  "scope-unknown",
+  "decision-unverified",
+  "fixture-transfer-active",
+  "fixture-queue-unavailable",
+  "fixture-history-requested",
+  "fixture-history-imported",
+  "fixture-history-unavailable",
+] as const;
