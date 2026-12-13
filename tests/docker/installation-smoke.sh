@@ -124,11 +124,48 @@ test "$(init_db)" = initialized
   --workdir /app/apps/server --entrypoint node server --input-type=module < "$here/probe.mjs"
 test "$(init_db)" = already-initialized
 
+# These one-off tests run only with the normal process stopped. The same
+# initialized volume and an independently generated test key reach each phase.
+admin_journey() {
+  "${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
+    --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" --workdir /app/apps/server \
+    --entrypoint node server --input-type=module < "$here/admin-journey.mjs"
+}
+offline_doctor() {
+  "${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
+    "$@" --entrypoint node server /app/apps/server/dist/local-admin.js doctor
+}
+doctor_status() {
+  local account=$1 factor=$2 key=$3 output expected
+  shift 3
+  output=$(offline_doctor "$@")
+  expected=$(printf '{"database":"verified","administrator":"%s","secondFactor":"%s","process":"unavailable","encryptionKey":"%s","readiness":"not-assessed"}' \
+    "$account" "$factor" "$key")
+  if [[ "$output" != "$expected" ]]; then
+    echo "Unexpected first-administrator diagnostic in the installation rehearsal." >&2
+    return 1
+  fi
+}
+key_env=(--env ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture)
+doctor_status missing unchecked not-configured
+admin_journey bootstrap
+doctor_status configured missing readable-format "${key_env[@]}"
+admin_journey enroll
+doctor_status configured confirmed readable-format "${key_env[@]}"
+
 start --force-recreate
 recreated=$(server_id)
 test -n "$recreated"
 test "$recreated" != "$first"
 runtime_isolated "$recreated"
-probe
+probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1
 stop "$recreated"
-echo "The installation Compose starts without ingress and preserves its initialized volume."
+admin_journey installation-login
+doctor_status configured confirmed not-configured
+
+start
+test "$(server_id)" = "$recreated"
+runtime_isolated "$recreated"
+probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_PRIVATE_LOGIN=1
+stop "$recreated"
+echo "The installation Compose preserved its first administrator through recreation and verified a fresh private two-factor login without ingress."

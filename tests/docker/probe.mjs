@@ -72,6 +72,20 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
       );
       if (process.env.ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN === "1") {
         const afterKitRead = process.env.ARRPILOT_SMOKE_EXPECT_KIT_READ === "1";
+        const afterPrivateLogin =
+          process.env.ARRPILOT_SMOKE_EXPECT_PRIVATE_LOGIN === "1";
+        if (afterPrivateLogin) {
+          const sandbox = databaseFile.replace(/[^/]+$/u, ".admin-journey");
+          assert.ok(
+            !existsSync(sandbox),
+            "the private fixture files must be removed",
+          );
+          assert.equal(
+            db.prepare("SELECT COUNT(*) AS n FROM arr_instances").get().n,
+            0,
+          );
+        }
+
         assert.equal(
           db
             .prepare(
@@ -82,7 +96,7 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
         );
         assert.equal(
           db.prepare("SELECT count(*) AS count FROM web_sessions").get().count,
-          afterKitRead ? 1 : 0,
+          afterKitRead || afterPrivateLogin ? 1 : 0,
         );
         if (afterKitRead) {
           assert.deepEqual(

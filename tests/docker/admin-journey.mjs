@@ -694,7 +694,7 @@ async function verifyKitRead(origin, lease, catalogue, accountId, session) {
   assert.equal(sessions(), 1);
 }
 
-async function verifyPackagedPreviewBoot(mode) {
+async function withPackagedPreview(mode, step) {
   const stopping = new globalThis.AbortController();
   const address = Promise.withResolvers();
   let errors = 0;
@@ -708,6 +708,7 @@ async function verifyPackagedPreviewBoot(mode) {
     stopping.signal,
     mode,
   );
+  let result;
   try {
     const origin = await Promise.race([
       address.promise,
@@ -715,26 +716,151 @@ async function verifyPackagedPreviewBoot(mode) {
         throw new Error("The packaged preview did not start");
       }),
     ]);
+    assert.ok(/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/u.test(origin));
     const port = Number(new URL(origin).port);
     requireLoopback(port);
-    const response = await globalThis.fetch(origin, {
-      redirect: "manual",
-      signal: globalThis.AbortSignal.timeout(6000),
-    });
-    assert.equal(response.status, 303);
-    assert.equal(response.headers.get("location"), "/login");
-    await response.body?.cancel();
-    await empty(
-      await get(origin, "/api/v1/demo/instance-drafts"),
-      mode === "source-setup" ? 401 : 404,
-    );
-    await empty(await get(origin, "/mcp"), 404);
+    result = await step(origin);
   } finally {
     stopping.abort();
     assert.equal(await task, 0);
   }
   assert.equal(errors, 0);
+  return result;
+}
+
+async function anonymousPreview(origin) {
+  const response = await globalThis.fetch(origin, {
+    redirect: "manual",
+    signal: globalThis.AbortSignal.timeout(6000),
+  });
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("location"), "/login");
+  await response.body?.cancel();
+}
+
+async function verifyPackagedPreviewBoot(mode) {
+  await withPackagedPreview(mode, async (origin) => {
+    await anonymousPreview(origin);
+    await empty(
+      await get(origin, "/api/v1/demo/instance-drafts"),
+      mode === "source-setup" ? 401 : 404,
+    );
+    await empty(await get(origin, "/mcp"), 404);
+  });
   assert.equal(sessions(), 0);
+}
+
+async function freshCode(seed, enrolledStep) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const now = Date.now();
+    const step = Math.floor(now / stepMs);
+    const next = (step + 1) * stepMs;
+    const candidate = codeAt(seed, step);
+    if (
+      step > enrolledStep &&
+      next - now > 7500 &&
+      candidate !== codeAt(seed, step - 1) &&
+      candidate !== codeAt(seed, step + 1)
+    )
+      return candidate;
+    await delay(next - now + 200);
+  }
+  throw new Error("Expected a fresh fixture TOTP step");
+}
+
+async function installationLogin() {
+  const passwordBytes = await secret(passwordFile);
+  const seed = await secret(seedFile);
+  const enrolledStep = readDb(
+    "SELECT last_accepted_step AS step FROM totp_factors",
+  ).step;
+  const path = "/api/v1/demo/";
+  try {
+    const bundle = await loadLocalWebPreviewBundle();
+    assert.equal(sessions(), 0);
+    const priorCookie = await withPackagedPreview("preview", async (origin) => {
+      await anonymousPreview(origin);
+      await empty(await get(origin, path + "session"), 401);
+      const start = () =>
+        post(origin, path + "login/password", {
+          email,
+          password: passwordBytes.toString("utf8"),
+        });
+      const first = await start();
+      await empty(first, 204);
+      const challenge = readCookie(first, "arrpilot-dev-challenge=");
+      await empty(await get(origin, path + "session", challenge), 401);
+      assert.equal(sessions(), 0);
+      await empty(
+        await post(
+          origin,
+          path + "login/totp",
+          {
+            code: codeAt(seed, enrolledStep),
+          },
+          challenge,
+        ),
+        401,
+      );
+
+      const code = await freshCode(seed, enrolledStep);
+      const next = await start();
+      await empty(next, 204);
+      const accepted = await post(
+        origin,
+        path + "login/totp",
+        { code },
+        readCookie(next, "arrpilot-dev-challenge="),
+      );
+      await empty(accepted, 204);
+      const token = readCookie(accepted, "arrpilot-dev-session=");
+      await empty(await get(origin, path + "session", token), 204);
+      const preview = await get(origin, "/", token);
+      assert.equal(preview.status, 200);
+      assert.match(preview.headers.get("cache-control"), /no-store/);
+      const html = await preview.text();
+      assert.match(html, /data-packaged-preview/u);
+      const assets = [...html.matchAll(/(?:src|href)=["']([^"']+)["']/gu)]
+        .map((match) => match[1])
+        .filter((route) => bundle.assets.has(route));
+      assert.ok(assets.some((route) => route.endsWith(".js")));
+      assert.ok(assets.some((route) => route.endsWith(".css")));
+      for (const route of assets) {
+        const expected = bundle.assets.get(route);
+        const asset = await get(origin, route, token);
+        assert.equal(asset.status, 200);
+        assert.equal(asset.headers.get("content-type"), expected.contentType);
+        assert.deepEqual(Buffer.from(await asset.arrayBuffer()), expected.body);
+      }
+
+      const replay = await start();
+      await empty(replay, 204);
+      await empty(
+        await post(
+          origin,
+          path + "login/totp",
+          { code },
+          readCookie(replay, "arrpilot-dev-challenge="),
+        ),
+        401,
+      );
+      assert.equal(sessions(), 1);
+      await empty(await get(origin, "/mcp", token), 404);
+      await empty(await get(origin, path + "instance-drafts", token), 404);
+      return token;
+    });
+
+    // A previous preview's cookie stays in memory only, and it cannot open
+    // a new preview even while its underlying row is still present.
+    await withPackagedPreview("preview", async (origin) => {
+      await empty(await get(origin, path + "session", priorCookie), 401);
+      await anonymousPreview(origin);
+    });
+  } finally {
+    passwordBytes.fill(0);
+    seed.fill(0);
+    await rm(sandbox, { recursive: true });
+  }
 }
 
 async function login({ kitRead = false } = {}) {
@@ -828,24 +954,7 @@ async function login({ kitRead = false } = {}) {
       await post(origin, path + "login/totp", { code: previous }, firstCookie),
       401,
     );
-    let code;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const now = Date.now();
-      const step = Math.floor(now / stepMs);
-      const next = (step + 1) * stepMs;
-      const candidate = codeAt(seed, step);
-      if (
-        step > enrolledStep &&
-        next - now > 7500 &&
-        candidate !== codeAt(seed, step - 1) &&
-        candidate !== codeAt(seed, step + 1)
-      ) {
-        code = candidate;
-        break;
-      }
-      await delay(next - now + 200);
-    }
-    assert.ok(typeof code === "string", "expected a fresh fixture TOTP step");
+    const code = await freshCode(seed, enrolledStep);
     const second = await start();
     assert.equal(second.status, 204);
     const nextCookie = readCookie(second, "arrpilot-dev-challenge=");
@@ -931,6 +1040,9 @@ switch (process.env.ARRPILOT_SMOKE_ADMIN_PHASE) {
     break;
   case "login":
     await login();
+    break;
+  case "installation-login":
+    await installationLogin();
     break;
   case "kit-login-and-read":
     await login({ kitRead: true });

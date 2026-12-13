@@ -62,6 +62,31 @@ Do not use `down --volumes` on a volume you want to keep. CI uses a unique
 temporary project and checks initialization, startup, clean shutdown and
 persistence after recreating the container, without accessing an Arr instance.
 
+## First administrator verification in CI
+
+On the same temporary Compose volume, the native test creates the first
+administrator through the existing private bootstrap, enrolls two-factor
+authentication and recreates the normal server. The confirmed factor and
+administrator persist; the normal process still does not serve the setup,
+login or MCP routes. With that process stopped, a one-off container runs the
+actual packaged private preview and proves that a fresh authenticator code
+opens the preview, a password alone cannot, and a used code or an old preview
+cookie cannot be reused. The script removes its temporary test credentials.
+
+To inspect a stopped rehearsal, run the packaged doctor without unlocking
+the database for writes. The result distinguishes a missing first
+administrator, unconfirmed 2FA and a confirmed factor, without showing any
+credentials:
+
+```sh
+docker compose --env-file .env --profile preflight run --rm --no-deps --pull never \
+  --entrypoint node server /app/apps/server/dist/local-admin.js doctor
+```
+
+This checks the private administration path. It does not add a host browser
+entry point or configure a real administrator for you. Do not copy the test
+harness or its credentials into a real installation.
+
 The production distribution and ingress are a later step: a release-matched
 image and package, serving an authenticated interface, verifying reverse-proxy
 and HTTPS behavior, and managing real deployment secrets. The rehearsal is
