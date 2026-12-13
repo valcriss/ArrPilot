@@ -15,6 +15,9 @@ createRoot(root).render(
       missingFilmsFixture={root.hasAttribute("data-missing-films-fixture")}
       calendarFixture={root.hasAttribute("data-calendar-fixture")}
       healthFixture={root.hasAttribute("data-health-fixture")}
+      arrSourceDiagnosticsFixture={root.hasAttribute(
+        "data-arr-source-diagnostics-fixture",
+      )}
       libraryFixture={root.hasAttribute("data-library-fixture")}
       radarrFixture={root.hasAttribute("data-radarr-fixture")}
       oauthFixture={root.hasAttribute("data-oauth-grants-fixture")}

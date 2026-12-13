@@ -557,6 +557,29 @@ export default {
   demoFilmTagsSelected: "Tags selected for preview: {{title}}.",
   demoFilmTagsNone: "No tags requested.",
   demoFilmTagsUnresolved: "The tag selection could not be verified.",
+  sourceDiagnosticTitle: "Sonarr and Radarr source diagnostics",
+  sourceDiagnosticInfo:
+    "Check authorized sources on demand. No changes are made.",
+  sourceDiagnosticCheck: "Check sources again",
+  sourceDiagnosticUnavailable:
+    "Diagnostics unavailable. No old result is shown.",
+  sourceDiagnosticCheckedAt: "Checked at",
+  sourceDiagnosticVersion: "Observed version:",
+  sourceDiagnosticNotObserved: "not observed",
+  sourceDiagnosticCatalogueObserved: "Catalogue readable",
+  sourceDiagnosticCatalogueUnavailable: "The catalogue could not be read.",
+  sourceDiagnosticAuthRejected: "The source rejected authentication.",
+  sourceDiagnosticUnexpectedService:
+    "The response was not from the expected service.",
+  sourceDiagnosticTimeout: "The check timed out.",
+  sourceDiagnosticNoReply: "The source did not respond.",
+  sourceDiagnosticVersionUnverified:
+    "The observed version is not verified by this fixture.",
+  sourceDiagnosticQueueObserved: "Transfer queue checked.",
+  sourceDiagnosticQueueUnavailable:
+    "Transfer queue unavailable: transfers are unknown.",
+  sourceDiagnosticQueueUnknown: "Transfer queue not observed.",
+  sourceDiagnosticEmpty: "Catalogue readable and empty.",
   demoHealthTitle: "Latest demo source check",
   demoHealthSource: "Diagnostic source",
   demoHealthAllSources: "All sources",

@@ -440,3 +440,14 @@ export {
   readDemoInstallationDiagnostics,
   type DemoInstallationDiagnostics,
 } from "./demo-installation-diagnostics.js";
+
+export {
+  demoArrDiagnosticFailureReasons,
+  demoArrDiagnosticQueueStates,
+  demoArrDiagnosticVersionPattern,
+  demoArrSourceDiagnosticsPath,
+  readDemoArrDiagnosticReport,
+  type DemoArrDiagnosticFailureReason,
+  type DemoArrDiagnosticReport,
+  type DemoArrDiagnosticSource,
+} from "./demo-arr-source-diagnostics.js";
