@@ -580,6 +580,8 @@ export default {
     "Transfer queue unavailable: transfers are unknown.",
   sourceDiagnosticQueueUnknown: "Transfer queue not observed.",
   sourceDiagnosticEmpty: "Catalogue readable and empty.",
+  privateSourceSetupNotice:
+    "Private local setup: only drafts are saved. The library remains fictional and no source is activated.",
   packagedPreviewNotice:
     "Local preview: the data is fictional. No Arr instance is connected.",
   demoHealthTitle: "Latest demo source check",

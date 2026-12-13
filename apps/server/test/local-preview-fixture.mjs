@@ -66,6 +66,7 @@ export async function localPreviewFixture(t) {
   }
   return {
     file,
+    withDb,
     adminId: admin.id,
     email: input.email.trim(),
     password: input.password,

@@ -135,6 +135,18 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           context: SecretEnvelopeContext,
         ) => Buffer | null,
       ) => Promise<PrivateArrDraftBinding | null>;
+      /** Transport-only key material for the exact private approval and current revision. */
+      readonly readApprovedArrDraftKey: (
+        actorId: unknown,
+        draftId: unknown,
+        approvedBaseUrl: unknown,
+        approvedKeyDigest: Uint8Array,
+        openEnvelope: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+      ) => Promise<Buffer | null>;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

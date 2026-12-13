@@ -1,3 +1,4 @@
+import type { createPrivateArrDraftInspection } from "../application/private-arr-draft-inspection.js";
 import {
   localArrDiagnosticsPath,
   localArrDiagnosticSnapshot,
@@ -150,6 +151,8 @@ import {
   localArrDraftAddressPath,
   localArrDraftKeyPath,
   localArrDraftPagePolicy,
+  privateSourceSetupPage,
+  privateArrDraftReadPath,
 } from "./local-arr-draft-page.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
 import { createWebAuthOriginPolicy } from "./web-auth-origin.js";
@@ -468,6 +471,8 @@ export function createLocalWebLoginRoutes(
       userId: string,
       input: z.infer<typeof fixtureAdditionBatchChoice>,
     ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
+    privateSourceSetup?: boolean;
+    inspectPrivateDraft?: ReturnType<typeof createPrivateArrDraftInspection>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
       rename?: (
@@ -631,6 +636,8 @@ export function createLocalWebLoginRoutes(
     fixtureObserverAccess,
     fixtureHealth,
     readFixtureDestinationReferences,
+    privateSourceSetup,
+    inspectPrivateDraft,
     readFixtureMovieRegistration,
     readFixtureMovieTags,
     page,
@@ -1448,7 +1455,7 @@ export function createLocalWebLoginRoutes(
             "Content-Type": "text/html; charset=utf-8",
             "Content-Security-Policy": localArrDraftPagePolicy,
           })
-          .end(localArrDraftPage);
+          .end(privateSourceSetup ? privateSourceSetupPage : localArrDraftPage);
       }
       if (
         drafts !== undefined &&
@@ -1501,6 +1508,58 @@ export function createLocalWebLoginRoutes(
         );
       }
       if (
+        privateSourceSetup &&
+        drafts !== undefined &&
+        inspectPrivateDraft &&
+        request.url === privateArrDraftReadPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          256,
+          z.strictObject({ draftId: demoDraftId }),
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            (await resolveSession(token))?.userId === session.userId;
+          const result = await inspectPrivateDraft(
+            session.userId,
+            input.value.draftId,
+            {
+              signal: stop.signal,
+              stillSignedIn,
+            },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          if ((await drafts.list(session.userId)) === null)
+            return reply(response, 403);
+          return reply(response, 200, undefined, result);
+        } finally {
+          response.off("close", abort);
+        }
+      }
+      if (
         drafts !== undefined &&
         (request.url === localArrDraftApiPath ||
           request.url === localArrDraftProbePath ||
@@ -1548,6 +1607,10 @@ export function createLocalWebLoginRoutes(
             canRename: drafts.rename !== undefined,
             canChangeAddress: drafts.changeAddress !== undefined,
             canAddKey: drafts.addKey !== undefined,
+            ...(privateSourceSetup ? { privateSourceSetup: true } : {}),
+            ...(privateSourceSetup && inspectPrivateDraft
+              ? { privateReadAvailable: true }
+              : {}),
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,

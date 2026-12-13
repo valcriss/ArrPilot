@@ -582,6 +582,52 @@ la racine HTTP et l’adresse du fichier JavaScript restent non disponibles.
 Le kit ne publie toujours aucun port. La présence des fichiers n’atteste
 ni la mise en service de l’interface, ni la préparation du déploiement.
 
+## Préparer une instance en privé / Private source setup
+
+`source-setup-serve` utilise le même terminal interactif, volume SQLite,
+fichier de clé privé et lien de boucle locale que `preview-serve`. Arrête
+d’abord le serveur habituel, puis remplace le dernier argument de la
+commande de l’aperçu par `source-setup-serve`. Après une nouvelle connexion
+à deux facteurs, un administrateur actif peut ouvrir **Configurer une
+instance**.
+
+Le brouillon est enregistré sur le volume et reste désactivé. La clé
+saisie est chiffrée et ne réapparaît jamais dans l’interface. Changer
+l’adresse retire l’ancienne clé ; une édition basée sur l’adresse ou le
+nom précédent ne remplace pas une version plus récente.
+
+Par défaut ce mode ne contacte aucune adresse. L’opérateur peut monter
+un fichier d’approbation distinct, en lecture seule et en mode `0600`,
+puis passer son chemin absolu dans `ARRPILOT_PRIVATE_ARR_APPROVAL_FILE`.
+Le fichier contient jusqu’à seize entrées avec l’identifiant exact
+affiché pour le brouillon, son URL HTTPS canonique, une seule IP privée approuvée et
+l’empreinte SHA-256 de la clé (pas la clé elle-même). Exemple fictif :
+
+```json
+{
+  "version": 1,
+  "sources": [
+    {
+      "draftId": "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+      "baseUrl": "https://sonarr.fixture.invalid/",
+      "address": "192.168.10.11",
+      "keySha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ]
+}
+```
+
+La commande ne lit la source qu’à la demande d’un administrateur local
+connecté, avec correspondance exacte de l’adresse et de la clé du brouillon,
+et après vérification du certificat TLS. Le lecteur ne suit pas les
+redirections. Il renvoie une projection bornée, pas un inventaire de
+production ou un cache : un catalogue vide est distinct d’un refus.
+Modifier le brouillon invalide l’ancienne approbation si son adresse ou sa
+clé ne correspond plus. Le brouillon reste désactivé et aucun droit de
+source n’est ajouté. Si le fichier d’approbation change, relance ce mode
+pour prendre en compte sa nouvelle version. Le serveur habituel, le mode
+`preview-serve` et le MCP distant restent inchangés.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume

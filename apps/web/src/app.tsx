@@ -157,6 +157,7 @@ export function App({
   instanceDraftFixture = false,
   oauthFixture = false,
   packagedPreview = false,
+  privateSourceSetup = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
@@ -169,6 +170,7 @@ export function App({
   instanceDraftFixture?: boolean;
   oauthFixture?: boolean;
   packagedPreview?: boolean;
+  privateSourceSetup?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
@@ -328,7 +330,11 @@ export function App({
         <main id="content" ref={content} tabIndex={-1}>
           {packagedPreview && (
             <p className="notice" role="status">
-              {t("packagedPreviewNotice")}
+              {t(
+                privateSourceSetup
+                  ? "privateSourceSetupNotice"
+                  : "packagedPreviewNotice",
+              )}
             </p>
           )}
 
@@ -371,7 +377,7 @@ export function App({
           </div>
           <p className="demo">
             <strong> {t("demoTitle")} </strong> {t("demoNote")}{" "}
-            {instanceDraftFixture && (
+            {(instanceDraftFixture || privateSourceSetup) && (
               <a href="/configuration/instances">{t("arrDraftSettings")}</a>
             )}
           </p>

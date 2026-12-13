@@ -17,7 +17,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-serve|totp-serve|preview-serve>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-serve|totp-serve|preview-serve|source-setup-serve>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -49,7 +49,8 @@ export async function runLocalAdmin(
     (command !== "bootstrap-token" &&
       command !== "bootstrap-serve" &&
       command !== "totp-serve" &&
-      command !== "preview-serve")
+      command !== "preview-serve" &&
+      command !== "source-setup-serve")
   ) {
     // Don't echo arguments: someone may have accidentally pasted a credential.
     io.stderr(usage);
@@ -81,8 +82,14 @@ export async function runLocalAdmin(
   if (command === "totp-serve")
     return runLocalTotpServe(databaseFile, env, io, signal);
 
-  if (command === "preview-serve")
-    return runLocalPreviewServe(databaseFile, env, io, signal);
+  if (command === "preview-serve" || command === "source-setup-serve")
+    return runLocalPreviewServe(
+      databaseFile,
+      env,
+      io,
+      signal,
+      command === "source-setup-serve" ? "source-setup" : "preview",
+    );
 
   let result: Awaited<ReturnType<typeof issueOfflineBootstrapToken>>;
   try {

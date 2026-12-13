@@ -1131,3 +1131,91 @@ test("the opt-in MCP check is private, bounded to one probe, and discards result
     await closed;
   }
 });
+
+test("private draft read requires a live local admin and the exact CSRF-protected selection", async () => {
+  const draftId = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+  let stillActive = true;
+  let stillAdmin = true;
+  let revokeOnRead = false;
+  const inspect = vi.fn(async () => {
+    if (revokeOnRead) stillActive = false;
+    return {
+      state: "available" as const,
+      kind: "sonarr" as const,
+      version: "4.0.20.3014",
+      library: {
+        series: [{ id: 1, title: "Recette", year: 2026, monitored: true }],
+      },
+    };
+  });
+  let handle: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void handle(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const where = server.address();
+    if (where === null || typeof where === "string")
+      throw new Error("Missing test socket");
+    const origin = "http://127.0.0.1:" + where.port;
+    handle = createLocalWebLoginRoutes({
+      port: where.port,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => undefined,
+      },
+      resolveSession: async (token) =>
+        token === session && stillActive ? { userId: "admin" } : null,
+      drafts: {
+        list: async () => (stillAdmin ? { items: [], truncated: false } : null),
+        create: async () => null,
+      },
+      privateSourceSetup: true,
+      inspectPrivateDraft: inspect,
+    });
+    const drafts = "/api/v1/demo/instance-drafts";
+    const path = drafts + "/private-read";
+    const cookie = "arrpilot-dev-session=" + session;
+    const send = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await fetch(origin + path)).status).toBe(404);
+    expect((await send({ draftId }, {})).status).toBe(401);
+    expect((await send({ draftId }, { cookie })).status).toBe(403);
+    const data = await (
+      await fetch(origin + drafts, { headers: { cookie } })
+    ).json();
+    expect(data.privateReadAvailable).toBe(true);
+    const authorized = { cookie, "x-arrpilot-csrf": data.csrf };
+    expect(
+      (await send({ draftId, url: "https://another.invalid/" }, authorized))
+        .status,
+    ).toBe(400);
+    stillAdmin = false;
+    expect((await send({ draftId }, authorized)).status).toBe(403);
+    expect(inspect).not.toHaveBeenCalled();
+    stillAdmin = true;
+    const response = await send({ draftId }, authorized);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      state: "available",
+      kind: "sonarr",
+    });
+    expect(inspect).toHaveBeenLastCalledWith(
+      "admin",
+      draftId,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    revokeOnRead = true;
+    expect((await send({ draftId }, authorized)).status).toBe(401);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+});

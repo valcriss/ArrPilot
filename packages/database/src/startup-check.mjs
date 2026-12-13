@@ -53,6 +53,52 @@ export async function acquireStartupDatabase(databasePath) {
         ({ createWebLoginPasswordProofs }) =>
           createWebLoginPasswordProofs(lease.database, scope.run),
       ));
+    const readApprovedDraft = (
+      actorId,
+      draftId,
+      approvedBaseUrl,
+      approvedKeyDigest,
+      openEnvelope,
+      revision,
+    ) => {
+      if (
+        typeof actorId !== "string" ||
+        !actorId ||
+        actorId.length > 128 ||
+        typeof draftId !== "string" ||
+        !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(draftId) ||
+        typeof approvedBaseUrl !== "string" ||
+        approvedBaseUrl.length < 1 ||
+        approvedBaseUrl.length > 2048 ||
+        !(approvedKeyDigest instanceof Uint8Array) ||
+        approvedKeyDigest.byteLength !== 32 ||
+        typeof openEnvelope !== "function" ||
+        (revision !== undefined &&
+          (typeof revision !== "string" || !/^[0-9a-f]{64}$/u.test(revision)))
+      )
+        return Promise.resolve(null);
+      const expected = Buffer.from(approvedKeyDigest);
+      return scope
+        .run(async () => {
+          const {
+            readPrivateArrDraftBindingUnderLease,
+            readApprovedArrDraftKeyUnderLease,
+          } = await import("./arr-instance-draft.js");
+          const args = [
+            lease.database,
+            actorId,
+            draftId,
+            approvedBaseUrl,
+            expected,
+            openEnvelope,
+          ];
+          return revision === undefined
+            ? readPrivateArrDraftBindingUnderLease(...args)
+            : readApprovedArrDraftKeyUnderLease(revision, ...args);
+        })
+        .catch(() => null)
+        .finally(() => expected.fill(0));
+    };
     return {
       status: "verified",
       settings,
@@ -159,44 +205,19 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
-      readPrivateArrDraftBinding: (
+      readPrivateArrDraftBinding: (actorId, draftId, url, digest, open) =>
+        readApprovedDraft(actorId, draftId, url, digest, open),
+      readApprovedArrDraftKey: (
         actorId,
         draftId,
-        approvedBaseUrl,
-        approvedKeyDigest,
-        openEnvelope,
-      ) => {
-        if (
-          typeof actorId !== "string" ||
-          !actorId ||
-          actorId.length > 128 ||
-          typeof draftId !== "string" ||
-          !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(draftId) ||
-          typeof approvedBaseUrl !== "string" ||
-          approvedBaseUrl.length < 1 ||
-          approvedBaseUrl.length > 2048 ||
-          !(approvedKeyDigest instanceof Uint8Array) ||
-          approvedKeyDigest.byteLength !== 32 ||
-          typeof openEnvelope !== "function"
-        )
-          return Promise.resolve(null);
-        const expected = Buffer.from(approvedKeyDigest);
-        return scope
-          .run(async () => {
-            const { readPrivateArrDraftBindingUnderLease } =
-              await import("./arr-instance-draft.js");
-            return readPrivateArrDraftBindingUnderLease(
-              lease.database,
-              actorId,
-              draftId,
-              approvedBaseUrl,
-              expected,
-              openEnvelope,
-            );
-          })
-          .catch(() => null)
-          .finally(() => expected.fill(0));
-      },
+        url,
+        digest,
+        open,
+        revision,
+      ) =>
+        revision === undefined
+          ? Promise.resolve(null)
+          : readApprovedDraft(actorId, draftId, url, digest, open, revision),
       readArrReadScope: (userId) => {
         if (
           typeof userId !== "string" ||

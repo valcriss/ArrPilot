@@ -590,6 +590,8 @@ export default {
     "File de transferts indisponible : transferts inconnus.",
   sourceDiagnosticQueueUnknown: "File de transferts non observée.",
   sourceDiagnosticEmpty: "Catalogue vide et lisible.",
+  privateSourceSetupNotice:
+    "Configuration locale privée : seuls les brouillons sont enregistrés. La médiathèque reste fictive et aucune source n’est activée.",
   packagedPreviewNotice:
     "Prévisualisation locale : les données affichées sont fictives. Aucune instance Arr n’est connectée.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",

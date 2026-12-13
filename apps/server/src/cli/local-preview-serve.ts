@@ -3,6 +3,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
+import { createPrivateArrDraftInspection } from "../application/private-arr-draft-inspection.js";
+import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
 import { createPrivateWebLogin } from "../application/private-web-login.js";
 import { resolveWebSession } from "../application/resolve-web-session.js";
 import { loadExternalSecretEnvelope } from "../infrastructure/external-encryption-key.js";
@@ -33,10 +35,19 @@ export async function runLocalPreviewServe(
   env: Readonly<Record<string, string | undefined>>,
   io: Output,
   signal?: AbortSignal,
+  mode: "preview" | "source-setup" = "preview",
 ) {
   if (signal?.aborted) return 0;
   try {
     const bundle = await loadLocalWebPreviewBundle();
+    const sourceSetup = mode === "source-setup";
+    const approvalFile = sourceSetup
+      ? env.ARRPILOT_PRIVATE_ARR_APPROVAL_FILE
+      : undefined;
+    const approval =
+      approvalFile === undefined
+        ? undefined
+        : await readPrivateArrApprovalFile(approvalFile);
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
       privateFile: true,
     });
@@ -99,7 +110,54 @@ export async function runLocalPreviewServe(
                 ? resolveWebSession(token, lease.readWebSession)
                 : null;
             },
-            page: bundle,
+            page: sourceSetup
+              ? {
+                  ...bundle,
+                  html: bundle.html.replace(
+                    "data-packaged-preview>",
+                    "data-packaged-preview data-private-source-setup>",
+                  ),
+                }
+              : bundle,
+            ...(sourceSetup
+              ? {
+                  privateSourceSetup: true,
+                  ...(approval === undefined
+                    ? {}
+                    : {
+                        inspectPrivateDraft: createPrivateArrDraftInspection({
+                          approval,
+                          store: lease,
+                          openEnvelope: vault.open,
+                        }),
+                      }),
+                  drafts: {
+                    async list(actor) {
+                      const result = await lease.listArrDrafts(actor);
+                      if (result === null) return null;
+                      return {
+                        truncated: result.truncated,
+                        items: result.items.map(
+                          ({ id, kind, name, state, baseUrl, hasApiKey }) => ({
+                            id,
+                            kind,
+                            name,
+                            state,
+                            baseUrl,
+                            hasApiKey,
+                          }),
+                        ),
+                      };
+                    },
+                    create: (actor, input) =>
+                      lease.createArrDraft(actor, input, vault),
+                    rename: lease.renameArrDraft,
+                    changeAddress: lease.changeArrDraftAddress,
+                    addKey: (actor, input) =>
+                      lease.addArrDraftKey(actor, input, vault),
+                  },
+                }
+              : {}),
           });
           io.stdout("http://127.0.0.1:" + address.port + "\n");
           await closed;
