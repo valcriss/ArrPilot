@@ -1,3 +1,4 @@
+import { createPrivateArrDraftAddition } from "../application/private-arr-draft-addition.js";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -125,6 +126,11 @@ export async function runLocalPreviewServe(
                   ...(approval === undefined
                     ? {}
                     : {
+                        privateDraftAddition: createPrivateArrDraftAddition({
+                          approval,
+                          store: lease,
+                          openEnvelope: vault.open,
+                        }),
                         inspectPrivateDraft: createPrivateArrDraftInspection({
                           approval,
                           store: lease,

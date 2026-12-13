@@ -12,12 +12,14 @@ import {
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { createLocalMcpOAuthCatalogue } from "../dist/http/local-mcp-oauth-catalogue.js";
 import {
+  createLocalMcpPrivateArrAddition,
   createLocalMcpPrivateArrFixtureScope,
   createLocalMcpPrivateArrRead,
 } from "../dist/application/local-mcp-private-arr.js";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import { createLocalOAuthFixtureProtocol } from "./local-mcp-oauth-fixture-protocol.mjs";
+import { createPrivateArrDraftAddition } from "../dist/application/private-arr-draft-addition.js";
 import { createPrivateArrDraftInspection } from "../dist/application/private-arr-draft-inspection.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
@@ -372,6 +374,8 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     { id: 83, title: "Catalogue privé fictif", year: 2026, monitored: true },
   ];
   let rows = media;
+  let sonarrProfile = "Profil de série";
+  const radarrProfile = "Profil de film";
   let vendorUnavailable = false;
   let onCatalogue;
   const vendor = createServer(
@@ -384,6 +388,19 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         req.headers["x-api-key"] !== (radarr ? otherKey : onlyKey)
       ) {
         res.writeHead(403).end();
+        return;
+      }
+      if (
+        req.url.endsWith("/qualityprofile") ||
+        req.url.endsWith("/rootfolder")
+      ) {
+        const profile = req.url.endsWith("/qualityprofile");
+        const selected = profile
+          ? { id: 5, name: radarr ? radarrProfile : sonarrProfile }
+          : { id: 9, path: radarr ? "/test-films" : "/test-series" };
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify([selected]));
         return;
       }
       if (radarr) {
@@ -546,21 +563,20 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     consents,
     scoped,
     createCatalogue({ resourceOrigin, issuer, resolve }) {
+      const readers = {
+        ...scopedOptions,
+        connect: (target, signal) =>
+          createLocalVerifiedArrChannel(trust ? ca : undefined)(target, signal),
+        oauth: {
+          readConsent: async (id) => consents.read(id),
+          revalidate: async ({ token }) => resolve(token),
+        },
+      };
       return createLocalMcpOAuthCatalogue({
         resourceOrigin,
         issuer,
-        readPrivateSource: createLocalMcpPrivateArrRead({
-          ...scopedOptions,
-          connect: (target, signal) =>
-            createLocalVerifiedArrChannel(trust ? ca : undefined)(
-              target,
-              signal,
-            ),
-          oauth: {
-            readConsent: async (id) => consents.read(id),
-            revalidate: async ({ token }) => resolve(token),
-          },
-        }),
+        readPrivateSource: createLocalMcpPrivateArrRead(readers),
+        privateAddition: createLocalMcpPrivateArrAddition(readers),
         verifier: {
           async verifyAccessToken(token) {
             const auth = await resolve(token);
@@ -607,6 +623,10 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       list: lease.listArrDrafts,
       create: (actor, input) => lease.createArrDraft(actor, input, vault),
     },
+    privateDraftAddition: createPrivateArrDraftAddition({
+      ...scopedOptions,
+      connect: createLocalVerifiedArrChannel(ca),
+    }),
     inspectPrivateDraft: (...args) => inspect(...args),
   });
   const cookie = "arrpilot-dev-session=" + f.previous;
@@ -713,10 +733,18 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   };
   const mcp = await connectClient([draft.id]);
   const name = "read_private_arr_fixture_catalogue";
+  const optionsTool = "list_private_arr_fixture_addition_options";
+  const previewTool = "preview_private_arr_fixture_addition";
   const tools = await mcp.listTools();
   assert.deepEqual(
     tools.tools.map((tool) => tool.name),
-    [name],
+    [name, optionsTool, previewTool],
+  );
+  assert.ok(
+    tools.tools.every(
+      ({ annotations }) =>
+        annotations.readOnlyHint && !annotations.destructiveHint,
+    ),
   );
   const readMcp = (source = draft.id) =>
     mcp.callTool({ name, arguments: { source } });
@@ -803,6 +831,124 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.equal(hits.length, 11);
   assert.deepEqual((await readSecond()).structuredContent, radarrRead);
   assert.equal(hits.length, 13);
+  const review = await connectClient([draft.id]);
+  const call = (client, name, input) =>
+    client.callTool({ name, arguments: input });
+  const reviewPath = api + "/private-addition";
+  const readReview = async (operation, input, expected = 200) => {
+    const response = await browserJson(
+      reviewPath,
+      { kind: operation, input },
+      details.csrf,
+    );
+    assert.equal(response.status, expected);
+    if (expected !== 200) return null;
+    return response.json();
+  };
+  const privateSource = { source: draft.id, kind: "sonarr" };
+  const privateFilm = { source: second.id, kind: "radarr" };
+  const seriesOptions = await call(review, optionsTool, privateSource);
+  const filmOptions = await call(secondMcp, optionsTool, privateFilm);
+  const webSeriesOptions = await readReview("references", privateSource);
+  const webFilmOptions = await readReview("references", privateFilm);
+  assert.deepEqual(
+    seriesOptions.structuredContent.profiles,
+    webSeriesOptions.profiles,
+  );
+  assert.deepEqual(
+    filmOptions.structuredContent.folders,
+    webFilmOptions.folders,
+  );
+  assert.equal(
+    seriesOptions.structuredContent.candidates[0].title,
+    seriesOptions.structuredContent.candidates[1].title,
+  );
+  assert.notEqual(
+    seriesOptions.structuredContent.candidates[0].year,
+    seriesOptions.structuredContent.candidates[1].year,
+  );
+  assert.equal((await call(review, optionsTool, privateFilm)).isError, true);
+  assert.deepEqual(webSeriesOptions.profiles.rows, [
+    { id: 5, name: sonarrProfile },
+  ]);
+  assert.deepEqual(webFilmOptions.profiles.rows, [
+    { id: 5, name: radarrProfile },
+  ]);
+
+  const seriesChoice = {
+    ...privateSource,
+    profile: webSeriesOptions.profiles.rows[0],
+    folder: webSeriesOptions.folders.rows[0],
+    candidate: { service: "tvdb", id: 402 },
+    intent: {
+      kind: "sonarr",
+      mode: "monitor-only",
+      seasons: { mode: "exact", numbers: [1, 5] },
+      futureSeasons: false,
+    },
+  };
+  const filmChoice = {
+    ...privateFilm,
+    profile: webFilmOptions.profiles.rows[0],
+    folder: webFilmOptions.folders.rows[0],
+    candidate: { service: "tmdb", id: 401 },
+    intent: { kind: "radarr", mode: "monitor-only" },
+  };
+  const registration = async (choice, client) => {
+    const webResult = await readReview("addition", choice);
+    assert.deepEqual(
+      (await call(client, previewTool, choice)).structuredContent,
+      webResult,
+    );
+    assert.equal(webResult.mode, "preview-only");
+    return webResult;
+  };
+  const filmPreview = await registration(filmChoice, secondMcp);
+  // Missing TMDb identity cannot prove this film is not already present.
+  assert.equal(filmPreview.registration.state, "indeterminate");
+  rows = [{ ...media[0], tvdbId: 401 }];
+  const seasonPreview = await registration(seriesChoice, review);
+  assert.equal(seasonPreview.registration.state, "not-observed");
+  assert.equal(seasonPreview.candidate.year, 2026);
+  assert.deepEqual(seasonPreview.intent.numbers, [1, 5]);
+  const existing = await registration(
+    { ...seriesChoice, candidate: { service: "tvdb", id: 401 } },
+    review,
+  );
+  assert.deepEqual(existing.registration, { state: "existing", nativeId: 83 });
+  assert.equal(existing.intent.state, "existing-unchanged");
+  rows.push({ ...media[0], id: 85, tvdbId: 401 });
+  const conflict = await registration(
+    { ...seriesChoice, candidate: { service: "tvdb", id: 401 } },
+    review,
+  );
+  assert.equal(conflict.registration.state, "conflicting");
+  sonarrProfile = "Profil modifié";
+  const stale = await registration(seriesChoice, review);
+  assert.equal(stale.destination.profile.state, "changed");
+  assert.equal(stale.intent.state, "destination-unconfirmed");
+  assert.equal(
+    (
+      await readReview("destination", {
+        ...privateSource,
+        profile: seriesChoice.profile,
+        folder: seriesChoice.folder,
+      })
+    ).profile.state,
+    "changed",
+  );
+  const atRead = hits.length;
+  onCatalogue = () => ungrant(draft.id);
+  const lost = await call(review, previewTool, seriesChoice);
+  assert.equal(lost.isError, true);
+  assert.ok(!JSON.stringify(lost).includes("Profil modifié"));
+  onCatalogue = undefined;
+  assert.equal(hits.length, atRead + 3);
+  assert.equal((await call(review, previewTool, seriesChoice)).isError, true);
+  assert.equal(hits.length, atRead + 3);
+  grant(draft.id);
+  const beforeChange = hits.length;
+
   const changed = await lease.changeArrDraftAddress(f.adminId, {
     draftId: draft.id,
     expectedBaseUrl: baseUrl,
@@ -810,7 +956,9 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   });
   assert.equal(changed, "changed");
   assert.deepEqual(await readWeb(), { state: "draft-changed" });
-  assert.equal(hits.length, 13);
+  await readReview("addition", seriesChoice, 404);
+  assert.equal((await call(review, previewTool, seriesChoice)).isError, true);
+  assert.equal(hits.length, beforeChange);
   ungrant(draft.id);
   ungrant(second.id);
   f.withDb((db) => {

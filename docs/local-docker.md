@@ -642,6 +642,16 @@ d'activation de source ou d'ouverture vers un client distant.
 La recette se rejoue après le build avec
 `pnpm --filter @arrpilot/server test:arr-tls`.
 
+La même approbation permet de lire les profils et dossiers racines du
+brouillon avant un aperçu d’ajout. Sélectionne un titre fictif par année
+et identifiant, puis le profil, le dossier et, pour une série, les saisons
+souhaitées. L’aperçu relit les références sans en choisir d’autres et
+vérifie la présence d’une copie sur la source exacte. Un identifiant
+externe manquant, une panne ou plusieurs copies ne prouvent pas que le
+titre est absent. Aucun réglage ni média n’est enregistré, aucune recherche
+n’est lancée. Le client de recette MCP reproduit l’aperçu uniquement sur
+les sources qu’il a été autorisé à lire.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume

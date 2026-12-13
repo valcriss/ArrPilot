@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 
 export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
+export const privateArrDraftAdditionPath =
+  "/api/v1/demo/instance-drafts/private-addition";
 export const localArrDraftPagePath = "/configuration/instances";
 export const localArrDraftApiPath = "/api/v1/demo/instance-drafts";
 export const localArrDraftProbePath =
@@ -926,7 +928,7 @@ function makeFixtureAdditionBatch() {
   return { add, invalidate, addLabel: copy.add };
 }
 
-function attachFixtureReferences(row, path, additionAvailable) {
+function attachFixtureReferences(row, path, additionAvailable, privateSource) {
   const locale = fixtureLocale();
   const copy = ${JSON.stringify(referenceCopy)}[locale];
   const panel = document.createElement("section");
@@ -935,6 +937,14 @@ function attachFixtureReferences(row, path, additionAvailable) {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = copy.refresh;
+  function privateRequest(kind, input) {
+    return fetch(path, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+      body: JSON.stringify({ kind, input }),
+    });
+  }
   const results = document.createElement("div");
   results.setAttribute("aria-live", "polite");
   button.addEventListener("click", async () => {
@@ -943,7 +953,9 @@ function attachFixtureReferences(row, path, additionAvailable) {
     additionBatch?.invalidate();
     results.textContent = copy.loading;
     try {
-      const response = await fetch(path + "/destination-references", { cache: "no-store" });
+      const response = privateSource
+        ? await privateRequest("references", { source: privateSource.id, kind: privateSource.kind })
+        : await fetch(path + "/destination-references", { cache: "no-store" });
       if (!response.ok) {
         results.textContent = copy.hidden;
         return;
@@ -1091,7 +1103,9 @@ function attachFixtureReferences(row, path, additionAvailable) {
         output.textContent = copy.loading;
         try {
           const route = isAddition ? "/addition-preview" : "/destination-preview";
-          const response = await fetch(path + route, {
+          const response = privateSource
+            ? await privateRequest(isAddition ? "addition" : "destination", chosen)
+            : await fetch(path + route, {
             method: "POST",
             cache: "no-store",
             headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
@@ -1268,6 +1282,8 @@ async function load() {
       row.append(guide);
     }
     if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) attachPrivateRead(row, item);
+    if (payload.privateAdditionAvailable && item.baseUrl && item.hasApiKey)
+      attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item);
     if (payload.canRename) attachDraftEdit(row, item);
     if (payload.canChangeAddress) attachDraftEdit(row, item, true);
     if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);

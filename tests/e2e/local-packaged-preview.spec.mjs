@@ -114,6 +114,88 @@ test("the private setup saves disabled drafts after two factors and never reveal
       }),
     ).not.toBeVisible();
     expect(await page.content()).not.toContain(key);
+
+    // The browser exercises the actual packaged setup UI. The real approved
+    // HTTPS/OAuth path is exercised by arr-tls-channel.test.mjs separately.
+    await expect(
+      page.getByRole("button", { name: "Lire les profils et les dossiers" }),
+    ).toHaveCount(0);
+    const draftApi = "**/api/v1/demo/instance-drafts";
+    await page.route(draftApi, async (route) => {
+      const current = await route.fetch();
+      const state = await current.json();
+      await route.fulfill({
+        response: current,
+        json: { ...state, privateAdditionAvailable: true },
+      });
+    });
+    let requests = 0;
+    await page.route(draftApi + "/private-addition", async (route) => {
+      requests++;
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      const body = route.request().postDataJSON();
+      expect(body.input.kind).toBe("sonarr");
+      expect(body.input.source).toMatch(/^arr-/);
+      if (body.kind === "references") {
+        await route.fulfill({
+          json: {
+            ...body.input,
+            profiles: {
+              state: "available",
+              rows: [{ id: 5, name: "Profil local" }],
+            },
+            folders: {
+              state: "available",
+              rows: [{ id: 8, path: "/test-series" }],
+            },
+          },
+        });
+      } else {
+        expect(body).toMatchObject({
+          kind: "addition",
+          input: {
+            profile: { id: 5, name: "Profil local" },
+            folder: { id: 8, path: "/test-series" },
+            candidate: { service: "tvdb", id: 402 },
+          },
+        });
+        await route.fulfill({
+          json: {
+            mode: "preview-only",
+            registration: { state: "not-observed" },
+            destination: {
+              state: "needs-review",
+              profile: { state: "changed" },
+              folder: { state: "confirmed" },
+            },
+          },
+        });
+      }
+    });
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Lire les profils et les dossiers" })
+      .click();
+    await page
+      .getByRole("combobox", { name: "Profils de qualité" })
+      .selectOption({ label: "Profil local" });
+    await page
+      .getByRole("combobox", { name: "Dossiers racines" })
+      .selectOption({ label: "/test-series" });
+    await page
+      .getByRole("combobox", { name: "Film ou série de test" })
+      .selectOption({ label: "Série fictive (2026) · TVDB 402" });
+    await page.getByRole("button", { name: "Prévisualiser l’ajout" }).click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Référence modifiée depuis la lecture." }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Aperçu de test uniquement, aucun réglage enregistré."),
+    ).toBeVisible();
+    expect(requests).toBe(2);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

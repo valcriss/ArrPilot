@@ -4,6 +4,8 @@ import type { parsePrivateArrApproval } from "../infrastructure/private-arr-appr
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
   createVerifiedArrFixtureCatalogue,
+  createVerifiedArrFixtureReferences,
+  createVerifiedArrFixtureRegistration,
   createVerifiedArrStatus,
 } from "./verified-arr-status.js";
 
@@ -20,19 +22,36 @@ type Permission = Readonly<{
   stillSignedIn: () => Promise<boolean>;
 }>;
 
-/** Read-only, live inspection of an exact approved and still-disabled draft. */
-export function createPrivateArrDraftInspection({
-  approval,
-  store,
-  openEnvelope,
-  connect = createLocalVerifiedArrChannel(),
-}: {
+type PrivateReadOptions = {
   approval: ReturnType<typeof parsePrivateArrApproval>;
   store: Store;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
   connect?: ReturnType<typeof createLocalVerifiedArrChannel>;
-}) {
-  return async (actor: string, draftId: string, permission: Permission) => {
+};
+
+type ReadOptions = Parameters<typeof createVerifiedArrStatus>[0];
+type ReadInput = Parameters<ReturnType<typeof createVerifiedArrStatus>>[0];
+type ReadAdmission = NonNullable<
+  Parameters<ReturnType<typeof createVerifiedArrStatus>>[1]
+>;
+
+/** Keep each group of observations on one exact stored draft revision. */
+function createPrivateRead({
+  approval,
+  store,
+  openEnvelope,
+  connect = createLocalVerifiedArrChannel(),
+}: PrivateReadOptions) {
+  return async <T>(
+    actor: string,
+    draftId: string,
+    permission: Permission,
+    observe: (
+      options: ReadOptions,
+      input: ReadInput,
+      permit: ReadAdmission,
+    ) => Promise<T | null>,
+  ) => {
     const selected = approval.find(draftId);
     if (selected === null) return { state: "not-approved" } as const;
     const signal = AbortSignal.any([
@@ -88,27 +107,73 @@ export function createPrivateArrDraftInspection({
         storedBaseUrl: snapshot.baseUrl,
         addresses: [selected.address],
       };
-      const status = await createVerifiedArrStatus(options)(input, permit);
+      const value = await observe(options, input, permit);
       if (!(await permit.canContinue()))
         return { state: "draft-changed" } as const;
-      if (status.state !== "reachable")
-        return { state: "unavailable" } as const;
-      const catalogue = await createVerifiedArrFixtureCatalogue(options)(
-        input,
-        permit,
-      );
-      if (!(await permit.canContinue()))
-        return { state: "draft-changed" } as const;
-      if (catalogue === null) return { state: "unavailable" } as const;
-      return {
-        state: "available",
-        version: status.version,
-        ...catalogue,
-      } as const;
+      return value === null
+        ? ({ state: "unavailable" } as const)
+        : ({ state: "available", value } as const);
     } catch {
       return { state: "unavailable" } as const;
     } finally {
       digest.fill(0);
     }
+  };
+}
+
+/** Read-only, live inspection of an exact approved and still-disabled draft. */
+export function createPrivateArrDraftInspection(options: PrivateReadOptions) {
+  const withDraft = createPrivateRead(options);
+  return async (actor: string, draftId: string, permission: Permission) => {
+    const result = await withDraft(
+      actor,
+      draftId,
+      permission,
+      async (read, input, permit) => {
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const catalogue = await createVerifiedArrFixtureCatalogue(read)(
+          input,
+          permit,
+        );
+        return catalogue === null
+          ? null
+          : { version: status.version, ...catalogue };
+      },
+    );
+    return result.state === "available"
+      ? { state: result.state, ...result.value }
+      : result;
+  };
+}
+
+/** Preview-only observations: the same authority, key revision and current
+ * permission guard protect all endpoints, with no external writes. */
+export function createPrivateArrDraftAdditionEvidence(
+  options: PrivateReadOptions,
+) {
+  const withDraft = createPrivateRead(options);
+  return async (
+    actor: string,
+    source: string,
+    kind: "sonarr" | "radarr",
+    permission: Permission,
+    includeRegistration = false,
+  ) => {
+    return withDraft(actor, source, permission, async (read, input, permit) => {
+      if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== kind) return null;
+      const references = await createVerifiedArrFixtureReferences(read)(
+        input,
+        permit,
+      );
+      if (references === null) return null;
+      const rows = includeRegistration
+        ? await createVerifiedArrFixtureRegistration(read)(input, permit)
+        : null;
+      return {
+        references: { source, kind, ...references },
+        registration: rows === null ? null : { source, kind, rows },
+      };
+    });
   };
 }
