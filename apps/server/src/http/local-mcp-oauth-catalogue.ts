@@ -1,4 +1,10 @@
 import {
+  privateCatalogueSearchInput,
+  privateCatalogueSearchResult,
+  privateCatalogueSelectionInput,
+  privateCatalogueSelectionResult,
+} from "../application/private-arr-catalogue-selection.js";
+import {
   privateAdditionSimulationRequest,
   privateAdditionSimulationResult,
 } from "../application/private-arr-draft-simulation.js";
@@ -154,6 +160,46 @@ export function createLocalMcpOAuthCatalogue(options: {
                 authInfo === undefined
                   ? null
                   : await review.simulate(
+                      authInfo,
+                      input,
+                      AbortSignal.timeout(6000),
+                    ),
+              ),
+          );
+          server.registerTool(
+            "search_private_arr_fixture_catalogue",
+            {
+              description:
+                "Search the existing approved local fixture catalogue by title and optional year; returns no external lookup, release, or download results.",
+              inputSchema: privateCatalogueSearchInput,
+              outputSchema: privateCatalogueSearchResult,
+              annotations,
+            },
+            async (input) =>
+              reply(
+                authInfo === undefined
+                  ? null
+                  : await review.catalogueSearch(
+                      authInfo,
+                      input,
+                      AbortSignal.timeout(6000),
+                    ),
+              ),
+          );
+          server.registerTool(
+            "preview_private_arr_fixture_catalogue_selection",
+            {
+              description:
+                "Recheck the exact selected library copy, its observed seasons and the chosen references. It does not modify the existing copy or simulate an addition.",
+              inputSchema: privateCatalogueSelectionInput,
+              outputSchema: privateCatalogueSelectionResult,
+              annotations,
+            },
+            async (input) =>
+              reply(
+                authInfo === undefined
+                  ? null
+                  : await review.cataloguePreview(
                       authInfo,
                       input,
                       AbortSignal.timeout(6000),
