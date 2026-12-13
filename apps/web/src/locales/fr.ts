@@ -567,6 +567,29 @@ export default {
   demoFilmTagsSelected: "Étiquettes retenues dans l’aperçu : {{title}}.",
   demoFilmTagsNone: "Aucune étiquette demandée.",
   demoFilmTagsUnresolved: "Le choix d’étiquettes n’a pas pu être vérifié.",
+  sourceDiagnosticTitle: "Diagnostic des sources Sonarr et Radarr",
+  sourceDiagnosticInfo:
+    "Contrôle à la demande des sources autorisées. Aucun changement n’est appliqué.",
+  sourceDiagnosticCheck: "Relire le diagnostic",
+  sourceDiagnosticUnavailable:
+    "Diagnostic indisponible. Aucun ancien résultat n’est affiché.",
+  sourceDiagnosticCheckedAt: "Contrôlé le",
+  sourceDiagnosticVersion: "Version observée :",
+  sourceDiagnosticNotObserved: "non observée",
+  sourceDiagnosticCatalogueObserved: "Catalogue lisible",
+  sourceDiagnosticCatalogueUnavailable: "La lecture du catalogue a échoué.",
+  sourceDiagnosticAuthRejected: "La source a refusé l’authentification.",
+  sourceDiagnosticUnexpectedService:
+    "La réponse ne provient pas du service attendu.",
+  sourceDiagnosticTimeout: "Le contrôle a dépassé le délai imparti.",
+  sourceDiagnosticNoReply: "La source n’a pas répondu.",
+  sourceDiagnosticVersionUnverified:
+    "La version observée n’est pas vérifiée par ce banc.",
+  sourceDiagnosticQueueObserved: "File de transferts consultée.",
+  sourceDiagnosticQueueUnavailable:
+    "File de transferts indisponible : transferts inconnus.",
+  sourceDiagnosticQueueUnknown: "File de transferts non observée.",
+  sourceDiagnosticEmpty: "Catalogue vide et lisible.",
   demoHealthTitle: "Dernier contrôle des sources de démonstration",
   demoHealthSource: "Source du diagnostic",
   demoHealthAllSources: "Toutes les sources",

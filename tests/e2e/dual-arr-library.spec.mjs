@@ -20,6 +20,8 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     const demo = JSON.parse(ready.value);
     const libraryPath = demo.url + "/api/v1/demo/library";
     expect((await request.get(libraryPath)).status()).toBe(401);
+    const diagnosticsPath = libraryPath + "/source-diagnostics";
+    expect((await request.get(diagnosticsPath)).status()).toBe(401);
 
     async function compare(resource, name) {
       const web = await page.request.get(libraryPath + resource);
@@ -118,6 +120,89 @@ test("the browser and local MCP explain both isolated catalogues", async ({
         dateSources: ["digital"],
       },
     ]);
+    await page.getByRole("button", { name: "Instances", exact: true }).click();
+    const diagnosticPanel = page.getByRole("region", {
+      name: "Diagnostic des sources Sonarr et Radarr",
+    });
+    const sonarr = diagnosticPanel.getByRole("group", { name: "sonarr-main" });
+    const radarr = diagnosticPanel.getByRole("group", { name: "radarr-main" });
+    await expect(sonarr).toContainText("Catalogue lisible");
+    await expect(radarr).toContainText("Catalogue lisible");
+    await expect(sonarr).toContainText("4.0.20.3014");
+
+    const fetched = await page.request.get(diagnosticsPath);
+    expect(fetched.status()).toBe(200);
+    const report = await fetched.json();
+    await page.route(diagnosticsPath, async (route) =>
+      route.fulfill({
+        json: {
+          ...report,
+          sources: report.sources.map((row) =>
+            row.kind === "sonarr"
+              ? {
+                  id: row.id,
+                  kind: row.kind,
+                  state: "unavailable",
+                  observedVersion: "4.0.20.3015",
+                  reason: "version-unverified",
+                }
+              : { ...row, itemCount: 0, queue: "unavailable" },
+          ),
+        },
+      }),
+    );
+    await diagnosticPanel
+      .getByRole("button", { name: "Relire le diagnostic" })
+      .click();
+    await expect(sonarr).toContainText(
+      "La version observée n’est pas vérifiée",
+    );
+    await expect(radarr).toContainText("Catalogue vide et lisible");
+    await expect(radarr).toContainText("transferts inconnus");
+
+    await page.getByLabel("Langue", { exact: true }).selectOption("en");
+    const englishPanel = page.getByRole("region", {
+      name: "Sonarr and Radarr source diagnostics",
+    });
+    await expect(
+      englishPanel.getByRole("group", { name: "sonarr-main" }),
+    ).toContainText("The observed version is not verified by this fixture");
+
+    await page.unroute(diagnosticsPath);
+    await page.route(diagnosticsPath, async (route) =>
+      route.fulfill({ status: 503 }),
+    );
+    await englishPanel
+      .getByRole("button", { name: "Check sources again" })
+      .click();
+    await expect(englishPanel.getByRole("alert")).toContainText(
+      "No old result is shown",
+    );
+    await expect(
+      englishPanel.getByRole("group", { name: "sonarr-main" }),
+    ).toHaveCount(0);
+    await expect(
+      englishPanel.getByRole("group", { name: "radarr-main" }),
+    ).toHaveCount(0);
+    await page.unroute(diagnosticsPath);
+    await page.route(diagnosticsPath, async (route) =>
+      route.fulfill({ json: { ...report, sources: [] } }),
+    );
+    await englishPanel
+      .getByRole("button", { name: "Check sources again" })
+      .click();
+    await expect(
+      englishPanel.getByText("This account has no accessible sources."),
+    ).toBeVisible();
+    await expect(englishPanel.getByRole("alert")).toHaveCount(0);
+    await expect(englishPanel.getByRole("group")).toHaveCount(0);
+    await page.unroute(diagnosticsPath);
+    await englishPanel
+      .getByRole("button", { name: "Check sources again" })
+      .click();
+    await expect(
+      englishPanel.getByRole("group", { name: "radarr-main" }),
+    ).toContainText("Catalogue readable");
     expect(
       await page.evaluate(
         () =>

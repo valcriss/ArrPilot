@@ -21,6 +21,7 @@ import {
 } from "./i18n";
 
 import { DemoMissingMediaPanel } from "./demo-missing-films-panel";
+import { DemoArrSourceDiagnosticsPanel } from "./demo-arr-source-diagnostics-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
 import { DemoInstallationDiagnosticsPanel } from "./demo-installation-diagnostics-panel";
 import { DemoMonitoringHistoryPanel } from "./demo-monitoring-history";
@@ -149,6 +150,7 @@ export function App({
   radarrFixture = false,
   libraryFixture = false,
   healthFixture = false,
+  arrSourceDiagnosticsFixture = false,
   calendarFixture = false,
   missingFilmsFixture = false,
   missingEpisodesFixture = false,
@@ -159,6 +161,7 @@ export function App({
   radarrFixture?: boolean;
   libraryFixture?: boolean;
   healthFixture?: boolean;
+  arrSourceDiagnosticsFixture?: boolean;
   calendarFixture?: boolean;
   missingFilmsFixture?: boolean;
   missingEpisodesFixture?: boolean;
@@ -457,6 +460,9 @@ export function App({
           )}
           {page === "instances" && instanceDraftFixture && (
             <DemoInstallationDiagnosticsPanel t={t} />
+          )}
+          {page === "instances" && arrSourceDiagnosticsFixture && (
+            <DemoArrSourceDiagnosticsPanel t={t} locale={locale} />
           )}
           {page === "instances" &&
             (healthFixture ? (

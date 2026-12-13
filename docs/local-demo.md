@@ -1100,3 +1100,11 @@ La sélection MCP par identifiant de source ne lit que cette source si elle
 reste autorisée. Une source masquée ou hors du consentement n’est pas sondée.
 Ni historique d’incident, ni calcul de disponibilité, ni collecte planifiée,
 ni action sur une instance réelle dans ce parcours.
+
+La démo d’instances isolées (`--dual-arr`) affiche aussi cette lecture dans
+**Instances → Diagnostic des sources Sonarr et Radarr**. Le résultat ne
+concerne que les sources visibles au compte. « Relire le diagnostic »
+effectue une nouvelle consultation et efface les données précédentes tant
+que le contrôle n’a pas répondu. Un catalogue vide, une file inconnue et
+une lecture refusée ont des libellés différents. L’écran ne modifie ni la
+configuration, ni la file de transferts, et ne déclenche pas de recherche.

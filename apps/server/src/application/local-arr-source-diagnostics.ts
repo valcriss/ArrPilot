@@ -1,4 +1,8 @@
 import {
+  demoArrDiagnosticFailureReasons,
+  demoArrDiagnosticQueueStates,
+  demoArrDiagnosticVersionPattern,
+  demoArrSourceDiagnosticsPath,
   demoSourceIdPattern,
   isDemoBroadcastInstant,
   maxDemoSources,
@@ -8,25 +12,17 @@ import {
 import { z } from "zod";
 import type { ArrStatus } from "./arr-status-response.js";
 
-export const localArrDiagnosticsPath =
-  "/api/v1/demo/library/source-diagnostics";
+export const localArrDiagnosticsPath = demoArrSourceDiagnosticsPath;
 export const localArrDiagnosticSelection = z.strictObject({
   source: z.string().regex(demoSourceIdPattern).optional(),
 });
 
-const version = z.string().regex(/^(?:\d{1,5}\.){3}\d{1,5}$/u);
+const version = z.string().regex(demoArrDiagnosticVersionPattern);
 const sourceIdentity = {
   id: z.string().regex(demoSourceIdPattern),
   kind: z.enum(["sonarr", "radarr"]),
 };
-const failureReason = z.enum([
-  "auth-rejected",
-  "unexpected-service",
-  "probe-timeout",
-  "probe-unavailable",
-  "version-unverified",
-  "catalogue-unavailable",
-]);
+const failureReason = z.enum(demoArrDiagnosticFailureReasons);
 
 type FailureReason = z.infer<typeof failureReason>;
 type Failure = Readonly<{
@@ -48,7 +44,7 @@ export const localArrDiagnosticSnapshot = z.strictObject({
           state: z.literal("catalogue-observed"),
           observedVersion: version.nullable(),
           itemCount: z.number().int().nonnegative(),
-          queue: z.enum(["observed", "unavailable", "unknown"]),
+          queue: z.enum(demoArrDiagnosticQueueStates),
         }),
         z.strictObject({
           ...sourceIdentity,

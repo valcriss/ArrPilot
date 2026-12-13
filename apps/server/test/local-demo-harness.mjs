@@ -115,7 +115,7 @@ function fixtureCode() {
 
 const output = new URL("../../web/dist/", import.meta.url);
 
-async function assetsForFixture(calendar, oauth) {
+async function assetsForFixture(calendar, oauth, dualArr) {
   const index = await readFile(new URL("index.html", output), "utf8");
   if (!index.includes('<div id="root"></div>'))
     throw new Error("Missing demo root");
@@ -136,6 +136,7 @@ async function assetsForFixture(calendar, oauth) {
       '<div id="root" data-sonarr-fixture data-radarr-fixture data-library-fixture data-health-fixture data-missing-films-fixture data-missing-episodes-fixture data-instance-draft-fixture' +
         (calendar ? " data-calendar-fixture" : "") +
         (oauth ? " data-oauth-grants-fixture" : "") +
+        (dualArr ? " data-arr-source-diagnostics-fixture" : "") +
         "></div>",
     ),
     assets,
@@ -345,7 +346,7 @@ async function serveFixture({
   }
 
   try {
-    const page = await assetsForFixture(calendar, oauth);
+    const page = await assetsForFixture(calendar, oauth, dualArr);
     if (oauthStorage)
       oauthPersistence = openLocalOAuthGrantsFixture((dispose) =>
         cleanup.push(dispose),
@@ -1503,6 +1504,12 @@ async function serveFixture({
       readSeries,
       readMovies,
       readLibrary,
+      ...(readDual
+        ? {
+            readSourceDiagnostics: async (id) =>
+              (await readDual(id))?.diagnostics ?? null,
+          }
+        : {}),
       readSeriesPause: access.seriesPauseFor,
       readSeriesActivation: access.seriesActivationFor,
       readSeriesMonitoringBatch: access.seriesMonitoringBatchFor,
