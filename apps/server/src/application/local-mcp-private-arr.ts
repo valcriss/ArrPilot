@@ -1,3 +1,4 @@
+import { privateAdditionSimulationRequest } from "./private-arr-draft-simulation.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { AuthInfo } from "@modelcontextprotocol/server";
@@ -156,6 +157,24 @@ export function createLocalMcpPrivateArrAddition(options: FixtureReadOptions) {
               ),
             };
       });
+    },
+    async simulate(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const query = privateAdditionSimulationRequest.safeParse(input);
+      if (!query.success) return null;
+      const consent = auth.extra?.["consentId"];
+      if (typeof consent !== "string") return null;
+      return authorize(
+        auth,
+        query.data.choice.source,
+        signal,
+        (actor, permission) =>
+          review.simulate(
+            actor,
+            query.data,
+            permission,
+            JSON.stringify([actor, auth.clientId, consent]),
+          ),
+      );
     },
     async preview(auth: AuthInfo, input: unknown, signal: AbortSignal) {
       const query = fixtureAdditionChoiceSchema.safeParse(input);

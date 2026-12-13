@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { URL, URLSearchParams } from "node:url";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import {
@@ -735,15 +735,18 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const name = "read_private_arr_fixture_catalogue";
   const optionsTool = "list_private_arr_fixture_addition_options";
   const previewTool = "preview_private_arr_fixture_addition";
+  const simulateTool = "simulate_private_arr_fixture_addition";
   const tools = await mcp.listTools();
   assert.deepEqual(
     tools.tools.map((tool) => tool.name),
-    [name, optionsTool, previewTool],
+    [name, optionsTool, previewTool, simulateTool],
   );
   assert.ok(
     tools.tools.every(
-      ({ annotations }) =>
-        annotations.readOnlyHint && !annotations.destructiveHint,
+      ({ name, annotations }) =>
+        (name === simulateTool
+          ? annotations.idempotentHint
+          : annotations.readOnlyHint) && !annotations.destructiveHint,
     ),
   );
   const readMcp = (source = draft.id) =>
@@ -911,6 +914,40 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.equal(seasonPreview.registration.state, "not-observed");
   assert.equal(seasonPreview.candidate.year, 2026);
   assert.deepEqual(seasonPreview.intent.numbers, [1, 5]);
+  const confirmed = {
+    requestId: randomUUID(),
+    confirmed: true,
+    choice: seriesChoice,
+    observed: seasonPreview,
+  };
+  const rehearseWeb = (input = confirmed, code = 200) =>
+    readReview("simulate", input, code);
+  const rehearseMcp = (input = confirmed) => call(review, simulateTool, input);
+  const beforeRehearsal = hits.length;
+  await rehearseWeb({ ...confirmed, confirmed: false }, 400);
+  assert.equal(
+    (await rehearseMcp({ ...confirmed, confirmed: false })).isError,
+    true,
+  );
+  assert.equal(hits.length, beforeRehearsal);
+  const [webRehearsal, mcpRehearsalResult] = [
+    await rehearseWeb(),
+    await rehearseMcp(),
+  ];
+  const mcpRehearsal = mcpRehearsalResult.structuredContent;
+  for (const result of [webRehearsal, mcpRehearsal]) {
+    assert.equal(result.mode, "simulation-only");
+    assert.equal(result.state, "simulated");
+    assert.equal(result.repeated, false);
+    assert.ok(result.receipt);
+  }
+  assert.notEqual(webRehearsal.receipt, mcpRehearsal.receipt);
+  assert.deepEqual(await rehearseWeb(), { ...webRehearsal, repeated: true });
+  assert.deepEqual((await rehearseMcp()).structuredContent, {
+    ...mcpRehearsal,
+    repeated: true,
+  });
+
   const existing = await registration(
     { ...seriesChoice, candidate: { service: "tvdb", id: 401 } },
     review,
@@ -927,6 +964,14 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const stale = await registration(seriesChoice, review);
   assert.equal(stale.destination.profile.state, "changed");
   assert.equal(stale.intent.state, "destination-unconfirmed");
+  assert.deepEqual(await rehearseWeb(), {
+    state: "changed",
+    mode: "simulation-only",
+  });
+  assert.deepEqual((await rehearseMcp()).structuredContent, {
+    state: "changed",
+    mode: "simulation-only",
+  });
   assert.equal(
     (
       await readReview("destination", {
@@ -945,6 +990,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   onCatalogue = undefined;
   assert.equal(hits.length, atRead + 3);
   assert.equal((await call(review, previewTool, seriesChoice)).isError, true);
+  assert.equal((await rehearseMcp()).isError, true);
   assert.equal(hits.length, atRead + 3);
   grant(draft.id);
   const beforeChange = hits.length;

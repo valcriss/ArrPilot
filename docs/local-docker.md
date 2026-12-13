@@ -652,6 +652,14 @@ titre est absent. Aucun réglage ni média n’est enregistré, aucune recherche
 n’est lancée. Le client de recette MCP reproduit l’aperçu uniquement sur
 les sources qu’il a été autorisé à lire.
 
+Après un aperçu complet et non ambigu, **Simuler cette demande** relit
+les références, la présence du média et les droits. Si une observation
+a changé, il faut refaire l’aperçu. Une demande strictement identique
+retrouve le même reçu pendant dix minutes, au sein du même processus et
+de la même autorisation. Le reçu tient en mémoire et ne prétend pas
+indiquer un ajout, une recherche ou un téléchargement. L’aperçu seul
+ne crée aucun reçu.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume
