@@ -694,7 +694,7 @@ async function verifyKitRead(origin, lease, catalogue, accountId, session) {
   assert.equal(sessions(), 1);
 }
 
-async function verifyPackagedPreviewBoot() {
+async function verifyPackagedPreviewBoot(mode) {
   const stopping = new globalThis.AbortController();
   const address = Promise.withResolvers();
   let errors = 0;
@@ -706,6 +706,7 @@ async function verifyPackagedPreviewBoot() {
       stderr: () => errors++,
     },
     stopping.signal,
+    mode,
   );
   try {
     const origin = await Promise.race([
@@ -723,6 +724,11 @@ async function verifyPackagedPreviewBoot() {
     assert.equal(response.status, 303);
     assert.equal(response.headers.get("location"), "/login");
     await response.body?.cancel();
+    await empty(
+      await get(origin, "/api/v1/demo/instance-drafts"),
+      mode === "source-setup" ? 401 : 404,
+    );
+    await empty(await get(origin, "/mcp"), 404);
   } finally {
     stopping.abort();
     assert.equal(await task, 0);
@@ -732,7 +738,10 @@ async function verifyPackagedPreviewBoot() {
 }
 
 async function login({ kitRead = false } = {}) {
-  if (kitRead) await verifyPackagedPreviewBoot();
+  if (kitRead) {
+    await verifyPackagedPreviewBoot("preview");
+    await verifyPackagedPreviewBoot("source-setup");
+  }
   const password = (await secret(passwordFile)).toString("utf8");
   const seed = await secret(seedFile);
   const vault = await loadExternalSecretEnvelope(keyConfig, "installation-v1");

@@ -5,6 +5,7 @@ import {
   localPreviewFixtureCode,
 } from "./local-preview-fixture.mjs";
 
+const mode = process.argv[2] === "source-setup" ? "source-setup" : "preview";
 const cleanup = [];
 const stopping = new globalThis.AbortController();
 const stop = () => stopping.abort();
@@ -29,6 +30,7 @@ try {
       stderr: (line) => process.stderr.write(line),
     },
     stopping.signal,
+    mode,
   );
 } finally {
   process.off("SIGTERM", stop);

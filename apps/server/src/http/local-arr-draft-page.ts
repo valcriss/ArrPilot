@@ -2,6 +2,8 @@ import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
 import { fixtureAdditionCandidates } from "../application/fixture-addition-preview.js";
 import { createHash } from "node:crypto";
 
+export const privateArrDraftReadPath =
+  "/api/v1/demo/instance-drafts/private-read";
 export const localArrDraftPagePath = "/configuration/instances";
 export const localArrDraftApiPath = "/api/v1/demo/instance-drafts";
 export const localArrDraftProbePath =
@@ -1153,6 +1155,52 @@ function appendDraftNextStep(row, item, capabilities) {
   row.append(next);
   return item.baseUrl && item.hasApiKey && item.demoDefaults ? next : null;
 }
+function attachPrivateRead(row, item) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Lire la source approuvée";
+  button.setAttribute("aria-label", "Lire la source approuvée : " + item.name);
+  const output = document.createElement("p");
+  output.setAttribute("role", "status");
+  const results = document.createElement("ul");
+  button.addEventListener("click", async () => {
+    if (button.disabled || !csrf) return;
+    button.disabled = true;
+    results.replaceChildren();
+    output.textContent = "Vérification de la connexion privée…";
+    try {
+      const response = await fetch("${privateArrDraftReadPath}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({ draftId: item.id }),
+      });
+      if (!response.ok) throw new Error();
+      const proof = await response.json();
+      if (proof.state !== "available") {
+        output.textContent = {
+          "not-approved": "Aucune approbation locale ne correspond à ce brouillon.",
+          "draft-changed": "L’adresse, la clé ou le droit a changé. Vérifie le brouillon et son approbation.",
+          unavailable: "Source approuvée indisponible. Aucun ancien catalogue affiché.",
+        }[proof.state] || "Lecture privée indisponible.";
+        return;
+      }
+      const entries = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
+      output.textContent = entries.length === 0
+        ? "Catalogue consultable, mais vide."
+        : "Catalogue consultable : " + entries.length + " résultat(s).";
+      for (const entry of entries.slice(0, 20)) {
+        const result = document.createElement("li");
+        result.textContent = entry.title + " (" + entry.year + ")";
+        results.append(result);
+      }
+    } catch {
+      output.textContent = "Lecture privée indisponible.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+  row.append(button, output, results);
+}
 async function load() {
   additionBatch?.invalidate();
   additionBatch = undefined;
@@ -1176,6 +1224,13 @@ async function load() {
       (item.hasApiKey ? " · Clé enregistrée" : "") +
       (item.demoDefaults ? " · Réglages de démo : " + item.demoDefaults.profile.name +
         " · " + item.demoDefaults.folder.path : "");
+    if (payload.privateSourceSetup) {
+      const identifier = document.createElement("p");
+      const code = document.createElement("code");
+      code.textContent = item.id;
+      identifier.append("Identifiant du brouillon : ", code);
+      row.append(identifier);
+    }
     const nextVerification = appendDraftNextStep(row, item, payload);
     if (item.id === payload.fixtureDraftPreviewId) {
       attachFixtureLibraryPreview(row);
@@ -1212,6 +1267,7 @@ async function load() {
       guide.addEventListener("click", () => selectGuide(item.id));
       row.append(guide);
     }
+    if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) attachPrivateRead(row, item);
     if (payload.canRename) attachDraftEdit(row, item);
     if (payload.canChangeAddress) attachDraftEdit(row, item, true);
     if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);
@@ -1422,3 +1478,9 @@ export const localArrDraftPage = `<!doctype html>
 <ul id="access-rows" aria-label="Sources de démonstration"></ul>
 </section>
 </main><script>${script}</script></body></html>`;
+
+/** Same trusted client and CSP, with copy that describes the packaged mode. */
+export const privateSourceSetupPage = localArrDraftPage.replace(
+  "L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.",
+  "Cette étape ne fait que préparer les sources. Elles restent désactivées et leurs clés ne sont jamais affichées. Seule une approbation locale séparée permet de demander une lecture privée.",
+);

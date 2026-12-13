@@ -9,7 +9,8 @@ const serving =
   args.length === 1 &&
   (args[0] === "bootstrap-serve" ||
     args[0] === "totp-serve" ||
-    args[0] === "preview-serve");
+    args[0] === "preview-serve" ||
+    args[0] === "source-setup-serve");
 if (serving) {
   // Keep the handlers installed until the DB lease has actually been released.
   process.on("SIGINT", requestStop);

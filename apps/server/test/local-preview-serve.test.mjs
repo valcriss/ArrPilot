@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { test } from "node:test";
 import { chmod } from "node:fs/promises";
 import { acquireStartupDatabase } from "@arrpilot/database";
+import { runLocalAdmin } from "../dist/cli/local-admin.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import {
@@ -103,7 +105,12 @@ test("the private packaged preview requires a new two-factor session and closes 
     assert.equal(js.status, 200);
     assert.match(js.headers.get("content-type"), /javascript/u);
     await js.body?.cancel();
-    for (const disabled of ["/api/v1/demo/library", "/mcp"]) {
+    for (const disabled of [
+      "/api/v1/demo/library",
+      "/api/v1/demo/instance-drafts",
+      "/configuration/instances",
+      "/mcp",
+    ]) {
       const failure = await request(disabled, session);
       assert.equal(failure.status, 404);
       await failure.body?.cancel();
@@ -137,6 +144,218 @@ test("refuses a non-private key file without logging its path or retaining the l
     err.join("").includes(f.env.ARRPILOT_ENCRYPTION_KEY_FILE),
     false,
   );
+  const lease = await acquireStartupDatabase(f.file);
+  assert.equal(lease.status, "verified");
+  await lease.release();
+});
+
+test("private source setup persists a redacted and disabled draft, with no network route", async (t) => {
+  const f = await localPreviewFixture(t);
+  const control = new globalThis.AbortController();
+  const address = Promise.withResolvers();
+  const errors = [];
+  const task = runLocalAdmin(
+    ["source-setup-serve"],
+    f.env,
+    {
+      isTerminal: true,
+      isInputTerminal: true,
+      stdout: (out) => address.resolve(out.trim()),
+      stderr: (out) => errors.push(out),
+    },
+    control.signal,
+  );
+  const draftPath = "/api/v1/demo/instance-drafts";
+  const apiKey = "fictitious-source-only-key";
+  try {
+    const origin = await Promise.race([
+      address.promise,
+      task.then(() => {
+        throw new Error("The fixture setup did not start");
+      }),
+    ]);
+    const draw = (path, { cookie, body, csrf } = {}) =>
+      globalThis.fetch(origin + path, {
+        method: body === undefined ? "GET" : "POST",
+        redirect: "manual",
+        signal: globalThis.AbortSignal.timeout(6000),
+        headers: {
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(body
+            ? { Origin: origin, "Content-Type": "application/json" }
+            : {}),
+          ...(csrf ? { "X-ArrPilot-Csrf": csrf } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const from = (response, prefix) =>
+      response.headers
+        .getSetCookie()
+        .find((entry) => entry.startsWith(prefix))
+        ?.split(";")[0];
+    assert.equal((await draw(draftPath)).status, 401);
+    assert.equal(
+      (await draw(draftPath, { cookie: "arrpilot-dev-session=" + f.previous }))
+        .status,
+      401,
+    );
+    const attempt = await draw("/api/v1/demo/login/password", {
+      body: { email: f.email, password: f.password },
+    });
+    const challenge = from(attempt, "arrpilot-dev-challenge=");
+    assert.ok(challenge);
+    assert.equal((await draw(draftPath, { cookie: challenge })).status, 401);
+    const auth = await draw("/api/v1/demo/login/totp", {
+      cookie: challenge,
+      body: { code: localPreviewFixtureCode() },
+    });
+    const cookie = from(auth, "arrpilot-dev-session=");
+    assert.ok(cookie);
+    assert.match(
+      await (await draw("/", { cookie })).text(),
+      /data-private-source-setup/u,
+    );
+    assert.match(
+      await (await draw("/configuration/instances", { cookie })).text(),
+      /ne fait que préparer les sources/u,
+    );
+    const list = await (await draw(draftPath, { cookie })).json();
+    assert.deepEqual(list.items, []);
+    assert.equal(list.probeAvailable, false);
+    assert.equal(list.canRename, true);
+    assert.equal(list.canChangeAddress, true);
+    assert.equal(list.canAddKey, true);
+    const body = {
+      kind: "sonarr",
+      name: "Sonarr de recette",
+      baseUrl: "https://source.example.invalid/",
+      apiKey,
+    };
+    assert.equal((await draw(draftPath, { cookie, body })).status, 403);
+    const created = await draw(draftPath, { cookie, body, csrf: list.csrf });
+    assert.equal(created.status, 201);
+    const publicResponse = await created.text();
+    assert.doesNotMatch(publicResponse, new RegExp(apiKey, "u"));
+    const saved = JSON.parse(publicResponse);
+    assert.equal(saved.state, "draft");
+    const mutate = async (action, values) =>
+      (
+        await draw(draftPath + "/" + action, {
+          cookie,
+          body: { draftId: saved.id, ...values },
+          csrf: list.csrf,
+        })
+      ).status;
+    const listed = async () => {
+      const reload = await (await draw(draftPath, { cookie })).text();
+      assert.doesNotMatch(reload, /fictitious-source-only-key/u);
+      return JSON.parse(reload).items[0];
+    };
+    assert.equal((await listed()).hasApiKey, true);
+    assert.equal(
+      await mutate("rename", { expectedName: body.name, name: "Sonarr local" }),
+      204,
+    );
+    assert.equal(
+      await mutate("rename", { expectedName: body.name, name: "Stale edit" }),
+      409,
+    );
+    const changedAddress = "https://next-source.example.invalid/";
+    assert.equal(
+      await mutate("address", {
+        expectedBaseUrl: body.baseUrl,
+        baseUrl: changedAddress,
+      }),
+      204,
+    );
+    assert.equal((await listed()).hasApiKey, false);
+    assert.equal(
+      await mutate("key", { expectedBaseUrl: body.baseUrl, apiKey }),
+      409,
+    );
+    assert.equal(
+      await mutate("key", { expectedBaseUrl: changedAddress, apiKey }),
+      204,
+    );
+    assert.deepEqual(await listed(), {
+      id: saved.id,
+      kind: "sonarr",
+      name: "Sonarr local",
+      state: "draft",
+      baseUrl: changedAddress,
+      hasApiKey: true,
+    });
+    assert.equal(
+      (
+        await draw(draftPath + "/test-connection", {
+          cookie,
+          body: {},
+          csrf: list.csrf,
+        })
+      ).status,
+      404,
+    );
+    assert.equal((await draw("/mcp", { cookie })).status, 404);
+    assert.equal((await draw("/api/v1/demo/library", { cookie })).status, 404);
+    f.withDb((db) => {
+      db.prepare(
+        "UPDATE user_accounts SET role_key = 'observer' WHERE id = ?",
+      ).run(f.adminId);
+    });
+    assert.equal((await draw(draftPath, { cookie })).status, 403);
+    assert.equal(
+      await mutate("rename", {
+        expectedName: "Sonarr local",
+        name: "No access",
+      }),
+      403,
+    );
+  } finally {
+    control.abort();
+    assert.equal(await task, 0);
+  }
+  assert.deepEqual(errors, []);
+  f.withDb((db) => {
+    assert.equal(
+      db.prepare("SELECT is_enabled FROM arr_instances").get().is_enabled,
+      0,
+    );
+    const encrypted = db
+      .prepare("SELECT api_key_envelope AS key FROM arr_instance_drafts")
+      .get().key;
+    assert.ok(encrypted);
+    assert.ok(!Buffer.from(encrypted).includes(apiKey));
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM arr_instance_grants").get().n,
+      0,
+    );
+  });
+  const reopened = await acquireStartupDatabase(f.file);
+  assert.equal(reopened.status, "verified");
+  await reopened.release();
+});
+
+test("source setup rejects an invalid approval file before mounting any route", async (t) => {
+  const f = await localPreviewFixture(t);
+  const out = [],
+    err = [];
+  const path = "/tmp/fixture-approval-name-do-not-leak.json";
+  const code = await runLocalAdmin(
+    ["source-setup-serve"],
+    {
+      ...f.env,
+      ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: path,
+    },
+    {
+      isTerminal: true,
+      isInputTerminal: true,
+      stdout: (line) => out.push(line),
+      stderr: (line) => err.push(line),
+    },
+  );
+  assert.equal(code, 1);
+  assert.deepEqual(out, []);
+  assert.equal(err.join("").includes(path), false);
   const lease = await acquireStartupDatabase(f.file);
   assert.equal(lease.status, "verified");
   await lease.release();

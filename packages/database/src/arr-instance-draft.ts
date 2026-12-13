@@ -396,11 +396,7 @@ export async function listArrDraftsUnderStartupLease(
   }
 }
 
-/**
- * Private receipt for the exact, still-disabled draft. Never returns an
- * envelope or authorizes using the stored URL as a network destination.
- */
-export async function readPrivateArrDraftBindingUnderLease(
+async function readApprovedDraftMaterial(
   canonical: string,
   actorId: string,
   draftId: string,
@@ -410,7 +406,7 @@ export async function readPrivateArrDraftBindingUnderLease(
     encoded: string,
     context: SecretEnvelopeContext,
   ) => Buffer | null,
-): Promise<PrivateArrDraftBinding | null> {
+): Promise<{ binding: PrivateArrDraftBinding; key: Buffer } | null> {
   const client = new PrismaClient({
     adapter: new PrismaBetterSqlite3({
       url: canonical,
@@ -419,6 +415,7 @@ export async function readPrivateArrDraftBindingUnderLease(
       timeout: 500,
     }),
   });
+  let handedOff: Buffer | null = null;
   try {
     const [row] = await client.$queryRaw<
       { id: string; kind: string; baseUrl: string; envelope: string }[]
@@ -453,16 +450,46 @@ export async function readPrivateArrDraftBindingUnderLease(
         )
       )
         return null;
+      const revision = createHash("sha256")
+        .update(JSON.stringify([id, kind, baseUrl, envelope]))
+        .digest("hex");
+      handedOff = clear;
+      return {
+        binding: Object.freeze({ id, kind, baseUrl, revision }),
+        key: clear,
+      };
     } finally {
-      clear.fill(0);
+      if (handedOff === null) clear.fill(0);
     }
-    const revision = createHash("sha256")
-      .update(JSON.stringify([id, kind, baseUrl, envelope]))
-      .digest("hex");
-    return Object.freeze({ id, kind, baseUrl, revision });
   } finally {
-    await client.$disconnect();
+    await client.$disconnect().catch((error: unknown) => {
+      handedOff?.fill(0);
+      throw error;
+    });
   }
+}
+
+/** A receipt for an exact, inactive, externally approved draft; no key returned. */
+export async function readPrivateArrDraftBindingUnderLease(
+  ...args: Parameters<typeof readApprovedDraftMaterial>
+): Promise<PrivateArrDraftBinding | null> {
+  const match = await readApprovedDraftMaterial(...args);
+  if (match === null) return null;
+  match.key.fill(0);
+  return match.binding;
+}
+
+/** Internal transport-only handoff. The unchanged revision must still match.
+ * The verified reader owns this one copy and wipes it after the exchange. */
+export async function readApprovedArrDraftKeyUnderLease(
+  revision: string,
+  ...args: Parameters<typeof readApprovedDraftMaterial>
+): Promise<Buffer | null> {
+  const match = await readApprovedDraftMaterial(...args);
+  if (match === null) return null;
+  if (match.binding.revision === revision) return match.key;
+  match.key.fill(0);
+  return null;
 }
 
 function validReference(value: unknown): value is number {

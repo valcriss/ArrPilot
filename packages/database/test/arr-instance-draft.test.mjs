@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +96,50 @@ test("creates disabled drafts under the verified lease without exposing API keys
     candidate.apiKey,
   );
   assert.equal(envelope.open(row.key, context(b.id)), null);
+  const digest = createHash("sha256").update(candidate.apiKey).digest();
+  const receipt = await lease.readPrivateArrDraftBinding(
+    "admin",
+    a.id,
+    candidate.baseUrl,
+    digest,
+    envelope.open,
+  );
+  assert.equal(receipt.id, a.id);
+  assert.match(receipt.revision, /^[0-9a-f]{64}$/u);
+  assert.deepEqual(Object.keys(receipt).sort(), [
+    "baseUrl",
+    "id",
+    "kind",
+    "revision",
+  ]);
+  const transportKey = (...args) => lease.readApprovedArrDraftKey(...args);
+  const old = "ab".repeat(32);
+  for (const [actor, url, sha, rev] of [
+    ["observer", candidate.baseUrl, digest, receipt.revision],
+    ["admin", "https://wrong.fixture.invalid/", digest, receipt.revision],
+    ["admin", candidate.baseUrl, Buffer.alloc(32), receipt.revision],
+    ["admin", candidate.baseUrl, digest, old],
+    ["admin", candidate.baseUrl, digest, "invalid"],
+  ])
+    assert.equal(
+      await transportKey(actor, a.id, url, sha, envelope.open, rev),
+      null,
+    );
+  const keyForRead = await transportKey(
+    "admin",
+    a.id,
+    candidate.baseUrl,
+    digest,
+    envelope.open,
+    receipt.revision,
+  );
+  try {
+    assert.equal(keyForRead?.toString("ascii"), candidate.apiKey);
+  } finally {
+    keyForRead?.fill(0);
+  }
+  digest.fill(0);
+
   assert.equal(read.get(b.id).key, null);
   assert.equal(read.get(b.id).url, null);
   const draftList = await lease.listArrDrafts("admin");

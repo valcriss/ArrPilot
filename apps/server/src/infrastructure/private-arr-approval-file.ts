@@ -1,0 +1,99 @@
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { z } from "zod";
+import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
+
+const maxBytes = 16_384;
+const entry = z.strictObject({
+  draftId: z
+    .string()
+    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+  baseUrl: z.string().startsWith("https://").max(2048),
+  address: z.string().min(1).max(64),
+  keySha256: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+const document = z.strictObject({
+  version: z.literal(1),
+  sources: z.array(entry).min(1).max(16),
+});
+
+function invalid() {
+  return new Error("Private source approval could not be read");
+}
+
+/** The local operator supplies this file separately from browser draft data.
+ * Invalid, public or ambiguous targets fail before any listener starts. */
+export function parsePrivateArrApproval(input: unknown) {
+  const result = document.safeParse(input);
+  if (!result.success) throw invalid();
+  const sources = new Map(
+    result.data.sources.map((row) => [row.draftId, Object.freeze(row)]),
+  );
+  if (sources.size !== result.data.sources.length) throw invalid();
+  const admit = createArrPrivateTargetPolicy(
+    result.data.sources.map(({ draftId, baseUrl, address }) => ({
+      instanceId: draftId,
+      baseUrl,
+      addresses: [address],
+    })),
+  );
+  return Object.freeze({
+    admit,
+    find: (draftId: string) => sources.get(draftId) ?? null,
+  });
+}
+
+export async function readPrivateArrApprovalFile(path: string) {
+  if (
+    !isAbsolute(path) ||
+    path !== path.trim() ||
+    path.includes("\0") ||
+    path.startsWith("//") ||
+    path.startsWith("\\\\")
+  )
+    throw invalid();
+  try {
+    const file = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const info = await file.stat();
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        (info.mode & 0o077) !== 0 ||
+        info.size < 1 ||
+        info.size > maxBytes
+      )
+        throw invalid();
+      const bytes = Buffer.alloc(info.size + 1);
+      try {
+        let offset = 0;
+        while (offset < bytes.byteLength) {
+          const { bytesRead } = await file.read(
+            bytes,
+            offset,
+            bytes.byteLength - offset,
+            offset,
+          );
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+        }
+        if (offset !== info.size) throw invalid();
+        const json = new TextDecoder("utf-8", { fatal: true }).decode(
+          bytes.subarray(0, offset),
+        );
+        return parsePrivateArrApproval(JSON.parse(json));
+      } finally {
+        bytes.fill(0);
+      }
+    } finally {
+      await file.close();
+    }
+  } catch {
+    // Don't expose the operator's path, pins or key fingerprints.
+    throw invalid();
+  }
+}
