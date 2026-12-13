@@ -471,3 +471,174 @@ test("MCP batch returns no detail after consent removal and does not attach with
   options.oauth.revalidate.mockRejectedValue(new Error("Revoked"));
   expect(await review.discovery?.batch(auth, bound, signal)).toBeNull();
 });
+
+test("prepares on a separately approved target and rechecks its binding in Web and MCP", async () => {
+  const f = fixture();
+  const target = "arr-fcfbfb77-37f3-4533-89e9-b7c996d1ddd2";
+  const targetUrl = "https://" + identity + "/other-private/";
+  const approvals = parsePrivateArrApproval({
+    version: 1,
+    sources: [
+      { draftId, baseUrl, address, keySha256: "ab".repeat(32) },
+      {
+        draftId: target,
+        baseUrl: targetUrl,
+        address,
+        keySha256: "ab".repeat(32),
+      },
+    ],
+  });
+  let targetRevision = "revision-a";
+  let canSeeTarget = true;
+  let targetKind = "sonarr" as "sonarr" | "radarr";
+  const options = {
+    ...f.options,
+    approval: approvals,
+    store: {
+      readPrivateArrDraftBinding: async (_actor: unknown, id: unknown) => {
+        if (id === draftId) return f.binding();
+        if (id !== target || !canSeeTarget) return null;
+        return {
+          id,
+          kind: targetKind,
+          baseUrl: targetUrl,
+          revision: targetRevision,
+        };
+      },
+      readApprovedArrDraftKey: f.readKey,
+    },
+  };
+  const lookup = vi.fn(async () => batchTitles);
+  const review = createPrivateArrDraftAddition(options, lookup).discovery;
+  if (!review) throw new Error("Missing test capability");
+  const sourceInput = { source: draftId, kind: "sonarr", title: "balises" };
+  const started = await review.search("admin", sourceInput, f.permission);
+  if (started?.state !== "observed") throw new Error("Missing test selection");
+  const raw = {
+    source: draftId,
+    kind: "sonarr",
+    target,
+    query: { title: "balises" },
+    selected: started.candidates[0]!,
+    searchId: started.searchId,
+  };
+  expect(await review.destination("admin", {}, f.permission)).toBeNull();
+  expect(
+    await review.destination(
+      "admin",
+      raw,
+      f.permission,
+      "admin",
+      async () => false,
+    ),
+  ).toBeNull();
+  expect(f.paths).toEqual([]);
+  const compared = await review.presence(
+    "admin",
+    { ...raw, target: undefined, targets: [target] },
+    f.permission,
+  );
+  expect(compared).toBeNull();
+  const { target: omitTarget, ...anchor } = raw;
+  expect(omitTarget).toBe(target);
+  expect(
+    await review.presence(
+      "admin",
+      { ...anchor, targets: [target] },
+      f.permission,
+    ),
+  ).toMatchObject({
+    items: [{ source: target, presence: { state: "not-observed" } }],
+  });
+  f.paths.length = 0;
+  const seen = await review.destination("admin", raw, f.permission);
+  if (seen?.state !== "references")
+    throw new Error("Missing observed destination");
+  expect(seen).toMatchObject({ target, references: { source: target } });
+  expect(f.paths).toEqual([
+    "/other-private/api/v3/series",
+    "/other-private/api/v3/qualityprofile",
+    "/other-private/api/v3/rootfolder",
+  ]);
+  const choice = {
+    proof: seen.proof,
+    profile: { id: 5, name: "Profil privé" },
+    folder: { id: 6, path: "/test" },
+  };
+  expect(
+    await review.destination("admin", { ...raw, choice }, f.permission),
+  ).toMatchObject({
+    state: "preview",
+    destination: { state: "confirmed", source: target },
+  });
+  targetRevision = "revision-b";
+  expect(
+    await review.destination("admin", { ...raw, choice }, f.permission),
+  ).toEqual({
+    source: draftId,
+    kind: "sonarr",
+    state: "target-changed",
+  });
+  const calls = f.paths.length;
+  targetKind = "radarr";
+  expect(await review.destination("admin", raw, f.permission)).toBeNull();
+  expect(f.paths).toHaveLength(calls);
+  targetKind = "sonarr";
+  f.onRead.callback = () => {
+    canSeeTarget = false;
+  };
+  expect(await review.destination("admin", raw, f.permission)).toBeNull();
+  f.onRead.callback = () => undefined;
+  canSeeTarget = true;
+  const auth = {
+    token: "fixture-token",
+    clientId: "fixture-client",
+    scopes: ["library:read"],
+    extra: { accountId: "observer", consentId: "fixture-consent" },
+  };
+  let sources = [draftId, target];
+  const mcp = createLocalMcpPrivateArrAddition(
+    {
+      ...options,
+      store: {
+        readFixtureGrantedDraftBinding:
+          options.store.readPrivateArrDraftBinding,
+        readFixtureGrantedDraftKey: f.readKey,
+      },
+      oauth: {
+        revalidate: async () => auth,
+        readConsent: async () => ({
+          id: "fixture-consent",
+          clientId: "fixture-client",
+          accountId: "observer",
+          sources,
+        }),
+      },
+    },
+    lookup,
+  ).discovery;
+  if (!mcp) throw new Error("Missing MCP capability");
+  const { signal } = f.permission;
+  const searched = await mcp.search(auth, sourceInput, signal);
+  if (searched?.state !== "observed") throw new Error("Missing MCP selection");
+  const mcpRaw = { ...raw, searchId: searched.searchId };
+  expect(await mcp.destination(auth, {}, signal)).toBeNull();
+  expect(
+    await mcp.destination({ ...auth, scopes: [] }, mcpRaw, signal),
+  ).toBeNull();
+  expect(await mcp.destination(auth, mcpRaw, signal)).toMatchObject({
+    state: "references",
+    target,
+  });
+  expect(
+    await mcp.presence(
+      auth,
+      { ...anchor, searchId: searched.searchId, targets: [target] },
+      signal,
+    ),
+  ).toMatchObject({
+    items: [{ source: target, presence: { state: "not-observed" } }],
+  });
+  sources = [draftId];
+  expect(await mcp.destination(auth, mcpRaw, signal)).toBeNull();
+});

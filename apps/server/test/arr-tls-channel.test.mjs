@@ -380,10 +380,13 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   let vendorUnavailable = false;
   let onCatalogue;
   let thirdReply = [];
+  let onThirdCatalogue;
+  let thirdProfile = "Profil tiers";
   const vendor = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
       const radarr = req.url?.startsWith("/other/");
+      const third = req.url?.startsWith("/third/");
       hits.push(req.url);
       if (
         req.method !== "GET" ||
@@ -398,8 +401,22 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       ) {
         const profile = req.url.endsWith("/qualityprofile");
         const selected = profile
-          ? { id: 5, name: radarr ? radarrProfile : sonarrProfile }
-          : { id: 9, path: radarr ? "/test-films" : "/test-series" };
+          ? {
+              id: 5,
+              name: radarr
+                ? radarrProfile
+                : third
+                  ? thirdProfile
+                  : sonarrProfile,
+            }
+          : {
+              id: 9,
+              path: radarr
+                ? "/test-films"
+                : third
+                  ? "/test-third-series"
+                  : "/test-series",
+            };
         res
           .writeHead(200, { "content-type": "application/json" })
           .end(JSON.stringify([selected]));
@@ -418,6 +435,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         return;
       }
       if (req.url === "/third/api/v3/series") {
+        onThirdCatalogue?.();
         res
           .writeHead(200, { "content-type": "application/json" })
           .end(JSON.stringify(thirdReply));
@@ -812,6 +830,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const pageTool = "page_disposable_arr_title_search";
   const detailTool = "read_disposable_arr_title_detail";
   const presenceTool = "compare_disposable_arr_title_presence";
+  const destinationTool = "prepare_disposable_arr_title_on_destination";
   const titleBatchTool = "preview_disposable_arr_title_batch";
   const rehearseTitleBatchTool = "rehearse_disposable_arr_title_batch";
   const discoveryPreviewTool = "preview_disposable_arr_title_selection";
@@ -826,6 +845,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       pageTool,
       detailTool,
       presenceTool,
+      destinationTool,
       discoveryPreviewTool,
       optionsTool,
       previewTool,
@@ -1591,6 +1611,97 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     },
   ]);
   assert.deepEqual(hits.slice(beforeInvalid), ["/other/api/v3/movie"]);
+  thirdReply = [];
+  const destination = {
+    ...privateSource,
+    query: presence.query,
+    selected: presence.selected,
+    searchId: presence.searchId,
+    target: third.id,
+  };
+  const mcpDestination = { ...destination, searchId: mcpTitle.searchId };
+  const starting = hits.length;
+  const reference = await readReview("titleDestination", destination);
+  const proofMcp = (
+    await call(comparisonClient, destinationTool, mcpDestination)
+  ).structuredContent;
+  assert.equal(reference.state, "references");
+  assert.notEqual(proofMcp.proof, reference.proof);
+  assert.deepEqual({ ...proofMcp, proof: reference.proof }, reference);
+  assert.deepEqual(hits.slice(starting), [
+    "/third/api/v3/series",
+    "/third/api/v3/qualityprofile",
+    "/third/api/v3/rootfolder",
+    "/third/api/v3/series",
+    "/third/api/v3/qualityprofile",
+    "/third/api/v3/rootfolder",
+  ]);
+  assert.equal(reference.references.profiles.rows[0].name, "Profil tiers");
+  assert.equal(reference.references.folders.rows[0].path, "/test-third-series");
+  const explicit = {
+    proof: reference.proof,
+    profile: reference.references.profiles.rows[0],
+    folder: reference.references.folders.rows[0],
+  };
+  const webReady = await readReview("titleDestination", {
+    ...destination,
+    choice: explicit,
+  });
+  assert.equal(webReady.destination.state, "confirmed");
+  assert.deepEqual(
+    (
+      await call(comparisonClient, destinationTool, {
+        ...mcpDestination,
+        choice: { ...explicit, proof: proofMcp.proof },
+      })
+    ).structuredContent,
+    webReady,
+  );
+  const noSourceRead = hits.length;
+  assert.deepEqual(
+    (
+      await call(comparisonClient, destinationTool, {
+        ...mcpDestination,
+        choice: explicit,
+      })
+    ).structuredContent,
+    { ...privateSource, state: "target-changed" },
+  );
+  assert.equal(
+    (
+      await call(review, destinationTool, {
+        ...destination,
+        searchId: reducedClientTitle.searchId,
+      })
+    ).isError,
+    true,
+  );
+  assert.equal(hits.length, noSourceRead);
+  thirdProfile = "Tiers renommé";
+  const updated = await readReview("titleDestination", {
+    ...destination,
+    choice: explicit,
+  });
+  assert.equal(updated.destination.profile.state, "changed");
+  assert.equal(updated.destination.folder.state, "confirmed");
+  thirdReply = [{ id: 76, tvdbId: 912 }];
+  const beforeDuplicate = hits.length;
+  const blocked = await readReview("titleDestination", {
+    ...destination,
+    choice: explicit,
+  });
+  assert.deepEqual(blocked.registration, { state: "existing", nativeId: 76 });
+  assert.equal("references" in blocked, false);
+  assert.deepEqual(hits.slice(beforeDuplicate), ["/third/api/v3/series"]);
+  thirdReply = [];
+  onThirdCatalogue = () => ungrant(third.id);
+  const beforeHidden = hits.length;
+  assert.equal(
+    (await call(comparisonClient, destinationTool, mcpDestination)).isError,
+    true,
+  );
+  assert.deepEqual(hits.slice(beforeHidden), ["/third/api/v3/series"]);
+  onThirdCatalogue = undefined;
   ungrant(third.id);
   const beforeChange = hits.length;
 
