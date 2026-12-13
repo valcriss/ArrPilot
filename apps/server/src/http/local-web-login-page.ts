@@ -31,7 +31,8 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     if (needsCode) {
-      window.location.replace("/");
+      const handle = window.location.hash;
+      window.location.replace("/" + (/^#oauth-consent=[a-f0-9]{32}$/.test(handle) ? handle : ""));
       return;
     }
     needsCode = true;

@@ -1007,3 +1007,10 @@ Ces autorisations sont en mémoire et réinitialisées à chaque lancement.
 Le test d’intégration OAuth vérifie séparément qu’un retrait effectué par
 la route Web coupe la lecture d’un jeton encore valide, sans révoquer celui
 d’un autre compte.
+
+Ce même mode de démo fournit des liens de consentement fictifs, destinés à
+chaque compte de test. L’écran affiche le client, le droit de lecture et les
+sources actuellement permises, sans présélection. Une demande ne peut être
+acceptée ou refusée que par son compte et expire après deux minutes. Le test
+SDK vérifie qu’un refus ne donne pas de code, que l’accord ne s’utilise qu’une
+fois et que le fournisseur tient compte des seuls choix approuvés.

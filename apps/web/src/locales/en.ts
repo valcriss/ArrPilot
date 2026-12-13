@@ -366,6 +366,16 @@ export default {
   demoOAuthConfirm: "Confirm revocation",
   demoOAuthCancel: "Cancel",
   demoOAuthRevoke: "Revoke authorization",
+  demoConsentTitle: "Authorize a demo MCP client",
+  demoConsentNote:
+    "This client requests read access. Choose which sources to share.",
+  demoConsentSources: "Sources to share",
+  demoConsentApprove: "Authorize selected sources",
+  demoConsentDeny: "Deny connection",
+  demoConsentApproved:
+    "Consent saved. Return to the client to complete the connection.",
+  demoConsentDenied: "Connection denied.",
+  demoConsentUnavailable: "This request is unavailable or has expired.",
   oauthNote:
     "OAuth won't share Arr instance API keys with AI clients in the final app.",
   mcpSelection: "Simulated MCP selection",

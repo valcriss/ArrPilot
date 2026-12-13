@@ -1,0 +1,196 @@
+import { demoSourceIdPattern } from "@arrpilot/core";
+import { useEffect, useRef, useState } from "react";
+import type { Copy } from "./i18n";
+
+const prefix = "/api/v1/demo/mcp/oauth-consent/";
+const sameOrigin = {
+  credentials: "same-origin",
+  cache: "no-store",
+  redirect: "error",
+  mode: "same-origin",
+} as const;
+type Preview = { client: string; sources: string[]; csrf: string };
+
+export function readDemoOAuthConsentHandle(): string | null {
+  return (
+    /^#oauth-consent=([a-f0-9]{32})$/u.exec(window.location.hash)?.[1] ?? null
+  );
+}
+
+function readPreview(input: unknown): Preview {
+  if (
+    typeof input !== "object" ||
+    input === null ||
+    !("client" in input) ||
+    typeof input.client !== "string" ||
+    !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(input.client) ||
+    !("scope" in input) ||
+    input.scope !== "library:read" ||
+    !("csrf" in input) ||
+    typeof input.csrf !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/u.test(input.csrf) ||
+    !("sources" in input) ||
+    !Array.isArray(input.sources) ||
+    input.sources.length > 32 ||
+    !input.sources.every(
+      (source: unknown): source is string =>
+        typeof source === "string" && demoSourceIdPattern.test(source),
+    )
+  )
+    throw new Error("Invalid consent preview");
+  return { client: input.client, sources: input.sources, csrf: input.csrf };
+}
+
+export function DemoOAuthConsentPanel({
+  handle,
+  t,
+}: {
+  handle: string;
+  t: Copy;
+}) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [state, setState] = useState<
+    "loading" | "ready" | "approved" | "denied" | "error"
+  >("loading");
+  const active = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    active.current = controller;
+    void fetch(prefix + handle, { ...sameOrigin, signal: controller.signal })
+      .then(async (reply) => {
+        if (!reply.ok) throw new Error("Consent unavailable");
+        const data = readPreview(await reply.json());
+        if (!controller.signal.aborted) {
+          setPreview(data);
+          setState("ready");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState("error");
+      })
+      .finally(() => {
+        if (active.current === controller) active.current = null;
+      });
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [handle]);
+
+  function decide(kind: "approve" | "deny") {
+    if (
+      active.current ||
+      !preview ||
+      state !== "ready" ||
+      (kind === "approve" && selected.length === 0)
+    )
+      return;
+    const controller = new AbortController();
+    active.current = controller;
+    setPreview(null);
+    setState("loading");
+    void fetch(prefix + handle, {
+      ...sameOrigin,
+      signal: controller.signal,
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-arrpilot-csrf": preview.csrf,
+      },
+      body: JSON.stringify(
+        kind === "approve" ? { kind, sources: selected } : { kind },
+      ),
+    })
+      .then((reply) => {
+        if (!controller.signal.aborted)
+          setState(
+            reply.status === 204
+              ? kind === "approve"
+                ? "approved"
+                : "denied"
+              : "error",
+          );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState("error");
+      })
+      .finally(() => {
+        if (active.current === controller) active.current = null;
+      });
+  }
+
+  return (
+    <section
+      className="arr-panel demo-oauth-grants"
+      aria-labelledby="demo-consent-heading"
+    >
+      <div className="arr-panel-head">
+        <div>
+          <h2 id="demo-consent-heading">{t("demoConsentTitle")}</h2>
+          <p>{t("demoConsentNote")}</p>
+        </div>
+      </div>
+      {state === "loading" && (
+        <p className="notice" role="status">
+          {t("demoOAuthLoading")}
+        </p>
+      )}
+      {state === "error" && (
+        <p className="notice" role="alert">
+          {t("demoConsentUnavailable")}
+        </p>
+      )}
+      {state === "approved" && (
+        <p className="notice" role="status">
+          {t("demoConsentApproved")}
+        </p>
+      )}
+      {state === "denied" && (
+        <p className="notice" role="status">
+          {t("demoConsentDenied")}
+        </p>
+      )}
+      {preview && (
+        <div className="notice">
+          <strong>{preview.client}</strong>
+          <p>{t("demoOAuthRead")}</p>
+          <fieldset>
+            <legend>{t("demoConsentSources")}</legend>
+            {preview.sources.length === 0 && <p>{t("demoOAuthNoSources")}</p>}
+            {preview.sources.map((source) => (
+              <label key={source}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(source)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSelected((before) =>
+                      checked
+                        ? [...before, source]
+                        : before.filter((id) => id !== source),
+                    );
+                  }}
+                />{" "}
+                {source}
+              </label>
+            ))}
+          </fieldset>
+          <p>
+            <button
+              type="button"
+              disabled={!selected.length}
+              onClick={() => decide("approve")}
+            >
+              {t("demoConsentApprove")}
+            </button>{" "}
+            <button type="button" onClick={() => decide("deny")}>
+              {t("demoConsentDeny")}
+            </button>
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}

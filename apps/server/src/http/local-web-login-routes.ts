@@ -1,3 +1,4 @@
+import type { createLocalFixtureConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
 import type { createLocalFixtureOAuthGrants } from "../application/local-mcp-oauth-grants.js";
 import {
   fixtureAdditionBatchChoice,
@@ -156,6 +157,18 @@ type Login = Pick<
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
 const status = "/api/v1/demo/session";
+const oauthConsentPath = "/api/v1/demo/mcp/oauth-consent";
+const consentHandle = /^[a-f0-9]{32}$/u;
+const oauthConsentDecision = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("deny") }),
+  z.strictObject({
+    kind: z.literal("approve"),
+    sources: z
+      .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))
+      .min(1)
+      .max(32),
+  }),
+]);
 const oauthGrantsPath = "/api/v1/demo/mcp/oauth-grants";
 const revokeOAuthGrantInput = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{32}$/u),
@@ -411,6 +424,10 @@ export function createLocalWebLoginRoutes(
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
+    oauthConsent?: Pick<
+      ReturnType<typeof createLocalFixtureConsentRequests>,
+      "preview" | "decide"
+    >;
     oauthGrants?: Pick<
       ReturnType<typeof createLocalFixtureOAuthGrants>,
       "list" | "revoke"
@@ -566,6 +583,7 @@ export function createLocalWebLoginRoutes(
     login,
     resolveSession,
     oauthGrants,
+    oauthConsent,
     readInstallationDiagnostics,
     readSeries,
     readMovies,
@@ -664,6 +682,7 @@ export function createLocalWebLoginRoutes(
     transport: "loopback-development",
   });
 
+  const oauthConsentCsrfKey = oauthConsent ? randomBytes(32) : null;
   const oauthCsrfKey = oauthGrants ? randomBytes(32) : null;
   const csrfKey = drafts || fixtureHealth ? randomBytes(32) : null;
   const calendarCsrfKey = calendarFeeds ? randomBytes(32) : null;
@@ -709,6 +728,60 @@ export function createLocalWebLoginRoutes(
     }
 
     try {
+      if (
+        request.url?.startsWith(oauthConsentPath + "/") &&
+        oauthConsent &&
+        oauthConsentCsrfKey
+      ) {
+        const handle = request.url.slice(oauthConsentPath.length + 1);
+        if (
+          !consentHandle.test(handle) ||
+          (request.method !== "GET" && request.method !== "POST")
+        )
+          return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const stillOwner = async () =>
+          (await resolveSession(token))?.userId === session.userId &&
+          !response.destroyed;
+        const csrf = createHmac("sha256", oauthConsentCsrfKey)
+          .update(token, "utf8")
+          .update(handle, "utf8")
+          .digest("base64url");
+        if (request.method === "GET") {
+          const preview = await oauthConsent.preview(session.userId, handle);
+          if (!(await stillOwner())) return reply(response, 401);
+          return preview === null
+            ? reply(response, 404)
+            : reply(response, 200, undefined, { ...preview, csrf });
+        }
+        if (
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          1536,
+          oauthConsentDecision,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (!(await stillOwner())) return reply(response, 401);
+        return reply(
+          response,
+          (await oauthConsent.decide(
+            session.userId,
+            handle,
+            body.value,
+            stillOwner,
+          ))
+            ? 204
+            : 404,
+        );
+      }
       if (request.url === oauthGrantsPath && oauthGrants && oauthCsrfKey) {
         if (request.method !== "GET" && request.method !== "POST")
           return reply(response, 404);

@@ -31,6 +31,10 @@ import {
 } from "./demo-series-panel";
 import { McpSelectionPanel } from "./mcp-selection-panel";
 import { DemoOAuthGrantsPanel } from "./demo-oauth-grants-panel";
+import {
+  DemoOAuthConsentPanel,
+  readDemoOAuthConsentHandle,
+} from "./demo-oauth-consent-panel";
 import { DemoMovieSearchPanel } from "./demo-movie-search-panel";
 
 const pages = {
@@ -105,7 +109,15 @@ function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
   );
 }
 
-function McpPanel({ t, oauthFixture }: { t: Copy; oauthFixture: boolean }) {
+function McpPanel({
+  t,
+  oauthFixture,
+  consent,
+}: {
+  t: Copy;
+  oauthFixture: boolean;
+  consent: string | null;
+}) {
   return (
     <>
       <Panel title={t("mcpClients")} note={t("noConnection")}>
@@ -117,6 +129,9 @@ function McpPanel({ t, oauthFixture }: { t: Copy; oauthFixture: boolean }) {
         ))}
         <p className="notice"> {t("oauthNote")} </p>
       </Panel>
+      {consent && (
+        <DemoOAuthConsentPanel key={consent} handle={consent} t={t} />
+      )}
       {oauthFixture && <DemoOAuthGrantsPanel t={t} />}
       <McpSelectionPanel t={t} />
     </>
@@ -150,7 +165,12 @@ export function App({
     document.documentElement.lang = locale;
     saveLocale(locale);
   }, [locale]);
-  const [page, setPage] = useState<Page>(sonarrFixture ? "series" : "overview");
+  const [consent] = useState(() =>
+    oauthFixture ? readDemoOAuthConsentHandle() : null,
+  );
+  const [page, setPage] = useState<Page>(
+    consent ? "mcp" : sonarrFixture ? "series" : "overview",
+  );
   const [agendaObservation, setAgendaObservation] = useState<string>();
   const [agendaSeries, setAgendaSeries] = useState<DemoSeriesSelection>();
   const [dark, setDark] = useState(false);
@@ -442,7 +462,9 @@ export function App({
             ) : (
               instancePanel
             ))}
-          {page === "mcp" && <McpPanel t={t} oauthFixture={oauthFixture} />}
+          {page === "mcp" && (
+            <McpPanel t={t} oauthFixture={oauthFixture} consent={consent} />
+          )}
           {calendarFixture &&
             page === "calendar" &&
             (agendaObservation === undefined ? (

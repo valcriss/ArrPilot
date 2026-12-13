@@ -1,3 +1,4 @@
+import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
@@ -31,7 +32,7 @@ const secondAccountId = "fake-second-catalogue-reader";
 const sonarrId = "sonarr-fixture";
 const radarrId = "radarr-fixture";
 const accounts = new Map([
-  [clientId, { accountId, consentSources: [sonarrId] }],
+  [clientId, { accountId, consentSources: [sonarrId, radarrId] }],
   [secondClientId, { accountId: secondAccountId, consentSources: [radarrId] }],
 ]);
 const scope = "library:read";
@@ -115,10 +116,17 @@ function createFixtureIssuer(issuerOrigin, resource) {
   });
 }
 
-async function consentForFixture(provider, consents, req, res) {
+async function consentForFixture(
+  provider,
+  consents,
+  pending,
+  handles,
+  req,
+  res,
+) {
   // Not an app sign-in or a shortcut in a production login. Only this test
   // process can grant each preconfigured account its fixed read capability.
-  const { prompt, params, session } = await provider.interactionDetails(
+  const { uid, prompt, params, session } = await provider.interactionDetails(
     req,
     res,
   );
@@ -131,6 +139,38 @@ async function consentForFixture(provider, consents, req, res) {
     await provider.interactionFinished(req, res, { login: { accountId } });
   } else if (prompt.name === "consent") {
     assert.equal(session?.accountId, accountId);
+    const client =
+      clientId === secondClientId
+        ? "Client local Boréal"
+        : "Client local Atlas";
+    const decision = await pending.take(uid);
+    if (!decision) {
+      let handle = handles.get(uid);
+      if (!handle) {
+        handle = pending.open({
+          providerRequest: uid,
+          accountId,
+          client,
+          sources: consentSources,
+        });
+        assert.ok(handle);
+        handles.set(uid, handle);
+      }
+      res.writeHead(202, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      });
+      res.end(JSON.stringify({ handle }));
+      return;
+    }
+    handles.delete(uid);
+    if (decision.kind === "deny") {
+      await provider.interactionFinished(req, res, {
+        error: "access_denied",
+        error_description: "Fixture consent denied",
+      });
+      return;
+    }
     const grant = new provider.Grant({ accountId, clientId });
     const requestedResources = prompt.details.missingResourceScopes ?? {};
     for (const [resource, value] of Object.entries(requestedResources)) {
@@ -143,11 +183,9 @@ async function consentForFixture(provider, consents, req, res) {
         id: grantId,
         accountId,
         clientId,
-        sources: consentSources,
+        sources: decision.sources,
       },
-      clientId === secondClientId
-        ? "Client local Boréal"
-        : "Client local Atlas",
+      client,
     );
     await provider.interactionFinished(req, res, { consent: { grantId } });
   } else {
@@ -190,7 +228,13 @@ function cookieJar() {
   };
 }
 
-async function callIssuerForCode(authorization, issuer, resource, clientId) {
+async function callIssuerForCode(
+  authorization,
+  issuer,
+  resource,
+  clientId,
+  onPending,
+) {
   const state = randomBytes(24).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -205,11 +249,11 @@ async function callIssuerForCode(authorization, issuer, resource, clientId) {
     code_challenge: challenge,
     code_challenge_method: "S256",
   });
-  const callback = await followConsent(next, issuer, state);
-  return { code: callback.get("code"), verifier };
+  const callback = await followConsent(next, issuer, state, onPending);
+  return { code: callback.get("code"), error: callback.get("error"), verifier };
 }
 
-async function followConsent(next, issuer, state) {
+async function followConsent(next, issuer, state, onPending) {
   const jar = cookieJar();
   for (let hop = 0; hop < 10; hop++) {
     assert.equal(next.origin, issuer);
@@ -219,6 +263,19 @@ async function followConsent(next, issuer, state) {
       headers: { cookie: jar.get(next) },
     });
     jar.add(response);
+    if (response.status === 202) {
+      const { handle } = await response.json();
+      const awaiting = await fetch(next, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+        headers: { cookie: jar.get(next) },
+      });
+      assert.equal(awaiting.status, 202);
+      assert.equal(awaiting.headers.get("location"), null);
+      assert.deepEqual(await awaiting.json(), { handle });
+      await onPending(handle);
+      continue;
+    }
     assert.ok(
       [302, 303].includes(response.status),
       `Unexpected issuer status ${response.status} at ${next.pathname}`,
@@ -230,11 +287,6 @@ async function followConsent(next, issuer, state) {
     if (next.origin !== issuer) {
       assert.equal(next.origin + next.pathname, redirectUri);
       assert.equal(next.searchParams.get("state"), state);
-      const code = next.searchParams.get("code");
-      assert.ok(
-        code,
-        `Fixture authorization failed: ${next.searchParams.get("error") ?? "no code"}`,
-      );
       return next.searchParams;
     }
   }
@@ -318,10 +370,13 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       "ws1_" + randomBytes(32).toString("base64url"),
     ]),
   );
-  const consents = createLocalFixtureOAuthGrants(async (id) => {
+  const scoped = async (id) => {
     const current = await lease.readArrReadScope(id);
     return current === null ? null : new Set(current);
-  });
+  };
+  const consents = createLocalFixtureOAuthGrants(scoped);
+  const pending = createLocalFixtureConsentRequests({ readScope: scoped });
+  const handles = new Map();
   let web;
   const webOrigin = await listen(t, (req, res) => void web(req, res));
   const noLogin = async () => {
@@ -341,6 +396,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     },
     readLibrary: async (user) => (await readLibrary(user))?.library ?? null,
     oauthGrants: consents,
+    oauthConsent: pending,
   });
   async function webLibrary(user) {
     const response = await fetch(webOrigin + "/api/v1/demo/library", {
@@ -373,6 +429,75 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       signal: AbortSignal.timeout(5000),
     });
   }
+  const consentPath = (handle) =>
+    webOrigin + "/api/v1/demo/mcp/oauth-consent/" + handle;
+  function decisionRequest({ handle, user, csrf, decision }) {
+    return fetch(consentPath(handle), {
+      method: "POST",
+      headers: {
+        cookie: "arrpilot-dev-session=" + webTokens.get(user),
+        origin: webOrigin,
+        "x-arrpilot-csrf": csrf,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(decision),
+      signal: AbortSignal.timeout(5000),
+    });
+  }
+  async function webDecision(user, decision, handle) {
+    const url = consentPath(handle);
+    const getPreview = (id) =>
+      fetch(url, {
+        headers: { cookie: "arrpilot-dev-session=" + webTokens.get(id) },
+        signal: AbortSignal.timeout(5000),
+      });
+    const other = user === accountId ? secondAccountId : accountId;
+    assert.equal((await getPreview(other)).status, 404);
+    const response = await getPreview(user);
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.scope, scope);
+    assert.equal(
+      (
+        await decisionRequest({
+          handle,
+          user: other,
+          csrf: data.csrf,
+          decision,
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await decisionRequest({
+          handle,
+          user,
+          csrf: data.csrf,
+          decision: { kind: "approve", sources: ["sonarr-unknown"] },
+        })
+      ).status,
+      404,
+    );
+    assert.equal(
+      (await decisionRequest({ handle, user, csrf: data.csrf, decision }))
+        .status,
+      204,
+    );
+    assert.equal(
+      (await decisionRequest({ handle, user, csrf: data.csrf, decision }))
+        .status,
+      404,
+    );
+  }
+  const authorizeA = (handle) =>
+    webDecision(accountId, { kind: "approve", sources: [sonarrId] }, handle);
+  const authorizeB = (handle) =>
+    webDecision(
+      secondAccountId,
+      { kind: "approve", sources: [radarrId] },
+      handle,
+    );
   let catalogue;
   const resourceOrigin = await listen(t, (req, res) => {
     void (async () => {
@@ -422,9 +547,14 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       req.method === "GET" &&
       /^\/fixture-consent\/[A-Za-z0-9_-]+$/u.test(req.url ?? "")
     ) {
-      void consentForFixture(provider, consents, req, res).catch(() =>
-        res.writeHead(500).end(),
-      );
+      void consentForFixture(
+        provider,
+        consents,
+        pending,
+        handles,
+        req,
+        res,
+      ).catch(() => res.writeHead(500).end());
     } else {
       provider.callback()(req, res);
     }
@@ -517,13 +647,20 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.equal(new URL(metadata.token_endpoint).origin, issuer);
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
 
-  const issue = () =>
+  const issue = (onPending = authorizeA) =>
     callIssuerForCode(
       metadata.authorization_endpoint,
       issuer,
       resource,
       clientId,
+      onPending,
     );
+  const denial = await issue((handle) =>
+    webDecision(accountId, { kind: "deny" }, handle),
+  );
+  assert.equal(denial.code, null);
+  assert.equal(denial.error, "access_denied");
+  assert.deepEqual((await webGrants(accountId)).grants, []);
   function redeem({ code, verifier }, id = clientId) {
     return fetch(metadata.token_endpoint, {
       method: "POST",
@@ -540,6 +677,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     });
   }
   const first = await issue();
+  assert.ok(first.code);
   assert.equal(
     (
       await redeem({
@@ -616,7 +754,19 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   );
   assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
   assert.equal(authorization.searchParams.get("resource"), resource.href);
-  const callback = await followConsent(authorization, issuer, state);
+  withDb((db) =>
+    db
+      .prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      )
+      .run(accountId, radarrId),
+  );
+  const callback = await followConsent(
+    authorization,
+    issuer,
+    state,
+    authorizeA,
+  );
   assert.equal(callback.get("iss"), issuer);
   await challengeTransport.finishAuth(callback);
   const code = callback.get("code");
@@ -624,6 +774,15 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.equal(tokens.refresh_token, undefined);
   const token = tokens.access_token;
   assert.equal(typeof token, "string");
+  assert.equal((await webLibrary(accountId)).sources.length, 2);
+  assert.deepEqual((await webGrants(accountId)).grants[0].sources, [sonarrId]);
+  withDb((db) =>
+    db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+      )
+      .run(accountId, radarrId),
+  );
   const webWithOAuth = await fetch(webOrigin + "/api/v1/demo/library", {
     headers: { authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(5000),
@@ -653,7 +812,9 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     issuer,
     resource,
     secondClientId,
+    authorizeB,
   );
+  assert.ok(secondCode.code);
   const secondGrant = await redeem(secondCode, secondClientId);
   assert.equal(secondGrant.status, 200);
   const tokenB = (await secondGrant.json()).access_token;
