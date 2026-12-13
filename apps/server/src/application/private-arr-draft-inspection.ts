@@ -1,4 +1,6 @@
 import type { acquireStartupDatabase } from "@arrpilot/database";
+import type { z } from "zod";
+import type { fixtureTitleSearchInput } from "./fixture-title-discovery-preview.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
@@ -206,4 +208,59 @@ export function createPrivateArrDraftCatalogueEvidence(
           references === null ? null : { source, kind, ...references },
       };
     });
+}
+
+/** Injectable observation for a disposable recipe only. The lookup payload
+ * comes from this recipe, never from the approved instance or its credentials.
+ * Registration and references remain bound to the same draft revision. */
+export type DisposableTitleLookup = (
+  request: z.infer<typeof fixtureTitleSearchInput>,
+  signal: AbortSignal,
+) => Promise<unknown>;
+
+export function createPrivateArrDraftTitleDiscoveryEvidence(
+  options: PrivateReadOptions,
+  fixtureLookup: DisposableTitleLookup,
+) {
+  const withDraft = createPrivateRead(options);
+  return async (
+    actor: string,
+    request: z.infer<typeof fixtureTitleSearchInput>,
+    permission: Permission,
+    preview: boolean,
+  ) => {
+    const { source, kind } = request;
+    const evidence = await withDraft(
+      actor,
+      source,
+      permission,
+      async (read, input, permit) => {
+        if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== kind)
+          return null;
+        const lookup = await fixtureLookup(request, permit.signal);
+        if (!preview || !(await permit.canContinue()))
+          return { lookup, references: null, registration: null };
+        const references = await createVerifiedArrFixtureReferences(read)(
+          input,
+          permit,
+        );
+        if (references === null)
+          return { lookup, references: null, registration: null };
+        const rows = await createVerifiedArrFixtureRegistration(read)(
+          input,
+          permit,
+        );
+        return {
+          lookup,
+          references: { source, kind, ...references },
+          registration: rows === null ? null : { source, kind, rows },
+        };
+      },
+    );
+    if (evidence.state === "available")
+      return { state: "available" as const, ...evidence.value };
+    return evidence.state === "unavailable"
+      ? { state: "unavailable" as const }
+      : { state: "hidden" as const };
+  };
 }

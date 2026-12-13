@@ -159,6 +159,37 @@ const privateCatalogueCopy = {
   },
 };
 
+const disposableTitleCopy = {
+  fr: {
+    title: "Rechercher un nouveau titre de test",
+    hint: "Métadonnées fictives, même pour les titres absents de la bibliothèque. Aucun service externe n’est interrogé.",
+    phrase: "Titre de test à rechercher",
+    year: "Année (facultative)",
+    search: "Chercher le titre de test",
+    choose: "Titre de test trouvé",
+    review: "Prévisualiser ce titre",
+    unavailable: "Source de métadonnées de test indisponible.",
+    empty: "Aucun titre de test ne correspond.",
+    omitted: "Certains résultats ont des identifiants en conflit.",
+    changed: "Le titre a changé. Relance la recherche.",
+    present: "Aperçu de test uniquement. Rien n’a été ajouté.",
+  },
+  en: {
+    title: "Find a new test title",
+    hint: "Fictional metadata, even for titles outside the library. No external service is contacted.",
+    phrase: "Test title to search",
+    year: "Year (optional)",
+    search: "Find test title",
+    choose: "Observed test title",
+    review: "Preview this title",
+    unavailable: "Test metadata source unavailable.",
+    empty: "No test title matches.",
+    omitted: "Some results have conflicting identifiers.",
+    changed: "The title changed. Search again.",
+    present: "Test preview only. Nothing was added.",
+  },
+};
+
 const intentCopy = {
   fr: {
     mode: "Mode de surveillance (facultatif)",
@@ -982,8 +1013,11 @@ function makeFixtureAdditionBatch() {
   return { add, invalidate, addLabel: copy.add };
 }
 
-function attachPrivateCatalogueSearch(selection, source, copy, request, getDestination, locale) {
-  const cat = ${JSON.stringify(privateCatalogueCopy)}[locale];
+function attachPrivateCatalogueSearch(selection, source, copy, request, getDestination, locale, discover = false) {
+  const cat = {
+    ...${JSON.stringify(privateCatalogueCopy)}[locale],
+    ...(discover ? ${JSON.stringify(disposableTitleCopy)}[locale] : {}),
+  };
   const panel = document.createElement("section");
   panel.setAttribute("aria-label", cat.title);
   const title = document.createElement("h3");
@@ -996,6 +1030,14 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   query.type = "search";
   query.maxLength = 100;
   searchLabel.append(query);
+  const yearLabel = document.createElement("label");
+  yearLabel.textContent = (cat.year || "") + " ";
+  const year = document.createElement("input");
+  year.type = "number";
+  year.min = "1800";
+  year.max = "9999";
+  year.step = "1";
+  yearLabel.append(year);
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = cat.search;
@@ -1011,34 +1053,46 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   const check = document.createElement("p");
   check.setAttribute("role", "status");
   let rows = [];
+  let observedQuery;
+  let revision = 0;
+  let checkRevision = 0;
+  const clearCheck = () => { checkRevision++; check.textContent = ""; };
+  const intent = discover ? makeFixtureIntentControls(source.kind, locale, clearCheck, copy.choose) : null;
   function sync() {
-    button.disabled = query.value.trim().length < 2;
+    button.disabled = query.value.trim().length < 2 || !year.validity.valid;
     choiceLabel.hidden = rows.length === 0;
     review.hidden = rows.length === 0;
     review.disabled = choices.value === "" || !getDestination();
   }
   function reset() {
+    revision++;
     rows = [];
+    observedQuery = undefined;
     choices.replaceChildren();
     summary.textContent = "";
-    check.textContent = "";
+    clearCheck();
     sync();
   }
   query.addEventListener("input", reset);
-  choices.addEventListener("change", () => { check.textContent = ""; sync(); });
-  selection.addEventListener("change", () => { check.textContent = ""; sync(); });
+  year.addEventListener("input", reset);
+  choices.addEventListener("change", () => { clearCheck(); sync(); });
+  selection.addEventListener("change", () => { clearCheck(); sync(); });
   button.addEventListener("click", async () => {
     if (selection.disabled || button.disabled) return;
     reset();
     selection.disabled = true;
     summary.textContent = copy.loading;
+    const searchRevision = revision;
+    const term = { title: query.value.trim(), ...(discover && year.value ? { year: Number(year.value) } : {}) };
     try {
-      const result = await request("catalogueSearch", { ...source, title: query.value.trim() });
-      if (!selection.isConnected) return;
+      const result = await request(discover ? "titleSearch" : "catalogueSearch", { ...source, ...term });
+      if (!selection.isConnected || revision !== searchRevision) return;
       if (!result.ok) throw new Error();
       const report = await result.json();
+      if (revision !== searchRevision) return;
       if (report.state !== "observed") throw new Error();
-      rows = report.rows;
+      observedQuery = term;
+      rows = discover ? report.candidates : report.rows;
       const empty = document.createElement("option");
       empty.value = "";
       empty.textContent = copy.choose;
@@ -1047,13 +1101,15 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
         const option = document.createElement("option");
         option.value = String(i);
         option.textContent = row.title + " (" + (row.year ?? cat.unknownYear) + ") · " +
-          row.provider.toUpperCase() + " " + row.canonicalId + " · #" + row.nativeId;
+          (discover ? row.service.toUpperCase() + " " + row.id :
+            row.provider.toUpperCase() + " " + row.canonicalId + " · #" + row.nativeId);
         choices.append(option);
       });
-      summary.textContent = (rows.length === 0 && !report.unidentified ? cat.empty : "") +
-        (report.unidentified ? cat.omitted : "") + (report.truncated ? " " + cat.more : "");
+      const omitted = discover ? report.conflicting : report.unidentified;
+      summary.textContent = (rows.length === 0 && !omitted ? cat.empty : "") +
+        (omitted ? cat.omitted : "") + (report.truncated ? " " + cat.more : "");
     } catch {
-      summary.textContent = cat.unavailable;
+      if (revision === searchRevision) summary.textContent = cat.unavailable;
     } finally {
       selection.disabled = false;
       sync();
@@ -1061,35 +1117,54 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   });
   review.addEventListener("click", async () => {
     const destination = getDestination();
-    if (selection.disabled || review.disabled || !destination) return;
+    if (selection.disabled || review.disabled || !destination || !observedQuery) return;
+    const requestedIntent = intent?.choice();
+    if (requestedIntent === null) {
+      check.textContent = intent.invalid;
+      return;
+    }
+    const previewRevision = ++checkRevision;
     selection.disabled = true;
     check.textContent = copy.loading;
     try {
-      const result = await request("cataloguePreview", { ...destination, selected: rows[Number(choices.value)] });
-      if (!selection.isConnected) return;
+      const result = await request(discover ? "titlePreview" : "cataloguePreview", {
+        ...destination,
+        selected: rows[Number(choices.value)],
+        ...(discover ? { query: observedQuery, ...(requestedIntent ? { intent: requestedIntent } : {}) } : {}),
+      });
+      if (!selection.isConnected || previewRevision !== checkRevision) return;
       if (!result.ok) throw new Error();
       const report = await result.json();
-      if (report.state !== "present") {
+      if (previewRevision !== checkRevision) return;
+      if (report.state !== (discover ? "selected" : "present")) {
         check.textContent = cat[report.state] || cat.unavailable;
         return;
       }
-      check.textContent = cat.present + " " + copy.profiles + " : " + copy[report.destination.profile.state] +
+      const media = discover ? report.candidate : report.copy;
+      check.textContent = cat.present +
+        (discover ? " " + copy[report.registration.state] : "") +
+        " " + copy.profiles + " : " + copy[report.destination.profile.state] +
         " " + copy.folders + " : " + copy[report.destination.folder.state] +
-        (source.kind === "sonarr" ? " " + (report.copy.seasons === null ? cat.unseen :
-          report.copy.seasons.length ? cat.seasons + report.copy.seasons.join(", ") : cat.noSeasons) : "");
+        (source.kind === "sonarr" ? " " + (media.seasons === null ? cat.unseen :
+          media.seasons.length ? cat.seasons + media.seasons.join(", ") : cat.noSeasons) : "") +
+        (intent && report.intent ? " " + intent.describe(report.intent) : "");
     } catch {
-      check.textContent = cat.unavailable;
+      if (previewRevision === checkRevision) check.textContent = cat.unavailable;
     } finally {
       selection.disabled = false;
       sync();
     }
   });
-  panel.append(title, note, searchLabel, button, summary, choiceLabel, review, check);
+  panel.append(title, note, searchLabel);
+  if (discover) panel.append(yearLabel);
+  panel.append(button, summary, choiceLabel);
+  if (intent) panel.append(intent.root);
+  panel.append(review, check);
   selection.append(panel);
   sync();
 }
 
-function attachFixtureReferences(row, path, additionAvailable, privateSource) {
+function attachFixtureReferences(row, path, additionAvailable, privateSource, disposableTitleDiscovery = false) {
   const locale = fixtureLocale();
   const copy = ${JSON.stringify(referenceCopy)}[locale];
   const panel = document.createElement("section");
@@ -1358,6 +1433,10 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource) {
         selection, { source: report.source, kind: report.kind }, copy, privateRequest,
         () => profile.value && folder.value ? selectChoice(false) : null, locale,
       );
+      if (privateSource && disposableTitleDiscovery) attachPrivateCatalogueSearch(
+        selection, { source: report.source, kind: report.kind }, copy, privateRequest,
+        () => profile.value && folder.value ? selectChoice(false) : null, locale, true,
+      );
       syncButtons();
       results.append(selection);
     } catch {
@@ -1503,7 +1582,7 @@ async function load() {
     }
     if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) attachPrivateRead(row, item);
     if (payload.privateAdditionAvailable && item.baseUrl && item.hasApiKey)
-      attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item);
+      attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item, payload.disposableTitleDiscoveryAvailable);
     if (payload.canRename) attachDraftEdit(row, item);
     if (payload.canChangeAddress) attachDraftEdit(row, item, true);
     if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);

@@ -558,6 +558,28 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const pending = createLocalFixtureConsentRequests({ readScope: scoped });
   const consents = createLocalFixtureOAuthGrants(scoped);
   const clientVerbose = { after: (work) => cleanup.push(work) };
+  let fixtureMetadata = [
+    {
+      title: "Les Balises",
+      tvdbId: 911,
+      year: 2020,
+      seasons: [{ seasonNumber: 1 }],
+    },
+    {
+      title: "Les Balises",
+      tvdbId: 912,
+      year: 2026,
+      seasons: [{ seasonNumber: 0 }, { seasonNumber: 3 }],
+    },
+  ];
+  let lookupCount = 0;
+  const fixtureLookup = async ({ kind }, signal) => {
+    assert.equal(signal.aborted, false);
+    lookupCount++;
+    return kind === "sonarr"
+      ? fixtureMetadata
+      : [{ title: "Les Balises", tmdbId: 913, year: 2026 }];
+  };
   let trust = true;
   const { issuer, resource } = await protocol.start(clientVerbose, {
     pending,
@@ -577,7 +599,10 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         resourceOrigin,
         issuer,
         readPrivateSource: createLocalMcpPrivateArrRead(readers),
-        privateAddition: createLocalMcpPrivateArrAddition(readers),
+        privateAddition: createLocalMcpPrivateArrAddition(
+          readers,
+          fixtureLookup,
+        ),
         verifier: {
           async verifyAccessToken(token) {
             const auth = await resolve(token);
@@ -624,10 +649,13 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       list: lease.listArrDrafts,
       create: (actor, input) => lease.createArrDraft(actor, input, vault),
     },
-    privateDraftAddition: createPrivateArrDraftAddition({
-      ...scopedOptions,
-      connect: createLocalVerifiedArrChannel(ca),
-    }),
+    privateDraftAddition: createPrivateArrDraftAddition(
+      {
+        ...scopedOptions,
+        connect: createLocalVerifiedArrChannel(ca),
+      },
+      fixtureLookup,
+    ),
     inspectPrivateDraft: (...args) => inspect(...args),
   });
   const cookie = "arrpilot-dev-session=" + f.previous;
@@ -637,6 +665,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   });
   const details = await browser.json();
   assert.equal(details.privateReadAvailable, true);
+  assert.equal(details.disposableTitleDiscoveryAvailable, true);
   const readWeb = async () => {
     const r = await globalThis.fetch(origin + api + "/private-read", {
       method: "POST",
@@ -739,10 +768,21 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const lookupTool = "search_private_arr_fixture_catalogue";
   const selectionTool = "preview_private_arr_fixture_catalogue_selection";
   const simulateTool = "simulate_private_arr_fixture_addition";
+  const discoveryTool = "search_disposable_arr_titles";
+  const discoveryPreviewTool = "preview_disposable_arr_title_selection";
   const tools = await mcp.listTools();
   assert.deepEqual(
     tools.tools.map((tool) => tool.name),
-    [name, optionsTool, previewTool, simulateTool, lookupTool, selectionTool],
+    [
+      name,
+      discoveryTool,
+      discoveryPreviewTool,
+      optionsTool,
+      previewTool,
+      simulateTool,
+      lookupTool,
+      selectionTool,
+    ],
   );
   assert.ok(
     tools.tools.every(
@@ -1078,6 +1118,76 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   onCatalogue = undefined;
   assert.equal((await call(review, selectionTool, target)).isError, true);
   assert.equal(hits.length, beforeRevocation + 1);
+  grant(draft.id);
+  const discoveryInput = { ...privateSource, title: "balises" };
+  const noArrLookup = hits.length;
+  const discovered = await readReview("titleSearch", discoveryInput);
+  assert.deepEqual(
+    (await call(review, discoveryTool, discoveryInput)).structuredContent,
+    discovered,
+  );
+  assert.equal(hits.length, noArrLookup);
+  assert.deepEqual(
+    discovered.candidates.map((candidate) => [candidate.id, candidate.year]),
+    [
+      [912, 2026],
+      [911, 2020],
+    ],
+  );
+  const foundFilm = await readReview("titleSearch", {
+    ...privateFilm,
+    title: "balises",
+  });
+  assert.equal(foundFilm.candidates[0].service, "tmdb");
+  const count = lookupCount;
+  assert.equal(
+    (await call(review, discoveryTool, { ...privateFilm, title: "balises" }))
+      .isError,
+    true,
+  );
+  assert.equal(lookupCount, count);
+  const titleSelection = {
+    ...target,
+    query: { title: "balises" },
+    selected: discovered.candidates[0],
+    intent: {
+      kind: "sonarr",
+      mode: "manual-later",
+      seasons: { mode: "all", includeSpecials: false },
+      futureSeasons: false,
+    },
+  };
+  const prepared = await readReview("titlePreview", titleSelection);
+  assert.deepEqual(
+    (await call(review, discoveryPreviewTool, titleSelection))
+      .structuredContent,
+    prepared,
+  );
+  assert.equal(prepared.mode, "preview-only");
+  assert.equal(prepared.registration.state, "not-observed");
+  assert.deepEqual(prepared.intent.numbers, [3]);
+  fixtureMetadata[1] = { ...fixtureMetadata[1], seasons: [] };
+  assert.deepEqual(await readReview("titlePreview", titleSelection), {
+    ...privateSource,
+    state: "changed",
+  });
+  fixtureMetadata = null;
+  assert.deepEqual(await readReview("titleSearch", discoveryInput), {
+    ...privateSource,
+    state: "unavailable",
+  });
+  fixtureMetadata = [];
+  assert.deepEqual(
+    (await readReview("titleSearch", discoveryInput)).candidates,
+    [],
+  );
+  const lookupBeforeRevocation = lookupCount;
+  ungrant(draft.id);
+  assert.equal(
+    (await call(review, discoveryTool, discoveryInput)).isError,
+    true,
+  );
+  assert.equal(lookupCount, lookupBeforeRevocation);
   grant(draft.id);
   const beforeChange = hits.length;
 

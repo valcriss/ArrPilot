@@ -1,4 +1,9 @@
 import {
+  fixtureTitleSearchInput,
+  fixtureTitlePreviewInput,
+} from "./fixture-title-discovery-preview.js";
+import type { DisposableTitleLookup } from "./private-arr-draft-inspection.js";
+import {
   privateCatalogueSearchInput,
   privateCatalogueSelectionInput,
 } from "./private-arr-catalogue-selection.js";
@@ -135,10 +140,45 @@ export function createLocalMcpPrivateArrRead(options: FixtureReadOptions) {
     });
 }
 
-export function createLocalMcpPrivateArrAddition(options: FixtureReadOptions) {
+export function createLocalMcpPrivateArrAddition(
+  options: FixtureReadOptions,
+  fixtureLookup?: DisposableTitleLookup,
+) {
   const authorize = withPrivateConsent(options.oauth);
-  const review = createPrivateArrDraftAddition(fixtureReader(options));
+  const review = createPrivateArrDraftAddition(
+    fixtureReader(options),
+    fixtureLookup,
+  );
+  const titleDiscovery = review.discovery;
+  const discovery =
+    titleDiscovery === undefined
+      ? undefined
+      : {
+          search(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const query = fixtureTitleSearchInput.safeParse(input);
+            if (!query.success) return Promise.resolve(null);
+            return authorize(
+              auth,
+              query.data.source,
+              signal,
+              (actor, permission) =>
+                titleDiscovery.search(actor, query.data, permission),
+            );
+          },
+          preview(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const query = fixtureTitlePreviewInput.safeParse(input);
+            if (!query.success) return Promise.resolve(null);
+            return authorize(
+              auth,
+              query.data.source,
+              signal,
+              (actor, permission) =>
+                titleDiscovery.preview(actor, query.data, permission),
+            );
+          },
+        };
   return {
+    discovery,
     async options(auth: AuthInfo, input: unknown, signal: AbortSignal) {
       const query = privateAdditionReferenceQuery.safeParse(input);
       if (!query.success) return null;
