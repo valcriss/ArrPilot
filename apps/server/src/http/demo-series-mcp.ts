@@ -1,3 +1,5 @@
+import type { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
+import { fixtureLibraryPageHandle } from "../application/local-mcp-library-cursors.js";
 import {
   fixtureAdditionBatchChoice,
   fixtureAdditionBatchResult,
@@ -140,6 +142,7 @@ import {
   queryDemoLibrary,
   maxDemoSources,
   maxDemoHealthChanges,
+  type DemoLibraryQuery,
   type DemoLibraryResult,
   type DemoHealthResult,
   type DemoMoviesResult,
@@ -821,6 +824,59 @@ export function registerDemoSeriesReadTool(
           },
         ],
         structuredContent: snapshot,
+      };
+    },
+  );
+}
+
+/** Registers the bounded search only for an authorized local OAuth catalogue. */
+export function registerLocalOAuthLibraryBrowseTool(
+  server: McpServer,
+  browse: (
+    query: DemoLibraryQuery,
+  ) => ReturnType<ReturnType<typeof createLocalMcpLibraryBrowse>>,
+) {
+  server.registerTool(
+    "search_demo_library",
+    {
+      description:
+        "Search approved local demo films or series by source, title and year. Read-only. Reuse the opaque nextCursor with the same filters; it expires quickly.",
+      inputSchema: demoLibraryQuerySchema.extend({
+        after: z.string().regex(fixtureLibraryPageHandle).optional(),
+      }),
+      outputSchema: libraryPageSchema.extend({
+        nextCursor: z.string().regex(fixtureLibraryPageHandle).nullable(),
+      }),
+      annotations: {
+        title: "Search the authorized demo library",
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async ({ kind, source, title, year, limit, after }) => {
+      const result = await browse({
+        kind,
+        ...(source === undefined ? {} : { source }),
+        ...(title === undefined ? {} : { title }),
+        ...(year === undefined ? {} : { year }),
+        ...(limit === undefined ? {} : { limit }),
+        ...(after === undefined ? {} : { after }),
+      });
+      if (result.kind === "unavailable") return unavailable();
+      if (result.kind === "invalid")
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Source or page unavailable for this selection. Check your filters or start a new search.",
+            },
+          ],
+        };
+      return {
+        structuredContent: result.page,
+        content: [{ type: "text", text: JSON.stringify(result.page) }],
       };
     },
   );

@@ -976,8 +976,8 @@ pnpm --filter @arrpilot/server test:mcp-oauth-fixture
 
 Le client du SDK MCP découvre le fournisseur à partir de la réponse
 d’authentification, obtient un jeton court par Authorization Code avec PKCE
-S256, vérifie l’émetteur du retour et ne voit que l’outil de lecture
-`list_demo_library_sources`. Deux clients de test lisent les mêmes catalogues
+S256, vérifie l’émetteur du retour et ne voit que des outils de lecture :
+`list_demo_library_sources` et `search_demo_library`. Deux clients de test lisent les mêmes catalogues
 fictifs que le Web, chacun avec son compte et sa session séparée. Le MCP
 applique à la fois les sources approuvées lors du consentement et les droits
 courants du compte dans la base SQLite jetable. Une nouvelle source autorisée
@@ -1041,3 +1041,13 @@ préalable a échoué. Le bouton n’apparaît que dans la démo OAuth et le
 rapport exige une session. Le serveur ne reçoit pas d’URL à vérifier et
 n’ouvre aucune connexion réseau pour ce rapport. Il n’atteste ni une
 connexion à Claude ou ChatGPT, ni la configuration d’un proxy HTTPS public.
+
+La recherche OAuth de la démo accepte le type (Sonarr ou Radarr), la source,
+le titre et l’année. Elle partage le filtre et le tri du Web, mais ne voit
+que les sources approuvées pour ce client. Un curseur opaque se réutilise
+avec les mêmes filtres et la même autorisation pendant deux minutes au plus.
+Chaque page relit les droits. Le banc garde jusqu’à 16 positions par compte
+et 128 au total ; il ne présente pas une liste incomplète comme terminée.
+Si la position n’est plus visible, le client
+doit repartir de la première page ; une source en panne n’est pas assimilée
+à un catalogue vide. Le banc OAuth vérifie ces cas avec deux comptes.
