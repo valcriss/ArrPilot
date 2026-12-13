@@ -45,6 +45,11 @@ const verifyEncrypted =
   mode === "retention-preview" &&
   args.length === 3 &&
   args[2] === "--verify-encrypted";
+const verifyRollback =
+  mode === "rehearse-upgrade" &&
+  args.length === 2 &&
+  args[0] === "--verify-rollback" &&
+  /^\d{14}_[a-z0-9_]{1,80}$/.test(args[1]);
 const arity = new Map([
   ["upgrade-readiness", 0],
   ["plan-upgrade-space", 0],
@@ -100,6 +105,7 @@ async function run() {
           database,
           snapshot: upgradeSnapshot,
           migrate: deployPinnedPrismaMigrations,
+          ...(verifyRollback ? { rollbackTo: args[1] } : {}),
         }),
       );
     case "verify-upgrade-snapshot":
@@ -213,9 +219,9 @@ async function run() {
   }
 }
 
-if (arity.get(mode) !== args.length && !verifyEncrypted) {
+if (arity.get(mode) !== args.length && !verifyEncrypted && !verifyRollback) {
   console.error(
-    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
+    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
   );
   process.exitCode = 2;
 } else {
