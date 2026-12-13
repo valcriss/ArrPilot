@@ -120,3 +120,20 @@ test("missing-media projections inherit the same source consent as the catalogue
   f.setConsent(null);
   expect(await f.view(token)).toBeNull();
 });
+
+test("an exact diagnostics source narrows the reads and cannot expand consent", async () => {
+  const f = fixture();
+  expect((await f.view(token, radarr))?.diagnostics.sources).toEqual([]);
+  expect(f.readSonarr).not.toHaveBeenCalled();
+  expect(f.readRadarr).not.toHaveBeenCalled();
+  expect((await f.view(token, sonarr))?.diagnostics.sources).toMatchObject([
+    {
+      id: sonarr,
+      state: "catalogue-observed",
+      observedVersion: null,
+      queue: "unknown",
+    },
+  ]);
+  expect(f.readSonarr).toHaveBeenCalledOnce();
+  expect(f.readRadarr).not.toHaveBeenCalled();
+});

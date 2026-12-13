@@ -22,6 +22,10 @@ import {
   summarizeDemoCalendar,
 } from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
+import {
+  localArrDiagnosticsPath,
+  requireLocalArrProbe,
+} from "../dist/application/local-arr-source-diagnostics.js";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
 import {
   createLocalMcpOAuthAccountView,
@@ -369,6 +373,12 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   let radarrEmpty = false;
   let revokeOnRead = null;
   let sourceReads = [];
+  const sonarrVersion = "4.0.20.3014";
+  const radarrVersion = "6.0.4.10291";
+  let sonarrStatus = { state: "reachable", version: sonarrVersion };
+  let sonarrQueueAvailable = true;
+  const diagnosticTime = "2026-12-10T12:00:00.000Z";
+
   const readLibrary = createLocalDualArrLibrary({
     sonarr: {
       id: sonarrId,
@@ -377,11 +387,16 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
         sourceReads.push(sonarrId);
         if (revokeOnRead) await revokeOnRead();
         if (sonarrUnavailable) throw new Error("Fixture unavailable");
+        const observedVersion = requireLocalArrProbe(
+          sonarrStatus,
+          sonarrVersion,
+        );
         const catalogue = readDemoSeries();
         const seriesId = catalogue.series.find((series) => series.monitored).id;
         return {
           catalogue,
-          queue: "observed",
+          observedVersion,
+          queue: sonarrQueueAvailable ? "observed" : "unavailable",
           episodes: new Map([
             [
               seriesId,
@@ -461,6 +476,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
                   },
                 ],
           },
+          observedVersion: radarrVersion,
           queue: "observed",
           films: new Map([
             [3, { minimum: "released", digitalOn: "2026-11-25" }],
@@ -474,6 +490,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       return current === null ? null : new Set(current);
     },
     asOf: "2026-12-10",
+    clock: () => diagnosticTime,
   });
   const webTokens = new Map(
     [accountId, secondAccountId].map((id) => [
@@ -575,6 +592,8 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     readMissingEpisodes: async (user) =>
       (await readLibrary(user))?.missingEpisodes ?? null,
     readCalendar: async (user) => (await readLibrary(user))?.calendar ?? null,
+    readSourceDiagnostics: async (user) =>
+      (await readLibrary(user))?.diagnostics ?? null,
     previewFixtureAdditionBatch: webPreviewBatch,
     drafts: {
       list: async () => ({ items: [], truncated: false }),
@@ -1025,6 +1044,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     [
       "get_demo_calendar",
       "get_demo_calendar_statistics",
+      "get_demo_source_diagnostics",
       "list_demo_addition_options",
       "list_demo_library_sources",
       "list_demo_missing_episodes",
@@ -1183,6 +1203,84 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.equal(emptyStats.sources[0].status, "available");
   assert.equal(emptyStats.sources[0].counts.copies, 0);
   radarrEmpty = false;
+  const diagnostics = async (agent, selection = {}) => {
+    const result = await agent.callTool({
+      name: "get_demo_source_diagnostics",
+      arguments: selection,
+    });
+    assert.notEqual(result.isError, true, JSON.stringify(result.content));
+    assert.ok(result.structuredContent);
+    return result.structuredContent;
+  };
+  async function webDiagnostics(account) {
+    const response = await fetch(webOrigin + localArrDiagnosticsPath, {
+      headers: account
+        ? { cookie: "arrpilot-dev-session=" + webTokens.get(account) }
+        : {},
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!account) {
+      assert.equal(response.status, 401);
+      return;
+    }
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  await webDiagnostics();
+  const goodA = await diagnostics(client);
+  const goodB = await diagnostics(clientB);
+  assert.deepEqual(goodA, await webDiagnostics(accountId));
+  assert.deepEqual(goodB, await webDiagnostics(secondAccountId));
+  assert.equal(goodA.checkedAt, diagnosticTime);
+  assert.equal(goodA.sources[0].observedVersion, sonarrVersion);
+  assert.equal(goodB.sources[0].observedVersion, radarrVersion);
+
+  for (const [status, reason, observedVersion] of [
+    [{ state: "auth-rejected" }, "auth-rejected", null],
+    [{ state: "unexpected-service" }, "unexpected-service", null],
+    [{ state: "timeout" }, "probe-timeout", null],
+    [
+      { state: "reachable", version: "4.0.20.3015" },
+      "version-unverified",
+      "4.0.20.3015",
+    ],
+  ]) {
+    sonarrStatus = status;
+    const failure = await diagnostics(client, { source: sonarrId });
+    assert.deepEqual(failure.sources, [
+      {
+        id: sonarrId,
+        kind: "sonarr",
+        state: "unavailable",
+        reason,
+        observedVersion,
+      },
+    ]);
+    assert.deepEqual(failure, await webDiagnostics(accountId));
+    assert.deepEqual(await diagnostics(clientB), goodB);
+  }
+  sonarrStatus = { state: "reachable", version: sonarrVersion };
+  sonarrQueueAvailable = false;
+  const queueGap = await diagnostics(client);
+  assert.equal(queueGap.sources[0].state, "catalogue-observed");
+  assert.equal(queueGap.sources[0].queue, "unavailable");
+  assert.ok(queueGap.sources[0].itemCount > 0);
+  sonarrQueueAvailable = true;
+  radarrEmpty = true;
+  const healthyEmpty = await diagnostics(clientB);
+  assert.equal(healthyEmpty.sources[0].state, "catalogue-observed");
+  assert.equal(healthyEmpty.sources[0].itemCount, 0);
+  radarrEmpty = false;
+  sourceReads = [];
+  assert.deepEqual(await diagnostics(clientB, { source: sonarrId }), {
+    checkedAt: diagnosticTime,
+    sources: [],
+  });
+  assert.deepEqual(await diagnostics(clientB, { source: "unknown-source" }), {
+    checkedAt: diagnosticTime,
+    sources: [],
+  });
+  assert.deepEqual(sourceReads, []);
   const substitution = await client
     .callTool({ ...args, arguments: { accountId: secondAccountId } })
     .catch(() => undefined);
@@ -1297,6 +1395,19 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     );
     revokeOnRead = null;
   };
+  revokeOnRead = withdrawSonarrDuringRead;
+  assert.deepEqual(await diagnostics(client, { source: sonarrId }), {
+    checkedAt: diagnosticTime,
+    sources: [],
+  });
+  assert.deepEqual(await diagnostics(clientB), goodB);
+  withDb((db) =>
+    db
+      .prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      )
+      .run(accountId, sonarrId),
+  );
   revokeOnRead = withdrawSonarrDuringRead;
   const withdrawn = await agenda(client, broadcast);
   assert.deepEqual(withdrawn.sources, []);

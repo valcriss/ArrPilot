@@ -1,4 +1,8 @@
 import {
+  localArrDiagnosticSelection,
+  localArrDiagnosticSnapshot,
+} from "../application/local-arr-source-diagnostics.js";
+import {
   localFixtureAdditionOptionsQuery,
   localFixtureAdditionOptionsResult,
   type createLocalMcpOAuthAdditionOptions,
@@ -66,6 +70,40 @@ export function createLocalMcpOAuthCatalogue(options: {
           authInfo === undefined
             ? null
             : ((await readView(authInfo))?.calendar ?? null),
+        );
+        server.registerTool(
+          "get_demo_source_diagnostics",
+          {
+            description:
+              "Consult an authorized local Arr fixture check. A responding API does not guarantee its catalogue or queue, and an unsupported observed version does not prove compatibility. Unknown or unapproved source IDs return no source details. No scheduled probes or configuration changes.",
+            inputSchema: localArrDiagnosticSelection,
+            outputSchema: localArrDiagnosticSnapshot,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async ({ source }) => {
+            const snapshot =
+              authInfo === undefined
+                ? null
+                : ((await readView(authInfo, source))?.diagnostics ?? null);
+            return snapshot === null
+              ? {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "Demo source diagnostics unavailable.",
+                    },
+                  ],
+                }
+              : {
+                  content: [{ type: "text", text: JSON.stringify(snapshot) }],
+                  structuredContent: snapshot,
+                };
+          },
         );
         const readOptions = options.readAdditionOptions;
         if (readOptions)

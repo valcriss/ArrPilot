@@ -979,7 +979,8 @@ d’authentification, obtient un jeton court par Authorization Code avec PKCE
 S256, vérifie l’émetteur du retour et ne voit que des outils de lecture :
 `list_demo_library_sources`, `search_demo_library`, `list_demo_missing_films`,
 `list_demo_missing_episodes`, `get_demo_calendar`,
-`get_demo_calendar_statistics`, `list_demo_addition_options` et
+`get_demo_calendar_statistics`, `get_demo_source_diagnostics`,
+`list_demo_addition_options` et
 `preview_demo_source_addition_batch`. Deux clients de test lisent les mêmes catalogues
 fictifs que le Web, chacun avec son compte et sa session séparée. Le MCP
 applique à la fois les sources approuvées lors du consentement et les droits
@@ -1085,3 +1086,17 @@ encore accessibles et approuvées par le compte peuvent livrer des données au
 MCP. Une révocation pendant le lot retire les lignes de cette source sans
 masquer les autres. Le MCP expose une simulation de lecture, ni une recherche
 externe, ni une opération d’ajout ou de téléchargement.
+
+Le diagnostic local du banc OAuth indique l’heure du contrôle, la version
+Arr effectivement observée, la lecture du catalogue et l’état d’observation
+de la file. Un catalogue vide peut être sain ; une file indisponible ne prouve
+pas l’absence de transfert. Le diagnostic distingue un refus d’accès, une
+réponse inattendue, un délai dépassé, une version non vérifiée et une lecture
+de catalogue impossible. Seul un motif normalisé est retourné, jamais la clé,
+l’adresse ou le texte d’une erreur de la source.
+
+Dans le banc OAuth, la lecture Web privée et le MCP partagent le résultat.
+La sélection MCP par identifiant de source ne lit que cette source si elle
+reste autorisée. Une source masquée ou hors du consentement n’est pas sondée.
+Ni historique d’incident, ni calcul de disponibilité, ni collecte planifiée,
+ni action sur une instance réelle dans ce parcours.
