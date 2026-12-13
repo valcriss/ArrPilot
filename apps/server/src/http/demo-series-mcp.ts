@@ -1,4 +1,8 @@
 import {
+  fixtureAdditionBatchChoice,
+  fixtureAdditionBatchResult,
+} from "../application/fixture-addition-batch.js";
+import {
   fixtureAdditionChoiceSchema,
   fixtureAdditionPreviewSchema,
 } from "../application/fixture-addition-preview.js";
@@ -806,6 +810,9 @@ export function createDemoSeriesMcpHandler(
       source: string,
     ) =>
       FixtureSourceReferences | null | Promise<FixtureSourceReferences | null>;
+    previewFixtureAdditionBatch?: (
+      input: z.infer<typeof fixtureAdditionBatchChoice>,
+    ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     previewFixtureAddition?: (
       input: z.infer<typeof fixtureAdditionChoiceSchema>,
     ) => Promise<z.infer<typeof fixtureAdditionPreviewSchema> | null>;
@@ -932,6 +939,32 @@ export function createDemoSeriesMcpHandler(
           return {
             content: [{ type: "text", text: JSON.stringify(report.data) }],
             structuredContent: report.data,
+          };
+        },
+      );
+    }
+    const previewFixtureAdditionBatch =
+      fixtureCapabilities?.previewFixtureAdditionBatch;
+    if (previewFixtureAdditionBatch) {
+      server.registerTool(
+        "preview_demo_source_addition_batch",
+        {
+          description:
+            "Preview up to eight fictional film or series additions with one result per item. Identical requests are rejected and no fallback, search, write or execution is allowed.",
+          inputSchema: fixtureAdditionBatchChoice,
+          outputSchema: fixtureAdditionBatchResult,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await previewFixtureAdditionBatch(args);
+          if (!preview) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
           };
         },
       );

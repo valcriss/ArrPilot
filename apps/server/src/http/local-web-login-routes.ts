@@ -1,4 +1,8 @@
 import {
+  fixtureAdditionBatchChoice,
+  fixtureAdditionBatchResult,
+} from "../application/fixture-addition-batch.js";
+import {
   fixtureAdditionChoiceSchema,
   fixtureAdditionPreviewSchema,
 } from "../application/fixture-addition-preview.js";
@@ -421,6 +425,10 @@ export function createLocalWebLoginRoutes(
     fixtureDraftPublication?: FixtureDraftPublication;
     fixtureDraftPreview?: FixtureDraftPreview;
     fixtureDraftMembers?: readonly FixtureDraftMember[];
+    previewFixtureAdditionBatch?: (
+      userId: string,
+      input: z.infer<typeof fixtureAdditionBatchChoice>,
+    ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
       rename?: (
@@ -576,6 +584,7 @@ export function createLocalWebLoginRoutes(
     fixtureDraftPreview,
     fixtureDraftPublication,
     fixtureDraftMembers,
+    previewFixtureAdditionBatch,
     fixtureObserverAccess,
     fixtureHealth,
     readFixtureDestinationReferences,
@@ -1062,6 +1071,41 @@ export function createLocalWebLoginRoutes(
             : 409,
         );
       }
+      if (
+        previewFixtureAdditionBatch &&
+        request.url === localArrDraftApiPath + "/addition-batch-preview"
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          32768,
+          fixtureAdditionBatchChoice,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const raw = await previewFixtureAdditionBatch(
+          session.userId,
+          body.value,
+        );
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        const result = fixtureAdditionBatchResult.safeParse(raw);
+        return result.success
+          ? reply(response, 200, undefined, result.data)
+          : reply(response, 404);
+      }
       const selectedReferences = memberReferences.get(request.url ?? "");
       if (selectedReferences) {
         if (request.method !== "GET") return reply(response, 404);
@@ -1345,6 +1389,9 @@ export function createLocalWebLoginRoutes(
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
+            ...(previewFixtureAdditionBatch
+              ? { fixtureAdditionBatchAvailable: true }
+              : {}),
             ...(additionMemberIds.length > 0
               ? { fixtureAdditionMemberIds: additionMemberIds }
               : {}),

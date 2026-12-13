@@ -318,6 +318,8 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
   request,
   browser,
 }) => {
+  // The dual fixture uses several serial TLS/SQLite reads for each preview.
+  test.setTimeout(60_000);
   const child = spawn(
     process.execPath,
     [script, "--dual-draft-https-publication"],
@@ -813,6 +815,99 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
     await expect(sonarrOutput).toContainText(
       "Impossible de sélectionner des saisons sans surveillance.",
     );
+    const batchPath = api + "/addition-batch-preview";
+    const mcpBatch = (token, items) =>
+      callMcp(request, demo, token, "preview_demo_source_addition_batch", {
+        items,
+      });
+    const batchUi = page.getByRole("region", { name: "Lot d’ajouts de test" });
+    const runBatch = batchUi.getByRole("button", {
+      name: "Prévisualiser le lot",
+    });
+    const queueFilm = destination.getByRole("button", {
+      name: "Ajouter au lot de test",
+    });
+    const queueSeries = sonarrPanel.getByRole("button", {
+      name: "Ajouter au lot de test",
+    });
+    await expect(runBatch).toBeDisabled();
+    await queueFilm.click();
+    await queueFilm.click();
+    await chooseIntent(sonarrRow).selectOption("monitor-only");
+    await scope.selectOption("latest");
+    await sonarrPanel
+      .getByRole("checkbox", { name: "Inclure les épisodes spéciaux (S00)" })
+      .uncheck();
+    await queueSeries.click();
+    await runBatch.click();
+    await expect(
+      batchUi.getByText("Demande en double, non prévisualisée.", {
+        exact: true,
+      }),
+    ).toHaveCount(2);
+    await expect(
+      batchUi.getByText(/Saisons retenues : S03, S05/),
+    ).toBeVisible();
+    await batchUi.getByRole("button", { name: "Retirer la ligne 2" }).click();
+    await expect(
+      batchUi.getByText("Demande en double, non prévisualisée.", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await runBatch.click();
+    await expect(
+      batchUi.getByText(/Film fictif .*Déjà présent sur cette source/),
+    ).toBeVisible();
+
+    const grouped = [
+      addChoice,
+      { ...addChoice },
+      sonarrPlan,
+      { ...filmPlan, source: "unknown" },
+    ];
+    expect(
+      (
+        await request.post(batchPath, { headers, data: { items: grouped } })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(batchPath, { data: { items: grouped } })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(batchPath, {
+          headers,
+          data: { items: Array.from({ length: 9 }, () => addChoice) },
+        })
+      ).status(),
+    ).toBe(400);
+    const groupedWeb = await page.request.post(batchPath, {
+      headers,
+      data: { items: grouped },
+    });
+    expect(groupedWeb.status()).toBe(200);
+    const groupedReport = await groupedWeb.json();
+    expect(groupedReport).toMatchObject({
+      mode: "preview-only",
+      items: [
+        { ordinal: 1, state: "duplicate" },
+        { ordinal: 2, state: "duplicate" },
+        {
+          ordinal: 3,
+          state: "preview",
+          report: {
+            destination: { source: series.id },
+            intent: { numbers: [3, 5] },
+          },
+        },
+        { ordinal: 4, state: "unavailable" },
+      ],
+    });
+    expect(
+      (await mcpBatch(demo.fixtureMcpToken, grouped)).result.structuredContent,
+    ).toEqual(groupedReport);
     for (const [scenario, state] of [
       ["registration-conflict", "conflicting"],
       ["registration-incomplete", "indeterminate"],
@@ -936,6 +1031,21 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
       (await mcpAddition(demo.fixtureObserver.mcpToken, addChoice)).result
         .isError,
     ).toBe(true);
+    await expect(
+      batchUi.getByText(/Film fictif .*Déjà présent sur cette source/),
+    ).toHaveCount(0);
+    const observerBatch = (
+      await mcpBatch(demo.fixtureObserver.mcpToken, [addChoice, sonarrPlan])
+    ).result.structuredContent;
+    expect(observerBatch.items[0]).toEqual({
+      ordinal: 1,
+      state: "unavailable",
+    });
+    expect(observerBatch.items[1]).toMatchObject({
+      ordinal: 2,
+      state: "preview",
+      report: { destination: { source: series.id } },
+    });
     await grant(radarrRow).click();
     await expect(revoke(radarrRow)).toBeVisible();
     await revoke(sonarrRow).click();

@@ -195,6 +195,15 @@ export function createIsolatedArrPublication({
         return null;
       }
     },
+    async canReadAdditionEvidence(subject: string) {
+      if (!readFixtureRegistration || !readFixtureReferences) return false;
+      const signal = AbortSignal.timeout(3000);
+      try {
+        return (await preparePublishedRead(subject, signal)) !== null;
+      } catch {
+        return false;
+      }
+    },
     async readAdditionEvidence(subject: string) {
       if (!readFixtureRegistration || !readFixtureReferences) return null;
       const signal = AbortSignal.timeout(3000);

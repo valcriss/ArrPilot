@@ -1,3 +1,4 @@
+import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
 import { fixtureAdditionCandidates } from "../application/fixture-addition-preview.js";
 import { createHash } from "node:crypto";
 
@@ -183,11 +184,42 @@ const intentCopy = {
   },
 };
 
+const batchCopy = {
+  fr: {
+    title: "Lot d’ajouts de test",
+    add: "Ajouter au lot de test",
+    preview: "Prévisualiser le lot",
+    remove: "Retirer la ligne",
+    empty: "Aucune demande dans le lot.",
+    full: "Le lot est plein.",
+    queued: "Demande ajoutée au lot de test.",
+    pending: "Vérification du lot…",
+    duplicate: "Demande en double, non prévisualisée.",
+    unavailable: "Source ou lecture indisponible.",
+    notice: "Lot temporaire. Aucun ajout ni recherche ne sera exécuté.",
+  },
+  en: {
+    title: "Test addition batch",
+    add: "Add to test batch",
+    preview: "Preview batch",
+    remove: "Remove row",
+    empty: "No requests in the batch.",
+    full: "The batch is full.",
+    queued: "Request added to the test batch.",
+    pending: "Checking the batch…",
+    duplicate: "Duplicate request, not previewed.",
+    unavailable: "Source or read unavailable.",
+    notice: "Temporary batch. No additions or searches will be started.",
+  },
+};
+
 const script = `
 const form = document.querySelector("form");
 const summary = document.querySelector("#summary");
 const status = document.querySelector("#status");
 const rows = document.querySelector("#draft-rows");
+const batchHost = document.querySelector("#fixture-addition-batch");
+let additionBatch;
 const submit = document.querySelector("button[type=submit]");
 const probe = document.querySelector("#probe");
 const probeStatus = document.querySelector("#probe-status");
@@ -625,6 +657,7 @@ function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") 
       if (!generation || !csrf || busy || button.hidden) return;
       const hadFocus = document.activeElement === button;
       busy = true;
+      additionBatch?.invalidate();
       for (const control of buttons) control.disabled = true;
       try {
         const response = await fetch(path, {
@@ -788,6 +821,109 @@ function makeFixtureIntentControls(kind, locale, changed, emptyChoice) {
   return { root, reset, choice, describe, invalid: copy.invalid };
 }
 
+function makeFixtureAdditionBatch() {
+  const locale = fixtureLocale();
+  const copy = ${JSON.stringify(batchCopy)}[locale];
+  const references = ${JSON.stringify(referenceCopy)}[locale];
+  const intent = makeFixtureIntentControls("sonarr", locale, () => {}, references.choose);
+  const title = document.createElement("h2");
+  title.textContent = copy.title;
+  const notice = document.createElement("p");
+  notice.textContent = copy.notice;
+  const queue = document.createElement("ol");
+  queue.setAttribute("aria-label", copy.title);
+  const preview = document.createElement("button");
+  preview.type = "button";
+  preview.textContent = copy.preview;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const results = document.createElement("ol");
+  results.setAttribute("aria-live", "polite");
+  const drafts = [];
+  let version = 0;
+  let busy = false;
+  function invalidate() {
+    version += 1;
+    results.replaceChildren();
+    status.textContent = drafts.length ? "" : copy.empty;
+  }
+  function draw() {
+    queue.replaceChildren();
+    drafts.forEach((item, index) => {
+      const row = document.createElement("li");
+      row.textContent = item.label + " ";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = copy.remove + " " + (index + 1);
+      remove.addEventListener("click", () => {
+        drafts.splice(index, 1);
+        invalidate();
+        draw();
+      });
+      row.append(remove);
+      queue.append(row);
+    });
+    preview.disabled = drafts.length === 0 || busy;
+  }
+  function add(choice, label) {
+    if (drafts.length >= ${maxFixtureEntries}) return copy.full;
+    drafts.push({ choice, label });
+    invalidate();
+    draw();
+    return copy.queued;
+  }
+  preview.addEventListener("click", async () => {
+    if (preview.disabled) return;
+    invalidate();
+    const observed = version;
+    const items = drafts.map(({ choice }) => choice);
+    busy = true;
+    draw();
+    status.textContent = copy.pending;
+    try {
+      const response = await fetch("${localArrDraftApiPath}/addition-batch-preview", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({ items }),
+      });
+      if (!response.ok) throw new Error("unavailable");
+      const data = await response.json();
+      if (!preview.isConnected || observed !== version) return;
+      if (data.mode !== "preview-only" || data.items.length !== items.length)
+        throw new Error("unavailable");
+      for (const result of data.items) {
+        const row = document.createElement("li");
+        if (result.state !== "preview") row.textContent = copy[result.state];
+        else {
+          const report = result.report;
+          row.textContent = drafts[result.ordinal - 1].label + " : " +
+            references[report.registration.state] + " " +
+            references.profiles + " : " + references[report.destination.profile.state] + " " +
+            references.folders + " : " + references[report.destination.folder.state] +
+            (report.intent ? " " + intent.describe(report.intent) : "");
+        }
+        results.append(row);
+      }
+      status.textContent = "";
+    } catch {
+      if (preview.isConnected && observed === version) {
+        results.replaceChildren();
+        status.textContent = copy.unavailable;
+      }
+    } finally {
+      busy = false;
+      if (preview.isConnected) draw();
+    }
+  });
+  invalidate();
+  draw();
+  batchHost.setAttribute("aria-label", copy.title);
+  batchHost.replaceChildren(title, notice, status, queue, preview, results);
+  batchHost.hidden = false;
+  return { add, invalidate, addLabel: copy.add };
+}
+
 function attachFixtureReferences(row, path, additionAvailable) {
   const locale = fixtureLocale();
   const copy = ${JSON.stringify(referenceCopy)}[locale];
@@ -802,6 +938,7 @@ function attachFixtureReferences(row, path, additionAvailable) {
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     button.disabled = true;
+    additionBatch?.invalidate();
     results.textContent = copy.loading;
     try {
       const response = await fetch(path + "/destination-references", { cache: "no-store" });
@@ -871,6 +1008,7 @@ function attachFixtureReferences(row, path, additionAvailable) {
         : [];
       let candidateField;
       let addition;
+      let queueAddition;
       let intentControls;
       if (candidates.length) {
         const label = document.createElement("label");
@@ -893,10 +1031,16 @@ function attachFixtureReferences(row, path, additionAvailable) {
         addition = document.createElement("button");
         addition.type = "button";
         addition.textContent = copy.addition;
+        if (additionBatch) {
+          queueAddition = document.createElement("button");
+          queueAddition.type = "button";
+          queueAddition.textContent = additionBatch.addLabel;
+        }
       }
       function syncButtons() {
         preview.disabled = selection.disabled || profile.value === "" || folder.value === "";
         if (addition) addition.disabled = preview.disabled || candidateField.value === "";
+        if (queueAddition) queueAddition.disabled = addition.disabled;
       }
       function selectionChanged() {
         output.textContent = "";
@@ -908,8 +1052,7 @@ function attachFixtureReferences(row, path, additionAvailable) {
         intentControls.reset();
         selectionChanged();
       });
-      async function verify(isAddition) {
-        if ((isAddition ? addition : preview).disabled) return;
+      function selectChoice(isAddition) {
         const chosen = {
           source: report.source,
           kind: report.kind,
@@ -922,10 +1065,25 @@ function attachFixtureReferences(row, path, additionAvailable) {
           const intent = intentControls.choice();
           if (intent === null) {
             output.textContent = intentControls.invalid;
-            return;
+            return null;
           }
           if (intent) chosen.intent = intent;
         }
+        return chosen;
+      }
+      queueAddition?.addEventListener("click", () => {
+        if (queueAddition.disabled) return;
+        const chosen = selectChoice(true);
+        if (!chosen) return;
+        const candidate = candidates[Number(candidateField.value)];
+        output.textContent = additionBatch.add(chosen,
+          candidate.title + " (" + candidate.year + ") · " +
+          (report.kind === "sonarr" ? "Sonarr" : "Radarr"));
+      });
+      async function verify(isAddition) {
+        if ((isAddition ? addition : preview).disabled) return;
+        const chosen = selectChoice(isAddition);
+        if (!chosen) return;
         selection.disabled = true;
         syncButtons();
         output.textContent = copy.loading;
@@ -962,6 +1120,7 @@ function attachFixtureReferences(row, path, additionAvailable) {
       addition?.addEventListener("click", () => void verify(true));
       selection.append(preview);
       if (addition) selection.append(addition);
+      if (queueAddition) selection.append(queueAddition);
       selection.append(output);
       syncButtons();
       results.append(selection);
@@ -995,6 +1154,10 @@ function appendDraftNextStep(row, item, capabilities) {
   return item.baseUrl && item.hasApiKey && item.demoDefaults ? next : null;
 }
 async function load() {
+  additionBatch?.invalidate();
+  additionBatch = undefined;
+  batchHost.replaceChildren();
+  batchHost.hidden = true;
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
   if (!result.ok) throw new Error("unavailable");
   const payload = await result.json();
@@ -1002,6 +1165,7 @@ async function load() {
   document.querySelector("#probe-section").hidden = !payload.probeAvailable;
   canSave = payload.canSaveDemoDefaults;
   localDrafts = payload.items;
+  if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
   updateTargets();
   rows.replaceChildren();
   for (const item of payload.items) {
@@ -1250,6 +1414,7 @@ export const localArrDraftPage = `<!doctype html>
 <h2>Brouillons enregistrés</h2>
 <p>L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.</p>
 <p id="summary"></p><p id="rename-status" role="status" tabindex="-1"></p><ul id="draft-rows"></ul>
+<section id="fixture-addition-batch" hidden></section>
 <section id="observer-access" hidden>
 <h2>Accès de l’observateur de démonstration</h2>
 <p>Ces droits sont en lecture seule et ne concernent que les sources fictives de cette session.</p>
