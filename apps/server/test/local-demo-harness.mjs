@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
 import {
   createDemoEpisodeReleasePages,
+  observeDemoEpisodeReleaseFile,
   projectDemoEpisodeReleaseSnapshot,
 } from "../dist/application/demo-episode-release-pages.js";
 import { runLocalMcpConnectionProbe } from "./local-mcp-connection-probe.mjs";
@@ -34,6 +35,7 @@ import {
   recordDemoHealthChange,
   summarizeDemoMissingFilms,
   summarizeDemoMissingEpisodes,
+  projectDemoEpisodeCandidateScope,
 } from "@arrpilot/core";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope, hashPassword } from "@arrpilot/security";
@@ -1122,6 +1124,41 @@ async function serveFixture({
         reasons: null,
       },
     ];
+    const presentEpisodeQuality = [
+      {
+        id: "candidate-1",
+        resolution: 2160,
+        advertisedSizeBytes: 4 * 1024 ** 3,
+        customFormatScore: 5,
+        decision: "rejected",
+        reasons: ["minimum-score"],
+      },
+      {
+        id: "candidate-2",
+        resolution: 1080,
+        advertisedSizeBytes: 3 * 1024 ** 3,
+        customFormatScore: 30,
+        decision: "approved",
+        reasons: [],
+      },
+      {
+        id: "candidate-3",
+        resolution: 1080,
+        advertisedSizeBytes: 10 * 1024 ** 3,
+        customFormatScore: 25,
+        decision: "approved",
+        reasons: [],
+      },
+      {
+        id: "candidate-4",
+        resolution: null,
+        advertisedSizeBytes: null,
+        customFormatScore: null,
+        decision: "unknown",
+        reasons: null,
+      },
+    ];
+    let episodeFileReplacement = false;
     let episodeReleaseClockOffset = 0;
     const episodeReleasePages = createDemoEpisodeReleasePages(
       () => performance.now() + episodeReleaseClockOffset,
@@ -1140,7 +1177,7 @@ async function serveFixture({
         entry.seriesId === seriesId &&
         entry.season === season &&
         entry.episode === episode;
-      const scope = observed?.report?.candidateScopes?.find(matches);
+      const missingScope = observed?.report?.candidateScopes?.find(matches);
       const copies = observed?.copies.filter(
         (entry) =>
           entry.kind === "sonarr" &&
@@ -1151,12 +1188,65 @@ async function serveFixture({
       const position = copy?.episodeEvidence?.find(
         (row) => row.season === season && row.episode === episode,
       );
+      const present =
+        source === "sonarr-east" &&
+        seriesId === 21 &&
+        season === 1 &&
+        (episode === 6 || episode === 9) &&
+        copy?.kind === "sonarr" &&
+        copy.canonicalId === 900092 &&
+        position
+          ? observeDemoEpisodeReleaseFile(
+              episodeFileReplacement
+                ? {
+                    ...copy,
+                    episodeReleaseFiles: copy.episodeReleaseFiles?.map((row) =>
+                      row.episodeId === position.nativeId
+                        ? { ...row, fileId: row.fileId + 100 }
+                        : row,
+                    ),
+                  }
+                : copy,
+              position,
+            )
+          : null;
+      const scope = present
+        ? projectDemoEpisodeCandidateScope(
+            { source, seriesId, season, episode },
+            [
+              {
+                id: "candidate-1",
+                fullSeason: false,
+                seasonNumber: season,
+                episodeNumbers: [episode],
+              },
+              {
+                id: "candidate-2",
+                fullSeason: false,
+                seasonNumber: season,
+                episodeNumbers: [episode],
+              },
+              {
+                id: "candidate-3",
+                fullSeason: true,
+                seasonNumber: season,
+                episodeNumbers: [episode, episode + 1],
+              },
+              {
+                id: "candidate-4",
+                fullSeason: false,
+                seasonNumber: null,
+                episodeNumbers: null,
+              },
+            ],
+          )
+        : missingScope;
       const report =
         scope &&
         copies?.length === 1 &&
-        copy?.canonicalId === 900023 &&
+        copy?.canonicalId === (present ? 900092 : 900023) &&
         position &&
-        !position.hasFile &&
+        position.hasFile === (present !== null) &&
         (await hasScope()) &&
         current === snapshot &&
         (userId !== observer.id || observerRevision === observerAccessRevision)
@@ -1164,8 +1254,9 @@ async function serveFixture({
               scope,
               copy.canonicalId,
               position.nativeId,
-              episodeQuality,
+              present ? presentEpisodeQuality : episodeQuality,
               capturedRevision + ":" + observerRevision,
+              present ?? undefined,
             )
           : null;
       return episodeReleasePages(userId, input, report);
@@ -1459,6 +1550,10 @@ async function serveFixture({
               .run(admin.id),
           );
           process.send("fixture-administrator-demoted");
+        }
+        if (message === "replace-fixture-episode-file" && episodeCandidates) {
+          episodeFileReplacement = true;
+          process.send("fixture-episode-file-replaced");
         }
         if (
           message === "expire-fixture-episode-releases" &&

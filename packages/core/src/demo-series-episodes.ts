@@ -49,6 +49,7 @@ type EpisodeObservation = DemoEpisodePosition & {
   monitored: boolean;
   effectivelyMonitored: boolean;
   hasFile: boolean;
+  fileComparisonAvailable?: true;
 };
 type EpisodeObservations = {
   seriesMonitored: boolean;
@@ -225,12 +226,17 @@ export function projectDemoSeriesEpisodes(
     observations = {
       seriesMonitored,
       episodes: evidence
-        .map(({ season, episode, monitored, hasFile }) => ({
+        .map(({ season, episode, monitored, hasFile, nativeId }) => ({
           season,
           episode,
           monitored,
           effectivelyMonitored: seriesMonitored && monitored,
           hasFile,
+          ...(hasFile &&
+          season > 0 &&
+          copy.episodeReleaseFiles?.some((file) => file.episodeId === nativeId)
+            ? { fileComparisonAvailable: true as const }
+            : {}),
         }))
         .sort(comparePositions),
     };
@@ -282,6 +288,10 @@ function readObservations(
       row.episode !== position.episode ||
       typeof row.monitored !== "boolean" ||
       typeof row.hasFile !== "boolean" ||
+      ("fileComparisonAvailable" in row &&
+        (row.fileComparisonAvailable !== true ||
+          !row.hasFile ||
+          position.season === 0)) ||
       row.effectivelyMonitored !== (seriesMonitored && row.monitored)
     )
       return null;
@@ -290,6 +300,9 @@ function readObservations(
       monitored: row.monitored,
       effectivelyMonitored: row.effectivelyMonitored,
       hasFile: row.hasFile,
+      ...("fileComparisonAvailable" in row
+        ? { fileComparisonAvailable: true as const }
+        : {}),
     });
   }
   return { seriesMonitored, episodes: observations };

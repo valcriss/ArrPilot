@@ -443,3 +443,35 @@ test("season comparisons expand exact observed positions and keep unselected spe
     withDemoEpisodeMonitoring(missing, "exclusive", [1]).monitoringPreview,
   ).toMatchObject({ state: "unavailable", effects: null });
 });
+
+test("only advertises file comparison for an observed present non-special episode", () => {
+  const record = {
+    episodeId: 9,
+    fileId: 90,
+    resolution: null,
+    sizeBytes: null,
+    customFormatScore: null,
+  };
+  const result = projectDemoSeriesEpisodes(
+    {
+      library,
+      copies: [
+        { ...east, episodeReleaseFiles: [record, { ...record, episodeId: 2 }] },
+        west,
+      ],
+    },
+    selection,
+  );
+  expect(
+    result?.observations?.episodes.map((row) => row.fileComparisonAvailable),
+  ).toEqual([undefined, true, undefined]);
+  expect(readDemoSeriesEpisodes(result)).toEqual(result);
+  const tampered = structuredClone(result);
+  if (!tampered?.observations) throw new Error("Missing observations");
+  const present = tampered.observations.episodes.find(
+    (row) => row.fileComparisonAvailable,
+  );
+  if (!present) throw new Error("Missing marker");
+  present.hasFile = false;
+  expect(readDemoSeriesEpisodes(tampered)).toBeNull();
+});

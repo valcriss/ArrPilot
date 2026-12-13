@@ -667,6 +667,22 @@ export async function readDemoFixtureSnapshot({
       // No file read or quality metadata from any real Sonarr installation.
       return {
         ...copy,
+        ...(episodeCandidates
+          ? {
+              episodeReleaseFiles: episodeEvidence
+                .filter(
+                  ({ season, episode, hasFile }) =>
+                    season === 1 && (episode === 6 || episode === 9) && hasFile,
+                )
+                .map(({ nativeId, episode }) => ({
+                  episodeId: nativeId,
+                  fileId: 4200 + episode,
+                  resolution: episode === 6 ? 1080 : null,
+                  sizeBytes: episode === 6 ? 3 * 1024 ** 3 : null,
+                  customFormatScore: episode === 6 ? 25 : null,
+                })),
+            }
+          : {}),
         episodeQualityProfile: {
           id: 17,
           cutoff: 3,

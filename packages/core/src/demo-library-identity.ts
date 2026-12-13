@@ -26,6 +26,14 @@ export type DemoWorkCopy = DemoWorkEvidence & {
         kind: "sonarr";
         source: string;
         media: DemoSeries;
+        /** Optional test fixture evidence for an independently observed file. */
+        episodeReleaseFiles?: readonly {
+          episodeId: number;
+          fileId: number;
+          resolution: number | null;
+          sizeBytes: number | null;
+          customFormatScore: number | null;
+        }[];
         episodeQualityProfile?: {
           id: number;
           cutoff: number;

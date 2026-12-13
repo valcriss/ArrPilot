@@ -153,6 +153,7 @@ export const demoSeriesEpisodeOutput = z.strictObject({
           demoEpisodePositionSchema.extend({
             monitored: z.boolean(),
             effectivelyMonitored: z.boolean(),
+            fileComparisonAvailable: z.literal(true).optional(),
             hasFile: z.boolean(),
           }),
         )
