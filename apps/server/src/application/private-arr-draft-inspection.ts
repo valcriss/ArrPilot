@@ -266,9 +266,8 @@ export function createPrivateArrDraftTitleDiscoveryEvidence(
   };
 }
 
-/** A short-lived internal ticket to mask earlier observations if their exact
- * source binding changes before the rest of the batch finishes. No Arr IO. */
-export function createPrivateArrDraftTitleVisibility(
+/** Reads only the exact authorized revision; never contacts an Arr service. */
+export function createPrivateArrDraftTitleRevision(
   options: PrivateReadOptions,
 ) {
   const withDraft = createPrivateRead(options);
@@ -278,19 +277,27 @@ export function createPrivateArrDraftTitleVisibility(
     kind: "sonarr" | "radarr",
     permission: Permission,
   ) => {
-    const revision = async () => {
-      const snapshot = await withDraft(
-        actor,
-        source,
-        permission,
-        async (_read, input, _permit, revision) =>
-          (input.kind === "Sonarr" ? "sonarr" : "radarr") === kind
-            ? revision
-            : null,
-      );
-      return snapshot.state === "available" ? snapshot.value : null;
-    };
-    const exact = await revision();
-    return exact === null ? null : async () => (await revision()) === exact;
+    const snapshot = await withDraft(
+      actor,
+      source,
+      permission,
+      async (_read, input, _permit, revision) =>
+        (input.kind === "Sonarr" ? "sonarr" : "radarr") === kind
+          ? revision
+          : null,
+    );
+    return snapshot.state === "available" ? snapshot.value : null;
+  };
+}
+
+export function createPrivateArrDraftTitleVisibility(
+  options: PrivateReadOptions,
+) {
+  const revision = createPrivateArrDraftTitleRevision(options);
+  return async (...input: Parameters<typeof revision>) => {
+    const exact = await revision(...input);
+    return exact === null
+      ? null
+      : async () => (await revision(...input)) === exact;
   };
 }

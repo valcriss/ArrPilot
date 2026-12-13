@@ -1,14 +1,14 @@
+import { fixtureTitleSessionPreviewInput } from "./fixture-title-search-sessions.js";
 import { z } from "zod";
 import { maxFixtureEntries } from "./fixture-addition-batch.js";
 import {
-  fixtureTitlePreviewInput,
   fixtureTitlePreviewResult,
   fixtureTitleSelectedReport,
 } from "./fixture-title-discovery-preview.js";
 
 export const fixtureTitleBatchTimeoutMs = 52_000;
 export const fixtureTitleBatchInput = z.strictObject({
-  items: z.array(fixtureTitlePreviewInput).min(1).max(maxFixtureEntries),
+  items: z.array(fixtureTitleSessionPreviewInput).min(1).max(maxFixtureEntries),
 });
 
 const ordinal = z.int().min(1).max(maxFixtureEntries);
@@ -26,6 +26,7 @@ const row = z.union([
       "unavailable",
       "changed",
       "conflict",
+      "expired",
     ]),
   }),
 ]);
@@ -34,7 +35,9 @@ export const fixtureTitleBatchResult = z.strictObject({
   items: z.array(row).min(1).max(maxFixtureEntries),
 });
 
-export type FixtureTitleBatchChoice = z.infer<typeof fixtureTitlePreviewInput>;
+export type FixtureTitleBatchChoice = z.infer<
+  typeof fixtureTitleSessionPreviewInput
+>;
 type Choice = FixtureTitleBatchChoice;
 type Batch = z.infer<typeof fixtureTitleBatchResult>;
 type Row = z.infer<typeof row>;

@@ -11,6 +11,7 @@ const kind = "radarr";
 const profile = { id: 2, name: "HD" };
 const folder = { id: 3, path: "/films" };
 const item = (id: number) => ({
+  searchId: "15109fc1-0dd8-4451-b5af-6a83633d520e",
   source,
   kind,
   query: { title: "Test" },

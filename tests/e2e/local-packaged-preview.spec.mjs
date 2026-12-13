@@ -188,12 +188,39 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "titlePage") {
+        expect(body.input.searchId).toBe(
+          "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
+        );
+        await route.fulfill({
+          json: {
+            state: "observed",
+            searchId: body.input.searchId,
+            page: body.input.page,
+            pages: 2,
+            pageSize: 10,
+            total: 11,
+            candidates: [
+              body.input.page === 1
+                ? testTitle
+                : { ...testTitle, id: 914, title: "Autres Balises" },
+            ],
+            conflicting: 0,
+          },
+        });
+        return;
+      }
       if (body.kind === "titleSearch") {
         expect(body.input.title).toBe("Balises");
         expect(body.input.year).toBe(2026);
         await route.fulfill({
           json: {
             state: "observed",
+            searchId: "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
+            page: 1,
+            pages: body.input.kind === "sonarr" ? 2 : 1,
+            pageSize: 10,
+            total: body.input.kind === "sonarr" ? 11 : 1,
             candidates: [body.input.kind === "radarr" ? testMovie : testTitle],
             conflicting: 0,
             truncated: false,
@@ -269,6 +296,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
         return;
       }
       if (body.kind === "titlePreview") {
+        expect(body.input.searchId).toBe(
+          "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
+        );
         expect(body.input.selected).toEqual(testTitle);
         expect(body.input.query).toEqual({ title: "Balises", year: 2026 });
         expect(body.input.intent).toMatchObject({
@@ -498,6 +528,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await discovery
       .getByRole("combobox", { name: "Titre de test trouvé" })
       .selectOption({ label: "Les Balises (2026) · TVDB 912" });
+    await discovery.getByRole("button", { name: "Page suivante" }).click();
+    await expect(discovery.getByText("Page 2/2")).toBeVisible();
+    await expect(
+      discovery.getByRole("option", {
+        name: "Autres Balises (2026) · TVDB 914",
+      }),
+    ).toHaveCount(1);
+    await discovery.getByRole("button", { name: "Page précédente" }).click();
+    await expect(discovery.getByText("Page 1/2")).toBeVisible();
+    await discovery
+      .getByRole("combobox", { name: "Titre de test trouvé" })
+      .selectOption({ label: "Les Balises (2026) · TVDB 912" });
+
     await discovery
       .getByRole("combobox", { name: "Mode de surveillance (facultatif)" })
       .selectOption("manual-later");

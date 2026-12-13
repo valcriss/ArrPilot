@@ -19,6 +19,7 @@ import {
   fixtureDiscoveredTitle,
   fixtureTitleQuery,
   projectFixtureTitleSearch,
+  projectFixtureTitleCandidates,
   revalidateFixtureTitle,
 } from "./fixture-title-discovery.js";
 
@@ -54,7 +55,7 @@ export const fixtureTitleSelectedReport = sourceIdentity.extend({
 });
 export const fixtureTitlePreviewResult = z.discriminatedUnion("state", [
   sourceIdentity.extend({
-    state: z.enum(["unavailable", "conflict", "changed"]),
+    state: z.enum(["unavailable", "conflict", "changed", "expired"]),
   }),
   fixtureTitleSelectedReport,
 ]);
@@ -113,7 +114,25 @@ export function createFixtureTitleDiscoveryPreview(read: ReadFixture) {
       return result && { source, kind: query.kind, ...result };
     },
 
-    async preview(actor: string, raw: unknown, permission: Permission) {
+    async all(actor: string, raw: unknown, permission: Permission) {
+      const parsed = fixtureTitleSearchInput.safeParse(raw);
+      if (!parsed.success) return null;
+      const { title, kind, year } = parsed.data;
+      const query = { title, kind, year };
+      if (projectFixtureTitleCandidates(query, []) === null) return null;
+      const current = await observe(actor, parsed.data, permission, false);
+      if (current.state === "hidden") return null;
+      return projectFixtureTitleCandidates(
+        query,
+        current.state === "available" ? current.lookup : null,
+      );
+    },
+    async preview(
+      actor: string,
+      raw: unknown,
+      permission: Permission,
+      allPages = false,
+    ) {
       const parsed = fixtureTitlePreviewInput.safeParse(raw);
       if (!parsed.success) return null;
       const { query, selected, intent, ...destinationChoice } = parsed.data;
@@ -138,6 +157,7 @@ export function createFixtureTitleDiscoveryPreview(read: ReadFixture) {
         request,
         selected,
         current.lookup,
+        allPages,
       );
       if (selection === null) return null;
       if (selection.state !== "selected") return { ...identity, ...selection };
