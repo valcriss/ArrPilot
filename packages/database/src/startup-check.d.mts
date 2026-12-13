@@ -147,6 +147,29 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         revision: unknown,
       ) => Promise<Buffer | null>;
+      /** Isolated recipe only: exact disabled draft and explicit read grant. */
+      readonly readFixtureGrantedDraftBinding: (
+        actorId: unknown,
+        draftId: unknown,
+        approvedBaseUrl: unknown,
+        approvedKeyDigest: Uint8Array,
+        openEnvelope: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<PrivateArrDraftBinding | null>;
+      /** Isolated recipe transport: exact revision and current explicit read grant. */
+      readonly readFixtureGrantedDraftKey: (
+        actorId: unknown,
+        draftId: unknown,
+        approvedBaseUrl: unknown,
+        approvedKeyDigest: Uint8Array,
+        openEnvelope: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+      ) => Promise<Buffer | null>;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

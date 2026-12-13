@@ -406,6 +406,7 @@ async function readApprovedDraftMaterial(
     encoded: string,
     context: SecretEnvelopeContext,
   ) => Buffer | null,
+  requireFixtureGrant: boolean,
 ): Promise<{ binding: PrivateArrDraftBinding; key: Buffer } | null> {
   const client = new PrismaClient({
     adapter: new PrismaBetterSqlite3({
@@ -429,7 +430,20 @@ async function readApprovedDraftMaterial(
       WHERE source.id = ${draftId} AND source.is_enabled = 0
         AND draft.base_url = ${approvedBaseUrl}
         AND draft.api_key_envelope IS NOT NULL
-        AND account.is_active = 1 AND role.key = 'administrator' AND role.is_builtin = 1
+        AND account.is_active = 1 AND role.is_builtin = 1
+        AND (
+          (${requireFixtureGrant} = 0 AND role.key = 'administrator')
+          OR (
+            ${requireFixtureGrant} = 1
+            AND role.key IN ('administrator', 'user', 'observer')
+            AND EXISTS (
+              SELECT 1 FROM arr_instance_grants AS permission
+              WHERE permission.user_id = account.id
+                AND permission.instance_id = source.id
+                AND permission.level = 'read'
+            )
+          )
+        )
       LIMIT 1
     `;
     if (!row || (row.kind !== "sonarr" && row.kind !== "radarr")) return null;

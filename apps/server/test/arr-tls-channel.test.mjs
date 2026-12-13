@@ -1,14 +1,26 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
+import { URL, URLSearchParams } from "node:url";
 import { createHash } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { acquireStartupDatabase } from "@arrpilot/database";
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { createLocalMcpOAuthCatalogue } from "../dist/http/local-mcp-oauth-catalogue.js";
+import {
+  createLocalMcpPrivateArrFixtureScope,
+  createLocalMcpPrivateArrRead,
+} from "../dist/application/local-mcp-private-arr.js";
+import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
+import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
+import { createLocalOAuthFixtureProtocol } from "./local-mcp-oauth-fixture-protocol.mjs";
 import { createPrivateArrDraftInspection } from "../dist/application/private-arr-draft-inspection.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
-import { registerDemoLibrarySourcesReadTool } from "../dist/http/demo-series-mcp.js";
 import { loadExternalSecretEnvelope } from "../dist/infrastructure/external-encryption-key.js";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
 import { createServer } from "node:https";
@@ -344,28 +356,60 @@ test("the packaged TLS channel makes one bounded GET and never follows a redirec
   );
 });
 
-test("an encrypted draft remains disabled while the private Web and MCP fixture agree on its verified read", async (t) => {
+test("the Web and MCP read an encrypted disabled draft through separate live permissions", async (t) => {
   const { key, cert, ca } = await makeFixtureCertificate(identity);
   const hits = [];
   const onlyKey = "fictitious-e2e-approved-key";
+  const otherKey = "fictitious-radarr-approved-key";
+  const film = {
+    id: 83,
+    title: "Autre catalogue privé",
+    year: 2026,
+    monitored: true,
+    hasFile: true,
+  };
   const media = [
     { id: 83, title: "Catalogue privé fictif", year: 2026, monitored: true },
   ];
+  let rows = media;
+  let vendorUnavailable = false;
+  let onCatalogue;
   const vendor = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
+      const radarr = req.url?.startsWith("/other/");
       hits.push(req.url);
-      if (req.method !== "GET" || req.headers["x-api-key"] !== onlyKey) {
+      if (
+        req.method !== "GET" ||
+        req.headers["x-api-key"] !== (radarr ? otherKey : onlyKey)
+      ) {
         res.writeHead(403).end();
         return;
       }
+      if (radarr) {
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(
+            JSON.stringify(
+              req.url.endsWith("/system/status")
+                ? { appName: "Radarr", version: "7.0.3.10918" }
+                : [film],
+            ),
+          );
+        return;
+      }
+      if (vendorUnavailable) {
+        res.writeHead(503).end();
+        return;
+      }
+      if (req.url === "/fixture/api/v3/series") onCatalogue?.();
       res
         .writeHead(200, { "content-type": "application/json" })
         .end(
           JSON.stringify(
             req.url === "/fixture/api/v3/system/status"
               ? { appName: "Sonarr", version: "4.0.20.3014" }
-              : media,
+              : rows,
           ),
         );
     },
@@ -403,21 +447,47 @@ test("an encrypted draft remains disabled while the private Web and MCP fixture 
     vault,
   );
   assert.ok(draft);
+  const otherUrl = "https://" + identity + ":" + port + "/other/";
+  const second = await lease.createArrDraft(
+    f.adminId,
+    {
+      kind: "radarr",
+      name: "Seconde source TLS",
+      baseUrl: otherUrl,
+      apiKey: otherKey,
+    },
+    vault,
+  );
+  assert.ok(second);
+  const grant = (id) =>
+    f.withDb((db) => {
+      db.prepare(
+        "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
+      ).run(f.adminId, id);
+    });
+  const ungrant = (id) =>
+    f.withDb((db) => {
+      db.prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+      ).run(f.adminId, id);
+    });
   // Only this test admits an ephemeral loopback vendor. The file loader
   // intentionally rejects loopback, and normal runtime does not use this rule.
   const approval = {
     find: (id) =>
-      id === draft.id
+      id === draft.id || id === second.id
         ? {
-            draftId: draft.id,
-            baseUrl,
+            draftId: id,
+            baseUrl: id === draft.id ? baseUrl : otherUrl,
             address,
-            keySha256: createHash("sha256").update(onlyKey).digest("hex"),
+            keySha256: createHash("sha256")
+              .update(id === draft.id ? onlyKey : otherKey)
+              .digest("hex"),
           }
         : null,
     admit: (id, url, pins) =>
-      id === draft.id &&
-      url === baseUrl &&
+      ((id === draft.id && url === baseUrl) ||
+        (id === second.id && url === otherUrl)) &&
       pins.length === 1 &&
       pins[0] === address
         ? {
@@ -425,7 +495,7 @@ test("an encrypted draft remains disabled while the private Web and MCP fixture 
             authority: identity + ":" + port,
             port,
             secure: true,
-            basePath: "/fixture",
+            basePath: id === draft.id ? "/fixture" : "/other",
             addresses: [address],
             allowsPeer: ({ address: actual, port: peerPort, tls }) =>
               actual === address &&
@@ -442,6 +512,69 @@ test("an encrypted draft remains disabled while the private Web and MCP fixture 
       openEnvelope: vault.open,
       connect: createLocalVerifiedArrChannel(trust ? ca : undefined),
     });
+  const scopedOptions = { approval, store: lease, openEnvelope: vault.open };
+  const scoped = createLocalMcpPrivateArrFixtureScope(scopedOptions, [
+    draft.id,
+    second.id,
+  ]);
+  assert.deepEqual(await scoped(f.adminId), new Set());
+  grant(draft.id);
+  grant(second.id);
+  assert.deepEqual(await lease.readArrReadScope(f.adminId), []);
+  const clientId = "arrpilot-private-recipe";
+  const redirectUri = "http://127.0.0.1:49153/private-arr-callback";
+  const protocol = createLocalOAuthFixtureProtocol({
+    accounts: new Map([
+      [
+        clientId,
+        {
+          accountId: f.adminId,
+          consentSources: [draft.id, second.id],
+          label: "Client local privé",
+        },
+      ],
+    ]),
+    redirectUri,
+    scope: "library:read",
+  });
+  const pending = createLocalFixtureConsentRequests({ readScope: scoped });
+  const consents = createLocalFixtureOAuthGrants(scoped);
+  const clientVerbose = { after: (work) => cleanup.push(work) };
+  let trust = true;
+  const { issuer, resource } = await protocol.start(clientVerbose, {
+    pending,
+    consents,
+    scoped,
+    createCatalogue({ resourceOrigin, issuer, resolve }) {
+      return createLocalMcpOAuthCatalogue({
+        resourceOrigin,
+        issuer,
+        readPrivateSource: createLocalMcpPrivateArrRead({
+          ...scopedOptions,
+          connect: (target, signal) =>
+            createLocalVerifiedArrChannel(trust ? ca : undefined)(
+              target,
+              signal,
+            ),
+          oauth: {
+            readConsent: async (id) => consents.read(id),
+            revalidate: async ({ token }) => resolve(token),
+          },
+        }),
+        verifier: {
+          async verifyAccessToken(token) {
+            const auth = await resolve(token);
+            if (!auth)
+              throw new OAuthError(
+                OAuthErrorCode.InvalidToken,
+                "Invalid access token",
+              );
+            return auth;
+          },
+        },
+      });
+    },
+  });
   let inspect = makeInspector(true);
   let routes;
   const web = createHttpServer((req, res) => void routes(req, res));
@@ -468,6 +601,8 @@ test("an encrypted draft remains disabled while the private Web and MCP fixture 
       cancelBrowser: async () => undefined,
     },
     privateSourceSetup: true,
+    oauthConsent: pending,
+    oauthGrants: consents,
     drafts: {
       list: lease.listArrDrafts,
       create: (actor, input) => lease.createArrDraft(actor, input, vault),
@@ -495,94 +630,179 @@ test("an encrypted draft remains disabled while the private Web and MCP fixture 
     assert.equal(r.status, 200);
     return r.json();
   };
-  const readMcp = async (token) => {
-    // In-memory test SDK only; no MCP URL is served by the private CLI.
-    const handler = createMcpHandler(
-      () => {
-        const mcp = new McpServer({
-          name: "private-read-recipe",
-          version: "0.0.0",
-        });
-        registerDemoLibrarySourcesReadTool(mcp, async () => {
-          if (!token) return null;
-          const auth = await resolveSession(token);
-          if (!auth) return null;
-          const result = await inspect(auth.userId, draft.id, {
-            signal: globalThis.AbortSignal.timeout(6000),
-            stillSignedIn: async () =>
-              (await resolveSession(token))?.userId === auth.userId,
-          });
-          return result.state === "available"
-            ? {
-                sources: [
-                  {
-                    id: draft.id,
-                    kind: result.kind,
-                    status: "available",
-                    library: result.library,
-                  },
-                ],
-              }
-            : null;
-        });
-        return mcp;
+  const anonymous = await globalThis.fetch(resource, {
+    method: "POST",
+    headers: { Cookie: cookie },
+  });
+  assert.equal(anonymous.status, 401, "a Web cookie is not an MCP credential");
+  const browserJson = (path, body, csrf) =>
+    globalThis.fetch(origin + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        Cookie: cookie,
+        Origin: origin,
+        ...(csrf === undefined
+          ? {}
+          : {
+              "Content-Type": "application/json",
+              "X-ArrPilot-Csrf": csrf,
+            }),
       },
-      { maxRequestBodySize: 16 * 1024 },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const metadataResponse = await globalThis.fetch(
+    issuer + "/.well-known/openid-configuration",
+  );
+  assert.equal(metadataResponse.status, 200);
+  const metadata = await metadataResponse.json();
+  assert.equal(metadata.issuer, issuer);
+  const authorization = new URL(metadata.authorization_endpoint);
+  const tokenEndpoint = new URL(metadata.token_endpoint);
+  assert.equal(authorization.origin, issuer);
+  assert.equal(tokenEndpoint.origin, issuer);
+  const authorize = (decision) =>
+    protocol.callIssuerForCode(
+      authorization,
+      issuer,
+      resource,
+      clientId,
+      async (handle) => {
+        const path = "/api/v1/demo/mcp/oauth-consent/" + handle;
+        const response = await browserJson(path);
+        assert.equal(response.status, 200);
+        const consent = await response.json();
+        assert.equal(consent.scope, "library:read");
+        assert.deepEqual(
+          [...consent.sources].sort(),
+          [draft.id, second.id].sort(),
+        );
+        const posted = await browserJson(path, decision, consent.csrf);
+        assert.equal(posted.status, 204);
+      },
     );
-    try {
-      const response = await handler.fetch(
-        new globalThis.Request(origin + "/mcp", {
-          method: "POST",
-          headers: {
-            Accept: "application/json, text/event-stream",
-            "Content-Type": "application/json",
-            "MCP-Protocol-Version": "2025-11-25",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: "list_demo_library_sources", arguments: {} },
-          }),
-        }),
-      );
-      assert.equal(response.status, 200);
-      const text = await response.text();
-      const json = response.headers
-        .get("content-type")
-        ?.startsWith("text/event-stream")
-        ? text
-            .split("\n")
-            .find((line) => line.startsWith("data: "))
-            ?.slice(6)
-        : text;
-      assert.ok(json);
-      return JSON.parse(json).result;
-    } finally {
-      await handler.close();
-    }
+  const rejected = await authorize({ kind: "deny" });
+  assert.equal(rejected.code, null);
+  assert.equal(rejected.error, "access_denied");
+  assert.deepEqual(hits, []);
+  const connectClient = async (sources) => {
+    const allowed = await authorize({ kind: "approve", sources });
+    assert.ok(allowed.code);
+    const issued = await globalThis.fetch(tokenEndpoint, {
+      method: "POST",
+      redirect: "error",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        code: allowed.code,
+        code_verifier: allowed.verifier,
+        redirect_uri: redirectUri,
+        resource: resource.href,
+      }),
+    });
+    assert.equal(issued.status, 200);
+    const tokens = await issued.json();
+    assert.equal(typeof tokens.access_token, "string");
+    const mcp = new Client({ name: clientId, version: "1.0.0" });
+    cleanup.push(() => mcp.close());
+    await mcp.connect(
+      new StreamableHTTPClientTransport(resource, {
+        authProvider: { token: async () => tokens.access_token },
+      }),
+    );
+    return mcp;
   };
+  const mcp = await connectClient([draft.id]);
+  const name = "read_private_arr_fixture_catalogue";
+  const tools = await mcp.listTools();
+  assert.deepEqual(
+    tools.tools.map((tool) => tool.name),
+    [name],
+  );
+  const readMcp = (source = draft.id) =>
+    mcp.callTool({ name, arguments: { source } });
 
-  assert.equal((await readMcp()).isError, true);
+  assert.equal((await readMcp(second.id)).isError, true);
   assert.deepEqual(hits, []);
   inspect = makeInspector(false);
   assert.deepEqual(await readWeb(), { state: "unavailable" });
+  trust = false;
+  assert.deepEqual((await readMcp()).structuredContent, {
+    state: "unavailable",
+  });
   assert.deepEqual(hits, []);
   inspect = makeInspector(true);
+  trust = true;
   const read = await readWeb();
-  assert.equal(read.state, "available");
-  assert.deepEqual(read.library, { series: media });
-  assert.deepEqual((await readMcp(f.previous)).structuredContent, {
-    sources: [
-      {
-        id: draft.id,
-        kind: "sonarr",
-        status: "available",
-        library: read.library,
-      },
-    ],
+  assert.deepEqual(read, {
+    state: "available",
+    version: "4.0.20.3014",
+    kind: "sonarr",
+    library: { series: media },
   });
+  assert.deepEqual((await readMcp()).structuredContent, read);
   assert.equal(hits.length, 4);
+  rows = [];
+  assert.deepEqual((await readMcp()).structuredContent, {
+    ...read,
+    library: { series: [] },
+  });
+  assert.equal(hits.length, 6);
+  rows = media;
+  vendorUnavailable = true;
+  assert.deepEqual((await readMcp()).structuredContent, {
+    state: "unavailable",
+  });
+  vendorUnavailable = false;
+  assert.equal(hits.length, 7);
+
+  onCatalogue = () => ungrant(draft.id);
+  assert.equal(
+    (await readMcp()).isError,
+    true,
+    "mid-read privilege withdrawal discards rows",
+  );
+  onCatalogue = undefined;
+  assert.equal(hits.length, 9);
+  assert.equal((await readMcp()).isError, true);
+  assert.equal(
+    hits.length,
+    9,
+    "no network after the SQLite right was withdrawn",
+  );
+  grant(draft.id);
+
+  const secondMcp = await connectClient([second.id]);
+  const readSecond = (source = second.id) =>
+    secondMcp.callTool({ name, arguments: { source } });
+  assert.equal((await readSecond(draft.id)).isError, true);
+  assert.equal(hits.length, 9);
+  const radarrRead = {
+    state: "available",
+    version: "7.0.3.10918",
+    kind: "radarr",
+    library: { movies: [film] },
+  };
+  assert.deepEqual((await readSecond()).structuredContent, radarrRead);
+  assert.deepEqual(hits.slice(9), [
+    "/other/api/v3/system/status",
+    "/other/api/v3/movie",
+  ]);
+
+  const grantsPath = "/api/v1/demo/mcp/oauth-grants";
+  const listed = await browserJson(grantsPath);
+  assert.equal(listed.status, 200);
+  const { csrf, grants } = await listed.json();
+  assert.equal(grants.length, 2);
+  const selected = grants.find(
+    ({ sources }) => sources.length === 1 && sources[0] === draft.id,
+  );
+  assert.ok(selected);
+  const revoked = await browserJson(grantsPath, { id: selected.id }, csrf);
+  assert.equal(revoked.status, 204);
+  await assert.rejects(readMcp(), /401|unauthorized|invalid token/iu);
+  assert.equal(hits.length, 11);
+  assert.deepEqual((await readSecond()).structuredContent, radarrRead);
+  assert.equal(hits.length, 13);
   const changed = await lease.changeArrDraftAddress(f.adminId, {
     draftId: draft.id,
     expectedBaseUrl: baseUrl,
@@ -590,8 +810,9 @@ test("an encrypted draft remains disabled while the private Web and MCP fixture 
   });
   assert.equal(changed, "changed");
   assert.deepEqual(await readWeb(), { state: "draft-changed" });
-  assert.equal((await readMcp(f.previous)).isError, true);
-  assert.equal(hits.length, 4);
+  assert.equal(hits.length, 13);
+  ungrant(draft.id);
+  ungrant(second.id);
   f.withDb((db) => {
     assert.equal(
       db
