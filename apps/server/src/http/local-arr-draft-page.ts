@@ -100,6 +100,89 @@ const referenceCopy = {
   },
 };
 
+const intentCopy = {
+  fr: {
+    mode: "Mode de surveillance (facultatif)",
+    modes: {
+      "monitor-only": "Surveiller sans recherche initiale",
+      "monitor-and-search": "Surveiller avec recherche initiale simulée",
+      "manual-later": "Surveiller, recherche manuelle plus tard",
+      unmonitored: "Ne pas surveiller",
+    },
+    scope: "Saisons à inclure",
+    scopes: {
+      none: "Aucune saison déjà connue",
+      all: "Toutes les saisons connues",
+      latest: "Dernières saisons connues",
+      exact: "Saisons précises (par numéro)",
+    },
+    latest: "Nombre de saisons",
+    exact: "Numéros de saisons, séparés par des virgules",
+    specials: "Inclure les épisodes spéciaux (S00)",
+    future: "Inclure les saisons futures dans le scénario",
+    invalid: "Saisis un nombre valide ou des numéros distincts.",
+    "existing-unchanged": "Copie existante : sa surveillance reste inchangée.",
+    "registration-unconfirmed":
+      "Surveillance non décrite tant que la présence est incertaine.",
+    "destination-unconfirmed":
+      "Surveillance non décrite tant que la destination n’est pas confirmée.",
+    "scope-required":
+      "Choisis des saisons déjà connues ou un scénario futur sans recherche initiale.",
+    incompatible: "Impossible de sélectionner des saisons sans surveillance.",
+    "scope-unresolved": "Le périmètre demandé n’est pas confirmé.",
+    reasons: {
+      unavailable: "Métadonnées indisponibles.",
+      "no-known-seasons": "Pas de saison connue.",
+      "unknown-season": "Saison non connue dans le catalogue de test.",
+      "not-enough-seasons": "Pas assez de saisons connues.",
+    },
+    known: "Saisons retenues",
+    none: "Aucune saison connue retenue.",
+    futureNote: "Saisons futures : intention seulement.",
+    noAction: "Rien n’a été lancé.",
+  },
+  en: {
+    mode: "Monitoring mode (optional)",
+    modes: {
+      "monitor-only": "Monitor without initial search",
+      "monitor-and-search": "Monitor with simulated initial search",
+      "manual-later": "Monitor, search manually later",
+      unmonitored: "Do not monitor",
+    },
+    scope: "Seasons to include",
+    scopes: {
+      none: "No currently known seasons",
+      all: "All known seasons",
+      latest: "Latest known seasons",
+      exact: "Specific season numbers",
+    },
+    latest: "Number of seasons",
+    exact: "Season numbers, separated by commas",
+    specials: "Include specials (S00)",
+    future: "Include future seasons in the scenario",
+    invalid: "Enter a valid count or distinct season numbers.",
+    "existing-unchanged": "Existing copy: monitoring stays unchanged.",
+    "registration-unconfirmed":
+      "Monitoring not described while registration is uncertain.",
+    "destination-unconfirmed":
+      "Monitoring not described while the destination is unconfirmed.",
+    "scope-required":
+      "Select known seasons or a future-only scenario without an initial search.",
+    incompatible: "Season selection requires monitoring.",
+    "scope-unresolved": "The requested season scope is unconfirmed.",
+    reasons: {
+      unavailable: "Metadata unavailable.",
+      "no-known-seasons": "No known seasons.",
+      "unknown-season": "Unknown season in the test catalogue.",
+      "not-enough-seasons": "Not enough known seasons.",
+    },
+    known: "Selected seasons",
+    none: "No known seasons selected.",
+    futureNote: "Future seasons: intent only.",
+    noAction: "Nothing was started.",
+  },
+};
+
 const script = `
 const form = document.querySelector("form");
 const summary = document.querySelector("#summary");
@@ -598,6 +681,113 @@ function attachFixturePublication(row, path = "${fixtureDraftPublicationPath}") 
   row.append(panel);
   void refresh().catch(unavailable);
 }
+function makeFixtureIntentControls(kind, locale, changed, emptyChoice) {
+  const copy = ${JSON.stringify(intentCopy)}[locale];
+  const root = document.createElement("div");
+  function field(parent, title, input) {
+    const label = document.createElement("label");
+    label.textContent = title + " ";
+    label.append(input);
+    parent.append(label);
+    return label;
+  }
+  function select(parent, title, items, placeholder) {
+    const input = document.createElement("select");
+    const options = placeholder ? [["", placeholder], ...Object.entries(items)] : Object.entries(items);
+    for (const [value, text] of options) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      input.append(option);
+    }
+    field(parent, title, input);
+    return input;
+  }
+  function check(parent, title) {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    field(parent, title, input);
+    return input;
+  }
+  const mode = select(root, copy.mode, copy.modes, emptyChoice);
+  const scopeBox = document.createElement("div");
+  let scope, count, exact, specials, future, countLabel, exactLabel, specialsLabel;
+  if (kind === "sonarr") {
+    scope = select(scopeBox, copy.scope, copy.scopes);
+    count = document.createElement("input");
+    count.type = "text";
+    count.inputMode = "numeric";
+    count.maxLength = 2;
+    countLabel = field(scopeBox, copy.latest, count);
+    exact = document.createElement("input");
+    exact.type = "text";
+    exact.maxLength = 100;
+    exactLabel = field(scopeBox, copy.exact, exact);
+    specials = check(scopeBox, copy.specials);
+    specialsLabel = specials.parentElement;
+    future = check(scopeBox, copy.future);
+    root.append(scopeBox);
+  }
+  function sync() {
+    if (scope) {
+      scopeBox.hidden = !mode.value;
+      countLabel.hidden = scope.value !== "latest";
+      exactLabel.hidden = scope.value !== "exact";
+      specialsLabel.hidden = scope.value !== "all" && scope.value !== "latest";
+    }
+  }
+  function reset() {
+    mode.value = "";
+    if (scope) {
+      scope.value = "none";
+      count.value = "";
+      exact.value = "";
+      specials.checked = false;
+      future.checked = false;
+    }
+    sync();
+  }
+  root.addEventListener("change", () => { sync(); changed(); });
+  root.addEventListener("input", () => { sync(); changed(); });
+  reset();
+  function choice() {
+    const value = mode.value;
+    if (!value) return undefined;
+    if (!scope) return { kind, mode: value };
+    let seasons = null;
+    if (scope.value === "all")
+      seasons = { mode: "all", includeSpecials: specials.checked };
+    if (scope.value === "latest") {
+      const n = Number(count.value);
+      if (!/^[1-9][0-9]?$/u.test(count.value) || n > 20) return null;
+      seasons = { mode: "latest", count: n, includeSpecials: specials.checked };
+    }
+    if (scope.value === "exact") {
+      const cells = exact.value.split(",").map(value => value.trim());
+      const numbers = cells.map(Number);
+      if (cells.length > 20 || cells.some(cell => !/^(?:0|[1-9][0-9]{0,3})$/u.test(cell)) ||
+          new Set(numbers).size !== numbers.length) return null;
+      seasons = { mode: "exact", numbers };
+    }
+    return { kind, mode: value, seasons, futureSeasons: future.checked };
+  }
+  function describe(plan) {
+    if (plan.state !== "described") {
+      const reason = plan.state === "scope-unresolved" ? " " + copy.reasons[plan.reason] : "";
+      return copy[plan.state] + reason + " " + copy.noAction;
+    }
+    let text = copy.modes[plan.intent.mode] + ".";
+    if (plan.kind === "sonarr") {
+      text += " " + (plan.numbers.length
+        ? copy.known + " : " + plan.numbers.map(n => "S" + String(n).padStart(2, "0")).join(", ") + "."
+        : copy.none);
+      if (plan.futureSeasons) text += " " + copy.futureNote;
+    }
+    return text + " " + copy.noAction;
+  }
+  return { root, reset, choice, describe, invalid: copy.invalid };
+}
+
 function attachFixtureReferences(row, path, additionAvailable) {
   const locale = fixtureLocale();
   const copy = ${JSON.stringify(referenceCopy)}[locale];
@@ -681,6 +871,7 @@ function attachFixtureReferences(row, path, additionAvailable) {
         : [];
       let candidateField;
       let addition;
+      let intentControls;
       if (candidates.length) {
         const label = document.createElement("label");
         label.textContent = copy.candidate + " ";
@@ -697,6 +888,8 @@ function attachFixtureReferences(row, path, additionAvailable) {
         });
         label.append(candidateField);
         selection.append(label);
+        intentControls = makeFixtureIntentControls(report.kind, locale, selectionChanged, copy.choose);
+        selection.append(intentControls.root);
         addition = document.createElement("button");
         addition.type = "button";
         addition.textContent = copy.addition;
@@ -711,7 +904,10 @@ function attachFixtureReferences(row, path, additionAvailable) {
       }
       profile.addEventListener("change", selectionChanged);
       folder.addEventListener("change", selectionChanged);
-      candidateField?.addEventListener("change", selectionChanged);
+      candidateField?.addEventListener("change", () => {
+        intentControls.reset();
+        selectionChanged();
+      });
       async function verify(isAddition) {
         if ((isAddition ? addition : preview).disabled) return;
         const chosen = {
@@ -723,6 +919,12 @@ function attachFixtureReferences(row, path, additionAvailable) {
         if (isAddition) {
           const { service, id } = candidates[Number(candidateField.value)];
           chosen.candidate = { service, id };
+          const intent = intentControls.choice();
+          if (intent === null) {
+            output.textContent = intentControls.invalid;
+            return;
+          }
+          if (intent) chosen.intent = intent;
         }
         selection.disabled = true;
         syncButtons();
@@ -747,7 +949,8 @@ function attachFixtureReferences(row, path, additionAvailable) {
             (isAddition ? copy[check.registration.state] + " " : "") +
             (destination.state === "needs-review" ? copy["needs-review"] + " " : "") +
             copy.profiles + " : " + copy[destination.profile.state] + " " +
-            copy.folders + " : " + copy[destination.folder.state];
+            copy.folders + " : " + copy[destination.folder.state] +
+            (isAddition && check.intent ? " " + intentControls.describe(check.intent) : "");
         } catch {
           output.textContent = copy.unavailable;
         } finally {
@@ -994,6 +1197,8 @@ main { width: min(42rem, calc(100% - 2rem)); margin: 2rem auto; }
 label, input, select { display: block; }
 input, select { box-sizing: border-box; width: 100%; margin: .25rem 0 1rem; }
 input, select, button { font: inherit; padding: .5rem; }
+[hidden] { display: none !important; }
+.fixture-destination input[type="checkbox"] { width: auto; display: inline-block; margin: .25rem; }
 li { overflow-wrap: anywhere; margin: .4rem 0; }
 .draft-next-step { margin: .4rem 0; }
 .fixture-destination { min-inline-size: 0; margin: .5rem 0; }

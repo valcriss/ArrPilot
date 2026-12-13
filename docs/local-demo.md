@@ -943,3 +943,11 @@ de cette seule source. Ils distinguent une copie déjà présente, une absence
 de correspondance dans le catalogue lu, des preuves incomplètes ou en
 conflit, et une lecture indisponible. Ce résultat n’est pas une autorisation
 d’écrire. Aucun appel de recherche, ajout ou téléchargement n’est envoyé.
+
+Le **Mode de surveillance (facultatif)** décrit la demande sans la lancer :
+surveillance seule, recherche initiale simulée, recherche manuelle plus tard,
+ou absence de surveillance. Pour une série, choisis toutes les saisons
+connues, les dernières ou des numéros précis. S00 est explicite et les
+saisons futures ne sont pas ajoutées à la liste observée. Le MCP accepte le
+même objet `intent` en option. Une copie existante reste inchangée et un
+profil, dossier ou catalogue non confirmé empêche de décrire un ajout.
