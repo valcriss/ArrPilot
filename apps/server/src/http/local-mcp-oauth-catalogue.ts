@@ -8,7 +8,14 @@ import {
   type createLocalMcpOAuthAdditionOptions,
   type createLocalMcpOAuthAdditionPreview,
 } from "../application/local-mcp-oauth-addition-preview.js";
-import type { createLocalMcpPrivateArrRead } from "../application/local-mcp-private-arr.js";
+import {
+  fixtureAdditionChoiceSchema,
+  fixtureAdditionPreviewSchema,
+} from "../application/fixture-addition-preview.js";
+import type {
+  createLocalMcpPrivateArrAddition,
+  createLocalMcpPrivateArrRead,
+} from "../application/local-mcp-private-arr.js";
 import type { createLocalMcpOAuthAccountView } from "../application/local-mcp-oauth-account-library.js";
 import { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
 import {
@@ -35,6 +42,7 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
+  privateAddition?: ReturnType<typeof createLocalMcpPrivateArrAddition>;
   readPrivateSource?: ReturnType<typeof createLocalMcpPrivateArrRead>;
   readAccountView?: ReturnType<typeof createLocalMcpOAuthAccountView>;
   previewAdditionBatch?: ReturnType<typeof createLocalMcpOAuthAdditionPreview>;
@@ -60,6 +68,71 @@ export function createLocalMcpOAuthCatalogue(options: {
             ? Promise.resolve(null)
             : readPrivateSource(authInfo, source, signal),
         );
+        const review = options.privateAddition;
+        if (review) {
+          const annotations = {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          };
+          const reply = (result: Record<string, unknown> | null) =>
+            result === null
+              ? {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: "Private fixture preview unavailable.",
+                    },
+                  ],
+                }
+              : {
+                  content: [
+                    { type: "text" as const, text: JSON.stringify(result) },
+                  ],
+                  structuredContent: result,
+                };
+          server.registerTool(
+            "list_private_arr_fixture_addition_options",
+            {
+              description:
+                "See synthetic title choices and observed profiles and folders for this approved test draft. No catalogue lookup or writes.",
+              inputSchema: localFixtureAdditionOptionsQuery,
+              outputSchema: localFixtureAdditionOptionsResult,
+              annotations,
+            },
+            async (input) =>
+              reply(
+                authInfo === undefined
+                  ? null
+                  : await review.options(
+                      authInfo,
+                      input,
+                      AbortSignal.timeout(6000),
+                    ),
+              ),
+          );
+          server.registerTool(
+            "preview_private_arr_fixture_addition",
+            {
+              description:
+                "Recheck the chosen synthetic title, profile, folder and season intent on the same approved draft. Nothing is added or downloaded.",
+              inputSchema: fixtureAdditionChoiceSchema,
+              outputSchema: fixtureAdditionPreviewSchema,
+              annotations,
+            },
+            async (input) =>
+              reply(
+                authInfo === undefined
+                  ? null
+                  : await review.preview(
+                      authInfo,
+                      input,
+                      AbortSignal.timeout(6000),
+                    ),
+              ),
+          );
+        }
       } else if (!readView) {
         registerDemoSeriesReadTool(server);
       } else {

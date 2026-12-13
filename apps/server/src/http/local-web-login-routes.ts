@@ -1,3 +1,7 @@
+import {
+  privateAdditionReferenceQuery,
+  type createPrivateArrDraftAddition,
+} from "../application/private-arr-draft-addition.js";
 import type { createPrivateArrDraftInspection } from "../application/private-arr-draft-inspection.js";
 import {
   localArrDiagnosticsPath,
@@ -153,6 +157,7 @@ import {
   localArrDraftPagePolicy,
   privateSourceSetupPage,
   privateArrDraftReadPath,
+  privateArrDraftAdditionPath,
 } from "./local-arr-draft-page.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
 import { createWebAuthOriginPolicy } from "./web-auth-origin.js";
@@ -244,6 +249,20 @@ const accessChange = z.strictObject({
 type DemoAccessRow = Readonly<{ id: string; label: string; allowed: boolean }>;
 const productInput = z.enum(["sonarr", "radarr"]);
 const demoReference = z.number().int().positive().max(2_147_483_647);
+const privateAdditionQuery = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("references"),
+    input: privateAdditionReferenceQuery,
+  }),
+  z.strictObject({
+    kind: z.literal("destination"),
+    input: fixtureDestinationChoiceSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("addition"),
+    input: fixtureAdditionChoiceSchema,
+  }),
+]);
 const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
 const renameDraftInput = z.strictObject({
   draftId: demoDraftId,
@@ -472,6 +491,7 @@ export function createLocalWebLoginRoutes(
       input: z.infer<typeof fixtureAdditionBatchChoice>,
     ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     privateSourceSetup?: boolean;
+    privateDraftAddition?: ReturnType<typeof createPrivateArrDraftAddition>;
     inspectPrivateDraft?: ReturnType<typeof createPrivateArrDraftInspection>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
@@ -638,6 +658,7 @@ export function createLocalWebLoginRoutes(
     readFixtureDestinationReferences,
     privateSourceSetup,
     inspectPrivateDraft,
+    privateDraftAddition,
     readFixtureMovieRegistration,
     readFixtureMovieTags,
     page,
@@ -1510,6 +1531,60 @@ export function createLocalWebLoginRoutes(
       if (
         privateSourceSetup &&
         drafts !== undefined &&
+        privateDraftAddition &&
+        request.url === privateArrDraftAdditionPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          4096,
+          privateAdditionQuery,
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            !stop.signal.aborted &&
+            (await resolveSession(token))?.userId === session.userId &&
+            !stop.signal.aborted;
+          const result = await privateDraftAddition[input.value.kind](
+            session.userId,
+            input.value.input,
+            {
+              signal: stop.signal,
+              stillSignedIn,
+            },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return result === null
+            ? reply(response, 404)
+            : reply(response, 200, undefined, result);
+        } finally {
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
+        drafts !== undefined &&
         inspectPrivateDraft &&
         request.url === privateArrDraftReadPath
       ) {
@@ -1608,6 +1683,9 @@ export function createLocalWebLoginRoutes(
             canChangeAddress: drafts.changeAddress !== undefined,
             canAddKey: drafts.addKey !== undefined,
             ...(privateSourceSetup ? { privateSourceSetup: true } : {}),
+            ...(privateSourceSetup && privateDraftAddition
+              ? { privateAdditionAvailable: true }
+              : {}),
             ...(privateSourceSetup && inspectPrivateDraft
               ? { privateReadAvailable: true }
               : {}),

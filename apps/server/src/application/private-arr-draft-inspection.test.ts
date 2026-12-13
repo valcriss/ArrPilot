@@ -1,4 +1,10 @@
 import { expect, test, vi } from "vitest";
+import {
+  createLocalMcpPrivateArrAddition,
+  createLocalMcpPrivateArrFixtureScope,
+  createLocalMcpPrivateArrRead,
+} from "./local-mcp-private-arr.js";
+import { createPrivateArrDraftAddition } from "./private-arr-draft-addition.js";
 import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 
@@ -41,14 +47,27 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
       expect(input.headers["X-Api-Key"]).toBe(key);
       paths.push(input.path);
       onRead.callback();
-      const body = input.path.endsWith("/status")
+      const path = input.path;
+      const body = path.endsWith("/status")
         ? {
             appName: kind === "sonarr" ? "Sonarr" : "Radarr",
             version: "7.0.3.10918",
           }
-        : kind === "sonarr"
-          ? [{ id: 8, title: externalTitle, year: 2026, monitored: true }]
-          : [];
+        : path.endsWith("/qualityprofile")
+          ? [{ id: 5, name: "Profil privé" }]
+          : path.endsWith("/rootfolder")
+            ? [{ id: 6, path: "/test" }]
+            : kind === "sonarr"
+              ? [
+                  {
+                    id: 8,
+                    title: externalTitle,
+                    year: 2026,
+                    monitored: true,
+                    tvdbId: 401,
+                  },
+                ]
+              : [];
       return {
         status: 200,
         contentType: "application/json",
@@ -60,7 +79,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
     signal: new AbortController().signal,
     stillSignedIn: vi.fn(async () => true),
   };
-  const inspect = createPrivateArrDraftInspection({
+  const options = {
     approval,
     openEnvelope: () => null,
     connect,
@@ -68,9 +87,11 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
       readPrivateArrDraftBinding: binding,
       readApprovedArrDraftKey: readKey,
     },
-  });
+  };
   return {
-    inspect,
+    inspect: createPrivateArrDraftInspection(options),
+    review: createPrivateArrDraftAddition(options),
+    options,
     permission,
     binding,
     readKey,
@@ -130,4 +151,162 @@ test("wrong approval, revoked session or changed draft never exposes a catalogue
   });
   expect(f.paths).toEqual(["/private/api/v3/system/status"]);
   expect(f.issued[0]?.every((byte) => byte === 0)).toBe(true);
+});
+
+const query = { source: draftId, kind: "sonarr" as const };
+const selected = {
+  ...query,
+  profile: { id: 5, name: "Profil privé" },
+  folder: { id: 6, path: "/test" },
+};
+test("rechecks private references and observes only the chosen provider identity", async () => {
+  const f = fixture();
+  expect(
+    await f.review.references(
+      "admin",
+      { ...query, kind: "radarr" },
+      f.permission,
+    ),
+  ).toBeNull();
+  expect(
+    await f.review.references("admin", { ...query, address }, f.permission),
+  ).toBeNull();
+  expect(f.paths).toEqual([]);
+  expect(await f.review.references("admin", query, f.permission)).toMatchObject(
+    {
+      ...query,
+      profiles: { state: "available", rows: [selected.profile] },
+    },
+  );
+  expect(
+    await f.review.destination(
+      "admin",
+      { ...selected, extra: true },
+      f.permission,
+    ),
+  ).toBeNull();
+  expect(
+    await f.review.destination("admin", selected, f.permission),
+  ).toMatchObject({
+    ...query,
+    state: "confirmed",
+  });
+  expect(
+    await f.review.addition(
+      "admin",
+      { ...selected, candidate: { service: "tmdb", id: 401 } },
+      f.permission,
+    ),
+  ).toBeNull();
+  const copy = await f.review.addition(
+    "admin",
+    {
+      ...selected,
+      candidate: { service: "tvdb", id: 401 },
+    },
+    f.permission,
+  );
+  expect(copy).toMatchObject({
+    registration: { state: "existing", nativeId: 8 },
+    mode: "preview-only",
+  });
+  expect(f.paths).toEqual([
+    "/private/api/v3/qualityprofile",
+    "/private/api/v3/rootfolder",
+    "/private/api/v3/qualityprofile",
+    "/private/api/v3/rootfolder",
+    "/private/api/v3/qualityprofile",
+    "/private/api/v3/rootfolder",
+    "/private/api/v3/series",
+  ]);
+  expect(f.issued.every((copy) => copy.every((byte) => byte === 0))).toBe(true);
+});
+
+test("discovers neither folder nor copy if the draft changes after the first reference", async () => {
+  const f = fixture();
+  f.onRead.callback = f.mutate;
+  expect(
+    await f.review.addition(
+      "admin",
+      {
+        ...selected,
+        candidate: { service: "tvdb", id: 401 },
+      },
+      f.permission,
+    ),
+  ).toBeNull();
+  expect(f.paths).toEqual(["/private/api/v3/qualityprofile"]);
+  expect(f.issued).toHaveLength(1);
+  expect(f.issued[0]?.every((byte) => byte === 0)).toBe(true);
+});
+
+test("a private OAuth preview needs both its exact read consent and the current source right", async () => {
+  const f = fixture();
+  const auth = {
+    token: "fixture-token",
+    clientId: "fixture-client",
+    scopes: ["library:read"],
+    extra: { accountId: "observer", consentId: "fixture-consent" },
+  };
+  const readConsent = vi.fn(async () => ({
+    id: "fixture-consent",
+    clientId: "fixture-client",
+    accountId: "observer",
+    sources: [draftId],
+  }));
+  const revalidate = vi.fn(async () => auth as typeof auth | null);
+  const binding = vi.fn(
+    async () =>
+      (await f.binding()) as Awaited<ReturnType<typeof f.binding>> | null,
+  );
+  const options = {
+    ...f.options,
+    store: {
+      readFixtureGrantedDraftBinding: binding,
+      readFixtureGrantedDraftKey: f.readKey,
+    },
+    oauth: { readConsent, revalidate },
+  };
+  const scope = createLocalMcpPrivateArrFixtureScope(options, [
+    "absent",
+    draftId,
+  ]);
+  expect(await scope("observer")).toEqual(new Set([draftId]));
+  expect(() => createLocalMcpPrivateArrFixtureScope(options, [])).toThrow();
+  expect(f.paths).toEqual([]);
+  const review = createLocalMcpPrivateArrAddition(options);
+  const read = createLocalMcpPrivateArrRead(options);
+  const signal = f.permission.signal;
+  expect(
+    await review.options({ ...auth, scopes: [] }, query, signal),
+  ).toBeNull();
+  expect(
+    await review.options(auth, { source: "invalid-id" }, signal),
+  ).toBeNull();
+  expect(await review.preview(auth, query, signal)).toBeNull();
+  expect(
+    await review.options(auth, { ...query, source: "different-id" }, signal),
+  ).toBeNull();
+  expect(f.paths).toEqual([]);
+  expect(await read(auth, draftId, signal)).toMatchObject({
+    state: "available",
+    kind: "sonarr",
+  });
+  expect(await review.options(auth, query, signal)).toMatchObject({
+    source: draftId,
+    state: "observed",
+    candidates: [{ id: 401 }, { id: 402 }],
+  });
+  const choice = { ...selected, candidate: { service: "tvdb", id: 401 } };
+  expect(await review.preview(auth, choice, signal)).toMatchObject({
+    registration: { state: "existing" },
+  });
+  const count = f.paths.length;
+  binding.mockResolvedValue(null);
+  expect(await scope("observer")).toEqual(new Set());
+  expect(await review.preview(auth, choice, signal)).toBeNull();
+  expect(await read(auth, draftId, signal)).toBeNull();
+  revalidate.mockResolvedValue(null);
+  expect(await review.options(auth, query, signal)).toBeNull();
+  expect(f.paths).toHaveLength(count);
 });

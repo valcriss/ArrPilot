@@ -4,6 +4,14 @@ import type { AuthInfo } from "@modelcontextprotocol/server";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import type { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import { createLocalMcpOAuthReadBinding } from "./local-mcp-oauth-account-library.js";
+import {
+  createPrivateArrDraftAddition,
+  privateAdditionReferenceQuery,
+} from "./private-arr-draft-addition.js";
+import {
+  fixtureAdditionCandidates,
+  fixtureAdditionChoiceSchema,
+} from "./fixture-addition-preview.js";
 import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
 
 type Store = Pick<
@@ -52,21 +60,18 @@ export function createLocalMcpPrivateArrFixtureScope(
   };
 }
 
-/** Independent fixture-only capability: a Web administrator session cannot
- * substitute for OAuth and an OAuth grant cannot substitute for a source right.
- * No draft activation, inferred rights, or runtime listener is created. */
-export function createLocalMcpPrivateArrRead({
+type FixtureReadOptions = FixtureSourceOptions & {
+  connect?: ReturnType<typeof createLocalVerifiedArrChannel>;
+  oauth: Parameters<typeof createLocalMcpOAuthReadBinding>[0];
+};
+
+function fixtureReader({
   approval,
   store,
   openEnvelope,
   connect,
-  oauth,
-}: FixtureSourceOptions & {
-  connect?: ReturnType<typeof createLocalVerifiedArrChannel>;
-  oauth: Parameters<typeof createLocalMcpOAuthReadBinding>[0];
-}) {
-  const bind = createLocalMcpOAuthReadBinding(oauth);
-  const inspect = createPrivateArrDraftInspection({
+}: FixtureReadOptions) {
+  return {
     approval,
     store: {
       readPrivateArrDraftBinding: store.readFixtureGrantedDraftBinding,
@@ -74,8 +79,23 @@ export function createLocalMcpPrivateArrRead({
     },
     openEnvelope,
     ...(connect === undefined ? {} : { connect }),
-  });
-  return async (auth: AuthInfo, source: string, signal: AbortSignal) => {
+  };
+}
+
+function withPrivateConsent(oauth: FixtureReadOptions["oauth"]) {
+  const bind = createLocalMcpOAuthReadBinding(oauth);
+  return async <T>(
+    auth: AuthInfo,
+    source: string,
+    signal: AbortSignal,
+    read: (
+      actor: string,
+      permission: {
+        signal: AbortSignal;
+        stillSignedIn: () => Promise<boolean>;
+      },
+    ) => Promise<T | null>,
+  ): Promise<T | null> => {
     try {
       const current = bind(auth);
       const permitted = async () =>
@@ -83,17 +103,66 @@ export function createLocalMcpPrivateArrRead({
         (await current?.readRestriction())?.has(source) === true &&
         !signal.aborted;
       if (current === null || !(await permitted())) return null;
-      const result = await inspect(current.accountId, source, {
+      const result = await read(current.accountId, {
         signal,
         stillSignedIn: permitted,
       });
-      if (!(await permitted())) return null;
-      if (result.state === "available" || result.state === "unavailable")
-        return result;
-      // Do not distinguish unknown, non-approved, changed, or hidden drafts.
-      return null;
+      return (await permitted()) ? result : null;
     } catch {
       return null;
     }
+  };
+}
+
+/** Independent fixture-only capability: a Web administrator session cannot
+ * substitute for OAuth and an OAuth grant cannot substitute for a source right.
+ * No draft activation, inferred rights, or runtime listener is created. */
+export function createLocalMcpPrivateArrRead(options: FixtureReadOptions) {
+  const authorize = withPrivateConsent(options.oauth);
+  const inspect = createPrivateArrDraftInspection(fixtureReader(options));
+  return (auth: AuthInfo, source: string, signal: AbortSignal) =>
+    authorize(auth, source, signal, async (actor, permission) => {
+      const result = await inspect(actor, source, permission);
+      // Do not distinguish unknown, non-approved, changed, or hidden drafts.
+      return result.state === "available" || result.state === "unavailable"
+        ? result
+        : null;
+    });
+}
+
+export function createLocalMcpPrivateArrAddition(options: FixtureReadOptions) {
+  const authorize = withPrivateConsent(options.oauth);
+  const review = createPrivateArrDraftAddition(fixtureReader(options));
+  return {
+    async options(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const query = privateAdditionReferenceQuery.safeParse(input);
+      if (!query.success) return null;
+      const { source, kind } = query.data;
+      return authorize(auth, source, signal, async (actor, permission) => {
+        const references = await review.references(
+          actor,
+          query.data,
+          permission,
+        );
+        return references === null
+          ? null
+          : {
+              ...references,
+              state: "observed" as const,
+              candidates: fixtureAdditionCandidates[kind].map((candidate) =>
+                "testSeasons" in candidate
+                  ? { ...candidate, testSeasons: [...candidate.testSeasons] }
+                  : candidate,
+              ),
+            };
+      });
+    },
+    async preview(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+      const query = fixtureAdditionChoiceSchema.safeParse(input);
+      if (!query.success) return null;
+      return authorize(auth, query.data.source, signal, (actor, permission) =>
+        review.addition(actor, query.data, permission),
+      );
+    },
   };
 }

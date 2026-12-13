@@ -79,13 +79,30 @@ export function projectFixtureRegistrationRows(
   value: unknown,
 ) {
   if (!Array.isArray(value) || value.length > 128) return null;
-  const rawKind = kind === "sonarr" ? "tvdbId" : "tmdbId";
-  const row = z.object({ id, [rawKind]: id.nullish() });
-  const result = z.array(row).max(128).safeParse(value);
+  const sonarr = kind === "sonarr";
+  const row = z.object({ id, tvdbId: id.nullish(), tmdbId: id.nullish() });
+  // Project only the provider identifier this adapter is responsible for.
+  // Other provider metadata is not interpreted or required.
+  if (sonarr) {
+    const result = z
+      .array(row.omit({ tmdbId: true }))
+      .max(128)
+      .safeParse(value);
+    return result.success
+      ? result.data.map((item) => ({
+          nativeId: item.id,
+          canonicalId: item.tvdbId ?? null,
+        }))
+      : null;
+  }
+  const result = z
+    .array(row.omit({ tvdbId: true }))
+    .max(128)
+    .safeParse(value);
   return result.success
     ? result.data.map((item) => ({
         nativeId: item.id,
-        canonicalId: item[rawKind] ?? null,
+        canonicalId: item.tmdbId ?? null,
       }))
     : null;
 }
