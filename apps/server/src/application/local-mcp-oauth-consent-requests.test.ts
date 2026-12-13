@@ -89,3 +89,27 @@ test("a lost Web session or source grant cannot become an issued consent", async
   });
   expect(await coordinator.take(input.providerRequest)).toBeNull();
 });
+
+test("renewal must be offered by the fixture and affirmatively selected", async () => {
+  const coordinator = createLocalFixtureConsentRequests({
+    readScope: async () => new Set(["sonarr-demo"]),
+  });
+  const denied = coordinator.open(input)!;
+  const decision = {
+    kind: "approve" as const,
+    sources: ["sonarr-demo"],
+    renew: true as const,
+  };
+  expect(await coordinator.decide("owner", denied, decision)).toBe(false);
+  const supported = {
+    ...input,
+    providerRequest: "renewal-interaction",
+    renewalAvailable: true,
+  };
+  const handle = coordinator.open(supported)!;
+  expect(await coordinator.preview("owner", handle)).toMatchObject({
+    renewalAvailable: true,
+  });
+  expect(await coordinator.decide("owner", handle, decision)).toBe(true);
+  expect(await coordinator.take(supported.providerRequest)).toEqual(decision);
+});

@@ -22,6 +22,7 @@ export type LocalFixtureOAuthGrantStore = Readonly<{
     sources: readonly string[];
   }>[];
   revoke: (accountId: string, publicId: string) => boolean;
+  revokeProviderGrant: (id: string) => boolean;
 }>;
 
 function createMemoryStore(): LocalFixtureOAuthGrantStore {
@@ -51,6 +52,12 @@ function createMemoryStore(): LocalFixtureOAuthGrantStore {
             ]
           : [],
       );
+    },
+    revokeProviderGrant(id) {
+      const row = grants.get(id);
+      if (!row || row.revoked) return false;
+      row.revoked = true;
+      return true;
     },
     revoke(accountId, publicId) {
       for (const row of grants.values()) {
@@ -117,5 +124,11 @@ export function createLocalFixtureOAuthGrants(
       /^[a-f0-9]{32}$/u.test(publicId) && store.revoke(accountId, publicId)
     );
   }
-  return { add, list, revoke, read: store.read };
+  return {
+    add,
+    list,
+    revoke,
+    read: store.read,
+    revokeProviderGrant: store.revokeProviderGrant,
+  };
 }

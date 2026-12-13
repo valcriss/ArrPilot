@@ -1,5 +1,6 @@
 import { openLocalOAuthGrantsFixture } from "./local-oauth-grants-storage.mjs";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
+import { createLocalFixtureRenewalGuard } from "../dist/application/local-mcp-oauth-renewal.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
@@ -64,24 +65,46 @@ function refuseForwarded(request, expectedOrigin) {
   );
 }
 
-function createFixtureIssuer(issuerOrigin, resource) {
+function createFixtureIssuer(issuerOrigin, resource, { consents, scoped }) {
+  const canRenew = createLocalFixtureRenewalGuard({
+    readConsent: consents.read,
+    approvedRenewal: (id) => consents.read(id)?.renew === true,
+    readScope: scoped,
+  });
+  const check = (ctx, source) =>
+    canRenew({
+      grantId: source.grantId,
+      clientId: ctx.oidc.client.clientId,
+      accountId: source.accountId,
+      // Resource scopes are resolved by the provider for the single fixed audience.
+      requestedScopes: ctx.oidc.params.scope
+        ? [...ctx.oidc.requestParamScopes]
+        : [scope],
+    });
   return new Provider(issuerOrigin, {
     clients: [...accounts.keys()].map((id) => ({
       client_id: id,
       application_type: "native",
-      grant_types: ["authorization_code"],
+      grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
       redirect_uris: [redirectUri],
     })),
     responseTypes: ["code"],
     pkce: { required: () => true },
+    issueRefreshToken: (ctx, _client, source) => check(ctx, source),
+    async rotateRefreshToken(ctx) {
+      if (!(await check(ctx, ctx.oidc.entities.RefreshToken)))
+        throw new errors.InvalidGrant("Fixture renewal no longer authorized");
+      return true;
+    },
     ttl: {
       AccessToken: 90,
       AuthorizationCode: 60,
       Grant: 120,
       Interaction: 120,
       Session: 120,
+      RefreshToken: 120,
     },
     cookies: { keys: [randomBytes(32).toString("base64url")] },
     features: {
@@ -153,6 +176,7 @@ async function consentForFixture(
           accountId,
           client,
           sources: consentSources,
+          renewalAvailable: true,
         });
         assert.ok(handle);
         handles.set(uid, handle);
@@ -185,6 +209,7 @@ async function consentForFixture(
         accountId,
         clientId,
         sources: decision.sources,
+        ...(decision.renew === true ? { renew: true } : {}),
       },
       client,
     );
@@ -561,7 +586,10 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
       provider.callback()(req, res);
     }
   });
-  provider = createFixtureIssuer(issuer, resource);
+  provider = createFixtureIssuer(issuer, resource, { consents, scoped });
+  provider.on("grant.revoked", (_ctx, grantId) => {
+    consents.revokeProviderGrant(grantId);
+  });
   async function resolve(token) {
     const grantToken = await provider.AccessToken.find(token);
     const intent = accounts.get(grantToken?.clientId);
@@ -945,6 +973,92 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.deepEqual((await webGrants(secondAccountId)).grants, ownB.grants);
   assert.equal((await revoke(accountId, publicId, ownA.csrf)).status, 404);
   assert.equal((await send("tools/call", token, args)).status, 401);
+  assert.deepEqual(await read(clientB), expectedB);
+  async function renewableGrant() {
+    const authorization = await issue((handle) =>
+      webDecision(
+        accountId,
+        { kind: "approve", sources: [sonarrId], renew: true },
+        handle,
+      ),
+    );
+    const exchanged = await redeem(authorization);
+    assert.equal(exchanged.status, 200);
+    const issued = await exchanged.json();
+    assert.equal(issued.scope, scope);
+    assert.equal(typeof issued.refresh_token, "string");
+    return issued;
+  }
+  async function refresh(refreshToken) {
+    return fetch(metadata.token_endpoint, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        refresh_token: refreshToken,
+        resource: resource.href,
+      }),
+    });
+  }
+  const changeSource = (operation, source) =>
+    withDb((db) =>
+      db
+        .prepare(
+          operation === "add"
+            ? "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')"
+            : "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+        )
+        .run(accountId, source),
+    );
+  changeSource("remove", radarrId);
+  assert.equal((await webLibrary(accountId)).sources.length, 1);
+  const original = await renewableGrant();
+  changeSource("remove", sonarrId);
+  const noSources = await refresh(original.refresh_token);
+  assert.equal(noSources.status, 400);
+  assert.equal((await noSources.json()).error, "invalid_grant");
+  changeSource("add", sonarrId);
+  changeSource("add", radarrId);
+  assert.equal((await webLibrary(accountId)).sources.length, 2);
+  durable.reopen();
+  const renewed = await refresh(original.refresh_token);
+  assert.equal(renewed.status, 200);
+  const updated = await renewed.json();
+  assert.equal(updated.scope, scope);
+  assert.notEqual(updated.refresh_token, original.refresh_token);
+  assert.notEqual(updated.access_token, original.access_token);
+  const renewedClient = new Client({ name: clientId, version: "1.0.0" });
+  clients.push(renewedClient);
+  await renewedClient.connect(
+    new StreamableHTTPClientTransport(resource, {
+      authProvider: { token: async () => updated.access_token },
+    }),
+  );
+  assert.deepEqual(await read(renewedClient), expectedA);
+  const retired = await refresh(original.refresh_token);
+  assert.equal(retired.status, 400);
+  assert.equal((await retired.json()).error, "invalid_grant");
+  assert.equal((await refresh(updated.refresh_token)).status, 400);
+  assert.equal(
+    (await send("tools/call", updated.access_token, args)).status,
+    401,
+  );
+  assert.deepEqual((await webGrants(accountId)).grants, []);
+  assert.deepEqual(await read(clientB), expectedB);
+  const removed = await renewableGrant();
+  const renewable = await webGrants(accountId);
+  assert.equal(renewable.grants.length, 1);
+  assert.equal(
+    (await revoke(accountId, renewable.grants[0].id, renewable.csrf)).status,
+    204,
+  );
+  durable.reopen();
+  const rejected = await refresh(removed.refresh_token);
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).error, "invalid_grant");
+  assert.deepEqual((await webGrants(accountId)).grants, []);
   assert.deepEqual(await read(clientB), expectedB);
   withDb((db) =>
     db

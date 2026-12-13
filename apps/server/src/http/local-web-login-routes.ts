@@ -163,6 +163,7 @@ const oauthConsentDecision = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("deny") }),
   z.strictObject({
     kind: z.literal("approve"),
+    renew: z.literal(true).optional(),
     sources: z
       .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))
       .min(1)

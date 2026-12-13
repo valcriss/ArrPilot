@@ -9,7 +9,12 @@ const sameOrigin = {
   redirect: "error",
   mode: "same-origin",
 } as const;
-type Preview = { client: string; sources: string[]; csrf: string };
+type Preview = {
+  client: string;
+  sources: string[];
+  csrf: string;
+  renewalAvailable: boolean;
+};
 
 export function readDemoOAuthConsentHandle(): string | null {
   return (
@@ -38,7 +43,13 @@ function readPreview(input: unknown): Preview {
     )
   )
     throw new Error("Invalid consent preview");
-  return { client: input.client, sources: input.sources, csrf: input.csrf };
+  return {
+    client: input.client,
+    sources: input.sources,
+    csrf: input.csrf,
+    renewalAvailable:
+      "renewalAvailable" in input && input.renewalAvailable === true,
+  };
 }
 
 export function DemoOAuthConsentPanel({
@@ -49,6 +60,7 @@ export function DemoOAuthConsentPanel({
   t: Copy;
 }) {
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [renew, setRenew] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
     "loading" | "ready" | "approved" | "denied" | "error"
@@ -100,7 +112,13 @@ export function DemoOAuthConsentPanel({
         "x-arrpilot-csrf": preview.csrf,
       },
       body: JSON.stringify(
-        kind === "approve" ? { kind, sources: selected } : { kind },
+        kind === "approve"
+          ? {
+              kind,
+              sources: selected,
+              ...(preview.renewalAvailable && renew ? { renew: true } : {}),
+            }
+          : { kind },
       ),
     })
       .then((reply) => {
@@ -177,6 +195,18 @@ export function DemoOAuthConsentPanel({
               </label>
             ))}
           </fieldset>
+          {preview.renewalAvailable && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={renew}
+                  onChange={(event) => setRenew(event.target.checked)}
+                />{" "}
+                {t("demoConsentRenew")}
+              </label>
+            </p>
+          )}
           <p>
             <button
               type="button"

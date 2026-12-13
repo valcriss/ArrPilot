@@ -16,6 +16,7 @@ test("reopening a disposable consent store preserves selective revocation and no
       accountId: "owner-a",
       clientId: "client-a",
       sources: ["sonarr-demo"],
+      renew: true as const,
     },
   };
   const sibling = {
@@ -58,6 +59,9 @@ test("reopening a disposable consent store preserves selective revocation and no
       ]);
       expect(reopened.read(sibling.consent.id)).toEqual(sibling.consent);
       expect(() => reopened.add(fixture)).toThrow();
+      expect(reopened.revokeProviderGrant(fixture.consent.id)).toBe(false);
+      expect(reopened.revokeProviderGrant(sibling.consent.id)).toBe(true);
+      expect(reopened.list("owner-b")).toEqual([]);
     } finally {
       db.close();
     }

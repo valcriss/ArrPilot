@@ -46,6 +46,7 @@ export function openLocalOAuthGrantsFixture(cleanup) {
       add: (...args) => active().add(...args),
       read: (...args) => active().read(...args),
       list: (...args) => active().list(...args),
+      revokeProviderGrant: (...args) => active().revokeProviderGrant(...args),
       revoke: (...args) => active().revoke(...args),
     },
   };

@@ -377,6 +377,7 @@ export default {
   demoConsentTitle: "Autoriser un client MCP de démo",
   demoConsentNote:
     "Ce client demande un accès en lecture. Choisis les sources à partager.",
+  demoConsentRenew: "Autoriser le renouvellement de cette connexion de démo",
   demoConsentSources: "Sources à partager",
   demoConsentApprove: "Autoriser les sources choisies",
   demoConsentDeny: "Refuser la connexion",

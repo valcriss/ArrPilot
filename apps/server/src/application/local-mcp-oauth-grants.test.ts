@@ -47,7 +47,10 @@ test("copies mutable seed data and cannot resurrect a retired provider grant", a
   store.add({ ...consent, sources }, "Client Atlas");
   sources.push("sonarr-other");
   expect(store.read(consent.id)?.sources).toEqual(consent.sources);
-  expect(store.revoke("owner", (await store.list("owner"))![0]!.id)).toBe(true);
+  expect(store.revokeProviderGrant("unknown")).toBe(false);
+  expect(store.revokeProviderGrant(consent.id)).toBe(true);
+  expect(store.revokeProviderGrant(consent.id)).toBe(false);
+  expect(await store.list("owner")).toEqual([]);
   expect(() => store.add(consent, "Client Atlas")).toThrow();
   for (const bad of [[], ["with spaces"], ["sonarr-demo", "sonarr-demo"]])
     expect(() =>

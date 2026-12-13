@@ -51,6 +51,11 @@ test("the local Web keeps grant lists and selective revocation after SQLite reop
       consent.getByRole("checkbox", { name: "radarr-main" }),
     ).not.toBeChecked();
     await consent.getByRole("checkbox", { name: "sonarr-main" }).check();
+    const renewal = consent.getByRole("checkbox", {
+      name: "Autoriser le renouvellement de cette connexion de démo",
+    });
+    await expect(renewal).not.toBeChecked();
+    await renewal.check();
     await approve.click();
     await expect(consent.getByRole("status")).toContainText(
       "Accord enregistré.",
@@ -107,6 +112,11 @@ test("the local Web keeps grant lists and selective revocation after SQLite reop
     await expect(
       denial.getByRole("checkbox", { name: "sonarr-east" }),
     ).not.toBeChecked();
+    await expect(
+      denial.getByRole("checkbox", {
+        name: "Autoriser le renouvellement de cette connexion de démo",
+      }),
+    ).toHaveCount(0);
     await denial.getByRole("button", { name: "Refuser la connexion" }).click();
     await expect(denial.getByRole("status")).toHaveText("Connexion refusée.");
     await expect(observerPanel).toContainText("Client local Boréal");
