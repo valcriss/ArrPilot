@@ -61,7 +61,10 @@ offline_doctor() {
 # An ordinary boot on a new volume stays diagnostic and does not migrate.
 docker run -d --name "$empty" "${runtime[@]}" "${mount[@]}" "${env[@]}" \
   --env ARRPILOT_SMOKE_EMPTY=1 "$image" >/dev/null
-docker exec -i --workdir /app/apps/server "$empty" node --input-type=module < "$here/probe.mjs"
+ui_entry=$(docker exec -i "$empty" node --input-type=module - /app/apps/web/dist < "$here/web-assets.mjs")
+[[ "$ui_entry" =~ ^/assets/[a-zA-Z0-9_-]+\.js$ ]]
+docker exec -i --env "ARRPILOT_SMOKE_WEB_ASSET=$ui_entry" --workdir /app/apps/server \
+  "$empty" node --input-type=module < "$here/probe.mjs"
 doctor_status "$(doctor_json missing unchecked unchecked responding not-configured)" \
   docker exec "$empty" node "$cli" doctor
 # A deployment review in the packaged binary is advisory and doesn't read

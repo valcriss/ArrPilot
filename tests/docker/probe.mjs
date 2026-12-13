@@ -103,4 +103,13 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
   const library = await fetchLocal(origin, "/api/v1/demo/library");
   assert.equal(library.status, 404);
   await library.body?.cancel();
+  const asset = process.env.ARRPILOT_SMOKE_WEB_ASSET;
+  if (asset !== undefined) {
+    assert.match(asset, /^\/assets\/[a-zA-Z0-9_-]+\.js$/u);
+    for (const path of ["/", asset]) {
+      const dormant = await fetchLocal(origin, path);
+      assert.equal(dormant.status, 404);
+      await dormant.body?.cancel();
+    }
+  }
 }
