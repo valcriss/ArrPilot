@@ -1,3 +1,4 @@
+import { openLocalOAuthGrantsFixture } from "./local-oauth-grants-storage.mjs";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import { demoMonitoringHistoryFixture } from "../dist/application/demo-monitoring-history-fixture.js";
@@ -216,6 +217,7 @@ async function serveFixture({
   calendar,
   calendarStorage,
   oauth,
+  oauthStorage,
   compareCopies,
   expiredCandidates,
   episodeCandidates,
@@ -226,6 +228,7 @@ async function serveFixture({
   dualHttpsPublication,
 }) {
   const cleanup = [];
+  let oauthPersistence;
   let release;
   let login;
   const handlers = new Map();
@@ -342,6 +345,10 @@ async function serveFixture({
 
   try {
     const page = await assetsForFixture(calendar, oauth);
+    if (oauthStorage)
+      oauthPersistence = openLocalOAuthGrantsFixture((dispose) =>
+        cleanup.push(dispose),
+      );
     const statusFixture = await startLocalArrStatusFixture();
     cleanup.push(statusFixture.close);
     let snapshot = await readDemoFixtureSnapshot({
@@ -1177,6 +1184,14 @@ async function serveFixture({
     let restorePublicationVendor;
     if (typeof process.send === "function") {
       process.on("message", (message) => {
+        if (message === "reopen-fixture-oauth-store" && oauthPersistence) {
+          try {
+            oauthPersistence.reopen();
+            process.send("fixture-oauth-store-reopened");
+          } catch {
+            process.send("fixture-oauth-store-unavailable");
+          }
+        }
         if (message === "reopen-fixture-publication" && publicationDb) {
           try {
             publicationDb.reopen();
@@ -1443,10 +1458,7 @@ async function serveFixture({
         }
       : undefined;
     const grants = oauth
-      ? createLocalFixtureOAuthGrants(async (id) => {
-          const current = await lease.readArrReadScope(id);
-          return current === null ? null : new Set(current);
-        })
+      ? createLocalFixtureOAuthGrants(fixtureScope, oauthPersistence?.store)
       : undefined;
     if (grants) {
       grants.add(
@@ -1616,6 +1628,7 @@ if (args.length === 1 && args[0] === "--code") {
       "--calendar",
       "--calendar-storage",
       "--oauth-grants",
+      "--oauth-grants-storage",
     ].includes(args[0]))
 ) {
   try {
@@ -1629,12 +1642,15 @@ if (args.length === 1 && args[0] === "--code") {
         "--calendar",
         "--calendar-storage",
         "--oauth-grants",
+        "--oauth-grants-storage",
       ].includes(args[0]),
       calendar: ["--calendar", "--walkthrough", "--calendar-storage"].includes(
         args[0],
       ),
       calendarStorage: args[0] === "--calendar-storage",
-      oauth: args[0] === "--oauth-grants",
+      oauth:
+        args[0] === "--oauth-grants" || args[0] === "--oauth-grants-storage",
+      oauthStorage: args[0] === "--oauth-grants-storage",
       dualArr: args[0] === "--dual-arr",
       draftPreview: [
         "--draft-preview",
@@ -1668,7 +1684,7 @@ if (args.length === 1 && args[0] === "--code") {
   }
 } else {
   process.stderr.write(
-    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --dual-draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage | --oauth-grants]\n",
+    "Usage : node apps/server/test/local-demo-harness.mjs [--code | --observer | --dual-arr | --draft-preview | --draft-publication | --draft-https-publication | --dual-draft-https-publication | --compare-copies | --expired-candidates | --episode-candidates | --walkthrough | --calendar | --calendar-storage | --oauth-grants | --oauth-grants-storage]\n",
   );
   process.exitCode = 2;
 }

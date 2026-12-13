@@ -1014,3 +1014,12 @@ sources actuellement permises, sans présélection. Une demande ne peut être
 acceptée ou refusée que par son compte et expire après deux minutes. Le test
 SDK vérifie qu’un refus ne donne pas de code, que l’accord ne s’utilise qu’une
 fois et que le fournisseur tient compte des seuls choix approuvés.
+
+Pour utiliser un SQLite jetable à la place du stockage en mémoire de la
+démo, lancer le même banc avec `--oauth-grants-storage`. Le stockage contient
+les consentements, leurs sources et leur état de révocation, mais pas de
+jetons d’accès ou de renouvellement. Son fichier est privé et supprimé à
+l’arrêt du banc. La recette vérifie qu’une fermeture puis réouverture du
+**même stockage**, avec le fournisseur de test toujours actif, conserve la
+liste et ne réactive pas un consentement retiré. Elle ne restaure aucune
+session du fournisseur après un arrêt complet.
