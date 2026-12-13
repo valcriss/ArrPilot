@@ -53,8 +53,11 @@ La CI éprouve les mêmes fichiers et les mêmes images locales sur un volume
 jetable. Elle initialise la base, crée un premier administrateur fictif et
 confirme le second facteur dans des processus de test temporaires. Après
 recréation du conteneur, elle se reconnecte avec ce compte et compare une
-lecture Web et MCP de deux catalogues fictifs. Sans connexion ou après le
-retrait du droit sur une source, ses données ne sont pas lues.
+lecture Web et MCP de deux catalogues fictifs réellement servis en HTTP
+sur la boucle locale du conteneur. Le Web vérifie aussi le profil et le
+dossier propres à chaque destination. Le test distingue panne, catalogue
+vide et retour à la normale ; il vérifie qu’après retrait d’un droit,
+aucune lecture n’est envoyée à la source révoquée.
 
 Le client de cette recette est injecté par la CI, pas livré comme service
 du kit. Le serveur normal ne propose pas ces routes et le kit ne publie

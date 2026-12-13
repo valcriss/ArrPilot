@@ -71,6 +71,7 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
         process.env.ARRPILOT_SMOKE_EXPECT_ADMIN === "1" ? 1 : 0,
       );
       if (process.env.ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN === "1") {
+        const afterKitRead = process.env.ARRPILOT_SMOKE_EXPECT_KIT_READ === "1";
         assert.equal(
           db
             .prepare(
@@ -81,8 +82,26 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
         );
         assert.equal(
           db.prepare("SELECT count(*) AS count FROM web_sessions").get().count,
-          0,
+          afterKitRead ? 1 : 0,
         );
+        if (afterKitRead) {
+          assert.deepEqual(
+            db
+              .prepare("SELECT id FROM arr_instances ORDER BY id")
+              .all()
+              .map(({ id }) => id),
+            ["radarr-kit-test", "sonarr-kit-test"],
+          );
+          assert.deepEqual(
+            db
+              .prepare(
+                "SELECT instance_id FROM arr_instance_grants ORDER BY instance_id",
+              )
+              .all()
+              .map(({ instance_id }) => instance_id),
+            ["radarr-kit-test"],
+          );
+        }
       }
       assert.equal(
         db
@@ -100,9 +119,15 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
   const login = await fetchLocal(origin, "/api/v1/demo/session");
   assert.equal(login.status, 404);
   await login.body?.cancel();
-  const library = await fetchLocal(origin, "/api/v1/demo/library");
-  assert.equal(library.status, 404);
-  await library.body?.cancel();
+  for (const route of [
+    "/api/v1/demo/library",
+    "/api/v1/demo/destination-settings?source=radarr-kit-test",
+    "/mcp",
+  ]) {
+    const dormant = await fetchLocal(origin, route);
+    assert.equal(dormant.status, 404);
+    await dormant.body?.cancel();
+  }
   const asset = process.env.ARRPILOT_SMOKE_WEB_ASSET;
   if (asset !== undefined) {
     assert.match(asset, /^\/assets\/[a-zA-Z0-9_-]+\.js$/u);

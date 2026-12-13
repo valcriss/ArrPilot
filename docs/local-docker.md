@@ -588,14 +588,19 @@ La recette native du kit vérifie un parcours continu sur le même volume
 Compose jetable : démarrage sans initialisation implicite, initialisation
 explicite, premier administrateur et inscription du second facteur, puis
 recréation du conteneur et nouvelle connexion privée. Le compte peut alors
-lire deux catalogues fictifs en Web et via le gestionnaire MCP du banc, avec
-le même résultat. Le retrait d’un droit masque sa source sans couper
-l’autre. Le serveur ordinaire ne sert aucune de ces routes de test.
+lire dans le Web et via le gestionnaire MCP du banc les mêmes catalogues,
+obtenus par deux serveurs HTTP fictifs distincts. Le Web peut lire le profil
+de qualité et le dossier de chaque source même si les identifiants natifs
+coïncident. Une réponse Sonarr indisponible ne rend pas Radarr indisponible.
+Une réponse Sonarr valide mais vide est distincte d’une panne, et un droit
+retiré masque Sonarr sans le contacter ni couper Radarr. Après retour au
+démarrage normal sur le même volume, les routes de cette recette restent
+inaccessibles, malgré les droits de lecture enregistrés.
 
-La CI exécute le client éphémère à l’intérieur de conteneurs sans réseau
-externe, sans port publié. Cette preuve ne connecte pas une instance
-Sonarr/Radarr réelle ni un client MCP distant et ne livre pas de mécanisme
-d’installation de production.
+La CI exécute ce client éphémère à l’intérieur de conteneurs sans réseau
+externe, sans port publié. Cette preuve ne connecte ni instance Sonarr ou
+Radarr réelle, ni client MCP distant. Les API supplémentaires appartiennent
+au banc seul, pas au mode standard ni à la prévisualisation privée.
 
 Le [kit hors ligne](../docker/test-kit/README.md) réunit les trois fichiers
 nécessaires pour cet essai sans checkout, sans build et sans registre.
