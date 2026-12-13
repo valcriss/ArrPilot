@@ -526,4 +526,9 @@ docker stop "$recovered_container" >/dev/null
 test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$recovered_container")" = 0:false
 docker rm "$recovered_container" >/dev/null
 extra_container=""
-echo "Verified recovery into a new volume without reusing the old access."
+# Exercise an actual private challenge on the restored encrypted copy. The
+# key is passed independently and never copied into the restored volume.
+recovery_fixture restored-wrong-key-login "${sealed_recovery_mount[@]}" "${wrong_key_mount[@]}"
+recovery_fixture restored-fresh-login "${sealed_recovery_mount[@]}" "${key_mount[@]}"
+recovery_fixture source "${source_mount[@]}"
+echo "Verified a fresh two-factor sign-in after restore without reviving old access."

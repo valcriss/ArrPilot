@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { createHmac } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+
 import { writeFile } from "node:fs/promises";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
@@ -10,11 +14,16 @@ import {
 } from "@arrpilot/security";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { resolveWebSession } from "./dist/application/resolve-web-session.js";
+import { createPrivateWebLogin } from "./dist/application/private-web-login.js";
+import { createLocalWebLoginRoutes } from "./dist/http/local-web-login-routes.js";
+import { loadExternalSecretEnvelope } from "./dist/infrastructure/external-encryption-key.js";
 
 const phase = process.env.ARRPILOT_SMOKE_RECOVERY_PHASE;
 const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
 const admin = "fixture-recovery-admin";
 const keyId = "installation-v1";
+const fixtureEmail = "recovery-fixture@example.invalid";
+const fixturePassword = "Fictitious Docker recovery fixture";
 const fixtureKey = (wrong = false) => Buffer.alloc(32, wrong ? 11 : 42);
 const fixtureCookie = "ws1_" + Buffer.alloc(32, 29).toString("base64url");
 const digest = readWebSessionDigest(fixtureCookie);
@@ -28,8 +37,8 @@ async function seedRecovery() {
     );
     db.prepare(
       `INSERT INTO user_accounts VALUES (?, ?, 1, 'administrator', CURRENT_TIMESTAMP)`,
-    ).run(admin, "recovery-fixture@example.invalid");
-    const password = await hashPassword("Fictitious Docker recovery fixture");
+    ).run(admin, fixtureEmail);
+    const password = await hashPassword(fixturePassword);
     db.prepare("INSERT INTO account_password_credentials VALUES (?, ?, 1)").run(
       admin,
       password,
@@ -161,6 +170,154 @@ async function verifyRecovery() {
   }
 }
 
+async function verifyRestoredSignIn(keyAccepted) {
+  const keyFile = "/run/arrpilot-recovery/data/encryption_key";
+  const vault = await loadExternalSecretEnvelope(
+    { ARRPILOT_ENCRYPTION_KEY_FILE: keyFile },
+    keyId,
+  );
+  const lease = await acquireStartupDatabase(database);
+  assert.equal(lease.status, "verified");
+  const login = createPrivateWebLogin(lease, vault.open);
+  const oldCookie = "arrpilot-dev-session=" + fixtureCookie;
+
+  let routes;
+  const server = createServer(
+    (request, response) => void routes(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const { port, address } = server.address();
+    assert.equal(address, "127.0.0.1");
+    const origin = "http://127.0.0.1:" + port;
+    const base = "/api/v1/demo/";
+    let readAttempts = 0;
+    routes = createLocalWebLoginRoutes({
+      port,
+      login,
+      resolveSession: (token) => resolveWebSession(token, lease.readWebSession),
+      readLibrary: async (id) => {
+        readAttempts++;
+        const scope = await lease.readArrReadScope(id);
+        if (scope === null) return null;
+        assert.deepEqual(scope, []);
+        return { sources: [] };
+      },
+    });
+    function request(path, cookie, body) {
+      return globalThis.fetch(origin + base + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          ...(cookie === undefined ? {} : { Cookie: cookie }),
+          ...(body === undefined
+            ? {}
+            : { Origin: origin, "Content-Type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: "error",
+        signal: globalThis.AbortSignal.timeout(5000),
+      });
+    }
+    const cookieOf = (response, name) =>
+      response.headers
+        .getSetCookie()
+        .find((item) => item.startsWith(name + "="))
+        ?.split(";")[0];
+    const verifyOldAccessRefused = async () => {
+      for (const path of ["session", "library"]) {
+        const denied = await request(path, oldCookie);
+        assert.equal(denied.status, 401);
+        assert.equal(await denied.text(), "");
+      }
+    };
+    await verifyOldAccessRefused();
+    assert.equal(readAttempts, 0);
+
+    const challenge = await request("login/password", undefined, {
+      email: fixtureEmail,
+      password: fixturePassword,
+    });
+    assert.equal(challenge.status, 204);
+    const challengeCookie = cookieOf(challenge, "arrpilot-dev-challenge");
+    assert.ok(challengeCookie, "expected a private fixture challenge");
+    assert.equal(cookieOf(challenge, "arrpilot-dev-session"), undefined);
+    const earlyRead = await request("library", challengeCookie);
+    assert.equal(earlyRead.status, 401);
+    await earlyRead.body?.cancel();
+
+    const code = fixtureCode();
+    const completed = await request("login/totp", challengeCookie, { code });
+    assert.equal(completed.status, keyAccepted ? 204 : 401);
+    const freshCookie = cookieOf(completed, "arrpilot-dev-session");
+    if (keyAccepted) {
+      assert.ok(
+        freshCookie && freshCookie !== oldCookie,
+        "expected a new private fixture session",
+      );
+      assert.equal((await request("session", freshCookie)).status, 204);
+      const library = await request("library", freshCookie);
+      assert.equal(library.status, 200);
+      assert.equal(library.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await library.json(), { sources: [] });
+      assert.equal(readAttempts, 1);
+    } else {
+      assert.equal(freshCookie, undefined);
+      assert.equal(readAttempts, 0);
+    }
+    await verifyOldAccessRefused();
+    const db = new DatabaseSync(database, {
+      readOnly: true,
+      allowExtension: false,
+    });
+    try {
+      assert.equal(
+        db.prepare("SELECT count(*) AS n FROM web_sessions").get().n,
+        keyAccepted ? 1 : 0,
+      );
+      assert.equal(
+        db.prepare("SELECT count(*) AS n FROM arr_instance_grants").get().n,
+        0,
+      );
+      assert.equal(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_instances WHERE is_enabled = 1",
+          )
+          .get().n,
+        0,
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    server.closeAllConnections();
+    try {
+      await new Promise((resolve) => server.close(resolve));
+    } finally {
+      await login.close();
+      await lease.release();
+    }
+  }
+}
+
+function fixtureCode() {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const seed = Buffer.alloc(20, 2);
+  const digest = createHmac("sha1", seed).update(counter).digest();
+  seed.fill(0);
+  try {
+    const offset = digest[digest.length - 1] & 15;
+    return String(
+      (digest.readUInt32BE(offset) & 0x7fff_ffff) % 1_000_000,
+    ).padStart(6, "0");
+  } finally {
+    digest.fill(0);
+  }
+}
+
 async function writeSyntheticKey() {
   const key =
     phase === "archive-key"
@@ -188,6 +345,11 @@ if (["key", "wrong-key", "archive-key", "wrong-archive-key"].includes(phase)) {
   await seedRecovery();
 } else if (phase === "source" || phase === "restored") {
   await verifyRecovery();
+} else if (
+  phase === "restored-wrong-key-login" ||
+  phase === "restored-fresh-login"
+) {
+  await verifyRestoredSignIn(phase === "restored-fresh-login");
 } else {
   throw new Error("Unknown recovery fixture phase");
 }

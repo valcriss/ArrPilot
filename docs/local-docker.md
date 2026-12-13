@@ -360,6 +360,15 @@ it later. Keep the installation key on its own separate volume.
 
 ### Chiffrement optionnel de l’archive entière / Optional full archive encryption
 
+La recette native restaure l’archive chiffrée transférée dans un volume
+jetable neuf. Dans un processus privé de test, l’ancienne session est
+refusée avant et après le contrôle. Une mauvaise clé ne permet pas de
+créer une session. Avec la bonne clé, fournie séparément en lecture seule,
+l’administrateur doit ressaisir son mot de passe et un code valides avant
+d’obtenir une nouvelle session. Les anciens droits Arr ne sont pas
+rétablis et les sources restent désactivées. Le volume d’origine conserve
+son état ; cette recette ne remplace jamais une installation existante.
+
 Ce parcours est réservé aux installations de test. L’enveloppe chiffrée
 `.arrpilot.enc` a un en-tête fixe et versionné, un sel aléatoire par archive et
 une longueur bornée à 512 Mio. Elle utilise
