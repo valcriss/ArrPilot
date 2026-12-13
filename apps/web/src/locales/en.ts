@@ -1014,6 +1014,26 @@ export default {
   demoEpisodeFileScoreDelta: "Score difference: {{title}}",
   demoEpisodeFileNoExactDifference:
     "No numeric comparison: this result is not for this exact episode alone.",
+  demoEpisodeReviewButton: "Review result {{title}}",
+  demoEpisodeReviewTitle: "Fictional result review",
+  demoEpisodeReviewReady:
+    "{{title}}: compatible in the simulation for {{episode}} alone.",
+  demoEpisodeReviewNoAction:
+    "Demonstration only. The native queue was not checked and nothing was started.",
+  demoEpisodeReviewReplacement:
+    "A real upgrade could replace the existing file. This file was not changed.",
+  "demoEpisodeReviewBlocked-rejected":
+    "Selection refused: the result was rejected in the simulation.",
+  "demoEpisodeReviewBlocked-scope-broader":
+    "Selection refused: the result covers more than the chosen episode.",
+  "demoEpisodeReviewBlocked-scope-unknown":
+    "Selection refused: exact scope not confirmed.",
+  "demoEpisodeReviewBlocked-decision-unverified":
+    "Selection refused: compatibility not confirmed.",
+  demoEpisodeReviewExpired: "The reference expired. Open the results again.",
+  demoEpisodeReviewUnavailable:
+    "Review unavailable: the source, result, or file changed.",
+  demoEpisodeReviewRestart: "Reopen results",
   demoEpisodeReleaseComparison: "Compare fictional releases for this episode",
   demoEpisodeReleaseOpen: "Open this episode comparison",
   demoEpisodeReleaseExpired:

@@ -4067,6 +4067,15 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     expect((await request.get(path)).status()).toBe(401);
     const episodePageUrl = demo.url + "/api/v1/demo/episode-release-page";
     const episodeTool = "read_demo_episode_release_page";
+    const reviewUrl = demo.url + "/api/v1/demo/episode-release-review";
+    const reviewTool = "review_demo_episode_release";
+    const reviewInput = (target, page, index = 0) => ({
+      ...target,
+      sessionId: page.sessionId,
+      candidateId: page.candidates[index].id,
+      reviewRef: page.candidates[index].reviewRef,
+    });
+
     const target = {
       source: "sonarr-main",
       seriesId: 23,
@@ -4181,6 +4190,55 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
       candidates: [{ id: "candidate-1", match: "exact", decision: "approved" }],
     });
     await expect(compare.getByRole("listitem")).toHaveCount(1);
+    const initialReview = reviewInput(target, first);
+    expect(
+      (
+        await request.post(reviewUrl, {
+          headers: { Origin: demo.url },
+          data: initialReview,
+        })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(reviewUrl, {
+          headers: { Origin: "https://example.invalid" },
+          data: initialReview,
+        })
+      ).status(),
+    ).toBe(403);
+    const initialRecap = page.waitForResponse(reviewUrl);
+    await compare
+      .getByRole("button", { name: "Vérifier le résultat candidate-1" })
+      .click();
+    const reviewed = await (await initialRecap).json();
+    expect(reviewed).toMatchObject({
+      status: "review",
+      candidateId: "candidate-1",
+      scope: "exact-episode",
+      effect: "none",
+      nativeQueue: "not-checked",
+      potentialReplacement: false,
+    });
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
+    ).toEqual(reviewed);
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, {
+        ...initialReview,
+        candidateId: "candidate-2",
+      }),
+    ).toEqual({ status: "unavailable" });
+    const recap = compare.getByRole("region", {
+      name: "Récapitulatif du résultat fictif",
+    });
+    await expect(
+      recap.getByText(
+        "candidate-1 : compatible dans la simulation pour S01E02 seul.",
+      ),
+    ).toBeVisible();
+    await expect(recap.getByText(/rien n’a été lancé/u)).toBeVisible();
+
     const allReply = page.waitForResponse(episodePageUrl);
     await compare.getByRole("button", { name: "Tous les résultats" }).click();
     const all = await (await allReply).json();
@@ -4198,6 +4256,20 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     await expect(
       compare.getByRole("listitem").filter({ hasText: "candidate-2" }),
     ).toContainText("rejeté");
+    const rejectedReply = page.waitForResponse(reviewUrl);
+    await compare
+      .getByRole("button", { name: "Vérifier le résultat candidate-2" })
+      .click();
+    const rejected = await (await rejectedReply).json();
+    expect(rejected).toEqual({ status: "blocked", reason: "rejected" });
+    expect(
+      await readMcp(
+        demo.fixtureMcpToken,
+        reviewTool,
+        reviewInput(target, all, 1),
+      ),
+    ).toEqual(rejected);
+    await expect(recap.getByRole("alert")).toContainText("résultat rejeté");
     const pageTwo = page.waitForResponse(episodePageUrl);
     await compare.getByRole("button", { name: "Page suivante" }).click();
     const second = await (await pageTwo).json();
@@ -4210,6 +4282,23 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     await expect(
       compare.getByRole("listitem").filter({ hasText: "candidate-4" }),
     ).toContainText("non confirmée");
+
+    const packReply = page.waitForResponse(reviewUrl);
+    await compare
+      .getByRole("button", { name: "Vérifier le résultat candidate-3" })
+      .click();
+    const pack = await (await packReply).json();
+    expect(pack).toEqual({ status: "blocked", reason: "scope-broader" });
+    expect(
+      await readMcp(
+        demo.fixtureMcpToken,
+        reviewTool,
+        reviewInput(target, second),
+      ),
+    ).toEqual(pack);
+    await expect(recap.getByRole("alert")).toContainText(
+      "plus que l’épisode visé",
+    );
 
     const base = await page.request.get(
       demo.url + "/api/v1/demo/instance-drafts",
@@ -4230,12 +4319,21 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
       status: "unavailable",
     });
     await grant(true);
+    expect(await readMcp(observer, reviewTool, initialReview)).toEqual({
+      status: "unavailable",
+    });
+
     expect(await readMcp(observer, episodeTool, input)).toEqual({
       status: "unavailable",
     });
     const observerPage = await readMcp(observer, episodeTool, target);
     expect(observerPage).toMatchObject({ status: "available", total: 1 });
     await grant(false);
+    expect(
+      await readMcp(observer, reviewTool, reviewInput(target, observerPage)),
+    ).toEqual({
+      status: "unavailable",
+    });
     expect(
       await readMcp(observer, episodeTool, {
         ...target,
@@ -4251,6 +4349,10 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const expired = once(child, "message");
     child.send("expire-fixture-episode-releases");
     expect((await expired)[0]).toBe("fixture-episode-releases-expired");
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
+    ).toEqual({ status: "expired" });
+
     expect(await readMcp(demo.fixtureMcpToken, episodeTool, input)).toEqual({
       status: "expired",
     });
@@ -4311,6 +4413,27 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     ).toEqual(present);
     await expect(fileScope.getByText("Seuil du profil atteint")).toBeVisible();
     await expect(fileScope.getByText("Écart de score : +5")).toBeVisible();
+    const presentReview = reviewInput(
+      { source: "sonarr-east", seriesId: 21, season: 1, episode: 6 },
+      present,
+    );
+    const withFileReply = page.waitForResponse(reviewUrl);
+    await fileScope
+      .getByRole("button", { name: "Vérifier le résultat candidate-2" })
+      .click();
+    const presentRecap = await (await withFileReply).json();
+    expect(presentRecap).toMatchObject({
+      status: "review",
+      effect: "none",
+      potentialReplacement: true,
+    });
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
+    ).toEqual(presentRecap);
+    await expect(
+      fileScope.getByText(/pourrait remplacer le fichier présent/u),
+    ).toBeVisible();
+
     const allFile = page.waitForResponse(episodePageUrl);
     await fileScope.getByRole("button", { name: "Tous les résultats" }).click();
     const allPresent = await (await allFile).json();
@@ -4346,6 +4469,10 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const replaced = once(child, "message");
     child.send("replace-fixture-episode-file");
     expect((await replaced)[0]).toBe("fixture-episode-file-replaced");
+    expect(
+      await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
+    ).toEqual({ status: "unavailable" });
+
     expect(
       await readMcp(demo.fixtureMcpToken, episodeTool, {
         ...fileTarget,

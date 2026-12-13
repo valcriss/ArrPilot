@@ -1,5 +1,9 @@
 import {
   demoEpisodeReleaseRequest,
+  demoEpisodeReleaseReviewRequest,
+  demoEpisodeReleaseReviewResult,
+  type DemoEpisodeReleaseReviewRequest,
+  type DemoEpisodeReleaseReviewResult,
   demoEpisodeReleaseResult,
   type DemoEpisodeReleaseRequest,
   type DemoEpisodeReleaseResult,
@@ -1081,6 +1085,9 @@ export function createDemoSeriesMcpHandler(
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
+    reviewEpisodeRelease?: (
+      input: DemoEpisodeReleaseReviewRequest,
+    ) => Promise<DemoEpisodeReleaseReviewResult>;
     readEpisodeReleasePage?: (
       input: DemoEpisodeReleaseRequest,
     ) => Promise<DemoEpisodeReleaseResult>;
@@ -1807,6 +1814,30 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
+    const reviewEpisodeRelease = fixtureCapabilities?.reviewEpisodeRelease;
+    if (reviewEpisodeRelease)
+      server.registerTool(
+        "review_demo_episode_release",
+        {
+          description:
+            "Read a consultative recap of an explicitly shown fictional episode result. Use the same episode, session ID, candidate ID and opaque reviewRef from its page. Rejections, packs, uncertain scope and other accounts are refused. Never checks a native queue or starts any action.",
+          inputSchema: demoEpisodeReleaseReviewRequest,
+          outputSchema: demoEpisodeReleaseReviewResult,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await reviewEpisodeRelease(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
     const readEpisodeReleasePage = fixtureCapabilities?.readEpisodeReleasePage;
     if (readEpisodeReleasePage)
       server.registerTool(

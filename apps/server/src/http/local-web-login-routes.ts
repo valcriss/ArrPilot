@@ -1,5 +1,8 @@
 import {
   demoEpisodeReleaseRequest,
+  demoEpisodeReleaseReviewRequest,
+  type DemoEpisodeReleaseReviewRequest,
+  type DemoEpisodeReleaseReviewResult,
   type DemoEpisodeReleaseRequest,
   type DemoEpisodeReleaseResult,
 } from "../application/demo-episode-release-pages.js";
@@ -97,6 +100,7 @@ import {
 } from "@arrpilot/core";
 import {
   demoEpisodeReleasePagePath,
+  demoEpisodeReleaseReviewPath,
   demoReleasePagePath,
 } from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -681,6 +685,10 @@ export function createLocalWebLoginRoutes(
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
+    reviewEpisodeRelease?: (
+      userId: string,
+      input: DemoEpisodeReleaseReviewRequest,
+    ) => Promise<DemoEpisodeReleaseReviewResult>;
     readEpisodeReleasePage?: (
       userId: string,
       input: DemoEpisodeReleaseRequest,
@@ -756,6 +764,7 @@ export function createLocalWebLoginRoutes(
     readMonitoringUndo,
     monitoringSimulations,
     readEpisodeReleasePage,
+    reviewEpisodeRelease,
     readReleasePage,
     drafts,
     fixtureDraftPreview,
@@ -1190,6 +1199,29 @@ export function createLocalWebLoginRoutes(
         return feed === null
           ? reply(response, 409)
           : reply(response, 201, undefined, feed);
+      }
+      if (
+        reviewEpisodeRelease &&
+        request.url === demoEpisodeReleaseReviewPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          demoEpisodeReleaseReviewRequest,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await reviewEpisodeRelease(session.userId, body.value);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        return reply(response, 200, undefined, result);
       }
       if (
         readEpisodeReleasePage &&

@@ -1163,7 +1163,7 @@ async function serveFixture({
     const episodeReleasePages = createDemoEpisodeReleasePages(
       () => performance.now() + episodeReleaseClockOffset,
     );
-    async function readEpisodeReleasePage(userId, input) {
+    async function observeEpisodeRelease(userId, input) {
       const current = snapshot;
       const observerRevision =
         userId === observer.id ? observerAccessRevision : 0;
@@ -1259,8 +1259,20 @@ async function serveFixture({
               present ?? undefined,
             )
           : null;
-      return episodeReleasePages(userId, input, report);
+      return report;
     }
+    const readEpisodeReleasePage = async (userId, input) =>
+      episodeReleasePages(
+        userId,
+        input,
+        await observeEpisodeRelease(userId, input),
+      );
+    const reviewEpisodeRelease = async (userId, input) =>
+      episodeReleasePages.review(
+        userId,
+        input,
+        await observeEpisodeRelease(userId, input),
+      );
     let refreshing = false;
     const fixtureHealth = {
       async read(userId) {
@@ -1608,6 +1620,8 @@ async function serveFixture({
               ? {
                   readEpisodeReleasePage: (input) =>
                     readEpisodeReleasePage(userId, input),
+                  reviewEpisodeRelease: (input) =>
+                    reviewEpisodeRelease(userId, input),
                 }
               : {}),
             ...(!dualHttpsPublication &&
@@ -1793,7 +1807,9 @@ async function serveFixture({
       readMissingFilms,
       readMissingEpisodes,
       ...(compareCopies ? { readReleasePage } : {}),
-      ...(episodeCandidates ? { readEpisodeReleasePage } : {}),
+      ...(episodeCandidates
+        ? { readEpisodeReleasePage, reviewEpisodeRelease }
+        : {}),
       ...(calendar
         ? {
             readCalendar,

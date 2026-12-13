@@ -136,3 +136,16 @@ fichier rend la référence précédente indisponible. Un meilleur nombre
 n’annule pas un rejet de la fixture et ne garantit ni amélioration ni
 remplacement. Sur le second épisode de la fixture, des caractéristiques
 restent inconnues et sont affichées comme telles.
+
+Pour obtenir un récapitulatif sans lancer d’action, utiliser « Vérifier le
+résultat » sur une ligne de la comparaison. Le MCP expose le même aperçu
+via `review_demo_episode_release` : envoyer source, série, saison et
+épisode, avec `sessionId`, l’identifiant exact du candidat et son
+`reviewRef` reçu dans la page affichée. La référence opaque reste propre à
+cette session, à ce candidat et à ce compte, dépourvue de pouvoir d’écriture.
+
+L’aperçu relit les droits, la source, le candidat et le fichier présent.
+Une référence copiée d’une autre ligne, une correspondance trop large ou
+incertaine, ou un résultat rejeté ne permettent pas d’obtenir un avis
+compatible. L’aperçu compatible indique un éventuel risque de remplacement
+du fichier, mais ne vérifie pas la file native et ne lance rien.

@@ -1034,6 +1034,27 @@ export default {
   demoEpisodeFileScoreDelta: "Écart de score : {{title}}",
   demoEpisodeFileNoExactDifference:
     "Pas de comparaison chiffrée : le résultat ne vise pas cet épisode seul.",
+  demoEpisodeReviewButton: "Vérifier le résultat {{title}}",
+  demoEpisodeReviewTitle: "Récapitulatif du résultat fictif",
+  demoEpisodeReviewReady:
+    "{{title}} : compatible dans la simulation pour {{episode}} seul.",
+  demoEpisodeReviewNoAction:
+    "Aperçu de démonstration. La file native n’a pas été vérifiée et rien n’a été lancé.",
+  demoEpisodeReviewReplacement:
+    "Une amélioration réelle pourrait remplacer le fichier présent. Ce fichier n’a pas été modifié.",
+  "demoEpisodeReviewBlocked-rejected":
+    "Sélection refusée : résultat rejeté dans la simulation.",
+  "demoEpisodeReviewBlocked-scope-broader":
+    "Sélection refusée : le résultat couvre plus que l’épisode visé.",
+  "demoEpisodeReviewBlocked-scope-unknown":
+    "Sélection refusée : périmètre exact non confirmé.",
+  "demoEpisodeReviewBlocked-decision-unverified":
+    "Sélection refusée : compatibilité non confirmée.",
+  demoEpisodeReviewExpired:
+    "La référence a expiré. Rouvre la liste des résultats.",
+  demoEpisodeReviewUnavailable:
+    "Récapitulatif indisponible : la source, le résultat ou le fichier a changé.",
+  demoEpisodeReviewRestart: "Rouvrir les résultats",
   demoEpisodeReleaseComparison: "Comparer les résultats fictifs de cet épisode",
   demoEpisodeReleaseOpen: "Ouvrir la comparaison de cet épisode",
   demoEpisodeReleaseExpired:

@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 import {
   createDemoEpisodeReleasePages,
   demoEpisodeReleaseRequest,
+  demoEpisodeReleaseReviewRequest,
+  demoEpisodeReleaseReviewResult,
   demoEpisodeReleaseResult,
   projectDemoEpisodeReleaseSnapshot,
   observeDemoEpisodeReleaseFile,
@@ -393,5 +395,197 @@ describe("existing episode files", () => {
         getSnapshot({ ...file, nativeId: 99 }),
       ),
     ).toEqual(unavail);
+  });
+});
+
+describe("read-only selection of one displayed episode result", () => {
+  const request = demoEpisodeReleaseRequest.parse({
+    ...target,
+    filter: "all",
+    pageSize: 1,
+  });
+
+  it("only reviews an explicitly shown row with its own opaque reference", () => {
+    const read = createDemoEpisodeReleasePages(() => 0);
+    const input = snapshot();
+    const first = read("owner", request, input);
+    if (first.status !== "available" || !first.candidates[0])
+      throw new Error("Missing first page");
+    const { id, reviewRef } = first.candidates[0];
+    const review = demoEpisodeReleaseReviewRequest.parse({
+      ...target,
+      sessionId: first.sessionId,
+      candidateId: id,
+      reviewRef,
+    });
+    const good = read.review("owner", review, input);
+    expect(demoEpisodeReleaseReviewResult.safeParse(good).success).toBe(true);
+    expect(good).toMatchObject({
+      status: "review",
+      scope: "exact-episode",
+      effect: "none",
+      nativeQueue: "not-checked",
+      candidateId: id,
+      potentialReplacement: false,
+    });
+    expect(read.review("owner", review, input)).toEqual(good);
+    expect(
+      read("owner", { ...request, sessionId: first.sessionId }, input),
+    ).toEqual(first);
+    expect(read.review("observer", review, input)).toEqual(unavail);
+    expect(
+      read.review("owner", { ...review, source: "sonarr-east" }, input),
+    ).toEqual(unavail);
+    expect(read.review("owner", { ...review, episode: 3 }, input)).toEqual(
+      unavail,
+    );
+    expect(read.review("owner", { ...review, season: 2 }, input)).toEqual(
+      unavail,
+    );
+    expect(read.review("owner", { ...review, seriesId: 99 }, input)).toEqual(
+      unavail,
+    );
+    expect(
+      read.review("owner", { ...review, reviewRef: "x".repeat(32) }, input),
+    ).toEqual(unavail);
+    expect(
+      read.review("owner", { ...review, candidateId: "candidate-2" }, input),
+    ).toEqual(unavail);
+    for (const [page, reason] of [
+      [2, "rejected"],
+      [3, "scope-broader"],
+      [4, "scope-unknown"],
+    ] as const) {
+      const shown = read(
+        "owner",
+        { ...request, sessionId: first.sessionId, page },
+        input,
+      );
+      if (shown.status !== "available" || !shown.candidates[0])
+        throw new Error("Missing page");
+      expect(shown.candidates[0].reviewRef).not.toBe(reviewRef);
+      expect(
+        read.review(
+          "owner",
+          {
+            ...review,
+            candidateId: shown.candidates[0].id,
+            reviewRef: shown.candidates[0].reviewRef,
+          },
+          input,
+        ),
+      ).toEqual({ status: "blocked", reason });
+    }
+    const anotherFilter = read(
+      "owner",
+      { ...request, filter: "compatible" },
+      input,
+    );
+    if (anotherFilter.status !== "available")
+      throw new Error("Missing compatible page");
+    expect(
+      read.review(
+        "owner",
+        { ...review, sessionId: anotherFilter.sessionId },
+        input,
+      ),
+    ).toEqual(unavail);
+    expect(
+      demoEpisodeReleaseReviewRequest.safeParse({
+        ...review,
+        url: "https://example.invalid",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rechecks the episode, file and permission without treating unknown decisions as approved", () => {
+    const read = createDemoEpisodeReleasePages(() => 0);
+    const file = {
+      nativeId: 55,
+      view: {
+        resolution: 1080 as const,
+        sizeBytes: null,
+        customFormatScore: null,
+        cutoff: "unknown" as const,
+        qualityId: null,
+      },
+    };
+    const obs = projectDemoEpisodeReleaseSnapshot(
+      scope,
+      900023,
+      5,
+      evidence,
+      "same",
+      file,
+    );
+    if (!obs) throw new Error("Missing observation");
+    const first = read("owner", request, obs);
+    if (first.status !== "available" || !first.candidates[0])
+      throw new Error("Missing first page");
+    const payload = {
+      ...target,
+      sessionId: first.sessionId,
+      candidateId: first.candidates[0].id,
+      reviewRef: first.candidates[0].reviewRef,
+    };
+    expect(read.review("owner", payload, obs)).toMatchObject({
+      status: "review",
+      potentialReplacement: true,
+      existingFile: file.view,
+    });
+    expect(
+      read.review("owner", payload, {
+        ...obs,
+        existingFile: { ...file, nativeId: 56 },
+      }),
+    ).toEqual(unavail);
+    expect(read.review("owner", payload, obs)).toEqual(unavail);
+    const changed = projectDemoEpisodeReleaseSnapshot(
+      scope,
+      900023,
+      5,
+      evidence.map((row) =>
+        row.id === "candidate-1"
+          ? { ...row, decision: "unknown", reasons: null }
+          : row,
+      ),
+      "other",
+    );
+    if (!changed) throw new Error("Missing changed observation");
+    const now = read("owner", request, changed);
+    if (now.status !== "available" || !now.candidates[0])
+      throw new Error("Missing changed page");
+    const linked = {
+      ...payload,
+      sessionId: now.sessionId,
+      reviewRef: now.candidates[0].reviewRef,
+    };
+    expect(read.review("owner", linked, changed)).toEqual({
+      status: "blocked",
+      reason: "decision-unverified",
+    });
+    expect(read.review("owner", linked, null)).toEqual(unavail);
+    expect(read.review("owner", linked, changed)).toEqual(unavail);
+    expect(read.review("", linked, changed)).toEqual(unavail);
+  });
+
+  it("expires without revealing the result to another account", () => {
+    let now = 0;
+    const read = createDemoEpisodeReleasePages(() => now);
+    const input = snapshot();
+    const first = read("owner", request, input);
+    if (first.status !== "available" || !first.candidates[0])
+      throw new Error("Missing first page");
+    const payload = {
+      ...target,
+      sessionId: first.sessionId,
+      candidateId: first.candidates[0].id,
+      reviewRef: first.candidates[0].reviewRef,
+    };
+    now = demoCandidateTtlMs;
+    expect(read.review("observer", payload, input)).toEqual(unavail);
+    expect(read.review("owner", payload, input)).toEqual({ status: "expired" });
+    now += 5 * 60_000;
+    expect(read.review("owner", payload, input)).toEqual(unavail);
   });
 });
