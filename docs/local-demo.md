@@ -1131,3 +1131,24 @@ la base d’installation. Les événements survivent à la réouverture de la ba
 SQLite de recette ; l’arrêt du banc de test supprime les fichiers temporaires.
 Aucune opération n’est appliquée à Sonarr ou Radarr et aucune recherche,
 règle active ou annulation réelle n’est lancée.
+
+### Catalogue jetable pour une collection de films
+
+Le test de recette HTTPS du serveur utilise une base SQLite jetable pour
+parcourir l’ajout d’un lot fictif sans écrire dans Radarr. Après choix du profil
+et du dossier exacts, la session Web valide séparément l’enregistrement.
+La fiche de collection sépare les films enregistrés en recette des présences
+réellement observées sur la source. Une fois la base rouverte, le même compte
+retrouve les films en recette via le Web et le MCP, dont l’autorisation reste
+en lecture seule. Un doublon de recette refuse l’inscription du lot sans le modifier.
+Un changement de droits, de source ou de disponibilité est revérifié avant
+l’écriture locale ; les films futurs ou non vérifiables ne sont pas inscrits.
+
+Ce stockage n’est activé que par le banc de test. Il ne contient pas de clé
+Arr et n’est pas monté dans le serveur normal. Aucun appel de modification,
+recherche de fichiers ou téléchargement n’est envoyé à la source Arr.
+
+```sh
+pnpm --filter @arrpilot/server build
+pnpm --filter @arrpilot/server test:arr-tls
+```

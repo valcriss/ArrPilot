@@ -191,9 +191,20 @@ const disposableTitleCopy = {
     collectionConfirm: "Je confirme la simulation de ce lot",
     collectionSimulate: "Simuler la préparation",
     collectionSimulated: "Simulation terminée. Aucun film n’a été ajouté.",
+    collectionRecord: "Inscrire dans le catalogue de recette",
+    collectionRecorded:
+      "Catalogue de recette mis à jour. Aucun film ajouté dans Radarr.",
+    collectionRecordConfirm:
+      "Je confirme ce lot pour le catalogue de recette uniquement",
+    collectionRehearsal: "Catalogue de recette",
+    collectionRehearsalEmpty:
+      "Aucun film de cette collection enregistré en recette.",
 
     collectionNote: "Aucun film ajouté et aucune surveillance activée.",
     collectionStates: {
+      "rehearsal-duplicate":
+        "Un film de ce lot figure déjà dans le catalogue de recette. Aucun film ajouté.",
+      "rehearsal-unavailable": "Catalogue de recette indisponible.",
       "review-stale":
         "Le lot ou sa destination a changé. Vérifie à nouveau la sélection.",
       "destination-unavailable":
@@ -298,10 +309,21 @@ const disposableTitleCopy = {
     collectionConfirm: "Confirm this batch simulation",
     collectionSimulate: "Simulate preparation",
     collectionSimulated: "Simulation complete. No movie has been added.",
+    collectionRecord: "Record in rehearsal catalogue",
+    collectionRecorded:
+      "Rehearsal catalogue updated. No movie added in Radarr.",
+    collectionRecordConfirm:
+      "Confirm this batch for the rehearsal catalogue only",
+    collectionRehearsal: "Rehearsal catalogue",
+    collectionRehearsalEmpty:
+      "No films from this collection have been recorded in rehearsal.",
 
     collectionNote:
       "No film has been added and monitoring has not been enabled.",
     collectionStates: {
+      "rehearsal-duplicate":
+        "A film in this batch already exists in the rehearsal catalogue. No film added.",
+      "rehearsal-unavailable": "Rehearsal catalogue unavailable.",
       "review-stale":
         "The batch or destination changed. Review the selection again.",
       "destination-unavailable":
@@ -1701,7 +1723,9 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     async function read(data, pending) {
       status.textContent = copy.loading;
       try {
-        const response = await request("movieCollection", data);
+        const operation = data.preparation?.stage === "record"
+          ? "movieCollectionRecord" : "movieCollection";
+        const response = await request(operation, data);
         if (!active() || pending !== version) return null;
         if (!response.ok) throw new Error();
         const report = await response.json();
@@ -1736,6 +1760,33 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
         const warning = document.createElement("p");
         warning.textContent = cat.collectionPartial;
         result.append(warning);
+      }
+      const availableForRecording = Array.isArray(report.rehearsal);
+      const rehearsalPanel = document.createElement("section");
+      const rehearsalFilms = availableForRecording ? [...report.rehearsal] : [];
+      function drawRehearsal() {
+        if (!availableForRecording) return;
+        const heading = document.createElement("h6");
+        heading.textContent = cat.collectionRehearsal;
+        rehearsalPanel.replaceChildren(heading);
+        if (!rehearsalFilms.length) {
+          const note = document.createElement("p");
+          note.textContent = cat.collectionRehearsalEmpty;
+          rehearsalPanel.append(note);
+          return;
+        }
+        const entries = document.createElement("ul");
+        for (const film of rehearsalFilms) {
+          const item = document.createElement("li");
+          item.textContent = film.title + " · " + film.profile.name + " · " + film.folder.path;
+          entries.append(item);
+        }
+        rehearsalPanel.append(entries);
+      }
+      if (availableForRecording) {
+        rehearsalPanel.setAttribute("aria-label", cat.collectionRehearsal);
+        drawRehearsal();
+        result.append(rehearsalPanel);
       }
       const list = document.createElement("ul");
       const fields = [];
@@ -1877,10 +1928,10 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
           const confirm = document.createElement("input");
           confirm.type = "checkbox";
           const caption = document.createElement("label");
-          caption.append(confirm, " " + cat.collectionConfirm);
+          caption.append(confirm, " " + (availableForRecording ? cat.collectionRecordConfirm : cat.collectionConfirm));
           const simulate = document.createElement("button");
           simulate.type = "button";
-          simulate.textContent = cat.collectionSimulate;
+          simulate.textContent = availableForRecording ? cat.collectionRecord : cat.collectionSimulate;
           simulate.disabled = true;
           confirm.addEventListener("change", () => { simulate.disabled = !confirm.checked; });
           simulate.addEventListener("click", async () => {
@@ -1890,18 +1941,23 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
             confirm.disabled = true;
             simulate.disabled = true;
             const simulated = await perform({ ...payload, preparation: {
-              stage: "simulate", ...values, confirmed: true, proof: checked.proof,
+              stage: availableForRecording ? "record" : "simulate", ...values, confirmed: true, proof: checked.proof,
             } });
             busy = false;
             syncDestination();
             if (!activeView() || !simulate.isConnected) return;
-            if (simulated?.state !== "collection-simulated") {
+            const expected = availableForRecording ? "collection-recorded" : "collection-simulated";
+            if (simulated?.state !== expected) {
               showState(simulated);
               final.replaceChildren();
               return;
             }
             drawSelected(outcome, simulated.selected);
-            summary.textContent = cat.collectionSimulated;
+            if (availableForRecording) {
+              rehearsalFilms.push(...simulated.rehearsal);
+              drawRehearsal();
+            }
+            summary.textContent = availableForRecording ? cat.collectionRecorded : cat.collectionSimulated;
             final.replaceChildren(summary);
           });
           final.append(summary, caption, simulate);
