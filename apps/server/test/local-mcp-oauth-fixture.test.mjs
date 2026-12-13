@@ -1,3 +1,4 @@
+import { openLocalOAuthGrantsFixture } from "./local-oauth-grants-storage.mjs";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import assert from "node:assert/strict";
@@ -374,7 +375,8 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     const current = await lease.readArrReadScope(id);
     return current === null ? null : new Set(current);
   };
-  const consents = createLocalFixtureOAuthGrants(scoped);
+  const durable = openLocalOAuthGrantsFixture((dispose) => t.after(dispose));
+  const consents = createLocalFixtureOAuthGrants(scoped, durable.store);
   const pending = createLocalFixtureConsentRequests({ readScope: scoped });
   const handles = new Map();
   let web;
@@ -887,6 +889,16 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   const ownA = await webGrants(accountId);
   const ownB = await webGrants(secondAccountId);
   const publicId = ownA.grants[0].id;
+  durable.close();
+  const unavailable = await fetch(manage, {
+    headers: { cookie: "arrpilot-dev-session=" + webTokens.get(accountId) },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(unavailable.status, 503);
+  assert.equal((await send("tools/call", token, args)).status, 500);
+  durable.reopen();
+  assert.deepEqual((await webGrants(accountId)).grants, ownA.grants);
+  assert.deepEqual(await read(client), expectedA);
   assert.deepEqual(
     ownA.grants.map(({ client, scope, sources }) => ({
       client,
@@ -926,6 +938,9 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   };
   assert.equal(await read(client), undefined);
   assert.equal(removalStatus, 204);
+  const stillIssued = await provider.AccessToken.find(token);
+  assert.ok(stillIssued?.isValid);
+  durable.reopen();
   assert.deepEqual((await webGrants(accountId)).grants, []);
   assert.deepEqual((await webGrants(secondAccountId)).grants, ownB.grants);
   assert.equal((await revoke(accountId, publicId, ownA.csrf)).status, 404);

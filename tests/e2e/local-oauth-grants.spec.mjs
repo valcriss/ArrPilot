@@ -6,13 +6,13 @@ import { expect, test } from "@playwright/test";
 
 const script = "apps/server/test/local-demo-harness.mjs";
 
-test("the local Web separates approval, denial and revocation by account", async ({
+test("the local Web keeps grant lists and selective revocation after SQLite reopens", async ({
   page,
   browser,
   request,
 }) => {
-  const child = spawn(process.execPath, [script, "--oauth-grants"], {
-    stdio: ["ignore", "pipe", "ignore"],
+  const child = spawn(process.execPath, [script, "--oauth-grants-storage"], {
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
   });
   const reader = createInterface({ input: child.stdout });
   let other;
@@ -66,6 +66,16 @@ test("the local Web separates approval, denial and revocation by account", async
           globalThis.document.documentElement.clientWidth,
       );
     expect(await widthFits()).toBe(true);
+    async function reopen() {
+      const completed = once(child, "message");
+      child.send("reopen-fixture-oauth-store");
+      expect((await completed)[0]).toBe("fixture-oauth-store-reopened");
+    }
+    const before = await (await page.request.get(endpoint)).json();
+    await reopen();
+    expect((await (await page.request.get(endpoint)).json()).grants).toEqual(
+      before.grants,
+    );
     const revoke = panel.getByRole("button", {
       name: "Retirer l’autorisation",
     });
@@ -76,6 +86,7 @@ test("the local Web separates approval, denial and revocation by account", async
     await panel.getByRole("button", { name: "Confirmer le retrait" }).click();
     await expect(panel.getByRole("status")).toHaveText("Autorisation retirée.");
     await expect(panel).toContainText("Aucune autorisation de démo.");
+    await reopen();
     await page.reload();
     await page
       .getByRole("button", { name: "Connexion MCP", exact: true })

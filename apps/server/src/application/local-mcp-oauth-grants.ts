@@ -8,27 +8,80 @@ export type LocalFixtureGrantRow = Readonly<{
   scope: "library:read";
   sources: readonly string[];
 }>;
-
-type ConsentEntry = {
+export type LocalFixtureStoredGrant = Readonly<{
   publicId: string;
   client: string;
-  consent: LocalFixtureReadConsent | null;
-};
+  consent: LocalFixtureReadConsent;
+}>;
+export type LocalFixtureOAuthGrantStore = Readonly<{
+  add: (record: LocalFixtureStoredGrant) => void;
+  read: (id: string) => LocalFixtureReadConsent | null;
+  list: (accountId: string) => readonly Readonly<{
+    publicId: string;
+    client: string;
+    sources: readonly string[];
+  }>[];
+  revoke: (accountId: string, publicId: string) => boolean;
+}>;
 
-/** In-memory grants for an explicitly enabled local test harness only.
+function createMemoryStore(): LocalFixtureOAuthGrantStore {
+  const grants = new Map<
+    string,
+    { record: LocalFixtureStoredGrant; revoked: boolean }
+  >();
+  return {
+    add(record) {
+      if (grants.size >= 64 || grants.has(record.consent.id))
+        throw new Error("Duplicate or too many fixture grants");
+      grants.set(record.consent.id, { record, revoked: false });
+    },
+    read(id) {
+      const row = grants.get(id);
+      return row && !row.revoked ? row.record.consent : null;
+    },
+    list(accountId) {
+      return [...grants.values()].flatMap(({ record, revoked }) =>
+        !revoked && record.consent.accountId === accountId
+          ? [
+              {
+                publicId: record.publicId,
+                client: record.client,
+                sources: record.consent.sources,
+              },
+            ]
+          : [],
+      );
+    },
+    revoke(accountId, publicId) {
+      for (const row of grants.values()) {
+        if (
+          !row.revoked &&
+          row.record.publicId === publicId &&
+          row.record.consent.accountId === accountId
+        ) {
+          row.revoked = true;
+          return true;
+        }
+      }
+      return false;
+    },
+  };
+}
+
+/** Grants for an explicitly enabled local test harness only.
  * Public management handles are never token, session or provider grant IDs. */
 export function createLocalFixtureOAuthGrants(
   getScope: (accountId: string) => Promise<ReadonlySet<string> | null>,
+  store: LocalFixtureOAuthGrantStore = createMemoryStore(),
 ) {
-  const grants = new Map<string, ConsentEntry>();
-
   function add(consent: LocalFixtureReadConsent, client: string): void {
     if (
-      grants.size >= 64 ||
-      grants.has(consent.id) ||
       !consent.id ||
+      consent.id.length > 128 ||
       !consent.accountId ||
+      consent.accountId.length > 128 ||
       !consent.clientId ||
+      consent.clientId.length > 128 ||
       !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(client) ||
       !consent.sources.length ||
       consent.sources.length > 32 ||
@@ -36,7 +89,7 @@ export function createLocalFixtureOAuthGrants(
       new Set(consent.sources).size !== consent.sources.length
     )
       throw new Error("Invalid local fixture consent");
-    grants.set(consent.id, {
+    store.add({
       publicId: randomBytes(16).toString("hex"),
       client,
       consent: Object.freeze({
@@ -51,38 +104,18 @@ export function createLocalFixtureOAuthGrants(
   ): Promise<LocalFixtureGrantRow[] | null> {
     const current = await getScope(accountId);
     if (current === null) return null;
-    return [...grants.values()].flatMap(({ publicId, client, consent }) =>
-      consent?.accountId === accountId
-        ? [
-            {
-              id: publicId,
-              client,
-              scope: "library:read" as const,
-              sources: consent.sources.filter((id) => current.has(id)).sort(),
-            },
-          ]
-        : [],
-    );
+    return store.list(accountId).map(({ publicId, client, sources }) => ({
+      id: publicId,
+      client,
+      scope: "library:read",
+      sources: sources.filter((id) => current.has(id)).sort(),
+    }));
   }
 
   function revoke(accountId: string, publicId: string): boolean {
-    if (!/^[a-f0-9]{32}$/u.test(publicId)) return false;
-    for (const entry of grants.values()) {
-      if (
-        entry.publicId === publicId &&
-        entry.consent?.accountId === accountId
-      ) {
-        entry.consent = null;
-        return true;
-      }
-    }
-    return false;
+    return (
+      /^[a-f0-9]{32}$/u.test(publicId) && store.revoke(accountId, publicId)
+    );
   }
-
-  return {
-    add,
-    list,
-    revoke,
-    read: (id: string) => grants.get(id)?.consent ?? null,
-  };
+  return { add, list, revoke, read: store.read };
 }
