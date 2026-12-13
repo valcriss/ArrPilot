@@ -47,6 +47,17 @@ function model() {
           ARRPILOT_PORT: "8080",
         },
       },
+      operator: {
+        ...JSON.parse(JSON.stringify(security)),
+        image: "arrpilot-local:smoke",
+        profiles: ["operator"],
+        entrypoint: ["node", "/app/apps/server/dist/local-admin.js"],
+        command: ["--help"],
+        logging: { driver: "none" },
+        environment: {
+          ARRPILOT_DATABASE_FILE: "/var/lib/arrpilot/data/arrpilot.sqlite",
+        },
+      },
       "first-run": {
         ...JSON.parse(JSON.stringify(security)),
         image: "arrpilot-local:init",
@@ -76,9 +87,11 @@ test("recognizes an isolated plan without asserting deployment readiness", () =>
   assert.deepEqual(reviewInstallationCompose(data), expected);
   data.services.server.image =
     "ghcr.io/valcriss/arrpilot@sha256:" + "1".repeat(64);
+  data.services.operator.image = data.services.server.image;
   assert.deepEqual(reviewInstallationCompose(data), expected);
   const localRegistry = model();
   localRegistry.services.server.image = "example.invalid:5000/arrpilot:1.2.3";
+  localRegistry.services.operator.image = localRegistry.services.server.image;
   assert.deepEqual(reviewInstallationCompose(localRegistry), expected);
 });
 
@@ -142,6 +155,19 @@ test("rejects interpreted environment, mutable references, shared storage, exter
       "isolation",
       (data) => {
         data.services.server.pull_policy = "always";
+      },
+    ],
+    [
+      "isolation",
+      (data) => {
+        data.services.operator.logging.driver = "json-file";
+      },
+    ],
+    [
+      "settings",
+      (data) => {
+        data.services.operator.environment.ARRPILOT_ENCRYPTION_KEY_FILE =
+          "/must/not/be/preconfigured";
       },
     ],
     [

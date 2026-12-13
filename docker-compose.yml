@@ -36,5 +36,16 @@ services:
     image: "${ARRPILOT_INSTALL_INIT_IMAGE:?Select the already loaded initializer image with an exact tag or digest}"
     profiles: [maintenance]
 
+  operator:
+    <<: *isolated-installation
+    image: "${ARRPILOT_INSTALL_SERVER_IMAGE:?Select the already loaded runtime image with an exact tag or digest}"
+    profiles: [operator]
+    entrypoint: ["node", "/app/apps/server/dist/local-admin.js"]
+    command: ["--help"]
+    logging:
+      driver: "none"
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+
 volumes:
   installation-data: {}

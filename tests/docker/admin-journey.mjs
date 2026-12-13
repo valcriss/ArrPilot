@@ -1032,6 +1032,10 @@ async function login({ kitRead = false } = {}) {
 }
 
 switch (process.env.ARRPILOT_SMOKE_ADMIN_PHASE) {
+  case "prepare-operator-fixture":
+    await mkdir(sandbox, { mode: 0o700 });
+    await writeSecret(keyFile, randomBytes(32).toString("hex"));
+    break;
   case "bootstrap":
     await bootstrap();
     break;

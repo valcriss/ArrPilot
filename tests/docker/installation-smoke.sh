@@ -3,6 +3,7 @@ set -euo pipefail
 
 runtime=${1:-arrpilot-local:smoke}
 initializer=${2:-arrpilot-local:init}
+mode=${3:-recreation}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
 unset ARRPILOT_INSTALL_SERVER_IMAGE ARRPILOT_INSTALL_INIT_IMAGE ARRPILOT_INSTALL_INTERNAL_PORT
@@ -43,7 +44,7 @@ printf 'ARRPILOT_INSTALL_SERVER_IMAGE=%s\nARRPILOT_INSTALL_INIT_IMAGE=%s\nARRPIL
   "$runtime" "$initializer" "$port" > "$env_file"
 base=(docker compose --project-name "$project" -f "$root/docker-compose.yml")
 compose=("${base[@]}" --env-file "$env_file")
-profiles=(--profile preflight --profile maintenance)
+profiles=(--profile preflight --profile maintenance --profile operator)
 review() {
   node "$root/docker/installation-preflight.mjs" "$1"
 }
@@ -111,19 +112,6 @@ init_db() {
   "${compose[@]}" --profile maintenance run --rm -T --no-deps --pull never first-run
 }
 
-start
-first=$(server_id)
-test -n "$first"
-runtime_isolated "$first"
-probe --env ARRPILOT_SMOKE_EMPTY=1
-stop "$first"
-
-test "$(init_db)" = initialized
-"${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
-  --env "ARRPILOT_SMOKE_EXPECT_PORT=$port" --env ARRPILOT_SMOKE_SET_PREFERENCE=1 \
-  --workdir /app/apps/server --entrypoint node server --input-type=module < "$here/probe.mjs"
-test "$(init_db)" = already-initialized
-
 # These one-off tests run only with the normal process stopped. The same
 # initialized volume and an independently generated test key reach each phase.
 admin_journey() {
@@ -147,6 +135,40 @@ doctor_status() {
   fi
 }
 key_env=(--env ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture)
+if [[ "$mode" == operator ]]; then
+  test "$(init_db)" = initialized
+  "${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
+    --env "ARRPILOT_SMOKE_EXPECT_PORT=$port" --env ARRPILOT_SMOKE_SET_PREFERENCE=1 \
+    --workdir /app/apps/server --entrypoint node server --input-type=module < "$here/probe.mjs"
+  doctor_status missing unchecked not-configured
+  admin_journey prepare-operator-fixture
+  ARRPILOT_FIXTURE_OPERATOR_NAME="${project}-operator-fixture" \
+    python3 "$here/operator-terminal-smoke.py" compose "${compose[@]}"
+  doctor_status configured confirmed readable-format "${key_env[@]}"
+  start
+  installed=$(server_id)
+  runtime_isolated "$installed"
+  # This operator-only fixture intentionally keeps its independent synthetic
+  # file until the trap removes the entire fresh test volume.
+  probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1
+  stop "$installed"
+  exit 0
+fi
+test "$mode" = recreation
+
+start
+first=$(server_id)
+test -n "$first"
+runtime_isolated "$first"
+probe --env ARRPILOT_SMOKE_EMPTY=1
+stop "$first"
+
+test "$(init_db)" = initialized
+"${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
+  --env "ARRPILOT_SMOKE_EXPECT_PORT=$port" --env ARRPILOT_SMOKE_SET_PREFERENCE=1 \
+  --workdir /app/apps/server --entrypoint node server --input-type=module < "$here/probe.mjs"
+test "$(init_db)" = already-initialized
+
 doctor_status missing unchecked not-configured
 admin_journey bootstrap
 doctor_status configured missing readable-format "${key_env[@]}"
@@ -169,3 +191,5 @@ runtime_isolated "$recreated"
 probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_PRIVATE_LOGIN=1
 stop "$recreated"
 echo "The installation Compose preserved its first administrator through recreation and verified a fresh private two-factor login without ingress."
+
+bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator

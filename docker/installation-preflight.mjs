@@ -68,7 +68,7 @@ function dedicatedVolume(service) {
   );
 }
 
-function isolation(service) {
+function isolation(service, operator = false) {
   if (!record(service)) return false;
   return (
     service.network_mode === "none" &&
@@ -81,12 +81,20 @@ function isolation(service) {
     same(service.security_opt, ["no-new-privileges:true"]) &&
     same(service.tmpfs, ["/tmp:rw,noexec,nosuid,nodev,size=64m"]) &&
     ["1m0s", "1m", "60s"].includes(service.stop_grace_period) &&
-    service.logging?.driver === "json-file" &&
-    service.logging?.options?.["max-size"] === "10m" &&
-    service.logging?.options?.["max-file"] === "5" &&
     names(service).every((key) => serviceFields.has(key)) &&
-    absent(service.entrypoint) &&
-    absent(service.command)
+    (operator
+      ? service.logging?.driver === "none" &&
+        absent(service.logging.options) &&
+        same(service.entrypoint, [
+          "node",
+          "/app/apps/server/dist/local-admin.js",
+        ]) &&
+        same(service.command, ["--help"])
+      : service.logging?.driver === "json-file" &&
+        service.logging?.options?.["max-size"] === "10m" &&
+        service.logging?.options?.["max-file"] === "5" &&
+        absent(service.entrypoint) &&
+        absent(service.command))
   );
 }
 
@@ -94,6 +102,7 @@ export function reviewInstallationCompose(model) {
   const project = model?.name;
   const server = model?.services?.server;
   const init = model?.services?.["first-run"];
+  const operator = model?.services?.operator;
   const port = server?.environment?.ARRPILOT_PORT;
   const volume = model?.volumes?.["installation-data"];
   const checks = {
@@ -101,16 +110,19 @@ export function reviewInstallationCompose(model) {
       typeof project === "string" &&
       /^[a-z0-9][a-z0-9_-]{0,62}$/u.test(project),
     services:
-      same(names(model?.services), ["first-run", "server"]) &&
+      same(names(model?.services), ["first-run", "operator", "server"]) &&
       same(server?.profiles, ["preflight"]) &&
-      same(init?.profiles, ["maintenance"]),
+      same(init?.profiles, ["maintenance"]) &&
+      same(operator?.profiles, ["operator"]),
     images:
       pinnedImage(server?.image) &&
       pinnedImage(init?.image) &&
-      server.image !== init.image,
+      server.image !== init.image &&
+      operator?.image === server.image,
     isolation:
       isolation(server) &&
       isolation(init) &&
+      isolation(operator, true) &&
       ["networks", "secrets", "configs"].every((key) => absent(model?.[key])),
     volume:
       same(names(model?.volumes), ["installation-data"]) &&
@@ -123,7 +135,8 @@ export function reviewInstallationCompose(model) {
       (!volume.driver || volume.driver === "local") &&
       absent(volume.driver_opts) &&
       dedicatedVolume(server) &&
-      dedicatedVolume(init),
+      dedicatedVolume(init) &&
+      dedicatedVolume(operator),
     settings:
       same(names(server?.environment), [
         "ARRPILOT_DATABASE_FILE",
@@ -135,7 +148,10 @@ export function reviewInstallationCompose(model) {
       /^\d{1,5}$/u.test(port) &&
       Number(port) >= 1 &&
       Number(port) <= 65535 &&
-      absent(init?.environment),
+      absent(init?.environment) &&
+      same(names(operator?.environment), ["ARRPILOT_DATABASE_FILE"]) &&
+      operator.environment.ARRPILOT_DATABASE_FILE ===
+        server.environment.ARRPILOT_DATABASE_FILE,
   };
   return {
     status: Object.values(checks).every(Boolean)
