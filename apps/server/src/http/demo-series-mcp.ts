@@ -1,4 +1,8 @@
 import {
+  fixtureSourceReferencesSchema,
+  type FixtureSourceReferences,
+} from "../application/arr-default-references.js";
+import {
   demoMonitoringHistoryOutput,
   demoMonitoringUndoInput,
   demoMonitoringUndoOutput,
@@ -790,6 +794,10 @@ export function createDemoSeriesMcpHandler(
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
+    readFixtureReferences?: (
+      source: string,
+    ) =>
+      FixtureSourceReferences | null | Promise<FixtureSourceReferences | null>;
     readMonitoringHistory?: () => Promise<DemoMonitoringHistory | null>;
     readMonitoringUndo?: (
       request: DemoMonitoringUndoRequest,
@@ -880,6 +888,36 @@ export function createDemoSeriesMcpHandler(
           return {
             content: [{ type: "text", text: JSON.stringify(snapshot) }],
             structuredContent: snapshot,
+          };
+        },
+      );
+    }
+    const readFixtureReferences = fixtureCapabilities?.readFixtureReferences;
+    if (readFixtureReferences) {
+      server.registerTool(
+        "read_demo_source_destination_references",
+        {
+          description:
+            "Read quality profiles and root folders for one exact authorized HTTPS test source. Empty and unavailable are different. No changes.",
+          inputSchema: z.strictObject({
+            source: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u),
+          }),
+          outputSchema: fixtureSourceReferencesSchema,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ source }) => {
+          const report = fixtureSourceReferencesSchema.safeParse(
+            await readFixtureReferences(source),
+          );
+          if (!report.success || report.data.source !== source)
+            return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(report.data) }],
+            structuredContent: report.data,
           };
         },
       );

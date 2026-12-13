@@ -1,3 +1,8 @@
+import {
+  fixtureReferencesSchema,
+  type FixtureReferences,
+  type FixtureSourceReferences,
+} from "./arr-default-references.js";
 import { randomUUID } from "node:crypto";
 import {
   demoSourceIdPattern,
@@ -46,6 +51,7 @@ export function createIsolatedArrPublication({
   readBinding,
   readValidatedBinding,
   readFixture,
+  readFixtureReferences,
 }: {
   owner: string;
   viewer: string;
@@ -57,6 +63,7 @@ export function createIsolatedArrPublication({
   readBinding: () => Promise<string | null>;
   readValidatedBinding: () => Promise<string | null>;
   readFixture: (permit: Permit) => Promise<DemoLibraryResult | null>;
+  readFixtureReferences?: (permit: Permit) => Promise<FixtureReferences | null>;
 }) {
   if (
     !owner ||
@@ -77,6 +84,28 @@ export function createIsolatedArrPublication({
       published: record.entry !== null,
       viewerAllowed: record.entry?.viewerAllowed ?? false,
     } as const;
+  }
+
+  async function preparePublishedRead(subject: string, signal: AbortSignal) {
+    if (subject !== owner && subject !== viewer) return null;
+    const original = await store.read();
+    if (original.entry === null) return null;
+    const { binding, viewerAllowed } = original.entry;
+    if (subject === viewer && !viewerAllowed) return null;
+    const stillAllowed = async () => {
+      const allowed =
+        subject === owner
+          ? await mayManage(subject)
+          : await canObserve(subject);
+      if (!allowed || (await readBinding()) !== binding) return false;
+      const current = await store.read();
+      return current.generation === original.generation;
+    };
+    const canContinue = async () =>
+      !signal.aborted && (await stillAllowed()) && !signal.aborted;
+    return (await stillAllowed())
+      ? { signal, canContinue, stillAllowed }
+      : null;
   }
 
   return {
@@ -141,29 +170,14 @@ export function createIsolatedArrPublication({
       }
     },
     async read(subject: string): Promise<DemoLibraryResult | null> {
-      if (subject !== owner && subject !== viewer) return hidden();
       const signal = AbortSignal.timeout(3000);
       try {
-        const original = await store.read();
-        if (original.entry === null) return hidden();
-        const { binding, viewerAllowed } = original.entry;
-        if (subject === viewer && !viewerAllowed) return hidden();
-        const stillAllowed = async () => {
-          const allowed =
-            subject === owner
-              ? await mayManage(subject)
-              : await canObserve(subject);
-          if (!allowed || (await readBinding()) !== binding) return false;
-          const current = await store.read();
-          return current.generation === original.generation;
-        };
-        const canContinue = async () =>
-          !signal.aborted && (await stillAllowed()) && !signal.aborted;
-        if (!(await stillAllowed())) return hidden();
+        const permit = await preparePublishedRead(subject, signal);
+        if (!permit) return hidden();
         const observed = signal.aborted
           ? null
-          : await readFixture({ signal, canContinue }).catch(() => null);
-        if (!(await stillAllowed())) return hidden();
+          : await readFixture(permit).catch(() => null);
+        if (!(await permit.stillAllowed())) return hidden();
         const library = signal.aborted ? null : readDemoLibraryResult(observed);
         const exact = library?.sources.find(
           (source) => source.id === sourceId && source.kind === kind,
@@ -171,6 +185,23 @@ export function createIsolatedArrPublication({
         return {
           sources: [exact ?? { id: sourceId, kind, status: "unavailable" }],
         };
+      } catch {
+        return null;
+      }
+    },
+    async readReferences(
+      subject: string,
+    ): Promise<FixtureSourceReferences | null> {
+      if (!readFixtureReferences) return null;
+      const signal = AbortSignal.timeout(3000);
+      try {
+        const permit = await preparePublishedRead(subject, signal);
+        if (!permit || signal.aborted) return null;
+        const observed = await readFixtureReferences(permit);
+        if (!(await permit.canContinue())) return null;
+        const report = fixtureReferencesSchema.safeParse(observed);
+        if (!report.success) return null;
+        return { source: sourceId, kind, ...report.data };
       } catch {
         return null;
       }

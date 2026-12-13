@@ -495,6 +495,13 @@ async function serveFixture({
         observer.id,
       ]);
       fixtureEpochs.set(draftId, 0);
+      const exactFixture = fixture?.bind(draftId);
+      const generation = () =>
+        [
+          database.store.read().generation,
+          fixtureEpochs.get(draftId),
+          fixture?.revision() ?? 0,
+        ].join(":");
       const publication = createIsolatedArrPublication({
         owner: admin.id,
         viewer: observer.id,
@@ -509,6 +516,7 @@ async function serveFixture({
         readValidatedBinding: () =>
           preview.publication.readValidatedBinding(admin.id),
         readFixture: preview.publication.readFixture,
+        readFixtureReferences: exactFixture?.readReferences,
       });
       return {
         draftId,
@@ -516,12 +524,20 @@ async function serveFixture({
         kind,
         database,
         publication,
-        generation: () =>
-          [
-            database.store.read().generation,
-            fixtureEpochs.get(draftId),
-            fixture?.revision() ?? 0,
-          ].join(":"),
+        generation,
+        ...(exactFixture && dualHttpsPublication
+          ? {
+              readReferences: async (subject) => {
+                try {
+                  const before = generation();
+                  const report = await publication.readReferences(subject);
+                  return before === generation() ? report : null;
+                } catch {
+                  return null;
+                }
+              },
+            }
+          : {}),
         validate: (actor) => preview.validate(actor, draftId),
         read: (actor) => preview.read(actor, draftId),
       };
@@ -1131,6 +1147,20 @@ async function serveFixture({
         if (httpsFixture && message === "count-fixture-https-reads") {
           process.send(httpsFixture.countReads());
         }
+        for (const scenario of [
+          "normal",
+          "roots-empty",
+          "profiles-refused",
+          "roots-refused",
+        ]) {
+          if (
+            radarrFixture &&
+            message === "fixture-radarr-references-" + scenario
+          ) {
+            radarrFixture.setReferenceScenario(scenario);
+            process.send("fixture-radarr-references-ready");
+          }
+        }
         if (radarrFixture && message === "distrust-fixture-radarr") {
           radarrFixture.setTrust(false);
           process.send("fixture-radarr-distrusted");
@@ -1262,6 +1292,14 @@ async function serveFixture({
                       ? current.library
                       : null;
                   },
+                }
+              : {}),
+            ...(dualHttpsPublication
+              ? {
+                  readFixtureReferences: (source) =>
+                    members
+                      .find((member) => member.sourceId === source)
+                      ?.readReferences?.(userId) ?? null,
                 }
               : {}),
             readMonitoringHistory: () => access.monitoringHistoryFor(userId),

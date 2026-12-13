@@ -919,3 +919,10 @@ sont visibles en lecture seule depuis le Web et le MCP local avec les mêmes
 droits. Un refus de certificat rend la source concernée indisponible sans
 masquer l’autre et sans transférer de clé. Le banc utilise des certificats,
 clés, ports et bases de test séparés. Rien n’est écrit dans Sonarr ou Radarr.
+
+Après avoir ajouté chaque brouillon HTTPS, **Lire les profils et les dossiers**
+affiche ses références de destination sans modifier les réglages. Le MCP local
+les lit avec `read_demo_source_destination_references` et l’identifiant exact,
+par exemple `radarr-draft-fixture`. Un observateur non autorisé ne reçoit
+aucune référence. Chaque liste distingue une réponse vide d’une lecture
+indisponible ; les références de l’autre source ne servent jamais de secours.

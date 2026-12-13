@@ -1,3 +1,7 @@
+import {
+  fixtureSourceReferencesSchema,
+  type FixtureSourceReferences,
+} from "../application/arr-default-references.js";
 import type { createIsolatedArrPublication } from "../application/isolated-arr-publication.js";
 import {
   demoInstallationDiagnosticsPath,
@@ -374,6 +378,7 @@ type FixtureDraftPreview = Readonly<{
 
 type FixtureDraftMember = FixtureDraftPreview & {
   publication: FixtureDraftPublication;
+  readReferences?: (userId: string) => Promise<FixtureSourceReferences | null>;
 };
 
 export function createLocalWebLoginRoutes(
@@ -568,6 +573,11 @@ export function createLocalWebLoginRoutes(
   const memberPreviews = new Map<string, FixtureDraftPreview>();
   const memberPublications = new Map<string, FixtureDraftPublication>();
   const memberIds = new Set<string>();
+  const memberReferences = new Map<
+    string,
+    NonNullable<FixtureDraftMember["readReferences"]>
+  >();
+  const referenceMemberIds: string[] = [];
   for (const member of fixtureDraftMembers ?? []) {
     if (
       memberIds.size >= 4 ||
@@ -581,6 +591,13 @@ export function createLocalWebLoginRoutes(
     const path = localArrDraftApiPath + "/" + member.draftId;
     memberPreviews.set(path + "/library-preview", member);
     memberPublications.set(path + "/library-publication", member.publication);
+    if (member.readReferences) {
+      referenceMemberIds.push(member.draftId);
+      memberReferences.set(
+        path + "/destination-references",
+        member.readReferences,
+      );
+    }
   }
   const allowsMutation = createWebAuthOriginPolicy({
     origin: "http://" + authority,
@@ -1004,6 +1021,21 @@ export function createLocalWebLoginRoutes(
             : 409,
         );
       }
+      const selectedReferences = memberReferences.get(request.url ?? "");
+      if (selectedReferences) {
+        if (request.method !== "GET") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const raw = await selectedReferences(session.userId);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        const result = fixtureSourceReferencesSchema.safeParse(raw);
+        return result.success
+          ? reply(response, 200, undefined, result.data)
+          : reply(response, 404);
+      }
       const selectedPublication =
         request.url === fixtureDraftPublicationPath
           ? fixtureDraftPreview && fixtureDraftPublication
@@ -1220,6 +1252,9 @@ export function createLocalWebLoginRoutes(
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,
+            ...(referenceMemberIds.length > 0
+              ? { fixtureReferenceMemberIds: referenceMemberIds }
+              : {}),
             ...(memberIds.size > 0
               ? { fixtureDraftMemberIds: [...memberIds] }
               : {}),

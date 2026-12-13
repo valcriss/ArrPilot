@@ -186,7 +186,7 @@ export function createVerifiedArrStatus(options: Options) {
   return createVerifiedRead(options, "/api/v3/system/status", projectArrStatus);
 }
 
-export function createVerifiedArrReferences(options: Options) {
+function verifiedReferenceReaders(options: Options) {
   const profiles = createVerifiedRead(
     options,
     "/api/v3/qualityprofile",
@@ -203,6 +203,11 @@ export function createVerifiedArrReferences(options: Options) {
       rows: readArrRootFolders(bytes),
     }),
   );
+  return { profiles, folders };
+}
+
+export function createVerifiedArrReferences(options: Options) {
+  const { profiles, folders } = verifiedReferenceReaders(options);
   return async (input: Input) => {
     const [profileResult, folderResult] = await Promise.all([
       profiles(input),
@@ -214,6 +219,49 @@ export function createVerifiedArrReferences(options: Options) {
       folderResult.rows !== null
       ? { profiles: profileResult.rows, folders: folderResult.rows }
       : null;
+  };
+}
+
+/** Recipe-only references for one already approved HTTPS draft. Each endpoint
+ * has its own verified connection and can fail independently. Permission
+ * withdrawal hides both arrays, including any earlier successful read. */
+export function createVerifiedArrFixtureReferences(options: Options) {
+  const { profiles, folders } = verifiedReferenceReaders(options);
+  return async (input: Input, permit: ReadAdmission) => {
+    try {
+      if (!permit) return null;
+      let denied = false;
+      const guarded = {
+        signal: permit.signal,
+        canContinue: async () => {
+          if (denied || permit.signal.aborted) return false;
+          try {
+            denied = !(await permit.canContinue()) || permit.signal.aborted;
+            return !denied;
+          } catch {
+            denied = true;
+            return false;
+          }
+        },
+      };
+      if (!(await guarded.canContinue())) return null;
+      const profileResult = await profiles(input, guarded);
+      if (denied || permit.signal.aborted) return null;
+      const folderResult = await folders(input, guarded);
+      if (!(await guarded.canContinue())) return null;
+      return {
+        profiles:
+          profileResult.state === "references" && profileResult.rows !== null
+            ? ({ state: "available", rows: profileResult.rows } as const)
+            : ({ state: "unavailable" } as const),
+        folders:
+          folderResult.state === "references" && folderResult.rows !== null
+            ? ({ state: "available", rows: folderResult.rows } as const)
+            : ({ state: "unavailable" } as const),
+      };
+    } catch {
+      return null;
+    }
   };
 }
 

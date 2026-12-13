@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
   createVerifiedArrFixtureCatalogue,
+  createVerifiedArrFixtureReferences,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
 } from "./verified-arr-status.js";
@@ -374,4 +375,63 @@ test("rejects a cancelled, oversized or malformed catalogue without returning sy
     expect(f.close).toHaveBeenCalledOnce();
     expect(f.key.every((entry) => entry === 0)).toBe(true);
   }
+});
+
+test("test references distinguish observed empty roots from a refused profile read", async () => {
+  const f = fixture();
+  f.readKey.mockImplementation(async () => Buffer.from("fresh-test-key"));
+  f.exchange.mockResolvedValueOnce({ ...f.reply, status: 403 });
+  f.exchange.mockResolvedValueOnce({ ...f.reply, body: Buffer.from("[]") });
+  const result = await createVerifiedArrFixtureReferences(f)(input, {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  });
+  expect(result).toStrictEqual({
+    profiles: { state: "unavailable" },
+    folders: { state: "available", rows: [] },
+  });
+  expect(f.connect).toHaveBeenCalledTimes(2);
+  expect(f.exchange.mock.calls).toHaveLength(2);
+  expect(f.exchange).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ path: "/arr/api/v3/qualityprofile" }),
+    32 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(f.exchange).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ path: "/arr/api/v3/rootfolder" }),
+    32 * 1024,
+    expect.any(AbortSignal),
+  );
+});
+
+test("test references conceal already read data if the permit changes", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from('[{"id":11,"name":"Test","private":"omitted"}]');
+  let checks = 0;
+  const result = await createVerifiedArrFixtureReferences(f)(input, {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => ++checks < 6,
+  });
+  expect(result).toBeNull();
+  expect(f.connect).toHaveBeenCalledOnce();
+  expect(f.exchange).toHaveBeenCalledOnce();
+});
+
+test("test references fail closed on an uncertain permission check", async () => {
+  const f = fixture();
+  let checks = 0;
+  expect(
+    await createVerifiedArrFixtureReferences(f)(input, {
+      signal: AbortSignal.timeout(1000),
+      canContinue: async () => {
+        if (++checks === 3) throw new Error("test access store unavailable");
+        return true;
+      },
+    }),
+  ).toBeNull();
+  expect(f.connect).toHaveBeenCalledOnce();
+  expect(f.readKey).not.toHaveBeenCalled();
+  expect(f.exchange).not.toHaveBeenCalled();
 });
