@@ -26,22 +26,23 @@ function verifiedBinding(auth: AuthInfo) {
   return { accountId, consentId, clientId: auth.clientId };
 }
 
-/** The local harness supplies verified OAuth identities and a fresh consent
- * lookup. The catalogue still enforces the account's own current sources and
- * never uses a requested subject, source, or fallback from MCP tool arguments. */
-export function createLocalMcpOAuthAccountLibrary({
-  readConsent,
-  revalidate,
-  readLibrary,
-}: {
+type AuthorizedViewOptions = {
   readConsent: (id: string) => Promise<LocalFixtureReadConsent | null>;
   revalidate: (auth: AuthInfo) => Promise<AuthInfo | null>;
   readLibrary: ReturnType<typeof createLocalDualArrLibrary>;
-}) {
+};
+
+/** The local harness supplies verified OAuth identities and a fresh consent
+ * lookup. All projections must come from this same freshly authorized view. */
+export function createLocalMcpOAuthAccountView({
+  readConsent,
+  revalidate,
+  readLibrary,
+}: AuthorizedViewOptions) {
   return async (auth: AuthInfo) => {
     const binding = verifiedBinding(auth);
     if (binding === null) return null;
-    const restricted = await readLibrary(binding.accountId, async () => {
+    return readLibrary(binding.accountId, async () => {
       const fresh = await revalidate(auth);
       const current = fresh === null ? null : verifiedBinding(fresh);
       if (
@@ -63,6 +64,12 @@ export function createLocalMcpOAuthAccountLibrary({
         return null;
       return new Set(consent.sources);
     });
-    return restricted?.library ?? null;
   };
+}
+
+export function createLocalMcpOAuthAccountLibrary(
+  options: AuthorizedViewOptions,
+) {
+  const view = createLocalMcpOAuthAccountView(options);
+  return async (auth: AuthInfo) => (await view(auth))?.library ?? null;
 }

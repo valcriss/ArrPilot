@@ -977,7 +977,8 @@ pnpm --filter @arrpilot/server test:mcp-oauth-fixture
 Le client du SDK MCP découvre le fournisseur à partir de la réponse
 d’authentification, obtient un jeton court par Authorization Code avec PKCE
 S256, vérifie l’émetteur du retour et ne voit que des outils de lecture :
-`list_demo_library_sources` et `search_demo_library`. Deux clients de test lisent les mêmes catalogues
+`list_demo_library_sources`, `search_demo_library`, `list_demo_missing_films`
+et `list_demo_missing_episodes`. Deux clients de test lisent les mêmes catalogues
 fictifs que le Web, chacun avec son compte et sa session séparée. Le MCP
 applique à la fois les sources approuvées lors du consentement et les droits
 courants du compte dans la base SQLite jetable. Une nouvelle source autorisée
@@ -1051,3 +1052,11 @@ et 128 au total ; il ne présente pas une liste incomplète comme terminée.
 Si la position n’est plus visible, le client
 doit repartir de la première page ; une source en panne n’est pas assimilée
 à un catalogue vide. Le banc OAuth vérifie ces cas avec deux comptes.
+
+Le même client de démo peut consulter les films et épisodes sans fichier
+déclaré. Le Web et le MCP partagent le calcul des dates et des états : une
+source disponible sans résultat, une panne, un transfert observé et une
+date inconnue restent distincts. Un client sans autorisation sur une source
+ne voit ni son état ni ses données ; si le droit disparaît pendant une
+lecture, ses résultats sont écartés. Aucun appel de recherche ou de
+téléchargement n’est déclenché.

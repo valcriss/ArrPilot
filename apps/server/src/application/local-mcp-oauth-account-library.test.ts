@@ -4,6 +4,7 @@ import { readDemoSeries } from "./demo-series.js";
 import { createLocalDualArrLibrary } from "./local-dual-arr-library.js";
 import {
   createLocalMcpOAuthAccountLibrary,
+  createLocalMcpOAuthAccountView,
   type LocalFixtureReadConsent,
 } from "./local-mcp-oauth-account-library.js";
 
@@ -34,6 +35,16 @@ function fixture() {
     films: new Map(),
   }));
   const getScope = vi.fn(async () => new Set([sonarr, radarr]));
+  const settings = {
+    readLibrary: createLocalDualArrLibrary({
+      sonarr: { id: sonarr, read: readSonarr },
+      radarr: { id: radarr, read: readRadarr },
+      getScope,
+      asOf: "2026-12-10",
+    }),
+    readConsent: async () => consent,
+    revalidate: async () => auth,
+  };
   return {
     readSonarr,
     readRadarr,
@@ -44,16 +55,8 @@ function fixture() {
     setAuth(value: AuthInfo | null) {
       auth = value;
     },
-    read: createLocalMcpOAuthAccountLibrary({
-      readLibrary: createLocalDualArrLibrary({
-        sonarr: { id: sonarr, read: readSonarr },
-        radarr: { id: radarr, read: readRadarr },
-        getScope,
-        asOf: "2026-12-10",
-      }),
-      readConsent: async () => consent,
-      revalidate: async () => auth,
-    }),
+    read: createLocalMcpOAuthAccountLibrary(settings),
+    view: createLocalMcpOAuthAccountView(settings),
   };
 }
 
@@ -105,4 +108,15 @@ test("consent revoked after the source read hides the entire result", async () =
   expect(await f.read(token)).toBeNull();
   expect(f.readSonarr).toHaveBeenCalledOnce();
   expect(f.readRadarr).not.toHaveBeenCalled();
+});
+
+test("missing-media projections inherit the same source consent as the catalogue", async () => {
+  const f = fixture();
+  const result = await f.view(token);
+  expect(result?.library).toMatchObject({ sources: [{ id: sonarr }] });
+  expect(result?.missingEpisodes).toBeDefined();
+  expect(result?.missingFilms?.sources).toEqual([]);
+  expect(f.readRadarr).not.toHaveBeenCalled();
+  f.setConsent(null);
+  expect(await f.view(token)).toBeNull();
 });
