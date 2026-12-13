@@ -1,4 +1,10 @@
 import {
+  createSeriesRehearsalProof,
+  fixtureSeriesRehearsalRead,
+  fixtureSeriesRehearsalRequest,
+  projectSeriesRehearsal,
+} from "./fixture-series-rehearsal.js";
+import {
   fixtureRehearsalNamespace,
   type FixtureRehearsalCatalogue,
 } from "./fixture-rehearsal-catalogue.js";
@@ -125,6 +131,91 @@ export function createPrivateArrDraftAddition(
     return withSelectedPage(actor, parsed.data, permission, scope, (choice) =>
       individual.preview(actor, choice, permission, true),
     );
+  }
+  const seriesCatalogue = rehearsal?.series;
+  const seriesProof = createSeriesRehearsalProof();
+  async function seriesRehearsalRead(
+    actor: string,
+    raw: unknown,
+    permission: DiscoveryPermission,
+  ) {
+    const query = fixtureSeriesRehearsalRead.safeParse(raw);
+    if (!query.success || seriesCatalogue === undefined || !individual)
+      return null;
+    const { source, kind } = query.data;
+    const start = await revision(actor, source, kind, permission);
+    if (!start) return null;
+    const namespace = fixtureRehearsalNamespace(actor, source, start);
+    const rows = seriesCatalogue.read(namespace);
+    if (
+      rows === null ||
+      (await revision(actor, source, kind, permission)) !== start
+    )
+      return null;
+    return {
+      source,
+      kind,
+      state: "series-catalogue" as const,
+      mode: "rehearsal-catalogue" as const,
+      rows,
+    };
+  }
+  async function seriesRehearsal(
+    actor: string,
+    raw: unknown,
+    permission: DiscoveryPermission,
+    session: string,
+  ) {
+    const parsed = fixtureSeriesRehearsalRequest.safeParse(raw);
+    if (
+      !parsed.success ||
+      seriesCatalogue === undefined ||
+      !individual ||
+      !session
+    )
+      return null;
+    const { selection } = parsed.data;
+    const { source, kind } = selection;
+    const currentRevision = () => revision(actor, source, kind, permission);
+    const start = await currentRevision();
+    if (!start) return null;
+    const observation = await previewPageSelection(
+      actor,
+      selection,
+      permission,
+    );
+    if ((await currentRevision()) !== start || permission.signal.aborted)
+      return null;
+    const plan = projectSeriesRehearsal(selection, observation);
+    const result = { source, kind, mode: "rehearsal-catalogue" as const };
+    if (plan === null) return { ...result, state: "series-not-ready" as const };
+    const namespace = fixtureRehearsalNamespace(actor, source, start);
+    const proof = seriesProof.sign(session, start, selection, plan);
+    if (parsed.data.stage === "review") {
+      const current = seriesCatalogue.read(namespace);
+      if (current === null)
+        return { ...result, state: "series-unavailable" as const };
+      if (current.some(({ tvdbId }) => tvdbId === plan.row.tvdbId))
+        return { ...result, state: "series-duplicate" as const };
+      return {
+        ...result,
+        state: "series-review" as const,
+        row: plan.row,
+        proof,
+      };
+    }
+    if (!seriesProof.matches(proof, parsed.data.proof))
+      return { ...result, state: "series-stale" as const };
+    const saved = seriesCatalogue.record(namespace, [plan.row]);
+    if (saved !== "recorded")
+      return {
+        ...result,
+        state:
+          saved === "duplicate"
+            ? ("series-duplicate" as const)
+            : ("series-unavailable" as const),
+      };
+    return { ...result, state: "series-recorded" as const, row: plan.row };
   }
   const discovery = individual && {
     async search(
@@ -582,6 +673,8 @@ export function createPrivateArrDraftAddition(
     destination,
     addition,
     simulate,
+    seriesRehearsalRead,
+    seriesRehearsal,
     catalogueSearch: library.search,
     cataloguePreview: library.preview,
     discovery,

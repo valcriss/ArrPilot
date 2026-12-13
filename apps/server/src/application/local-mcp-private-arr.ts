@@ -1,3 +1,4 @@
+import { fixtureSeriesRehearsalRead } from "./fixture-series-rehearsal.js";
 import type { FixtureRehearsalCatalogue } from "./fixture-rehearsal-catalogue.js";
 import { fixtureMovieCollectionInput } from "./fixture-movie-collection.js";
 import { fixtureTitleDestinationInput } from "./fixture-title-destination.js";
@@ -277,6 +278,18 @@ export function createLocalMcpPrivateArrAddition(
                   ? result
                   : null;
               },
+            );
+          },
+          seriesRehearsalAvailable: rehearsal?.series !== undefined,
+          seriesRehearsal(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const query = fixtureSeriesRehearsalRead.safeParse(input);
+            if (!query.success) return Promise.resolve(null);
+            return authorize(
+              auth,
+              query.data.source,
+              signal,
+              (actor, permission) =>
+                review.seriesRehearsalRead(actor, query.data, permission),
             );
           },
           movieCollection(auth: AuthInfo, input: unknown, signal: AbortSignal) {

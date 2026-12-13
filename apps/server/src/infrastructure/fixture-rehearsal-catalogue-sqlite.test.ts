@@ -51,3 +51,35 @@ test("keeps films after reopening and never inserts duplicates or leaks scopes",
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("separates Sonarr rehearsal rows from film rows and rejects malformed seasons", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const catalogue = createSqliteFixtureRehearsalCatalogue(db);
+    const scope = fixtureRehearsalNamespace("owner", "source", "revision");
+    const { tmdbId, title, year, profile, folder } = film;
+    const series = {
+      tvdbId: tmdbId,
+      title,
+      year,
+      profile,
+      folder,
+      selection: "latest" as const,
+      seasons: [2, 4],
+      futureSeasons: false,
+      monitored: true,
+      initialSearch: false,
+    };
+    expect(catalogue.record(scope, [film])).toBe("recorded");
+    expect(catalogue.series.read(scope)).toEqual([]);
+    expect(
+      catalogue.series.record(scope, [{ ...series, seasons: [2, 2] }]),
+    ).toBe("unavailable");
+    expect(catalogue.series.record(scope, [series])).toBe("recorded");
+    expect(catalogue.series.record(scope, [series])).toBe("duplicate");
+    expect(catalogue.series.read(scope)).toEqual([series]);
+    expect(catalogue.read(scope)).toEqual([film]);
+  } finally {
+    db.close();
+  }
+});

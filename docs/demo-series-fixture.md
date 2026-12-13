@@ -97,3 +97,11 @@ de cette seule série. Une série déjà non suivie ne serait pas réactivée.
 Un droit retiré, une copie indisponible ou des états contradictoires
 empêchent de calculer l’aperçu. Aucun état de simulation ne survit à la
 requête ; ni règle, ni calendrier, ni recherche ne sont créés.
+
+## Catalogue privé des séries confirmées (banc de test uniquement)
+
+À partir du résultat TVDb exact d'une recherche de recette, choisir le profil et le dossier de l'exemplaire Sonarr de test, puis « toutes les saisons » ou « saisons récentes ». L'aperçu montre uniquement les numéros observés. S00 ne compte pas dans les N dernières, et n'est incluse que sur demande explicite. Une liste inconnue, vide ou trop courte ne permet pas de confirmer. L'arrivée d'une nouvelle saison ne modifie pas une sélection déjà enregistrée.
+
+« Vérifier l'inscription en recette », puis la confirmation explicite, enregistrent le choix dans la base SQLite jetable du banc de test, et seulement dans cette base. La confirmation relit la sélection, la source autorisée, la présence native et les références. Un profil, un dossier ou un aperçu qui a changé exige une nouvelle vérification ; une série déjà observée dans Sonarr ou déjà inscrite dans le catalogue n'est pas réinscrite.
+
+« Relire les séries de recette » montre les inscriptions du compte sur cette seule source. Le MCP OAuth lit le même catalogue via `read_disposable_arr_series_rehearsal` (`library:read`) sans pouvoir le modifier. Les deux modes vérifient les permissions et la révision de la source ; une inscription de recette n'est pas une présence native. Aucun changement de surveillance, recherche initiale, téléchargement ou écriture n'est envoyé à Sonarr.

@@ -1,4 +1,8 @@
 import {
+  fixtureSeriesRehearsalRead,
+  fixtureSeriesRehearsalReadResult,
+} from "../application/fixture-series-rehearsal.js";
+import {
   fixtureMovieCollectionInput,
   fixtureMovieCollectionResult,
 } from "../application/fixture-movie-collection.js";
@@ -260,6 +264,27 @@ export function createLocalMcpOAuthCatalogue(options: {
                       ),
                 ),
             );
+            if (discovery.seriesRehearsalAvailable)
+              server.registerTool(
+                "read_disposable_arr_series_rehearsal",
+                {
+                  description:
+                    "Read series confirmed in a private rehearsal catalogue for the authorized Sonarr fixture. Rows are not native Sonarr registrations. No changes or downloads.",
+                  inputSchema: fixtureSeriesRehearsalRead,
+                  outputSchema: fixtureSeriesRehearsalReadResult,
+                  annotations,
+                },
+                async (input) =>
+                  reply(
+                    authInfo === undefined
+                      ? null
+                      : await discovery.seriesRehearsal(
+                          authInfo,
+                          input,
+                          AbortSignal.timeout(6000),
+                        ),
+                  ),
+              );
             server.registerTool(
               "preview_disposable_arr_movie_collection",
               {

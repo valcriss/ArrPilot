@@ -198,11 +198,58 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let changedCollectionDestination = true;
     let collectionWritingEnabled = false;
     let rehearsalFilms = [];
+    let rehearsedSeries = [];
+    const intendedSeries = {
+      tvdbId: 912,
+      title: "Les Balises",
+      year: 2026,
+      profile: { id: 5, name: "Profil local" },
+      folder: { id: 8, path: "/test-series" },
+      selection: "all",
+      seasons: [3],
+      futureSeasons: false,
+      monitored: true,
+      initialSearch: false,
+    };
     await page.route(draftApi + "/private-addition", async (route) => {
-      requests++;
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "seriesRehearsalRead") {
+        expect(body.input.kind).toBe("sonarr");
+        await route.fulfill({
+          json: { state: "series-catalogue", rows: rehearsedSeries },
+        });
+        return;
+      }
+      if (body.kind === "seriesRehearsal") {
+        expect(body.input.selection.selected).toEqual(testTitle);
+        expect(body.input.selection.intent.seasons).toEqual({
+          mode: "all",
+          includeSpecials: false,
+        });
+        if (body.input.stage === "review") {
+          await route.fulfill({
+            json: {
+              state: "series-review",
+              row: intendedSeries,
+              proof: "8".repeat(64),
+            },
+          });
+          return;
+        }
+        expect(body.input).toMatchObject({
+          stage: "record",
+          confirmed: true,
+          proof: "8".repeat(64),
+        });
+        rehearsedSeries = [intendedSeries];
+        await route.fulfill({
+          json: { state: "series-recorded", row: intendedSeries },
+        });
+        return;
+      }
+      requests++;
       if (body.kind === "titleDestination") {
         const profile = { id: 21, name: "Profil autre instance" };
         const folder = { id: 32, path: "/autre-instance-test" };
@@ -581,6 +628,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
             candidate: testTitle,
             mode: "preview-only",
             registration: { state: "not-observed" },
+            intent: {
+              state: "described",
+              kind: "sonarr",
+              numbers: [3],
+              futureSeasons: false,
+              intent: {
+                mode: "manual-later",
+                monitored: true,
+                initialSearch: false,
+              },
+            },
             destination: {
               profile: { state: "confirmed" },
               folder: { state: "confirmed" },
@@ -883,6 +941,40 @@ test("the private setup saves disabled drafts after two factors and never reveal
         exact: false,
       }),
     ).toBeVisible();
+    const seriesCatalogue = discovery.getByRole("region", {
+      name: "Catalogue de séries de recette",
+    });
+    await expect(
+      seriesCatalogue.getByText("Aucune série enregistrée en recette."),
+    ).toBeVisible();
+    await discovery
+      .getByRole("button", { name: "Vérifier l’inscription en recette" })
+      .click();
+    await expect(
+      discovery.getByText(/Toutes les saisons observées : 3/u),
+    ).toBeVisible();
+    const recordSeries = discovery.getByRole("button", {
+      name: "Inscrire la série en recette",
+    });
+    await expect(recordSeries).toBeDisabled();
+    await discovery
+      .getByRole("checkbox", { name: "Confirmer cette inscription de recette" })
+      .check();
+    await recordSeries.click();
+    await expect(
+      discovery.getByText(
+        "Série inscrite en recette. Sonarr n’a pas été modifié.",
+      ),
+    ).toBeVisible();
+    await expect(
+      seriesCatalogue.getByText(
+        /Les Balises.*Profil local.*\/test-series.*observées : 3/u,
+      ),
+    ).toBeVisible();
+    await seriesCatalogue
+      .getByRole("button", { name: "Relire les séries de recette" })
+      .click();
+    await expect(seriesCatalogue.getByRole("listitem")).toHaveCount(1);
     await discovery
       .getByRole("button", { name: "Ajouter ce titre au lot" })
       .click();
