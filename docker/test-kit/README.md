@@ -47,6 +47,19 @@ projet de test jetable :
 docker compose --env-file images.env -p arrpilot-essai-01 --profile maintenance down --volumes
 ```
 
+## Ce que la recette du dépôt vérifie
+
+La CI éprouve les mêmes fichiers et les mêmes images locales sur un volume
+jetable. Elle initialise la base, crée un premier administrateur fictif et
+confirme le second facteur dans des processus de test temporaires. Après
+recréation du conteneur, elle se reconnecte avec ce compte et compare une
+lecture Web et MCP de deux catalogues fictifs. Sans connexion ou après le
+retrait du droit sur une source, ses données ne sont pas lues.
+
+Le client de cette recette est injecté par la CI, pas livré comme service
+du kit. Le serveur normal ne propose pas ces routes et le kit ne publie
+toujours aucun port. N’y saisis pas de compte, de clé ni de service réel.
+
 ## English
 
 Use a local Docker Engine and Compose v2 with two preloaded images from the

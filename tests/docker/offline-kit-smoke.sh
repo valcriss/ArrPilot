@@ -95,6 +95,12 @@ probe() {
   "${compose[@]}" exec -T --workdir /app/apps/server "$@" server \
     node --input-type=module < "$here/probe.mjs"
 }
+admin_journey() {
+  # Test client via stdin, not an installed kit service or exposed route.
+  "${compose[@]}" run --rm -T --no-deps --pull never \
+    --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" --workdir /app/apps/server \
+    --entrypoint node server --input-type=module < "$here/admin-journey.mjs"
+}
 stop() {
   "${compose[@]}" stop server >/dev/null
   test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$1")" = 0:false
@@ -126,11 +132,14 @@ start
 test "$(server_id)" = "$first"
 probe
 stop "$first"
+admin_journey bootstrap
+admin_journey enroll
 start --force-recreate
 recreated=$(server_id)
 test -n "$recreated" && test "$recreated" != "$first"
 isolate "$recreated"
-probe
+probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1
 stop "$recreated"
+admin_journey kit-login-and-read
 test "$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")" = "$init_image"
-echo "The extracted Compose kit used local images only and kept its fixture after recreation."
+echo "The standalone kit preserved its private administrator and enabled the first scoped Web/MCP fixture read after recreation."
