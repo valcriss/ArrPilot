@@ -127,6 +127,10 @@ jobs:
           package-manager-cache: false
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
+      - name: Verify the root installation Compose in isolation
+        run: |
+          node --test tests/docker/installation-preflight.test.mjs
+          bash tests/docker/installation-smoke.sh arrpilot-local:smoke arrpilot-local:init
       - name: Check standalone offline Compose kit
         run: |
           node --test tests/docker/offline-images.test.mjs

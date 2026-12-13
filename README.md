@@ -34,6 +34,10 @@ With the local server running, `http://127.0.0.1:3000/health/live` returns 200. 
 The [local Docker smoke test](docs/local-docker.md) checks the non-root server
 image without publishing a port or connecting to any Arr instance.
 
+The [Docker installation rehearsal](docs/docker-installation-preflight.md)
+uses the root Compose file with preloaded images. It does not publish an
+address or configure a production instance.
+
 ## Try the local demo
 
 The [combined Sonarr and Radarr walkthrough in French](docs/local-demo.md#rejouer-le-parcours-sonarr-et-radarr-ensemble)

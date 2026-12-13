@@ -1,0 +1,40 @@
+# Installation rehearsal only. No public ingress, Arr access, or registry pulls.
+name: arrpilot-installation
+
+x-isolated-installation: &isolated-installation
+  network_mode: none
+  pull_policy: never
+  restart: "no"
+  user: "10001:10001"
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+  stop_grace_period: 60s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  volumes:
+    - type: volume
+      source: installation-data
+      target: /var/lib/arrpilot
+
+services:
+  server:
+    <<: *isolated-installation
+    image: "${ARRPILOT_INSTALL_SERVER_IMAGE:?Select the already loaded runtime image with an exact tag or digest}"
+    profiles: [preflight]
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+      ARRPILOT_PORT: "${ARRPILOT_INSTALL_INTERNAL_PORT:-8080}"
+
+  first-run:
+    <<: *isolated-installation
+    image: "${ARRPILOT_INSTALL_INIT_IMAGE:?Select the already loaded initializer image with an exact tag or digest}"
+    profiles: [maintenance]
+
+volumes:
+  installation-data: {}
