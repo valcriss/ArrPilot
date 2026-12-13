@@ -40,6 +40,17 @@ COPY packages/security/ packages/security/
 RUN pnpm install --frozen-lockfile --prod=false \
     && pnpm --filter @arrpilot/server... build
 
+# Bundle the interface independently. Neither the initializer nor the final
+# image receives the Web build dependencies or a Web server entrypoint.
+FROM toolchain AS web-build
+COPY tsconfig.base.json ./
+COPY apps/web/ apps/web/
+COPY packages/core/ packages/core/
+COPY packages/ui/ packages/ui/
+RUN pnpm --filter @arrpilot/web... install --frozen-lockfile --prod=false \
+    && pnpm --filter @arrpilot/core build \
+    && NODE_ENV=production pnpm --filter @arrpilot/web build
+
 # Explicit offline first run on a disposable volume, with Prisma CLI only here.
 FROM build AS local-init
 # Empty mount point for the separate read-only recovery key volume.
@@ -55,6 +66,7 @@ COPY --from=dependencies /workspace/apps/server/node_modules ./apps/server/node_
 COPY --from=dependencies /workspace/packages/database/node_modules ./packages/database/node_modules
 COPY --from=build /workspace/apps/server/package.json ./apps/server/package.json
 COPY --from=build /workspace/apps/server/dist ./apps/server/dist
+COPY --from=web-build /workspace/apps/web/dist ./apps/web/dist
 COPY --from=build /workspace/packages/core/package.json ./packages/core/package.json
 COPY --from=build /workspace/packages/core/dist ./packages/core/dist
 COPY --from=build /workspace/packages/database/package.json ./packages/database/package.json

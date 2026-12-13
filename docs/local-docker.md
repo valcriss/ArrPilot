@@ -554,6 +554,16 @@ ni l’accessibilité de l’installation ne sont vérifiés. Cette commande
 n’active aucune option du serveur. `needs-review` renvoie le code de sortie
 3 pour que le contrôle puisse aussi servir dans un script de préparation.
 
+## Fichiers de l’interface dans l’image locale
+
+L’image serveur embarque les fichiers compilés de l’interface, séparés de
+la compilation et de ses dépendances. Les essais natifs vérifient que le
+document principal référence bien ses fichiers JavaScript et CSS locaux.
+Le démarrage du serveur de test ne les sert pas : sur le conteneur,
+la racine HTTP et l’adresse du fichier JavaScript restent non disponibles.
+Le kit ne publie toujours aucun port. La présence des fichiers n’atteste
+ni la mise en service de l’interface, ni la préparation du déploiement.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume
