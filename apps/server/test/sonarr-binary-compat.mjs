@@ -610,7 +610,7 @@ async function runMixed(
     });
   });
   process.stdout.write(
-    "Authenticated Web and MCP agree with both pinned binaries running, a shared native ID, withdrawal of Sonarr rights and a Sonarr-only outage.\n",
+    "Authenticated Web and the OAuth SDK MCP client agree on the catalogue, dated agenda and source diagnostics across both pinned binaries, a shared native ID, withdrawal of Sonarr rights and a Sonarr-only outage.\n",
   );
 }
 

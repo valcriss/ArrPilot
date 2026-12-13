@@ -108,3 +108,17 @@ fictif ne désigne aucun fichier créé ; la résolution n’est pas une mesure 
 Si seule la lecture de la liste de fichiers est refusée, les deux interfaces gardent ce
 film présent et affichent une qualité inconnue, sans réutiliser le 1080p précédent. La
 lecture suivante avec la bonne clé de test retrouve le 1080p déclaré.
+
+### Recette mixte Web et MCP OAuth
+
+Le test de compatibilité mixte démarre les deux binaires épinglés dans le
+même espace réseau limité au loopback. Il se connecte au Web de test avec
+le second facteur, approuve explicitement les deux sources, puis utilise
+le client du SDK MCP avec un jeton obtenu par code et PKCE. L’API Web
+privée et le MCP doivent s’accorder sur les catalogues, l’agenda, ses
+statistiques et le diagnostic des sources. Le contrôle couvre un
+catalogue vide disponible, le peuplement synthétique, le retrait d’une
+source et l’indisponibilité de Sonarr sans interruption côté Radarr.
+Les données sont jetables et aucun outil d’écriture ou de téléchargement
+n’est appelé. La recette ne couvre pas Claude ou ChatGPT à distance,
+un proxy public, ni une installation cliente.

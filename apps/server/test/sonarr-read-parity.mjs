@@ -4,7 +4,10 @@ import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import {
+  demoCalendarPath,
   demoDestinationSettingsPath,
+  filterDemoCalendar,
+  summarizeDemoCalendar,
   demoMissingEpisodesPath,
   demoMissingFilmsPath,
   demoMoviesPath,
@@ -20,6 +23,8 @@ import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 
+import { createPinnedArrOAuthProof } from "./local-pinned-arr-oauth-proof.mjs";
+import { localArrDiagnosticsPath } from "../dist/application/local-arr-source-diagnostics.js";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
 import { createLocalDualArrReaders } from "../dist/infrastructure/local-dual-arr-readers.js";
 
@@ -133,6 +138,11 @@ export async function checkArrReadParity({
     lease = result;
     login = createPrivateWebLogin(lease, vault.open);
 
+    const scoped = async (subject) => {
+      const current = await lease.readArrReadScope(subject);
+      return current === null ? null : new Set(current);
+    };
+    const diagnosticsTime = asOf + "T12:00:00.000Z";
     const readDual =
       dual === undefined
         ? undefined
@@ -142,11 +152,17 @@ export async function checkArrReadParity({
               radarr: { ...dual.radarr, id: secondary.id },
             }),
             asOf,
-            getScope: async (subject) => {
-              const scope = await lease.readArrReadScope(subject);
-              return scope === null ? null : new Set(scope);
-            },
+            getScope: scoped,
+            clock: () => diagnosticsTime,
           });
+    const oauthProof = readDual
+      ? createPinnedArrOAuthProof({
+          accountId: admin.id,
+          sources: [sourceId, secondary.id],
+          scoped,
+          readLibrary: readDual,
+        })
+      : undefined;
 
     async function readLibrary(subject, load = primary.read, source = primary) {
       const current = await lease.readArrReadScope(subject);
@@ -301,6 +317,15 @@ export async function checkArrReadParity({
       port,
       login,
       readLibrary: readCombinedLibrary,
+      ...(oauthProof === undefined
+        ? {}
+        : {
+            ...oauthProof.webOptions,
+            readCalendar: async (subject) =>
+              (await readDual(subject))?.calendar ?? null,
+            readSourceDiagnostics: async (subject) =>
+              (await readDual(subject))?.diagnostics ?? null,
+          }),
       ...(destinationReferences === undefined
         ? {}
         : {
@@ -577,6 +602,94 @@ export async function checkArrReadParity({
       const compareEpisodes = () =>
         compare(demoMissingEpisodesPath, "list_demo_missing_episodes");
       const filmSource = secondary.id;
+      const oauth = await oauthProof.connect(
+        { after: (dispose) => cleanup.push(dispose) },
+        async (handle) => {
+          const path = "/api/v1/demo/mcp/oauth-consent/" + handle;
+          const offered = await web(path);
+          assert.equal(offered.status, 200);
+          const consent = await offered.json();
+          assert.deepEqual(
+            [...consent.sources].sort(),
+            [filmSource, sourceId].sort(),
+          );
+          assert.equal(consent.scope, "library:read");
+          const decision = await request(path, {
+            method: "POST",
+            headers: {
+              Cookie: cookie,
+              Origin: origin,
+              "x-arrpilot-csrf": consent.csrf,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              kind: "approve",
+              sources: [filmSource, sourceId],
+            }),
+          });
+          assert.equal(decision.status, 204);
+        },
+      );
+      async function sdkTool(name, argumentsValue = {}) {
+        const response = await oauth.callTool({
+          name,
+          arguments: argumentsValue,
+        });
+        assert.notEqual(
+          response.isError,
+          true,
+          JSON.stringify(response.content),
+        );
+        assert.ok(response.structuredContent);
+        return response.structuredContent;
+      }
+      async function webSnapshot(path) {
+        const response = await web(path);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        return response.json();
+      }
+      async function verifyOAuthReadParity() {
+        const library = await webSnapshot(libraryPath);
+        assert.deepEqual(await sdkTool("list_demo_library_sources"), library);
+        const calendar = filterDemoCalendar(
+          await webSnapshot(demoCalendarPath),
+        );
+        assert.deepEqual(await sdkTool("get_demo_calendar"), calendar);
+        assert.deepEqual(
+          await sdkTool("get_demo_calendar_statistics"),
+          summarizeDemoCalendar(calendar),
+        );
+        const diagnostics = await webSnapshot(localArrDiagnosticsPath);
+        assert.deepEqual(
+          await sdkTool("get_demo_source_diagnostics"),
+          diagnostics,
+        );
+        return { calendar, diagnostics };
+      }
+      const emptyRead = await verifyOAuthReadParity();
+      assert.deepEqual(emptyRead.calendar.events, []);
+      assert.deepEqual(
+        emptyRead.diagnostics.sources.map(
+          ({ id, observedVersion, itemCount }) => ({
+            id,
+            observedVersion,
+            itemCount,
+          }),
+        ),
+        [
+          {
+            id: filmSource,
+            observedVersion: dual.radarr.pinnedVersion,
+            itemCount: 0,
+          },
+          {
+            id: sourceId,
+            observedVersion: dual.sonarr.pinnedVersion,
+            itemCount: 0,
+          },
+        ],
+      );
 
       assert.deepEqual((await compareLibrary()).sources, [
         {
@@ -628,6 +741,21 @@ export async function checkArrReadParity({
       assert.deepEqual(episodes.rows[0].series, series.series[0]);
       assert.equal(episodes.rows[0].airedOn, "2024-01-02");
       assert.equal(episodes.rows[0].state, "eligible");
+      const populatedRead = await verifyOAuthReadParity();
+      assert.deepEqual(
+        populatedRead.diagnostics.sources.map(({ itemCount }) => itemCount),
+        [1, 1],
+      );
+      assert.ok(
+        populatedRead.calendar.events.some((event) =>
+          event.copies.some(({ source }) => source === filmSource),
+        ),
+      );
+      assert.ok(
+        populatedRead.calendar.events.some((event) =>
+          event.copies.some(({ source }) => source === sourceId),
+        ),
+      );
 
       const callsBeforeRevocation = dual.requestCounts?.()[0];
       revoke();
@@ -644,6 +772,18 @@ export async function checkArrReadParity({
       assert.deepEqual(revokedEpisodes.rows, []);
       assert.deepEqual(await compareFilms(), films);
       await verifyNoCatalogue();
+      const revoked = await verifyOAuthReadParity();
+      assert.deepEqual(
+        revoked.diagnostics.sources.map(({ id }) => id),
+        [filmSource],
+      );
+      assert.deepEqual(
+        await sdkTool("get_demo_source_diagnostics", { source: sourceId }),
+        {
+          checkedAt: diagnosticsTime,
+          sources: [],
+        },
+      );
       if (callsBeforeRevocation !== undefined)
         assert.equal(dual.requestCounts()[0], callsBeforeRevocation);
       withDb((db) =>
@@ -671,6 +811,18 @@ export async function checkArrReadParity({
         assert.deepEqual(stopped.rows, []);
         assert.deepEqual(await compareFilms(), films);
         await verifyNoCatalogue();
+        const outage = await verifyOAuthReadParity();
+        assert.equal(outage.diagnostics.sources[0].state, "catalogue-observed");
+        assert.equal(outage.diagnostics.sources[1].state, "unavailable");
+        assert.equal(outage.diagnostics.sources[1].id, sourceId);
+        assert.deepEqual(
+          outage.calendar.sources.find(({ id }) => id === sourceId),
+          {
+            id: sourceId,
+            kind: "sonarr",
+            status: "unavailable",
+          },
+        );
       }
       if (dual.changeSonarrIdentity !== undefined) {
         for (const change of ["kind", "version"]) {
