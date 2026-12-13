@@ -1,3 +1,9 @@
+import {
+  demoEpisodeReleaseRequest,
+  demoEpisodeReleaseResult,
+  type DemoEpisodeReleaseRequest,
+  type DemoEpisodeReleaseResult,
+} from "../application/demo-episode-release-pages.js";
 import type { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
 import { fixtureLibraryPageHandle } from "../application/local-mcp-library-cursors.js";
 import {
@@ -1075,6 +1081,9 @@ export function createDemoSeriesMcpHandler(
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
+    readEpisodeReleasePage?: (
+      input: DemoEpisodeReleaseRequest,
+    ) => Promise<DemoEpisodeReleaseResult>;
     readFixtureReferences?: (
       source: string,
     ) =>
@@ -1798,6 +1807,29 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
+    const readEpisodeReleasePage = fixtureCapabilities?.readEpisodeReleasePage;
+    if (readEpisodeReleasePage)
+      server.registerTool(
+        "read_demo_episode_release_page",
+        {
+          description:
+            "Compare fictional Sonarr candidates for an exact episode. Filter exact compatible offers by default or read all in fixture order, including reasons for rejection and broader packs. No native search, queue, or download.",
+          inputSchema: demoEpisodeReleaseRequest,
+          outputSchema: demoEpisodeReleaseResult,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readEpisodeReleasePage(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
     const readSeriesSettings = fixtureCapabilities?.readSeriesSettings;
     if (readSeriesSettings !== undefined) {
       server.registerTool(

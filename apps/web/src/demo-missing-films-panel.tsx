@@ -25,6 +25,7 @@ import {
   type DemoMissingFilms,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
+import { DemoEpisodeReleaseComparison } from "./demo-episode-release-comparison";
 import { DemoReleasePages } from "./demo-release-pages";
 import type { DemoSeriesSelection } from "./demo-series-panel";
 import type { Copy } from "./i18n";
@@ -1104,6 +1105,7 @@ function EpisodeCandidateScopes({
               </li>
             ))}
           </ul>
+          <DemoEpisodeReleaseComparison scope={scope} t={t} />
         </section>
       ))}
     </section>

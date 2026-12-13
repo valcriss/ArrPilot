@@ -1,4 +1,9 @@
 import {
+  demoEpisodeReleaseRequest,
+  type DemoEpisodeReleaseRequest,
+  type DemoEpisodeReleaseResult,
+} from "../application/demo-episode-release-pages.js";
+import {
   fixtureSeriesRehearsalRead,
   fixtureSeriesRehearsalRequest,
 } from "../application/fixture-series-rehearsal.js";
@@ -90,7 +95,10 @@ import {
   type DemoSeriesSelection,
   type DemoSeriesSeasons,
 } from "@arrpilot/core";
-import { demoReleasePagePath } from "@arrpilot/core";
+import {
+  demoEpisodeReleasePagePath,
+  demoReleasePagePath,
+} from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type {
   ArrDemoDefaults,
@@ -673,6 +681,10 @@ export function createLocalWebLoginRoutes(
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
+    readEpisodeReleasePage?: (
+      userId: string,
+      input: DemoEpisodeReleaseRequest,
+    ) => Promise<DemoEpisodeReleaseResult>;
     readReleasePage?: (
       userId: string,
       input: DemoReleasePageInput,
@@ -743,6 +755,7 @@ export function createLocalWebLoginRoutes(
     readMonitoringHistory,
     readMonitoringUndo,
     monitoringSimulations,
+    readEpisodeReleasePage,
     readReleasePage,
     drafts,
     fixtureDraftPreview,
@@ -1177,6 +1190,29 @@ export function createLocalWebLoginRoutes(
         return feed === null
           ? reply(response, 409)
           : reply(response, 201, undefined, feed);
+      }
+      if (
+        readEpisodeReleasePage &&
+        request.url === demoEpisodeReleasePagePath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          demoEpisodeReleaseRequest,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await readEpisodeReleasePage(session.userId, body.value);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        return reply(response, 200, undefined, result);
       }
       if (readReleasePage && request.url === demoReleasePagePath) {
         if (request.method !== "POST") return reply(response, 404);

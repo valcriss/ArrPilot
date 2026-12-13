@@ -132,6 +132,7 @@ export async function readDemoFixtureSnapshot({
   filesAppeared = false,
   calendarMilestones = false,
   compareCopies = false,
+  episodeCandidates = false,
   clock = Date.now,
 } = {}) {
   const milestoneEpisodes = calendarMilestones
@@ -202,7 +203,7 @@ export async function readDemoFixtureSnapshot({
       "sonarr",
       demoSonarrResponse.map(({ tvdbId, ...row }) => ({
         ...row,
-        ...(row.id === 23 ? {} : { tvdbId }),
+        ...(row.id === 23 && !episodeCandidates ? {} : { tvdbId }),
         ...(row.id === 22 ? { imdbId: "tt9800022" } : {}),
       })),
     ),
