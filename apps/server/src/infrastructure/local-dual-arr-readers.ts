@@ -1,3 +1,4 @@
+import { requireLocalArrProbe } from "../application/local-arr-source-diagnostics.js";
 import { projectDemoArrQueue } from "../application/demo-arr-queue.js";
 import type { LocalDualArrAdmission } from "../application/local-dual-arr-library.js";
 import { projectDemoSonarrEpisodes } from "../application/demo-sonarr-episodes.js";
@@ -92,16 +93,20 @@ export function createLocalDualArrReaders({
   ) => {
     await requirePermission(permit);
     const status = await probe(permit.signal);
-    if (status.state !== "reachable" || status.version !== expected)
-      throw new Error("Isolated Arr source unavailable");
+    const observed = requireLocalArrProbe(status, expected);
     await requirePermission(permit);
+    return observed;
   };
 
   return {
     sonarr: {
       id: sonarr.id,
       async read(permit: LocalDualArrAdmission) {
-        await requireVersion(permit, sonarrProbe, sonarrVersion);
+        const observedVersion = await requireVersion(
+          permit,
+          sonarrProbe,
+          sonarrVersion,
+        );
         const catalogue = await readSeries(permit.signal);
         const queue = await observeQueue(sonarrQueue, permit);
         const observations = new Map<
@@ -127,6 +132,7 @@ export function createLocalDualArrReaders({
         }
         return {
           catalogue,
+          observedVersion,
           queue:
             queue === undefined
               ? ("unavailable" as const)
@@ -138,11 +144,16 @@ export function createLocalDualArrReaders({
     radarr: {
       id: radarr.id,
       async read(permit: LocalDualArrAdmission) {
-        await requireVersion(permit, radarrProbe, radarrVersion);
+        const observedVersion = await requireVersion(
+          permit,
+          radarrProbe,
+          radarrVersion,
+        );
         const { catalogue, copies } = await readFilms(permit.signal);
         const queue = await observeQueue(radarrQueue, permit);
         return {
           catalogue,
+          observedVersion,
           queue:
             queue === undefined
               ? ("unavailable" as const)

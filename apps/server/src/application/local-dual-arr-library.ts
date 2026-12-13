@@ -1,3 +1,7 @@
+import {
+  localArrFailure,
+  projectLocalArrDiagnostics,
+} from "./local-arr-source-diagnostics.js";
 import { projectLocalArrCalendar } from "./local-arr-calendar.js";
 import {
   demoSourceIdPattern,
@@ -30,6 +34,7 @@ type SonarrEvidence = {
   catalogue: DemoSeriesResult;
   episodes: ReadonlyMap<number, readonly DemoEpisodeFacts[]>;
   queue?: DemoQueueObservation;
+  observedVersion?: string;
 };
 
 type RadarrEvidence = {
@@ -39,16 +44,19 @@ type RadarrEvidence = {
     DemoFilmReleaseEvidence & { inProgress?: boolean }
   >;
   queue?: DemoQueueObservation;
+  observedVersion?: string;
 };
 
 type SonarrResult = {
   source: DemoSourceResult & { kind: "sonarr" };
   facts?: SonarrEvidence;
+  failure?: ReturnType<typeof localArrFailure>;
 };
 
 type RadarrResult = {
   source: DemoSourceResult & { kind: "radarr" };
   facts?: RadarrEvidence;
+  failure?: ReturnType<typeof localArrFailure>;
 };
 
 /**
@@ -62,6 +70,7 @@ export function createLocalDualArrLibrary({
   radarr,
   getScope,
   asOf,
+  clock = () => new Date().toISOString(),
 }: {
   sonarr: Fixture<SonarrEvidence>;
   radarr: Fixture<RadarrEvidence>;
@@ -69,6 +78,7 @@ export function createLocalDualArrLibrary({
     userId: string,
   ) => ReadonlySet<string> | null | Promise<ReadonlySet<string> | null>;
   asOf: string;
+  clock?: () => string;
 }) {
   if (
     !demoSourceIdPattern.test(sonarr.id) ||
@@ -146,9 +156,10 @@ export function createLocalDualArrLibrary({
           },
           facts,
         };
-      } catch {
+      } catch (error) {
         return {
           source: { id: sonarrId, kind: "sonarr", status: "unavailable" },
+          failure: localArrFailure(error),
         };
       }
     }
@@ -171,9 +182,10 @@ export function createLocalDualArrLibrary({
           },
           facts,
         };
-      } catch {
+      } catch (error) {
         return {
           source: { id: radarrId, kind: "radarr", status: "unavailable" },
+          failure: localArrFailure(error),
         };
       }
     }
@@ -195,6 +207,12 @@ export function createLocalDualArrLibrary({
     };
     return {
       library,
+      diagnostics: projectLocalArrDiagnostics(
+        library,
+        clock(),
+        (id) => (id === sonarrId ? series?.facts : movies?.facts),
+        (id) => (id === sonarrId ? series?.failure : movies?.failure),
+      ),
       calendar: projectLocalArrCalendar(
         library,
         asOf,

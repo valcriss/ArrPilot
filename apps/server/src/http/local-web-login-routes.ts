@@ -1,3 +1,7 @@
+import {
+  localArrDiagnosticsPath,
+  localArrDiagnosticSnapshot,
+} from "../application/local-arr-source-diagnostics.js";
 import type { checkLocalFixtureMcpConnection } from "../application/local-mcp-connection-check.js";
 import type { createLocalFixtureConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
 import type { createLocalFixtureOAuthGrants } from "../application/local-mcp-oauth-grants.js";
@@ -451,6 +455,9 @@ export function createLocalWebLoginRoutes(
     readLibrary?: (
       userId: string,
     ) => DemoLibraryResult | null | Promise<DemoLibraryResult | null>;
+    readSourceDiagnostics?: (
+      userId: string,
+    ) => Promise<z.infer<typeof localArrDiagnosticSnapshot> | null>;
     readWorks?: (
       userId: string,
     ) => DemoWorksResult | null | Promise<DemoWorksResult | null>;
@@ -595,6 +602,7 @@ export function createLocalWebLoginRoutes(
     readSeries,
     readMovies,
     readLibrary,
+    readSourceDiagnostics,
     readSeriesSeasons,
     readSeriesSettings,
     readSeriesEpisodes,
@@ -2133,6 +2141,22 @@ export function createLocalWebLoginRoutes(
         return data === null
           ? reply(response, 404)
           : reply(response, 200, undefined, data);
+      }
+      if (
+        request.method === "GET" &&
+        request.url === localArrDiagnosticsPath &&
+        readSourceDiagnostics
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (token === null || session === null) return reply(response, 401);
+        const raw = await readSourceDiagnostics(session.userId);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        const report = localArrDiagnosticSnapshot.safeParse(raw);
+        return report.success
+          ? reply(response, 200, undefined, report.data)
+          : reply(response, 404);
       }
       if (
         request.method === "GET" &&

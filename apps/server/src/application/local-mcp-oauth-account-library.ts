@@ -79,11 +79,14 @@ export function createLocalMcpOAuthAccountView({
   ...consent
 }: AuthorizedViewOptions) {
   const bind = createLocalMcpOAuthReadBinding(consent);
-  return async (auth: AuthInfo) => {
+  return async (auth: AuthInfo, onlySource?: string) => {
     const grant = bind(auth);
-    return grant === null
-      ? null
-      : readLibrary(grant.accountId, grant.readRestriction);
+    if (grant === null) return null;
+    return readLibrary(grant.accountId, async () => {
+      const current = await grant.readRestriction();
+      if (current === null || onlySource === undefined) return current;
+      return new Set(current.has(onlySource) ? [onlySource] : []);
+    });
   };
 }
 
