@@ -1,3 +1,4 @@
+import { createFixtureTitleBatchRehearsal } from "./fixture-title-batch-rehearsal.js";
 import {
   createFixtureTitleBatchPreview,
   fixtureTitleBatchInput,
@@ -155,43 +156,56 @@ export function createLocalMcpPrivateArrAddition(
   );
   const bind = createLocalMcpOAuthReadBinding(options.oauth);
   const titleDiscovery = review.discovery;
+  const rehearse = createFixtureTitleBatchRehearsal();
+  async function batch(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+    const parsed = fixtureTitleBatchInput.safeParse(input);
+    if (!parsed.success || titleDiscovery === undefined) return null;
+    try {
+      const current = bind(auth);
+      if (
+        signal.aborted ||
+        current === null ||
+        (await current.readRestriction()) === null
+      )
+        return null;
+      const batch = createFixtureTitleBatchPreview((choice) =>
+        authorize(auth, choice.source, signal, (actor, permission) =>
+          titleDiscovery.prepareBatchItem(actor, choice, permission),
+        ),
+      );
+      const result = await batch(parsed.data, signal);
+      if (result === null || signal.aborted) return null;
+      // Revalidate the OAuth binding once more for the whole response.
+      const permitted = await current.readRestriction();
+      if (permitted === null || signal.aborted) return null;
+      return {
+        ...result,
+        items: result.items.map((row) =>
+          row.state === "duplicate" ||
+          permitted.has(parsed.data.items[row.ordinal - 1]!.source)
+            ? row
+            : { ordinal: row.ordinal, state: "not-visible" as const },
+        ),
+      };
+    } catch {
+      return null;
+    }
+  }
   const discovery =
     titleDiscovery === undefined
       ? undefined
       : {
-          async batch(auth: AuthInfo, input: unknown, signal: AbortSignal) {
-            const parsed = fixtureTitleBatchInput.safeParse(input);
-            if (!parsed.success) return null;
-            try {
-              const current = bind(auth);
-              if (
-                signal.aborted ||
-                current === null ||
-                (await current.readRestriction()) === null
-              )
-                return null;
-              const batch = createFixtureTitleBatchPreview((choice) =>
-                authorize(auth, choice.source, signal, (actor, permission) =>
-                  titleDiscovery.prepareBatchItem(actor, choice, permission),
-                ),
-              );
-              const result = await batch(parsed.data, signal);
-              if (result === null || signal.aborted) return null;
-              // Revalidate the OAuth binding once more for the whole response.
-              const permitted = await current.readRestriction();
-              if (permitted === null || signal.aborted) return null;
-              return {
-                ...result,
-                items: result.items.map((row) =>
-                  row.state === "duplicate" ||
-                  permitted.has(parsed.data.items[row.ordinal - 1]!.source)
-                    ? row
-                    : { ordinal: row.ordinal, state: "not-visible" as const },
-                ),
-              };
-            } catch {
-              return null;
-            }
+          batch,
+          async rehearse(auth: AuthInfo, input: unknown, signal: AbortSignal) {
+            const current = bind(auth);
+            const consent = auth.extra?.["consentId"];
+            if (current === null || typeof consent !== "string") return null;
+            return rehearse(
+              JSON.stringify([current.accountId, auth.clientId, consent]),
+              input,
+              (choice) => batch(auth, choice, signal),
+              signal,
+            );
           },
           search(auth: AuthInfo, input: unknown, signal: AbortSignal) {
             const query = fixtureTitleSearchInput.safeParse(input);

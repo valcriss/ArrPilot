@@ -1,3 +1,4 @@
+import { fixtureTitleBatchRehearsalInput } from "../application/fixture-title-batch-rehearsal.js";
 import {
   fixtureTitleBatchInput,
   fixtureTitleBatchTimeoutMs,
@@ -298,6 +299,10 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("titleBatch"),
     input: fixtureTitleBatchInput,
+  }),
+  z.strictObject({
+    kind: z.literal("rehearseTitleBatch"),
+    input: fixtureTitleBatchRehearsalInput,
   }),
 ]);
 const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
@@ -1584,7 +1589,7 @@ export function createLocalWebLoginRoutes(
         const input = await readBoundedLocalJson(
           request.rawHeaders,
           request,
-          privateDraftAddition.batch ? 32768 : 8192,
+          privateDraftAddition.rehearseBatch ? 65536 : 8192,
           privateAdditionQuery,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
@@ -1605,7 +1610,7 @@ export function createLocalWebLoginRoutes(
           const operation = input.value.kind;
           const permission = {
             signal:
-              operation === "titleBatch"
+              operation === "titleBatch" || operation === "rehearseTitleBatch"
                 ? AbortSignal.any([
                     stop.signal,
                     AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
@@ -1614,21 +1619,27 @@ export function createLocalWebLoginRoutes(
             stillSignedIn,
           };
           const result =
-            operation === "titleBatch"
-              ? ((await privateDraftAddition.batch?.(
+            operation === "rehearseTitleBatch"
+              ? ((await privateDraftAddition.rehearseBatch?.(
                   session.userId,
                   input.value.input,
                   permission,
                 )) ?? null)
-              : operation === "titleSearch" || operation === "titlePreview"
-                ? ((await privateDraftAddition.discovery?.[
-                    operation === "titleSearch" ? "search" : "preview"
-                  ](session.userId, input.value.input, permission)) ?? null)
-                : await privateDraftAddition[operation](
+              : operation === "titleBatch"
+                ? ((await privateDraftAddition.batch?.(
                     session.userId,
                     input.value.input,
                     permission,
-                  );
+                  )) ?? null)
+                : operation === "titleSearch" || operation === "titlePreview"
+                  ? ((await privateDraftAddition.discovery?.[
+                      operation === "titleSearch" ? "search" : "preview"
+                    ](session.userId, input.value.input, permission)) ?? null)
+                  : await privateDraftAddition[operation](
+                      session.userId,
+                      input.value.input,
+                      permission,
+                    );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);
           return result === null

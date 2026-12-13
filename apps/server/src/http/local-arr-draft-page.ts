@@ -310,6 +310,14 @@ const disposableBatchCopy = {
     changed: "Titre modifié, relance la recherche.",
     conflict: "Identité du titre en conflit.",
     "not-visible": "Source non visible ou autorisation retirée.",
+    rehearse: "Confirmer la simulation du lot",
+    done: "Simulation du lot enregistrée.",
+    repeated: "Même reçu de simulation retrouvé.",
+    simulated: "Simulé, sans ajout.",
+    ready: "Vérifié mais non simulé.",
+    "not-ready": "Conditions de simulation non remplies.",
+    "request-conflict": "Demande différente : refais l’aperçu.",
+    capacity: "Trop de reçus en mémoire. Réessaie plus tard.",
   },
   en: {
     title: "Test title batch",
@@ -318,6 +326,14 @@ const disposableBatchCopy = {
     changed: "Title changed; search again.",
     conflict: "Conflicting title identity.",
     "not-visible": "Source not visible or permission withdrawn.",
+    rehearse: "Confirm batch rehearsal",
+    done: "Batch rehearsal recorded.",
+    repeated: "Same rehearsal receipt recovered.",
+    simulated: "Rehearsed without addition.",
+    ready: "Checked but not rehearsed.",
+    "not-ready": "Rehearsal conditions are not met.",
+    "request-conflict": "Request differs; preview again.",
+    capacity: "Too many receipts in memory. Try again later.",
   },
 };
 
@@ -952,12 +968,21 @@ function makeFixtureAdditionBatch(disposable = false) {
   status.setAttribute("role", "status");
   const results = document.createElement("ol");
   results.setAttribute("aria-live", "polite");
+  const rehearse = document.createElement("button");
+  rehearse.type = "button";
+  rehearse.textContent = copy.rehearse || "";
+  const rehearsalResults = document.createElement("ol");
+  rehearsalResults.setAttribute("aria-live", "polite");
+  let pending;
   const drafts = [];
   let version = 0;
   let busy = false;
   function invalidate() {
     version += 1;
     results.replaceChildren();
+    rehearsalResults.replaceChildren();
+    pending = undefined;
+    rehearse.hidden = true;
     status.textContent = drafts.length ? "" : copy.empty;
   }
   function draw() {
@@ -977,6 +1002,7 @@ function makeFixtureAdditionBatch(disposable = false) {
       queue.append(row);
     });
     preview.disabled = drafts.length === 0 || busy;
+    rehearse.disabled = busy || !pending;
   }
   function add(choice, label) {
     if (drafts.length >= ${maxFixtureEntries}) return copy.full;
@@ -985,6 +1011,47 @@ function makeFixtureAdditionBatch(disposable = false) {
     draw();
     return copy.queued;
   }
+  rehearse.addEventListener("click", async () => {
+    if (busy || !pending) return;
+    const observed = version;
+    const input = pending;
+    busy = true;
+    draw();
+    rehearsalResults.replaceChildren();
+    status.textContent = copy.pending;
+    try {
+      const response = await fetch("${privateArrDraftAdditionPath}", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({ kind: "rehearseTitleBatch", input }),
+      });
+      if (!rehearse.isConnected || observed !== version) return;
+      if (!response.ok) {
+        if (response.status < 500) { pending = undefined; rehearse.hidden = true; }
+        throw new Error();
+      }
+      const result = await response.json();
+      if (!rehearse.isConnected || observed !== version) return;
+      if (result.mode !== "simulation-only" || result.items.length !== input.choice.items.length) throw new Error();
+      for (const item of result.items) {
+        const row = document.createElement("li");
+        row.textContent = item.ordinal + ". " + (copy[item.state] || copy.unavailable);
+        rehearsalResults.append(row);
+      }
+      if (result.state === "simulated") {
+        status.textContent = (result.repeated ? copy.repeated : copy.done) + " " + result.receipt;
+      } else {
+        status.textContent = copy[result.state] || copy.unavailable;
+        if (result.state !== "capacity") { pending = undefined; rehearse.hidden = true; }
+      }
+    } catch {
+      if (rehearse.isConnected && observed === version) status.textContent = copy.unavailable;
+    } finally {
+      busy = false;
+      if (rehearse.isConnected) draw();
+    }
+  });
   preview.addEventListener("click", async () => {
     if (preview.disabled) return;
     invalidate();
@@ -1020,6 +1087,12 @@ function makeFixtureAdditionBatch(disposable = false) {
         }
         results.append(row);
       }
+      if (disposable && data.items.some(({ state, report }) =>
+          state === "preview" && report.destination.state === "confirmed" &&
+          report.registration.state === "not-observed" && report.intent?.state === "described")) {
+        pending = { requestId: globalThis.crypto.randomUUID(), confirmed: true, choice: { items }, observed: data };
+        rehearse.hidden = false;
+      }
       status.textContent = "";
     } catch {
       if (preview.isConnected && observed === version) {
@@ -1035,6 +1108,7 @@ function makeFixtureAdditionBatch(disposable = false) {
   draw();
   batchHost.setAttribute("aria-label", copy.title);
   batchHost.replaceChildren(title, notice, status, queue, preview, results);
+  if (disposable) batchHost.append(rehearse, rehearsalResults);
   batchHost.hidden = false;
   return { add, invalidate, addLabel: copy.add };
 }
