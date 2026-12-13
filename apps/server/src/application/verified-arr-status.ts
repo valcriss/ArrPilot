@@ -1,4 +1,5 @@
 import { projectPrivateCatalogueRows } from "./private-arr-catalogue-selection.js";
+import { projectFixtureTitlePresence } from "./fixture-title-presence.js";
 import { projectFixtureRegistrationRows } from "./fixture-addition-registration.js";
 import { readDemoMoviesResult, readDemoSeriesResult } from "@arrpilot/core";
 import {
@@ -342,6 +343,37 @@ export function createVerifiedArrFixtureRegistration(options: Options) {
       permit,
     );
     return result.state === "registration" ? result.rows : null;
+  };
+}
+
+/** Compare one identity against a bounded test catalogue with a fixed GET path. */
+export function createVerifiedArrFixturePresence(
+  options: Options,
+  target: unknown,
+) {
+  const branch = (path: "/api/v3/series" | "/api/v3/movie") =>
+    createVerifiedRead(
+      options,
+      path,
+      (_kind, bytes) => ({
+        state: "presence" as const,
+        value: projectFixtureTitlePresence(
+          target,
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+        ),
+      }),
+      256 * 1024,
+    );
+  const series = branch("/api/v3/series");
+  const movies = branch("/api/v3/movie");
+  return async (input: Input, permit: ReadAdmission) => {
+    if (!permit || (input.kind !== "Sonarr" && input.kind !== "Radarr"))
+      return null;
+    const current = await (input.kind === "Sonarr" ? series : movies)(
+      input,
+      permit,
+    );
+    return current.state === "presence" ? current.value : null;
   };
 }
 

@@ -175,6 +175,21 @@ const disposableTitleCopy = {
     review: "Prévisualiser ce titre",
     detail: "Voir la fiche du titre",
     detailTitle: "Fiche de test",
+    compare: "Vérifier la présence par source",
+    chooseSources: "Brouillons à vérifier (8 maximum)",
+    results: "Présence par source de test",
+    noneVisible: "Aucune source sélectionnée consultable.",
+    fewerVisible: "Certaines sources sélectionnées ne sont pas consultables.",
+    hasFile: "fichier observé",
+    noFile: "aucun fichier observé",
+    unknownFile: "fichier non vérifiable",
+    presenceStates: {
+      existing: "Déjà enregistré",
+      "not-observed": "Non enregistré",
+      indeterminate: "Catalogue partiellement identifiable",
+      conflicting: "Identités en conflit",
+      unavailable: "Source indisponible",
+    },
     knownSeasons: "Saisons connues",
     originalTitle: "Titre original",
     synopsis: "Synopsis",
@@ -214,6 +229,21 @@ const disposableTitleCopy = {
     review: "Preview this title",
     detail: "View title details",
     detailTitle: "Test title details",
+    compare: "Check presence by source",
+    chooseSources: "Draft sources to check (8 at most)",
+    results: "Presence by test source",
+    noneVisible: "None of the selected sources can be read.",
+    fewerVisible: "Some selected sources cannot be read.",
+    hasFile: "file observed",
+    noFile: "no file observed",
+    unknownFile: "file not verifiable",
+    presenceStates: {
+      existing: "Already registered",
+      "not-observed": "Not registered",
+      indeterminate: "Catalogue identities incomplete",
+      conflicting: "Conflicting identities",
+      unavailable: "Source unavailable",
+    },
     knownSeasons: "Known seasons",
     originalTitle: "Original title",
     synopsis: "Synopsis",
@@ -1265,7 +1295,10 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   query.addEventListener("input", reset);
   year.addEventListener("input", reset);
   choices.addEventListener("change", () => { clearCheck(); clearDetail(); sync(); });
-  selection.addEventListener("change", () => { clearCheck(); clearDetail(); sync(); });
+  selection.addEventListener("change", (event) => {
+    if (detailPanel?.contains(event.target)) return;
+    clearCheck(); clearDetail(); sync();
+  });
   button.addEventListener("click", async () => {
     if (selection.disabled || button.disabled) return;
     reset();
@@ -1338,6 +1371,87 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   }
   previous.addEventListener("click", () => void goToPage(currentPage?.page - 1));
   next.addEventListener("click", () => void goToPage(currentPage?.page + 1));
+  function appendPresenceControls(input, active) {
+    const group = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = cat.chooseSources;
+    group.append(legend);
+    const candidates = localDrafts.filter((item) => item.kind === source.kind && item.baseUrl && item.hasApiKey);
+    const checkboxes = [];
+    for (const draft of candidates) {
+      const field = document.createElement("input");
+      field.type = "checkbox";
+      field.checked = draft.id === source.source;
+      const label = document.createElement("label");
+      label.append(field, " " + draft.name);
+      const row = document.createElement("div");
+      row.append(label);
+      group.append(row);
+      checkboxes.push({ field, draft });
+    }
+    const compare = document.createElement("button");
+    compare.type = "button";
+    compare.textContent = cat.compare;
+    const output = document.createElement("section");
+    output.setAttribute("aria-label", cat.results);
+    output.setAttribute("aria-live", "polite");
+    let running = false;
+    let version = 0;
+    const selected = () => checkboxes.filter(({ field }) => field.checked).map(({ draft }) => draft.id);
+    function syncCompare() {
+      const count = selected().length;
+      compare.disabled = running || count === 0;
+      for (const { field } of checkboxes) field.disabled = running || (!field.checked && count >= 8);
+    }
+    group.addEventListener("change", () => { version++; output.replaceChildren(); syncCompare(); });
+    compare.addEventListener("click", async () => {
+      if (compare.disabled || !active() || selection.disabled) return;
+      const targets = selected();
+      const requestVersion = ++version;
+      const current = () => active() && version === requestVersion;
+      running = true;
+      selection.disabled = true;
+      syncCompare();
+      sync();
+      output.textContent = copy.loading;
+      try {
+        const response = await request("titlePresence", { ...input, targets });
+        if (!current()) return;
+        if (!response.ok) throw new Error();
+        const report = await response.json();
+        if (!current()) return;
+        if (report.state !== "compared") {
+          output.textContent = cat[report.state] || cat.unavailable;
+          return;
+        }
+        const list = document.createElement("ul");
+        for (const item of report.items) {
+          const draft = candidates.find(({ id }) => id === item.source);
+          const { presence } = item;
+          if (!draft || !Object.hasOwn(cat.presenceStates, presence.state)) continue;
+          const row = document.createElement("li");
+          const file = presence.state !== "existing" ? "" :
+            " · " + (presence.fileObserved === null ? cat.unknownFile :
+              presence.fileObserved ? cat.hasFile : cat.noFile);
+          row.textContent = draft.name + " : " + cat.presenceStates[presence.state] + file;
+          list.append(row);
+        }
+        const shown = list.children.length;
+        output.textContent = shown === 0 ? cat.noneVisible : shown < targets.length ? cat.fewerVisible : "";
+        if (shown) output.append(list);
+      } catch {
+        if (current()) output.textContent = cat.unavailable;
+      } finally {
+        running = false;
+        selection.disabled = false;
+        syncCompare();
+        sync();
+      }
+    });
+    group.append(compare);
+    detailPanel.append(group, output);
+    syncCompare();
+  }
   detail?.addEventListener("click", async () => {
     if (!detailPanel || detail.disabled || !currentPage || !observedQuery) return;
     const input = {
@@ -1383,6 +1497,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       }
       field(cat.runtime, details.runtimeMinutes === null ? null : details.runtimeMinutes + " " + cat.minutes);
       detailPanel.replaceChildren(heading, list);
+      appendPresenceControls(input, active);
     } catch {
       if (active()) detailPanel.textContent = cat.unavailable;
     } finally {

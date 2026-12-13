@@ -143,6 +143,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const movieRow = page
       .getByRole("listitem")
       .filter({ hasText: "Radarr de recette" });
+    const secondSonarr = "arr-16109fc1-0dd8-4451-b5af-6a83633d520e";
     const draftApi = "**/api/v1/demo/instance-drafts";
     await page.route(draftApi, async (route) => {
       const current = await route.fetch();
@@ -151,6 +152,16 @@ test("the private setup saves disabled drafts after two factors and never reveal
         response: current,
         json: {
           ...state,
+          items: [
+            ...state.items,
+            {
+              id: secondSonarr,
+              name: "Autre instance séries",
+              kind: "sonarr",
+              hasApiKey: true,
+              baseUrl: "https://second.example.invalid/",
+            },
+          ],
           privateAdditionAvailable: true,
           disposableTitleDiscoveryAvailable: true,
         },
@@ -189,6 +200,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "titlePresence") {
+        expect(body.input.kind).toBe("sonarr");
+        expect(body.input.selected).toEqual(testTitle);
+        expect(body.input.targets).toEqual([body.input.source, secondSonarr]);
+        await route.fulfill({
+          json: {
+            source: body.input.source,
+            kind: body.input.kind,
+            state: "compared",
+            mode: "fixture-only",
+            items: [
+              {
+                source: body.input.source,
+                presence: {
+                  state: "existing",
+                  nativeId: 71,
+                  fileObserved: false,
+                },
+              },
+              { source: secondSonarr, presence: { state: "indeterminate" } },
+            ],
+          },
+        });
+        return;
+      }
       if (body.kind === "titleDetail") {
         const film = body.input.kind === "radarr";
         expect(body.input).toEqual({
@@ -569,6 +605,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(sheet.getByText("0, 3", { exact: true })).toBeVisible();
     await expect(sheet.getByText(/<img src=/u)).toBeVisible();
     await expect(sheet.locator("img")).toHaveCount(0);
+    await expect(
+      sheet.getByRole("checkbox", { name: "Sonarr de recette" }),
+    ).toBeChecked();
+    await expect(
+      sheet.getByRole("checkbox", { name: "Radarr de recette" }),
+    ).toHaveCount(0);
+    await sheet
+      .getByRole("checkbox", { name: "Autre instance séries" })
+      .check();
+    await sheet
+      .getByRole("button", { name: "Vérifier la présence par source" })
+      .click();
+    const presence = sheet.getByRole("region", {
+      name: "Présence par source de test",
+    });
+    await expect(
+      presence.getByText(
+        "Sonarr de recette : Déjà enregistré · aucun fichier observé",
+      ),
+    ).toBeVisible();
+    await expect(
+      presence.getByText(
+        "Autre instance séries : Catalogue partiellement identifiable",
+      ),
+    ).toBeVisible();
     await discovery.getByRole("button", { name: "Page suivante" }).click();
     await expect(discovery.getByText("Page 2/2")).toBeVisible();
     await expect(sheet).toBeEmpty();

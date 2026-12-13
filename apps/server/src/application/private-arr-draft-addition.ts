@@ -11,6 +11,8 @@ import {
   type FixtureTitleBatchChoice,
 } from "./fixture-title-discovery-batch.js";
 import { z } from "zod";
+import { fixtureTitlePresenceInput } from "./fixture-title-presence.js";
+import { fixtureCandidateIdentity } from "./fixture-addition-registration.js";
 import {
   createFixtureTitleDiscoveryPreview,
   fixtureTitleDetailInput,
@@ -32,6 +34,7 @@ import {
   createPrivateArrDraftTitleDiscoveryEvidence,
   createPrivateArrDraftTitleVisibility,
   createPrivateArrDraftTitleRevision,
+  createPrivateArrDraftPresenceEvidence,
   type DisposableTitleLookup,
 } from "./private-arr-draft-inspection.js";
 
@@ -58,6 +61,7 @@ export function createPrivateArrDraftAddition(
   const captureVisibility = createPrivateArrDraftTitleVisibility(options);
   const revision = createPrivateArrDraftTitleRevision(options);
   const sessions = createFixtureTitleSearchSessions();
+  const readPresence = createPrivateArrDraftPresenceEvidence(options);
   type DiscoveryPermission = Parameters<typeof revision>[3];
   async function withSelectedPage<
     T,
@@ -144,6 +148,78 @@ export function createPrivateArrDraftAddition(
       if (!parsed.success) return null;
       return withSelectedPage(actor, parsed.data, permission, scope, (choice) =>
         individual.detail(actor, choice, permission),
+      );
+    },
+    async presence(
+      actor: string,
+      raw: unknown,
+      permission: DiscoveryPermission,
+      scope = actor,
+      canReadTarget: (source: string) => Promise<boolean> = async () => true,
+    ) {
+      const parsed = fixtureTitlePresenceInput.safeParse(raw);
+      if (!parsed.success) return null;
+      const { targets, ...selection } = parsed.data;
+      return withSelectedPage(
+        actor,
+        selection,
+        permission,
+        scope,
+        async (choice) => {
+          const observed = await individual.detail(actor, choice, permission);
+          if (!observed || observed.state !== "selected") return observed;
+          const { source, kind, candidate } = observed;
+          const provisional = [];
+          for (const target of targets) {
+            if (permission.signal.aborted) return null;
+            const request = fixtureCandidateIdentity.safeParse({
+              source: target,
+              kind,
+              candidate: { service: candidate.service, id: candidate.id },
+            });
+            if (!request.success) continue;
+            const allowed = async () =>
+              (await permission.stillSignedIn()) &&
+              (await canReadTarget(target));
+            if (!(await allowed())) continue;
+            const targetPermission = {
+              signal: permission.signal,
+              stillSignedIn: allowed,
+            };
+            const comparison = await readPresence(
+              actor,
+              request.data,
+              targetPermission,
+            );
+            if (comparison.state === "available")
+              provisional.push({
+                source: target,
+                value: comparison.value,
+                permission: targetPermission,
+              });
+          }
+          const items = [];
+          for (const {
+            source: target,
+            value,
+            permission: targetPermission,
+          } of provisional) {
+            if (
+              (await revision(actor, target, kind, targetPermission)) ===
+              value.revision
+            )
+              items.push({ source: target, presence: value.presence });
+          }
+          return permission.signal.aborted
+            ? null
+            : {
+                source,
+                kind,
+                state: "compared" as const,
+                mode: "fixture-only" as const,
+                items,
+              };
+        },
       );
     },
     async prepareBatchItem(

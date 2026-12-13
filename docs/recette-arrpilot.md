@@ -164,6 +164,17 @@ revérifiés ; une sélection périmée ou modifiée ne bascule pas sur un
 autre titre. Aucun appel à un fournisseur, accès à une image distante
 ou changement d’état Arr n’a lieu.
 
+Depuis la fiche, **Vérifier la présence par source** compare jusqu’à
+huit brouillons du même type. Sur le MCP local,
+`compare_disposable_arr_title_presence` reçoit le même choix que la
+fiche et une liste `targets` d’identifiants. Le résultat ne restitue
+aucun détail sur un brouillon non approuvé ou hors de portée. Les états
+distinguent inscription trouvée, absence dans un catalogue intégralement
+identifiable, identifiants manquants, conflit et source indisponible.
+« Fichier observé » signifie que la source a rapporté le fichier du film
+ou au moins un fichier pour la série. Ce n’est ni une lecture du disque
+ni une validation d’un téléchargement.
+
 ## Ce que cette recette ne valide pas
 
 La vérification porte sur les références du banc de test, pas sur l’adresse

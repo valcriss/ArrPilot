@@ -1,5 +1,6 @@
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { z } from "zod";
+import type { fixtureCandidateIdentity } from "./fixture-addition-registration.js";
 import type { fixtureTitleSearchInput } from "./fixture-title-discovery-preview.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -8,6 +9,7 @@ import {
   createVerifiedArrFixtureCatalogue,
   createVerifiedArrFixtureReferences,
   createVerifiedArrFixtureRegistration,
+  createVerifiedArrFixturePresence,
   createVerifiedArrStatus,
   createVerifiedPrivateCatalogueRows,
 } from "./verified-arr-status.js";
@@ -211,6 +213,34 @@ export function createPrivateArrDraftCatalogueEvidence(
     });
 }
 
+/** Publish no observation without the exact approved target revision. */
+export function createPrivateArrDraftPresenceEvidence(
+  options: PrivateReadOptions,
+) {
+  const withDraft = createPrivateRead(options);
+  return (
+    actor: string,
+    target: z.infer<typeof fixtureCandidateIdentity>,
+    permission: Permission,
+  ) =>
+    withDraft(
+      actor,
+      target.source,
+      permission,
+      async (read, input, permit, revision) => {
+        if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== target.kind)
+          return null;
+        const presence = await createVerifiedArrFixturePresence(read, target)(
+          input,
+          permit,
+        );
+        return {
+          revision,
+          presence: presence ?? { state: "unavailable" as const },
+        };
+      },
+    );
+}
 /** Injectable observation for a disposable recipe only. The lookup payload
  * comes from this recipe, never from the approved instance or its credentials.
  * Registration and references remain bound to the same draft revision. */
