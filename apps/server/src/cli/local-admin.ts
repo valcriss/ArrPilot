@@ -1,4 +1,5 @@
 import { issueOfflineBootstrapToken } from "@arrpilot/database";
+import { reviewDeploymentConfiguration } from "../application/deployment-configuration-review.js";
 import { readDatabaseFile } from "../config.js";
 import { runLocalTotpServe } from "./local-totp-serve.js";
 import {
@@ -15,7 +16,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|bootstrap-token|bootstrap-serve|totp-serve>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-serve|totp-serve>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -28,6 +29,11 @@ export async function runLocalAdmin(
     return 0;
   }
   const command = argv[0];
+  if (argv.length === 1 && command === "review-deployment") {
+    const result = reviewDeploymentConfiguration(env);
+    io.stdout(JSON.stringify(result) + "\n");
+    return result.status === "needs-review" ? 3 : 0;
+  }
   if (argv.length === 1 && (command === "doctor" || command === "version")) {
     const result =
       command === "doctor"

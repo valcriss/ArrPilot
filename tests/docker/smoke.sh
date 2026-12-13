@@ -64,6 +64,19 @@ docker run -d --name "$empty" "${runtime[@]}" "${mount[@]}" "${env[@]}" \
 docker exec -i --workdir /app/apps/server "$empty" node --input-type=module < "$here/probe.mjs"
 doctor_status "$(doctor_json missing unchecked unchecked responding not-configured)" \
   docker exec "$empty" node "$cli" doctor
+# A deployment review in the packaged binary is advisory and doesn't read
+# mounted secrets or change the server. These paths are intentionally absent.
+review_exit=0
+incomplete_review=$(docker exec "$empty" node "$cli" review-deployment) || review_exit=$?
+test "$review_exit" = 3
+[[ "$incomplete_review" == '{"status":"needs-review",'* ]]
+doctor_status '{"status":"syntax-checked","checks":{"publicOrigin":"https-origin","bindAddress":"loopback","publishedPort":"valid","trustedProxy":"explicit-addresses","encryptionKey":"file-declared","sessionSecret":"file-declared","secrets":"not-verified"},"readiness":"not-assessed","verified":{"files":false,"https":false,"proxyTraffic":false,"database":false}}' \
+  docker exec \
+    --env ARRPILOT_PUBLIC_URL=https://arrpilot.fixture.invalid \
+    --env ARRPILOT_TRUST_PROXY=127.0.0.1 \
+    --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/secrets/fixture-key \
+    --env ARRPILOT_SESSION_SECRET_FILE=/run/secrets/fixture-session \
+    "$empty" node "$cli" review-deployment
 docker stop "$empty" >/dev/null
 test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$empty")" = 0:false
 

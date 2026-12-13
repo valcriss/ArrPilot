@@ -536,6 +536,24 @@ La commande de répétition revérifie l’espace avant de créer les copies.
 Ce seuil ne réserve rien et ne garantit ni les quotas, ni la place dans le
 `/tmp` du moteur, ni la croissance des données pendant les migrations.
 
+## Relire une configuration de déploiement sans l’appliquer
+
+Le CLI local accepte l’action en lecture seule `review-deployment` en plus
+de `doctor`. Lance-la dans l’environnement qui contient les variables à
+contrôler, sans les afficher dans le terminal, avec
+`node apps/server/dist/local-admin.js review-deployment`. Elle vérifie la
+forme de l’origine HTTPS, du port publié, de l’adresse de publication, de
+la liste de proxys autorisés et des deux déclarations de clés. Un accès
+non local, une liste trop ouverte, une déclaration en double ou une clé
+réutilisée restent à corriger. Aucune valeur saisie ni chemin de clé
+n’apparaît dans le rapport.
+
+`syntax-checked` signifie que les déclarations seules ont passé le contrôle.
+Les fichiers de clés ne sont pas ouverts et ni TLS, ni le proxy, ni la base,
+ni l’accessibilité de l’installation ne sont vérifiés. Cette commande
+n’active aucune option du serveur. `needs-review` renvoie le code de sortie
+3 pour que le contrôle puisse aussi servir dans un script de préparation.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume
