@@ -1,7 +1,12 @@
 import {
+  fixtureRehearsalNamespace,
+  type FixtureRehearsalCatalogue,
+} from "./fixture-rehearsal-catalogue.js";
+import {
   assessFixtureMovieCollection,
   createFixtureMovieCollectionPreparation,
   fixtureMovieCollectionInput,
+  fixtureMovieCollectionRecordInput,
   projectFixtureMovieCollection,
 } from "./fixture-movie-collection.js";
 import {
@@ -64,6 +69,7 @@ export const privateAdditionReferenceQuery = fixtureSourceReferencesSchema.pick(
 export function createPrivateArrDraftAddition(
   options: Parameters<typeof createPrivateArrDraftAdditionEvidence>[0],
   fixtureLookup?: DisposableTitleLookup,
+  rehearsal?: FixtureRehearsalCatalogue,
 ) {
   const individual =
     fixtureLookup === undefined
@@ -249,8 +255,12 @@ export function createPrivateArrDraftAddition(
       scope = actor,
       canReadTarget: (source: string) => Promise<boolean> = async () => true,
     ) {
-      const parsed = fixtureMovieCollectionInput.safeParse(raw);
-      if (!parsed.success) return null;
+      const ordinary = fixtureMovieCollectionInput.safeParse(raw);
+      const record = fixtureMovieCollectionRecordInput.safeParse(raw);
+      if (!ordinary.success && (!record.success || rehearsal === undefined))
+        return null;
+      const parsed = ordinary.success ? ordinary.data : record.data;
+      if (!parsed) return null;
       const {
         source,
         kind,
@@ -260,17 +270,24 @@ export function createPrivateArrDraftAddition(
         selected,
         searchId,
         preparation,
-      } = parsed.data;
+      } = parsed;
       if (preparation && !selection) return null;
       const targetPermission = {
         signal: permission.signal,
         stillSignedIn: async () =>
           (await permission.stillSignedIn()) && (await canReadTarget(target)),
       };
+      const originRevision = () => revision(actor, source, kind, permission);
       const targetRevision = () =>
         revision(actor, target, kind, targetPermission);
+      const anchorStart = record.success ? await originRevision() : undefined;
+      if (anchorStart === null) return null;
       const start = await targetRevision();
       if (start === null) return null;
+      const origin = { source, kind };
+      const namespace = fixtureRehearsalNamespace(actor, target, start);
+      let verifiedMetadata:
+        ReturnType<typeof projectFixtureMovieCollection> | undefined;
       const result = await withSelectedPage(
         actor,
         { source, kind, query, selected, searchId },
@@ -285,6 +302,7 @@ export function createPrivateArrDraftAddition(
           );
           if (!metadata || !("tmdbId" in metadata))
             return metadata && { source, kind, state: metadata.state };
+          verifiedMetadata = metadata;
           const catalogue = await observeCollection(
             actor,
             target,
@@ -314,7 +332,9 @@ export function createPrivateArrDraftAddition(
             scope,
             observed,
             selection,
-            preparation,
+            preparation.stage === "record"
+              ? { ...preparation, stage: "simulate" }
+              : preparation,
             async () => {
               const references = await collectionReferences(
                 actor,
@@ -329,7 +349,80 @@ export function createPrivateArrDraftAddition(
           );
         },
       );
-      return (await targetRevision()) === start ? result : null;
+      if ((await targetRevision()) !== start || result === null) return null;
+      if (rehearsal === undefined) return result;
+      if (result.state === "collection-observed") {
+        const rows = rehearsal.read(namespace);
+        return rows === null
+          ? { ...origin, state: "rehearsal-unavailable" as const }
+          : {
+              ...result,
+              rehearsal: rows.filter(
+                (row) => row.collectionId === result.collection.tmdbId,
+              ),
+            };
+      }
+      if (!record.success || result.state !== "collection-simulated")
+        return result;
+      if (!verifiedMetadata || !selection) return null;
+
+      // A verified, freshly authorized review is still required. Re-read the
+      // fixture before committing, since registration can change while
+      // destination references are being checked. No external write port.
+      const current = await observeCollection(actor, target, targetPermission);
+      if (
+        current.state !== "available" ||
+        current.value.revision !== start ||
+        (await originRevision()) !== anchorStart ||
+        (await targetRevision()) !== start ||
+        permission.signal.aborted
+      )
+        return null;
+      const checked = assessFixtureMovieCollection(
+        source,
+        target,
+        JSON.stringify([scope, searchId, selected.id]),
+        start,
+        verifiedMetadata,
+        current.value.rows,
+        selection,
+      );
+      if (checked.state !== "selection-preview")
+        return { ...origin, state: "selection-stale" as const };
+
+      const { destination, collectionId } = result;
+      if (
+        destination.profile.state !== "confirmed" ||
+        destination.folder.state !== "confirmed"
+      )
+        return { ...origin, state: "review-stale" as const };
+      const profile = destination.profile.value;
+      const folder = destination.folder.value;
+      const planned = result.selected
+        .filter((row) => row.preparation === "simulated")
+        .map((row) => ({
+          tmdbId: row.tmdbId,
+          title: row.title,
+          year: row.year,
+          collectionId,
+          profile,
+          folder,
+        }));
+      const saved = rehearsal.record(namespace, planned);
+      if (saved !== "recorded")
+        return {
+          ...origin,
+          state:
+            saved === "duplicate"
+              ? ("rehearsal-duplicate" as const)
+              : ("rehearsal-unavailable" as const),
+        };
+      return {
+        ...result,
+        state: "collection-recorded" as const,
+        mode: "rehearsal-catalogue" as const,
+        rehearsal: planned,
+      };
     },
     async destination(
       actor: string,

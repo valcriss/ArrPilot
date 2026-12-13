@@ -687,7 +687,18 @@ test("collection review rechecks the exact Radarr selection, catalogue and conse
       readApprovedArrDraftKey: f.readKey,
     },
   };
-  const web = createPrivateArrDraftAddition(options, lookup).discovery;
+  const written: import("./fixture-rehearsal-catalogue.js").FixtureRehearsedFilm[] =
+    [];
+  let databaseAvailable = true;
+  const store = {
+    read: vi.fn(() => (databaseAvailable ? [...written] : null)),
+    record: vi.fn((_scope, rows: typeof written) => {
+      if (written.length) return "duplicate" as const;
+      written.push(...rows);
+      return "recorded" as const;
+    }),
+  };
+  const web = createPrivateArrDraftAddition(options, lookup, store).discovery;
   if (!web) throw new Error("Missing test capability");
   const query = { title: "balises" };
   const source = { source: draftId, kind: "radarr" };
@@ -804,6 +815,43 @@ test("collection review rechecks the exact Radarr selection, catalogue and conse
       { tmdbId: 322, preparation: "future" },
     ],
   });
+  const record = { ...batch, preparation: { ...simulate, stage: "record" } };
+  expect(store.record).not.toHaveBeenCalled();
+  expect(
+    await web.movieCollection("admin", record, f.permission),
+  ).toMatchObject({
+    state: "collection-recorded",
+    rehearsal: [
+      { tmdbId: 321, profile: destination.profile, folder: destination.folder },
+    ],
+  });
+  expect(
+    await web.movieCollection("admin", record, f.permission),
+  ).toMatchObject({
+    state: "rehearsal-duplicate",
+  });
+  expect(await web.movieCollection("admin", input, f.permission)).toMatchObject(
+    {
+      state: "collection-observed",
+      rehearsal: [{ tmdbId: 321 }],
+    },
+  );
+  databaseAvailable = false;
+  expect(await web.movieCollection("admin", input, f.permission)).toMatchObject(
+    {
+      state: "rehearsal-unavailable",
+    },
+  );
+  databaseAvailable = true;
+  expect(
+    await web.movieCollection(
+      "admin",
+      record,
+      f.permission,
+      "admin",
+      async () => false,
+    ),
+  ).toBeNull();
   const revBeforeReferences = revision;
   f.onRead.callback = () => {
     if (f.paths.at(-1)?.endsWith("/qualityprofile"))

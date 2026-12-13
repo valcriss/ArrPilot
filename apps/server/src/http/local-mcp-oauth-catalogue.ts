@@ -264,7 +264,7 @@ export function createLocalMcpOAuthCatalogue(options: {
               "preview_disposable_arr_movie_collection",
               {
                 description:
-                  "Read an observed collection on an authorized Radarr test source. Use its revision and explicit member IDs to read destination references, review an exact profile and folder, then explicitly confirm a simulation with the returned review proof. Never changes Arr.",
+                  "Read an observed collection on an authorized Radarr test source. Use its revision and explicit member IDs to read destination references, review an exact profile and folder, then explicitly confirm a simulation with the returned review proof. Recorded rehearsal films, when present, are read-only and separate from observed Arr films. Never changes Arr.",
                 inputSchema: fixtureMovieCollectionInput,
                 outputSchema: fixtureMovieCollectionResult,
                 annotations,

@@ -1,4 +1,7 @@
-import { fixtureMovieCollectionInput } from "../application/fixture-movie-collection.js";
+import {
+  fixtureMovieCollectionInput,
+  fixtureMovieCollectionRecordInput,
+} from "../application/fixture-movie-collection.js";
 import { fixtureTitleDestinationInput } from "../application/fixture-title-destination.js";
 import { fixtureTitlePresenceInput } from "../application/fixture-title-presence.js";
 import { fixtureTitleBatchRehearsalInput } from "../application/fixture-title-batch-rehearsal.js";
@@ -310,6 +313,10 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("movieCollection"),
     input: fixtureMovieCollectionInput,
+  }),
+  z.strictObject({
+    kind: z.literal("movieCollectionRecord"),
+    input: fixtureMovieCollectionRecordInput,
   }),
   z.strictObject({
     kind: z.literal("titleDestination"),
@@ -1653,7 +1660,8 @@ export function createLocalWebLoginRoutes(
                     AbortSignal.timeout(fixtureTitleBatchTimeoutMs),
                   ])
                 : operation === "titleDestination" ||
-                    operation === "movieCollection"
+                    operation === "movieCollection" ||
+                    operation === "movieCollectionRecord"
                   ? AbortSignal.any([stop.signal, AbortSignal.timeout(13000)])
                   : stop.signal,
             stillSignedIn,
@@ -1677,7 +1685,8 @@ export function createLocalWebLoginRoutes(
                     operation === "titleDetail" ||
                     operation === "titlePresence" ||
                     operation === "titleDestination" ||
-                    operation === "movieCollection"
+                    operation === "movieCollection" ||
+                    operation === "movieCollectionRecord"
                   ? ((await privateDraftAddition.discovery?.[
                       operation === "titleSearch"
                         ? "search"
@@ -1689,7 +1698,8 @@ export function createLocalWebLoginRoutes(
                               ? "presence"
                               : operation === "titleDestination"
                                 ? "destination"
-                                : operation === "movieCollection"
+                                : operation === "movieCollection" ||
+                                    operation === "movieCollectionRecord"
                                   ? "movieCollection"
                                   : "preview"
                     ](session.userId, input.value.input, permission)) ?? null)

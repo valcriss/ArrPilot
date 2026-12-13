@@ -3,6 +3,11 @@ import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { URL, URLSearchParams } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createSqliteFixtureRehearsalCatalogue } from "../dist/infrastructure/fixture-rehearsal-catalogue-sqlite.js";
 import { createServer as createHttpServer } from "node:http";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import {
@@ -361,6 +366,7 @@ test("the packaged TLS channel makes one bounded GET and never follows a redirec
 test("the Web and MCP read an encrypted disabled draft through separate live permissions", async (t) => {
   const { key, cert, ca } = await makeFixtureCertificate(identity);
   const hits = [];
+  const hitMethods = [];
   const onlyKey = "fictitious-e2e-approved-key";
   const otherKey = "fictitious-radarr-approved-key";
   const film = {
@@ -389,6 +395,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       const radarr = req.url?.startsWith("/other/");
       const third = req.url?.startsWith("/third/");
       hits.push(req.url);
+      hitMethods.push(req.method);
       if (
         req.method !== "GET" ||
         req.headers["x-api-key"] !== (radarr ? otherKey : onlyKey)
@@ -580,6 +587,20 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       openEnvelope: vault.open,
       connect: createLocalVerifiedArrChannel(trust ? ca : undefined),
     });
+  const rehearsalDirectory = mkdtempSync(
+    join(tmpdir(), "arrpilot-rehearsal-catalogue-"),
+  );
+  const rehearsalFile = join(rehearsalDirectory, "fixture.sqlite");
+  let rehearsalDb = new DatabaseSync(rehearsalFile);
+  let catalogue = createSqliteFixtureRehearsalCatalogue(rehearsalDb);
+  cleanup.push(() => {
+    rehearsalDb.close();
+    rmSync(rehearsalDirectory, { recursive: true, force: true });
+  });
+  const rehearsalCatalogue = {
+    read: (scope) => catalogue.read(scope),
+    record: (...args) => catalogue.record(...args),
+  };
   const scopedOptions = { approval, store: lease, openEnvelope: vault.open };
   const scoped = createLocalMcpPrivateArrFixtureScope(scopedOptions, [
     draft.id,
@@ -682,6 +703,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         privateAddition: createLocalMcpPrivateArrAddition(
           readers,
           fixtureLookup,
+          rehearsalCatalogue,
         ),
         verifier: {
           async verifyAccessToken(token) {
@@ -735,6 +757,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
         connect: createLocalVerifiedArrChannel(ca),
       },
       fixtureLookup,
+      rehearsalCatalogue,
     ),
     inspectPrivateDraft: (...args) => inspect(...args),
   });
@@ -1918,6 +1941,75 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   ]);
   onRadarrReferences = undefined;
   grant(second.id);
+  const recordInput = {
+    ...webLot,
+    preparation: { ...simulate, stage: "record" },
+  };
+  const initiallyStored = await readReview("movieCollection", movieCollection);
+  assert.deepEqual(initiallyStored.rehearsal, []);
+  assert.equal(
+    (
+      await call(secondMcp, collectionTool, {
+        ...sdkLot,
+        preparation: { ...recordInput.preparation, proof: sdkReview.proof },
+      })
+    ).isError,
+    true,
+    "OAuth read scope cannot record a rehearsal",
+  );
+  assert.equal(
+    await readReview(
+      "movieCollectionRecord",
+      {
+        ...recordInput,
+        preparation: { ...recordInput.preparation, confirmed: false },
+      },
+      400,
+    ),
+    null,
+  );
+  const stored = await readReview("movieCollectionRecord", recordInput);
+  assert.equal(stored.state, "collection-recorded");
+  assert.deepEqual(stored.rehearsal, [
+    {
+      tmdbId: 916,
+      title: "D’autres balises",
+      year: null,
+      collectionId: 925,
+      profile: { id: 5, name: "Profil de film" },
+      folder: { id: 9, path: "/test-films" },
+    },
+  ]);
+  rehearsalDb.close();
+  rehearsalDb = new DatabaseSync(rehearsalFile);
+  catalogue = createSqliteFixtureRehearsalCatalogue(rehearsalDb);
+  const storedViaWeb = await readReview("movieCollection", movieCollection);
+  const storedViaMcp = (
+    await call(secondMcp, collectionTool, mcpMovieCollection)
+  ).structuredContent;
+  assert.deepEqual(storedViaWeb.rehearsal, stored.rehearsal);
+  assert.deepEqual(storedViaMcp.rehearsal, stored.rehearsal);
+  assert.equal(
+    storedViaWeb.collection.members[1].presence.state,
+    "not-observed",
+  );
+  assert.equal(
+    (await readReview("movieCollectionRecord", recordInput)).state,
+    "rehearsal-duplicate",
+  );
+  ungrant(second.id);
+  assert.equal(
+    (await call(secondMcp, collectionTool, mcpMovieCollection)).isError,
+    true,
+  );
+  grant(second.id);
+  assert.equal(
+    (await readReview("movieCollection", movieCollection)).rehearsal.length,
+    1,
+  );
+  assert.ok(
+    hitMethods.length > 0 && hitMethods.every((method) => method === "GET"),
+  );
   const beforeChange = hits.length;
 
   const changed = await lease.changeArrDraftAddress(f.adminId, {

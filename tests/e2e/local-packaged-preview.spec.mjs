@@ -196,6 +196,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const rehearsalIds = [];
     const titleBatchRequestIds = [];
     let changedCollectionDestination = true;
+    let collectionWritingEnabled = false;
+    let rehearsalFilms = [];
     await page.route(draftApi + "/private-addition", async (route) => {
       requests++;
       expect(route.request().method()).toBe("POST");
@@ -276,7 +278,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
         });
         return;
       }
-      if (body.kind === "movieCollection") {
+      if (
+        body.kind === "movieCollection" ||
+        body.kind === "movieCollectionRecord"
+      ) {
         expect(body.input).toMatchObject({
           kind: "radarr",
           selected: testMovie,
@@ -349,6 +354,35 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 proof,
               },
             });
+          } else if (body.kind === "movieCollectionRecord") {
+            expect(collectionWritingEnabled).toBe(true);
+            expect(operation).toEqual({
+              stage: "record",
+              profile,
+              folder,
+              proof,
+              confirmed: true,
+            });
+            rehearsalFilms = [
+              {
+                tmdbId: 921,
+                title: members[1].title,
+                year: null,
+                collectionId: 41,
+                profile,
+                folder,
+              },
+            ];
+            await route.fulfill({
+              json: {
+                ...base,
+                state: "collection-recorded",
+                mode: "rehearsal-catalogue",
+                destination,
+                selected: [{ ...members[1], preparation: "simulated" }],
+                rehearsal: rehearsalFilms,
+              },
+            });
           } else {
             expect(operation).toEqual({
               stage: "simulate",
@@ -378,6 +412,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
               state: "collection-observed",
               mode: "fixture-only",
               revision,
+              ...(collectionWritingEnabled
+                ? { rehearsal: rehearsalFilms }
+                : {}),
               collection: {
                 tmdbId: 41,
                 title: "Saga des Balises",
@@ -960,6 +997,51 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       collection.getByText("Simulation terminée. Aucun film n’a été ajouté."),
     ).toBeVisible();
+
+    collectionWritingEnabled = true;
+    const reopenCollection = collection.getByRole("button", {
+      name: "Consulter la collection",
+    });
+    await reopenCollection.click();
+    const rehearsalCatalogue = collection.getByRole("region", {
+      name: "Catalogue de recette",
+    });
+    await expect(rehearsalCatalogue).toContainText(
+      "Aucun film de cette collection enregistré en recette.",
+    );
+    await collection
+      .getByRole("checkbox", { name: /Les Balises, la suite/u })
+      .check();
+    await collectionPreview.click();
+    await collection
+      .getByRole("combobox", { name: "Profil qualité du lot" })
+      .selectOption({ label: "HD collection" });
+    await collection
+      .getByRole("combobox", { name: "Dossier racine du lot" })
+      .selectOption({ label: "/recette-collections" });
+    await checkCollectionDestination.click();
+    const record = collection.getByRole("button", {
+      name: "Inscrire dans le catalogue de recette",
+    });
+    await expect(record).toBeDisabled();
+    await collection
+      .getByRole("checkbox", {
+        name: "Je confirme ce lot pour le catalogue de recette uniquement",
+      })
+      .check();
+    await record.click();
+    await expect(
+      collection.getByText(
+        "Catalogue de recette mis à jour. Aucun film ajouté dans Radarr.",
+      ),
+    ).toBeVisible();
+    await expect(rehearsalCatalogue).toContainText(
+      "Les Balises, la suite · HD collection · /recette-collections",
+    );
+    await reopenCollection.click();
+    await expect(rehearsalCatalogue).toContainText(
+      "Les Balises, la suite · HD collection · /recette-collections",
+    );
 
     await movieDiscovery
       .getByRole("button", { name: "Ajouter ce titre au lot" })

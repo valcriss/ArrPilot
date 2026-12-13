@@ -10,6 +10,7 @@ import {
   fixtureDestinationChoiceSchema,
   fixtureDestinationPreviewSchema,
 } from "./fixture-destination-preview.js";
+import { fixtureRehearsalRows } from "./fixture-rehearsal-catalogue.js";
 import { fixtureSourceReferencesSchema } from "./arr-default-references.js";
 import {
   assessFixtureRegistration,
@@ -52,13 +53,22 @@ const preparation = z.discriminatedUnion("stage", [
   }),
 ]);
 
-export const fixtureMovieCollectionInput =
-  fixtureTitleSessionDetailInput.extend({
-    kind: z.literal("radarr"),
-    target: identity.shape.source,
-    selection: selection.optional(),
-    preparation: preparation.optional(),
-  });
+const collectionChoice = fixtureTitleSessionDetailInput.extend({
+  kind: z.literal("radarr"),
+  target: identity.shape.source,
+});
+export const fixtureMovieCollectionInput = collectionChoice.extend({
+  selection: selection.optional(),
+  preparation: preparation.optional(),
+});
+export const fixtureMovieCollectionRecordInput = collectionChoice.extend({
+  selection,
+  preparation: destinationChoice.extend({
+    stage: z.literal("record"),
+    confirmed: z.literal(true),
+    proof,
+  }),
+});
 
 const member = z.strictObject({
   tmdbId: id,
@@ -120,6 +130,8 @@ export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
       "selection-invalid",
       "destination-unavailable",
       "review-stale",
+      "rehearsal-duplicate",
+      "rehearsal-unavailable",
     ]),
   }),
   identity.extend({
@@ -128,6 +140,7 @@ export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
     collection,
     revision,
     mode: z.literal("fixture-only"),
+    rehearsal: fixtureRehearsalRows.optional(),
   }),
   selectionBase.extend({
     state: z.literal("selection-preview"),
@@ -149,6 +162,13 @@ export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
     mode: z.literal("simulation-only"),
     destination: fixtureDestinationPreviewSchema,
     selected: z.array(simulationItem).min(1).max(maxMembers),
+  }),
+  selectionBase.extend({
+    state: z.literal("collection-recorded"),
+    mode: z.literal("rehearsal-catalogue"),
+    destination: fixtureDestinationPreviewSchema,
+    selected: z.array(simulationItem).min(1).max(maxMembers),
+    rehearsal: fixtureRehearsalRows,
   }),
 ]);
 

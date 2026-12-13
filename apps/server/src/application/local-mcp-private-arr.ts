@@ -1,3 +1,4 @@
+import type { FixtureRehearsalCatalogue } from "./fixture-rehearsal-catalogue.js";
 import { fixtureMovieCollectionInput } from "./fixture-movie-collection.js";
 import { fixtureTitleDestinationInput } from "./fixture-title-destination.js";
 import { fixtureTitlePresenceInput } from "./fixture-title-presence.js";
@@ -153,11 +154,13 @@ export function createLocalMcpPrivateArrRead(options: FixtureReadOptions) {
 export function createLocalMcpPrivateArrAddition(
   options: FixtureReadOptions,
   fixtureLookup?: DisposableTitleLookup,
+  rehearsal?: FixtureRehearsalCatalogue,
 ) {
   const authorize = withPrivateConsent(options.oauth);
   const review = createPrivateArrDraftAddition(
     fixtureReader(options),
     fixtureLookup,
+    rehearsal,
   );
   const bind = createLocalMcpOAuthReadBinding(options.oauth);
   const titleDiscovery = review.discovery;
