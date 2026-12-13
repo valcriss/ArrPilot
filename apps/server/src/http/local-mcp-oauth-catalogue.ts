@@ -1,4 +1,10 @@
 import {
+  fixtureTitleSearchInput,
+  fixtureTitleSearchResult,
+  fixtureTitlePreviewInput,
+  fixtureTitlePreviewResult,
+} from "../application/fixture-title-discovery-preview.js";
+import {
   privateCatalogueSearchInput,
   privateCatalogueSearchResult,
   privateCatalogueSelectionInput,
@@ -102,6 +108,49 @@ export function createLocalMcpOAuthCatalogue(options: {
                   ],
                   structuredContent: result,
                 };
+          const discovery = review.discovery;
+          if (discovery) {
+            server.registerTool(
+              "search_disposable_arr_titles",
+              {
+                description:
+                  "Search the isolated test metadata fixture by title and optional year. No external provider is contacted.",
+                inputSchema: fixtureTitleSearchInput,
+                outputSchema: fixtureTitleSearchResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.search(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(6000),
+                      ),
+                ),
+            );
+            server.registerTool(
+              "preview_disposable_arr_title_selection",
+              {
+                description:
+                  "Preview the selected fixture title with current registration, profile, folder and observed seasons. No addition or download.",
+                inputSchema: fixtureTitlePreviewInput,
+                outputSchema: fixtureTitlePreviewResult,
+                annotations,
+              },
+              async (input) =>
+                reply(
+                  authInfo === undefined
+                    ? null
+                    : await discovery.preview(
+                        authInfo,
+                        input,
+                        AbortSignal.timeout(6000),
+                      ),
+                ),
+            );
+          }
           server.registerTool(
             "list_private_arr_fixture_addition_options",
             {

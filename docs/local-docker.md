@@ -671,6 +671,17 @@ signalés plutôt que sélectionnés par défaut. Cette recette lit au plus
 128 entrées par catalogue et présente au plus 20 correspondances.
 Elle ne remplace pas la recherche native de titres absents de la bibliothèque.
 
+Un banc jetable peut également fournir des métadonnées fictives au format
+Sonarr/Radarr, indépendantes du catalogue installé, pour tester les titres
+absents. Le Web et le MCP utilisent les mêmes résultats bornés : titres
+et variantes, homonymes séparés par année et identifiant, absence de
+résultat distincte d’une panne. L’aperçu relit le titre sélectionné, le
+profil, le dossier et la présence de la copie ; il n’invente aucune saison.
+Cette recherche n’est activée que par injection dans le banc de recette :
+le démarrage standard et la configuration privée ordinaire ne la proposent
+pas. Ni service de métadonnées externe, ni API de recherche native Arr,
+ni ajout ou téléchargement ne sont déclenchés.
+
 ## Kit Compose de test autonome / Standalone offline kit
 
 La recette native du kit vérifie un parcours continu sur le même volume

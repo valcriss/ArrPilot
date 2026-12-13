@@ -126,7 +126,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
       const state = await current.json();
       await route.fulfill({
         response: current,
-        json: { ...state, privateAdditionAvailable: true },
+        json: {
+          ...state,
+          privateAdditionAvailable: true,
+          disposableTitleDiscoveryAvailable: true,
+        },
       });
     });
     let requests = 0;
@@ -138,6 +142,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
       year: 2026,
       seasons: [0, 3],
     };
+    const testTitle = {
+      service: "tvdb",
+      id: 912,
+      title: "Les Balises",
+      originalTitle: null,
+      year: 2026,
+      seasons: [0, 3],
+    };
     let readyForSimulation = false;
     const rehearsalIds = [];
     await page.route(draftApi + "/private-addition", async (route) => {
@@ -145,6 +157,41 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       const body = route.request().postDataJSON();
+      if (body.kind === "titleSearch") {
+        expect(body.input.title).toBe("Balises");
+        expect(body.input.year).toBe(2026);
+        await route.fulfill({
+          json: {
+            state: "observed",
+            candidates: [testTitle],
+            conflicting: 0,
+            truncated: false,
+          },
+        });
+        return;
+      }
+      if (body.kind === "titlePreview") {
+        expect(body.input.selected).toEqual(testTitle);
+        expect(body.input.query).toEqual({ title: "Balises", year: 2026 });
+        expect(body.input.intent).toMatchObject({
+          kind: "sonarr",
+          mode: "manual-later",
+          seasons: { mode: "all", includeSpecials: false },
+        });
+        await route.fulfill({
+          json: {
+            state: "selected",
+            candidate: testTitle,
+            mode: "preview-only",
+            registration: { state: "not-observed" },
+            destination: {
+              profile: { state: "confirmed" },
+              folder: { state: "confirmed" },
+            },
+          },
+        });
+        return;
+      }
       if (body.kind === "catalogueSearch") {
         const { title } = body.input;
         await route.fulfill({
@@ -274,6 +321,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     readyForSimulation = true;
     await page
       .getByRole("combobox", { name: "Mode de surveillance (facultatif)" })
+      .first()
       .selectOption("unmonitored");
     await page.getByRole("button", { name: "Prévisualiser l’ajout" }).click();
     await expect(rehearse).toBeVisible();
@@ -321,6 +369,35 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .click();
     await expect(
       catalogue.getByText("Saisons observées : 0, 3", { exact: false }),
+    ).toBeVisible();
+    const discovery = page.getByRole("region", {
+      name: "Rechercher un nouveau titre de test",
+    });
+    await discovery
+      .getByRole("searchbox", { name: "Titre de test à rechercher" })
+      .fill("Balises");
+    await discovery
+      .getByRole("spinbutton", { name: "Année (facultative)" })
+      .fill("2026");
+    await discovery
+      .getByRole("button", { name: "Chercher le titre de test" })
+      .click();
+    await discovery
+      .getByRole("combobox", { name: "Titre de test trouvé" })
+      .selectOption({ label: "Les Balises (2026) · TVDB 912" });
+    await discovery
+      .getByRole("combobox", { name: "Mode de surveillance (facultatif)" })
+      .selectOption("manual-later");
+    await discovery
+      .getByRole("combobox", { name: "Saisons à inclure" })
+      .selectOption("all");
+    await discovery
+      .getByRole("button", { name: "Prévisualiser ce titre" })
+      .click();
+    await expect(
+      discovery.getByText("Aperçu de test uniquement. Rien n’a été ajouté.", {
+        exact: false,
+      }),
     ).toBeVisible();
   } finally {
     reader.close();

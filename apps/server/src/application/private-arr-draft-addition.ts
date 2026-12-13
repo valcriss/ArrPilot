@@ -1,3 +1,4 @@
+import { createFixtureTitleDiscoveryPreview } from "./fixture-title-discovery-preview.js";
 import { createPrivateCatalogueSelection } from "./private-arr-catalogue-selection.js";
 import { createPrivateAdditionSimulation } from "./private-arr-draft-simulation.js";
 import { fixtureSourceReferencesSchema } from "./arr-default-references.js";
@@ -12,6 +13,8 @@ import {
 import {
   createPrivateArrDraftCatalogueEvidence,
   createPrivateArrDraftAdditionEvidence,
+  createPrivateArrDraftTitleDiscoveryEvidence,
+  type DisposableTitleLookup,
 } from "./private-arr-draft-inspection.js";
 
 export const privateAdditionReferenceQuery = fixtureSourceReferencesSchema.pick(
@@ -26,7 +29,14 @@ export const privateAdditionReferenceQuery = fixtureSourceReferencesSchema.pick(
  */
 export function createPrivateArrDraftAddition(
   options: Parameters<typeof createPrivateArrDraftAdditionEvidence>[0],
+  fixtureLookup?: DisposableTitleLookup,
 ) {
+  const discovery =
+    fixtureLookup === undefined
+      ? undefined
+      : createFixtureTitleDiscoveryPreview(
+          createPrivateArrDraftTitleDiscoveryEvidence(options, fixtureLookup),
+        );
   const simulateAddition = createPrivateAdditionSimulation();
   const library = createPrivateCatalogueSelection(
     createPrivateArrDraftCatalogueEvidence(options),
@@ -87,5 +97,6 @@ export function createPrivateArrDraftAddition(
     simulate,
     catalogueSearch: library.search,
     cataloguePreview: library.preview,
+    discovery,
   };
 }

@@ -1,4 +1,8 @@
 import {
+  fixtureTitleSearchInput,
+  fixtureTitlePreviewInput,
+} from "../application/fixture-title-discovery-preview.js";
+import {
   privateCatalogueSearchInput,
   privateCatalogueSelectionInput,
 } from "../application/private-arr-catalogue-selection.js";
@@ -278,6 +282,14 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("cataloguePreview"),
     input: privateCatalogueSelectionInput,
+  }),
+  z.strictObject({
+    kind: z.literal("titleSearch"),
+    input: fixtureTitleSearchInput,
+  }),
+  z.strictObject({
+    kind: z.literal("titlePreview"),
+    input: fixtureTitlePreviewInput,
   }),
 ]);
 const demoDraftId = z.string().regex(/^arr-[0-9a-f-]{36}$/u);
@@ -1582,14 +1594,18 @@ export function createLocalWebLoginRoutes(
             !stop.signal.aborted &&
             (await resolveSession(token))?.userId === session.userId &&
             !stop.signal.aborted;
-          const result = await privateDraftAddition[input.value.kind](
-            session.userId,
-            input.value.input,
-            {
-              signal: stop.signal,
-              stillSignedIn,
-            },
-          );
+          const operation = input.value.kind;
+          const permission = { signal: stop.signal, stillSignedIn };
+          const result =
+            operation === "titleSearch" || operation === "titlePreview"
+              ? ((await privateDraftAddition.discovery?.[
+                  operation === "titleSearch" ? "search" : "preview"
+                ](session.userId, input.value.input, permission)) ?? null)
+              : await privateDraftAddition[operation](
+                  session.userId,
+                  input.value.input,
+                  permission,
+                );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);
           return result === null
@@ -1701,7 +1717,12 @@ export function createLocalWebLoginRoutes(
             canAddKey: drafts.addKey !== undefined,
             ...(privateSourceSetup ? { privateSourceSetup: true } : {}),
             ...(privateSourceSetup && privateDraftAddition
-              ? { privateAdditionAvailable: true }
+              ? {
+                  privateAdditionAvailable: true,
+                  ...(privateDraftAddition.discovery
+                    ? { disposableTitleDiscoveryAvailable: true }
+                    : {}),
+                }
               : {}),
             ...(privateSourceSetup && inspectPrivateDraft
               ? { privateReadAvailable: true }
