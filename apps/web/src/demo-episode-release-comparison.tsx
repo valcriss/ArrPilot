@@ -15,6 +15,10 @@ import {
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
 import type { Copy } from "./i18n";
+import {
+  DemoEpisodeSimulationConfirmation,
+  type EpisodeSimulationChoice,
+} from "./demo-episode-simulation-confirmation";
 
 type Filter = "compatible" | "all";
 type Target = Pick<
@@ -74,6 +78,7 @@ type Review =
       status: "review";
       row: Row;
       potentialReplacement: boolean;
+      simulation: EpisodeSimulationChoice;
     }
   | {
       status: "blocked";
@@ -383,6 +388,8 @@ export function DemoEpisodeReleaseComparison({
         data.effect !== "none" ||
         data.nativeQueue !== "not-checked" ||
         data.fixtureQueue !== "observed-clear" ||
+        typeof data.simulationRef !== "string" ||
+        !demoReleaseSessionPattern.test(data.simulationRef) ||
         data.source !== source ||
         data.seriesId !== seriesId ||
         data.season !== season ||
@@ -401,6 +408,16 @@ export function DemoEpisodeReleaseComparison({
         status: "review",
         row,
         potentialReplacement: data.potentialReplacement,
+        simulation: {
+          source,
+          seriesId,
+          season,
+          episode,
+          sessionId: page.sessionId,
+          candidateId: row.id,
+          reviewRef: row.reviewRef,
+          simulationRef: data.simulationRef,
+        },
       });
     } catch {
       if (!controller.signal.aborted) setRecap({ status: "unavailable" });
@@ -579,6 +596,10 @@ export function DemoEpisodeReleaseComparison({
                   {recap.potentialReplacement && (
                     <p>{t("demoEpisodeReviewReplacement")}</p>
                   )}
+                  <DemoEpisodeSimulationConfirmation
+                    choice={recap.simulation}
+                    t={t}
+                  />
                 </div>
               ) : recap.status === "blocked" ? (
                 <p role="alert">

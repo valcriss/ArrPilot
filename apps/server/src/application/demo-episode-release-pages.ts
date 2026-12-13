@@ -1,4 +1,10 @@
-import { randomBytes } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   demoCandidateDecisions,
@@ -75,6 +81,57 @@ export const demoEpisodeReleaseReviewRequest = identity.extend({
   reviewRef: ticket,
 });
 const reviewRef = candidate.extend({ reviewRef: ticket });
+export const demoEpisodeReleaseSimulationRequest =
+  demoEpisodeReleaseReviewRequest.extend({
+    confirmed: z.literal(true),
+    simulationRef: ticket,
+    requestId: z.uuidv4(),
+  });
+export const demoEpisodeReleaseReceiptRequest = identity.extend({
+  requestId: z.uuidv4(),
+});
+const simulated = identity.extend({
+  status: z.literal("simulated"),
+  mode: z.literal("fixture-only"),
+  effect: z.literal("none"),
+  requestId: z.uuidv4(),
+  receiptId: z.uuidv4(),
+  tvdbId: z.int().positive(),
+  candidateId: z.string().regex(demoCandidateId),
+});
+export const demoEpisodeReleaseReceiptResult = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable") }),
+  simulated,
+]);
+export const demoEpisodeReleaseSimulationResult = z.discriminatedUnion(
+  "status",
+  [
+    z.strictObject({
+      status: z.enum([
+        "unavailable",
+        "expired",
+        "blocked",
+        "request-conflict",
+        "confirmation-used",
+        "capacity",
+      ]),
+    }),
+    simulated,
+  ],
+);
+export type DemoEpisodeReleaseSimulationRequest = z.infer<
+  typeof demoEpisodeReleaseSimulationRequest
+>;
+export type DemoEpisodeReleaseReceiptRequest = z.infer<
+  typeof demoEpisodeReleaseReceiptRequest
+>;
+export type DemoEpisodeReleaseReceiptResult = z.infer<
+  typeof demoEpisodeReleaseReceiptResult
+>;
+export type DemoEpisodeReleaseSimulationResult = z.infer<
+  typeof demoEpisodeReleaseSimulationResult
+>;
+
 export const demoEpisodeReleaseReviewResult = z.discriminatedUnion("status", [
   z.strictObject({ status: z.enum(["unavailable", "expired"]) }),
   z.strictObject({
@@ -95,6 +152,7 @@ export const demoEpisodeReleaseReviewResult = z.discriminatedUnion("status", [
     effect: z.literal("none"),
     nativeQueue: z.literal("not-checked"),
     fixtureQueue: z.literal("observed-clear"),
+    simulationRef: ticket,
     tvdbId: z.int().positive(),
     candidateId: z.string().regex(demoCandidateId),
     candidate,
@@ -217,6 +275,20 @@ type Snapshot = {
   existingFile?: File;
 };
 type Request = DemoEpisodeReleaseRequest;
+type ReviewedQueue = (
+  target: Identity & { nativeEpisodeId: number },
+) => Promise<FixtureQueueState | null>;
+type StoredReceipt = {
+  owner: string;
+  bodyDigest: string;
+  confirmation: string;
+  nativeEpisodeId: number;
+  expires: number;
+  outcome: z.infer<typeof simulated>;
+};
+const receiptTtl = 10 * 60_000;
+const digest = (value: unknown) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type FixtureQueueState = "observed-clear" | "active" | "unavailable";
 
 export function classifyDemoEpisodeReviewQueue(
@@ -296,6 +368,76 @@ const compatible = ({ match, decision }: Candidate) =>
  * identity; no native lookup, indexer URL, write, or download is available. */
 export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
   const entries = new Map<string, Entry>();
+  const receipts = new Map<string, StoredReceipt>();
+  const secret = randomBytes(32);
+  function simulationRef(
+    owner: string,
+    request: DemoEpisodeReleaseReviewRequest,
+  ) {
+    const {
+      source,
+      seriesId,
+      season,
+      episode,
+      sessionId,
+      candidateId,
+      reviewRef,
+    } = request;
+    return createHmac("sha256", secret)
+      .update(
+        JSON.stringify([
+          owner,
+          source,
+          seriesId,
+          season,
+          episode,
+          sessionId,
+          candidateId,
+          reviewRef,
+        ]),
+      )
+      .digest()
+      .subarray(0, 24)
+      .toString("base64url");
+  }
+  function sameReceipt(
+    owner: string,
+    request: DemoEpisodeReleaseReceiptRequest,
+    stored: StoredReceipt,
+    observed: Snapshot | null,
+    now: number,
+  ) {
+    const { source, seriesId, season, episode, requestId } = request;
+    return (
+      Number.isFinite(now) &&
+      now < stored.expires &&
+      stored.owner === owner &&
+      stored.outcome.requestId === requestId &&
+      stored.outcome.source === source &&
+      stored.outcome.seriesId === seriesId &&
+      stored.outcome.season === season &&
+      stored.outcome.episode === episode &&
+      observed !== null &&
+      isDeepStrictEqual(observed.identity, {
+        source,
+        seriesId,
+        season,
+        episode,
+      }) &&
+      observed.tvdbId === stored.outcome.tvdbId &&
+      observed.nativeEpisodeId === stored.nativeEpisodeId
+    );
+  }
+  function readReceipt(
+    owner: string,
+    request: DemoEpisodeReleaseReceiptRequest,
+    observed: Snapshot | null,
+  ): DemoEpisodeReleaseReceiptResult {
+    const entry = receipts.get(digest([owner, request.requestId]));
+    return entry && sameReceipt(owner, request, entry, observed, clock())
+      ? entry.outcome
+      : { status: "unavailable" };
+  }
   const unavailable = { status: "unavailable" } as const;
   function sweep(now: number) {
     for (const [id, entry] of entries) {
@@ -410,9 +552,7 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     owner: string,
     request: DemoEpisodeReleaseReviewRequest,
     observed: Snapshot | null,
-    readFixtureQueue?: (
-      target: Identity & { nativeEpisodeId: number },
-    ) => Promise<FixtureQueueState | null>,
+    readFixtureQueue?: ReviewedQueue,
   ): Promise<DemoEpisodeReleaseReviewResult> {
     const now = clock();
     if (!owner || !Number.isFinite(now)) return unavailable;
@@ -497,6 +637,7 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
       effect: "none",
       nativeQueue: "not-checked",
       fixtureQueue: "observed-clear",
+      simulationRef: simulationRef(owner, request),
       candidateId,
       candidate: selected,
       potentialReplacement: observed.existingFile !== undefined,
@@ -506,5 +647,94 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     };
   }
 
-  return Object.assign(read, { review });
+  async function simulate(
+    owner: string,
+    raw: DemoEpisodeReleaseSimulationRequest,
+    observed: Snapshot | null,
+    readFixtureQueue?: ReviewedQueue,
+  ): Promise<DemoEpisodeReleaseSimulationResult> {
+    const parsed = demoEpisodeReleaseSimulationRequest.safeParse(raw);
+    if (!parsed.success || !owner || observed === null) return unavailable;
+    const {
+      source,
+      seriesId,
+      season,
+      episode,
+      sessionId,
+      candidateId,
+      reviewRef,
+      simulationRef: supplied,
+      requestId,
+    } = parsed.data;
+    const choice = {
+      source,
+      seriesId,
+      season,
+      episode,
+      sessionId,
+      candidateId,
+      reviewRef,
+    };
+    const key = digest([owner, requestId]);
+    const bodyDigest = digest([choice, supplied]);
+    const replay = (
+      existing: StoredReceipt,
+      now: number,
+    ): DemoEpisodeReleaseSimulationResult => {
+      if (!sameReceipt(owner, parsed.data, existing, observed, now))
+        return unavailable;
+      return existing.bodyDigest === bodyDigest
+        ? existing.outcome
+        : { status: "request-conflict" };
+    };
+    const cleanupReceipts = (now: number) => {
+      for (const [id, entry] of receipts)
+        if (now >= entry.expires) receipts.delete(id);
+    };
+    const now = clock();
+    if (!Number.isFinite(now)) return unavailable;
+    cleanupReceipts(now);
+    let existing = receipts.get(key);
+    if (existing) return replay(existing, now);
+    const expected = simulationRef(owner, choice);
+    if (!timingSafeEqual(Buffer.from(supplied), Buffer.from(expected)))
+      return unavailable;
+    const reviewed = await review(owner, choice, observed, readFixtureQueue);
+    if (reviewed.status !== "review") return { status: reviewed.status };
+    // Linearization point: no await between the second lookup and the insert.
+    // If two requests were checked concurrently, the second returns that receipt.
+    const committedAt = clock();
+    if (!Number.isFinite(committedAt) || committedAt < now) return unavailable;
+    cleanupReceipts(committedAt);
+    existing = receipts.get(key);
+    if (existing) return replay(existing, committedAt);
+    const ownerEntries = [...receipts.values()].filter(
+      (row) => row.owner === owner,
+    );
+    if (ownerEntries.some((row) => row.confirmation === supplied))
+      return { status: "confirmation-used" };
+    if (receipts.size >= 64 || ownerEntries.length >= 8)
+      return { status: "capacity" };
+    const outcome = {
+      ...observed.identity,
+      status: "simulated" as const,
+      mode: "fixture-only" as const,
+      effect: "none" as const,
+      requestId,
+      receiptId: randomUUID(),
+      tvdbId: reviewed.tvdbId,
+      candidateId: reviewed.candidateId,
+    };
+    receipts.set(key, {
+      owner,
+      bodyDigest,
+      confirmation: supplied,
+      nativeEpisodeId: observed.nativeEpisodeId,
+      expires: committedAt + receiptTtl,
+      outcome,
+    });
+    return outcome;
+  }
+
+  return Object.assign(read, { review, simulate, readReceipt });
 }

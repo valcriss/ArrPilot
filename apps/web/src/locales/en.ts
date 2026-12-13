@@ -1014,6 +1014,19 @@ export default {
   demoEpisodeFileScoreDelta: "Score difference: {{title}}",
   demoEpisodeFileNoExactDifference:
     "No numeric comparison: this result is not for this exact episode alone.",
+  demoEpisodeSimulationTitle: "Simulation confirmation",
+  demoEpisodeSimulationConfirm: "Confirm simulation only, without downloading",
+  demoEpisodeSimulationRun: "Confirm simulation",
+  demoEpisodeSimulationReceipt: "Fixture receipt, nothing was sent to Sonarr:",
+  demoEpisodeSimulationRequestId: "Request ID to keep:",
+  demoEpisodeSimulationRefused:
+    "Simulation refused or expired. No new receipt was created.",
+  demoEpisodeSimulationUncertain:
+    "No response received. Look up the receipt before retrying.",
+  demoEpisodeSimulationMissing:
+    "No receipt is available for this request. You can retry with the same ID.",
+  demoEpisodeSimulationFind: "Find receipt",
+  demoEpisodeSimulationRetry: "Retry the same simulation",
   demoEpisodeReviewButton: "Review result {{title}}",
   demoEpisodeReviewTitle: "Fictional result review",
   demoEpisodeReviewReady:

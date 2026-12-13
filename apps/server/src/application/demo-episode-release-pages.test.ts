@@ -9,6 +9,8 @@ import {
   createDemoEpisodeReleasePages,
   demoEpisodeReleaseRequest,
   demoEpisodeReleaseReviewRequest,
+  demoEpisodeReleaseSimulationRequest,
+  demoEpisodeReleaseReceiptResult,
   demoEpisodeReleaseReviewResult,
   demoEpisodeReleaseResult,
   projectDemoEpisodeReleaseSnapshot,
@@ -732,4 +734,261 @@ describe("exact episode queue preflight", () => {
       }),
     ).toEqual(unavail);
   });
+});
+
+describe("bounded receipt of one fictional confirmation", () => {
+  const requestId = "10203040-5060-4080-90a0-010203040506";
+  const alternateId = "20304050-6070-4080-90a0-010203040506";
+  const clear = async () => "observed-clear" as const;
+
+  async function reviewed(
+    read: ReturnType<typeof createDemoEpisodeReleasePages>,
+    input = snapshot(),
+  ) {
+    const page = read("owner", request, input);
+    if (page.status !== "available" || !page.candidates[0])
+      throw new Error("Missing first page");
+    const chosen = page.candidates[0];
+    const choice = {
+      ...target,
+      sessionId: page.sessionId,
+      candidateId: chosen.id,
+      reviewRef: chosen.reviewRef,
+    };
+    const recap = await read.review("owner", choice, input, clear);
+    if (recap.status !== "review") throw new Error("Missing preview");
+    return {
+      input,
+      command: {
+        ...choice,
+        confirmed: true as const,
+        requestId,
+        simulationRef: recap.simulationRef,
+      },
+    };
+  }
+
+  it("uses one receipt across concurrent retries and can find it without another confirmation", async () => {
+    const read = createDemoEpisodeReleasePages(() => 0);
+    const { input, command } = await reviewed(read);
+    expect(read.readReceipt("owner", { ...target, requestId }, input)).toEqual(
+      unavail,
+    );
+    const [first, repeated] = await Promise.all([
+      read.simulate("owner", command, input, clear),
+      read.simulate("owner", command, input, clear),
+    ]);
+    expect(first).toMatchObject({
+      status: "simulated",
+      effect: "none",
+      mode: "fixture-only",
+      requestId,
+    });
+    expect(repeated).toEqual(first);
+    expect(demoEpisodeReleaseReceiptResult.safeParse(first).success).toBe(true);
+    expect(
+      await read.simulate("owner", command, input, async () => "active"),
+    ).toEqual(first);
+    expect(read.readReceipt("owner", { ...target, requestId }, input)).toEqual(
+      first,
+    );
+    expect(
+      read.readReceipt("observer", { ...target, requestId }, input),
+    ).toEqual(unavail);
+    expect(
+      read.readReceipt("owner", { ...target, episode: 3, requestId }, input),
+    ).toEqual(unavail);
+    expect(read.readReceipt("owner", { ...target, requestId }, null)).toEqual(
+      unavail,
+    );
+    expect(
+      read.readReceipt(
+        "owner",
+        { ...target, requestId },
+        { ...input, tvdbId: 900024 },
+      ),
+    ).toEqual(unavail);
+    expect(
+      read.readReceipt(
+        "owner",
+        { ...target, requestId },
+        { ...input, nativeEpisodeId: 123 },
+      ),
+    ).toEqual(unavail);
+    expect(
+      await read.simulate(
+        "owner",
+        { ...command, requestId: alternateId },
+        input,
+        clear,
+      ),
+    ).toEqual({ status: "confirmation-used" });
+    expect(
+      await read.simulate(
+        "owner",
+        { ...command, candidateId: "candidate-2" },
+        input,
+        clear,
+      ),
+    ).toEqual({ status: "request-conflict" });
+  });
+
+  it("requires a real successful recap and rechecks the fixture before creating a new receipt", async () => {
+    const read = createDemoEpisodeReleasePages(() => 0);
+    const { input, command } = await reviewed(read);
+    expect(
+      demoEpisodeReleaseSimulationRequest.safeParse({
+        ...command,
+        confirmed: false,
+      }).success,
+    ).toBe(false);
+    expect(
+      demoEpisodeReleaseSimulationRequest.safeParse({
+        ...command,
+        url: "https://example.invalid",
+      }).success,
+    ).toBe(false);
+    expect(await read.simulate("observer", command, input, clear)).toEqual(
+      unavail,
+    );
+    expect(
+      await read.simulate(
+        "owner",
+        { ...command, simulationRef: "x".repeat(32) },
+        input,
+        clear,
+      ),
+    ).toEqual(unavail);
+    expect(
+      await read.simulate(
+        "owner",
+        { ...command, candidateId: "candidate-2" },
+        input,
+        clear,
+      ),
+    ).toEqual(unavail);
+    expect(
+      await read.simulate("owner", command, input, async () => "active"),
+    ).toEqual({ status: "blocked" });
+    expect(
+      await read.simulate("owner", command, input, async () => "unavailable"),
+    ).toEqual({ status: "blocked" });
+    expect(
+      await read.simulate("owner", command, input, async () => null),
+    ).toEqual(unavail);
+    expect(read.readReceipt("owner", { ...target, requestId }, input)).toEqual(
+      unavail,
+    );
+    expect(await read.simulate("owner", command, input, clear)).toMatchObject({
+      status: "simulated",
+    });
+  });
+
+  it("keeps a historical receipt briefly without making an expired selection usable", async () => {
+    let now = 0;
+    const read = createDemoEpisodeReleasePages(() => now);
+    const { input, command } = await reviewed(read);
+    now = demoCandidateTtlMs - 1;
+    const outcome = await read.simulate("owner", command, input, clear);
+    expect(outcome).toMatchObject({ status: "simulated" });
+    now++;
+    expect(read.readReceipt("owner", { ...target, requestId }, input)).toEqual(
+      outcome,
+    );
+    expect(
+      await read.simulate(
+        "owner",
+        { ...command, requestId: alternateId },
+        input,
+        clear,
+      ),
+    ).toEqual({ status: "expired" });
+    now += 10 * 60_000;
+    expect(read.readReceipt("owner", { ...target, requestId }, input)).toEqual(
+      unavail,
+    );
+  });
+});
+
+it("bounds receipts per owner and consumes each confirmation only once", async () => {
+  const read = createDemoEpisodeReleasePages(() => 0);
+  const input = snapshot();
+  const second = input.candidates[1];
+  if (!second) throw new Error("Missing test candidate");
+  input.candidates[1] = {
+    ...second,
+    kind: "single",
+    match: "exact",
+    fullSeason: false,
+    episodeNumbers: [2],
+    decision: "approved",
+    reasons: [],
+  };
+  let counted = 1;
+  async function requestConfirmation(pageSize: number, index = 0) {
+    const page = read("owner", { ...request, pageSize }, input);
+    if (page.status !== "available" || !page.candidates[index])
+      throw new Error("Missing test candidate");
+    const candidate = page.candidates[index];
+    const choice = {
+      ...target,
+      sessionId: page.sessionId,
+      candidateId: candidate.id,
+      reviewRef: candidate.reviewRef,
+    };
+    const checked = await read.review(
+      "owner",
+      choice,
+      input,
+      async () => "observed-clear",
+    );
+    if (checked.status !== "review") throw new Error("Missing test recap");
+    const requestId =
+      "10203040-5060-4080-90a0-" + (counted++).toString().padStart(12, "0");
+    return {
+      ...choice,
+      requestId,
+      simulationRef: checked.simulationRef,
+      confirmed: true as const,
+    };
+  }
+  const first = await requestConfirmation(2);
+  const same = { ...first, requestId: "10203040-5060-4080-90a0-999999999999" };
+  const racing = await Promise.all([
+    read.simulate("owner", first, input, async () => "observed-clear"),
+    read.simulate("owner", same, input, async () => "observed-clear"),
+  ]);
+  expect(racing.map(({ status }) => status).sort()).toEqual([
+    "confirmation-used",
+    "simulated",
+  ]);
+  expect(
+    (
+      await read.simulate(
+        "owner",
+        await requestConfirmation(2, 1),
+        input,
+        async () => "observed-clear",
+      )
+    ).status,
+  ).toBe("simulated");
+  for (let size = 3; size <= 8; size++)
+    expect(
+      (
+        await read.simulate(
+          "owner",
+          await requestConfirmation(size),
+          input,
+          async () => "observed-clear",
+        )
+      ).status,
+    ).toBe("simulated");
+  expect(
+    await read.simulate(
+      "owner",
+      await requestConfirmation(9),
+      input,
+      async () => "observed-clear",
+    ),
+  ).toEqual({ status: "capacity" });
 });

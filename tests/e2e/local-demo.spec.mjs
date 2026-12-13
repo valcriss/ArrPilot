@@ -4069,6 +4069,10 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const episodeTool = "read_demo_episode_release_page";
     const reviewUrl = demo.url + "/api/v1/demo/episode-release-review";
     const reviewTool = "review_demo_episode_release";
+    const simulationUrl = demo.url + "/api/v1/demo/episode-release-simulation";
+    const receiptUrl = demo.url + "/api/v1/demo/episode-release-receipt";
+    const receiptTool = "read_demo_episode_release_receipt";
+
     const reviewInput = (target, page, index = 0) => ({
       ...target,
       sessionId: page.sessionId,
@@ -4291,6 +4295,73 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
       await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
     ).toEqual(reviewed);
     await queueMode("normal");
+
+    // The response is lost after the server created the fictional receipt.
+    // The browser looks it up with exactly the original request ID instead
+    // of sending a second request with a new ID.
+    let firstCommand;
+    let concealedReceipt;
+    await page.route(
+      simulationUrl,
+      async (route) => {
+        firstCommand = route.request().postDataJSON();
+        const completed = await route.fetch();
+        concealedReceipt = await completed.json();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    const run = recap.getByRole("button", { name: "Confirmer la simulation" });
+    await compare
+      .getByRole("button", { name: "Vérifier le résultat candidate-1" })
+      .click();
+    await expect(run).toBeDisabled();
+    await recap
+      .getByRole("checkbox", {
+        name: "Confirmer uniquement la simulation, sans téléchargement",
+      })
+      .check();
+    await run.click();
+    await expect(recap.getByRole("alert")).toContainText("Réponse non reçue");
+    expect(concealedReceipt).toMatchObject({
+      status: "simulated",
+      requestId: firstCommand.requestId,
+      candidateId: "candidate-1",
+      mode: "fixture-only",
+      effect: "none",
+    });
+    const loadedReceipt = page.waitForResponse(receiptUrl);
+    await recap.getByRole("button", { name: "Retrouver le reçu" }).click();
+    const restoredReceipt = await (await loadedReceipt).json();
+    expect(restoredReceipt).toEqual(concealedReceipt);
+    await expect(
+      recap.getByText("Reçu fictif, rien n’a été envoyé à Sonarr :", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      recap.getByText(concealedReceipt.receiptId, { exact: true }),
+    ).toBeVisible();
+    const lookupReceipt = { ...target, requestId: firstCommand.requestId };
+    expect(
+      await readMcp(demo.fixtureMcpToken, receiptTool, lookupReceipt),
+    ).toEqual(concealedReceipt);
+    expect(
+      await readMcp(demo.fixtureObserver.mcpToken, receiptTool, lookupReceipt),
+    ).toEqual({ status: "unavailable" });
+    const noDuplicate = await page.request.post(simulationUrl, {
+      headers: { Origin: demo.url },
+      data: firstCommand,
+    });
+    expect(await noDuplicate.json()).toEqual(concealedReceipt);
+    expect(
+      (
+        await page.request.post(simulationUrl, {
+          headers: { Origin: demo.url },
+          data: { ...firstCommand, confirmed: false },
+        })
+      ).status(),
+    ).toBe(400);
 
     const allReply = page.waitForResponse(episodePageUrl);
     await compare.getByRole("button", { name: "Tous les résultats" }).click();

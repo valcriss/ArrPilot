@@ -1,6 +1,12 @@
 import {
   demoEpisodeReleaseRequest,
   demoEpisodeReleaseReviewRequest,
+  demoEpisodeReleaseSimulationRequest,
+  demoEpisodeReleaseReceiptRequest,
+  type DemoEpisodeReleaseSimulationRequest,
+  type DemoEpisodeReleaseSimulationResult,
+  type DemoEpisodeReleaseReceiptRequest,
+  type DemoEpisodeReleaseReceiptResult,
   type DemoEpisodeReleaseReviewRequest,
   type DemoEpisodeReleaseReviewResult,
   type DemoEpisodeReleaseRequest,
@@ -101,6 +107,8 @@ import {
 import {
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
+  demoEpisodeReleaseSimulationPath,
+  demoEpisodeReleaseReceiptPath,
   demoReleasePagePath,
 } from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -685,6 +693,15 @@ export function createLocalWebLoginRoutes(
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
+    simulateEpisodeRelease?: (
+      userId: string,
+      input: DemoEpisodeReleaseSimulationRequest,
+      stillSignedIn: () => Promise<boolean>,
+    ) => Promise<DemoEpisodeReleaseSimulationResult>;
+    readEpisodeReleaseReceipt?: (
+      userId: string,
+      input: DemoEpisodeReleaseReceiptRequest,
+    ) => Promise<DemoEpisodeReleaseReceiptResult>;
     reviewEpisodeRelease?: (
       userId: string,
       input: DemoEpisodeReleaseReviewRequest,
@@ -765,6 +782,8 @@ export function createLocalWebLoginRoutes(
     monitoringSimulations,
     readEpisodeReleasePage,
     reviewEpisodeRelease,
+    simulateEpisodeRelease,
+    readEpisodeReleaseReceipt,
     readReleasePage,
     drafts,
     fixtureDraftPreview,
@@ -1199,6 +1218,56 @@ export function createLocalWebLoginRoutes(
         return feed === null
           ? reply(response, 409)
           : reply(response, 201, undefined, feed);
+      }
+      if (
+        (simulateEpisodeRelease &&
+          request.url === demoEpisodeReleaseSimulationPath) ||
+        (readEpisodeReleaseReceipt &&
+          request.url === demoEpisodeReleaseReceiptPath)
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const stillSignedIn = async () =>
+          (await resolveSession(token))?.userId === session.userId;
+        if (
+          request.url === demoEpisodeReleaseSimulationPath &&
+          simulateEpisodeRelease
+        ) {
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            demoEpisodeReleaseSimulationRequest,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const result = await simulateEpisodeRelease(
+            session.userId,
+            body.value,
+            stillSignedIn,
+          );
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return reply(response, 200, undefined, result);
+        }
+        if (!readEpisodeReleaseReceipt) return reply(response, 404);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          demoEpisodeReleaseReceiptRequest,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await readEpisodeReleaseReceipt(
+          session.userId,
+          body.value,
+        );
+        if (!(await stillSignedIn())) return reply(response, 401);
+        return reply(response, 200, undefined, result);
       }
       if (
         reviewEpisodeRelease &&

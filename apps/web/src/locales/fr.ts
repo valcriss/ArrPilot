@@ -1034,6 +1034,20 @@ export default {
   demoEpisodeFileScoreDelta: "Écart de score : {{title}}",
   demoEpisodeFileNoExactDifference:
     "Pas de comparaison chiffrée : le résultat ne vise pas cet épisode seul.",
+  demoEpisodeSimulationTitle: "Confirmation de simulation",
+  demoEpisodeSimulationConfirm:
+    "Confirmer uniquement la simulation, sans téléchargement",
+  demoEpisodeSimulationRun: "Confirmer la simulation",
+  demoEpisodeSimulationReceipt: "Reçu fictif, rien n’a été envoyé à Sonarr :",
+  demoEpisodeSimulationRequestId: "Identifiant de la demande à conserver :",
+  demoEpisodeSimulationRefused:
+    "Simulation refusée ou périmée. Aucun nouveau reçu n’a été créé.",
+  demoEpisodeSimulationUncertain:
+    "Réponse non reçue. Cherche le reçu avant de réessayer.",
+  demoEpisodeSimulationMissing:
+    "Aucun reçu consultable pour cette demande. Tu peux refaire la vérification avec le même identifiant.",
+  demoEpisodeSimulationFind: "Retrouver le reçu",
+  demoEpisodeSimulationRetry: "Réessayer la même simulation",
   demoEpisodeReviewButton: "Vérifier le résultat {{title}}",
   demoEpisodeReviewTitle: "Récapitulatif du résultat fictif",
   demoEpisodeReviewReady:
