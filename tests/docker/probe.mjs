@@ -9,7 +9,7 @@ import { localBootstrapPath } from "./dist/http/local-bootstrap-endpoint.js";
 
 const { host, port, databaseFile } = readServerConfig(process.env);
 assert.equal(host, "127.0.0.1");
-assert.equal(port, 3451);
+assert.equal(port, Number(process.env.ARRPILOT_SMOKE_EXPECT_PORT ?? "3451"));
 assert.ok(databaseFile);
 const leaseFile = databaseFile + ".arrpilot-maintenance.lock";
 const fetchLocal = (origin, path) =>

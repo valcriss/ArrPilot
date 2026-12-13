@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+runtime=${1:-arrpilot-local:smoke}
+initializer=${2:-arrpilot-local:init}
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd -- "$here/../.." && pwd)
+unset ARRPILOT_INSTALL_SERVER_IMAGE ARRPILOT_INSTALL_INIT_IMAGE ARRPILOT_INSTALL_INTERNAL_PORT
+unset COMPOSE_PROFILES COMPOSE_ENV_FILES
+
+if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
+  endpoint=$(docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}')
+elif [[ -n "${DOCKER_HOST:-}" ]]; then
+  endpoint=$DOCKER_HOST
+else
+  endpoint=$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')
+fi
+case "$endpoint" in
+  unix://*|npipe://*) ;;
+  *) echo "This installation rehearsal requires a local Docker daemon." >&2; exit 2 ;;
+esac
+runtime_id=$(docker image inspect --format '{{.Id}}' "$runtime")
+init_id=$(docker image inspect --format '{{.Id}}' "$initializer")
+test "$runtime_id" != "$init_id"
+
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+suffix=$(basename -- "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
+project="arrpilot-install-$suffix"
+volume="${project}_installation-data"
+containers() {
+  docker ps -aq --filter "label=com.docker.compose.project=$project"
+}
+volumes() {
+  docker volume ls --filter "name=^$volume$" --format '{{.Name}}'
+}
+test -z "$(containers)"
+test -z "$(volumes)"
+
+port=38081
+env_file="$scratch/fixture.env"
+printf 'ARRPILOT_INSTALL_SERVER_IMAGE=%s\nARRPILOT_INSTALL_INIT_IMAGE=%s\nARRPILOT_INSTALL_INTERNAL_PORT=%s\n' \
+  "$runtime" "$initializer" "$port" > "$env_file"
+base=(docker compose --project-name "$project" -f "$root/docker-compose.yml")
+compose=("${base[@]}" --env-file "$env_file")
+profiles=(--profile preflight --profile maintenance)
+review() {
+  node "$root/docker/installation-preflight.mjs" "$1"
+}
+
+# Reject an unedited sample and misconfigured port without starting anything.
+if "${base[@]}" --env-file "$root/.env.example" "${profiles[@]}" config --quiet >/dev/null 2>&1; then
+  echo "Unconfigured images were not rejected." >&2
+  exit 1
+fi
+ARRPILOT_INSTALL_INTERNAL_PORT=65536 "${compose[@]}" "${profiles[@]}" config --format json > "$scratch/invalid.json"
+invalid=0
+review "$scratch/invalid.json" >/dev/null || invalid=$?
+test "$invalid" = 1
+
+# Only values consumed by the rehearsal may reach the rendered configuration.
+ARRPILOT_ENCRYPTION_KEY=synthetic-not-for-container \
+ARRPILOT_SESSION_SECRET=synthetic-not-for-container \
+ARRPILOT_PUBLIC_URL=https://rehearsal.invalid \
+  "${compose[@]}" "${profiles[@]}" config --format json > "$scratch/rendered.json"
+review "$scratch/rendered.json"
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { readFileSync } from "node:fs";
+  const [file, runtime, init, port] = process.argv.slice(1);
+  const model = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(model.services.server.image, runtime);
+  assert.equal(model.services["first-run"].image, init);
+  assert.equal(model.services.server.environment.ARRPILOT_PORT, port);
+' "$scratch/rendered.json" "$runtime" "$initializer" "$port"
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if ! "${compose[@]}" "${profiles[@]}" down --volumes --remove-orphans >/dev/null; then status=1; fi
+  local remaining_containers remaining_volumes
+  if ! remaining_containers=$(containers) || ! remaining_volumes=$(volumes) ||
+     [[ -n "$remaining_containers" || -n "$remaining_volumes" ]]; then status=1; fi
+  rm -rf -- "$scratch"
+  exit "$status"
+}
+trap cleanup EXIT
+
+start() {
+  "${compose[@]}" --profile preflight up --detach --no-build --pull never --no-deps "$@" server >/dev/null
+}
+probe() {
+  "${compose[@]}" --profile preflight exec -T --workdir /app/apps/server \
+    --env "ARRPILOT_SMOKE_EXPECT_PORT=$port" "$@" server \
+    node --input-type=module < "$here/probe.mjs"
+}
+stop() {
+  "${compose[@]}" --profile preflight stop server >/dev/null
+  test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$1")" = 0:false
+}
+server_id() {
+  "${compose[@]}" --profile preflight ps -q server
+}
+runtime_isolated() {
+  test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.ReadonlyRootfs}}:{{len .HostConfig.PortBindings}}:{{.HostConfig.Privileged}}' "$1")" = "$runtime_id:none:true:0:false"
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/arrpilot"}}{{.Name}}{{end}}{{end}}' "$1")" = "$volume"
+  test -z "$(docker port "$1")"
+}
+init_db() {
+  test "$(docker image inspect --format '{{.Id}}' "$initializer")" = "$init_id"
+  "${compose[@]}" --profile maintenance run --rm -T --no-deps --pull never first-run
+}
+
+start
+first=$(server_id)
+test -n "$first"
+runtime_isolated "$first"
+probe --env ARRPILOT_SMOKE_EMPTY=1
+stop "$first"
+
+test "$(init_db)" = initialized
+"${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
+  --env "ARRPILOT_SMOKE_EXPECT_PORT=$port" --env ARRPILOT_SMOKE_SET_PREFERENCE=1 \
+  --workdir /app/apps/server --entrypoint node server --input-type=module < "$here/probe.mjs"
+test "$(init_db)" = already-initialized
+
+start --force-recreate
+recreated=$(server_id)
+test -n "$recreated"
+test "$recreated" != "$first"
+runtime_isolated "$recreated"
+probe
+stop "$recreated"
+echo "The installation Compose starts without ingress and preserves its initialized volume."
