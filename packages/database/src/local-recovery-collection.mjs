@@ -1,3 +1,4 @@
+import { previewRestoreImpact } from "./local-recovery-impact.mjs";
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -85,11 +86,7 @@ export async function verifyDatedRecoveryArchive(directory, name) {
   return verifyLocalRecoveryArchive(await archivePath(directory, name));
 }
 
-export async function preflightDatedRecoveryArchive(
-  directory,
-  name,
-  loadVault,
-) {
+async function inspectDatedArchive(directory, name, inspect) {
   const archive = await archivePath(directory, name);
   let stats;
   try {
@@ -99,8 +96,23 @@ export async function preflightDatedRecoveryArchive(
   }
   if (!stats.isFile() || stats.nlink !== 1n || (stats.mode & 0o077n) !== 0n)
     throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
-  return inspectLocalRecoveryArchive(archive, stats, (payload) =>
+  return inspectLocalRecoveryArchive(archive, stats, inspect);
+}
+
+export function preflightDatedRecoveryArchive(directory, name, loadVault) {
+  return inspectDatedArchive(directory, name, (payload) =>
     checkLocalRecoveryKeys(payload, loadVault),
+  );
+}
+
+export function previewDatedRecoveryArchive(directory, name, loadVault) {
+  return inspectDatedArchive(directory, name, async (payload) =>
+    previewRestoreImpact(
+      payload,
+      name,
+      "plain",
+      await checkLocalRecoveryKeys(payload, loadVault),
+    ),
   );
 }
 

@@ -9,6 +9,7 @@ import {
   createDatedRecoveryArchive,
   exportDatedRecoveryArchive,
   preflightDatedRecoveryArchive,
+  previewDatedRecoveryArchive,
   restoreDatedRecoveryArchive,
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
@@ -17,6 +18,7 @@ import {
   createSealedRecoveryArchive,
   exportSealedRecoveryArchive,
   preflightSealedRecoveryArchive,
+  previewSealedRecoveryArchive,
   restoreSealedRecoveryArchive,
 } from "../src/local-recovery-sealed.mjs";
 
@@ -51,10 +53,12 @@ const arity = new Map([
   ["backup-encrypted", 0],
   ["export-encrypted", 1],
   ["preflight-encrypted", 1],
+  ["preview-encrypted", 1],
   ["restore-encrypted", 1],
   ["verify-dated", 1],
   ["export-dated", 1],
   ["preflight-dated", 1],
+  ["preview-dated", 1],
   ["restore-dated", 1],
   ["retention-preview", 2],
 ]);
@@ -138,6 +142,16 @@ async function run() {
         loadArchiveKey,
         loadRecoveryVault,
       );
+    case "preview-encrypted":
+      return JSON.stringify(
+        await previewSealedRecoveryArchive(
+          archiveDirectory,
+          args[0],
+          sealedScratch,
+          loadArchiveKey,
+          loadRecoveryVault,
+        ),
+      );
     case "restore-encrypted":
       await restoreSealedRecoveryArchive(
         archiveDirectory,
@@ -164,6 +178,14 @@ async function run() {
         args[0],
         loadRecoveryVault,
       );
+    case "preview-dated":
+      return JSON.stringify(
+        await previewDatedRecoveryArchive(
+          archiveDirectory,
+          args[0],
+          loadRecoveryVault,
+        ),
+      );
     case "restore-dated":
       await restoreDatedRecoveryArchive(
         archiveDirectory,
@@ -186,7 +208,7 @@ async function run() {
 
 if (arity.get(mode) !== args.length) {
   console.error(
-    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
+    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade, verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> on local test volumes.",
   );
   process.exitCode = 2;
 } else {

@@ -358,6 +358,22 @@ copy without overwriting anything. No database or key volume is mounted
 during transfer. Remount the copy as the archive source to verify or restore
 it later. Keep the installation key on its own separate volume.
 
+### Lire l’impact d’une restauration avant d’agir
+
+Dans le conteneur de maintenance du kit de test, utilise
+`preview-dated <ID exact>` ou `preview-encrypted <ID exact>` à la place du
+précontrôle correspondant. Garde le montage de l’archive en lecture seule
+et les clés nécessaires montées séparément. N’ajoute pas de volume de
+destination pour cette lecture. L’aperçu vérifie l’archive et les clés, puis
+renvoie des nombres : comptes et facteurs confirmés conservés, sessions
+à invalider, droits à retirer, sources à désactiver et préparatifs de
+connexion à écarter. Le rapport ne révèle ni identifiant de compte ni
+secret.
+
+Cet aperçu décrit l’archive demandée, pas l’état de l’installation en
+cours. Il ne valide ni le volume cible ni son espace disponible et ne
+déclenche aucune restauration.
+
 ### Chiffrement optionnel de l’archive entière / Optional full archive encryption
 
 La recette native restaure l’archive chiffrée transférée dans un volume

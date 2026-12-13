@@ -5,6 +5,7 @@ import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { publishVerifiedCopy } from "./snapshots.mjs";
 import { enableDatabaseWal } from "./wal-maintenance.mjs";
+import { resetRestoredAccess } from "./local-recovery-impact.mjs";
 
 const companions = ["-wal", "-shm", "-journal"];
 
@@ -81,26 +82,6 @@ async function flushStandalone(file) {
   }
 }
 
-function removeRestoredAccess(file) {
-  const db = new DatabaseSync(file, { allowExtension: false });
-  try {
-    db.exec("PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE");
-    // All changes are confined to the unpublished copy. Keep the primary
-    // credentials and verified factor; future sign-in still needs both.
-    db.exec(`
-      DELETE FROM web_sessions;
-      DELETE FROM arr_instance_grants;
-      UPDATE arr_instances SET is_enabled = 0 WHERE is_enabled <> 0;
-      DELETE FROM totp_factors WHERE confirmed_at_ms IS NULL;
-      UPDATE bootstrap_state SET token_digest = NULL, expires_at_ms = NULL
-         WHERE completed_at_ms IS NULL AND token_digest IS NOT NULL;
-    `);
-    db.exec("COMMIT");
-  } finally {
-    db.close();
-  }
-}
-
 function requireNoRestoredAccess(file) {
   const db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
   try {
@@ -154,7 +135,7 @@ export function restoreLocalInstallation(snapshot, newDatabase) {
     await requireStandalone(source);
     assertDatabaseSchema(source);
     await publishVerifiedCopy(source, target, async (staged) => {
-      removeRestoredAccess(staged);
+      resetRestoredAccess(staged);
       assertDatabaseSchema(staged);
       requireNoRestoredAccess(staged);
       await enableDatabaseWal(staged);

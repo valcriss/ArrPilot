@@ -27,6 +27,7 @@ import {
   createSealedRecoveryArchive,
   exportSealedRecoveryArchive,
   preflightSealedRecoveryArchive,
+  previewSealedRecoveryArchive,
   restoreSealedRecoveryArchive,
 } from "../src/local-recovery-sealed.mjs";
 import { applyMigrations } from "./prisma-fixture.mjs";
@@ -100,6 +101,50 @@ async function setup(t, addFactor = true) {
   }
   return { scratch, archives, transferred, database, restored };
 }
+
+test("previews an encrypted archive without exposing identities or leaving plaintext", async (t) => {
+  const f = await setup(t);
+  if (!f) return;
+  const { scratch, archives, database, restored } = f;
+  await createSealedRecoveryArchive(database, archives, scratch, at, loadKey);
+  const sealed = await readFile(join(archives, name));
+  const original = await readFile(database);
+  await chmod(archives, 0o500);
+  await assert.rejects(
+    previewSealedRecoveryArchive(archives, name, scratch, wrongKey, loadVault),
+    { code: "RECOVERY_SEALED_INTEGRITY" },
+  );
+  await assert.rejects(
+    previewSealedRecoveryArchive(archives, name, scratch, loadKey),
+    { code: "RECOVERY_KEY_UNAVAILABLE" },
+  );
+  const preview = await previewSealedRecoveryArchive(
+    archives,
+    name,
+    scratch,
+    loadKey,
+    loadVault,
+  );
+  assert.deepEqual(preview, {
+    status: "archive-verified",
+    archive: name,
+    format: "encrypted",
+    installationKey: "keys-verified",
+    preserved: { accounts: 1, confirmedFactors: 1 },
+    reset: {
+      sessionsInvalidated: 0,
+      grantsRemoved: 0,
+      sourcesDisabled: 0,
+      pendingFactorsDiscarded: 0,
+      bootstrapTokensCleared: 0,
+    },
+  });
+  assert.equal(JSON.stringify(preview).includes(marker), false);
+  assert.deepEqual(await readdir(scratch), []);
+  await assert.rejects(stat(restored), { code: "ENOENT" });
+  assert.deepEqual(await readFile(join(archives, name)), sealed);
+  assert.deepEqual(await readFile(database), original);
+});
 
 test("seals the complete archive and only restores authenticated bytes with both separate keys", async (t) => {
   const f = await setup(t);

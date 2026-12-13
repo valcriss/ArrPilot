@@ -1,0 +1,70 @@
+import { DatabaseSync } from "node:sqlite";
+
+// Only these hard-coded, schema-verified records are reset. The preview
+// counts the same rows that restoration changes, without exposing identities.
+const changes = [
+  ["sessionsInvalidated", "web_sessions", "", "DELETE FROM web_sessions"],
+  [
+    "grantsRemoved",
+    "arr_instance_grants",
+    "",
+    "DELETE FROM arr_instance_grants",
+  ],
+  [
+    "sourcesDisabled",
+    "arr_instances",
+    "WHERE is_enabled <> 0",
+    "UPDATE arr_instances SET is_enabled = 0",
+  ],
+  [
+    "pendingFactorsDiscarded",
+    "totp_factors",
+    "WHERE confirmed_at_ms IS NULL",
+    "DELETE FROM totp_factors",
+  ],
+  [
+    "bootstrapTokensCleared",
+    "bootstrap_state",
+    "WHERE completed_at_ms IS NULL AND token_digest IS NOT NULL",
+    "UPDATE bootstrap_state SET token_digest = NULL, expires_at_ms = NULL",
+  ],
+];
+
+export function resetRestoredAccess(file) {
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA trusted_schema = OFF; BEGIN IMMEDIATE");
+    for (const [, , where, statement] of changes)
+      db.exec(statement + " " + where);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
+export function previewRestoreImpact(file, archive, format, installationKey) {
+  const db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
+  try {
+    db.exec("PRAGMA trusted_schema = OFF; BEGIN");
+    const count = (table, where = "") =>
+      db.prepare("SELECT count(*) AS n FROM " + table + " " + where).get().n;
+    return {
+      status: "archive-verified",
+      archive,
+      format,
+      installationKey,
+      preserved: {
+        accounts: count("user_accounts"),
+        confirmedFactors: count(
+          "totp_factors",
+          "WHERE confirmed_at_ms IS NOT NULL",
+        ),
+      },
+      reset: Object.fromEntries(
+        changes.map(([name, table, where]) => [name, count(table, where)]),
+      ),
+    };
+  } finally {
+    db.close();
+  }
+}
