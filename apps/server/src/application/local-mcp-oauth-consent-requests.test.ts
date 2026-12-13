@@ -1,0 +1,91 @@
+import { expect, test } from "vitest";
+import { createLocalFixtureConsentRequests } from "./local-mcp-oauth-consent-requests.js";
+
+const input = {
+  providerRequest: "provider-interaction",
+  accountId: "owner",
+  client: "Client Atlas",
+  sources: ["sonarr-demo", "radarr-demo"],
+};
+
+test("a local owner approves only allowed sources and the provider takes the decision once", async () => {
+  const coordinator = createLocalFixtureConsentRequests({
+    readScope: async () => new Set(["sonarr-demo"]),
+  });
+  const handle = coordinator.open(input)!;
+  expect(handle).toMatch(/^[a-f0-9]{32}$/u);
+  expect(coordinator.open(input)).toBeNull();
+  expect(await coordinator.preview("other", handle)).toBeNull();
+  expect(await coordinator.preview("owner", handle)).toEqual({
+    client: "Client Atlas",
+    scope: "library:read",
+    sources: ["sonarr-demo"],
+  });
+  expect(await coordinator.decide("other", handle, { kind: "deny" })).toBe(
+    false,
+  );
+  expect(
+    await coordinator.decide("owner", handle, {
+      kind: "approve",
+      sources: ["radarr-demo"],
+    }),
+  ).toBe(false);
+  expect(await coordinator.take(input.providerRequest)).toBeNull();
+  expect(
+    await coordinator.decide("owner", handle, {
+      kind: "approve",
+      sources: ["sonarr-demo"],
+    }),
+  ).toBe(true);
+  expect(await coordinator.decide("owner", handle, { kind: "deny" })).toBe(
+    false,
+  );
+  expect(await coordinator.take(handle)).toBeNull();
+  expect(await coordinator.take(input.providerRequest)).toEqual({
+    kind: "approve",
+    sources: ["sonarr-demo"],
+  });
+  expect(await coordinator.take(input.providerRequest)).toBeNull();
+  expect(coordinator.open(input)).toBeNull();
+});
+
+test("expiry during validation cannot confirm an old interaction", async () => {
+  let at = 0;
+  let finish!: (value: ReadonlySet<string>) => void;
+  const coordinator = createLocalFixtureConsentRequests({
+    readScope: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    now: () => at,
+  });
+  const handle = coordinator.open(input)!;
+  const pending = coordinator.decide("owner", handle, { kind: "deny" });
+  expect(await coordinator.decide("owner", handle, { kind: "deny" })).toBe(
+    false,
+  );
+  at = 120_000;
+  finish(new Set());
+  expect(await pending).toBe(false);
+  expect(await coordinator.take(input.providerRequest)).toBeNull();
+  expect(await coordinator.preview("owner", handle)).toBeNull();
+});
+
+test("a lost Web session or source grant cannot become an issued consent", async () => {
+  let allowed = true;
+  const coordinator = createLocalFixtureConsentRequests({
+    readScope: async () => new Set(allowed ? ["sonarr-demo"] : []),
+  });
+  const handle = coordinator.open(input)!;
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  expect(
+    await coordinator.decide("owner", handle, decision, async () => false),
+  ).toBe(false);
+  expect(await coordinator.take(input.providerRequest)).toBeNull();
+  expect(await coordinator.decide("owner", handle, decision)).toBe(true);
+  allowed = false;
+  expect(await coordinator.take(input.providerRequest)).toEqual({
+    kind: "deny",
+  });
+  expect(await coordinator.take(input.providerRequest)).toBeNull();
+});

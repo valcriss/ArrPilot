@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 
 const script = "apps/server/test/local-demo-harness.mjs";
 
-test("the local Web account can revoke its own OAuth consent without touching another account", async ({
+test("the local Web separates approval, denial and revocation by account", async ({
   page,
   browser,
   request,
@@ -23,8 +23,10 @@ test("the local Web account can revoke its own OAuth consent without touching an
     const endpoint = demo.url + "/api/v1/demo/mcp/oauth-grants";
     expect((await request.get(endpoint)).status()).toBe(401);
 
-    async function login(target, user) {
-      await target.goto(demo.url);
+    const consentPanel = (target) =>
+      target.getByRole("region", { name: "Autoriser un client MCP de démo" });
+    async function login(target, user, handle) {
+      await target.goto(demo.url + "/#oauth-consent=" + handle);
       await target.getByLabel("Adresse e-mail").fill(user.email);
       await target.getByLabel("Mot de passe").fill(user.password);
       await target.getByRole("button", { name: "Continuer" }).click();
@@ -34,13 +36,26 @@ test("the local Web account can revoke its own OAuth consent without touching an
         }).trim(),
       );
       await target.getByRole("button", { name: "Continuer" }).click();
-      await target
-        .getByRole("button", { name: "Connexion MCP", exact: true })
-        .click();
+      await expect(consentPanel(target)).toBeVisible();
       return target.getByRole("region", { name: "Autorisations MCP de démo" });
     }
 
-    const panel = await login(page, demo);
+    const panel = await login(page, demo, demo.fixtureOAuthConsent.approve);
+    const consent = consentPanel(page);
+    await expect(consent).toContainText("Client local Orion");
+    const approve = consent.getByRole("button", {
+      name: "Autoriser les sources choisies",
+    });
+    await expect(approve).toBeDisabled();
+    await expect(
+      consent.getByRole("checkbox", { name: "radarr-main" }),
+    ).not.toBeChecked();
+    await consent.getByRole("checkbox", { name: "sonarr-main" }).check();
+    await approve.click();
+    await expect(consent.getByRole("status")).toContainText(
+      "Accord enregistré.",
+    );
+
     await expect(panel).toContainText("Client local Atlas");
     await expect(panel).toContainText("radarr-main, sonarr-main");
     await expect(panel).not.toContainText("Client local Boréal");
@@ -71,7 +86,18 @@ test("the local Web account can revoke its own OAuth consent without touching an
       viewport: page.viewportSize() ?? undefined,
     });
     const observer = await other.newPage();
-    const observerPanel = await login(observer, demo.fixtureObserver);
+    const observerPanel = await login(
+      observer,
+      demo.fixtureObserver,
+      demo.fixtureOAuthConsent.deny,
+    );
+    const denial = consentPanel(observer);
+    await expect(denial).toContainText("Client local Véga");
+    await expect(
+      denial.getByRole("checkbox", { name: "sonarr-east" }),
+    ).not.toBeChecked();
+    await denial.getByRole("button", { name: "Refuser la connexion" }).click();
+    await expect(denial.getByRole("status")).toHaveText("Connexion refusée.");
     await expect(observerPanel).toContainText("Client local Boréal");
     await expect(observerPanel).toContainText("sonarr-east");
     await expect(observerPanel).not.toContainText("Client local Atlas");

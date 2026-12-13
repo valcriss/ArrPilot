@@ -1,3 +1,4 @@
+import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import { demoMonitoringHistoryFixture } from "../dist/application/demo-monitoring-history-fixture.js";
 import { Buffer } from "node:buffer";
@@ -1418,6 +1419,29 @@ async function serveFixture({
     await listening;
     const { port } = server.address();
     origin = "http://127.0.0.1:" + port;
+    const fixtureScope = async (id) => {
+      const current = await lease.readArrReadScope(id);
+      return current === null ? null : new Set(current);
+    };
+    const pending = oauth
+      ? createLocalFixtureConsentRequests({ readScope: fixtureScope })
+      : undefined;
+    const consentHandles = pending
+      ? {
+          approve: pending.open({
+            providerRequest: "browser-approve",
+            accountId: admin.id,
+            client: "Client local Orion",
+            sources: ["sonarr-main", "radarr-main"],
+          }),
+          deny: pending.open({
+            providerRequest: "browser-deny",
+            accountId: observer.id,
+            client: "Client local Véga",
+            sources: ["sonarr-east"],
+          }),
+        }
+      : undefined;
     const grants = oauth
       ? createLocalFixtureOAuthGrants(async (id) => {
           const current = await lease.readArrReadScope(id);
@@ -1450,6 +1474,7 @@ async function serveFixture({
       login,
       page,
       ...(grants ? { oauthGrants: grants } : {}),
+      ...(pending ? { oauthConsent: pending } : {}),
       readInstallationDiagnostics: async (actorId) => {
         const result = await lease.readAdministratorInstallation(actorId);
         return result.state === "available" && installationDiagnosticsPaused
@@ -1545,6 +1570,7 @@ async function serveFixture({
         password: input.password,
         mcpUrl: origin + "/mcp",
         fixtureMcpToken: token,
+        ...(consentHandles ? { fixtureOAuthConsent: consentHandles } : {}),
         ...(includeObserver || typeof process.send === "function"
           ? {
               fixtureObserver: {

@@ -374,6 +374,16 @@ export default {
   demoOAuthConfirm: "Confirmer le retrait",
   demoOAuthCancel: "Annuler",
   demoOAuthRevoke: "Retirer l’autorisation",
+  demoConsentTitle: "Autoriser un client MCP de démo",
+  demoConsentNote:
+    "Ce client demande un accès en lecture. Choisis les sources à partager.",
+  demoConsentSources: "Sources à partager",
+  demoConsentApprove: "Autoriser les sources choisies",
+  demoConsentDeny: "Refuser la connexion",
+  demoConsentApproved:
+    "Accord enregistré. Reviens au client pour terminer la connexion.",
+  demoConsentDenied: "Connexion refusée.",
+  demoConsentUnavailable: "Cette demande est indisponible ou a expiré.",
   oauthNote:
     "Dans l’application finale, OAuth ne transmettra pas les clés des instances Arr aux clients IA.",
   mcpSelection: "Sélection MCP simulée",
