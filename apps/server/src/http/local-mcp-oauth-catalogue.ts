@@ -1,3 +1,4 @@
+import { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
 import {
   createMcpHandler,
   McpServer,
@@ -8,6 +9,7 @@ import type { DemoLibraryResult } from "@arrpilot/core";
 import {
   registerDemoLibrarySourcesReadTool,
   registerDemoSeriesReadTool,
+  registerLocalOAuthLibraryBrowseTool,
 } from "./demo-series-mcp.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
 
@@ -19,19 +21,28 @@ export function createLocalMcpOAuthCatalogue(options: {
   verifier: OAuthTokenVerifier;
   readAccountLibrary?: (auth: AuthInfo) => Promise<DemoLibraryResult | null>;
 }) {
+  const readAccountLibrary = options.readAccountLibrary;
+  const browse = readAccountLibrary
+    ? createLocalMcpLibraryBrowse(readAccountLibrary)
+    : undefined;
   const transport = createMcpHandler(
     ({ authInfo }) => {
       const server = new McpServer({
         name: "arrpilot-oauth-fixture-reader",
         version: "0.0.0",
       });
-      const readAccountLibrary = options.readAccountLibrary;
       if (readAccountLibrary === undefined) {
         registerDemoSeriesReadTool(server);
       } else {
         registerDemoLibrarySourcesReadTool(server, async () =>
           authInfo === undefined ? null : readAccountLibrary(authInfo),
         );
+        if (browse)
+          registerLocalOAuthLibraryBrowseTool(server, async (query) =>
+            authInfo === undefined
+              ? { kind: "unavailable" }
+              : browse(authInfo, query),
+          );
       }
       return server;
     },

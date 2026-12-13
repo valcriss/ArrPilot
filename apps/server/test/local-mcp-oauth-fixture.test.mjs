@@ -433,6 +433,17 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     assert.equal(response.status, 200);
     return response.json();
   }
+  async function webBrowse(user, query) {
+    const url = new URL("/api/v1/demo/library/search", webOrigin);
+    for (const [key, value] of Object.entries(query))
+      url.searchParams.set(key, String(value));
+    const reply = await fetch(url, {
+      headers: { cookie: "arrpilot-dev-session=" + webTokens.get(user) },
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(reply.status, 200);
+    return reply.json();
+  }
   const manage = webOrigin + "/api/v1/demo/mcp/oauth-grants";
   async function webGrants(user) {
     const response = await fetch(manage, {
@@ -832,7 +843,7 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   );
   assert.deepEqual(
     (await client.listTools()).tools.map(({ name }) => name),
-    ["list_demo_library_sources"],
+    ["list_demo_library_sources", "search_demo_library"],
   );
   const args = { name: "list_demo_library_sources", arguments: {} };
   const expectedA = await webLibrary(accountId);
@@ -871,6 +882,60 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
     .catch(() => undefined);
   assert.equal(substitution?.structuredContent, undefined);
 
+  const browse = (agent, args) =>
+    agent.callTool({ name: "search_demo_library", arguments: args });
+  const seriesPage = { kind: "sonarr", source: sonarrId, limit: 1 };
+  const pageA = (await browse(client, seriesPage)).structuredContent;
+  const webPageA = await webBrowse(accountId, seriesPage);
+  assert.match(pageA.nextCursor, /^[a-f0-9]{32}$/u);
+  assert.notEqual(pageA.nextCursor, webPageA.nextCursor);
+  assert.deepEqual(pageA.rows, webPageA.rows);
+  assert.deepEqual(pageA.sources, webPageA.sources);
+  const next = { ...seriesPage, after: pageA.nextCursor };
+  const nextPage = (await browse(client, next)).structuredContent;
+  const nextWeb = await webBrowse(accountId, {
+    ...seriesPage,
+    after: webPageA.nextCursor,
+  });
+  assert.deepEqual(nextPage.rows, nextWeb.rows);
+  assert.deepEqual(nextPage.sources, nextWeb.sources);
+  const moviePage = {
+    kind: "radarr",
+    source: radarrId,
+    title: "atelier",
+    year: 2025,
+    limit: 3,
+  };
+  assert.deepEqual(
+    (await browse(clientB, moviePage)).structuredContent,
+    await webBrowse(secondAccountId, moviePage),
+  );
+  for (const [agent, selection] of [
+    [clientB, next],
+    [client, { ...next, title: "different" }],
+    [client, moviePage],
+  ]) {
+    const result = await browse(agent, selection);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent, undefined);
+  }
+  assert.equal(
+    (
+      await browse(client, { ...seriesPage, after: webPageA.nextCursor }).catch(
+        () => undefined,
+      )
+    )?.structuredContent,
+    undefined,
+  );
+  assert.equal(
+    (
+      await browse(client, { ...seriesPage, account: secondAccountId }).catch(
+        () => undefined,
+      )
+    )?.structuredContent,
+    undefined,
+  );
+
   withDb((db) =>
     db
       .prepare(
@@ -884,6 +949,14 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.deepEqual(await read(client), {
     sources: [{ id: sonarrId, kind: "sonarr", status: "unavailable" }],
   });
+  assert.deepEqual((await browse(client, seriesPage)).structuredContent, {
+    rows: [],
+    sources: [{ id: sonarrId, status: "unavailable" }],
+    nextCursor: null,
+  });
+  assert.equal((await browse(client, next)).isError, true);
+  assert.equal((await browse(client, moviePage)).isError, true);
+
   assert.deepEqual(await read(clientB), expectedB);
   sonarrUnavailable = false;
   revokeOnRead = () => {
@@ -973,6 +1046,16 @@ test("local OAuth consent bounds two independent catalogue accounts and stays cu
   assert.deepEqual((await webGrants(secondAccountId)).grants, ownB.grants);
   assert.equal((await revoke(accountId, publicId, ownA.csrf)).status, 404);
   assert.equal((await send("tools/call", token, args)).status, 401);
+  assert.equal(
+    (
+      await send("tools/call", token, {
+        name: "search_demo_library",
+        arguments: next,
+      })
+    ).status,
+    401,
+  );
+
   assert.deepEqual(await read(clientB), expectedB);
   async function renewableGrant() {
     const authorization = await issue((handle) =>
