@@ -951,3 +951,13 @@ connues, les dernières ou des numéros précis. S00 est explicite et les
 saisons futures ne sont pas ajoutées à la liste observée. Le MCP accepte le
 même objet `intent` en option. Une copie existante reste inchangée et un
 profil, dossier ou catalogue non confirmé empêche de décrire un ajout.
+
+**Ajouter au lot de test** permet de réunir temporairement des films et des
+séries de test depuis les deux cartes. Retire les lignes inutiles puis
+clique sur **Prévisualiser le lot**. Le MCP expose le même parcours avec
+`preview_demo_source_addition_batch` et un tableau `items` de huit demandes
+au plus. Chaque titre reçoit un résultat indépendant. Deux demandes pour
+le même titre et la même source sont refusées sans choisir l’une d’elles.
+Une source indisponible ou dont les droits ont été retirés ne masque pas
+les autres. Le lot disparaît quand tu recharges la page. Aucun ajout,
+changement de surveillance, téléchargement ou recherche n’est lancé.

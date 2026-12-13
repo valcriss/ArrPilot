@@ -995,6 +995,56 @@ test("the opt-in publication transport only accepts session-bound fixture action
     expect((await check(choice)).status).toBe(401);
     active = true;
     expect((await read()).status).toBe(404);
+    const batch = root + "/addition-batch-preview";
+    expect((await fetch(batch, { headers: credential })).status).toBe(404);
+    const result = {
+      mode: "preview-only" as const,
+      items: [{ ordinal: 1, state: "unavailable" as const }],
+    };
+    const previewFixtureAdditionBatch = vi.fn(
+      async (): Promise<typeof result | null> => result,
+    );
+    handle = createLocalWebLoginRoutes({
+      ...base,
+      previewFixtureAdditionBatch,
+    });
+    const detailsBatch = await (
+      await fetch(root, { headers: credential })
+    ).json();
+    expect(detailsBatch.fixtureAdditionBatchAvailable).toBe(true);
+    const payload = {
+      items: [{ ...choice, candidate: { service: "tmdb", id: 401 } }],
+    };
+    const submit = (body: unknown, csrf = detailsBatch.csrf) =>
+      fetch(batch, {
+        method: "POST",
+        headers: {
+          ...credential,
+          origin,
+          "content-type": "application/json",
+          "x-arrpilot-csrf": csrf,
+        },
+        body: JSON.stringify(body),
+      });
+    expect((await fetch(batch, { headers: credential })).status).toBe(404);
+    expect((await fetch(batch, { method: "POST" })).status).toBe(401);
+    expect((await submit(payload, "wrong")).status).toBe(403);
+    expect((await submit({ items: [] })).status).toBe(400);
+    expect(previewFixtureAdditionBatch).not.toHaveBeenCalled();
+    const batchReport = await submit(payload);
+    expect(batchReport.status).toBe(200);
+    expect(await batchReport.json()).toStrictEqual(result);
+    expect(previewFixtureAdditionBatch).toHaveBeenCalledExactlyOnceWith(
+      "fixture",
+      payload,
+    );
+    previewFixtureAdditionBatch.mockResolvedValueOnce(null);
+    expect((await submit(payload)).status).toBe(404);
+    previewFixtureAdditionBatch.mockImplementationOnce(async () => {
+      active = false;
+      return result;
+    });
+    expect((await submit(payload)).status).toBe(401);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

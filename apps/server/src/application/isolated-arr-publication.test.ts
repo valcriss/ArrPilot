@@ -217,6 +217,8 @@ test("combines fixture registration and references only while the same grant hol
   const rows = [{ nativeId: 21, canonicalId: 401 }];
   const readRegistration = vi.fn(async (): Promise<typeof rows | null> => rows);
   const x = fixture(readReferences, readRegistration);
+  expect(await fixture().gate.canReadAdditionEvidence("admin")).toBe(false);
+  expect(await x.gate.canReadAdditionEvidence("observer")).toBe(false);
   expect(await fixture().gate.readAdditionEvidence("admin")).toBeNull();
   expect(await x.gate.readAdditionEvidence("observer")).toBeNull();
   expect(readRegistration).not.toHaveBeenCalled();
@@ -225,6 +227,7 @@ test("combines fixture registration and references only while the same grant hol
   if (published.state !== "available") throw new Error("expected publication");
   const granted = await x.gate.change("admin", "grant", published.generation);
   if (granted.state !== "available") throw new Error("expected grant");
+  expect(await x.gate.canReadAdditionEvidence("observer")).toBe(true);
   expect(await x.gate.readAdditionEvidence("observer")).toEqual({
     references: { source: "approved", kind: "sonarr", ...values },
     registration: { source: "approved", kind: "sonarr", rows },
@@ -239,6 +242,7 @@ test("combines fixture registration and references only while the same grant hol
   });
   expect(await x.gate.readAdditionEvidence("observer")).toBeNull();
   expect(await x.gate.readAdditionEvidence("observer")).toBeNull();
+  expect(await x.gate.canReadAdditionEvidence("observer")).toBe(false);
   readRegistration.mockRejectedValueOnce(new Error("unavailable"));
   expect(await x.gate.readAdditionEvidence("admin")).toBeNull();
 });

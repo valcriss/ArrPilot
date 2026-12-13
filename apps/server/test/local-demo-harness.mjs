@@ -59,6 +59,7 @@ import {
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 
 import { createIsolatedArrPublicationGroup } from "../dist/application/isolated-arr-publication-group.js";
+import { createFixtureAdditionBatchPreview } from "../dist/application/fixture-addition-batch.js";
 import { createFixtureAdditionPreview } from "../dist/application/fixture-addition-preview.js";
 import { createFixtureDestinationPreview } from "../dist/application/fixture-destination-preview.js";
 import { createIsolatedArrPublication } from "../dist/application/isolated-arr-publication.js";
@@ -615,6 +616,32 @@ async function serveFixture({
       );
     }
     const members = [sonarrMember, radarrMember].filter(Boolean);
+    const previewFixtureAdditionBatch = dualHttpsPublication
+      ? createFixtureAdditionBatchPreview(
+          async (subject, choice) => {
+            const member = members.find(
+              ({ sourceId, kind }) =>
+                sourceId === choice.source && kind === choice.kind,
+            );
+            if (!member?.previewAddition) return null;
+            const before = member.generation();
+            const report = await member.previewAddition(subject, choice);
+            return report && before === member.generation()
+              ? () => (before === member.generation() ? report : null)
+              : null;
+          },
+          async (subject, choice) => {
+            const member = members.find(
+              ({ sourceId, kind }) =>
+                sourceId === choice.source && kind === choice.kind,
+            );
+            return member
+              ? member.publication.canReadAdditionEvidence(subject)
+              : false;
+          },
+        )
+      : undefined;
+
     const group = members.length
       ? createIsolatedArrPublicationGroup(members)
       : undefined;
@@ -1328,6 +1355,9 @@ async function serveFixture({
                     members
                       .find((member) => member.sourceId === source)
                       ?.readReferences?.(userId) ?? null,
+                  previewFixtureAdditionBatch: previewFixtureAdditionBatch
+                    ? (input) => previewFixtureAdditionBatch(userId, input)
+                    : undefined,
                   previewFixtureAddition: (choice) =>
                     members
                       .find((member) => member.sourceId === choice.source)
@@ -1452,7 +1482,9 @@ async function serveFixture({
       ...(!dualHttpsPublication && fixturePublication
         ? { fixtureDraftPublication: fixturePublication }
         : {}),
-      ...(dualHttpsPublication ? { fixtureDraftMembers: members } : {}),
+      ...(dualHttpsPublication
+        ? { fixtureDraftMembers: members, previewFixtureAdditionBatch }
+        : {}),
       drafts: {
         list: lease.listArrDrafts,
         probe: statusFixture.probe,
