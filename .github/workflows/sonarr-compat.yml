@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/sonarr-compat.yml"
+      - "apps/server/package.json"
+      - "pnpm-lock.yaml"
       - "apps/server/src/infrastructure/local-sonarr-series-reader.ts"
       - "apps/server/src/infrastructure/local-arr-read-fixture.ts"
       - "apps/server/src/infrastructure/local-arr-status-fixture.ts"

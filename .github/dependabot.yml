@@ -10,6 +10,14 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
+      mcp-sdk:
+        applies-to: version-updates
+        patterns: ["@modelcontextprotocol/*"]
+        update-types: [minor, patch]
+      web-build-and-storybook:
+        applies-to: version-updates
+        patterns: ["vite", "@vitejs/*", "storybook", "@storybook/*"]
+        update-types: [minor, patch]
       development-tooling:
         applies-to: version-updates
         patterns:
