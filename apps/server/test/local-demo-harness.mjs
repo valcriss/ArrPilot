@@ -62,6 +62,7 @@ import { fixture } from "./bootstrap-fixture.mjs";
 import { startLocalArrStatusFixture } from "./arr-tls-fixture.mjs";
 import {
   readDemoFixtureQueue,
+  readDemoFixtureEpisodeHistory,
   readDemoFixtureSnapshot,
 } from "./arr-http-fixtures.mjs";
 
@@ -1165,6 +1166,8 @@ async function serveFixture({
     let episodeFileReplacement = false;
     let episodeReviewQueueMode = "normal";
     let episodeReviewQueueRevision = 0;
+    let episodeReviewHistoryMode = "normal";
+    let episodeReviewHistoryRevision = 0;
     let episodeReleaseClockOffset = 0;
     const episodeReleasePages = createDemoEpisodeReleasePages(
       () => performance.now() + episodeReleaseClockOffset,
@@ -1252,6 +1255,7 @@ async function serveFixture({
         (await hasScope()) &&
         current === snapshot &&
         replaced === episodeFileReplacement &&
+        capturedRevision === episodeSnapshotRevision &&
         (userId !== observer.id || observerRevision === observerAccessRevision);
       const report =
         scope &&
@@ -1277,13 +1281,15 @@ async function serveFixture({
         input,
         (await observeEpisodeRelease(userId, input)).report,
       );
-    const fixtureQueueReader =
+    const fixtureReadinessReader =
       (observed, stillSignedIn = async () => true) =>
       async (target) => {
         if (!(await observed.stillCurrent()) || !(await stillSignedIn()))
           return null;
         const mode = episodeReviewQueueMode;
         const queueRevision = episodeReviewQueueRevision;
+        const historyRevision = episodeReviewHistoryRevision;
+        const health = healthScenario;
         const activeSource =
           mode === "active-main"
             ? "sonarr-main"
@@ -1310,11 +1316,35 @@ async function serveFixture({
           return null;
         // Don't accept a response from an earlier queue revision.
         if (queueRevision !== episodeReviewQueueRevision) return "unavailable";
-        return classifyDemoEpisodeReviewQueue(
+        const queueState = classifyDemoEpisodeReviewQueue(
           queue,
           target.seriesId,
           target.nativeEpisodeId,
         );
+        if (queueState !== "observed-clear") return queueState;
+        if (historyRevision !== episodeReviewHistoryRevision)
+          return "history-unavailable";
+        const historyMode = episodeReviewHistoryMode;
+        const event =
+          target.source === "sonarr-main" &&
+          ["requested", "imported", "failed"].includes(historyMode)
+            ? historyMode
+            : undefined;
+        const history = await readDemoFixtureEpisodeHistory(target, {
+          unavailable: historyMode === "unavailable",
+          incomplete: historyMode === "incomplete",
+          event,
+        });
+        if (
+          !(await observed.stillCurrent()) ||
+          !(await stillSignedIn()) ||
+          health !== healthScenario
+        )
+          return null;
+        if (queueRevision !== episodeReviewQueueRevision) return "unavailable";
+        if (historyRevision !== episodeReviewHistoryRevision)
+          return "history-unavailable";
+        return history ?? "history-unavailable";
       };
     const reviewEpisodeRelease = async (userId, input) => {
       const observed = await observeEpisodeRelease(userId, input);
@@ -1322,7 +1352,7 @@ async function serveFixture({
         userId,
         input,
         observed.report,
-        fixtureQueueReader(observed),
+        fixtureReadinessReader(observed),
       );
     };
     const simulateEpisodeRelease = async (userId, input, stillSignedIn) => {
@@ -1332,7 +1362,7 @@ async function serveFixture({
         userId,
         input,
         observed.report,
-        fixtureQueueReader(observed, stillSignedIn),
+        fixtureReadinessReader(observed, stillSignedIn),
       );
     };
     const readEpisodeReleaseReceipt = async (userId, input) => {
@@ -1647,6 +1677,27 @@ async function serveFixture({
             episodeReviewQueueMode = mode;
             episodeReviewQueueRevision++;
             process.send("fixture-episode-review-queue-changed");
+          }
+        }
+        if (
+          episodeCandidates &&
+          typeof message === "string" &&
+          message.startsWith("fixture-episode-review-history-")
+        ) {
+          const mode = message.slice("fixture-episode-review-history-".length);
+          if (
+            [
+              "normal",
+              "requested",
+              "imported",
+              "failed",
+              "unavailable",
+              "incomplete",
+            ].includes(mode)
+          ) {
+            episodeReviewHistoryMode = mode;
+            episodeReviewHistoryRevision++;
+            process.send("fixture-episode-review-history-changed");
           }
         }
         if (message === "replace-fixture-episode-file" && episodeCandidates) {

@@ -408,7 +408,7 @@ describe("read-only selection of one displayed episode result", () => {
     owner: string,
     request: Parameters<Reader["review"]>[1],
     observed: Parameters<Reader["review"]>[2],
-  ) => read.review(owner, request, observed, async () => "observed-clear");
+  ) => read.review(owner, request, observed, async () => "no-match");
 
   const request = demoEpisodeReleaseRequest.parse({
     ...target,
@@ -697,8 +697,13 @@ describe("exact episode queue preflight", () => {
     );
     expect(
       await read.review("owner", cmd, input, async (exact) => {
-        expect(exact).toEqual({ ...target, nativeEpisodeId: 5 });
-        return "observed-clear";
+        expect(exact).toEqual({
+          ...target,
+          nativeEpisodeId: 5,
+          tvdbId: 900023,
+          candidateId: cmd.candidateId,
+        });
+        return "no-match";
       }),
     ).toMatchObject({
       status: "review",
@@ -708,7 +713,7 @@ describe("exact episode queue preflight", () => {
     expect(
       await read.review("owner", cmd, input, async () => {
         now = demoCandidateTtlMs;
-        return "observed-clear";
+        return "no-match";
       }),
     ).toEqual({ status: "expired" });
   });
@@ -730,7 +735,7 @@ describe("exact episode queue preflight", () => {
         expect(
           await read.review("owner", cmd, { ...input, nativeEpisodeId: 6 }),
         ).toEqual(unavail);
-        return "observed-clear";
+        return "no-match";
       }),
     ).toEqual(unavail);
   });
@@ -739,7 +744,7 @@ describe("exact episode queue preflight", () => {
 describe("bounded receipt of one fictional confirmation", () => {
   const requestId = "10203040-5060-4080-90a0-010203040506";
   const alternateId = "20304050-6070-4080-90a0-010203040506";
-  const clear = async () => "observed-clear" as const;
+  const clear = async () => "no-match" as const;
 
   async function reviewed(
     read: ReturnType<typeof createDemoEpisodeReleasePages>,
@@ -869,10 +874,10 @@ describe("bounded receipt of one fictional confirmation", () => {
     ).toEqual(unavail);
     expect(
       await read.simulate("owner", command, input, async () => "active"),
-    ).toEqual({ status: "blocked" });
+    ).toEqual({ status: "blocked", reason: "fixture-transfer-active" });
     expect(
       await read.simulate("owner", command, input, async () => "unavailable"),
-    ).toEqual({ status: "blocked" });
+    ).toEqual({ status: "blocked", reason: "fixture-queue-unavailable" });
     expect(
       await read.simulate("owner", command, input, async () => null),
     ).toEqual(unavail);
@@ -940,7 +945,7 @@ it("bounds receipts per owner and consumes each confirmation only once", async (
       "owner",
       choice,
       input,
-      async () => "observed-clear",
+      async () => "no-match",
     );
     if (checked.status !== "review") throw new Error("Missing test recap");
     const requestId =
@@ -955,8 +960,8 @@ it("bounds receipts per owner and consumes each confirmation only once", async (
   const first = await requestConfirmation(2);
   const same = { ...first, requestId: "10203040-5060-4080-90a0-999999999999" };
   const racing = await Promise.all([
-    read.simulate("owner", first, input, async () => "observed-clear"),
-    read.simulate("owner", same, input, async () => "observed-clear"),
+    read.simulate("owner", first, input, async () => "no-match"),
+    read.simulate("owner", same, input, async () => "no-match"),
   ]);
   expect(racing.map(({ status }) => status).sort()).toEqual([
     "confirmation-used",
@@ -968,7 +973,7 @@ it("bounds receipts per owner and consumes each confirmation only once", async (
         "owner",
         await requestConfirmation(2, 1),
         input,
-        async () => "observed-clear",
+        async () => "no-match",
       )
     ).status,
   ).toBe("simulated");
@@ -979,7 +984,7 @@ it("bounds receipts per owner and consumes each confirmation only once", async (
           "owner",
           await requestConfirmation(size),
           input,
-          async () => "observed-clear",
+          async () => "no-match",
         )
       ).status,
     ).toBe("simulated");
@@ -988,7 +993,7 @@ it("bounds receipts per owner and consumes each confirmation only once", async (
       "owner",
       await requestConfirmation(9),
       input,
-      async () => "observed-clear",
+      async () => "no-match",
     ),
   ).toEqual({ status: "capacity" });
 });

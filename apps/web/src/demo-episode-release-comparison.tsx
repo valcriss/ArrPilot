@@ -9,6 +9,7 @@ import {
   maxDemoCandidatesPerFilm,
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
+  demoEpisodeReviewBlockReasons,
   demoFilmResolutions,
   demoReleaseSessionPattern,
   type DemoEpisodeCandidateScopes,
@@ -65,24 +66,17 @@ type Page = {
 };
 type View = Page | { status: "pending" | "unavailable" | "expired" } | null;
 const pageSize = 2;
-const reviewBlockReasons = [
-  "rejected",
-  "scope-broader",
-  "scope-unknown",
-  "decision-unverified",
-  "fixture-transfer-active",
-  "fixture-queue-unavailable",
-] as const;
 type Review =
   | {
       status: "review";
       row: Row;
       potentialReplacement: boolean;
+      history: { state: "no-match" | "failed"; from: string; before: string };
       simulation: EpisodeSimulationChoice;
     }
   | {
       status: "blocked";
-      reason: (typeof reviewBlockReasons)[number];
+      reason: (typeof demoEpisodeReviewBlockReasons)[number];
     }
   | { status: "expired" | "unavailable" | "pending" };
 
@@ -375,19 +369,30 @@ export function DemoEpisodeReleaseComparison({
         return;
       }
       if (data?.status === "blocked") {
-        const reason = reviewBlockReasons.find((item) => item === data.reason);
+        const reason = demoEpisodeReviewBlockReasons.find(
+          (item) => item === data.reason,
+        );
         if (reason) {
           setRecap({ status: "blocked", reason });
           return;
         }
       }
       const checked = record(data?.candidate);
+      const history = record(data?.fixtureHistory);
+      const iso = /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/u;
       if (
         data?.status !== "review" ||
         data.provenance !== "synthetic-sonarr-release" ||
         data.effect !== "none" ||
         data.nativeQueue !== "not-checked" ||
         data.fixtureQueue !== "observed-clear" ||
+        data.nativeHistory !== "not-checked" ||
+        (history?.state !== "no-match" && history?.state !== "failed") ||
+        typeof history.from !== "string" ||
+        typeof history.before !== "string" ||
+        !iso.test(history.from) ||
+        !iso.test(history.before) ||
+        Date.parse(history.before) - Date.parse(history.from) !== 86_400_000 ||
         typeof data.simulationRef !== "string" ||
         !demoReleaseSessionPattern.test(data.simulationRef) ||
         data.source !== source ||
@@ -408,6 +413,11 @@ export function DemoEpisodeReleaseComparison({
         status: "review",
         row,
         potentialReplacement: data.potentialReplacement,
+        history: {
+          state: history.state,
+          from: history.from,
+          before: history.before,
+        },
         simulation: {
           source,
           seriesId,
@@ -593,6 +603,17 @@ export function DemoEpisodeReleaseComparison({
                     })}
                   </strong>
                   <p>{t("demoEpisodeReviewNoAction")}</p>
+                  <p>
+                    {t(
+                      recap.history.state === "failed"
+                        ? "demoEpisodeReviewHistoryFailed"
+                        : "demoEpisodeReviewHistoryNoMatch",
+                      {
+                        historyFrom: recap.history.from.slice(0, 10),
+                        historyBefore: recap.history.before.slice(0, 10),
+                      },
+                    )}
+                  </p>
                   {recap.potentialReplacement && (
                     <p>{t("demoEpisodeReviewReplacement")}</p>
                   )}

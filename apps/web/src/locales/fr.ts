@@ -1053,7 +1053,17 @@ export default {
   demoEpisodeReviewReady:
     "{{title}} : compatible dans la simulation pour {{episode}} seul.",
   demoEpisodeReviewNoAction:
-    "Aucun transfert observé pour cet épisode dans la file de recette consultée. Ni l’historique ni la file native n’ont été vérifiés. Rien n’a été lancé.",
+    "Aucun transfert observé pour cet épisode dans la file de recette consultée. Ni la file ni l’historique natifs n’ont été vérifiés. Rien n’a été lancé.",
+  demoEpisodeReviewHistoryNoMatch:
+    "Historique de recette du {{historyFrom}} au {{historyBefore}} (UTC, fin exclue) : aucun événement pour ce résultat exact.",
+  demoEpisodeReviewHistoryFailed:
+    "Historique de recette du {{historyFrom}} au {{historyBefore}} (UTC, fin exclue) : un échec est observé pour ce résultat, sans demande ni import observé dans cette période.",
+  "demoEpisodeReviewBlocked-fixture-history-requested":
+    "Une demande de transfert existe déjà pour ce résultat dans l’historique de recette. Cela ne prouve pas qu’un fichier est présent.",
+  "demoEpisodeReviewBlocked-fixture-history-imported":
+    "Un import est déjà observé pour ce résultat dans l’historique de recette.",
+  "demoEpisodeReviewBlocked-fixture-history-unavailable":
+    "L’historique de recette est indisponible ou incomplet. Impossible de vérifier ce résultat.",
   demoEpisodeReviewReplacement:
     "Une amélioration réelle pourrait remplacer le fichier présent. Ce fichier n’a pas été modifié.",
   "demoEpisodeReviewBlocked-rejected":

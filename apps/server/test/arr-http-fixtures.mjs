@@ -12,6 +12,7 @@ import { demoRadarrResponse } from "../dist/application/demo-radarr-fixture.js";
 import {
   createLocalArrHealthFixture,
   createLocalArrQueueFixture,
+  createLocalSonarrHistoryFixture,
   createLocalArrReadFixture,
   createLocalRadarrMovieFileFixture,
   createLocalRadarrCollectionFixture,
@@ -26,6 +27,11 @@ import {
   demoQueuePageSize,
   projectDemoArrQueue,
 } from "../dist/application/demo-arr-queue.js";
+import {
+  demoHistoryPath,
+  demoHistoryWindow,
+  projectDemoEpisodeHistory,
+} from "../dist/application/demo-episode-history.js";
 import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
@@ -124,6 +130,56 @@ export async function readDemoFixtureQueue(
       createLocalArrQueueFixture(
         source.kind === "sonarr" ? "Sonarr" : "Radarr",
         (value) => projectDemoArrQueue(source.kind, value),
+        { ...options, timeoutMs: 500 },
+      ),
+  ).catch(() => undefined);
+}
+
+/** Synthetic events only; exact target and ephemeral server are set by the harness. */
+export async function readDemoFixtureEpisodeHistory(
+  { source, seriesId, tvdbId, nativeEpisodeId, candidateId },
+  { unavailable = false, incomplete = false, event } = {},
+) {
+  const target = { source, seriesId, tvdbId, nativeEpisodeId, candidateId };
+  const records = [
+    {
+      source,
+      id: 1,
+      tvdbId: source === "sonarr-main" ? 900023 : 900092,
+      seriesId: source === "sonarr-main" ? 23 : 21,
+      nativeEpisodeId: source === "sonarr-main" ? 2300102 : 2100104,
+      candidateId: "candidate-5",
+      at: "2026-12-13T04:00:00.000Z",
+      event: "imported",
+    },
+  ];
+  if (event)
+    records.push({
+      source,
+      id: 2,
+      tvdbId: 900023,
+      seriesId: 23,
+      nativeEpisodeId: 2300102,
+      candidateId: "candidate-1",
+      at: "2026-12-13T08:30:00.000Z",
+      event,
+    });
+  return readLocalFixture(
+    "/" + source,
+    demoHistoryPath,
+    unavailable
+      ? null
+      : {
+          source,
+          ...demoHistoryWindow,
+          page: 1,
+          pageSize: 25,
+          totalRecords: records.length + (incomplete ? 1 : 0),
+          records,
+        },
+    (options) =>
+      createLocalSonarrHistoryFixture(
+        (value) => projectDemoEpisodeHistory(target, value),
         { ...options, timeoutMs: 500 },
       ),
   ).catch(() => undefined);
