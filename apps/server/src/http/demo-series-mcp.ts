@@ -1,4 +1,8 @@
 import {
+  fixtureDestinationChoiceSchema,
+  fixtureDestinationPreviewSchema,
+} from "../application/fixture-destination-preview.js";
+import {
   fixtureSourceReferencesSchema,
   type FixtureSourceReferences,
 } from "../application/arr-default-references.js";
@@ -798,6 +802,9 @@ export function createDemoSeriesMcpHandler(
       source: string,
     ) =>
       FixtureSourceReferences | null | Promise<FixtureSourceReferences | null>;
+    previewFixtureDestination?: (
+      input: z.infer<typeof fixtureDestinationChoiceSchema>,
+    ) => Promise<z.infer<typeof fixtureDestinationPreviewSchema> | null>;
     readMonitoringHistory?: () => Promise<DemoMonitoringHistory | null>;
     readMonitoringUndo?: (
       request: DemoMonitoringUndoRequest,
@@ -918,6 +925,32 @@ export function createDemoSeriesMcpHandler(
           return {
             content: [{ type: "text", text: JSON.stringify(report.data) }],
             structuredContent: report.data,
+          };
+        },
+      );
+    }
+    const previewFixtureDestination =
+      fixtureCapabilities?.previewFixtureDestination;
+    if (previewFixtureDestination) {
+      server.registerTool(
+        "preview_demo_source_destination",
+        {
+          description:
+            "Check an explicitly selected quality profile and root folder against current authorized references for one exact HTTPS test source. No changes or fallback.",
+          inputSchema: fixtureDestinationChoiceSchema,
+          outputSchema: fixtureDestinationPreviewSchema,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args) => {
+          const preview = await previewFixtureDestination(args);
+          if (!preview) return unavailable();
+          return {
+            content: [{ type: "text", text: JSON.stringify(preview) }],
+            structuredContent: preview,
           };
         },
       );

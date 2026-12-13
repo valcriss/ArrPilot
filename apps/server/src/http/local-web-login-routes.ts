@@ -1,4 +1,8 @@
 import {
+  fixtureDestinationChoiceSchema,
+  fixtureDestinationPreviewSchema,
+} from "../application/fixture-destination-preview.js";
+import {
   fixtureSourceReferencesSchema,
   type FixtureSourceReferences,
 } from "../application/arr-default-references.js";
@@ -379,6 +383,10 @@ type FixtureDraftPreview = Readonly<{
 type FixtureDraftMember = FixtureDraftPreview & {
   publication: FixtureDraftPublication;
   readReferences?: (userId: string) => Promise<FixtureSourceReferences | null>;
+  previewDestination?: (
+    userId: string,
+    choice: z.infer<typeof fixtureDestinationChoiceSchema>,
+  ) => Promise<z.infer<typeof fixtureDestinationPreviewSchema> | null>;
 };
 
 export function createLocalWebLoginRoutes(
@@ -577,6 +585,10 @@ export function createLocalWebLoginRoutes(
     string,
     NonNullable<FixtureDraftMember["readReferences"]>
   >();
+  const memberDestinationPreviews = new Map<
+    string,
+    NonNullable<FixtureDraftMember["previewDestination"]>
+  >();
   const referenceMemberIds: string[] = [];
   for (const member of fixtureDraftMembers ?? []) {
     if (
@@ -591,6 +603,11 @@ export function createLocalWebLoginRoutes(
     const path = localArrDraftApiPath + "/" + member.draftId;
     memberPreviews.set(path + "/library-preview", member);
     memberPublications.set(path + "/library-publication", member.publication);
+    if (member.previewDestination && member.readReferences)
+      memberDestinationPreviews.set(
+        path + "/destination-preview",
+        member.previewDestination,
+      );
     if (member.readReferences) {
       referenceMemberIds.push(member.draftId);
       memberReferences.set(
@@ -1032,6 +1049,38 @@ export function createLocalWebLoginRoutes(
         if ((await resolveSession(token))?.userId !== session.userId)
           return reply(response, 401);
         const result = fixtureSourceReferencesSchema.safeParse(raw);
+        return result.success
+          ? reply(response, 200, undefined, result.data)
+          : reply(response, 404);
+      }
+      const previewDestination = memberDestinationPreviews.get(
+        request.url ?? "",
+      );
+      if (previewDestination) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          4096,
+          fixtureDestinationChoiceSchema,
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const raw = await previewDestination(session.userId, input.value);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        const result = fixtureDestinationPreviewSchema.safeParse(raw);
         return result.success
           ? reply(response, 200, undefined, result.data)
           : reply(response, 404);

@@ -926,3 +926,11 @@ les lit avec `read_demo_source_destination_references` et l’identifiant exact,
 par exemple `radarr-draft-fixture`. Un observateur non autorisé ne reçoit
 aucune référence. Chaque liste distingue une réponse vide d’une lecture
 indisponible ; les références de l’autre source ne servent jamais de secours.
+
+Après lecture, choisis explicitement un profil et un dossier, puis clique sur
+**Vérifier cette destination**. Le banc relit les deux références associées à
+cette source. L’aperçu distingue une référence confirmée, renommée ou
+déplacée, absente, et une lecture indisponible. Le MCP expose le même aperçu
+avec `preview_demo_source_destination` (source, type, ID et nom du profil,
+ID et chemin du dossier). Une sélection ne change pas les réglages, ne
+lance aucune recherche et ne peut pas être transférée à une autre source.

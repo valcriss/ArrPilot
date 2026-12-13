@@ -518,10 +518,115 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
         movies.id,
       ),
     ).toEqual(expectedRefs);
+    const previewPath = (draft) =>
+      api + "/" + draft.id + "/destination-preview";
+    const mcpPreview = (token, choice) =>
+      callMcp(request, demo, token, "preview_demo_source_destination", choice);
+    const choice = {
+      source: movies.id,
+      kind: "radarr",
+      profile: expectedRefs.profiles.rows[0],
+      folder: expectedRefs.folders.rows[0],
+    };
+    const checkPreview = async (choice, expected) => {
+      const web = await page.request.post(previewPath(radarr), {
+        headers,
+        data: choice,
+      });
+      expect(web.status()).toBe(200);
+      const report = await web.json();
+      expect(report).toMatchObject(expected);
+      expect(
+        (await mcpPreview(demo.fixtureMcpToken, choice)).result
+          .structuredContent,
+      ).toEqual(report);
+    };
+    expect(
+      (
+        await request.post(previewPath(radarr), { headers, data: choice })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (await page.request.post(previewPath(radarr), { data: choice })).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(previewPath(sonarr), { headers, data: choice })
+      ).status(),
+    ).toBe(404);
+    expect(
+      (
+        await page.request.post(previewPath(radarr), {
+          headers,
+          data: { ...choice, kind: "sonarr" },
+        })
+      ).status(),
+    ).toBe(404);
+    const destination = referencePanel(radarrRow);
+    const previewButton = destination.getByRole("button", {
+      name: "Vérifier cette destination",
+    });
+    const output = destination.getByRole("status");
+    await expect(previewButton).toBeDisabled();
+    await destination
+      .getByRole("combobox", { name: "Profils de qualité" })
+      .selectOption({ label: choice.profile.name });
+    await expect(previewButton).toBeDisabled();
+    await destination
+      .getByRole("combobox", { name: "Dossiers racines" })
+      .selectOption({ label: choice.folder.path });
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.innerWidth,
+      ),
+    ).toBe(true);
+    await previewButton.click();
+    await expect(output).toContainText(
+      "Dossiers racines : Référence confirmée.",
+    );
+    await checkPreview(choice, {
+      state: "confirmed",
+      profile: { state: "confirmed", value: choice.profile },
+      folder: { state: "confirmed", value: choice.folder },
+    });
+    await checkPreview(
+      {
+        ...choice,
+        profile: { id: 11, name: "Sonarr HD recette" },
+        folder: { id: 31, path: "/demo/sonarr-recette" },
+      },
+      {
+        state: "needs-review",
+        profile: { state: "changed" },
+        folder: { state: "changed" },
+      },
+    );
+    await command(
+      "fixture-radarr-references-profile-renamed",
+      "fixture-radarr-references-ready",
+    );
+    await previewButton.click();
+    await expect(output).toContainText("Référence modifiée depuis la lecture.");
+    await checkPreview(choice, {
+      state: "needs-review",
+      profile: { state: "changed" },
+      folder: { state: "confirmed" },
+    });
+    const afterPreview = (await (await page.request.get(api)).json()).items;
+    expect(
+      afterPreview.find(({ id }) => id === radarr.id).demoDefaults,
+    ).toEqual(radarr.demoDefaults);
+
     await command(
       "fixture-radarr-references-roots-empty",
       "fixture-radarr-references-ready",
     );
+    await checkPreview(choice, {
+      state: "needs-review",
+      folder: { state: "missing" },
+    });
     await readReferences(radarrRow);
     await expect(folders(radarrRow)).toContainText(
       "Aucune référence configurée.",
@@ -541,6 +646,10 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
       "fixture-radarr-references-profiles-refused",
       "fixture-radarr-references-ready",
     );
+    await checkPreview(choice, {
+      state: "needs-review",
+      profile: { state: "unavailable" },
+    });
     await readReferences(radarrRow);
     await expect(profiles(radarrRow)).toContainText("Lecture indisponible.");
     await expect(folders(radarrRow)).toContainText("/demo/radarr-recette");
@@ -571,6 +680,13 @@ test("two HTTPS drafts keep Web and MCP catalogue rights independent", async ({
     ]);
     await command("trust-fixture-radarr", "fixture-radarr-trusted");
     expect(await readsAsObserver()).toEqual([series, movies]);
+    await revoke(radarrRow).click();
+    await expect(grant(radarrRow)).toBeVisible();
+    expect(
+      (await mcpPreview(demo.fixtureObserver.mcpToken, choice)).result.isError,
+    ).toBe(true);
+    await grant(radarrRow).click();
+    await expect(revoke(radarrRow)).toBeVisible();
     await revoke(sonarrRow).click();
     await expect(grant(sonarrRow)).toBeVisible();
     await command("reopen-fixture-publication", "fixture-publication-reopened");

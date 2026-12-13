@@ -77,7 +77,16 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
         case basePath + "/api/v3/qualityprofile":
           if (referenceScenario === "profiles-refused")
             return res.writeHead(403, headers).end();
-          payload = [{ id: 11, name: product + " HD recette" }];
+          payload = [
+            {
+              id: 11,
+              name:
+                product +
+                (referenceScenario === "profile-renamed"
+                  ? " HD modifié"
+                  : " HD recette"),
+            },
+          ];
           break;
         case basePath + "/api/v3/rootfolder":
           if (referenceScenario === "roots-refused")
@@ -214,6 +223,7 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
           "profiles-refused",
           "roots-refused",
           "roots-empty",
+          "profile-renamed",
         ].includes(value)
       )
         throw new Error("Unapproved fixture situation");
