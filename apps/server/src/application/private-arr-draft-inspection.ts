@@ -264,6 +264,31 @@ export function createPrivateArrDraftMovieCollectionEvidence(
       },
     );
 }
+export function createPrivateArrDraftMovieCollectionReferences(
+  options: PrivateReadOptions,
+) {
+  const withDraft = createPrivateRead(options);
+  return (actor: string, target: string, permission: Permission) =>
+    withDraft(
+      actor,
+      target,
+      permission,
+      async (read, input, permit, revision) => {
+        if (input.kind !== "Radarr") return null;
+        const refs = await createVerifiedArrFixtureReferences(read)(
+          input,
+          permit,
+        );
+        return {
+          revision,
+          references:
+            refs === null
+              ? null
+              : { source: target, kind: "radarr" as const, ...refs },
+        };
+      },
+    );
+}
 /** Capture registration, profiles and folders under one selected revision.
  * A duplicate or missing catalogue never triggers a settings read. */
 export function createPrivateArrDraftDestinationEvidence(

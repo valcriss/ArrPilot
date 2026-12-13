@@ -195,6 +195,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let readyForSimulation = false;
     const rehearsalIds = [];
     const titleBatchRequestIds = [];
+    let changedCollectionDestination = true;
     await page.route(draftApi + "/private-addition", async (route) => {
       requests++;
       expect(route.request().method()).toBe("POST");
@@ -308,14 +309,69 @@ test("the private setup saves disabled drafts after two factors and never reveal
         ];
         if (body.input.selection) {
           expect(body.input.selection).toEqual({ revision, ids: [921] });
-          await route.fulfill({
-            json: {
-              state: "selection-preview",
-              mode: "preview-only",
-              collectionId: 41,
-              selected: [{ ...members[1], preparation: "eligible" }],
-            },
-          });
+          const proof = "Z".repeat(43);
+          const profile = { id: 56, name: "HD collection" };
+          const folder = { id: 89, path: "/recette-collections" };
+          const destination = {
+            source: body.input.target,
+            kind: "radarr",
+            state: "confirmed",
+            profile: { state: "confirmed", value: profile },
+            folder: { state: "confirmed", value: folder },
+          };
+          const base = {
+            mode: "preview-only",
+            collectionId: 41,
+            selected: [{ ...members[1], preparation: "eligible" }],
+          };
+          const operation = body.input.preparation;
+          if (operation.stage === "references") {
+            expect(operation).toEqual({ stage: "references" });
+            await route.fulfill({
+              json: {
+                ...base,
+                state: "destination-references",
+                references: {
+                  source: body.input.target,
+                  kind: "radarr",
+                  profiles: { state: "available", rows: [profile] },
+                  folders: { state: "available", rows: [folder] },
+                },
+              },
+            });
+          } else if (operation.stage === "review") {
+            expect(operation).toEqual({ stage: "review", profile, folder });
+            await route.fulfill({
+              json: {
+                ...base,
+                state: "destination-review",
+                destination,
+                proof,
+              },
+            });
+          } else {
+            expect(operation).toEqual({
+              stage: "simulate",
+              profile,
+              folder,
+              proof,
+              confirmed: true,
+            });
+            if (changedCollectionDestination) {
+              changedCollectionDestination = false;
+              await route.fulfill({ json: { state: "review-stale" } });
+            } else {
+              await route.fulfill({
+                json: {
+                  ...base,
+                  state: "collection-simulated",
+                  mode: "simulation-only",
+                  destination,
+                  selected: [{ ...members[1], preparation: "simulated" }],
+                },
+              });
+            }
+          }
         } else {
           await route.fulfill({
             json: {
@@ -866,6 +922,43 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(
       collection.getByText("Aucun film ajouté et aucune surveillance activée."),
+    ).toBeVisible();
+    const checkCollectionDestination = collection.getByRole("button", {
+      name: "Vérifier la destination du lot",
+    });
+    await expect(checkCollectionDestination).toBeDisabled();
+    await collection
+      .getByRole("combobox", { name: "Profil qualité du lot" })
+      .selectOption({ label: "HD collection" });
+    await expect(checkCollectionDestination).toBeDisabled();
+    await collection
+      .getByRole("combobox", { name: "Dossier racine du lot" })
+      .selectOption({ label: "/recette-collections" });
+    await checkCollectionDestination.click();
+    const simulateCollection = collection.getByRole("button", {
+      name: "Simuler la préparation",
+    });
+    const confirmCollection = collection.getByRole("checkbox", {
+      name: "Je confirme la simulation de ce lot",
+    });
+    await expect(simulateCollection).toBeDisabled();
+    await confirmCollection.check();
+    await simulateCollection.click();
+    await expect(
+      collection.getByText("Le lot ou sa destination a changé.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(simulateCollection).toHaveCount(0);
+    await checkCollectionDestination.click();
+    await expect(simulateCollection).toBeDisabled();
+    await confirmCollection.check();
+    await simulateCollection.click();
+    await expect(
+      collection.getByText("Les Balises, la suite : préparation simulée"),
+    ).toBeVisible();
+    await expect(
+      collection.getByText("Simulation terminée. Aucun film n’a été ajouté."),
     ).toBeVisible();
 
     await movieDiscovery

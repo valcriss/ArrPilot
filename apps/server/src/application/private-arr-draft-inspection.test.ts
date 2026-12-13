@@ -736,6 +736,89 @@ test("collection review rechecks the exact Radarr selection, catalogue and conse
       f.permission,
     ),
   ).toBeNull();
+  const prep = { stage: "references" };
+  expect(
+    await web.movieCollection(
+      "admin",
+      { ...input, preparation: prep },
+      f.permission,
+    ),
+  ).toBeNull();
+  const beforeBlocked = f.paths.length;
+  expect(
+    await web.movieCollection(
+      "admin",
+      { ...input, selection, preparation: prep },
+      f.permission,
+    ),
+  ).toMatchObject({
+    state: "selection-preview",
+    selected: [{ tmdbId: 322, preparation: "future" }],
+  });
+  expect(f.paths.slice(beforeBlocked)).toEqual(["/other-private/api/v3/movie"]);
+  const films = { ...selection, ids: [321, 322] };
+  const batch = { ...input, selection: films };
+  const beforeReferences = f.paths.length;
+  const references = await web.movieCollection(
+    "admin",
+    { ...batch, preparation: prep },
+    f.permission,
+  );
+  if (references?.state !== "destination-references")
+    throw new Error("Missing destination references");
+  expect(f.paths.slice(beforeReferences)).toEqual([
+    "/other-private/api/v3/movie",
+    "/other-private/api/v3/qualityprofile",
+    "/other-private/api/v3/rootfolder",
+  ]);
+  const destination = {
+    profile: { id: 5, name: "Profil privé" },
+    folder: { id: 6, path: "/test" },
+  };
+  const checked = await web.movieCollection(
+    "admin",
+    {
+      ...batch,
+      preparation: { stage: "review", ...destination },
+    },
+    f.permission,
+  );
+  if (checked?.state !== "destination-review" || !checked.proof)
+    throw new Error("Missing review proof");
+  const simulate = {
+    stage: "simulate",
+    ...destination,
+    proof: checked.proof,
+    confirmed: true,
+  };
+  expect(
+    await web.movieCollection(
+      "admin",
+      { ...batch, preparation: simulate },
+      f.permission,
+    ),
+  ).toMatchObject({
+    state: "collection-simulated",
+    selected: [
+      { tmdbId: 321, preparation: "simulated" },
+      { tmdbId: 322, preparation: "future" },
+    ],
+  });
+  const revBeforeReferences = revision;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.endsWith("/qualityprofile"))
+      revision = "changed-during-references";
+  };
+  expect(
+    await web.movieCollection(
+      "admin",
+      { ...batch, preparation: simulate },
+      f.permission,
+    ),
+  ).toBeNull();
+  expect(f.paths.at(-1)).toMatch(/qualityprofile$/u);
+  f.onRead.callback = () => undefined;
+  revision = revBeforeReferences;
   kind = "sonarr";
   expect(await web.movieCollection("admin", input, f.permission)).toBeNull();
   kind = "radarr";

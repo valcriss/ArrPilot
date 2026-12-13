@@ -185,8 +185,20 @@ const disposableTitleCopy = {
     collectionPreview: "Prévisualiser la sélection",
     collectionSelectAll: "Sélectionner tous les films connus",
     collectionClear: "Vider la sélection",
+    collectionProfile: "Profil qualité du lot",
+    collectionFolder: "Dossier racine du lot",
+    collectionReview: "Vérifier la destination du lot",
+    collectionConfirm: "Je confirme la simulation de ce lot",
+    collectionSimulate: "Simuler la préparation",
+    collectionSimulated: "Simulation terminée. Aucun film n’a été ajouté.",
+
     collectionNote: "Aucun film ajouté et aucune surveillance activée.",
     collectionStates: {
+      "review-stale":
+        "Le lot ou sa destination a changé. Vérifie à nouveau la sélection.",
+      "destination-unavailable":
+        "Profil ou dossier indisponible sur cette source de recette.",
+
       "not-in-collection": "Ce film n’appartient à aucune collection.",
       "collection-unconfirmed":
         "Collection non confirmée par la source de recette.",
@@ -202,6 +214,7 @@ const disposableTitleCopy = {
     },
     collectionPreparation: {
       eligible: "peut être préparé",
+      simulated: "préparation simulée",
       "already-present": "déjà présent",
       future: "à venir",
       unconfirmed: "à vérifier",
@@ -279,9 +292,21 @@ const disposableTitleCopy = {
     collectionPreview: "Preview selection",
     collectionSelectAll: "Select all known movies",
     collectionClear: "Clear selection",
+    collectionProfile: "Batch quality profile",
+    collectionFolder: "Batch root folder",
+    collectionReview: "Review batch destination",
+    collectionConfirm: "Confirm this batch simulation",
+    collectionSimulate: "Simulate preparation",
+    collectionSimulated: "Simulation complete. No movie has been added.",
+
     collectionNote:
       "No film has been added and monitoring has not been enabled.",
     collectionStates: {
+      "review-stale":
+        "The batch or destination changed. Review the selection again.",
+      "destination-unavailable":
+        "The profile or folder is unavailable on this test source.",
+
       "not-in-collection": "This movie does not belong to a collection.",
       "collection-unconfirmed":
         "The collection is not confirmed by the test source.",
@@ -296,6 +321,7 @@ const disposableTitleCopy = {
     },
     collectionPreparation: {
       eligible: "eligible for preparation",
+      simulated: "preparation simulated",
       "already-present": "already present",
       future: "upcoming",
       unconfirmed: "needs verification",
@@ -1757,26 +1783,148 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       }
       selectAll.addEventListener("click", () => selectKnown(true));
       clear.addEventListener("click", () => selectKnown(false));
-      review.addEventListener("click", async () => {
-        const ids = fields.filter(({ field }) => field.checked).map(({ id }) => id);
-        if (checking || !ids.length) return;
+      const activeView = () => active() && pending === version;
+      async function perform(payload) {
+        if (checking || !activeView()) return null;
         checking = true;
         syncReview();
-        preview.replaceChildren();
-        const checked = await read({ ...data, selection: { revision: report.revision, ids } }, pending);
-        if (!active() || pending !== version) return;
+        const checked = await read(payload, pending);
+        if (!activeView()) return null;
         checking = false;
         syncReview();
-        if (checked?.state !== "selection-preview") { showState(checked); return; }
-        const items = document.createElement("ul");
-        for (const film of checked.selected) {
+        return checked;
+      }
+      function drawSelected(outcome, items) {
+        outcome.replaceChildren();
+        const rows = document.createElement("ul");
+        for (const film of items) {
           const row = document.createElement("li");
           row.textContent = film.title + " : " + cat.collectionPreparation[film.preparation];
-          items.append(row);
+          rows.append(row);
         }
         const note = document.createElement("p");
         note.textContent = cat.collectionNote;
-        preview.append(items, note);
+        outcome.append(rows, note);
+      }
+      function drawDestination(payload, references, outcome) {
+        const { profiles, folders } = references;
+        if (profiles.state !== "available" || folders.state !== "available" ||
+            !profiles.rows.length || !folders.rows.length) {
+          const warning = document.createElement("p");
+          warning.textContent = cat.destinationIncomplete;
+          preview.append(warning);
+          return;
+        }
+        const panel = document.createElement("fieldset");
+        const legend = document.createElement("legend");
+        legend.textContent = cat.collectionReview;
+        function makeChoices(labelText, rows, key) {
+          const label = document.createElement("label");
+          label.textContent = labelText + " ";
+          const control = document.createElement("select");
+          const empty = document.createElement("option");
+          empty.textContent = copy.choose;
+          empty.value = "";
+          control.append(empty);
+          for (const [index, item] of rows.entries()) {
+            const option = document.createElement("option");
+            option.value = String(index);
+            option.textContent = item[key];
+            control.append(option);
+          }
+          label.append(control);
+          return { control, label };
+        }
+        const profile = makeChoices(cat.collectionProfile, profiles.rows, "name");
+        const folder = makeChoices(cat.collectionFolder, folders.rows, "path");
+        const check = document.createElement("button");
+        check.type = "button";
+        check.textContent = cat.collectionReview;
+        const final = document.createElement("div");
+        let busy = false;
+        function syncDestination() {
+          check.disabled = busy || !profile.control.value || !folder.control.value;
+          profile.control.disabled = busy;
+          folder.control.disabled = busy;
+        }
+        function changeDestination() {
+          final.replaceChildren();
+          syncDestination();
+        }
+        for (const select of [profile.control, folder.control])
+          select.addEventListener("change", changeDestination);
+        check.addEventListener("click", async () => {
+          if (busy || checking || check.disabled || !panel.isConnected) return;
+          const values = {
+            profile: profiles.rows[Number(profile.control.value)],
+            folder: folders.rows[Number(folder.control.value)],
+          };
+          busy = true;
+          final.replaceChildren();
+          syncDestination();
+          const checked = await perform({ ...payload, preparation: { stage: "review", ...values } });
+          busy = false;
+          syncDestination();
+          if (!activeView() || !panel.isConnected) return;
+          if (checked?.state !== "destination-review") { showState(checked); return; }
+          const summary = document.createElement("p");
+          if (checked.destination.state !== "confirmed" || !checked.proof) {
+            summary.textContent = cat.destinationChanged;
+            final.append(summary);
+            return;
+          }
+          summary.textContent = cat.destinationReady;
+          const confirm = document.createElement("input");
+          confirm.type = "checkbox";
+          const caption = document.createElement("label");
+          caption.append(confirm, " " + cat.collectionConfirm);
+          const simulate = document.createElement("button");
+          simulate.type = "button";
+          simulate.textContent = cat.collectionSimulate;
+          simulate.disabled = true;
+          confirm.addEventListener("change", () => { simulate.disabled = !confirm.checked; });
+          simulate.addEventListener("click", async () => {
+            if (busy || checking || !confirm.checked || !simulate.isConnected) return;
+            busy = true;
+            syncDestination();
+            confirm.disabled = true;
+            simulate.disabled = true;
+            const simulated = await perform({ ...payload, preparation: {
+              stage: "simulate", ...values, confirmed: true, proof: checked.proof,
+            } });
+            busy = false;
+            syncDestination();
+            if (!activeView() || !simulate.isConnected) return;
+            if (simulated?.state !== "collection-simulated") {
+              showState(simulated);
+              final.replaceChildren();
+              return;
+            }
+            drawSelected(outcome, simulated.selected);
+            summary.textContent = cat.collectionSimulated;
+            final.replaceChildren(summary);
+          });
+          final.append(summary, caption, simulate);
+        });
+        syncDestination();
+        panel.append(legend, profile.label, folder.label, check, final);
+        preview.append(panel);
+      }
+      review.addEventListener("click", async () => {
+        const ids = fields.filter(({ field }) => field.checked).map(({ id }) => id);
+        if (checking || !ids.length) return;
+        preview.replaceChildren();
+        const payload = { ...data, selection: { revision: report.revision, ids } };
+        const checked = await perform({ ...payload, preparation: { stage: "references" } });
+        if (!activeView()) return;
+        if (checked?.state !== "selection-preview" && checked?.state !== "destination-references") {
+          showState(checked);
+          return;
+        }
+        const outcome = document.createElement("div");
+        drawSelected(outcome, checked.selected);
+        preview.append(outcome);
+        if (checked.state === "destination-references") drawDestination(payload, checked.references, outcome);
       });
       result.append(selectAll, clear, list, review, preview);
     });
