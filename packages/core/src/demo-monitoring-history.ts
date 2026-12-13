@@ -11,6 +11,10 @@ export const demoMonitoringHistoryPath =
   "/api/v1/demo/library/monitoring-history";
 export const demoMonitoringUndoPreviewPath =
   "/api/v1/demo/library/monitoring-undo-preview";
+export const demoMonitoringSimulationPath =
+  "/api/v1/demo/library/monitoring-simulations";
+export const demoMonitoringSimulationUndoPath =
+  "/api/v1/demo/library/monitoring-simulation-undo-preview";
 export const demoMonitoringHistoryIdPattern =
   /^mh-[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/u;
 export const demoMonitoringHistoryActors = ["operator", "assistant"] as const;

@@ -33,6 +33,14 @@ test("fixture routes gate page and data, validate origin and promote credentials
     async () => ({ state: "unavailable" }) as const,
   );
 
+  const monitoringSimulations = {
+    read: vi.fn(async () => simulatedHistory),
+    record: vi.fn(async () => ({
+      state: "recorded" as const,
+      eventIds: ["mh-rehearsal"],
+    })),
+    undo: vi.fn(async () => ({ state: "unavailable" }) as const),
+  };
   let handle: ReturnType<typeof createLocalWebLoginRoutes>;
   const server = createServer(
     (request, response) => void handle(request, response),
@@ -57,6 +65,7 @@ test("fixture routes gate page and data, validate origin and promote credentials
       readSeriesActivation: readActivation,
       readMonitoringHistory,
       readMonitoringUndo,
+      monitoringSimulations,
       page: {
         html: "<h1>Fixture</h1>",
         assets: new Map([
@@ -240,6 +249,65 @@ test("fixture routes gate page and data, validate origin and promote credentials
     expect(readMonitoringUndo).toHaveBeenCalledExactlyOnceWith("fixture", {
       eventId: "mh-test",
     });
+    const simulation = origin + "/api/v1/demo/library/monitoring-simulations";
+    const simulationUndo =
+      origin + "/api/v1/demo/library/monitoring-simulation-undo-preview";
+    const input = {
+      items: [
+        {
+          kind: "series",
+          source: "sonarr-east",
+          seriesId: 7,
+          title: "Test",
+          year: 2020,
+          expectedMonitored: false,
+        },
+      ],
+      targetMonitored: true,
+      confirmed: true,
+    };
+    const bridge = (url: string, value: unknown, from = origin) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: from,
+          cookie: authenticated,
+        },
+        body: JSON.stringify(value),
+      });
+    expect((await fetch(simulation)).status).toBe(401);
+    expect(
+      await (
+        await fetch(simulation, { headers: { cookie: authenticated } })
+      ).json(),
+    ).toEqual(simulatedHistory);
+    expect(monitoringSimulations.read).toHaveBeenCalledExactlyOnceWith(
+      "fixture",
+    );
+    expect(
+      (await bridge(simulation, input, "http://localhost:389")).status,
+    ).toBe(403);
+    expect(
+      (await bridge(simulation, { ...input, confirmed: false })).status,
+    ).toBe(400);
+    expect(monitoringSimulations.record).not.toHaveBeenCalled();
+    expect(await (await bridge(simulation, input)).json()).toEqual({
+      state: "recorded",
+      eventIds: ["mh-rehearsal"],
+    });
+    expect(monitoringSimulations.record).toHaveBeenCalledExactlyOnceWith(
+      "fixture",
+      "web",
+      input,
+    );
+    expect(
+      await (await bridge(simulationUndo, { eventId: "mh-rehearsal" })).json(),
+    ).toEqual({ state: "unavailable" });
+    expect(monitoringSimulations.undo).toHaveBeenCalledExactlyOnceWith(
+      "fixture",
+      "mh-rehearsal",
+    );
     expect((await fetch(origin + "/not-mounted")).status).toBe(404);
   } finally {
     await new Promise<void>((done, fail) =>

@@ -51,7 +51,11 @@ import {
   readDemoInstallationDiagnostics,
   type DemoInstallationDiagnostics,
 } from "@arrpilot/core";
-import { demoMonitoringUndoInput } from "./demo-monitoring-history-schema.js";
+import {
+  demoMonitoringSimulationInput,
+  demoMonitoringUndoInput,
+} from "./demo-monitoring-history-schema.js";
+import type { createDemoMonitoringSimulationJournal } from "../application/demo-monitoring-simulation-journal.js";
 import {
   demoSeriesPauseInput,
   demoSeriesActivationInput,
@@ -102,6 +106,8 @@ import {
   demoMissingEpisodesPath,
   demoMonitoringSummaryPath,
   demoMonitoringHistoryPath,
+  demoMonitoringSimulationPath,
+  demoMonitoringSimulationUndoPath,
   demoMonitoringUndoPreviewPath,
   type DemoMonitoringHistory,
   type DemoMonitoringUndoRequest,
@@ -607,6 +613,9 @@ export function createLocalWebLoginRoutes(
     readMissingEpisodes?: (
       userId: string,
     ) => Promise<DemoMissingEpisodes | null>;
+    monitoringSimulations?: ReturnType<
+      typeof createDemoMonitoringSimulationJournal
+    >;
     readMonitoringHistory?: (
       userId: string,
     ) => Promise<DemoMonitoringHistory | null>;
@@ -714,6 +723,7 @@ export function createLocalWebLoginRoutes(
     readMixedMonitoringBatch,
     readMonitoringHistory,
     readMonitoringUndo,
+    monitoringSimulations,
     readReleasePage,
     drafts,
     fixtureDraftPreview,
@@ -2106,6 +2116,19 @@ export function createLocalWebLoginRoutes(
             .end(page.html);
         }
       }
+      if (
+        request.url === demoMonitoringSimulationPath &&
+        request.method === "GET"
+      ) {
+        if (!monitoringSimulations) return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        const session = token === null ? null : await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const result = await monitoringSimulations.read(session.userId);
+        return result === null
+          ? reply(response, 404)
+          : reply(response, 200, undefined, result);
+      }
       if (request.url === demoMonitoringHistoryPath) {
         if (request.method !== "GET" || !readMonitoringHistory)
           return reply(response, 404);
@@ -2122,6 +2145,8 @@ export function createLocalWebLoginRoutes(
         request.url === demoSeriesActivationPath ||
         request.url === demoSeriesMonitoringBatchPath ||
         request.url === demoMixedMonitoringBatchPath ||
+        request.url === demoMonitoringSimulationPath ||
+        request.url === demoMonitoringSimulationUndoPath ||
         request.url === demoMonitoringUndoPreviewPath
       ) {
         async function preview<T>(
@@ -2150,6 +2175,22 @@ export function createLocalWebLoginRoutes(
             ? reply(response, 404)
             : reply(response, 200, undefined, result);
         }
+        if (request.url === demoMonitoringSimulationPath)
+          return preview(
+            demoMonitoringSimulationInput,
+            24 * 1024,
+            monitoringSimulations &&
+              ((userId, input) =>
+                monitoringSimulations.record(userId, "web", input)),
+          );
+        if (request.url === demoMonitoringSimulationUndoPath)
+          return preview(
+            demoMonitoringUndoInput,
+            256,
+            monitoringSimulations &&
+              ((userId, input) =>
+                monitoringSimulations.undo(userId, input.eventId)),
+          );
         if (request.url === demoMonitoringUndoPreviewPath)
           return preview(demoMonitoringUndoInput, 256, readMonitoringUndo);
         if (request.url === demoMixedMonitoringBatchPath)

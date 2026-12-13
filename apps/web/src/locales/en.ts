@@ -1,4 +1,16 @@
 export default {
+  demoSimulationConfirm: "Confirm and record simulation",
+  demoSimulationSaved:
+    "Simulation recorded. Nothing changed in Sonarr or Radarr.",
+  demoSimulationNotConfirmed:
+    "Recording not confirmed. Check the journal before retrying.",
+  demoSimulationJournal: "Private simulation journal",
+  demoSimulationJournalDisclaimer:
+    "Your latest 24 test simulations. No event changed Sonarr or Radarr. Reversal previews only show a hypothetical result.",
+  demoSimulationBefore: "Observed monitoring: {{title}}",
+  demoSimulationAfter: "Simulated monitoring: {{title}}",
+  demoSimulationUndo:
+    "Fictional reversal: {{title}} → {{source}}. Actual monitoring remains unchanged.",
   demoMonitoringJournalIdentity: "{{title}} ({{year}}) · {{source}}",
   demoMonitoringJournalConflict:
     "The observed flag no longer matches or a newer change exists. No reversal simulated.",

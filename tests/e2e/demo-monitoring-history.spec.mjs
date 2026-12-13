@@ -216,3 +216,208 @@ test("fictional monitoring history previews a reversal or refuses it without app
     }
   }
 });
+
+test("confirms a private monitoring simulation and previews its reversal in Web and MCP after reopening SQLite", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const child = spawn(process.execPath, [script, "--monitoring-journal"], {
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  let observerContext;
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    const base = demo.url + "/api/v1/demo/library";
+    const path = base + "/monitoring-simulations";
+    const undo = base + "/monitoring-simulation-undo-preview";
+    async function mcp(name, args, token = demo.fixtureMcpToken) {
+      const r = await request.post(demo.mcpUrl, {
+        headers: {
+          Accept: "application/json, text/event-stream",
+          Authorization: "Bearer " + token,
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        data: {
+          jsonrpc: "2.0",
+          id: 502,
+          method: "tools/call",
+          params: { name, arguments: args },
+        },
+      });
+      expect(r.status()).toBe(200);
+      const body = await r.text();
+      const raw = r.headers()["content-type"]?.startsWith("text/event-stream")
+        ? body
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6)
+        : body;
+      return JSON.parse(raw).result.structuredContent;
+    }
+    const change = {
+      items: [
+        {
+          kind: "series",
+          source: "sonarr-east",
+          seriesId: 44,
+          title: "Latitude Zéro",
+          year: 2022,
+          expectedMonitored: false,
+        },
+      ],
+      targetMonitored: true,
+    };
+    expect((await request.get(path)).status()).toBe(401);
+    await signIn(page, demo, demo);
+    const header = { Origin: demo.url };
+    expect(
+      (
+        await page.request.post(path, { headers: header, data: change })
+      ).status(),
+    ).toBe(400);
+    expect(
+      (
+        await page.request.post(path, {
+          headers: { Origin: "http://localhost:331" },
+          data: { ...change, confirmed: true },
+        })
+      ).status(),
+    ).toBe(403);
+    await page.getByRole("textbox", { name: "Année de la série" }).fill("2022");
+    await page
+      .getByRole("button", {
+        name: /Voir les saisons de Latitude Zéro.*sonarr-east/,
+      })
+      .click();
+    await page.getByRole("button", { name: "Ajouter au suivi groupé" }).click();
+    const group = page.getByRole("region", { name: "Aperçu du suivi groupé" });
+    const confirm = group.getByRole("button", {
+      name: "Confirmer et enregistrer la simulation",
+    });
+    await expect(confirm).toHaveCount(0);
+    await group
+      .getByRole("combobox", { name: "Suivi demandé" })
+      .selectOption("enable");
+    await group
+      .getByRole("button", { name: "Prévisualiser le suivi groupé" })
+      .click();
+    await expect(confirm).toBeVisible();
+    expect((await (await page.request.get(path)).json()).events).toEqual([]);
+    await confirm.click();
+    await expect(
+      group.getByText(
+        "Simulation enregistrée. Rien n’a changé dans Sonarr ou Radarr.",
+      ),
+    ).toBeVisible();
+    await expect(confirm).toBeDisabled();
+
+    const reopened = once(child, "message");
+    child.send("reopen-fixture-monitoring-store");
+    expect(await reopened).toEqual(["fixture-monitoring-store-reopened"]);
+    const state = await (await page.request.get(path)).json();
+    expect(state.events).toHaveLength(1);
+    expect(state.events[0]).toMatchObject({
+      title: "Latitude Zéro",
+      channel: "web",
+      before: false,
+      after: true,
+    });
+    const id = state.events[0].id;
+    const historyFromMcp = await mcp("get_demo_monitoring_simulations", {});
+    expect(historyFromMcp.events).toEqual(state.events);
+    await page
+      .getByText("Journal privé des simulations", { exact: true })
+      .click();
+    const journal = page.getByRole("region", {
+      name: "Journal privé des simulations",
+    });
+    await expect(journal).toContainText("Latitude Zéro");
+    await journal
+      .getByRole("button", { name: "Prévisualiser l’annulation" })
+      .click();
+    await expect(journal.getByRole("status")).toContainText(
+      "Le suivi réel reste inchangé.",
+    );
+    const preview = {
+      state: "preview",
+      simulatedFrom: true,
+      simulatedTo: false,
+      observedMonitored: false,
+    };
+    expect(
+      await mcp("preview_demo_monitoring_simulation_undo", { eventId: id }),
+    ).toEqual(preview);
+    expect(
+      await (
+        await page.request.post(undo, {
+          headers: header,
+          data: { eventId: id },
+        })
+      ).json(),
+    ).toEqual(preview);
+
+    const otherToken = demo.fixtureObserver.mcpToken;
+    expect(
+      (await mcp("get_demo_monitoring_simulations", {}, otherToken)).events,
+    ).toEqual([]);
+    expect(
+      await mcp(
+        "preview_demo_monitoring_simulation_undo",
+        { eventId: id },
+        otherToken,
+      ),
+    ).toEqual({ state: "unavailable" });
+    const recorded = await mcp(
+      "record_demo_monitoring_simulation",
+      { ...change, confirmed: true },
+      otherToken,
+    );
+    expect(recorded.state).toBe("recorded");
+    observerContext = await browser.newContext();
+    const observer = await observerContext.newPage();
+    await signIn(observer, demo, demo.fixtureObserver);
+    expect(
+      (await (await observer.request.get(path)).json()).events.map(
+        (event) => event.id,
+      ),
+    ).toEqual(recorded.eventIds);
+    const csrf = (
+      await (
+        await page.request.get(demo.url + "/api/v1/demo/instance-drafts")
+      ).json()
+    ).csrf;
+    expect(
+      (
+        await page.request.post(demo.url + "/api/v1/demo/observer-access", {
+          headers: { ...header, "X-ArrPilot-Csrf": csrf },
+          data: { sourceId: "sonarr-east", expected: true, allow: false },
+        })
+      ).status(),
+    ).toBe(204);
+    expect(
+      (await mcp("get_demo_monitoring_simulations", {}, otherToken)).events,
+    ).toEqual([]);
+    expect(
+      await mcp(
+        "preview_demo_monitoring_simulation_undo",
+        { eventId: recorded.eventIds[0] },
+        otherToken,
+      ),
+    ).toEqual({ state: "unavailable" });
+    expect((await (await page.request.get(path)).json()).events).toEqual(
+      state.events,
+    );
+  } finally {
+    await observerContext?.close();
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      await stopped;
+    }
+  }
+});

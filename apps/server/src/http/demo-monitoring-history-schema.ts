@@ -9,6 +9,7 @@ import {
   maxDemoMonitoringHistory,
 } from "@arrpilot/core";
 import { z } from "zod/v4";
+import { demoMixedMonitoringBatchInput } from "./demo-series-pause-schema.js";
 
 const eventId = z.string().regex(demoMonitoringHistoryIdPattern);
 const moment = z.string().refine(isDemoBroadcastInstant);
@@ -48,3 +49,27 @@ export const demoMonitoringUndoOutput = z.discriminatedUnion("state", [
         observedMonitored !== simulatedMonitored,
     ),
 ]);
+
+export const demoMonitoringSimulationInput =
+  demoMixedMonitoringBatchInput.safeExtend({
+    confirmed: z.literal(true),
+  });
+export const demoMonitoringSimulationReceipt = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("recorded"),
+    eventIds: z.array(eventId).min(1).max(maxDemoMonitoringHistory),
+  }),
+  z.strictObject({ state: z.enum(["stale", "no-changes"]) }),
+]);
+export const demoMonitoringSimulationUndoOutput = z.discriminatedUnion(
+  "state",
+  [
+    z.strictObject({ state: z.enum(["unavailable", "expired", "conflict"]) }),
+    z.strictObject({
+      state: z.literal("preview"),
+      simulatedFrom: z.boolean(),
+      simulatedTo: z.boolean(),
+      observedMonitored: z.boolean(),
+    }),
+  ],
+);
