@@ -31,6 +31,7 @@ import {
   type DemoEpisodeReleaseResult,
 } from "../application/demo-episode-release-pages.js";
 import {
+  fixtureSeriesBatchRehearsalRequest,
   fixtureSeriesRehearsalRead,
   fixtureSeriesRehearsalRequest,
 } from "../application/fixture-series-rehearsal.js";
@@ -392,6 +393,10 @@ const privateAdditionQuery = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("seriesRehearsal"),
     input: fixtureSeriesRehearsalRequest,
+  }),
+  z.strictObject({
+    kind: z.literal("seriesBatchRehearsal"),
+    input: fixtureSeriesBatchRehearsalRequest,
   }),
   z.strictObject({
     kind: z.literal("titleDestination"),
@@ -2073,6 +2078,7 @@ export function createLocalWebLoginRoutes(
           const operation = input.value.kind;
           const permission = {
             signal:
+              operation === "seriesBatchRehearsal" ||
               operation === "titleBatch" ||
               operation === "rehearseTitleBatch" ||
               operation === "titlePresence"
@@ -2089,54 +2095,62 @@ export function createLocalWebLoginRoutes(
             stillSignedIn,
           };
           const result =
-            operation === "seriesRehearsal"
-              ? await privateDraftAddition.seriesRehearsal(
+            operation === "seriesBatchRehearsal"
+              ? await privateDraftAddition.seriesBatchRehearsal(
                   session.userId,
                   input.value.input,
                   permission,
                   csrf,
                 )
-              : operation === "rehearseTitleBatch"
-                ? ((await privateDraftAddition.rehearseBatch?.(
+              : operation === "seriesRehearsal"
+                ? await privateDraftAddition.seriesRehearsal(
                     session.userId,
                     input.value.input,
                     permission,
-                  )) ?? null)
-                : operation === "titleBatch"
-                  ? ((await privateDraftAddition.batch?.(
+                    csrf,
+                  )
+                : operation === "rehearseTitleBatch"
+                  ? ((await privateDraftAddition.rehearseBatch?.(
                       session.userId,
                       input.value.input,
                       permission,
                     )) ?? null)
-                  : operation === "titleSearch" ||
-                      operation === "titlePreview" ||
-                      operation === "titlePage" ||
-                      operation === "titleDetail" ||
-                      operation === "titlePresence" ||
-                      operation === "titleDestination" ||
-                      operation === "movieCollection" ||
-                      operation === "movieCollectionRecord"
-                    ? ((await privateDraftAddition.discovery?.[
-                        operation === "titleSearch"
-                          ? "search"
-                          : operation === "titlePage"
-                            ? "page"
-                            : operation === "titleDetail"
-                              ? "detail"
-                              : operation === "titlePresence"
-                                ? "presence"
-                                : operation === "titleDestination"
-                                  ? "destination"
-                                  : operation === "movieCollection" ||
-                                      operation === "movieCollectionRecord"
-                                    ? "movieCollection"
-                                    : "preview"
-                      ](session.userId, input.value.input, permission)) ?? null)
-                    : await privateDraftAddition[operation](
+                  : operation === "titleBatch"
+                    ? ((await privateDraftAddition.batch?.(
                         session.userId,
                         input.value.input,
                         permission,
-                      );
+                      )) ?? null)
+                    : operation === "titleSearch" ||
+                        operation === "titlePreview" ||
+                        operation === "titlePage" ||
+                        operation === "titleDetail" ||
+                        operation === "titlePresence" ||
+                        operation === "titleDestination" ||
+                        operation === "movieCollection" ||
+                        operation === "movieCollectionRecord"
+                      ? ((await privateDraftAddition.discovery?.[
+                          operation === "titleSearch"
+                            ? "search"
+                            : operation === "titlePage"
+                              ? "page"
+                              : operation === "titleDetail"
+                                ? "detail"
+                                : operation === "titlePresence"
+                                  ? "presence"
+                                  : operation === "titleDestination"
+                                    ? "destination"
+                                    : operation === "movieCollection" ||
+                                        operation === "movieCollectionRecord"
+                                      ? "movieCollection"
+                                      : "preview"
+                        ](session.userId, input.value.input, permission)) ??
+                        null)
+                      : await privateDraftAddition[operation](
+                          session.userId,
+                          input.value.input,
+                          permission,
+                        );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);
           return result === null
@@ -2250,6 +2264,9 @@ export function createLocalWebLoginRoutes(
             ...(privateSourceSetup && privateDraftAddition
               ? {
                   privateAdditionAvailable: true,
+                  ...(privateDraftAddition.seriesBatchRehearsalAvailable
+                    ? { seriesBatchRehearsalAvailable: true }
+                    : {}),
                   ...(privateDraftAddition.discovery
                     ? { disposableTitleDiscoveryAvailable: true }
                     : {}),

@@ -2074,7 +2074,19 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     "series-not-ready",
   );
   sonarrProfile = previousProfile;
-  const storedSeries = await readReview("seriesRehearsal", confirmSeries);
+  const wrongSourceSeries = {
+    ...confirmSeries,
+    selection: { ...confirmSeries.selection, source: second.id },
+  };
+  const batchSeries = {
+    stage: "record",
+    items: [confirmSeries, wrongSourceSeries],
+  };
+  const firstBatch = await readReview("seriesBatchRehearsal", batchSeries);
+  assert.equal(firstBatch.mode, "series-batch-rehearsal");
+  assert.equal(firstBatch.items[0].state, "outcome");
+  assert.deepEqual(firstBatch.items[1], { ordinal: 2, state: "not-visible" });
+  const storedSeries = firstBatch.items[0].report;
   assert.equal(storedSeries.state, "series-recorded");
   assert.deepEqual(storedSeries.row, reviewLatest.row);
   assert.deepEqual(
@@ -2090,6 +2102,38 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     await readReview("seriesRehearsal", confirmSeries),
     storedSeries,
     "the committed result survives reopening SQLite and newer native seasons",
+  );
+  assert.deepEqual(
+    await readReview("seriesBatchRehearsal", batchSeries),
+    {
+      mode: "series-batch-rehearsal",
+      items: [
+        { ordinal: 1, state: "outcome", report: storedSeries },
+        { ordinal: 2, state: "not-visible" },
+      ],
+    },
+    "a stored result survives independently of an incompatible source",
+  );
+  assert.deepEqual(
+    await readReview("seriesBatchRehearsal", {
+      stage: "record",
+      items: [confirmSeries, confirmSeries],
+    }),
+    {
+      mode: "series-batch-rehearsal",
+      items: [
+        { ordinal: 1, state: "duplicate-choice" },
+        { ordinal: 2, state: "duplicate-choice" },
+      ],
+    },
+  );
+  await readReview(
+    "seriesBatchRehearsal",
+    {
+      stage: "record",
+      items: [confirmSeries, { ...wrongSourceSeries, confirmed: false }],
+    },
+    400,
   );
   const seriesViaWeb = await readReview("seriesRehearsalRead", privateSource);
   assert.deepEqual(seriesViaWeb.rows, [storedSeries.row]);

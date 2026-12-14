@@ -164,6 +164,41 @@ const seriesRehearsalCopy = {
   },
 };
 
+const seriesBatchCopy = {
+  fr: {
+    review: "Vérifier le lot de séries de recette",
+    confirm: "Confirmer l’inscription des séries vérifiées uniquement",
+    record: "Inscrire le lot en recette",
+    retry: "Vérifier le résultat du même lot",
+    unknown:
+      "Pas de réponse confirmée pour tout le lot. Tu peux reprendre les mêmes choix.",
+    done: "Résultat par série de recette. Sonarr n’a pas été modifié.",
+    ready: "Vérifiée",
+    recorded: "Inscrite en recette",
+    duplicate: "Déjà inscrite",
+    conflict: "Choix présent plusieurs fois",
+    stale: "Choix ou source modifiés",
+    unavailable: "Résultat indisponible",
+    blocked: "Non inscrite",
+  },
+  en: {
+    review: "Review rehearsal series batch",
+    confirm: "Confirm registration of reviewed series only",
+    record: "Record batch in rehearsal",
+    retry: "Check the same batch result",
+    unknown:
+      "No confirmed response for the full batch. You can resend the same selections.",
+    done: "Rehearsal result per series. Sonarr was not changed.",
+    ready: "Reviewed",
+    recorded: "Recorded in rehearsal",
+    duplicate: "Already recorded",
+    conflict: "Selection repeated in the batch",
+    stale: "Selection or source changed",
+    unavailable: "Result unavailable",
+    blocked: "Not recorded",
+  },
+};
+
 const privateCatalogueCopy = {
   fr: {
     title: "Rechercher une copie dans le catalogue",
@@ -1204,7 +1239,7 @@ function makeFixtureIntentControls(kind, locale, changed, emptyChoice) {
   return { root, reset, choice, describe, invalid: copy.invalid };
 }
 
-function makeFixtureAdditionBatch(disposable = false) {
+function makeFixtureAdditionBatch(disposable = false, seriesEnabled = false) {
   const locale = fixtureLocale();
   const copy = {
     ...${JSON.stringify(batchCopy)}[locale],
@@ -1230,6 +1265,13 @@ function makeFixtureAdditionBatch(disposable = false) {
   rehearse.textContent = copy.rehearse || "";
   const rehearsalResults = document.createElement("ol");
   rehearsalResults.setAttribute("aria-live", "polite");
+  const seriesBatch = ${JSON.stringify(seriesBatchCopy)}[locale];
+  const checkSeries = document.createElement("button");
+  checkSeries.type = "button";
+  checkSeries.textContent = seriesBatch.review;
+  const seriesGroup = document.createElement("div");
+  let reviewedSeries = [];
+  let pendingSeries;
   let pending;
   const drafts = [];
   let version = 0;
@@ -1238,6 +1280,10 @@ function makeFixtureAdditionBatch(disposable = false) {
     version += 1;
     results.replaceChildren();
     rehearsalResults.replaceChildren();
+    seriesGroup.replaceChildren();
+    reviewedSeries = [];
+    pendingSeries = undefined;
+    checkSeries.hidden = true;
     pending = undefined;
     rehearse.hidden = true;
     status.textContent = drafts.length ? "" : copy.empty;
@@ -1249,6 +1295,7 @@ function makeFixtureAdditionBatch(disposable = false) {
       row.textContent = item.label + " ";
       const remove = document.createElement("button");
       remove.type = "button";
+      remove.disabled = busy;
       remove.textContent = copy.remove + " " + (index + 1);
       remove.addEventListener("click", () => {
         drafts.splice(index, 1);
@@ -1259,9 +1306,11 @@ function makeFixtureAdditionBatch(disposable = false) {
       queue.append(row);
     });
     preview.disabled = drafts.length === 0 || busy;
+    checkSeries.disabled = busy || reviewedSeries.length === 0;
     rehearse.disabled = busy || !pending;
   }
   function add(choice, label) {
+    if (busy) return copy.pending;
     if (drafts.length >= ${maxFixtureEntries}) return copy.full;
     drafts.push({ choice, label });
     invalidate();
@@ -1309,6 +1358,120 @@ function makeFixtureAdditionBatch(disposable = false) {
       if (rehearse.isConnected) draw();
     }
   });
+  async function sendSeriesBatch(stage, items) {
+    const response = await fetch("${privateArrDraftAdditionPath}", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+      body: JSON.stringify({ kind: "seriesBatchRehearsal", input: { stage, items } }),
+    });
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (result.mode !== "series-batch-rehearsal" || !Array.isArray(result.items) ||
+        result.items.length !== items.length ||
+        !result.items.every((item, index) => item.ordinal === index + 1))
+      throw new Error();
+    return result.items;
+  }
+  function showSeriesBatch(items, labels) {
+    const list = document.createElement("ol");
+    list.setAttribute("aria-live", "polite");
+    let uncertain = false;
+    items.forEach((item, index) => {
+      const row = document.createElement("li");
+      const report = item.report;
+      const state = report?.state;
+      const statusText = state === "series-review" ? seriesBatch.ready
+        : state === "series-recorded" ? seriesBatch.recorded
+        : state === "series-duplicate" ? seriesBatch.duplicate
+        : state === "series-stale" ? seriesBatch.stale
+        : item.state === "duplicate-choice" ? seriesBatch.conflict
+        : state === "series-not-ready" ? seriesBatch.blocked
+        : seriesBatch.unavailable;
+      if (statusText === seriesBatch.unavailable) uncertain = true;
+      const details = state === "series-review" || state === "series-recorded"
+        ? " · TVDB " + report.row.tvdbId + " · " + report.row.profile.name + " · " +
+          report.row.folder.path + " · S " + report.row.seasons.join(", ")
+        : "";
+      row.textContent = labels[index] + " : " + statusText + details;
+      list.append(row);
+    });
+    return { list, uncertain };
+  }
+  checkSeries.addEventListener("click", async () => {
+    if (busy || reviewedSeries.length === 0) return;
+    const generation = version;
+    const choices = reviewedSeries;
+    const active = () => checkSeries.isConnected && generation === version;
+    pendingSeries = undefined;
+    seriesGroup.replaceChildren();
+    busy = true;
+    draw();
+    status.textContent = copy.pending;
+    try {
+      const items = await sendSeriesBatch("review", choices.map(({ selection }) => ({ stage: "review", selection })));
+      if (!active()) return;
+      const labels = choices.map(({ label }) => label);
+      const { list } = showSeriesBatch(items, labels);
+      seriesGroup.replaceChildren(list);
+      const commands = [];
+      const names = [];
+      items.forEach(({ report }, index) => {
+        if (report?.state !== "series-review") return;
+        commands.push({ stage: "record", confirmed: true, proof: report.proof, selection: choices[index].selection });
+        names.push(choices[index].label);
+      });
+      status.textContent = "";
+      if (!commands.length) return;
+      pendingSeries = { commands, names };
+      const label = document.createElement("label");
+      const confirm = document.createElement("input");
+      confirm.type = "checkbox";
+      label.append(confirm, " " + seriesBatch.confirm);
+      const record = document.createElement("button");
+      record.type = "button";
+      record.textContent = seriesBatch.record;
+      record.disabled = true;
+      confirm.addEventListener("change", () => { record.disabled = !confirm.checked; });
+      const outcomes = document.createElement("div");
+      record.addEventListener("click", async () => {
+        if (!active() || busy || !confirm.checked || !pendingSeries) return;
+        const submitted = pendingSeries;
+        busy = confirm.disabled = record.disabled = true;
+        draw();
+        status.textContent = copy.pending;
+        try {
+          const saved = await sendSeriesBatch("record", submitted.commands);
+          if (!active()) return;
+          const { list, uncertain } = showSeriesBatch(saved, submitted.names);
+          outcomes.replaceChildren(list);
+          if (uncertain) {
+            status.textContent = seriesBatch.unknown;
+            record.textContent = seriesBatch.retry;
+            record.disabled = false;
+          } else {
+            pendingSeries = undefined;
+            status.textContent = seriesBatch.done;
+          }
+        } catch {
+          if (active()) {
+            status.textContent = seriesBatch.unknown;
+            record.textContent = seriesBatch.retry;
+            record.disabled = false;
+          }
+        } finally {
+          busy = false;
+          if (checkSeries.isConnected) draw();
+        }
+      });
+      seriesGroup.append(label, record, outcomes);
+    } catch {
+      if (active()) status.textContent = copy.unavailable;
+    } finally {
+      busy = false;
+      if (checkSeries.isConnected) draw();
+    }
+  });
   preview.addEventListener("click", async () => {
     if (preview.disabled) return;
     invalidate();
@@ -1350,6 +1513,12 @@ function makeFixtureAdditionBatch(disposable = false) {
         pending = { requestId: globalThis.crypto.randomUUID(), confirmed: true, choice: { items }, observed: data };
         rehearse.hidden = false;
       }
+      if (seriesEnabled) {
+        reviewedSeries = drafts.filter(({ choice }) => choice.kind === "sonarr" &&
+          ["all", "latest"].includes(choice.intent?.seasons?.mode))
+          .map(({ choice, label }) => ({ selection: choice, label }));
+        checkSeries.hidden = reviewedSeries.length === 0;
+      }
       status.textContent = "";
     } catch {
       if (preview.isConnected && observed === version) {
@@ -1366,6 +1535,7 @@ function makeFixtureAdditionBatch(disposable = false) {
   batchHost.setAttribute("aria-label", copy.title);
   batchHost.replaceChildren(title, notice, status, queue, preview, results);
   if (disposable) batchHost.append(rehearse, rehearsalResults);
+  if (seriesEnabled) batchHost.append(checkSeries, seriesGroup);
   batchHost.hidden = false;
   return { add, invalidate, addLabel: copy.add };
 }
@@ -2637,7 +2807,7 @@ async function load() {
   document.querySelector("#probe-section").hidden = !payload.probeAvailable;
   canSave = payload.canSaveDemoDefaults;
   localDrafts = payload.items;
-  if (payload.disposableTitleDiscoveryAvailable) disposableTitleBatch = makeFixtureAdditionBatch(true);
+  if (payload.disposableTitleDiscoveryAvailable) disposableTitleBatch = makeFixtureAdditionBatch(true, payload.seriesBatchRehearsalAvailable === true);
   else if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
   updateTargets();
   rows.replaceChildren();
