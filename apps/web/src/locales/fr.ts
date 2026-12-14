@@ -1179,6 +1179,11 @@ export default {
     "Un import correspondant figure dans l’historique ; le fichier a été vérifié séparément.",
   "demoFilmReview-failed":
     "Un échec correspondant figure dans l’historique de recette.",
+  demoReadCancel: "Annuler la consultation",
+  "demoRead-limited":
+    "Trop de consultations en cours. Tu peux réessayer dès qu’une place se libère.",
+  "demoRead-timed-out": "Le délai de consultation est dépassé.",
+  "demoRead-cancelled": "Consultation annulée.",
   demoReleasePageOpen: "Ouvrir les pages de la session fictive",
   demoReleasePageNumber: "Page {{value}}",
   demoReleasePagePrevious: "Page précédente",

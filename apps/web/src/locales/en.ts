@@ -1153,6 +1153,11 @@ export default {
     "A matching import was observed; the file was checked separately.",
   "demoFilmReview-failed":
     "A matching failure was observed in fixture history.",
+  demoReadCancel: "Cancel consultation",
+  "demoRead-limited":
+    "Too many consultations are in progress. Try again when a slot is free.",
+  "demoRead-timed-out": "The consultation timed out.",
+  "demoRead-cancelled": "Consultation cancelled.",
   demoReleasePageOpen: "Open synthetic session pages",
   demoReleasePageNumber: "Page {{value}}",
   demoReleasePagePrevious: "Previous page",

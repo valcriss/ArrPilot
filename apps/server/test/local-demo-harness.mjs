@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createDemoReadAdmission } from "../dist/application/demo-read-admission.js";
 import { createDemoFilmReceipts } from "../dist/application/demo-film-receipts.js";
 import { createDemoEpisodeBatchReceipts } from "../dist/application/demo-episode-batch-receipts.js";
 import { reviewDemoEpisodeBatch } from "../dist/application/demo-episode-release-batch.js";
@@ -302,6 +304,7 @@ async function serveFixture({
     }
     void routes(request, response);
   });
+  const mcpDisconnect = new AsyncLocalStorage();
   async function serveMcp(request, response) {
     const reply = (code) => {
       if (!response.destroyed && !response.headersSent)
@@ -376,20 +379,32 @@ async function serveFixture({
         parts.push(chunk);
       }
       if (size !== Number(declared)) return reply(400);
-      const result = await mcp.fetch(
-        new globalThis.Request(origin + "/mcp", {
-          method: "POST",
-          headers,
-          body: Buffer.concat(parts, size),
-        }),
-      );
-      response.writeHead(result.status, {
-        ...Object.fromEntries(result.headers),
-        "Cache-Control": "no-store",
-        Connection: "close",
-      });
-      if (result.body === null) response.end();
-      else await pipeline(Readable.fromWeb(result.body), response);
+      const stop = new globalThis.AbortController();
+      const abort = () => stop.abort();
+      if (response.destroyed) return;
+      response.once("close", abort);
+      try {
+        const result = await mcpDisconnect.run(stop.signal, () =>
+          mcp.fetch(
+            new globalThis.Request(origin + "/mcp", {
+              method: "POST",
+              headers,
+              body: Buffer.concat(parts, size),
+              signal: stop.signal,
+            }),
+          ),
+        );
+        if (response.destroyed) return;
+        response.writeHead(result.status, {
+          ...Object.fromEntries(result.headers),
+          "Cache-Control": "no-store",
+          Connection: "close",
+        });
+        if (result.body === null) response.end();
+        else await pipeline(Readable.fromWeb(result.body), response);
+      } finally {
+        response.off("close", abort);
+      }
     } catch {
       reply(503);
     }
@@ -1168,6 +1183,64 @@ async function serveFixture({
         reasons: null,
       },
     ];
+    const readAdmission = createDemoReadAdmission();
+    let heldConsultationSource = null;
+    const heldConsultations = new Set();
+    function holdConsultation(source, signal) {
+      if (source !== heldConsultationSource || signal.aborted)
+        return Promise.resolve();
+      return new Promise((resolve) => {
+        function release() {
+          signal.removeEventListener("abort", release);
+          heldConsultations.delete(release);
+          resolve();
+        }
+        heldConsultations.add(release);
+        signal.addEventListener("abort", release, { once: true });
+        process.send("fixture-consultation-held");
+      });
+    }
+    const admitted = (read) => (userId, input, context) => {
+      const { signal, stillSignedIn = async () => true } = context;
+      const observerRevision = observerAccessRevision;
+      const authorize = async () => {
+        if (signal.aborted || !(await stillSignedIn())) return false;
+        const sources = await lease.readArrReadScope(userId);
+        return (
+          (await stillSignedIn()) &&
+          !!sources?.includes(input.source) &&
+          (userId !== observer.id ||
+            observerRevision === observerAccessRevision)
+        );
+      };
+      return readAdmission(
+        userId,
+        input.source,
+        signal,
+        authorize,
+        async (activeSignal) => {
+          await holdConsultation(input.source, activeSignal);
+          activeSignal.throwIfAborted();
+          return read(
+            userId,
+            input,
+            async () =>
+              !activeSignal.aborted &&
+              (await stillSignedIn()) &&
+              !activeSignal.aborted,
+            activeSignal,
+          );
+        },
+      );
+    };
+    const mcpReadContext = (signal) => {
+      const disconnect = mcpDisconnect.getStore();
+      return {
+        signal: disconnect
+          ? globalThis.AbortSignal.any([signal, disconnect])
+          : signal,
+      };
+    };
     let filmReviewMode = "normal";
     let filmReviewRevision = 0;
     let filmFixtureFileReplaced = false;
@@ -1284,14 +1357,16 @@ async function serveFixture({
           : null;
       return { report, stillCurrent };
     }
-    const readEpisodeReleasePage = async (userId, input) =>
-      episodeReleasePages(
-        userId,
-        input,
-        (await observeEpisodeRelease(userId, input)).report,
-      );
+    const readEpisodeReleasePage = admitted(
+      async (userId, input, stillSignedIn) => {
+        const observed = await observeEpisodeRelease(userId, input);
+        return (await stillSignedIn()) && (await observed.stillCurrent())
+          ? episodeReleasePages(userId, input, observed.report)
+          : { status: "unavailable" };
+      },
+    );
     const fixtureReadinessReader =
-      (observed, stillSignedIn = async () => true) =>
+      (observed, stillSignedIn = async () => true, signal) =>
       async (target) => {
         if (!(await observed.stillCurrent()) || !(await stillSignedIn()))
           return null;
@@ -1320,6 +1395,7 @@ async function serveFixture({
             incomplete: mode === "incomplete",
             activeEpisode: transfer,
           },
+          signal,
         );
         if (!(await observed.stillCurrent()) || !(await stillSignedIn()))
           return null;
@@ -1339,14 +1415,18 @@ async function serveFixture({
           ["requested", "imported", "failed"].includes(historyMode)
             ? historyMode
             : undefined;
-        const history = await readDemoFixtureEpisodeHistory(target, {
-          unavailable:
-            historyMode === "unavailable" ||
-            (historyMode === "unavailable-main" &&
-              target.source === "sonarr-main"),
-          incomplete: historyMode === "incomplete",
-          event,
-        });
+        const history = await readDemoFixtureEpisodeHistory(
+          target,
+          {
+            unavailable:
+              historyMode === "unavailable" ||
+              (historyMode === "unavailable-main" &&
+                target.source === "sonarr-main"),
+            incomplete: historyMode === "incomplete",
+            event,
+          },
+          signal,
+        );
         if (
           !(await observed.stillCurrent()) ||
           !(await stillSignedIn()) ||
@@ -1358,15 +1438,17 @@ async function serveFixture({
           return "history-unavailable";
         return history ?? "history-unavailable";
       };
-    const reviewEpisodeRelease = async (userId, input) => {
-      const observed = await observeEpisodeRelease(userId, input);
-      return episodeReleasePages.review(
-        userId,
-        input,
-        observed.report,
-        fixtureReadinessReader(observed),
-      );
-    };
+    const reviewEpisodeRelease = admitted(
+      async (userId, input, stillSignedIn, signal) => {
+        const observed = await observeEpisodeRelease(userId, input);
+        return episodeReleasePages.review(
+          userId,
+          input,
+          observed.report,
+          fixtureReadinessReader(observed, stillSignedIn, signal),
+        );
+      },
+    );
     const reviewEpisodeReleaseBatch = async (
       userId,
       input,
@@ -1881,6 +1963,15 @@ async function serveFixture({
           process.send("fixture-episode-followup-changed");
         }
         if (
+          (episodeCandidates || compareCopies) &&
+          message?.type === "fixture-consultation-hold" &&
+          [null, "radarr-main", "sonarr-main"].includes(message.source)
+        ) {
+          for (const release of heldConsultations) release();
+          heldConsultationSource = message.source;
+          process.send("fixture-consultation-hold-changed");
+        }
+        if (
           compareCopies &&
           message?.type === "fixture-film-review" &&
           [
@@ -1967,16 +2058,19 @@ async function serveFixture({
           : null;
       return { report, copy };
     }
-    const readReleasePage = async (userId, input) => {
+    const readReleasePage = admitted(async (userId, input, stillSignedIn) => {
       const { report, copy } = await observeFilmRelease(userId, input);
-      return readReleasePageSnapshot(userId, report, input, copy);
-    };
+      return (await stillSignedIn())
+        ? readReleasePageSnapshot(userId, report, input, copy)
+        : { status: "unavailable" };
+    });
     const filmReceipts = createDemoFilmReceipts();
     const reviewFilmRelease = (
       userId,
       input,
       stillSignedIn = async () => true,
       record,
+      signal,
     ) => {
       const revision = filmReviewRevision;
       const grantRevision = observerAccessRevision;
@@ -2012,11 +2106,12 @@ async function serveFixture({
               unavailable: mode === "queue-unavailable",
               incomplete: mode === "queue-incomplete",
             },
+            signal,
           );
           if (!queue) return "queue-unavailable";
           if (queue.has(String(target.filmId))) return "active-transfer";
           return (
-            (await readDemoFixtureFilmHistory(target, mode)) ??
+            (await readDemoFixtureFilmHistory(target, mode, signal)) ??
             "history-unavailable"
           );
         },
@@ -2032,6 +2127,9 @@ async function serveFixture({
         },
       );
     };
+    const readFilmReview = admitted((userId, input, stillSignedIn, signal) =>
+      reviewFilmRelease(userId, input, stillSignedIn, undefined, signal),
+    );
     const filmProof = (userId, stillSignedIn) => async (input) => {
       let proof = null;
       await reviewFilmRelease(userId, input, stillSignedIn, (value) => {
@@ -2082,7 +2180,10 @@ async function serveFixture({
           () => fixtureHealth.read(userId),
           () => readMissingFilms(userId),
           () => readMissingEpisodes(userId),
-          compareCopies ? (input) => readReleasePage(userId, input) : undefined,
+          compareCopies
+            ? (input, signal) =>
+                readReleasePage(userId, input, mcpReadContext(signal))
+            : undefined,
           calendar ? () => readCalendar(userId) : undefined,
           calendar
             ? async () => {
@@ -2093,22 +2194,26 @@ async function serveFixture({
           {
             ...(compareCopies
               ? {
-                  reviewFilmRelease: (input) =>
-                    reviewFilmRelease(userId, input),
+                  reviewFilmRelease: (input, signal) =>
+                    readFilmReview(userId, input, mcpReadContext(signal)),
                   readFilmReceipt: (input) =>
                     filmSimulation.read(userId, input),
                 }
               : {}),
             ...(episodeCandidates
               ? {
-                  readEpisodeReleasePage: (input) =>
-                    readEpisodeReleasePage(userId, input),
+                  readEpisodeReleasePage: (input, signal) =>
+                    readEpisodeReleasePage(
+                      userId,
+                      input,
+                      mcpReadContext(signal),
+                    ),
                   readEpisodeBatchReceipt: (input) =>
                     batchSimulationFixture.read(userId, input),
                   reviewEpisodeReleaseBatch: (input) =>
                     reviewEpisodeReleaseBatch(userId, input),
-                  reviewEpisodeRelease: (input) =>
-                    reviewEpisodeRelease(userId, input),
+                  reviewEpisodeRelease: (input, signal) =>
+                    reviewEpisodeRelease(userId, input, mcpReadContext(signal)),
                   readEpisodeReleaseFollowup: (input) =>
                     readEpisodeReleaseFollowup(userId, input),
                   readEpisodeReleaseReceipt: (input) =>
@@ -2298,7 +2403,7 @@ async function serveFixture({
       readMissingFilms,
       readMissingEpisodes,
       ...(compareCopies
-        ? { readReleasePage, reviewFilmRelease, filmSimulation }
+        ? { readReleasePage, reviewFilmRelease: readFilmReview, filmSimulation }
         : {}),
       ...(episodeCandidates
         ? {

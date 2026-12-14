@@ -241,3 +241,13 @@ fichiers. Le reçu est disponible dix minutes sur le Web et dans
 autorisée. Si la réponse se perd, la référence de demande permet de retrouver
 le reçu, ou de réessayer la même confirmation sans doublon. Le MCP ne peut
 ni préparer ni confirmer cette simulation.
+
+Les pages et récapitulatifs **individuels** de résultats Sonarr/Radarr partagent
+une limite en recette : deux lectures actives par compte, trois par source et
+huit au total. Le Web peut annuler une lecture ; une déconnexion annule aussi
+la requête locale, y compris via MCP. Un délai de 90 secondes protège le
+lecteur et une place n’est rendue qu’à son arrêt. Une limite atteinte, une
+annulation ou un délai dépassé sont distincts d’une page vide ou d’une source
+indisponible. Les droits sont contrôlés avant l’admission et avant le retour,
+et les réponses ne sont pas partagées entre comptes. Les lots, préparations
+de simulation et recherches natives ne font pas partie de cette preuve.

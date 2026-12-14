@@ -96,6 +96,7 @@ async function readLocalFixture(
 export async function readDemoFixtureQueue(
   source,
   { unavailable = false, incomplete = false, activeEpisode, activeFilm } = {},
+  signal,
 ) {
   const records =
     source.id === "radarr-west"
@@ -145,10 +146,11 @@ export async function readDemoFixtureQueue(
         (value) => projectDemoArrQueue(source.kind, value),
         { ...options, timeoutMs: 500 },
       ),
+    signal,
   ).catch(() => undefined);
 }
 
-export function readDemoFixtureFilmHistory(target, mode) {
+export function readDemoFixtureFilmHistory(target, mode, signal) {
   const { source } = target;
   const records = [
     {
@@ -193,6 +195,7 @@ export function readDemoFixtureFilmHistory(target, mode) {
         (value) => projectDemoFilmHistory(target, value),
         { ...options, timeoutMs: 500 },
       ),
+    signal,
   ).catch(() => undefined);
 }
 
@@ -200,6 +203,7 @@ export function readDemoFixtureFilmHistory(target, mode) {
 export async function readDemoFixtureEpisodeHistory(
   { source, seriesId, tvdbId, nativeEpisodeId, candidateId },
   { unavailable = false, incomplete = false, event } = {},
+  signal,
 ) {
   const target = { source, seriesId, tvdbId, nativeEpisodeId, candidateId };
   const records = [
@@ -243,6 +247,7 @@ export async function readDemoFixtureEpisodeHistory(
         (value) => projectDemoEpisodeHistory(target, value),
         { ...options, timeoutMs: 500 },
       ),
+    signal,
   ).catch(() => undefined);
 }
 
