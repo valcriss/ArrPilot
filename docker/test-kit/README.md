@@ -162,7 +162,11 @@ ce que le scénario réautorise explicitement une seule source fictive. Le Web
 et le client MCP de recette lisent alors la même source ; le retrait de cette
 autorisation la masque de nouveau sur les deux surfaces. Ce scénario ne
 publie aucun endpoint et ne configure aucune instance réelle. La CI teste
-aussi une mauvaise clé et une destination déjà occupée. Le kit ne planifie ni rotation, ni sauvegarde, ni restauration.
+aussi une mauvaise clé et une destination déjà occupée. Le kit ne planifie ni rotation, ni sauvegarde, ni restauration. La CI
+rejoue une échéance quotidienne de 03 h locale avec horloge contrôlée,
+sans programmer de tâche réelle. Le scénario vérifie l’archive du jour
+avant de la déclarer terminée, borne les tentatives et ne rattrape pas
+les jours manqués. Il ne supprime aucune archive.
 
 ### Vérifier l’image de retour en recette
 
