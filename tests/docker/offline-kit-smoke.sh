@@ -29,6 +29,18 @@ server_image=$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_SERVER_I
 init_image=$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")
 test "$server_image" != "$init_image"
 
+previous_image=${ARRPILOT_KIT_PREVIOUS_IMAGE_ID:-}
+previous_revision=${ARRPILOT_KIT_PREVIOUS_REVISION:-}
+if [[ -n "$previous_image" || -n "$previous_revision" ]]; then
+  [[ "$previous_image" =~ ^sha256:[0-9a-f]{64}$ && "$previous_revision" =~ ^[0-9a-f]{40}$ ]]
+  test "$previous_image" != "$server_image"
+  test "$previous_image" != "$init_image"
+  test "$(docker image inspect --format '{{.Id}}' "$previous_image")" = "$previous_image"
+  test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$previous_image")" = "$previous_revision"
+  test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$previous_image")" = \
+    "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$server_image")"
+fi
+
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 suffix=$(basename "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
@@ -77,8 +89,11 @@ cleanup() {
   if ! "${compose[@]}" --profile maintenance --profile operator down --volumes --remove-orphans >/dev/null; then
     status=1
   fi
+  if [[ -n "${previous_container:-}" ]]; then
+    if ! docker rm -f "$previous_container" >/dev/null; then status=1; fi
+  fi
   if [[ "${recovery_started:-}" = yes ]]; then
-    for target in "$source_project" "$restore_project"; do
+    for target in "${recovery_projects[@]}"; do
       if ! "${compose_clean[@]}" -p "$target" --env-file images.env \
           --profile maintenance down --volumes >/dev/null; then status=1; fi
       if [[ -n $(docker ps -aq --filter "label=com.docker.compose.project=$target") ]] ||
@@ -172,16 +187,19 @@ test "$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")" =
 echo "The extracted standalone kit bootstrapped its administrator in a private terminal, preserved 2FA and verified scoped dual Web/MCP reads, Web destination settings, outage and revocation after recreation."
 
 # Exercise the extracted kit's opt-in overlay after the base operator path.
-# These resources are never mounted outside the two disposable projects.
+# These resources are never mounted outside this group of disposable projects.
 source_project="${project}backup"
 restore_project="${project}restore"
+rollback_project="${project}rollback"
+recovery_projects=("$source_project" "$restore_project")
+if [[ -n "$previous_image" ]]; then recovery_projects+=("$rollback_project"); fi
 archive_volume="$project-archive"
 key_volume="$project-installation-key"
 archive_key_volume="$project-archive-key"
 wrong_key_volume="$project-wrong-key"
 wrong_archive_key_volume="$project-wrong-archive-key"
 recovery_volumes=("$archive_volume" "$key_volume" "$archive_key_volume" "$wrong_key_volume" "$wrong_archive_key_volume")
-for target in "$source_project" "$restore_project"; do
+for target in "${recovery_projects[@]}"; do
   test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$target")"
   test -z "$(docker volume ls --filter "name=^${target}_fixture-data$" --format '{{.Name}}')"
 done
@@ -284,6 +302,19 @@ archive_fingerprint() {
       console.log(createHash("sha256").update(raw).digest("hex"));
     ' "$backup_id"
 }
+source_database_fingerprint() {
+  local data_volume="${source_project}_fixture-data"
+  test "$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$data_volume")" = "$source_project"
+  docker run --rm --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=volume,source=$data_volume,target=/var/lib/arrpilot,readonly" \
+    --entrypoint node "$init_image" -e '
+      const { createHash } = require("node:crypto");
+      const { readFileSync } = require("node:fs");
+      const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
+      console.log(createHash("sha256").update(readFileSync(database)).digest("hex"));
+    '
+}
+source_before=$(source_database_fingerprint)
 before=$(archive_fingerprint)
 expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: preview-encrypted' recover_run "$restore_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" preview-recovery restore-encrypted "$backup_id"
@@ -331,6 +362,45 @@ recovery_source "$restore_project" restored-wrong-key-login "${wrong_key_flags[@
 catalogue_proof=$(recovery_source "$restore_project" restored-fresh-login "${key_flags[@]}")
 test "$catalogue_proof" = "Restored catalogue: fresh 2FA, matching Web/MCP reads, no old access or ungranted source."
 echo "$catalogue_proof"
+if [[ -n "$previous_image" ]]; then
+  source_volume="${source_project}_fixture-data"
+  restored_volume="${restore_project}_fixture-data"
+  rollback_volume="${rollback_project}_fixture-data"
+  previous_name="$rollback_project-previous"
+  test -z "$(docker ps -aq --filter "name=^/$previous_name$")"
+  test ! "$rollback_volume" = "$source_volume"
+  test ! "$rollback_volume" = "$restored_volume"
+
+  test "$(recover_run "$rollback_project" "${sealed_flags[@]}" "${key_flags[@]}" \
+    restore-rehearsal restore-encrypted "$backup_id")" = restored
+  test "$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$rollback_volume")" = "$rollback_project"
+  recovery_source "$rollback_project" restored
+
+  previous_args=(--pull=never --network none --read-only --user 10001:10001
+    --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m
+    --workdir /app/apps/server)
+  # Prove that the earlier image's own schema verifier rejects a deliberately
+  # incompatible temporary copy; the recovered volume is mounted read-only.
+  docker run --rm -i "${previous_args[@]}" \
+    --mount "type=volume,source=$rollback_volume,target=/var/lib/arrpilot,readonly" \
+    --entrypoint node "$previous_image" --input-type=module < "$here/previous-image-schema-probe.mjs"
+
+  previous_container=$(docker run -d --name "$previous_name" --init "${previous_args[@]}" \
+    --mount "type=volume,source=$rollback_volume,target=/var/lib/arrpilot" \
+    --env "ARRPILOT_DATABASE_FILE=/var/lib/arrpilot/data/arrpilot.sqlite" \
+    --env ARRPILOT_PORT=3451 "$previous_image")
+  test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.ReadonlyRootfs}}:{{len .HostConfig.PortBindings}}' "$previous_container")" = "$previous_image:none:true:0"
+  test "$(docker inspect --format '{{range .Mounts}}{{if ne .Type "tmpfs"}}{{.Name}}:{{.Destination}}{{end}}{{end}}' "$previous_container")" = "$rollback_volume:/var/lib/arrpilot"
+  test -z "$(docker port "$previous_container")"
+  docker exec -i --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 \
+    --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 "$previous_container" \
+    node --input-type=module < "$here/probe.mjs"
+  docker stop -t 60 "$previous_container" >/dev/null
+  test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$previous_container")" = 0:false
+  recovery_source "$rollback_project" restored
+  echo "Previous image ${previous_revision} booted and stopped cleanly on its separate compatible recovery volume."
+fi
 recovery_source "$source_project" source
+test "$(source_database_fingerprint)" = "$source_before"
 test "$(archive_fingerprint)" = "$before"
 echo "The extracted offline kit restored a verified encrypted archive to a new project and proved fresh 2FA with previous access revoked."
