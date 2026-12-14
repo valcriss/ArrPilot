@@ -19,3 +19,14 @@ export const demoEpisodeReviewBlockReasons = [
   "fixture-history-imported",
   "fixture-history-unavailable",
 ] as const;
+
+export const demoEpisodeReleaseFollowupPath =
+  "/api/v1/demo/episode-release-followup";
+export const demoEpisodeFollowupMilestones = [
+  "accepted",
+  "queued",
+  "transferring",
+  "transfer-completed",
+  "imported",
+  "failed",
+] as const;

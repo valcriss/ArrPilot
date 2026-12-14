@@ -4072,6 +4072,8 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const simulationUrl = demo.url + "/api/v1/demo/episode-release-simulation";
     const receiptUrl = demo.url + "/api/v1/demo/episode-release-receipt";
     const receiptTool = "read_demo_episode_release_receipt";
+    const followupUrl = demo.url + "/api/v1/demo/episode-release-followup";
+    const followupTool = "read_demo_episode_release_followup";
 
     const reviewInput = (target, page, index = 0) => ({
       ...target,
@@ -4428,6 +4430,93 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     expect(
       await readMcp(demo.fixtureObserver.mcpToken, receiptTool, lookupReceipt),
     ).toEqual({ status: "unavailable" });
+    expect(
+      (
+        await request.post(followupUrl, {
+          headers: { Origin: demo.url },
+          data: lookupReceipt,
+        })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(followupUrl, {
+          headers: { Origin: "https://example.invalid" },
+          data: lookupReceipt,
+        })
+      ).status(),
+    ).toBe(403);
+    const followup = recap.getByRole("region", {
+      name: "Suivi du scénario de recette",
+    });
+    async function readFollowup(mode, milestones, file, timeline = "observed") {
+      const confirmed = once(child, "message");
+      child.send({
+        type: "fixture-episode-followup",
+        receiptId: concealedReceipt.receiptId,
+        mode,
+      });
+      expect((await confirmed)[0]).toBe("fixture-episode-followup-changed");
+      const reply = page.waitForResponse(followupUrl);
+      await followup
+        .getByRole("button", { name: "Consulter le suivi de recette" })
+        .click();
+      const result = await (await reply).json();
+      expect(result).toMatchObject({
+        ...concealedReceipt,
+        status: "followup",
+        observation: { timeline, milestones, file },
+      });
+      expect(
+        await readMcp(demo.fixtureMcpToken, followupTool, lookupReceipt),
+      ).toEqual(result);
+    }
+    const observed = [];
+    for (const stage of [
+      "accepted",
+      "queued",
+      "transferring",
+      "transfer-completed",
+      "imported",
+    ]) {
+      observed.push(stage);
+      await readFollowup(stage, observed, "not-observed");
+    }
+    await expect(
+      followup.getByText(
+        "Fichier de recette : aucune preuve pour cette tentative.",
+      ),
+    ).toBeVisible();
+    await expect(
+      followup.locator("dl > div").filter({ hasText: "Import observé" }),
+    ).toContainText("Observé");
+    await readFollowup("file", observed, "verified");
+    await expect(
+      followup.getByText("Fichier de recette : preuve distincte vérifiée."),
+    ).toBeVisible();
+    await readFollowup("file-only", [], "verified");
+    await readFollowup("failed", ["accepted", "failed"], "not-observed");
+    await expect(
+      followup.locator("dl > div").filter({ hasText: "Échec observé" }),
+    ).toContainText("Observé");
+    await readFollowup("other-result", [], "not-observed");
+    await readFollowup("conflict", [], "unknown", "conflict");
+    await expect(followup.getByRole("alert")).toContainText("se contredisent");
+    await readFollowup("partial", [], "unknown", "unknown");
+    await expect(followup.getByRole("alert")).toContainText(
+      "ne peuvent pas être vérifiées",
+    );
+    await readFollowup("unavailable", [], "unknown", "unknown");
+    expect(
+      await readMcp(demo.fixtureObserver.mcpToken, followupTool, lookupReceipt),
+    ).toEqual({ status: "unavailable" });
+    expect(
+      await readMcp(demo.fixtureMcpToken, followupTool, {
+        ...lookupReceipt,
+        episode: 3,
+      }),
+    ).toEqual({ status: "unavailable" });
+
     const noDuplicate = await page.request.post(simulationUrl, {
       headers: { Origin: demo.url },
       data: firstCommand,
@@ -4553,6 +4642,9 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const expired = once(child, "message");
     child.send("expire-fixture-episode-releases");
     expect((await expired)[0]).toBe("fixture-episode-releases-expired");
+    expect(
+      await readMcp(demo.fixtureMcpToken, followupTool, lookupReceipt),
+    ).toEqual({ status: "unavailable" });
     expect(
       await readMcp(demo.fixtureMcpToken, reviewTool, initialReview),
     ).toEqual({ status: "expired" });

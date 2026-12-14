@@ -178,3 +178,14 @@ de la simulation a été perdue, un nouvel essai avec ce même identifiant
 retourne le même reçu au lieu d’en créer un autre. Un changement dans
 l’historique de recette ne transforme pas un reçu déjà émis en nouvelle
 demande et ne le rend pas illisible tant que l’accès exact reste autorisé.
+
+Après récupération d’un reçu valable, « Consulter le suivi de recette » et
+`read_demo_episode_release_followup` lisent les mêmes observations fictives
+pour ce reçu, le résultat et l’épisode exacts. La consultation ne crée
+aucun reçu ni transfert et ne prolonge pas leur accès. Les états demande
+acceptée, mise en file, transfert observé, transfert terminé, import et
+échec ne sont affichés comme observés que si la page complète de recette
+contient le signal correspondant. La présence d’un fichier n’est indiquée
+que si une preuve de recette distincte correspond au résultat et au reçu.
+Une observation partielle, incohérente ou indisponible ne prouve pas une
+absence. Le suivi ne parle ni à Sonarr ni à un client de téléchargement.

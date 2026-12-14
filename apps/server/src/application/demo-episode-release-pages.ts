@@ -29,6 +29,11 @@ import {
   type DemoEpisodeHistoryState,
 } from "./demo-episode-history.js";
 
+import {
+  demoEpisodeFollowupObservation,
+  type DemoEpisodeFollowupBinding,
+} from "./demo-episode-followup.js";
+
 const ordinal = z.int().min(1).max(9999);
 const identity = z.strictObject({
   source: z.string().regex(demoSourceIdPattern),
@@ -108,6 +113,20 @@ export const demoEpisodeReleaseReceiptResult = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("unavailable") }),
   simulated,
 ]);
+export const demoEpisodeReleaseFollowupResult = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable") }),
+  simulated.extend({
+    status: z.literal("followup"),
+    observation: demoEpisodeFollowupObservation,
+  }),
+]);
+export type DemoEpisodeReleaseFollowupResult = z.infer<
+  typeof demoEpisodeReleaseFollowupResult
+>;
+type ReadFollowup = (
+  binding: DemoEpisodeFollowupBinding,
+) => Promise<z.infer<typeof demoEpisodeFollowupObservation> | null>;
+
 const blocked = z.strictObject({
   status: z.literal("blocked"),
   reason: z.enum(demoEpisodeReviewBlockReasons),
@@ -451,6 +470,40 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
       ? entry.outcome
       : { status: "unavailable" };
   }
+  async function readFollowup(
+    owner: string,
+    request: DemoEpisodeReleaseReceiptRequest,
+    observed: Snapshot | null,
+    readFixture: ReadFollowup,
+  ): Promise<DemoEpisodeReleaseFollowupResult> {
+    const key = digest([owner, request.requestId]);
+    const entry = receipts.get(key);
+    const started = clock();
+    if (!entry || !sameReceipt(owner, request, entry, observed, started))
+      return unavailable;
+    const { source, seriesId, tvdbId, candidateId, receiptId } = entry.outcome;
+    const checked = await Promise.resolve()
+      .then(() =>
+        readFixture({
+          source,
+          seriesId,
+          tvdbId,
+          candidateId,
+          receiptId,
+          nativeEpisodeId: entry.nativeEpisodeId,
+        }),
+      )
+      .catch(() => null);
+    const finished = clock();
+    if (
+      checked === null ||
+      receipts.get(key) !== entry ||
+      finished < started ||
+      !sameReceipt(owner, request, entry, observed, finished)
+    )
+      return unavailable;
+    return { ...entry.outcome, status: "followup", observation: checked };
+  }
   const unavailable = { status: "unavailable" } as const;
   function sweep(now: number) {
     for (const [id, entry] of entries) {
@@ -761,5 +814,5 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     return outcome;
   }
 
-  return Object.assign(read, { review, simulate, readReceipt });
+  return Object.assign(read, { review, simulate, readReceipt, readFollowup });
 }

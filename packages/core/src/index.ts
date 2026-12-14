@@ -168,6 +168,8 @@ export {
   demoEpisodeReviewBlockReasons,
   demoEpisodeReleaseSimulationPath,
   demoEpisodeReleaseReceiptPath,
+  demoEpisodeReleaseFollowupPath,
+  demoEpisodeFollowupMilestones,
   demoReleaseSessionPattern,
 } from "./demo-release-page.js";
 

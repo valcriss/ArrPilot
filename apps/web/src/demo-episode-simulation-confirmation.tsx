@@ -5,6 +5,7 @@ import {
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
 import type { Copy } from "./i18n";
+import { DemoEpisodeSimulationFollowup } from "./demo-episode-simulation-followup";
 
 export type EpisodeSimulationChoice = {
   source: string;
@@ -162,6 +163,20 @@ export function DemoEpisodeSimulationConfirmation({
         <p role="status">
           {t("demoEpisodeSimulationReceipt")} <code>{status.receiptId}</code>
         </p>
+      )}
+      {status?.kind === "simulated" && requestId && (
+        <DemoEpisodeSimulationFollowup
+          receipt={{
+            source: choice.source,
+            seriesId: choice.seriesId,
+            season: choice.season,
+            episode: choice.episode,
+            candidateId: choice.candidateId,
+            requestId,
+            receiptId: status.receiptId,
+          }}
+          t={t}
+        />
       )}
       {status?.kind === "refused" && (
         <p role="alert">{t("demoEpisodeSimulationRefused")}</p>

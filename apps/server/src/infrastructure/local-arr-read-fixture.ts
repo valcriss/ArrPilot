@@ -1,3 +1,4 @@
+import { demoEpisodeFollowupFixturePath } from "../application/demo-episode-followup.js";
 import { demoHistoryPath } from "../application/demo-episode-history.js";
 
 export type LocalArrOptions = Readonly<{
@@ -190,6 +191,21 @@ export function createLocalSonarrHistoryFixture<T>(
   );
 }
 
+/** Local read of synthetic attempt evidence only. */
+export function createLocalSonarrFollowupFixture<T>(
+  project: (value: unknown) => T,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    "Sonarr",
+    demoEpisodeFollowupFixturePath,
+    project,
+    options,
+    maxBytes,
+    "Local fixture episode followup unavailable",
+  );
+}
+
 export function projectLocalFixtureHealth(
   value: unknown,
 ): "clear" | "indexer-degraded" | null {
@@ -235,6 +251,7 @@ function createLoopbackReader<T>(
     | "/api/v3/health"
     | "/api/v3/queue?page=1&pageSize=25"
     | typeof demoHistoryPath
+    | typeof demoEpisodeFollowupFixturePath
     | `/api/v3/episode?seriesId=${number}`
     | `/api/v3/moviefile?movieId=${number}`,
   project: (value: unknown) => T | null,

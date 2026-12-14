@@ -13,6 +13,7 @@ import {
   createLocalArrHealthFixture,
   createLocalArrQueueFixture,
   createLocalSonarrHistoryFixture,
+  createLocalSonarrFollowupFixture,
   createLocalArrReadFixture,
   createLocalRadarrMovieFileFixture,
   createLocalRadarrCollectionFixture,
@@ -32,6 +33,11 @@ import {
   demoHistoryWindow,
   projectDemoEpisodeHistory,
 } from "../dist/application/demo-episode-history.js";
+import {
+  demoEpisodeFollowupFixturePath,
+  projectDemoEpisodeFollowup,
+  unknownDemoEpisodeFollowup,
+} from "../dist/application/demo-episode-followup.js";
 import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
@@ -183,6 +189,76 @@ export async function readDemoFixtureEpisodeHistory(
         { ...options, timeoutMs: 500 },
       ),
   ).catch(() => undefined);
+}
+
+export async function readDemoFixtureEpisodeFollowup(target, scenario) {
+  const applies = scenario?.receiptId === target.receiptId;
+  const mode = applies ? scenario.mode : "none";
+  const steps = [
+    "accepted",
+    "queued",
+    "transferring",
+    "transfer-completed",
+    "imported",
+  ];
+  const kinds =
+    mode === "file-only" || mode === "none"
+      ? []
+      : mode === "failed"
+        ? ["accepted", "failed"]
+        : mode === "conflict"
+          ? ["imported", "failed"]
+          : mode === "file" || mode === "partial"
+            ? steps
+            : mode === "other-result"
+              ? ["imported"]
+              : steps.slice(0, steps.indexOf(mode) + 1);
+  const witnessed =
+    mode === "other-result"
+      ? {
+          ...target,
+          candidateId:
+            target.candidateId === "candidate-1"
+              ? "candidate-2"
+              : "candidate-1",
+        }
+      : target;
+  const records = kinds.map((kind, index) => ({
+    ...witnessed,
+    kind,
+    id: index + 1,
+    at: "2026-12-13T15:00:00.000Z",
+  }));
+  return readLocalFixture(
+    "/" + target.source,
+    demoEpisodeFollowupFixturePath,
+    mode === "unavailable"
+      ? null
+      : {
+          source: target.source,
+          timeline: {
+            ...demoHistoryWindow,
+            page: 1,
+            pageSize: 24,
+            totalRecords: records.length + (mode === "partial" ? 1 : 0),
+            records,
+          },
+          file:
+            mode === "partial"
+              ? { status: "not-checked" }
+              : {
+                  status: "checked",
+                  record: ["file-only", "file", "other-result"].includes(mode)
+                    ? { ...witnessed, fileId: 7 }
+                    : null,
+                },
+        },
+    (options) =>
+      createLocalSonarrFollowupFixture(
+        (value) => projectDemoEpisodeFollowup(target, value),
+        { ...options, timeoutMs: 500 },
+      ),
+  ).catch(() => unknownDemoEpisodeFollowup);
 }
 
 const episode = (seriesId, episodeNumber, options = {}) => ({

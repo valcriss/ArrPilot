@@ -63,6 +63,7 @@ import { startLocalArrStatusFixture } from "./arr-tls-fixture.mjs";
 import {
   readDemoFixtureQueue,
   readDemoFixtureEpisodeHistory,
+  readDemoFixtureEpisodeFollowup,
   readDemoFixtureSnapshot,
 } from "./arr-http-fixtures.mjs";
 
@@ -1168,6 +1169,7 @@ async function serveFixture({
     let episodeReviewQueueRevision = 0;
     let episodeReviewHistoryMode = "normal";
     let episodeReviewHistoryRevision = 0;
+    let episodeFollowupScenario = null;
     let episodeReleaseClockOffset = 0;
     const episodeReleasePages = createDemoEpisodeReleasePages(
       () => performance.now() + episodeReleaseClockOffset,
@@ -1368,6 +1370,34 @@ async function serveFixture({
     const readEpisodeReleaseReceipt = async (userId, input) => {
       const observed = await observeEpisodeRelease(userId, input);
       return episodeReleasePages.readReceipt(userId, input, observed.report);
+    };
+    const readEpisodeReleaseFollowup = async (
+      userId,
+      input,
+      stillSignedIn = async () => true,
+    ) => {
+      const observed = await observeEpisodeRelease(userId, input);
+      return episodeReleasePages.readFollowup(
+        userId,
+        input,
+        observed.report,
+        async (binding) => {
+          if (!(await observed.stillCurrent()) || !(await stillSignedIn()))
+            return null;
+          const scenario = episodeFollowupScenario;
+          const evidence = await readDemoFixtureEpisodeFollowup(
+            binding,
+            scenario,
+          );
+          if (
+            !(await observed.stillCurrent()) ||
+            !(await stillSignedIn()) ||
+            scenario !== episodeFollowupScenario
+          )
+            return null;
+          return evidence;
+        },
+      );
     };
     let refreshing = false;
     const fixtureHealth = {
@@ -1700,6 +1730,34 @@ async function serveFixture({
             process.send("fixture-episode-review-history-changed");
           }
         }
+        if (
+          episodeCandidates &&
+          message &&
+          typeof message === "object" &&
+          message.type === "fixture-episode-followup" &&
+          /^[0-9a-f-]{36}$/u.test(message.receiptId) &&
+          [
+            "none",
+            "accepted",
+            "queued",
+            "transferring",
+            "transfer-completed",
+            "imported",
+            "file",
+            "file-only",
+            "failed",
+            "partial",
+            "conflict",
+            "unavailable",
+            "other-result",
+          ].includes(message.mode)
+        ) {
+          episodeFollowupScenario = {
+            receiptId: message.receiptId,
+            mode: message.mode,
+          };
+          process.send("fixture-episode-followup-changed");
+        }
         if (message === "replace-fixture-episode-file" && episodeCandidates) {
           episodeFileReplacement = true;
           process.send("fixture-episode-file-replaced");
@@ -1759,6 +1817,8 @@ async function serveFixture({
                     readEpisodeReleasePage(userId, input),
                   reviewEpisodeRelease: (input) =>
                     reviewEpisodeRelease(userId, input),
+                  readEpisodeReleaseFollowup: (input) =>
+                    readEpisodeReleaseFollowup(userId, input),
                   readEpisodeReleaseReceipt: (input) =>
                     readEpisodeReleaseReceipt(userId, input),
                 }
@@ -1952,6 +2012,7 @@ async function serveFixture({
             reviewEpisodeRelease,
             simulateEpisodeRelease,
             readEpisodeReleaseReceipt,
+            readEpisodeReleaseFollowup,
           }
         : {}),
       ...(calendar

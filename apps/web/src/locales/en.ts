@@ -1014,6 +1014,27 @@ export default {
   demoEpisodeFileScoreDelta: "Score difference: {{title}}",
   demoEpisodeFileNoExactDifference:
     "No numeric comparison: this result is not for this exact episode alone.",
+  demoEpisodeFollowupTitle: "Fixture scenario followup",
+  demoEpisodeFollowupButton: "Read fixture followup",
+  demoEpisodeFollowupUnavailable: "Followup is unavailable for this receipt.",
+  demoEpisodeFollowupWindow:
+    "Fictional scenario from {{historyFrom}} to {{historyBefore}} (UTC, end excluded). Nothing was sent to Sonarr.",
+  demoEpisodeFollowupObserved: "Observed",
+  demoEpisodeFollowupNotObserved: "Not observed in this period",
+  "demoEpisodeFollowup-accepted": "Request accepted",
+  "demoEpisodeFollowup-queued": "Queued",
+  "demoEpisodeFollowup-transferring": "Transfer observed",
+  "demoEpisodeFollowup-transfer-completed": "Transfer completed",
+  "demoEpisodeFollowup-imported": "Import observed",
+  "demoEpisodeFollowup-failed": "Failure observed",
+  demoEpisodeFollowupConflict: "Fixture evidence for this attempt conflicts.",
+  demoEpisodeFollowupTimelineUnknown:
+    "The transfer milestones could not be verified.",
+  "demoEpisodeFollowupFile-verified":
+    "Fixture file: independent evidence verified.",
+  "demoEpisodeFollowupFile-not-observed":
+    "Fixture file: no matching evidence for this attempt.",
+  "demoEpisodeFollowupFile-unknown": "Fixture file: evidence unavailable.",
   demoEpisodeSimulationTitle: "Simulation confirmation",
   demoEpisodeSimulationConfirm: "Confirm simulation only, without downloading",
   demoEpisodeSimulationRun: "Confirm simulation",

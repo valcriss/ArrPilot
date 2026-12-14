@@ -17,6 +17,8 @@ import {
   observeDemoEpisodeReleaseFile,
 } from "./demo-episode-release-pages.js";
 
+import { unknownDemoEpisodeFollowup } from "./demo-episode-followup.js";
+
 const target = { source: "sonarr-main", seriesId: 23, season: 1, episode: 2 };
 const scope: DemoEpisodeCandidateScopes = {
   ...target,
@@ -772,6 +774,82 @@ describe("bounded receipt of one fictional confirmation", () => {
       },
     };
   }
+
+  it("only observes the exact authorized receipt and discards results after revocation or expiry", async () => {
+    let now = 0;
+    const read = createDemoEpisodeReleasePages(() => now);
+    const { input, command } = await reviewed(read);
+    const lookup = { ...target, requestId };
+    let calls = 0;
+    const fixture = async () => {
+      calls++;
+      return unknownDemoEpisodeFollowup;
+    };
+    expect(await read.readFollowup("owner", lookup, input, fixture)).toEqual(
+      unavail,
+    );
+    const receipt = await read.simulate("owner", command, input, clear);
+    if (receipt.status !== "simulated") throw new Error("Missing test receipt");
+    expect(await read.readFollowup("other", lookup, input, fixture)).toEqual(
+      unavail,
+    );
+    expect(
+      await read.readFollowup(
+        "owner",
+        { ...lookup, episode: 3 },
+        input,
+        fixture,
+      ),
+    ).toEqual(unavail);
+    expect(await read.readFollowup("owner", lookup, null, fixture)).toEqual(
+      unavail,
+    );
+    expect(calls).toBe(0);
+    const view = await read.readFollowup(
+      "owner",
+      lookup,
+      input,
+      async (binding) => {
+        expect(binding).toEqual({
+          source: target.source,
+          seriesId: target.seriesId,
+          tvdbId: input.tvdbId,
+          nativeEpisodeId: input.nativeEpisodeId,
+          candidateId: receipt.candidateId,
+          receiptId: receipt.receiptId,
+        });
+        return fixture();
+      },
+    );
+    expect(view).toEqual({
+      ...receipt,
+      status: "followup",
+      observation: unknownDemoEpisodeFollowup,
+    });
+    expect(calls).toBe(1);
+    expect(
+      await read.readFollowup("owner", lookup, input, async () => {
+        throw new Error("The observation or authorization could not be read");
+      }),
+    ).toEqual(unavail);
+    expect(
+      await read.readFollowup("owner", lookup, input, async () => null),
+    ).toEqual(unavail);
+    expect(
+      await read.readFollowup("owner", lookup, input, async () => {
+        now = -1;
+        return fixture();
+      }),
+    ).toEqual(unavail);
+    now = 0;
+    expect(
+      await read.readFollowup("owner", lookup, input, async () => {
+        now = 600_000;
+        return fixture();
+      }),
+    ).toEqual(unavail);
+    expect(read.readReceipt("owner", lookup, input)).toEqual(unavail);
+  });
 
   it("uses one receipt across concurrent retries and can find it without another confirmation", async () => {
     const read = createDemoEpisodeReleasePages(() => 0);

@@ -1,0 +1,163 @@
+import {
+  demoEpisodeFollowupMilestones,
+  demoEpisodeReleaseFollowupPath,
+} from "@arrpilot/core";
+import { useEffect, useRef, useState } from "react";
+import type { EpisodeSimulationChoice } from "./demo-episode-simulation-confirmation";
+import type { Copy } from "./i18n";
+
+type Milestone = (typeof demoEpisodeFollowupMilestones)[number];
+type Observation = {
+  status: "available";
+  timeline: "observed" | "unknown" | "conflict";
+  milestones: Milestone[];
+  file: "verified" | "not-observed" | "unknown";
+  from: string;
+  before: string;
+};
+type Followup = { status: "pending" | "unavailable" } | Observation;
+type Receipt = Pick<
+  EpisodeSimulationChoice,
+  "source" | "seriesId" | "season" | "episode" | "candidateId"
+> & {
+  requestId: string;
+  receiptId: string;
+};
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+const isMilestone = (value: unknown): value is Milestone =>
+  demoEpisodeFollowupMilestones.some((kind) => kind === value);
+const unavailable = { status: "unavailable" } as const;
+
+function readFollowup(value: unknown, receipt: Receipt): Followup {
+  const data = record(value);
+  const proof = record(data?.observation);
+  const iso = /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/u;
+  if (
+    data?.status !== "followup" ||
+    data.mode !== "fixture-only" ||
+    data.effect !== "none" ||
+    Object.entries(receipt).some(([key, match]) => data[key] !== match) ||
+    !proof ||
+    (proof.timeline !== "observed" &&
+      proof.timeline !== "unknown" &&
+      proof.timeline !== "conflict") ||
+    (proof.file !== "verified" &&
+      proof.file !== "not-observed" &&
+      proof.file !== "unknown") ||
+    !Array.isArray(proof.milestones) ||
+    proof.milestones.length > demoEpisodeFollowupMilestones.length ||
+    !proof.milestones.every(isMilestone) ||
+    new Set(proof.milestones).size !== proof.milestones.length ||
+    (proof.timeline !== "observed" && proof.milestones.length !== 0) ||
+    (proof.timeline === "conflict" && proof.file !== "unknown") ||
+    typeof proof.from !== "string" ||
+    typeof proof.before !== "string" ||
+    !iso.test(proof.from) ||
+    !iso.test(proof.before) ||
+    Date.parse(proof.before) - Date.parse(proof.from) !== 86_400_000
+  )
+    return unavailable;
+  return {
+    status: "available",
+    timeline: proof.timeline,
+    milestones: proof.milestones,
+    file: proof.file,
+    from: proof.from,
+    before: proof.before,
+  };
+}
+
+export function DemoEpisodeSimulationFollowup({
+  receipt,
+  t,
+}: {
+  receipt: Receipt;
+  t: Copy;
+}) {
+  const [followup, setFollowup] = useState<Followup>();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  async function load() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setFollowup({ status: "pending" });
+    try {
+      const { source, seriesId, season, episode, requestId } = receipt;
+      const response = await fetch(demoEpisodeReleaseFollowupPath, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        signal: controller.signal,
+        body: JSON.stringify({ source, seriesId, season, episode, requestId }),
+      });
+      const result = response.ok
+        ? readFollowup(await response.json(), receipt)
+        : unavailable;
+      if (!controller.signal.aborted) setFollowup(result);
+    } catch {
+      if (!controller.signal.aborted) setFollowup(unavailable);
+    } finally {
+      if (pending.current === controller) pending.current = null;
+    }
+  }
+
+  return (
+    <section aria-label={t("demoEpisodeFollowupTitle")}>
+      <button
+        type="button"
+        disabled={followup?.status === "pending"}
+        onClick={() => void load()}
+      >
+        {t("demoEpisodeFollowupButton")}
+      </button>
+      {followup?.status === "pending" && (
+        <p role="status">{t("demoWorksLoading")}</p>
+      )}
+      {followup?.status === "unavailable" && (
+        <p role="alert">{t("demoEpisodeFollowupUnavailable")}</p>
+      )}
+      {followup?.status === "available" && (
+        <>
+          <p role="status">
+            {t("demoEpisodeFollowupWindow", {
+              historyFrom: followup.from.slice(0, 10),
+              historyBefore: followup.before.slice(0, 10),
+            })}
+          </p>
+          {followup.timeline === "observed" ? (
+            <dl>
+              {demoEpisodeFollowupMilestones.map((kind) => (
+                <div key={kind}>
+                  <dt>{t(`demoEpisodeFollowup-${kind}`)}</dt>
+                  <dd>
+                    {t(
+                      followup.milestones.includes(kind)
+                        ? "demoEpisodeFollowupObserved"
+                        : "demoEpisodeFollowupNotObserved",
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p role="alert">
+              {t(
+                followup.timeline === "conflict"
+                  ? "demoEpisodeFollowupConflict"
+                  : "demoEpisodeFollowupTimelineUnknown",
+              )}
+            </p>
+          )}
+          <p>{t(`demoEpisodeFollowupFile-${followup.file}`)}</p>
+        </>
+      )}
+    </section>
+  );
+}
