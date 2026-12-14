@@ -514,6 +514,23 @@ async function serveFixture({
     const lease = await acquireStartupDatabase(file);
     if (lease.status !== "verified")
       throw new Error("Demo database unavailable");
+    // The startup lease permits one DB operation at a time. Queue only short
+    // fixture permission/session reads, never a held consultation.
+    let fixtureReadTail = Promise.resolve();
+    let fixtureReads = 0;
+    function serializeFixtureRead(read) {
+      if (fixtureReads >= 32) return Promise.resolve(null);
+      fixtureReads++;
+      const pending = fixtureReadTail.then(read);
+      fixtureReadTail = pending
+        .finally(() => {
+          fixtureReads--;
+        })
+        .catch(() => null);
+      return pending;
+    }
+    const readFixtureScope = (userId) =>
+      serializeFixtureRead(() => lease.readArrReadScope(userId));
     release = lease.release;
     const dualFixture =
       dualArr || (draftPreview && !draftHttpsPublication)
@@ -753,7 +770,7 @@ async function serveFixture({
         }),
         asOf: "2026-12-10",
         getScope: async (userId) => {
-          const ids = await lease.readArrReadScope(userId);
+          const ids = await readFixtureScope(userId);
           return ids === null ? null : new Set(ids);
         },
       });
@@ -761,7 +778,7 @@ async function serveFixture({
       monitoringAsOf: "2026-12-09",
       monitoringHistory: demoMonitoringHistoryFixture,
       getScope: async (userId) => {
-        const ids = await lease.readArrReadScope(userId);
+        const ids = await readFixtureScope(userId);
         return ids === null ? null : new Set(ids);
       },
       readSources: (scope) =>
@@ -792,7 +809,7 @@ async function serveFixture({
           const base = await readBaseLibrary(userId);
           if (base === null) return null;
           const projectPublished = await group.read(userId);
-          const scope = await lease.readArrReadScope(userId);
+          const scope = await readFixtureScope(userId);
           if (scope === null) return null;
           const permitted = withDb((db) =>
             activeBuiltin(
@@ -820,7 +837,7 @@ async function serveFixture({
       ? (userId) => readCatalogue(userId, "radarr")
       : access.moviesFor;
     async function readMovieRegistration(userId, movieId, source) {
-      const scope = await lease.readArrReadScope(userId);
+      const scope = await readFixtureScope(userId);
       if (scope === null || !scope.includes(source)) return null;
       const current = snapshot;
       const library = current.sources.find(
@@ -831,7 +848,7 @@ async function serveFixture({
         : projectDemoMovieRegistration(movieId, library, current.copies);
     }
     async function readMovieTags(userId, source) {
-      const scope = await lease.readArrReadScope(userId);
+      const scope = await readFixtureScope(userId);
       if (scope === null || !scope.includes(source)) return null;
       const row = snapshot.sources.find(
         ({ id, kind }) => id === source && kind === "radarr",
@@ -904,7 +921,7 @@ async function serveFixture({
       };
     }
     async function readCalendarPair(userId) {
-      const grant = await lease.readArrReadScope(userId);
+      const grant = await readFixtureScope(userId);
       if (grant === null) return null;
       return {
         generation: calendarGeneration,
@@ -920,7 +937,7 @@ async function serveFixture({
     }
     async function readComparisonHistory(userId) {
       const revision = observerAccessRevision;
-      const grant = await lease.readArrReadScope(userId);
+      const grant = await readFixtureScope(userId);
       if (grant === null) return null;
       if (userId === observer.id && revision !== observerAccessRevision)
         return null;
@@ -1205,7 +1222,7 @@ async function serveFixture({
       const observerRevision = observerAccessRevision;
       const authorize = async () => {
         if (signal.aborted || !(await stillSignedIn())) return false;
-        const sources = await lease.readArrReadScope(userId);
+        const sources = await readFixtureScope(userId);
         return (
           (await stillSignedIn()) &&
           !!sources?.includes(input.source) &&
@@ -1262,7 +1279,7 @@ async function serveFixture({
       const replaced = episodeFileReplacement;
       const observed = await observeMissingEpisodes(userId);
       const hasScope = async () =>
-        (await lease.readArrReadScope(userId))?.includes(input.source) === true;
+        (await readFixtureScope(userId))?.includes(input.source) === true;
       const { source, seriesId, season, episode } = input;
       const matches = (entry) =>
         entry.source === source &&
@@ -1454,6 +1471,7 @@ async function serveFixture({
       input,
       stillSignedIn = async () => true,
       recordProof = () => {},
+      consultation,
     ) => {
       const current = snapshot;
       const snapshotRevision = episodeSnapshotRevision;
@@ -1462,40 +1480,36 @@ async function serveFixture({
       const historyRevision = episodeReviewHistoryRevision;
       const replaced = episodeFileReplacement;
       const health = healthScenario;
+      const inspect = async (owner, choice, signedIn, signal) => {
+        if (!(await signedIn())) return { status: "unavailable" };
+        const observed = await observeEpisodeRelease(owner, choice);
+        const result = await episodeReleasePages.review(
+          owner,
+          choice,
+          observed.report,
+          fixtureReadinessReader(observed, signedIn, signal),
+        );
+        if (result.status === "review")
+          recordProof([
+            observed.report,
+            result.fixtureQueue,
+            result.fixtureHistory,
+          ]);
+        return {
+          result,
+          referenceState: () =>
+            episodeReleasePages.referenceState(owner, choice, observed.report),
+        };
+      };
+      const inspectAdmitted = admitted(inspect);
       return reviewDemoEpisodeBatch(
         input,
-        async (choice) => {
-          if (!(await stillSignedIn()))
-            return {
-              result: { status: "unavailable" },
-              referenceState: () => "unavailable",
-            };
-          const observed = await observeEpisodeRelease(userId, choice);
-          const result = await episodeReleasePages.review(
-            userId,
-            choice,
-            observed.report,
-            fixtureReadinessReader(observed, stillSignedIn),
-          );
-          if (result.status === "review")
-            recordProof([
-              observed.report,
-              result.fixtureQueue,
-              result.fixtureHistory,
-            ]);
-          return {
-            result,
-            referenceState: () =>
-              episodeReleasePages.referenceState(
-                userId,
-                choice,
-                observed.report,
-              ),
-          };
-        },
+        consultation
+          ? (choice) => inspectAdmitted(userId, choice, consultation)
+          : (choice) => inspect(userId, choice, stillSignedIn),
         async () => {
           if (!(await stillSignedIn())) return null;
-          const grant = await lease.readArrReadScope(userId);
+          const grant = await readFixtureScope(userId);
           if (
             grant === null ||
             current !== snapshot ||
@@ -1510,8 +1524,17 @@ async function serveFixture({
             return null;
           return new Set(grant);
         },
+        consultation,
       );
     };
+    const consultEpisodeReleaseBatch = (userId, input, context) =>
+      reviewEpisodeReleaseBatch(
+        userId,
+        input,
+        context.stillSignedIn,
+        undefined,
+        context,
+      );
     const episodeBatchReceipts = createDemoEpisodeBatchReceipts(
       () => performance.now() + episodeReleaseClockOffset,
     );
@@ -1532,7 +1555,7 @@ async function serveFixture({
     const mayReadBatchReceipt = (userId, stillSignedIn) => async (sources) => {
       const revision = observerAccessRevision;
       if (!(await stillSignedIn())) return false;
-      const scope = await lease.readArrReadScope(userId);
+      const scope = await readFixtureScope(userId);
       return (
         scope !== null &&
         (userId !== observer.id || revision === observerAccessRevision) &&
@@ -1605,7 +1628,7 @@ async function serveFixture({
     let refreshing = false;
     const fixtureHealth = {
       async read(userId) {
-        const grant = await lease.readArrReadScope(userId);
+        const grant = await readFixtureScope(userId);
         if (grant === null) return null;
         const scope = new Set(grant);
         const current = snapshot;
@@ -2140,7 +2163,7 @@ async function serveFixture({
     const filmAuthorize = (userId, stillSignedIn) => async (source) => {
       const revision = observerAccessRevision;
       if (!(await stillSignedIn())) return false;
-      const scope = await lease.readArrReadScope(userId);
+      const scope = await readFixtureScope(userId);
       return (
         (await stillSignedIn()) &&
         !!scope?.includes(source) &&
@@ -2210,8 +2233,12 @@ async function serveFixture({
                     ),
                   readEpisodeBatchReceipt: (input) =>
                     batchSimulationFixture.read(userId, input),
-                  reviewEpisodeReleaseBatch: (input) =>
-                    reviewEpisodeReleaseBatch(userId, input),
+                  reviewEpisodeReleaseBatch: (input, signal) =>
+                    consultEpisodeReleaseBatch(
+                      userId,
+                      input,
+                      mcpReadContext(signal),
+                    ),
                   reviewEpisodeRelease: (input, signal) =>
                     reviewEpisodeRelease(userId, input, mcpReadContext(signal)),
                   readEpisodeReleaseFollowup: (input) =>
@@ -2296,7 +2323,7 @@ async function serveFixture({
               (source) => readMovieTags(userId, source),
             ),
             canSearchMovieCatalogue: async () => {
-              const scope = await lease.readArrReadScope(userId);
+              const scope = await readFixtureScope(userId);
               return (
                 scope !== null &&
                 sources.some(
@@ -2314,7 +2341,7 @@ async function serveFixture({
     const { port } = server.address();
     origin = "http://127.0.0.1:" + port;
     const fixtureScope = async (id) => {
-      const current = await lease.readArrReadScope(id);
+      const current = await readFixtureScope(id);
       return current === null ? null : new Set(current);
     };
     const pending = oauth
@@ -2409,7 +2436,7 @@ async function serveFixture({
         ? {
             readEpisodeReleasePage,
             reviewEpisodeRelease,
-            reviewEpisodeReleaseBatch,
+            reviewEpisodeReleaseBatch: consultEpisodeReleaseBatch,
             batchSimulationFixture,
             simulateEpisodeRelease,
             readEpisodeReleaseReceipt,
@@ -2474,7 +2501,9 @@ async function serveFixture({
         create: (userId, draft) => lease.createArrDraft(userId, draft, vault),
       },
       resolveSession: (cookie) =>
-        resolveWebSession(cookie, lease.readWebSession),
+        resolveWebSession(cookie, (digest) =>
+          serializeFixtureRead(() => lease.readWebSession(digest)),
+        ),
     });
     const stop = Promise.withResolvers();
     process.once("SIGINT", stop.resolve);

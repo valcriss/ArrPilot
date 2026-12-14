@@ -195,7 +195,9 @@ la « Vérification groupée des résultats fictifs ». Une sélection contient
 au maximum huit choix explicites et un seul résultat par épisode et
 source. L’outil MCP en lecture seule `review_demo_episode_release_batch`
 prend les mêmes références de page. Les lignes suivent l’ordre des
-choix et distinguent prêt, refusé, doublon, expiré et non consultable.
+choix et distinguent prêt, refusé, doublon, expiré, non consultable,
+limite atteinte, délai dépassé et annulation. Une source saturée ne bloque
+pas les autres si le compte et le service disposent encore de places.
 Le serveur relit les droits et les preuves de chaque résultat, puis
 revérifie les accès et les références avant de rendre le récapitulatif.
 La vérification ne retourne ni référence de confirmation ni reçu, et
@@ -242,12 +244,15 @@ autorisée. Si la réponse se perd, la référence de demande permet de retrouve
 le reçu, ou de réessayer la même confirmation sans doublon. Le MCP ne peut
 ni préparer ni confirmer cette simulation.
 
-Les pages et récapitulatifs **individuels** de résultats Sonarr/Radarr partagent
+Les pages et récapitulatifs individuels Sonarr/Radarr ainsi que le
+récapitulatif groupé Sonarr partagent
 une limite en recette : deux lectures actives par compte, trois par source et
 huit au total. Le Web peut annuler une lecture ; une déconnexion annule aussi
 la requête locale, y compris via MCP. Un délai de 90 secondes protège le
 lecteur et une place n’est rendue qu’à son arrêt. Une limite atteinte, une
 annulation ou un délai dépassé sont distincts d’une page vide ou d’une source
 indisponible. Les droits sont contrôlés avant l’admission et avant le retour,
-et les réponses ne sont pas partagées entre comptes. Les lots, préparations
-de simulation et recherches natives ne font pas partie de cette preuve.
+et les réponses ne sont pas partagées entre comptes. Un récapitulatif groupé
+travaille sur deux choix à la fois au maximum et ne modifie pas les règles
+de préparation et de confirmation d’une simulation. Les recherches natives
+ne font pas partie de cette preuve.

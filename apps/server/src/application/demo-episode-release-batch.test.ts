@@ -7,6 +7,7 @@ import {
   demoEpisodeReleaseReviewResult,
   type DemoEpisodeReleaseReviewRequest,
 } from "./demo-episode-release-pages.js";
+import { createDemoReadAdmission } from "./demo-read-admission.js";
 import { demoHistoryWindow } from "./demo-episode-history.js";
 
 const one = {
@@ -53,6 +54,13 @@ const ready = (choice: DemoEpisodeReleaseReviewRequest) =>
       episodeNumbers: [choice.episode],
     },
   });
+function deferred() {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
 const inspectReady = async (choice: DemoEpisodeReleaseReviewRequest) => ({
   result: ready(choice),
   referenceState: live,
@@ -189,6 +197,85 @@ describe("bounded group review of displayed episode results", () => {
         { index: 1, status: "unavailable" },
       ],
     });
+  });
+
+  it("reads a second source through the shared admission while the first is saturated", async () => {
+    const admit = createDemoReadAdmission();
+    const holding = new AbortController();
+    const selected = new AbortController();
+    const jobs = Array.from({ length: 3 }, (_, index) =>
+      admit(
+        "other-" + index,
+        one.source,
+        holding.signal,
+        async () => true,
+        (signal) =>
+          new Promise<void>((done) =>
+            signal.addEventListener("abort", () => done(), { once: true }),
+          ),
+      ),
+    );
+    // The following authorization runs after the other three admissions.
+    try {
+      const result = await reviewDemoEpisodeBatch(
+        { choices: [one, east] },
+        (choice) =>
+          admit(
+            "current",
+            choice.source,
+            selected.signal,
+            async () => true,
+            () => inspectReady(choice),
+          ),
+        allowed,
+        { signal: selected.signal },
+      );
+      expect(result).toMatchObject({
+        allReady: false,
+        rows: [
+          { index: 0, status: "limited", reason: "source-limit" },
+          { index: 1, status: "ready", potentialReplacement: false },
+        ],
+      });
+      expect(demoEpisodeReleaseBatchResult.safeParse(result).success).toBe(
+        true,
+      );
+    } finally {
+      holding.abort();
+      await Promise.all(jobs);
+    }
+  });
+
+  it("never starts more than two checks and masks interruptions after rights are withdrawn", async () => {
+    const controller = new AbortController();
+    const waiting = deferred();
+    const started = deferred();
+    const visited: string[] = [];
+    const scope = async () => new Set([east.source]);
+    const result = reviewDemoEpisodeBatch(
+      { choices: [one, east, { ...east, episode: 3 }] },
+      async (choice) => {
+        visited.push(choice.source);
+        if (visited.length === 2) started.resolve();
+        await waiting.promise;
+        return { status: "timed-out" };
+      },
+      scope,
+      { signal: controller.signal },
+    );
+    await started.promise;
+    expect(visited).toEqual([one.source, east.source]);
+    controller.abort();
+    waiting.resolve();
+    expect(await result).toMatchObject({
+      allReady: false,
+      rows: [
+        { index: 0, status: "unavailable" },
+        { index: 1, status: "cancelled" },
+        { index: 2, status: "cancelled" },
+      ],
+    });
+    expect(visited).toHaveLength(2);
   });
 
   it("discards the whole response if no final grant or observation can be read", async () => {

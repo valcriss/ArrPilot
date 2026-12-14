@@ -4808,6 +4808,56 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
         })
       ).status(),
     ).toBe(400);
+    async function holdBatchSource(source) {
+      const confirmed = once(child, "message");
+      child.send({ type: "fixture-consultation-hold", source });
+      expect((await confirmed)[0]).toBe("fixture-consultation-hold-changed");
+    }
+    await holdBatchSource("sonarr-main");
+    const occupied = once(child, "message");
+    const single = readMcp(demo.fixtureMcpToken, reviewTool, mainPick);
+    expect((await occupied)[0]).toBe("fixture-consultation-held");
+    const reached = once(child, "message");
+    const partialGroupReply = page.waitForResponse(batchUrl);
+    const checkBatch = batch.getByRole("button", {
+      name: "Vérifier la sélection groupée",
+    });
+    await checkBatch.click();
+    expect((await reached)[0]).toBe("fixture-consultation-held");
+    expect(
+      await readMcp(demo.fixtureMcpToken, batchTool, { choices: picks }),
+    ).toMatchObject({
+      allReady: false,
+      rows: [
+        { index: 0, status: "limited", reason: "account-limit" },
+        { index: 1, status: "limited", reason: "account-limit" },
+      ],
+    });
+    await holdBatchSource(null);
+    expect(await single).toMatchObject({ status: "review" });
+    expect(await (await partialGroupReply).json()).toMatchObject({
+      allReady: false,
+      rows: [
+        { index: 0, status: "ready" },
+        { index: 1, status: "limited", reason: "account-limit" },
+      ],
+    });
+    await expect(batch.getByRole("listitem").nth(1)).toContainText(
+      "Limite de consultations atteinte",
+    );
+    await expect(
+      batch.getByRole("button", { name: /Préparer la simulation/u }),
+    ).toHaveCount(0);
+
+    await holdBatchSource("sonarr-main");
+    const cancelling = once(child, "message");
+    await checkBatch.click();
+    expect((await cancelling)[0]).toBe("fixture-consultation-held");
+    await batch
+      .getByRole("button", { name: "Annuler la consultation" })
+      .click();
+    await expect(checkBatch).toBeEnabled();
+    await holdBatchSource(null);
     expect(await readBatch(picks)).toEqual({
       status: "batch",
       mode: "fixture-only",

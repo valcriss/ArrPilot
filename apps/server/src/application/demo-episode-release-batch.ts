@@ -10,6 +10,11 @@ import {
   type DemoEpisodeReleaseReviewResult,
 } from "./demo-episode-release-pages.js";
 
+import {
+  demoReadLimitedReasons,
+  type DemoAdmitted,
+} from "./demo-read-admission.js";
+
 export const demoEpisodeReleaseBatchRequest = z.strictObject({
   choices: z
     .array(demoEpisodeReleaseReviewRequest)
@@ -23,7 +28,18 @@ const index = z
 const row = z.discriminatedUnion("status", [
   z.strictObject({
     index,
-    status: z.enum(["duplicate", "expired", "unavailable"]),
+    status: z.enum([
+      "duplicate",
+      "expired",
+      "unavailable",
+      "timed-out",
+      "cancelled",
+    ]),
+  }),
+  z.strictObject({
+    index,
+    status: z.literal("limited"),
+    reason: z.enum(demoReadLimitedReasons),
   }),
   z.strictObject({
     index,
@@ -57,12 +73,15 @@ type Observation = {
   referenceState: () => "current" | "expired" | "unavailable";
 };
 
-/** Run at most eight existing read checks in order. Never return the single
- * review's session, simulation reference, file metadata or candidate details. */
+type Consulted = DemoAdmitted<Observation> | { status: "unavailable" };
+
+/** Read-only consultations may run two checks concurrently; proof collection
+ * remains sequential. Return only index and status, always in input order. */
 export async function reviewDemoEpisodeBatch(
   raw: unknown,
-  inspect: (choice: DemoEpisodeReleaseReviewRequest) => Promise<Observation>,
+  inspect: (choice: DemoEpisodeReleaseReviewRequest) => Promise<Consulted>,
   currentScope: () => Promise<ReadonlySet<string> | null>,
+  consultation?: { signal: AbortSignal },
 ): Promise<DemoEpisodeReleaseBatchResult> {
   const request = demoEpisodeReleaseBatchRequest.safeParse(raw);
   if (!request.success) return { status: "unavailable" };
@@ -71,15 +90,26 @@ export async function reviewDemoEpisodeBatch(
   const duplicates = new Set(
     keys.filter((key, index) => keys.indexOf(key) !== index),
   );
-  const review = new Map<number, Observation>();
-  for (const [index, choice] of choices.entries()) {
-    if (duplicates.has(demoEpisodeBatchKey(choice))) continue;
-    try {
-      review.set(index, await inspect(choice));
-    } catch {
-      // A failure for one choice is not evidence that the others failed.
+  const review = new Map<number, Consulted>();
+  let cursor = 0;
+  async function inspectNext() {
+    while (cursor < choices.length) {
+      const index = cursor++;
+      const choice = choices[index];
+      if (!choice || duplicates.has(demoEpisodeBatchKey(choice))) continue;
+      if (consultation?.signal.aborted) {
+        review.set(index, { status: "cancelled" });
+        continue;
+      }
+      try {
+        review.set(index, await inspect(choice));
+      } catch {
+        // A failure for one choice is not evidence that the others failed.
+      }
     }
   }
+  if (consultation) await Promise.all([inspectNext(), inspectNext()]);
+  else await inspectNext();
   const scope = await Promise.resolve()
     .then(currentScope)
     .catch(() => null);
@@ -90,6 +120,8 @@ export async function reviewDemoEpisodeBatch(
       return { index, status: "duplicate" };
     const inspected = review.get(index);
     if (!inspected) return { index, status: "unavailable" };
+    if (consultation?.signal.aborted) return { index, status: "cancelled" };
+    if (!("result" in inspected)) return { index, ...inspected };
     const { result, referenceState } = inspected;
     if (result.status !== "review" && result.status !== "blocked")
       return { index, status: result.status };
