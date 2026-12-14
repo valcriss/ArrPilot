@@ -5243,7 +5243,7 @@ test("walkthrough connects library, missing episodes and paged film candidates i
       child.send({ type: "fixture-consultation-hold", source });
       expect((await confirmed)[0]).toBe("fixture-consultation-hold-changed");
     }
-    function heldMcp(id, signal) {
+    function heldMcp(id, signal, argumentsForRead = mainScope) {
       return globalThis
         .fetch(demo.mcpUrl, {
           signal,
@@ -5258,7 +5258,7 @@ test("walkthrough connects library, missing episodes and paged film candidates i
             jsonrpc: "2.0",
             id,
             method: "tools/call",
-            params: { name: readFilmPage, arguments: mainScope },
+            params: { name: readFilmPage, arguments: argumentsForRead },
           }),
         })
         .then(async (reply) => {
@@ -5275,15 +5275,26 @@ test("walkthrough connects library, missing episodes and paged film candidates i
     const firstAbort = new globalThis.AbortController();
     const secondAbort = new globalThis.AbortController();
     const firstHeld = once(child, "message");
-    const firstRead = heldMcp(7001, firstAbort.signal);
+    const firstRead = heldMcp(7001, firstAbort.signal, {
+      ...mainScope,
+      pageSize: 1,
+    });
     expect((await firstHeld)[0]).toBe("fixture-consultation-held");
     const secondHeld = once(child, "message");
-    const secondRead = heldMcp(7002, secondAbort.signal);
+    const secondRead = heldMcp(7002, secondAbort.signal, {
+      ...mainScope,
+      pageSize: 9,
+    });
     expect((await secondHeld)[0]).toBe("fixture-consultation-held");
+    const webJoined = once(child, "message");
     await openPage.click();
-    await expect(copy.getByRole("alert")).toContainText(
-      "Trop de consultations en cours",
-    );
+    expect((await webJoined)[0]).toBe("fixture-consultation-joined");
+    expect(await mcp(readFilmPage, nearbySource)).toEqual({
+      status: "limited",
+      reason: "account-limit",
+    });
+    await copy.getByRole("button", { name: "Annuler la consultation" }).click();
+    await expect(copy.getByRole("alert")).toContainText("Consultation annulée");
     expect(await mcp(readFilmPage, nearbySource)).toEqual({
       status: "limited",
       reason: "account-limit",

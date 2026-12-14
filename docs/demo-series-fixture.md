@@ -256,3 +256,10 @@ et les réponses ne sont pas partagées entre comptes. Un récapitulatif groupé
 travaille sur deux choix à la fois au maximum et ne modifie pas les règles
 de préparation et de confirmation d’une simulation. Les recherches natives
 ne font pas partie de cette preuve.
+
+Les consultations individuelles strictement identiques d’un même compte
+peuvent partager uniquement le travail déjà en cours. Les droits et la
+session sont revérifiés pour chaque appelant avant de lui rendre le résultat.
+L’annulation d’un appel ne coupe pas les autres ; le dernier départ arrête
+le lecteur. Aucune réponse terminée n’est mise en cache et le mécanisme ne
+s’applique ni aux comptes différents, ni à la préparation ou confirmation.
