@@ -1148,6 +1148,20 @@ export default {
   demoEpisodeReleaseResolution: "Résolution annoncée : {{value}}p",
   demoEpisodeReleaseScoreUnknown: "Score déclaré non renseigné",
   demoEpisodeReleaseScore: "Score déclaré : {{value}}",
+  demoFilmSimulationTitle: "Simulation de film Radarr",
+  demoFilmSimulationPrepare: "Préparer la simulation du film",
+  demoFilmSimulationBlocked:
+    "Impossible de confirmer ce résultat de recette. Aucun nouveau reçu n’a été créé.",
+  demoFilmSimulationExplain:
+    "Confirmer ce résultat crée un reçu fictif, sans lancer de transfert ni modifier Radarr.",
+  demoFilmSimulationConfirm: "Confirmer la simulation du film",
+  demoFilmSimulationCancel: "Annuler la simulation",
+  demoFilmSimulationLost:
+    "Réponse ou reçu indisponible. Retrouve le reçu avec la même demande, sans créer de doublon.",
+  demoFilmSimulationRequest: "Demande :",
+  demoFilmSimulationFind: "Retrouver le reçu de simulation",
+  demoFilmSimulationRetry: "Réessayer la même confirmation",
+  demoFilmSimulationReceipt: "Reçu fictif, aucun transfert lancé :",
   demoFilmReviewOpen: "Vérifier ce résultat fictif",
   demoFilmReviewUnavailable: "Résultat expiré, modifié ou indisponible.",
   demoFilmReviewReadOnly: "Lecture seule : aucun transfert lancé.",

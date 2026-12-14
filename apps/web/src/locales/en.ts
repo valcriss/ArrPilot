@@ -1122,6 +1122,20 @@ export default {
   demoEpisodeReleaseResolution: "Advertised resolution: {{value}}p",
   demoEpisodeReleaseScoreUnknown: "Reported score unknown",
   demoEpisodeReleaseScore: "Reported score: {{value}}",
+  demoFilmSimulationTitle: "Radarr film simulation",
+  demoFilmSimulationPrepare: "Prepare film simulation",
+  demoFilmSimulationBlocked:
+    "Unable to confirm this fixture result. No new receipt was created.",
+  demoFilmSimulationExplain:
+    "Confirming this result creates a fictional receipt without starting a transfer or changing Radarr.",
+  demoFilmSimulationConfirm: "Confirm film simulation",
+  demoFilmSimulationCancel: "Cancel simulation",
+  demoFilmSimulationLost:
+    "Response or receipt unavailable. Use the same request to recover the receipt without creating a duplicate.",
+  demoFilmSimulationRequest: "Request:",
+  demoFilmSimulationFind: "Recover simulation receipt",
+  demoFilmSimulationRetry: "Retry the same confirmation",
+  demoFilmSimulationReceipt: "Fictional receipt, no transfer started:",
   demoFilmReviewOpen: "Review this synthetic result",
   demoFilmReviewUnavailable: "Result expired, changed, or unavailable.",
   demoFilmReviewReadOnly: "Read only: no transfer started.",

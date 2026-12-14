@@ -5283,6 +5283,92 @@ test("walkthrough connects library, missing episodes and paged film candidates i
       await mcp(tool, { ...exact, source: "radarr-west", filmId: 78 }),
     ).toEqual({ status: "unavailable" });
 
+    const prepareUrl = demo.url + "/api/v1/demo/film-release-prepare";
+    const confirmUrl = demo.url + "/api/v1/demo/film-release-confirm";
+    const receiptUrl = demo.url + "/api/v1/demo/film-release-receipt";
+    const receiptTool = "read_demo_film_release_receipt";
+    const simulation = copy.getByRole("region", {
+      name: "Simulation de film Radarr",
+    });
+    const csrfHeaders = { Origin: demo.url, "Sec-Fetch-Site": "same-origin" };
+    async function filmCall(url, data) {
+      const result = await page.request.post(url, {
+        headers: csrfHeaders,
+        data,
+      });
+      expect(result.status()).toBe(200);
+      return result.json();
+    }
+    const before = "9a7cb441-1795-486d-9ec6-f7d63aa14a79";
+    expect(await mcp(receiptTool, { requestId: before })).toEqual({
+      status: "unavailable",
+    });
+    const blockedPlan = await filmCall(prepareUrl, exact);
+    expect(blockedPlan.status).toBe("prepared");
+    await setFilmMode("history-incomplete");
+    const blocked = await filmCall(confirmUrl, {
+      ...exact,
+      confirmationRef: blockedPlan.confirmationRef,
+      requestId: before,
+      confirmed: true,
+    });
+    expect(blocked).toEqual({ status: "blocked" });
+    expect(await mcp(receiptTool, { requestId: before })).toEqual({
+      status: "unavailable",
+    });
+    await setFilmMode("normal");
+    await reviewThroughBoth();
+    await simulation
+      .getByRole("button", { name: "Préparer la simulation du film" })
+      .click();
+    await expect(
+      simulation.getByText(/sans lancer de transfert ni modifier Radarr/u),
+    ).toBeVisible();
+
+    // The local handler records a receipt, but the browser never receives its response.
+    let command;
+    let committed;
+    await page.route(
+      confirmUrl,
+      async (route) => {
+        command = route.request().postDataJSON();
+        const response = await route.fetch();
+        committed = await response.json();
+        await route.abort("connectionreset");
+      },
+      { times: 1 },
+    );
+    await simulation
+      .getByRole("button", { name: "Confirmer la simulation du film" })
+      .click();
+    await expect(simulation.getByRole("alert")).toContainText(
+      "Réponse ou reçu indisponible",
+    );
+    expect(committed).toMatchObject({
+      status: "simulated",
+      mode: "fixture-only",
+      effect: "none",
+      filmId: 38,
+      candidateId: "candidate-2",
+    });
+    const receiptRead = { requestId: command.requestId };
+    expect(await mcp(receiptTool, receiptRead)).toEqual(committed);
+    expect(await mcp(receiptTool, receiptRead, observer)).toEqual({
+      status: "unavailable",
+    });
+    const recovering = page.waitForResponse(receiptUrl);
+    await simulation
+      .getByRole("button", { name: "Retrouver le reçu de simulation" })
+      .click();
+    expect(await (await recovering).json()).toEqual(committed);
+    await expect(simulation.getByRole("status")).toContainText(
+      committed.receiptId,
+    );
+    expect(await filmCall(confirmUrl, command)).toEqual(committed);
+    expect(
+      await filmCall(confirmUrl, { ...command, reviewRef: "c".repeat(32) }),
+    ).toEqual({ status: "conflict" });
+
     // Same visible film is not the same account. Read rights can be granted
     // and removed in this isolated demo without touching a real instance.
     const draftApi = "/api/v1/demo/instance-drafts";

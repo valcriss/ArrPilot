@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { buildApp } from "../app.js";
 import { readDemoSeries } from "../application/demo-series.js";
 import { createDemoSeriesMcpHandler } from "./demo-series-mcp.js";
@@ -96,6 +96,17 @@ test("the default app does not mount either of the demo transports", async () =>
         })
       ).statusCode,
     ).toBe(404);
+    for (const action of ["prepare", "confirm", "receipt"]) {
+      expect(
+        (
+          await server.inject({
+            method: "POST",
+            url: "/api/v1/demo/film-release-" + action,
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(404);
+    }
     expect(
       (await server.inject({ method: "POST", url: "/mcp", payload: {} }))
         .statusCode,
@@ -538,6 +549,82 @@ test("the optional episode followup and batch review are strictly read-only", as
     expect(receipts).toEqual([{ requestId: input.requestId }]);
     expect(batching).toEqual([{ choices }]);
     expect(seen).toEqual([input]);
+  } finally {
+    await handler.close();
+  }
+});
+
+test("local MCP exposes receipt retrieval only and uses the exact request ID", async () => {
+  const requestId = "9a7cb441-1795-486d-9ec6-f7d63aa14a79";
+  const readFilmReceipt = vi.fn(
+    async () => ({ status: "unavailable" }) as const,
+  );
+  const handler = createDemoSeriesMcpHandler(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { readFilmReceipt },
+  );
+  async function send(method: string, params?: unknown) {
+    const response = await handler.fetch(
+      new Request("http://127.0.0.1:31437/mcp", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    return JSON.parse(
+      response.headers.get("content-type")?.startsWith("text/event-stream")
+        ? raw
+            .split("\n")
+            .find((line) => line.startsWith("data: "))!
+            .slice(6)
+        : raw,
+    ) as unknown;
+  }
+  try {
+    const listing = await send("tools/list");
+    expect(listing).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: "read_demo_film_release_receipt",
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(JSON.stringify(listing)).not.toMatch(
+      /prepare_demo_film_release|confirm_demo_film_release/u,
+    );
+    const name = "read_demo_film_release_receipt";
+    expect(
+      await send("tools/call", { name, arguments: { requestId, source: "x" } }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readFilmReceipt).not.toHaveBeenCalled();
+    expect(
+      await send("tools/call", { name, arguments: { requestId } }),
+    ).toMatchObject({
+      result: { structuredContent: { status: "unavailable" } },
+    });
+    expect(readFilmReceipt).toHaveBeenCalledExactlyOnceWith({ requestId });
   } finally {
     await handler.close();
   }

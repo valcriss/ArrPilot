@@ -130,6 +130,9 @@ import {
   demoEpisodeReleaseFollowupPath,
   demoReleasePagePath,
   demoFilmReleaseReviewPath,
+  demoFilmPreparePath,
+  demoFilmConfirmPath,
+  demoFilmReceiptPath,
 } from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type {
@@ -205,6 +208,17 @@ import {
 } from "../application/demo-private-calendar-feed.js";
 import type { createDemoDigestPreferences } from "../application/demo-digest-preferences.js";
 import type { createDemoObservationReadState } from "../application/demo-observation-read-state.js";
+import {
+  demoFilmPrepareInput,
+  demoFilmConfirmInput,
+  demoFilmReceiptInput,
+  type DemoFilmPrepareInput,
+  type DemoFilmConfirmInput,
+  type DemoFilmReceiptInput,
+  type DemoFilmPrepare,
+  type DemoFilmConfirm,
+  type DemoFilmReceipt,
+} from "../application/demo-film-receipts.js";
 import {
   demoFilmReviewInput,
   demoReleasePageInput,
@@ -762,6 +776,23 @@ export function createLocalWebLoginRoutes(
       userId: string,
       input: DemoEpisodeReleaseRequest,
     ) => Promise<DemoEpisodeReleaseResult>;
+    filmSimulation?: {
+      prepare(
+        owner: string,
+        input: DemoFilmPrepareInput,
+        stillSignedIn: () => Promise<boolean>,
+      ): Promise<DemoFilmPrepare>;
+      confirm(
+        owner: string,
+        input: DemoFilmConfirmInput,
+        stillSignedIn: () => Promise<boolean>,
+      ): Promise<DemoFilmConfirm>;
+      read(
+        owner: string,
+        input: DemoFilmReceiptInput,
+        stillSignedIn: () => Promise<boolean>,
+      ): Promise<DemoFilmReceipt>;
+    };
     reviewFilmRelease?: (
       userId: string,
       input: DemoFilmReviewInput,
@@ -845,6 +876,7 @@ export function createLocalWebLoginRoutes(
     readEpisodeReleaseFollowup,
     readReleasePage,
     reviewFilmRelease,
+    filmSimulation,
     drafts,
     fixtureDraftPreview,
     fixtureDraftPublication,
@@ -1442,6 +1474,70 @@ export function createLocalWebLoginRoutes(
         const result = await readEpisodeReleasePage(session.userId, body.value);
         if ((await resolveSession(token))?.userId !== session.userId)
           return reply(response, 401);
+        return reply(response, 200, undefined, result);
+      }
+      if (
+        filmSimulation &&
+        (request.url === demoFilmPreparePath ||
+          request.url === demoFilmConfirmPath ||
+          request.url === demoFilmReceiptPath)
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const stillSignedIn = async () =>
+          (await resolveSession(token))?.userId === session.userId;
+        if (request.url === demoFilmPreparePath) {
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            demoFilmPrepareInput,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const result = await filmSimulation.prepare(
+            session.userId,
+            body.value,
+            stillSignedIn,
+          );
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return reply(response, 200, undefined, result);
+        }
+        if (request.url === demoFilmConfirmPath) {
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            demoFilmConfirmInput,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const result = await filmSimulation.confirm(
+            session.userId,
+            body.value,
+            stillSignedIn,
+          );
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return reply(response, 200, undefined, result);
+        }
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          demoFilmReceiptInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await filmSimulation.read(
+          session.userId,
+          body.value,
+          stillSignedIn,
+        );
+        if (!(await stillSignedIn())) return reply(response, 401);
         return reply(response, 200, undefined, result);
       }
       if (reviewFilmRelease && request.url === demoFilmReleaseReviewPath) {

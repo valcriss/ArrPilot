@@ -2,20 +2,25 @@ import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   demoCandidateTtlMs,
+  demoReleaseSessionPattern,
+  demoSourceIdPattern,
   type DemoFilmCandidates,
   type DemoMissingFilms,
 } from "@arrpilot/core";
+
+import { z } from "zod";
 
 export const maxDemoReleaseSessions = 64;
 export const demoReleasePageDefault = 10;
 export const demoReleasePageMaximum = 30;
 
-export type DemoFilmReviewInput = {
-  source: string;
-  filmId: number;
-  sessionId: string;
-  reviewRef: string;
-};
+export const demoFilmReviewInput = z.strictObject({
+  source: z.string().regex(demoSourceIdPattern),
+  filmId: z.int().positive(),
+  sessionId: z.string().regex(demoReleaseSessionPattern),
+  reviewRef: z.string().regex(demoReleaseSessionPattern),
+});
+export type DemoFilmReviewInput = z.infer<typeof demoFilmReviewInput>;
 
 export type DemoFilmTarget = {
   source: string;
@@ -207,6 +212,12 @@ export function createDemoReleasePages(
       copy: DemoFilmCopy | null;
     }>,
     readEvidence: (target: DemoFilmTarget) => Promise<DemoFilmReviewEvidence>,
+    proof?: (
+      target: DemoFilmTarget,
+      copy: DemoFilmCopy,
+      capturedAt: string,
+      evidence: DemoFilmReviewEvidence,
+    ) => void,
   ) {
     const selected = resolve(userId, input);
     if (!selected) return unavailable;
@@ -235,6 +246,7 @@ export function createDemoReleasePages(
     };
     const evidence = await readEvidence(target);
     if (!(await stillCurrent())) return unavailable;
+    proof?.(target, copy, entry.capturedAt, evidence);
     return {
       status: "reviewed" as const,
       ...target,

@@ -231,3 +231,13 @@ Une page incomplète ou indisponible est explicitement signalée. Une demande,
 un import ou un échec ne prouve pas l’existence d’un fichier : cette
 observation vient séparément du catalogue de recette. Aucun appel natif,
 indexeur, fichier créé, reçu ni transfert.
+
+Après une vérification claire, « Préparer la simulation du film » ouvre une
+confirmation distincte dans le Web. La préparation expire après deux minutes.
+La confirmation revérifie la même copie et les preuves de recette ; si l’état
+a changé, aucun nouveau reçu n’est créé. Elle ne modifie ni Radarr ni les
+fichiers. Le reçu est disponible dix minutes sur le Web et dans
+`read_demo_film_release_receipt` pour le même compte et une source toujours
+autorisée. Si la réponse se perd, la référence de demande permet de retrouver
+le reçu, ou de réessayer la même confirmation sans doublon. Le MCP ne peut
+ni préparer ni confirmer cette simulation.
