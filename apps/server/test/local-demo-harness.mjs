@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createDemoReadAdmission } from "../dist/application/demo-read-admission.js";
+import { createDemoSharedConsultation } from "../dist/application/demo-shared-consultation.js";
 import { createDemoFilmReceipts } from "../dist/application/demo-film-receipts.js";
 import { createDemoEpisodeBatchReceipts } from "../dist/application/demo-episode-batch-receipts.js";
 import { reviewDemoEpisodeBatch } from "../dist/application/demo-episode-release-batch.js";
@@ -439,6 +440,7 @@ async function serveFixture({
     const observerHistorySince = new Map();
     let observerAccessRevision = 0;
     let episodeSnapshotRevision = 0;
+    let demoSnapshotRevision = 0;
     let calendarShifted = false;
     let filesAppeared = false;
     let healthScenario;
@@ -1217,38 +1219,63 @@ async function serveFixture({
         process.send("fixture-consultation-held");
       });
     }
-    const admitted = (read) => (userId, input, context) => {
-      const { signal, stillSignedIn = async () => true } = context;
-      const observerRevision = observerAccessRevision;
-      const authorize = async () => {
-        if (signal.aborted || !(await stillSignedIn())) return false;
-        const sources = await readFixtureScope(userId);
-        return (
+    const admitted = (read, version) => {
+      const share = createDemoSharedConsultation(() => {
+        if (heldConsultationSource !== null && process.send)
+          process.send("fixture-consultation-joined");
+      });
+      return (userId, input, context) => {
+        const { signal, stillSignedIn = async () => true } = context;
+        const observerRevision = observerAccessRevision;
+        const currentSnapshot = snapshot;
+        const currentVersion = version?.();
+        const authorized = async () => {
+          const sources = await readFixtureScope(userId);
+          return (
+            !!sources?.includes(input.source) &&
+            (userId !== observer.id ||
+              observerRevision === observerAccessRevision) &&
+            (!version ||
+              (snapshot === currentSnapshot && version() === currentVersion))
+          );
+        };
+        const callerAllowed = async () =>
           (await stillSignedIn()) &&
-          !!sources?.includes(input.source) &&
-          (userId !== observer.id ||
-            observerRevision === observerAccessRevision)
+          (await authorized()) &&
+          (await stillSignedIn());
+        const run = (outerSignal, authorize, current) =>
+          readAdmission(
+            userId,
+            input.source,
+            outerSignal,
+            authorize,
+            async (activeSignal) => {
+              await holdConsultation(input.source, activeSignal);
+              activeSignal.throwIfAborted();
+              return read(
+                userId,
+                input,
+                async () =>
+                  !activeSignal.aborted &&
+                  (await current()) &&
+                  !activeSignal.aborted,
+                activeSignal,
+              );
+            },
+          );
+        if (!version) return run(signal, callerAllowed, stillSignedIn);
+        // All opted-in request schemas are strict, flat, and parsed before
+        // admission. Sorting preserves identity across Web/MCP field order.
+        const exact = JSON.stringify([
+          userId === observer.id ? observerRevision : 0,
+          demoSnapshotRevision,
+          currentVersion,
+          Object.entries(input).sort(([a], [b]) => a.localeCompare(b)),
+        ]);
+        return share(userId, exact, signal, callerAllowed, (sharedSignal) =>
+          run(sharedSignal, authorized, authorized),
         );
       };
-      return readAdmission(
-        userId,
-        input.source,
-        signal,
-        authorize,
-        async (activeSignal) => {
-          await holdConsultation(input.source, activeSignal);
-          activeSignal.throwIfAborted();
-          return read(
-            userId,
-            input,
-            async () =>
-              !activeSignal.aborted &&
-              (await stillSignedIn()) &&
-              !activeSignal.aborted,
-            activeSignal,
-          );
-        },
-      );
     };
     const mcpReadContext = (signal) => {
       const disconnect = mcpDisconnect.getStore();
@@ -1374,6 +1401,17 @@ async function serveFixture({
           : null;
       return { report, stillCurrent };
     }
+    const episodeVersion = () =>
+      JSON.stringify([
+        episodeSnapshotRevision,
+        episodeReviewQueueRevision,
+        episodeReviewHistoryRevision,
+        episodeFileReplacement,
+        healthScenario,
+        episodeReleaseClockOffset,
+      ]);
+    const filmVersion = () =>
+      JSON.stringify([filmReviewRevision, healthScenario]);
     const readEpisodeReleasePage = admitted(
       async (userId, input, stillSignedIn) => {
         const observed = await observeEpisodeRelease(userId, input);
@@ -1381,6 +1419,7 @@ async function serveFixture({
           ? episodeReleasePages(userId, input, observed.report)
           : { status: "unavailable" };
       },
+      episodeVersion,
     );
     const fixtureReadinessReader =
       (observed, stillSignedIn = async () => true, signal) =>
@@ -1465,6 +1504,7 @@ async function serveFixture({
           fixtureReadinessReader(observed, stillSignedIn, signal),
         );
       },
+      episodeVersion,
     );
     const reviewEpisodeReleaseBatch = async (
       userId,
@@ -1698,6 +1738,7 @@ async function serveFixture({
           filesAppeared = appeared;
           healthScenario = nextHealth;
           snapshot = next;
+          demoSnapshotRevision++;
           episodeSnapshotRevision++;
           return true;
         } finally {
@@ -2086,7 +2127,7 @@ async function serveFixture({
       return (await stillSignedIn())
         ? readReleasePageSnapshot(userId, report, input, copy)
         : { status: "unavailable" };
-    });
+    }, filmVersion);
     const filmReceipts = createDemoFilmReceipts();
     const reviewFilmRelease = (
       userId,
@@ -2150,8 +2191,10 @@ async function serveFixture({
         },
       );
     };
-    const readFilmReview = admitted((userId, input, stillSignedIn, signal) =>
-      reviewFilmRelease(userId, input, stillSignedIn, undefined, signal),
+    const readFilmReview = admitted(
+      (userId, input, stillSignedIn, signal) =>
+        reviewFilmRelease(userId, input, stillSignedIn, undefined, signal),
+      filmVersion,
     );
     const filmProof = (userId, stillSignedIn) => async (input) => {
       let proof = null;
