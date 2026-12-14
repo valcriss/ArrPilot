@@ -661,6 +661,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   ];
   let lookupCount = 0;
   let onFixtureLookup;
+  let seriesLookupStatus = 200;
   const fixtureLookup = createDisposableArrLookupContract(
     async (request, signal) => {
       const { source, method, path, query } = request;
@@ -717,7 +718,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
               },
             ];
       return {
-        status: 200,
+        status: kind === "sonarr" ? seriesLookupStatus : 200,
         contentType: "application/json",
         body: Buffer.from(JSON.stringify(payload)),
       };
@@ -1286,6 +1287,29 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const discovered = await readReview("titleSearch", discoveryInput);
   const mcpSearch = async (client, input) =>
     (await call(client, discoveryTool, input)).structuredContent;
+  seriesLookupStatus = 503;
+  const unavailableSearch = { ...privateSource, state: "unavailable" };
+  assert.deepEqual(
+    await readReview("titleSearch", discoveryInput),
+    unavailableSearch,
+  );
+  assert.deepEqual(await mcpSearch(review, discoveryInput), unavailableSearch);
+  assert.equal(
+    (await mcpSearch(secondMcp, { ...privateFilm, title: "balises" })).state,
+    "observed",
+  );
+  seriesLookupStatus = 200;
+  const previousMetadata = fixtureMetadata;
+  fixtureMetadata = [];
+  const emptyTestSearch = await readReview("titleSearch", discoveryInput);
+  const emptyMcp = await mcpSearch(review, discoveryInput);
+  assert.equal(emptyTestSearch.state, "observed");
+  assert.deepEqual(emptyTestSearch.candidates, []);
+  assert.deepEqual(
+    { ...emptyMcp, searchId: emptyTestSearch.searchId },
+    emptyTestSearch,
+  );
+  fixtureMetadata = previousMetadata;
   const discoveredMcp = await mcpSearch(review, discoveryInput);
   assert.deepEqual(
     { ...discoveredMcp, searchId: discovered.searchId },

@@ -399,7 +399,8 @@ const disposableTitleCopy = {
       released: "Sorti",
       deleted: "Retiré",
     },
-    unavailable: "Source de métadonnées de test indisponible.",
+    unavailable:
+      "Source de métadonnées de test indisponible. Relance la recherche pour réessayer.",
     empty: "Aucun titre de test ne correspond.",
     omitted: "Certains résultats ont des identifiants en conflit.",
     changed: "Le titre a changé. Relance la recherche.",
@@ -520,7 +521,8 @@ const disposableTitleCopy = {
       released: "Released",
       deleted: "Removed",
     },
-    unavailable: "Test metadata source unavailable.",
+    unavailable:
+      "Test metadata source unavailable. Run the search again to retry.",
     empty: "No test title matches.",
     omitted: "Some results have conflicting identifiers.",
     changed: "The title changed. Search again.",
