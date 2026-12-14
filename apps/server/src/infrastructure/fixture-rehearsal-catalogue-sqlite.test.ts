@@ -130,3 +130,42 @@ test("commits the rehearsed series and replay reference together and reopens the
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("commits or rolls back all collection films together with the receipt", () => {
+  const temp = mkdtempSync(join(tmpdir(), "arrpilot-collection-receipt-"));
+  const file = join(temp, "fixture.sqlite");
+  let db = new DatabaseSync(file);
+  const scope = fixtureRehearsalNamespace("owner", "radarr", "revision");
+  const other = fixtureRehearsalNamespace("other", "radarr", "revision");
+  const key = "a".repeat(64);
+  const films = [film, { ...film, tmdbId: 82 }];
+  const receipt = { state: "collection-recorded", rehearsal: films };
+  try {
+    let store = createSqliteFixtureRehearsalCatalogue(db);
+    db.exec(`CREATE TRIGGER reject_collection_receipt
+      BEFORE INSERT ON rehearsal_collection_receipts
+      BEGIN SELECT RAISE(FAIL, 'test only'); END;`);
+    expect(store.recordCollection(scope, key, films, receipt)).toBe(
+      "unavailable",
+    );
+    expect(store.read(scope)).toEqual([]);
+    expect(store.replayCollection(scope, key)).toEqual({ state: "absent" });
+    db.exec("DROP TRIGGER reject_collection_receipt");
+    expect(store.recordCollection(scope, key, films, receipt)).toBe("recorded");
+    db.close();
+    db = new DatabaseSync(file);
+    store = createSqliteFixtureRehearsalCatalogue(db);
+    expect(store.replayCollection(scope, key)).toEqual({
+      state: "recorded",
+      row: receipt,
+    });
+    expect(store.replayCollection(other, key)).toEqual({ state: "absent" });
+    expect(store.recordCollection(scope, "b".repeat(64), films, receipt)).toBe(
+      "duplicate",
+    );
+    expect(store.read(scope)).toEqual(films);
+  } finally {
+    db.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

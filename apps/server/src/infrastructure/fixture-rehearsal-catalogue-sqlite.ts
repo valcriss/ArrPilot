@@ -10,12 +10,19 @@ import {
 
 const maxStoredRows = 256;
 const maxPayloadSize = 4096;
+const maxReceiptSize = 96 * 1024;
 const namespacePattern = /^[a-f0-9]{64}$/u;
 
 /** Use a disposable harness database, never the installation database. */
 export function createSqliteFixtureRehearsalCatalogue(
   db: DatabaseSync,
-): Required<FixtureRehearsalCatalogue> {
+): FixtureRehearsalCatalogue &
+  Required<
+    Pick<
+      FixtureRehearsalCatalogue,
+      "series" | "recordCollection" | "replayCollection"
+    >
+  > {
   return {
     ...createStore(
       db,
@@ -46,6 +53,16 @@ function createStore<Row>(
     namespace: string,
     rows: readonly Row[],
   ): "recorded" | "duplicate" | "unavailable";
+  replayCollection(
+    namespace: string,
+    operation: string,
+  ): import("../application/fixture-rehearsal-catalogue.js").FixtureRehearsalReplay<unknown>;
+  recordCollection(
+    namespace: string,
+    operation: string,
+    rows: readonly Row[],
+    receipt: unknown,
+  ): "recorded" | "duplicate" | "unavailable";
 } & FixtureRehearsalReplayStore<Row> {
   db.exec(`
     CREATE TABLE IF NOT EXISTS ${table} (
@@ -73,6 +90,25 @@ function createStore<Row>(
   const insertOperation = db.prepare(`
     INSERT INTO ${table}_operations (scope, operation, item_id) VALUES (?, ?, ?)
   `);
+  if (table === "rehearsal_films")
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS rehearsal_collection_receipts (
+      scope TEXT NOT NULL CHECK (length(scope) = 64),
+      operation TEXT NOT NULL CHECK (length(operation) = 64),
+      json TEXT NOT NULL CHECK (length(CAST(json AS BLOB)) <= ${maxReceiptSize}),
+      PRIMARY KEY (scope, operation)
+    ) STRICT, WITHOUT ROWID;
+  `);
+  const selectReceipt =
+    table === "rehearsal_films" &&
+    db.prepare(`
+    SELECT json FROM rehearsal_collection_receipts WHERE scope = ? AND operation = ?
+  `);
+  const insertReceipt =
+    table === "rehearsal_films" &&
+    db.prepare(`
+    INSERT INTO rehearsal_collection_receipts (scope, operation, json) VALUES (?, ?, ?)
+  `);
   const select = db.prepare(`
     SELECT ${column} AS id, json FROM ${table} WHERE scope = ?
     ORDER BY ${column} LIMIT ?
@@ -99,6 +135,7 @@ function createStore<Row>(
     namespace: string,
     rows: readonly Row[],
     operation?: string,
+    receipt?: { operation: string; json: string },
   ): "recorded" | "duplicate" | "unavailable" {
     if (
       !namespacePattern.test(namespace) ||
@@ -127,6 +164,12 @@ function createStore<Row>(
           return "recorded";
         }
       }
+      if (receipt) {
+        if (!selectReceipt || !insertReceipt) return "unavailable";
+        const previous = selectReceipt.get(namespace, receipt.operation);
+        if (previous)
+          return previous.json === receipt.json ? "recorded" : "unavailable";
+      }
       const existing = read(namespace);
       if (!existing) return "unavailable";
       const observed = new Set(existing.map(identity));
@@ -142,6 +185,8 @@ function createStore<Row>(
         insert.run(namespace, identity(row), JSON.stringify(row));
       if (operation !== undefined)
         insertOperation.run(namespace, operation, identity(items[0] as Row));
+      if (receipt && insertReceipt)
+        insertReceipt.run(namespace, receipt.operation, receipt.json);
       db.exec("COMMIT");
       begun = false;
       return "recorded";
@@ -168,6 +213,37 @@ function createStore<Row>(
     record,
     recordOnce(namespace, operation, row) {
       return record(namespace, [row], operation);
+    },
+    recordCollection(namespace, operation, rows, receipt) {
+      if (!namespacePattern.test(operation)) return "unavailable";
+      try {
+        const json = JSON.stringify(receipt);
+        if (!json || Buffer.byteLength(json) > maxReceiptSize)
+          return "unavailable";
+        return record(namespace, rows, undefined, { operation, json });
+      } catch {
+        return "unavailable";
+      }
+    },
+    replayCollection(namespace, operation) {
+      if (
+        !selectReceipt ||
+        !namespacePattern.test(namespace) ||
+        !namespacePattern.test(operation)
+      )
+        return { state: "unavailable" };
+      try {
+        const previous = selectReceipt.get(namespace, operation);
+        if (!previous) return { state: "absent" };
+        if (
+          typeof previous.json !== "string" ||
+          Buffer.byteLength(previous.json) > maxReceiptSize
+        )
+          return { state: "unavailable" };
+        return { state: "recorded", row: JSON.parse(previous.json) as unknown };
+      } catch {
+        return { state: "unavailable" };
+      }
     },
     replay(namespace, operation) {
       if (

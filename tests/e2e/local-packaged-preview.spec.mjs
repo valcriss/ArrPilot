@@ -201,6 +201,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let rehearsalFilms = [];
     let rehearsedSeries = [];
     let committedSeriesCommand;
+    let committedMovieCollection;
     const batchSeriesAttempts = [];
     const intendedSeries = {
       tvdbId: 912,
@@ -477,6 +478,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 folder,
               },
             ];
+            if (committedMovieCollection === undefined) {
+              committedMovieCollection = body.input;
+              await route.abort("connectionreset");
+              return;
+            }
+            expect(body.input).toEqual(committedMovieCollection);
             await route.fulfill({
               json: {
                 ...base,
@@ -1185,6 +1192,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
       })
       .check();
     await record.click();
+    await expect(
+      collection.getByText(/Pas de réponse confirmée/u),
+    ).toBeVisible();
+    await collection
+      .getByRole("button", { name: "Vérifier cette inscription de collection" })
+      .click();
     await expect(
       collection.getByText(
         "Catalogue de recette mis à jour. Aucun film ajouté dans Radarr.",

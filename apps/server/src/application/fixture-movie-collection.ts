@@ -117,6 +117,14 @@ const simulationItem = selectedFilm.extend({
     "unconfirmed",
   ]),
 });
+export const fixtureMovieCollectionRecorded = selectionBase.extend({
+  state: z.literal("collection-recorded"),
+  mode: z.literal("rehearsal-catalogue"),
+  destination: fixtureDestinationPreviewSchema,
+  selected: z.array(simulationItem).min(1).max(maxMembers),
+  rehearsal: fixtureRehearsalRows,
+});
+
 export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
   identity.extend({
     state: z.enum([
@@ -163,13 +171,7 @@ export const fixtureMovieCollectionResult = z.discriminatedUnion("state", [
     destination: fixtureDestinationPreviewSchema,
     selected: z.array(simulationItem).min(1).max(maxMembers),
   }),
-  selectionBase.extend({
-    state: z.literal("collection-recorded"),
-    mode: z.literal("rehearsal-catalogue"),
-    destination: fixtureDestinationPreviewSchema,
-    selected: z.array(simulationItem).min(1).max(maxMembers),
-    rehearsal: fixtureRehearsalRows,
-  }),
+  fixtureMovieCollectionRecorded,
 ]);
 
 /** Use only an attached, explicitly identified collection from the selected
