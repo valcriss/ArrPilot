@@ -1,3 +1,4 @@
+import { DemoEpisodeBatchPick } from "./demo-episode-batch-review";
 import {
   demoCandidateDecisions,
   demoCandidateReasons,
@@ -277,9 +278,11 @@ function declaredSize(t: Copy, bytes: number | null, delta = false) {
 
 export function DemoEpisodeReleaseComparison({
   scope,
+  seriesLabel,
   t,
 }: {
   scope: Target;
+  seriesLabel?: string;
   t: Copy;
 }) {
   const compareFile = scope.candidates === undefined;
@@ -585,6 +588,21 @@ export function DemoEpisodeReleaseComparison({
                   >
                     {t("demoEpisodeReviewButton", { title: row.id })}
                   </button>
+                  <DemoEpisodeBatchPick
+                    t={t}
+                    slot={{
+                      label: `${scope.source} · ${seriesLabel ?? t("demoEpisodeBatchSeries", { number: scope.seriesId })} · ${episode} · ${row.id}`,
+                      choice: {
+                        source: scope.source,
+                        seriesId: scope.seriesId,
+                        season: scope.season,
+                        episode: scope.episode,
+                        sessionId: result.sessionId,
+                        candidateId: row.id,
+                        reviewRef: row.reviewRef,
+                      },
+                    }}
+                  />
                 </li>
               ))}
             </ul>

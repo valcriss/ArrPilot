@@ -189,3 +189,14 @@ contient le signal correspondant. La présence d’un fichier n’est indiquée
 que si une preuve de recette distincte correspond au résultat et au reçu.
 Une observation partielle, incohérente ou indisponible ne prouve pas une
 absence. Le suivi ne parle ni à Sonarr ni à un client de téléchargement.
+
+Pour rapprocher plusieurs comparaisons, ajouter les résultats affichés à
+la « Vérification groupée des résultats fictifs ». Une sélection contient
+au maximum huit choix explicites et un seul résultat par épisode et
+source. L’outil MCP en lecture seule `review_demo_episode_release_batch`
+prend les mêmes références de page. Les lignes suivent l’ordre des
+choix et distinguent prêt, refusé, doublon, expiré et non consultable.
+Le serveur relit les droits et les preuves de chaque résultat, puis
+revérifie les accès et les références avant de rendre le récapitulatif.
+La vérification ne retourne ni référence de confirmation ni reçu, et
+ne lance aucune action native.

@@ -169,6 +169,9 @@ export {
   demoEpisodeReleaseSimulationPath,
   demoEpisodeReleaseReceiptPath,
   demoEpisodeReleaseFollowupPath,
+  demoEpisodeReleaseBatchPath,
+  maxDemoEpisodeReleaseBatch,
+  demoEpisodeBatchKey,
   demoEpisodeFollowupMilestones,
   demoReleaseSessionPattern,
 } from "./demo-release-page.js";

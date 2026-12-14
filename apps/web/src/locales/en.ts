@@ -1048,6 +1048,23 @@ export default {
     "No receipt is available for this request. You can retry with the same ID.",
   demoEpisodeSimulationFind: "Find receipt",
   demoEpisodeSimulationRetry: "Retry the same simulation",
+  demoEpisodeBatchTitle: "Batch review of fictional results",
+  demoEpisodeBatchNote:
+    "{{count}} choices out of 8. One result per episode and source. No transfer will be started.",
+  demoEpisodeBatchSeries: "Series {{number}}",
+  demoEpisodeBatchSlot: "Choice {{number}}",
+  demoEpisodeBatchRemove: "Remove choice {{number}}",
+  demoEpisodeBatchCheck: "Review selected results",
+  demoEpisodeBatchUnavailable:
+    "Batch review is unavailable. Try checking again.",
+  demoEpisodeBatchAllReady:
+    "All choices are ready for a fixture recap. Nothing was started.",
+  demoEpisodeBatchPartial: "Some choices are not ready. Nothing was started.",
+  demoEpisodeBatchPick: "Include {{title}} in batch review",
+  "demoEpisodeBatchRow-ready": "Ready in the fixture",
+  "demoEpisodeBatchRow-duplicate": "Duplicate for this episode and source",
+  "demoEpisodeBatchRow-expired": "Reference expired",
+  "demoEpisodeBatchRow-unavailable": "Choice unavailable",
   demoEpisodeReviewButton: "Review result {{title}}",
   demoEpisodeReviewTitle: "Fictional result review",
   demoEpisodeReviewReady:

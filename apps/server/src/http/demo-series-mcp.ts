@@ -1,4 +1,10 @@
 import {
+  demoEpisodeReleaseBatchRequest,
+  demoEpisodeReleaseBatchResult,
+  type DemoEpisodeReleaseBatchRequest,
+  type DemoEpisodeReleaseBatchResult,
+} from "../application/demo-episode-release-batch.js";
+import {
   demoEpisodeReleaseRequest,
   demoEpisodeReleaseReviewRequest,
   demoEpisodeReleaseReceiptRequest,
@@ -1097,6 +1103,9 @@ export function createDemoSeriesMcpHandler(
     readEpisodeReleaseReceipt?: (
       input: DemoEpisodeReleaseReceiptRequest,
     ) => Promise<DemoEpisodeReleaseReceiptResult>;
+    reviewEpisodeReleaseBatch?: (
+      input: DemoEpisodeReleaseBatchRequest,
+    ) => Promise<DemoEpisodeReleaseBatchResult>;
     reviewEpisodeRelease?: (
       input: DemoEpisodeReleaseReviewRequest,
     ) => Promise<DemoEpisodeReleaseReviewResult>;
@@ -1870,6 +1879,31 @@ export function createDemoSeriesMcpHandler(
         },
         async (input) => {
           const result = await readEpisodeReleaseFollowup(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    const reviewEpisodeReleaseBatch =
+      fixtureCapabilities?.reviewEpisodeReleaseBatch;
+    if (reviewEpisodeReleaseBatch)
+      server.registerTool(
+        "review_demo_episode_release_batch",
+        {
+          description:
+            "Read a bounded recap of up to eight displayed fictional results, at most one per source and exact episode. Supply each unchanged page-issued session and review reference. Rows map to input positions; blocked, expired, duplicate and unavailable are separate. No confirmation reference, native action or receipt is returned.",
+          inputSchema: demoEpisodeReleaseBatchRequest,
+          outputSchema: demoEpisodeReleaseBatchResult,
+          annotations: {
+            readOnlyHint: true,
+            idempotentHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await reviewEpisodeReleaseBatch(input);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

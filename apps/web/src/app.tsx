@@ -1,3 +1,4 @@
+import { DemoEpisodeBatchProvider } from "./demo-episode-batch-review";
 import { DemoMonitoringSimulations } from "./demo-monitoring-simulations";
 import { DemoMcpConnectionCheck } from "./demo-mcp-connection-check";
 import {
@@ -530,7 +531,7 @@ export function App({
             />
           )}
           {cataloguePage && (
-            <>
+            <DemoEpisodeBatchProvider key={page} t={t}>
               <div className="search">
                 <label>
                   {" "}
@@ -647,7 +648,7 @@ export function App({
                   />
                 </Panel>
               )}
-            </>
+            </DemoEpisodeBatchProvider>
           )}
         </main>
       </div>

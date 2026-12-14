@@ -4074,6 +4074,8 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const receiptTool = "read_demo_episode_release_receipt";
     const followupUrl = demo.url + "/api/v1/demo/episode-release-followup";
     const followupTool = "read_demo_episode_release_followup";
+    const batchUrl = demo.url + "/api/v1/demo/episode-release-batch";
+    const batchTool = "review_demo_episode_release_batch";
 
     const reviewInput = (target, page, index = 0) => ({
       ...target,
@@ -4623,6 +4625,14 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     expect(observerPage).toMatchObject({ status: "available", total: 1 });
     await grant(false);
     expect(
+      await readMcp(observer, batchTool, {
+        choices: [reviewInput(target, observerPage)],
+      }),
+    ).toMatchObject({
+      allReady: false,
+      rows: [{ index: 0, status: "unavailable" }],
+    });
+    expect(
       await readMcp(observer, reviewTool, reviewInput(target, observerPage)),
     ).toEqual({
       status: "unavailable",
@@ -4661,6 +4671,20 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const fresh = await (await freshReply).json();
     expect(fresh).toMatchObject({ status: "available" });
     expect(fresh.sessionId).not.toBe(all.sessionId);
+    const mainPick = reviewInput(target, fresh);
+    expect(
+      await readMcp(demo.fixtureMcpToken, batchTool, {
+        choices: [initialReview],
+      }),
+    ).toMatchObject({
+      allReady: false,
+      rows: [{ index: 0, status: "expired" }],
+    });
+    await compare
+      .getByRole("button", {
+        name: "Inclure candidate-1 dans la vérification groupée",
+      })
+      .click();
 
     await page
       .getByRole("button", {
@@ -4734,6 +4758,110 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
       await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
     ).toEqual(presentRecap);
     await historyMode("normal");
+    await fileScope
+      .getByRole("button", {
+        name: "Inclure candidate-2 dans la vérification groupée",
+      })
+      .click();
+    const batch = page.getByRole("region", {
+      name: "Vérification groupée des résultats fictifs",
+    });
+    async function readBatch(choices) {
+      const waiting = page.waitForResponse(batchUrl);
+      await batch
+        .getByRole("button", { name: "Vérifier la sélection groupée" })
+        .click();
+      const reply = await waiting;
+      expect(reply.request().postDataJSON()).toEqual({ choices });
+      const result = await reply.json();
+      expect(
+        await readMcp(demo.fixtureMcpToken, batchTool, { choices }),
+      ).toEqual(result);
+      return result;
+    }
+    const picks = [mainPick, presentReview];
+    expect(
+      (
+        await request.post(batchUrl, {
+          headers: { Origin: demo.url },
+          data: { choices: picks },
+        })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(batchUrl, {
+          headers: { Origin: "https://example.invalid" },
+          data: { choices: picks },
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await page.request.post(batchUrl, {
+          headers: { Origin: demo.url },
+          data: { choices: [{ ...mainPick, confirmed: true }] },
+        })
+      ).status(),
+    ).toBe(400);
+    expect(await readBatch(picks)).toEqual({
+      status: "batch",
+      mode: "fixture-only",
+      effect: "none",
+      allReady: true,
+      rows: [
+        { index: 0, status: "ready", potentialReplacement: false },
+        { index: 1, status: "ready", potentialReplacement: true },
+      ],
+    });
+    await expect(batch.getByRole("status")).toContainText(
+      "Tous les choix sont prêts",
+    );
+    await expect(batch.getByRole("button", { name: /Confirmer/u })).toHaveCount(
+      0,
+    );
+    await historyMode("unavailable-main");
+    expect(await readBatch(picks)).toMatchObject({
+      allReady: false,
+      rows: [
+        { index: 0, status: "blocked", reason: "fixture-history-unavailable" },
+        { index: 1, status: "ready" },
+      ],
+    });
+    await expect(batch.getByRole("status")).toContainText(
+      "Certains choix ne sont pas prêts",
+    );
+    await historyMode("normal");
+    expect(
+      await readMcp(demo.fixtureMcpToken, batchTool, {
+        choices: [mainPick, mainPick, presentReview],
+      }),
+    ).toMatchObject({
+      allReady: false,
+      rows: [
+        { index: 0, status: "duplicate" },
+        { index: 1, status: "duplicate" },
+        { index: 2, status: "ready" },
+      ],
+    });
+    const mainRejected = reviewInput(target, fresh, 1);
+    expect(
+      await readMcp(demo.fixtureMcpToken, batchTool, {
+        choices: [mainRejected, presentReview],
+      }),
+    ).toMatchObject({
+      allReady: false,
+      rows: [
+        { index: 0, status: "blocked", reason: "rejected" },
+        { index: 1, status: "ready" },
+      ],
+    });
+    await batch.getByRole("button", { name: "Retirer le choix 1" }).click();
+    await expect(batch.getByRole("listitem")).toHaveCount(1);
+    expect(await readBatch([presentReview])).toMatchObject({
+      allReady: true,
+      rows: [{ index: 0, status: "ready" }],
+    });
     await queueMode("active-east");
     expect(
       await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
@@ -4782,6 +4910,14 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const replaced = once(child, "message");
     child.send("replace-fixture-episode-file");
     expect((await replaced)[0]).toBe("fixture-episode-file-replaced");
+    expect(await readBatch([presentReview])).toMatchObject({
+      allReady: false,
+      rows: [{ index: 0, status: "unavailable" }],
+    });
+    await expect(batch.getByRole("listitem")).not.toContainText("sonarr-east");
+    await expect(batch.getByRole("listitem")).toContainText(
+      "Choix non consultable",
+    );
     expect(
       await readMcp(demo.fixtureMcpToken, reviewTool, presentReview),
     ).toEqual({ status: "unavailable" });

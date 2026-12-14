@@ -1071,6 +1071,24 @@ export default {
     "Aucun reçu consultable pour cette demande. Tu peux refaire la vérification avec le même identifiant.",
   demoEpisodeSimulationFind: "Retrouver le reçu",
   demoEpisodeSimulationRetry: "Réessayer la même simulation",
+  demoEpisodeBatchTitle: "Vérification groupée des résultats fictifs",
+  demoEpisodeBatchNote:
+    "{{count}} choix sur 8. Un seul résultat par épisode et par source. Aucun transfert ne sera lancé.",
+  demoEpisodeBatchSeries: "Série {{number}}",
+  demoEpisodeBatchSlot: "Choix {{number}}",
+  demoEpisodeBatchRemove: "Retirer le choix {{number}}",
+  demoEpisodeBatchCheck: "Vérifier la sélection groupée",
+  demoEpisodeBatchUnavailable:
+    "Vérification groupée indisponible. Relance la vérification.",
+  demoEpisodeBatchAllReady:
+    "Tous les choix sont prêts pour un aperçu de recette. Rien n’a été lancé.",
+  demoEpisodeBatchPartial:
+    "Certains choix ne sont pas prêts. Rien n’a été lancé.",
+  demoEpisodeBatchPick: "Inclure {{title}} dans la vérification groupée",
+  "demoEpisodeBatchRow-ready": "Prêt en recette",
+  "demoEpisodeBatchRow-duplicate": "Doublon pour cet épisode et cette source",
+  "demoEpisodeBatchRow-expired": "Référence expirée",
+  "demoEpisodeBatchRow-unavailable": "Choix non consultable",
   demoEpisodeReviewButton: "Vérifier le résultat {{title}}",
   demoEpisodeReviewTitle: "Récapitulatif du résultat fictif",
   demoEpisodeReviewReady:

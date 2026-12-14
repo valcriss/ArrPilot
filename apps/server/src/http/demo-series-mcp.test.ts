@@ -368,7 +368,7 @@ test("monitoring simulation tools advertise local writes separately and require 
   }
 });
 
-test("the optional episode followup is read-only and accepts only a receipt lookup", async () => {
+test("the optional episode followup and batch review are strictly read-only", async () => {
   const name = "read_demo_episode_release_followup";
   const input = {
     source: "sonarr-main",
@@ -379,6 +379,8 @@ test("the optional episode followup is read-only and accepts only a receipt look
   };
   const expected = { status: "unavailable" } as const;
   const seen: unknown[] = [];
+  const batchName = "review_demo_episode_release_batch";
+  const batching: unknown[] = [];
   const handler = createDemoSeriesMcpHandler(
     undefined,
     undefined,
@@ -391,6 +393,10 @@ test("the optional episode followup is read-only and accepts only a receipt look
     undefined,
     undefined,
     {
+      async reviewEpisodeReleaseBatch(lookup) {
+        batching.push(lookup);
+        return expected;
+      },
       async readEpisodeReleaseFollowup(lookup) {
         seen.push(lookup);
         return expected;
@@ -448,6 +454,45 @@ test("the optional episode followup is read-only and accepts only a receipt look
     expect(await call("tools/call", { name, arguments: input })).toMatchObject({
       result: { structuredContent: expected },
     });
+    const choices = [
+      {
+        source: input.source,
+        seriesId: input.seriesId,
+        season: input.season,
+        episode: input.episode,
+        candidateId: "candidate-1",
+        sessionId: "a".repeat(32),
+        reviewRef: "b".repeat(32),
+      },
+    ];
+    expect(await call("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: batchName,
+            annotations: {
+              readOnlyHint: true,
+              idempotentHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(
+      await call("tools/call", {
+        name: batchName,
+        arguments: { choices, confirmed: true },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(batching).toEqual([]);
+    expect(
+      await call("tools/call", { name: batchName, arguments: { choices } }),
+    ).toMatchObject({
+      result: { structuredContent: expected },
+    });
+    expect(batching).toEqual([{ choices }]);
     expect(seen).toEqual([input]);
   } finally {
     await handler.close();
