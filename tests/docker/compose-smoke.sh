@@ -493,7 +493,7 @@ node --input-type=module -e '
     reset: {
       sessionsInvalidated: 1,
       grantsRemoved: 1,
-      sourcesDisabled: 1,
+      sourcesDisabled: 2,
       pendingFactorsDiscarded: 0,
       bootstrapTokensCleared: 0,
     },
