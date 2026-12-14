@@ -13,6 +13,10 @@ import {
   readWebSessionDigest,
 } from "@arrpilot/security";
 import { acquireStartupDatabase } from "@arrpilot/database";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { createLocalDualArrLibrary } from "./dist/application/local-dual-arr-library.js";
+import { readDemoSeries } from "./dist/application/demo-series.js";
+import { registerDemoLibrarySourcesReadTool } from "./dist/http/demo-series-mcp.js";
 import { resolveWebSession } from "./dist/application/resolve-web-session.js";
 import { createPrivateWebLogin } from "./dist/application/private-web-login.js";
 import { createLocalWebLoginRoutes } from "./dist/http/local-web-login-routes.js";
@@ -73,6 +77,9 @@ async function seedRecovery() {
     ).run(admin);
     db.prepare(
       "INSERT INTO arr_instances VALUES ('fixture-draft', 'radarr', 'Fictitious Radarr draft', 0)",
+    ).run();
+    db.prepare(
+      "INSERT INTO arr_instances VALUES ('fixture-radarr', 'radarr', 'Fictitious Radarr without a grant', 1)",
     ).run();
     const apiToken = Buffer.from("fictitious-recovery-credential");
     try {
@@ -146,6 +153,14 @@ async function verifyRecovery() {
     assert.equal(
       db
         .prepare(
+          "SELECT is_enabled FROM arr_instances WHERE id = 'fixture-radarr'",
+        )
+        .get().is_enabled,
+      retained ? 1 : 0,
+    );
+    assert.equal(
+      db
+        .prepare(
           "SELECT count(*) AS n FROM arr_instance_drafts WHERE api_key_envelope IS NOT NULL",
         )
         .get().n,
@@ -164,9 +179,99 @@ async function verifyRecovery() {
     );
     assert.equal(session?.userId ?? null, retained ? admin : null);
     const scope = await lease.readArrReadScope(admin);
-    assert.equal(scope?.includes("fixture-sonarr"), retained);
+    assert.deepEqual(scope, retained ? ["fixture-sonarr"] : []);
   } finally {
     await lease.release();
+  }
+}
+
+// A test-only operator explicitly reconfigures the restored copy. No product
+// grant route is implied, and the archived disabled draft must remain untouched.
+function configureRestoredFixture(allow) {
+  const db = new DatabaseSync(database, { allowExtension: false });
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    if (allow) {
+      assert.equal(
+        db
+          .prepare(
+            "UPDATE arr_instances SET is_enabled = 1 WHERE id IN ('fixture-sonarr', 'fixture-radarr') AND is_enabled = 0",
+          )
+          .run().changes,
+        2,
+      );
+      db.prepare(
+        "INSERT INTO arr_instance_grants VALUES (?, 'fixture-sonarr', 'read')",
+      ).run(admin);
+    } else {
+      assert.equal(
+        db
+          .prepare(
+            "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = 'fixture-sonarr' AND level = 'read'",
+          )
+          .run(admin).changes,
+        1,
+      );
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
+async function verifyMcpCatalogue(origin, lease, read, cookie) {
+  // A new local MCP fixture client uses the verified two-factor subject. The
+  // handler is invoked in memory, never published on the container listener.
+  const adapter = createMcpHandler(
+    () => {
+      const mcp = new McpServer({
+        name: "arrpilot-restored-kit-fixture",
+        version: "0.0.0",
+      });
+      registerDemoLibrarySourcesReadTool(mcp, async () => {
+        const prefix = "arrpilot-dev-session=";
+        if (!cookie.startsWith(prefix)) return null;
+        const session = await resolveWebSession(
+          cookie.slice(prefix.length),
+          lease.readWebSession,
+        );
+        return session ? read(session.userId) : null;
+      });
+      return mcp;
+    },
+    { maxRequestBodySize: 64 * 1024 },
+  );
+  try {
+    const response = await adapter.fetch(
+      new globalThis.Request(origin + "/mcp", {
+        method: "POST",
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_demo_library_sources", arguments: {} },
+        }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    const json = response.headers
+      .get("content-type")
+      ?.startsWith("text/event-stream")
+      ? body
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    assert.ok(json);
+    return JSON.parse(json).result;
+  } finally {
+    await adapter.close();
   }
 }
 
@@ -193,18 +298,42 @@ async function verifyRestoredSignIn(keyAccepted) {
     assert.equal(address, "127.0.0.1");
     const origin = "http://127.0.0.1:" + port;
     const base = "/api/v1/demo/";
+    const calls = { sonarr: 0, radarr: 0 };
+    const catalogue = readDemoSeries();
+    assert.ok(catalogue.series.length);
+    const read = createLocalDualArrLibrary({
+      sonarr: {
+        id: "fixture-sonarr",
+        async read({ signal }) {
+          signal.throwIfAborted();
+          calls.sonarr++;
+          return { catalogue, episodes: new Map() };
+        },
+      },
+      radarr: {
+        id: "fixture-radarr",
+        async read({ signal }) {
+          signal.throwIfAborted();
+          calls.radarr++;
+          return { catalogue: { movies: [] }, films: new Map() };
+        },
+      },
+      asOf: "2026-12-14",
+      async getScope(id) {
+        const scope = await lease.readArrReadScope(id);
+        return scope === null ? null : new Set(scope);
+      },
+    });
     let readAttempts = 0;
+    async function readLibrary(id) {
+      readAttempts++;
+      return (await read(id))?.library ?? null;
+    }
     routes = createLocalWebLoginRoutes({
       port,
       login,
       resolveSession: (token) => resolveWebSession(token, lease.readWebSession),
-      readLibrary: async (id) => {
-        readAttempts++;
-        const scope = await lease.readArrReadScope(id);
-        if (scope === null) return null;
-        assert.deepEqual(scope, []);
-        return { sources: [] };
-      },
+      readLibrary,
     });
     function request(path, cookie, body) {
       return globalThis.fetch(origin + base + path, {
@@ -232,6 +361,25 @@ async function verifyRestoredSignIn(keyAccepted) {
         assert.equal(await denied.text(), "");
       }
     };
+    const verifyOldMcpRefused = async () => {
+      const refused = await verifyMcpCatalogue(
+        origin,
+        lease,
+        readLibrary,
+        oldCookie,
+      );
+      assert.equal(refused.isError, true);
+      assert.equal(refused.structuredContent, undefined);
+    };
+    const verifyBoth = async (cookie, expected) => {
+      const web = await request("library", cookie);
+      assert.equal(web.status, 200);
+      assert.equal(web.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await web.json(), expected);
+      const mcp = await verifyMcpCatalogue(origin, lease, readLibrary, cookie);
+      assert.deepEqual(mcp.structuredContent, expected);
+    };
+    await verifyOldMcpRefused();
     await verifyOldAccessRefused();
     assert.equal(readAttempts, 0);
 
@@ -257,11 +405,9 @@ async function verifyRestoredSignIn(keyAccepted) {
         "expected a new private fixture session",
       );
       assert.equal((await request("session", freshCookie)).status, 204);
-      const library = await request("library", freshCookie);
-      assert.equal(library.status, 200);
-      assert.equal(library.headers.get("cache-control"), "no-store");
-      assert.deepEqual(await library.json(), { sources: [] });
-      assert.equal(readAttempts, 1);
+      await verifyBoth(freshCookie, { sources: [] });
+      assert.equal(readAttempts, 2);
+      assert.deepEqual(calls, { sonarr: 0, radarr: 0 });
     } else {
       assert.equal(freshCookie, undefined);
       assert.equal(readAttempts, 0);
@@ -290,6 +436,29 @@ async function verifyRestoredSignIn(keyAccepted) {
       );
     } finally {
       db.close();
+    }
+    if (keyAccepted) {
+      assert.ok(freshCookie);
+      configureRestoredFixture(true);
+      await verifyBoth(freshCookie, {
+        sources: [
+          {
+            id: "fixture-sonarr",
+            kind: "sonarr",
+            status: "available",
+            library: catalogue,
+          },
+        ],
+      });
+      await verifyOldAccessRefused();
+      await verifyOldMcpRefused();
+      assert.deepEqual(calls, { sonarr: 2, radarr: 0 });
+      configureRestoredFixture(false);
+      await verifyBoth(freshCookie, { sources: [] });
+      assert.deepEqual(calls, { sonarr: 2, radarr: 0 });
+      process.stdout.write(
+        "Restored catalogue: fresh 2FA, matching Web/MCP reads, no old access or ungranted source.\n",
+      );
     }
   } finally {
     server.closeAllConnections();
