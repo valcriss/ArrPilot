@@ -13,6 +13,7 @@ import {
   restoreDatedRecoveryArchive,
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
+import { reviewLocalMonitoringRule } from "../src/local-monitoring-rule-review.mjs";
 import { inspectSealedRecoveryHealth } from "../src/local-recovery-doctor.mjs";
 import { previewLocalRecoveryRetention } from "../src/local-recovery-retention.mjs";
 import {
@@ -61,6 +62,7 @@ const verifyRollback =
   /^\d{14}_[a-z0-9_]{1,80}$/.test(args[1]);
 const arity = new Map([
   ["upgrade-readiness", 0],
+  ["review-monitoring-rule", 1],
   ["plan-upgrade-space", 0],
   ["rehearse-upgrade", 0],
   ["verify-upgrade-snapshot", 0],
@@ -100,6 +102,12 @@ async function loadArchiveKey() {
 
 async function run() {
   switch (mode) {
+    case "review-monitoring-rule": {
+      const report = await reviewLocalMonitoringRule(database, args[0]);
+      if (report.status === "not-found") process.exitCode = 4;
+      return JSON.stringify(report);
+    }
+
     case "plan-upgrade-space": {
       const report = await planLocalUpgradeSpace({
         database,
@@ -259,7 +267,7 @@ if (
   !verifyRollback
 ) {
   console.error(
-    "Expected upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
   );
   process.exitCode = 2;
 } else {

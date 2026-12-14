@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { createSecretEnvelope } from "@arrpilot/security";
+import { reviewLocalMonitoringRule } from "../src/local-monitoring-rule-review.mjs";
 import {
   createSealedRecoveryArchive,
   previewSealedRecoveryArchive,
@@ -185,6 +186,15 @@ async function consume(transport, scratch, boot = false) {
     vault,
   );
   if (boot) await bootRecoveredFoundation(destination);
+  const review = await reviewLocalMonitoringRule(
+    destination,
+    "fake-past-due-monitoring",
+  );
+  assert.equal(review.status, "suspended");
+  assert.equal(review.reason, "restored");
+  assert.equal(review.source, "disabled");
+  assert.equal(review.localGrant, "not-recorded");
+  assert.equal(review.externalState, "not-checked");
   const db = new DatabaseSync(destination, { readOnly: true });
   try {
     assert.equal(

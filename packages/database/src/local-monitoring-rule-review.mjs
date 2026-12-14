@@ -1,0 +1,95 @@
+import { lstat } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
+import { assertDatabaseSchema } from "./schema-check.mjs";
+
+function fail(code) {
+  throw Object.assign(new Error(code), { code });
+}
+
+async function requireRegular(file) {
+  const stat = await lstat(file).catch(() => null);
+  if (!stat?.isFile() || stat.nlink !== 1)
+    fail("RECOVERY_MONITORING_DATABASE_UNAVAILABLE");
+}
+
+/** Maintenance-only local evidence for one explicitly identified rule.
+ * No scheduler or write operation is available from this command. */
+export async function reviewLocalMonitoringRule(file, id) {
+  if (
+    typeof id !== "string" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/u.test(id) ||
+    /\s/u.test(id)
+  )
+    fail("RECOVERY_MONITORING_RULE_ID");
+  if (typeof file !== "string" || !isAbsolute(file) || resolve(file) !== file)
+    fail("RECOVERY_MONITORING_DATABASE_UNAVAILABLE");
+  await requireRegular(file);
+  return withDatabaseMaintenance(file, async (locked) => {
+    if (locked !== file) fail("RECOVERY_MONITORING_DATABASE_UNAVAILABLE");
+    await requireRegular(file);
+    for (const suffix of ["-wal", "-shm", "-journal"]) {
+      const companion = file + suffix;
+      try {
+        const stat = await lstat(companion);
+        if (!stat.isFile() || stat.nlink !== 1)
+          fail("RECOVERY_MONITORING_DATABASE_UNAVAILABLE");
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+      }
+    }
+    assertDatabaseSchema(file);
+    const db = new DatabaseSync(file, {
+      readOnly: true,
+      allowExtension: false,
+    });
+    try {
+      db.exec("PRAGMA trusted_schema = OFF; BEGIN");
+      const row = db
+        .prepare(
+          `
+        SELECT r.status, r.suspension_reason, r.due_at_ms, r.initial_monitored,
+               r.desired_monitored, u.is_active, a.is_enabled, g.level
+        FROM monitoring_rule_intents AS r
+        LEFT JOIN user_accounts AS u ON u.id = r.creator_id
+        LEFT JOIN arr_instances AS a ON a.id = r.instance_id
+        LEFT JOIN arr_instance_grants AS g
+          ON g.user_id = r.creator_id AND g.instance_id = r.instance_id
+        WHERE r.id = ?
+      `,
+        )
+        .get(id);
+      if (!row) return { status: "not-found", mode: "read-only" };
+      return {
+        status: row.status,
+        reason: row.suspension_reason,
+        dueAt: new Date(row.due_at_ms).toISOString(),
+        initialMonitored: row.initial_monitored === 1,
+        desiredMonitored: row.desired_monitored === 1,
+        creator:
+          row.is_active === null
+            ? "missing"
+            : row.is_active === 1
+              ? "active"
+              : "inactive",
+        source:
+          row.is_enabled === null
+            ? "missing"
+            : row.is_enabled === 1
+              ? "enabled"
+              : "disabled",
+        localGrant:
+          row.level === "write"
+            ? "write-recorded"
+            : row.level === "read"
+              ? "read-only-recorded"
+              : "not-recorded",
+        externalState: "not-checked",
+        mode: "read-only",
+      };
+    } finally {
+      db.close();
+    }
+  });
+}

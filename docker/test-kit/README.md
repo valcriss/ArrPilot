@@ -253,6 +253,28 @@ le sont ensuite avec le motif de restauration, sans changer les
 brouillons, les annulations ou les motifs de suspension déjà présents.
 Aucun ordonnanceur, réactivation ou appel Sonarr/Radarr n’est ajouté.
 
+### Examiner une règle restaurée avant toute décision
+
+Sur un volume de recette restauré et arrêté, consulte une règle par son
+identifiant exact avec l’image d’initialisation compatible :
+
+```sh
+docker run --rm --pull never --network none --user 10001:10001 --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --mount "type=volume,source=$FIXTURE_DATA_VOLUME,target=/var/lib/arrpilot" \
+  --entrypoint node "$LOCAL_INIT_IMAGE" \
+  /workspace/packages/database/tools/local-recovery-image.mjs \
+  review-monitoring-rule fixture-dated-rule
+```
+
+La commande prend le verrou de maintenance puis ne lit que cette règle.
+Le volume doit permettre la création du verrou ; la base est ouverte en
+lecture seule. Le rapport donne l’état, le motif de suspension, l’échéance
+et les drapeaux initial et visé. Il indique si le compte, la source et le
+droit local sont encore présents, sans révéler leurs identifiants. Le code
+4 signifie que la règle exacte n’a pas été trouvée. Aucun état de Sonarr
+ou Radarr n’est lu et le rapport n’autorise ni ne déclenche la reprise.
+
 ## Arrêter ou supprimer l’essai
 
 `stop` garde le volume. Pour terminer, la commande suivante supprime les

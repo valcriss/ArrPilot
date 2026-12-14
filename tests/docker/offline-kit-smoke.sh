@@ -423,6 +423,38 @@ kit "$restore_project" exec -T --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 \
   server node --input-type=module < "$here/probe.mjs"
 kit "$restore_project" stop server >/dev/null
 test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$restored")" = 0:false
+review_monitoring_rule() {
+  docker run --rm --pull=never --network none --user 10001:10001 --read-only --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --mount "type=volume,source=${restore_project}_fixture-data,target=/var/lib/arrpilot" \
+    --entrypoint node "$init_image" /workspace/packages/database/tools/local-recovery-image.mjs \
+    review-monitoring-rule "$@"
+}
+review_before=$(source_database_fingerprint "$restore_project")
+review_result=$(review_monitoring_rule fixture-dated-rule)
+node -e '
+  const assert = require("node:assert/strict");
+  const report = JSON.parse(process.argv[1]);
+  assert.deepEqual(report, {
+    status: "suspended",
+    reason: "restored",
+    dueAt: "1970-01-01T00:00:02.000Z",
+    initialMonitored: false,
+    desiredMonitored: true,
+    creator: "active",
+    source: "disabled",
+    localGrant: "not-recorded",
+    externalState: "not-checked",
+    mode: "read-only"
+  });
+' "$review_result"
+review_code=0
+missing_rule=$(review_monitoring_rule fixture-absent-rule) || review_code=$?
+test "$review_code" = 4
+test "$missing_rule" = '{"status":"not-found","mode":"read-only"}'
+expect_rejected RECOVERY_MONITORING_RULE_ID review_monitoring_rule '../fixture-dated-rule'
+test "$(source_database_fingerprint "$restore_project")" = "$review_before"
+echo "Offline review explained the suspended rule without changing the restored database."
 recovery_source "$restore_project" restored-wrong-key-login "${wrong_key_flags[@]}"
 catalogue_proof=$(recovery_source "$restore_project" restored-fresh-login "${key_flags[@]}")
 test "$catalogue_proof" = "Restored catalogue: fresh 2FA, matching Web/MCP reads, no old access or ungranted source."
