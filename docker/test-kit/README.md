@@ -195,6 +195,20 @@ d’installation incompatible est signalée séparément. Un résultat
 `verified` ne prouve ni le démarrage du serveur ni l’état de l’installation.
 Aucune restauration ni planification n’est lancée.
 
+### Répéter un transfert vers un volume distinct
+
+Le test Docker démarre et contrôle la source fictive, puis vérifie son
+arrêt propre avant d’exporter l’archive chiffrée choisie vers un autre
+volume. Il compare les empreintes des deux copies et diagnostique celle
+de destination en lecture seule. La cible démarre uniquement après
+restauration de cette copie et sans redémarrer la source. Une ancienne
+session reste inutilisable et les droits des sources doivent être
+réattribués explicitement après la nouvelle connexion 2FA.
+
+Cette répétition utilise des volumes distincts sur un seul moteur
+Docker. Elle ne prouve ni un transfert entre hôtes ni la coordination
+d’ordonnanceurs réels.
+
 ### Vérifier l’image de retour en recette
 
 La CI reconstruit une image précédente depuis un commit Git exact et

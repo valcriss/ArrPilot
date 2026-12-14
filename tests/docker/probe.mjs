@@ -94,10 +94,18 @@ if (process.env.ARRPILOT_SMOKE_SET_PREFERENCE === "1") {
             .get().count,
           1,
         );
+        const recoverySource =
+          process.env.ARRPILOT_SMOKE_EXPECT_RECOVERY_SOURCE === "1";
         assert.equal(
           db.prepare("SELECT count(*) AS count FROM web_sessions").get().count,
-          afterKitRead || afterPrivateLogin ? 1 : 0,
+          afterKitRead || afterPrivateLogin || recoverySource ? 1 : 0,
         );
+        if (recoverySource) {
+          assert.equal(
+            db.prepare("SELECT id FROM web_sessions").get().id,
+            "fixture-old-session",
+          );
+        }
         if (afterKitRead) {
           assert.deepEqual(
             db

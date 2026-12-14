@@ -194,11 +194,12 @@ rollback_project="${project}rollback"
 recovery_projects=("$source_project" "$restore_project")
 if [[ -n "$previous_image" ]]; then recovery_projects+=("$rollback_project"); fi
 archive_volume="$project-archive"
+transferred_volume="$project-transferred-archive"
 key_volume="$project-installation-key"
 archive_key_volume="$project-archive-key"
 wrong_key_volume="$project-wrong-key"
 wrong_archive_key_volume="$project-wrong-archive-key"
-recovery_volumes=("$archive_volume" "$key_volume" "$archive_key_volume" "$wrong_key_volume" "$wrong_archive_key_volume")
+recovery_volumes=("$archive_volume" "$transferred_volume" "$key_volume" "$archive_key_volume" "$wrong_key_volume" "$wrong_archive_key_volume")
 for target in "${recovery_projects[@]}"; do
   test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$target")"
   test -z "$(docker volume ls --filter "name=^${target}_fixture-data$" --format '{{.Name}}')"
@@ -276,6 +277,21 @@ kit "$source_project" run --rm -T --no-deps --pull never \
   --entrypoint node server --input-type=module < "$here/probe.mjs"
 recovery_source "$source_project" seed
 recovery_source "$source_project" source
+kit "$source_project" up -d --no-build --pull never --no-deps server >/dev/null
+source_container=$(kit "$source_project" ps -q server)
+test -n "$source_container"
+test "$(docker inspect --format '{{.State.Running}}:{{.Image}}:{{.HostConfig.NetworkMode}}:{{len .HostConfig.PortBindings}}' "$source_container")" = "true:$server_image:none:0"
+test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/arrpilot"}}{{.Name}}{{end}}{{end}}' "$source_container")" = "${source_project}_fixture-data"
+kit "$source_project" exec -T --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 \
+  --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 \
+  --env ARRPILOT_SMOKE_EXPECT_RECOVERY_SOURCE=1 --workdir /app/apps/server \
+  server node --input-type=module < "$here/probe.mjs"
+kit "$source_project" stop server >/dev/null
+assert_source_stopped() {
+  test "$(docker inspect --format '{{.State.Running}}:{{.State.ExitCode}}:{{.State.OOMKilled}}' "$source_container")" = "false:0:false"
+  test -z "$(kit "$source_project" ps -q server)"
+}
+assert_source_stopped
 seed_key key "$key_volume"
 seed_key wrong-key "$wrong_key_volume"
 seed_key archive-key "$archive_key_volume"
@@ -288,8 +304,9 @@ expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: backup-encrypted' recover_r
 backup_id=$(recover_run "$source_project" "${sealed_flags[@]}" backup-rehearsal backup-encrypted)
 [[ "$backup_id" =~ ^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.arrpilot\.enc$ ]]
 archive_fingerprint() {
+  local volume=${1:-$archive_volume}
   docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" \
+    --mount "type=volume,source=$volume,target=/var/lib/arrpilot-archive,readonly" \
     --entrypoint node "$ARRPILOT_LOCAL_INIT_IMAGE" -e '
       const { createHash } = require("node:crypto");
       const { readFileSync, readdirSync } = require("node:fs");
@@ -374,14 +391,32 @@ expect_rejected RECOVERY_KEY_INCOMPATIBLE recover_run "$restore_project" \
 assert_no_destination
 expect_rejected RECOVERY_TARGET_EXISTS recover_run "$source_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
-test "$(recover_run "$restore_project" "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id")" = restored
+export_copy() {
+  docker run --rm --pull=never --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+    --mount "type=volume,source=$archive_volume,target=/var/lib/arrpilot-archive,readonly" \
+    --mount "type=volume,source=$transferred_volume,target=/var/lib/arrpilot-transfer" \
+    "$@" --entrypoint node "$init_image" /workspace/packages/database/tools/local-recovery-image.mjs \
+    export-encrypted "$backup_id"
+}
+assert_source_stopped
+expect_rejected RECOVERY_SEALED_INTEGRITY export_copy "${wrong_sealed_flags[@]}"
+test "$(export_copy "${sealed_flags[@]}")" = exported
+expect_rejected RECOVERY_TARGET_EXISTS export_copy "${sealed_flags[@]}"
+test "$(archive_fingerprint "$transferred_volume")" = "$before"
+archive_volume="$transferred_volume" doctor_json 0 verified fresh "${sealed_flags[@]}" "${key_flags[@]}" \
+  doctor-recovery doctor-encrypted "$backup_id"
+test "$(archive_volume="$transferred_volume" recover_run "$restore_project" "${sealed_flags[@]}" "${key_flags[@]}" \
+  restore-rehearsal restore-encrypted "$backup_id")" = restored
 expect_rejected RECOVERY_TARGET_EXISTS recover_run "$restore_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
 test "$(archive_fingerprint)" = "$before"
 recovery_source "$source_project" source
 recovery_source "$restore_project" restored
 
+assert_source_stopped
 kit "$restore_project" up -d --no-build --pull never --no-deps server >/dev/null
+assert_source_stopped
 restored=$(kit "$restore_project" ps -q server)
 test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.ReadonlyRootfs}}:{{len .HostConfig.PortBindings}}' "$restored")" = "$server_image:none:true:0"
 test -z "$(docker port "$restored")"
@@ -394,6 +429,9 @@ recovery_source "$restore_project" restored-wrong-key-login "${wrong_key_flags[@
 catalogue_proof=$(recovery_source "$restore_project" restored-fresh-login "${key_flags[@]}")
 test "$catalogue_proof" = "Restored catalogue: fresh 2FA, matching Web/MCP reads, no old access or ungranted source."
 echo "$catalogue_proof"
+test "$(archive_fingerprint "$transferred_volume")" = "$before"
+assert_source_stopped
+echo "Transfer rehearsal: stopped source, exact copy on a separate volume, restored target."
 if [[ -n "$previous_image" ]]; then
   source_volume="${source_project}_fixture-data"
   restored_volume="${restore_project}_fixture-data"
