@@ -1,3 +1,4 @@
+import { createDemoFilmReceipts } from "../dist/application/demo-film-receipts.js";
 import { createDemoEpisodeBatchReceipts } from "../dist/application/demo-episode-batch-receipts.js";
 import { reviewDemoEpisodeBatch } from "../dist/application/demo-episode-release-batch.js";
 import { performance } from "node:perf_hooks";
@@ -1970,16 +1971,28 @@ async function serveFixture({
       const { report, copy } = await observeFilmRelease(userId, input);
       return readReleasePageSnapshot(userId, report, input, copy);
     };
-    const reviewFilmRelease = (userId, input) => {
+    const filmReceipts = createDemoFilmReceipts();
+    const reviewFilmRelease = (
+      userId,
+      input,
+      stillSignedIn = async () => true,
+      record,
+    ) => {
       const revision = filmReviewRevision;
       const grantRevision = observerAccessRevision;
       const observedSnapshot = snapshot;
-      const observe = () =>
+      const current = () =>
         revision === filmReviewRevision &&
         observedSnapshot === snapshot &&
-        (userId !== observer.id || grantRevision === observerAccessRevision)
-          ? observeFilmRelease(userId, input)
-          : Promise.resolve({ report: null, copy: null });
+        (userId !== observer.id || grantRevision === observerAccessRevision);
+      const observe = async () => {
+        if (!current() || !(await stillSignedIn()))
+          return { report: null, copy: null };
+        const value = await observeFilmRelease(userId, input);
+        return current() && (await stillSignedIn()) && current()
+          ? value
+          : { report: null, copy: null };
+      };
       return readReleasePageSnapshot.review(
         userId,
         input,
@@ -2007,7 +2020,47 @@ async function serveFixture({
             "history-unavailable"
           );
         },
+        (target, copy, capturedAt, evidence) => {
+          if (record && current() && evidence === "clear")
+            record({
+              target,
+              fileId: copy.fileId,
+              digest: createHash("sha256")
+                .update(JSON.stringify([copy, capturedAt, revision, evidence]))
+                .digest("hex"),
+            });
+        },
       );
+    };
+    const filmProof = (userId, stillSignedIn) => async (input) => {
+      let proof = null;
+      await reviewFilmRelease(userId, input, stillSignedIn, (value) => {
+        proof = value;
+      });
+      return proof;
+    };
+    const filmAuthorize = (userId, stillSignedIn) => async (source) => {
+      const revision = observerAccessRevision;
+      if (!(await stillSignedIn())) return false;
+      const scope = await lease.readArrReadScope(userId);
+      return (
+        (await stillSignedIn()) &&
+        !!scope?.includes(source) &&
+        (userId !== observer.id || revision === observerAccessRevision)
+      );
+    };
+    const filmSimulation = {
+      prepare: (userId, input, stillSignedIn) =>
+        filmReceipts.prepare(userId, input, filmProof(userId, stillSignedIn)),
+      confirm: (userId, input, stillSignedIn) =>
+        filmReceipts.confirm(
+          userId,
+          input,
+          filmProof(userId, stillSignedIn),
+          filmAuthorize(userId, stillSignedIn),
+        ),
+      read: (userId, input, stillSignedIn = async () => true) =>
+        filmReceipts.read(userId, input, filmAuthorize(userId, stillSignedIn)),
     };
     const readSeriesSettings = createDemoSeriesSettings(
       access.libraryFor,
@@ -2042,6 +2095,8 @@ async function serveFixture({
               ? {
                   reviewFilmRelease: (input) =>
                     reviewFilmRelease(userId, input),
+                  readFilmReceipt: (input) =>
+                    filmSimulation.read(userId, input),
                 }
               : {}),
             ...(episodeCandidates
@@ -2242,7 +2297,9 @@ async function serveFixture({
       readSeriesEpisodes: access.seriesEpisodesFor,
       readMissingFilms,
       readMissingEpisodes,
-      ...(compareCopies ? { readReleasePage, reviewFilmRelease } : {}),
+      ...(compareCopies
+        ? { readReleasePage, reviewFilmRelease, filmSimulation }
+        : {}),
       ...(episodeCandidates
         ? {
             readEpisodeReleasePage,

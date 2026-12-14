@@ -112,6 +112,12 @@ import {
 } from "../application/demo-release-pages.js";
 import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
 import {
+  demoFilmReceiptInput,
+  demoFilmReceiptSchema,
+  type DemoFilmReceipt,
+  type DemoFilmReceiptInput,
+} from "../application/demo-film-receipts.js";
+import {
   demoFilmReviewInput,
   demoReleasePageInput,
 } from "./demo-release-page-schema.js";
@@ -1131,6 +1137,7 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readFilmReceipt?: (input: DemoFilmReceiptInput) => Promise<DemoFilmReceipt>;
     reviewFilmRelease?: (input: DemoFilmReviewInput) => Promise<DemoFilmReview>;
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
     readEpisodeReleaseFollowup?: (
@@ -1874,6 +1881,29 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
+    const readFilmReceipt = fixtureCapabilities?.readFilmReceipt;
+    if (readFilmReceipt)
+      server.registerTool(
+        "read_demo_film_release_receipt",
+        {
+          description:
+            "Retrieve an existing fictional Radarr confirmation for this account and request ID. Never creates a receipt or starts a transfer.",
+          inputSchema: demoFilmReceiptInput,
+          outputSchema: demoFilmReceiptSchema,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readFilmReceipt(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
     const reviewFilmRelease = fixtureCapabilities?.reviewFilmRelease;
     if (reviewFilmRelease)
       server.registerTool(

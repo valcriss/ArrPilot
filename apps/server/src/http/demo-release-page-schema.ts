@@ -18,9 +18,4 @@ export const demoReleasePageInput = z.strictObject({
   sessionId: z.string().regex(demoReleaseSessionPattern).optional(),
 });
 
-export const demoFilmReviewInput = z.strictObject({
-  source: z.string().regex(demoSourceIdPattern),
-  filmId: z.int().positive(),
-  sessionId: z.string().regex(demoReleaseSessionPattern),
-  reviewRef: z.string().regex(demoReleaseSessionPattern),
-});
+export { demoFilmReviewInput } from "../application/demo-release-pages.js";

@@ -1287,3 +1287,115 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     await new Promise<void>((done) => server.close(() => done()));
   }
 });
+
+test("film simulation Web routes enforce origin, exact inputs and a live session on every step", async () => {
+  let active = true;
+  let revoke = false;
+  const prepare = vi.fn(
+    async () =>
+      ({ status: "prepared", confirmationRef: "c".repeat(32) }) as const,
+  );
+  const confirm = vi.fn(
+    async (
+      _user: string,
+      _input: unknown,
+      signedIn: () => Promise<boolean>,
+    ) => {
+      if (revoke) active = false;
+      expect(await signedIn()).toBe(!revoke);
+      return { status: "unavailable" } as const;
+    },
+  );
+  const read = vi.fn(async () => ({ status: "unavailable" }) as const);
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void routes(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const where = server.address();
+    if (where === null || typeof where === "string")
+      throw Error("No local socket");
+    const origin = "http://127.0.0.1:" + where.port;
+    routes = createLocalWebLoginRoutes({
+      port: where.port,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => undefined,
+      },
+      resolveSession: async (token) =>
+        active && token === session ? { userId: "owner" } : null,
+      filmSimulation: { prepare, confirm, read },
+    });
+    const path = origin + "/api/v1/demo/film-release-";
+    const selection = {
+      source: "radarr-main",
+      filmId: 38,
+      sessionId: "a".repeat(32),
+      reviewRef: "b".repeat(32),
+    };
+    const requestId = "9a7cb441-1795-486d-9ec6-f7d63aa14a79";
+    const command = {
+      ...selection,
+      confirmed: true,
+      requestId,
+      confirmationRef: "c".repeat(32),
+    };
+    const cookie = "arrpilot-dev-session=" + session;
+    const send = (route: string, value: unknown, headers: HeadersInit = {}) =>
+      fetch(path + route, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          cookie,
+          ...headers,
+        },
+        body: JSON.stringify(value),
+      });
+    expect((await fetch(path + "prepare")).status).toBe(404);
+    expect(
+      (
+        await send("prepare", selection, {
+          origin: "http://other.example.test",
+        })
+      ).status,
+    ).toBe(403);
+    expect((await send("prepare", selection, { cookie: "" })).status).toBe(401);
+    active = false;
+    expect((await send("prepare", selection)).status).toBe(401);
+    active = true;
+    expect((await send("prepare", { ...selection, extra: true })).status).toBe(
+      400,
+    );
+    expect(
+      (await send("confirm", { ...command, confirmed: false })).status,
+    ).toBe(400);
+    expect((await send("receipt", command)).status).toBe(400);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(await (await send("prepare", selection)).json()).toMatchObject({
+      status: "prepared",
+    });
+    expect(await (await send("confirm", command)).json()).toEqual({
+      status: "unavailable",
+    });
+    expect(await (await send("receipt", { requestId })).json()).toEqual({
+      status: "unavailable",
+    });
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      "owner",
+      { requestId },
+      expect.any(Function),
+    );
+    revoke = true;
+    expect((await send("confirm", command)).status).toBe(401);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+});

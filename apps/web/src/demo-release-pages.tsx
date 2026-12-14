@@ -6,6 +6,7 @@ import {
   demoReleaseSessionPattern,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
+import { DemoFilmSimulation } from "./demo-film-simulation";
 import type { Copy } from "./i18n";
 
 type Page = {
@@ -236,6 +237,19 @@ export function DemoReleasePages({
             <p role="status">
               {t(`demoFilmReview-${review}`)} {t("demoFilmReviewReadOnly")}
             </p>
+          )}
+          {review === "clear" && result.reviewRef !== undefined && (
+            <DemoFilmSimulation
+              key={result.reviewRef}
+              t={t}
+              candidateId={result.id}
+              choice={{
+                source,
+                filmId,
+                sessionId: result.sessionId,
+                reviewRef: result.reviewRef,
+              }}
+            />
           )}
         </>
       )}
