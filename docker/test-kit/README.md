@@ -164,6 +164,20 @@ autorisation la masque de nouveau sur les deux surfaces. Ce scénario ne
 publie aucun endpoint et ne configure aucune instance réelle. La CI teste
 aussi une mauvaise clé et une destination déjà occupée. Le kit ne planifie ni rotation, ni sauvegarde, ni restauration.
 
+### Vérifier l’image de retour en recette
+
+La CI reconstruit une image précédente depuis un commit Git exact et
+vérifie son identifiant Docker avant usage. Elle démarre cette image sur
+un **troisième volume de recette**, restauré depuis la même archive
+vérifiée. Elle teste aussi le refus d’un schéma incompatible, uniquement
+sur une copie temporaire. Ni le volume de départ ni le volume ayant
+servi au scénario courant ne sont montés dans l’image précédente.
+
+Cela prouve un retour d’image sur un schéma compatible, pas un retour
+vers un schéma antérieur ni un retour arrière de production. Une
+restauration qui ne correspond pas au schéma de l’image choisie doit
+rester bloquée.
+
 ## Arrêter ou supprimer l’essai
 
 `stop` garde le volume. Pour terminer, la commande suivante supprime les
