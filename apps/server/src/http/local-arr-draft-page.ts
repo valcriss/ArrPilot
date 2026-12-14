@@ -164,6 +164,48 @@ const seriesRehearsalCopy = {
   },
 };
 
+const filmRehearsalCopy = {
+  fr: {
+    title: "Catalogue de films seuls de recette",
+    empty: "Aucun film seul enregistré en recette.",
+    refresh: "Relire les films seuls de recette",
+    review: "Vérifier l’inscription du film en recette",
+    confirm: "Confirmer l’inscription de ce film en recette",
+    record: "Inscrire le film en recette",
+    recorded: "Film inscrit en recette. Radarr n’a pas été modifié.",
+    unknown:
+      "Pas de réponse confirmée pour le film. Tu peux renvoyer le même choix.",
+    retry: "Vérifier cette inscription de film",
+    duplicate: "Ce film est déjà inscrit en recette.",
+    stale:
+      "Le choix ou la destination a changé. Vérifie de nouveau le parcours.",
+    notReady: "Impossible de vérifier le film ou la destination.",
+    monitored: "Surveillance souhaitée (non appliquée)",
+    unmonitored: "Sans surveillance",
+    searchYes: "Recherche souhaitée (non lancée)",
+    searchNo: "Sans recherche initiale",
+  },
+  en: {
+    title: "Individual film rehearsal catalogue",
+    empty: "No individual film recorded in rehearsal.",
+    refresh: "Reload individual films in rehearsal",
+    review: "Review film registration in rehearsal",
+    confirm: "Confirm this film registration in rehearsal",
+    record: "Record film in rehearsal",
+    recorded: "Film recorded in rehearsal. Radarr was not changed.",
+    unknown:
+      "No confirmed response for the film. You can resend the same selection.",
+    retry: "Check this film registration",
+    duplicate: "This film is already recorded in rehearsal.",
+    stale: "The selection or destination changed. Review it again.",
+    notReady: "Could not verify the film or destination.",
+    monitored: "Monitoring requested (not applied)",
+    unmonitored: "No monitoring",
+    searchYes: "Search requested (not started)",
+    searchNo: "No initial search",
+  },
+};
+
 const seriesBatchCopy = {
   fr: {
     review: "Vérifier le lot de séries de recette",
@@ -1546,7 +1588,7 @@ function makeFixtureAdditionBatch(disposable = false, seriesEnabled = false) {
   return { add, invalidate, addLabel: copy.add };
 }
 
-function attachPrivateCatalogueSearch(selection, source, copy, request, getDestination, locale, discover = false) {
+function attachPrivateCatalogueSearch(selection, source, copy, request, getDestination, locale, discover = false, filmEnabled = false) {
   const cat = {
     ...${JSON.stringify(privateCatalogueCopy)}[locale],
     ...(discover ? ${JSON.stringify(disposableTitleCopy)}[locale] : {}),
@@ -1612,15 +1654,21 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   let checkRevision = 0;
   let detailRevision = 0;
   const clearDetail = () => { detailRevision++; detailPanel?.replaceChildren(); };
-  const rehearsedSeries = discover && source.kind === "sonarr"
+  const singleFilm = discover && filmEnabled && source.kind === "radarr";
+  const mediaKind = singleFilm ? "film" : "series";
+  const rehearsedSeries = discover && (singleFilm || source.kind === "sonarr")
     ? document.createElement("section") : null;
   const seriesAction = rehearsedSeries ? document.createElement("div") : null;
-  const seriesCopy = ${JSON.stringify(seriesRehearsalCopy)}[locale];
+  const seriesCopy = (singleFilm ? ${JSON.stringify(filmRehearsalCopy)} : ${JSON.stringify(seriesRehearsalCopy)})[locale];
   rehearsedSeries?.setAttribute("aria-label", seriesCopy.title);
   let seriesAvailable = false;
   let seriesReadRevision = 0;
   let seriesRecording = false;
   function showSeries(row) {
+    if (singleFilm) return row.title + " · TMDB " + row.tmdbId + " · " +
+      row.profile.name + " · " + row.folder.path + " · " +
+      (row.monitored ? seriesCopy.monitored : seriesCopy.unmonitored) + " · " +
+      (row.initialSearch ? seriesCopy.searchYes : seriesCopy.searchNo);
     return row.title + " · TVDB " + row.tvdbId + " · " +
       row.profile.name + " · " + row.folder.path + " · " +
       seriesCopy[row.selection] + " : " + row.seasons.join(", ") + " · " +
@@ -1631,10 +1679,12 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     if (!rehearsedSeries) return;
     const generation = ++seriesReadRevision;
     try {
-      const response = await request("seriesRehearsalRead", source);
+      const response = singleFilm
+        ? await request("filmRehearsal", { stage: "read", source })
+        : await request("seriesRehearsalRead", source);
       const report = response.ok ? await response.json() : null;
       if (!rehearsedSeries.isConnected || generation !== seriesReadRevision) return;
-      if (report?.state !== "series-catalogue") throw new Error();
+      if (report?.state !== (mediaKind + "-catalogue")) throw new Error();
       const heading = document.createElement("h4");
       heading.textContent = seriesCopy.title;
       const refresh = document.createElement("button");
@@ -1660,17 +1710,18 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     }
   }
   function showSeriesReview(input, generation) {
-    if (!seriesAvailable || !seriesAction || !input.intent?.seasons ||
-        !["all", "latest"].includes(input.intent.seasons.mode)) return;
+    if (!seriesAvailable || !seriesAction || (singleFilm
+          ? input.intent?.kind !== "radarr"
+          : !["all", "latest"].includes(input.intent?.seasons?.mode))) return;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = seriesCopy.review;
     const active = () => seriesAction.isConnected && generation === checkRevision;
-    const describe = (result) => result?.state === "series-duplicate" ? seriesCopy.duplicate
-      : result?.state === "series-stale" ? seriesCopy.stale : seriesCopy.notReady;
+    const describe = (result) => result?.state === (mediaKind + "-duplicate") ? seriesCopy.duplicate
+      : result?.state === (mediaKind + "-stale") ? seriesCopy.stale : seriesCopy.notReady;
     async function perform(command) {
       try {
-        const response = await request("seriesRehearsal", { ...command, selection: input });
+        const response = await request(singleFilm ? "filmRehearsal" : "seriesRehearsal", { ...command, selection: input });
         return response.ok ? await response.json() : null;
       } catch {
         return null;
@@ -1683,7 +1734,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
       if (!active()) return;
       const summary = document.createElement("p");
       summary.setAttribute("role", "status");
-      if (observed?.state !== "series-review") {
+      if (observed?.state !== (mediaKind + "-review")) {
         summary.textContent = describe(observed);
         seriesAction.replaceChildren(summary);
         return;
@@ -1703,15 +1754,15 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
         seriesRecording = confirm.disabled = record.disabled = true;
         const result = await perform({ stage: "record", confirmed: true, proof: observed.proof });
         seriesRecording = false;
-        if (result?.state === "series-recorded") void loadRehearsedSeries();
+        if (result?.state === (mediaKind + "-recorded")) void loadRehearsedSeries();
         if (!active()) return;
-        if (result === null || result.state === "series-unavailable") {
+        if (result === null || result.state === (mediaKind + "-unavailable")) {
           summary.textContent = seriesCopy.unknown;
           record.textContent = seriesCopy.retry;
           record.disabled = false;
           return;
         }
-        summary.textContent = result?.state === "series-recorded"
+        summary.textContent = result?.state === (mediaKind + "-recorded")
           ? seriesCopy.recorded : describe(result);
         seriesAction.replaceChildren(summary);
       });
@@ -2429,7 +2480,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
         (source.kind === "sonarr" ? " " + (media.seasons === null ? cat.unseen :
           media.seasons.length ? cat.seasons + media.seasons.join(", ") : cat.noSeasons) : "") +
         (intent && report.intent ? " " + intent.describe(report.intent) : "");
-      if (report.intent?.state === "described" && report.intent.numbers?.length)
+      if (report.intent?.state === "described" && (singleFilm || report.intent.numbers?.length))
         showSeriesReview(input, previewRevision);
     } catch {
       if (previewRevision === checkRevision) check.textContent = cat.unavailable;
@@ -2458,7 +2509,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   sync();
 }
 
-function attachFixtureReferences(row, path, additionAvailable, privateSource, disposableTitleDiscovery = false) {
+function attachFixtureReferences(row, path, additionAvailable, privateSource, disposableTitleDiscovery = false, filmEnabled = false) {
   const locale = fixtureLocale();
   const copy = ${JSON.stringify(referenceCopy)}[locale];
   const panel = document.createElement("section");
@@ -2730,7 +2781,7 @@ function attachFixtureReferences(row, path, additionAvailable, privateSource, di
       );
       if (privateSource && disposableTitleDiscovery) attachPrivateCatalogueSearch(
         selection, { source: report.source, kind: report.kind }, copy, privateRequest,
-        () => profile.value && folder.value ? selectChoice(false) : null, locale, true,
+        () => profile.value && folder.value ? selectChoice(false) : null, locale, true, filmEnabled,
       );
       syncButtons();
       results.append(selection);
@@ -2880,7 +2931,7 @@ async function load() {
     }
     if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) attachPrivateRead(row, item);
     if (payload.privateAdditionAvailable && item.baseUrl && item.hasApiKey)
-      attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item, payload.disposableTitleDiscoveryAvailable);
+      attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item, payload.disposableTitleDiscoveryAvailable, payload.filmRehearsalAvailable === true);
     if (payload.canRename) attachDraftEdit(row, item);
     if (payload.canChangeAddress) attachDraftEdit(row, item, true);
     if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);

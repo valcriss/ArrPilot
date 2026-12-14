@@ -6,9 +6,11 @@ export const fixtureRehearsedFilm = z.strictObject({
   tmdbId: z.int().positive().max(2_147_483_647),
   title: z.string().trim().min(1).max(160),
   year: z.int().min(1800).max(9999).nullable(),
-  collectionId: z.int().positive().max(2_147_483_647),
+  collectionId: z.int().positive().max(2_147_483_647).nullable(),
   profile: fixtureDestinationChoiceSchema.shape.profile,
   folder: fixtureDestinationChoiceSchema.shape.folder,
+  monitored: z.boolean().optional(),
+  initialSearch: z.boolean().optional(),
 });
 
 export const fixtureRehearsedSeries = fixtureRehearsedFilm

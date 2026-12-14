@@ -165,6 +165,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
           privateAdditionAvailable: true,
           disposableTitleDiscoveryAvailable: true,
           seriesBatchRehearsalAvailable: true,
+          filmRehearsalAvailable: true,
         },
       });
     });
@@ -201,6 +202,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let rehearsalFilms = [];
     let rehearsedSeries = [];
     let committedSeriesCommand;
+    let singleFilmCommand;
+    let singleFilmRows = [];
     let committedMovieCollection;
     const batchSeriesAttempts = [];
     const intendedSeries = {
@@ -224,6 +227,42 @@ test("the private setup saves disabled drafts after two factors and never reveal
         await route.fulfill({
           json: { state: "series-catalogue", rows: rehearsedSeries },
         });
+        return;
+      }
+      if (body.kind === "filmRehearsal") {
+        if (body.input.stage === "read") {
+          await route.fulfill({
+            json: { state: "film-catalogue", rows: singleFilmRows },
+          });
+          return;
+        }
+        expect(body.input.selection.selected).toEqual(testMovie);
+        expect(body.input.selection.intent.kind).toBe("radarr");
+        const row = {
+          tmdbId: testMovie.id,
+          title: testMovie.title,
+          year: testMovie.year,
+          collectionId: null,
+          profile: body.input.selection.profile,
+          folder: body.input.selection.folder,
+          monitored: true,
+          initialSearch: false,
+        };
+        if (body.input.stage === "review") {
+          await route.fulfill({
+            json: { state: "film-review", row, proof: "a".repeat(64) },
+          });
+          return;
+        }
+        expect(body.input.confirmed).toBe(true);
+        if (!singleFilmCommand) {
+          singleFilmCommand = body.input;
+          singleFilmRows = [row];
+          await route.abort("connectionreset");
+          return;
+        }
+        expect(body.input).toEqual(singleFilmCommand);
+        await route.fulfill({ json: { state: "film-recorded", row } });
         return;
       }
       if (body.kind === "seriesBatchRehearsal") {
@@ -676,6 +715,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
         return;
       }
       if (body.kind === "titlePreview") {
+        if (body.input.kind === "radarr") {
+          expect(body.input.selected).toEqual(testMovie);
+          await route.fulfill({
+            json: {
+              state: "selected",
+              candidate: testMovie,
+              registration: { state: "not-observed" },
+              intent: {
+                state: "described",
+                kind: "radarr",
+                intent: {
+                  mode: "manual-later",
+                  monitored: true,
+                  initialSearch: false,
+                },
+              },
+              destination: {
+                profile: { state: "confirmed" },
+                folder: { state: "confirmed" },
+              },
+            },
+          });
+          return;
+        }
+
         expect(body.input.searchId).toBe(
           "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
         );
@@ -1072,6 +1136,43 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await movieDiscovery
       .getByRole("combobox", { name: "Titre de test trouvé" })
       .selectOption({ label: "Balises, le film (2026) · TMDB 913" });
+    await movieDiscovery
+      .getByRole("combobox", { name: "Mode de surveillance (facultatif)" })
+      .selectOption("manual-later");
+    await movieDiscovery
+      .getByRole("button", { name: "Prévisualiser ce titre" })
+      .click();
+    await movieDiscovery
+      .getByRole("button", {
+        name: "Vérifier l’inscription du film en recette",
+      })
+      .click();
+    const saveFilm = movieDiscovery.getByRole("button", {
+      name: "Inscrire le film en recette",
+    });
+    await expect(saveFilm).toBeDisabled();
+    await movieDiscovery
+      .getByRole("checkbox", {
+        name: "Confirmer l’inscription de ce film en recette",
+      })
+      .check();
+    await saveFilm.click();
+    await expect(
+      movieDiscovery.getByText(/Pas de réponse confirmée pour le film/u),
+    ).toBeVisible();
+    await movieDiscovery
+      .getByRole("button", { name: "Vérifier cette inscription de film" })
+      .click();
+    await expect(
+      movieDiscovery.getByText(
+        "Film inscrit en recette. Radarr n’a pas été modifié.",
+      ),
+    ).toBeVisible();
+    await expect(
+      movieDiscovery
+        .getByRole("region", { name: "Catalogue de films seuls de recette" })
+        .getByRole("listitem"),
+    ).toHaveCount(1);
     await movieDiscovery
       .getByRole("button", { name: "Voir la fiche du titre" })
       .click();
