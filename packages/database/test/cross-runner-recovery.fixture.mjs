@@ -93,7 +93,50 @@ async function produce(transport, scratch) {
   );
 }
 
-async function consume(transport, scratch) {
+async function bootRecoveredFoundation(databaseFile) {
+  const { buildApp } = await import("../../../apps/server/dist/app.js");
+  // Start and stop twice: a second verified startup proves the first released
+  // its SQLite lease. This is the packaged server composition, not the
+  // private recipe or a production readiness claim.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let checked;
+    const app = buildApp({
+      databaseFile,
+      onDatabaseCheck(result) {
+        checked = result;
+      },
+    });
+    try {
+      const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+      assert.equal(checked?.status, "verified");
+      assert.equal(checked?.settings.timeZone, "Europe/Paris");
+      const get = (path) =>
+        globalThis.fetch(origin + path, {
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(3000),
+        });
+      const live = await get("/health/live");
+      assert.equal(live.status, 200);
+      assert.deepEqual(await live.json(), { status: "ok" });
+      for (const [path, status] of [
+        ["/health/ready", 503],
+        ["/api/v1/setup/administrator", 404],
+        ["/mcp", 404],
+      ]) {
+        const response = await get(path);
+        assert.equal(response.status, status);
+        await response.body?.cancel();
+      }
+    } finally {
+      await app.close();
+    }
+  }
+  console.log(
+    "Restored server started and stopped twice on loopback; SQLite lease released and setup/MCP not exposed.",
+  );
+}
+
+async function consume(transport, scratch, boot = false) {
   assert.deepEqual((await readdir(transport)).sort(), [archive, receipt]);
   const receiptInfo = await lstat(join(transport, receipt));
   const archiveInfo = await lstat(join(transport, archive));
@@ -137,6 +180,7 @@ async function consume(transport, scratch) {
     key,
     vault,
   );
+  if (boot) await bootRecoveredFoundation(destination);
   const db = new DatabaseSync(destination, { readOnly: true });
   try {
     assert.equal(
@@ -171,7 +215,7 @@ async function consume(transport, scratch) {
 
 const [phase, argument, ...extra] = process.argv.slice(2);
 assert.ok(
-  (phase === "produce" || phase === "consume") &&
+  ["produce", "consume", "consume-and-boot"].includes(phase) &&
     argument &&
     extra.length === 0,
 );
@@ -180,7 +224,9 @@ const memory = await realpath("/dev/shm");
 assert.equal((await statfs(memory, { bigint: true })).type, 0x01021994n);
 const scratch = await mkdtemp(join(memory, "arrpilot-cross-runner-recipe-"));
 try {
-  await (phase === "produce" ? produce : consume)(transport, scratch);
+  await (phase === "produce"
+    ? produce(transport, scratch)
+    : consume(transport, scratch, phase === "consume-and-boot"));
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }
