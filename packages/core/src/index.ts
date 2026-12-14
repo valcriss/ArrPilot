@@ -163,6 +163,7 @@ export {
 
 export {
   demoReleasePagePath,
+  demoFilmReleaseReviewPath,
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
   demoEpisodeReviewBlockReasons,

@@ -13,6 +13,7 @@ import {
   createLocalArrHealthFixture,
   createLocalArrQueueFixture,
   createLocalSonarrHistoryFixture,
+  createLocalRadarrHistoryFixture,
   createLocalSonarrFollowupFixture,
   createLocalArrReadFixture,
   createLocalRadarrMovieFileFixture,
@@ -38,6 +39,10 @@ import {
   projectDemoEpisodeFollowup,
   unknownDemoEpisodeFollowup,
 } from "../dist/application/demo-episode-followup.js";
+import {
+  demoFilmHistoryPath,
+  projectDemoFilmHistory,
+} from "../dist/application/demo-film-history.js";
 import { projectDemoRadarrCollections } from "../dist/application/demo-radarr-collections.js";
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
@@ -90,7 +95,7 @@ async function readLocalFixture(
 // supplied by the browser/MCP. No queue URL or transfer identifier escapes.
 export async function readDemoFixtureQueue(
   source,
-  { unavailable = false, incomplete = false, activeEpisode } = {},
+  { unavailable = false, incomplete = false, activeEpisode, activeFilm } = {},
 ) {
   const records =
     source.id === "radarr-west"
@@ -113,6 +118,8 @@ export async function readDemoFixtureQueue(
             },
           ]
         : [];
+  if (activeFilm && source.kind === "radarr")
+    records.push({ id: 504, movieId: activeFilm, status: "downloading" });
   if (activeEpisode && source.kind === "sonarr") {
     records.push({
       id: 503,
@@ -136,6 +143,54 @@ export async function readDemoFixtureQueue(
       createLocalArrQueueFixture(
         source.kind === "sonarr" ? "Sonarr" : "Radarr",
         (value) => projectDemoArrQueue(source.kind, value),
+        { ...options, timeoutMs: 500 },
+      ),
+  ).catch(() => undefined);
+}
+
+export function readDemoFixtureFilmHistory(target, mode) {
+  const { source } = target;
+  const records = [
+    {
+      source,
+      id: 1,
+      filmId: 31,
+      tmdbId: 900031,
+      candidateId: "candidate-2",
+      at: "2026-12-13T04:00:00.000Z",
+      event: "imported",
+    },
+  ];
+  if (
+    ["requested", "imported", "failed"].includes(mode) &&
+    source === "radarr-main"
+  )
+    records.push({
+      source,
+      id: 2,
+      filmId: 38,
+      tmdbId: 900078,
+      candidateId: "candidate-2",
+      at: "2026-12-13T08:30:00.000Z",
+      event: mode,
+    });
+  return readLocalFixture(
+    "/" + source,
+    demoFilmHistoryPath,
+    mode === "history-unavailable"
+      ? null
+      : {
+          source,
+          ...demoHistoryWindow,
+          page: 1,
+          pageSize: 25,
+          totalRecords:
+            records.length + (mode === "history-incomplete" ? 1 : 0),
+          records,
+        },
+    (options) =>
+      createLocalRadarrHistoryFixture(
+        (value) => projectDemoFilmHistory(target, value),
         { ...options, timeoutMs: 500 },
       ),
   ).catch(() => undefined);
@@ -765,7 +820,12 @@ export async function readDemoFixtureSnapshot({
           (options) =>
             createLocalRadarrMovieFileFixture(
               id,
-              (value) => projectDemoRadarrFile(id, value),
+              (value) => {
+                const facts = projectDemoRadarrFile(id, value);
+                return facts === null
+                  ? null
+                  : { ...facts, fixtureFileId: value[0].id };
+              },
               { ...options, timeoutMs: 500 },
             ),
         ).catch(() => undefined);
@@ -788,6 +848,7 @@ export async function readDemoFixtureSnapshot({
           ...copy,
           ...(declaredResolution === undefined ? {} : { declaredResolution }),
           declaredFormatScore: file?.customFormatScore ?? null,
+          fixtureFileId: file?.fixtureFileId,
           ...(compareCopies &&
           ((copy.source === "radarr-main" && copy.media.id === 38) ||
             (copy.source === "radarr-west" && copy.media.id === 78))

@@ -2,6 +2,7 @@ import {
   demoCandidateDecisions,
   demoCandidateId,
   demoReleasePagePath,
+  demoFilmReleaseReviewPath,
   demoReleaseSessionPattern,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
@@ -12,8 +13,20 @@ type Page = {
   number: number;
   hasNext: boolean;
   id: string;
+  reviewRef?: string;
   decision: (typeof demoCandidateDecisions)[number];
 };
+
+const observations = [
+  "clear",
+  "active-transfer",
+  "queue-unavailable",
+  "history-unavailable",
+  "requested",
+  "imported",
+  "failed",
+] as const;
+type Review = "pending" | "unavailable" | (typeof observations)[number];
 
 export function DemoReleasePages({
   source,
@@ -27,6 +40,7 @@ export function DemoReleasePages({
   const [result, setResult] = useState<Page | "pending" | "unavailable" | null>(
     null,
   );
+  const [review, setReview] = useState<Review | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function load(number: number, sessionId?: string) {
@@ -34,6 +48,7 @@ export function DemoReleasePages({
     const controller = new AbortController();
     pending.current = controller;
     setResult("pending");
+    setReview(null);
     try {
       const response = await fetch(demoReleasePagePath, {
         method: "POST",
@@ -88,6 +103,23 @@ export function DemoReleasePages({
         throw new Error("Invalid candidate");
       const decision = demoCandidateDecisions.find((id) => id === row.decision);
       if (decision === undefined) throw new Error("Invalid decision");
+      const references: unknown =
+        "reviewRefs" in data ? data.reviewRefs : undefined;
+      const reference: unknown =
+        Array.isArray(references) && references.length === 1
+          ? references[0]
+          : null;
+      const reviewRef =
+        decision === "approved" &&
+        typeof reference === "object" &&
+        reference !== null &&
+        "id" in reference &&
+        reference.id === row.id &&
+        "reviewRef" in reference &&
+        typeof reference.reviewRef === "string" &&
+        demoReleaseSessionPattern.test(reference.reviewRef)
+          ? reference.reviewRef
+          : undefined;
       if (!controller.signal.aborted)
         setResult({
           sessionId: data.sessionId,
@@ -95,9 +127,61 @@ export function DemoReleasePages({
           hasNext: data.hasNext,
           id: row.id,
           decision,
+          ...(reviewRef === undefined ? {} : { reviewRef }),
         });
     } catch {
       if (!controller.signal.aborted) setResult("unavailable");
+    }
+  }
+
+  async function reviewShown(shown: Page) {
+    if (shown.reviewRef === undefined) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setReview("pending");
+    try {
+      const response = await fetch(demoFilmReleaseReviewPath, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        signal: controller.signal,
+        body: JSON.stringify({
+          source,
+          filmId,
+          sessionId: shown.sessionId,
+          reviewRef: shown.reviewRef,
+        }),
+      });
+      if (!response.ok) throw new Error("Review unavailable");
+      const data: unknown = await response.json();
+      if (
+        typeof data !== "object" ||
+        data === null ||
+        !(
+          "status" in data &&
+          "source" in data &&
+          "filmId" in data &&
+          "candidateId" in data &&
+          "evidence" in data &&
+          "fileObserved" in data &&
+          "provenance" in data
+        ) ||
+        data.status !== "reviewed" ||
+        data.source !== source ||
+        data.filmId !== filmId ||
+        data.candidateId !== shown.id ||
+        data.fileObserved !== true ||
+        data.provenance !== "synthetic-release"
+      )
+        throw new Error("Invalid review");
+      const evidence = observations.find((value) => value === data.evidence);
+      if (!evidence) throw new Error("Unknown evidence");
+      if (!controller.signal.aborted) setReview(evidence);
+    } catch {
+      if (!controller.signal.aborted) setReview("unavailable");
     }
   }
 
@@ -135,6 +219,24 @@ export function DemoReleasePages({
           >
             {t("demoReleasePageNext")}
           </button>
+          {result.reviewRef !== undefined && (
+            <button
+              type="button"
+              disabled={review === "pending"}
+              onClick={() => void reviewShown(result)}
+            >
+              {t("demoFilmReviewOpen")}
+            </button>
+          )}
+          {review === "pending" && <p role="status">{t("demoWorksLoading")}</p>}
+          {review === "unavailable" && (
+            <p role="alert">{t("demoFilmReviewUnavailable")}</p>
+          )}
+          {review && review !== "pending" && review !== "unavailable" && (
+            <p role="status">
+              {t(`demoFilmReview-${review}`)} {t("demoFilmReviewReadOnly")}
+            </p>
+          )}
         </>
       )}
     </div>

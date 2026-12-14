@@ -1,3 +1,4 @@
+import { demoFilmHistoryPath } from "../application/demo-film-history.js";
 import { demoEpisodeFollowupFixturePath } from "../application/demo-episode-followup.js";
 import { demoHistoryPath } from "../application/demo-episode-history.js";
 
@@ -251,6 +252,7 @@ function createLoopbackReader<T>(
     | "/api/v3/health"
     | "/api/v3/queue?page=1&pageSize=25"
     | typeof demoHistoryPath
+    | typeof demoFilmHistoryPath
     | typeof demoEpisodeFollowupFixturePath
     | `/api/v3/episode?seriesId=${number}`
     | `/api/v3/moviefile?movieId=${number}`,
@@ -291,4 +293,19 @@ function createLoopbackReader<T>(
       throw new Error(safeError);
     }
   };
+}
+
+/** A separate synthetic Radarr history read, never a native Arr history query. */
+export function createLocalRadarrHistoryFixture<T>(
+  project: (value: unknown) => T | null,
+  options: LocalArrOptions,
+): (signal?: AbortSignal) => Promise<T> {
+  return createLoopbackReader(
+    "Radarr",
+    demoFilmHistoryPath,
+    project,
+    options,
+    maxBytes,
+    "Local fixture film history unavailable",
+  );
 }

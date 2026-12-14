@@ -64,6 +64,7 @@ import { fixture } from "./bootstrap-fixture.mjs";
 import { startLocalArrStatusFixture } from "./arr-tls-fixture.mjs";
 import {
   readDemoFixtureQueue,
+  readDemoFixtureFilmHistory,
   readDemoFixtureEpisodeHistory,
   readDemoFixtureEpisodeFollowup,
   readDemoFixtureSnapshot,
@@ -1166,6 +1167,9 @@ async function serveFixture({
         reasons: null,
       },
     ];
+    let filmReviewMode = "normal";
+    let filmReviewRevision = 0;
+    let filmFixtureFileReplaced = false;
     let episodeFileReplacement = false;
     let episodeReviewQueueMode = "normal";
     let episodeReviewQueueRevision = 0;
@@ -1875,6 +1879,28 @@ async function serveFixture({
           };
           process.send("fixture-episode-followup-changed");
         }
+        if (
+          compareCopies &&
+          message?.type === "fixture-film-review" &&
+          [
+            "normal",
+            "active-main",
+            "active-west",
+            "queue-unavailable",
+            "queue-incomplete",
+            "history-unavailable",
+            "history-incomplete",
+            "requested",
+            "imported",
+            "failed",
+            "replace-file",
+          ].includes(message.mode)
+        ) {
+          if (message.mode === "replace-file") filmFixtureFileReplaced = true;
+          else filmReviewMode = message.mode;
+          filmReviewRevision++;
+          process.send("fixture-film-review-changed");
+        }
         if (message === "replace-fixture-episode-file" && episodeCandidates) {
           episodeFileReplacement = true;
           process.send("fixture-episode-file-replaced");
@@ -1897,8 +1923,92 @@ async function serveFixture({
       });
     }
     const readReleasePageSnapshot = createDemoReleasePages();
-    const readReleasePage = async (userId, input) =>
-      readReleasePageSnapshot(userId, await readMissingFilms(userId), input);
+    async function observeFilmRelease(userId, { source, filmId }) {
+      const current = snapshot;
+      const revision = observerAccessRevision;
+      const fixtureRevision = filmReviewRevision;
+      const report = await readMissingFilms(userId);
+      const observation = await access.observationFor(userId);
+      if (
+        current !== snapshot ||
+        fixtureRevision !== filmReviewRevision ||
+        (userId === observer.id && revision !== observerAccessRevision)
+      )
+        return { report: null, copy: null };
+      const candidates = observation?.copies.filter(
+        (row) =>
+          row.kind === "radarr" &&
+          row.source === source &&
+          row.media.id === filmId,
+      );
+      const copies = report?.quality.filter(
+        (row) => row.source === source && row.film.id === filmId,
+      );
+      const target = candidates?.[0];
+      const quality = copies?.[0];
+      const copy =
+        candidates?.length === 1 &&
+        copies?.length === 1 &&
+        target.media.hasFile &&
+        Number.isSafeInteger(target.canonicalId) &&
+        target.canonicalId > 0 &&
+        Number.isSafeInteger(target.fixtureFileId) &&
+        target.fixtureFileId > 0 &&
+        quality?.film.hasFile
+          ? {
+              tmdbId: target.canonicalId,
+              grantRevision: userId === observer.id ? revision : 0,
+              fileId:
+                target.fixtureFileId +
+                (filmFixtureFileReplaced && source === "radarr-main" ? 1 : 0),
+              quality,
+            }
+          : null;
+      return { report, copy };
+    }
+    const readReleasePage = async (userId, input) => {
+      const { report, copy } = await observeFilmRelease(userId, input);
+      return readReleasePageSnapshot(userId, report, input, copy);
+    };
+    const reviewFilmRelease = (userId, input) => {
+      const revision = filmReviewRevision;
+      const grantRevision = observerAccessRevision;
+      const observedSnapshot = snapshot;
+      const observe = () =>
+        revision === filmReviewRevision &&
+        observedSnapshot === snapshot &&
+        (userId !== observer.id || grantRevision === observerAccessRevision)
+          ? observeFilmRelease(userId, input)
+          : Promise.resolve({ report: null, copy: null });
+      return readReleasePageSnapshot.review(
+        userId,
+        input,
+        observe,
+        async (target) => {
+          const mode = filmReviewMode;
+          const activeFilm =
+            target.source === "radarr-main" && mode === "active-main"
+              ? 38
+              : target.source === "radarr-west" && mode === "active-west"
+                ? 78
+                : undefined;
+          const queue = await readDemoFixtureQueue(
+            { id: target.source, kind: "radarr" },
+            {
+              activeFilm,
+              unavailable: mode === "queue-unavailable",
+              incomplete: mode === "queue-incomplete",
+            },
+          );
+          if (!queue) return "queue-unavailable";
+          if (queue.has(String(target.filmId))) return "active-transfer";
+          return (
+            (await readDemoFixtureFilmHistory(target, mode)) ??
+            "history-unavailable"
+          );
+        },
+      );
+    };
     const readSeriesSettings = createDemoSeriesSettings(
       access.libraryFor,
       statusFixture.destinationReferences,
@@ -1928,6 +2038,12 @@ async function serveFixture({
               }
             : undefined,
           {
+            ...(compareCopies
+              ? {
+                  reviewFilmRelease: (input) =>
+                    reviewFilmRelease(userId, input),
+                }
+              : {}),
             ...(episodeCandidates
               ? {
                   readEpisodeReleasePage: (input) =>
@@ -2126,7 +2242,7 @@ async function serveFixture({
       readSeriesEpisodes: access.seriesEpisodesFor,
       readMissingFilms,
       readMissingEpisodes,
-      ...(compareCopies ? { readReleasePage } : {}),
+      ...(compareCopies ? { readReleasePage, reviewFilmRelease } : {}),
       ...(episodeCandidates
         ? {
             readEpisodeReleasePage,

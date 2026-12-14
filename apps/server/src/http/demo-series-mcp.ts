@@ -104,11 +104,17 @@ import {
 import { demoReleaseSessionPattern } from "@arrpilot/core";
 import {
   demoReleasePageMaximum,
+  demoFilmReviewEvidence,
+  type DemoFilmReview,
+  type DemoFilmReviewInput,
   type DemoReleasePage,
   type DemoReleasePageInput,
 } from "../application/demo-release-pages.js";
 import { reviewDemoSeriesBatch } from "../application/demo-series-batch-review.js";
-import { demoReleasePageInput } from "./demo-release-page-schema.js";
+import {
+  demoFilmReviewInput,
+  demoReleasePageInput,
+} from "./demo-release-page-schema.js";
 import { registerDemoMoviePreview } from "./demo-movie-preview-mcp.js";
 import type { DemoMoviePreviewReader } from "../application/demo-movie-preview.js";
 import { registerDemoCalendar } from "./demo-calendar-mcp.js";
@@ -456,6 +462,29 @@ const releasePageSchema = z.discriminatedUnion("status", [
     total: z.int().min(1).max(maxDemoCandidatesPerFilm),
     hasNext: z.boolean(),
     candidates: candidateRowsSchema,
+    reviewRefs: z
+      .array(
+        z.strictObject({
+          id: z.string().regex(demoCandidateId),
+          reviewRef: z.string().regex(demoReleaseSessionPattern),
+        }),
+      )
+      .min(1)
+      .max(maxDemoCandidatesPerFilm)
+      .optional(),
+  }),
+]);
+const filmReviewSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({
+    status: z.literal("reviewed"),
+    source: sourceId,
+    filmId: z.int().positive(),
+    tmdbId: z.int().positive(),
+    candidateId: z.string().regex(demoCandidateId),
+    fileObserved: z.literal(true),
+    evidence: z.enum(demoFilmReviewEvidence),
+    provenance: z.literal("synthetic-release"),
   }),
 ]);
 const candidateViewSchema = z.strictObject({
@@ -1102,6 +1131,7 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    reviewFilmRelease?: (input: DemoFilmReviewInput) => Promise<DemoFilmReview>;
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
     readEpisodeReleaseFollowup?: (
       input: DemoEpisodeReleaseReceiptRequest,
@@ -1844,6 +1874,29 @@ export function createDemoSeriesMcpHandler(
         },
       );
     }
+    const reviewFilmRelease = fixtureCapabilities?.reviewFilmRelease;
+    if (reviewFilmRelease)
+      server.registerTool(
+        "review_demo_film_release",
+        {
+          description:
+            "Review one displayed synthetic film result by session and reference. Reads exact fixture queue and bounded history; never searches or starts a transfer.",
+          inputSchema: demoFilmReviewInput,
+          outputSchema: filmReviewSchema,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await reviewFilmRelease(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
     const readEpisodeReleaseReceipt =
       fixtureCapabilities?.readEpisodeReleaseReceipt;
     if (readEpisodeReleaseReceipt)

@@ -212,3 +212,22 @@ seule. Il reste réservé au compte autorisé sur toutes les sources du
 groupe. Un nouvel essai du même corps avec le même identifiant retrouve
 le reçu déjà émis ; un corps modifié est refusé. Toutes ces étapes sont
 fictives et ne demandent aucun transfert à Sonarr.
+
+## Vérifier un résultat de film fictif
+
+Dans les pages de comparaison Radarr, seuls les résultats approuvés et
+effectivement affichés reçoivent une référence de vérification. « Vérifier ce
+résultat fictif » et `review_demo_film_release` utilisent la même référence et la
+même session de pagination, liées au compte, à la source, au TMDb, au numéro
+local et à la copie observée. La référence expire avec la session. Une perte
+de droit, un changement de fichier ou une identité incertaine rend la
+vérification indisponible sans basculer vers un autre résultat.
+
+Le récapitulatif est en lecture seule. La file locale complète est vérifiée
+pour le film exact, puis une page d’historique de recette pour
+la fenêtre fixe du 13 au 14 décembre 2026 UTC est examinée pour le résultat
+exact. Les événements d’un autre film ou choix ne bloquent pas le résultat.
+Une page incomplète ou indisponible est explicitement signalée. Une demande,
+un import ou un échec ne prouve pas l’existence d’un fichier : cette
+observation vient séparément du catalogue de recette. Aucun appel natif,
+indexeur, fichier créé, reçu ni transfert.

@@ -104,3 +104,133 @@ describe("synthetic release sessions", () => {
     );
   });
 });
+
+describe("exact film review", () => {
+  const copy = {
+    tmdbId: 900078,
+    fileId: 402,
+    grantRevision: 0,
+    quality: {
+      source: scope.source,
+      film: {
+        id: 38,
+        title: "Les Balises du soir",
+        year: 2020,
+        monitored: true,
+        hasFile: true,
+      },
+      target: 2160,
+      observed: 1080,
+      state: "below-target",
+    },
+  } as const;
+
+  it("only references an approved row actually shown and safely reuses the same page reference", async () => {
+    const read = createDemoReleasePages(() => 0);
+    const first = read("alice", fixture, scope, copy);
+    if (first.status !== "available" || !first.sessionId)
+      throw new Error("Missing session");
+    expect(first.reviewRefs).toBeUndefined();
+    const wrong = {
+      source: scope.source,
+      filmId: 38,
+      sessionId: first.sessionId,
+      reviewRef: "a".repeat(32),
+    };
+    const observe = async () => ({ report: fixture, copy });
+    let checked = 0;
+    async function evidence() {
+      checked++;
+      return "clear" as const;
+    }
+    expect(await read.review("alice", wrong, observe, evidence)).toEqual(
+      unavailable,
+    );
+    const input = { ...scope, page: 2, sessionId: first.sessionId };
+    const second = read("alice", fixture, input, copy);
+    expect(second).toEqual(read("alice", fixture, input, copy));
+    if (second.status !== "available") throw new Error("Missing second page");
+    expect(second.reviewRefs).toEqual([
+      { id: "candidate-2", reviewRef: expect.stringMatching(/^[\w-]{32}$/u) },
+    ]);
+    const exact = { ...wrong, reviewRef: second.reviewRefs![0]!.reviewRef };
+    expect(await read.review("bob", exact, observe, evidence)).toEqual(
+      unavailable,
+    );
+    expect(
+      await read.review("alice", { ...exact, filmId: 78 }, observe, evidence),
+    ).toEqual(unavailable);
+    expect(
+      await read.review(
+        "alice",
+        { ...exact, source: "radarr-west" },
+        observe,
+        evidence,
+      ),
+    ).toEqual(unavailable);
+    expect(checked).toBe(0);
+    expect(await read.review("alice", exact, observe, evidence)).toEqual({
+      status: "reviewed",
+      source: scope.source,
+      filmId: 38,
+      tmdbId: 900078,
+      candidateId: "candidate-2",
+      fileObserved: true,
+      evidence: "clear",
+      provenance: "synthetic-release",
+    });
+    expect(checked).toBe(1);
+  });
+
+  it.each(["file", "rights", "expired", "ambiguous", "identity"])(
+    "invalidates a previously shown result after %s drift during observed reads",
+    async (drift) => {
+      let now = 0;
+      const read = createDemoReleasePages(() => now);
+      const result = read("alice", fixture, { ...scope, pageSize: 2 }, copy);
+      if (
+        result.status !== "available" ||
+        !result.sessionId ||
+        !result.reviewRefs?.[0]
+      )
+        throw new Error("Missing review reference");
+      const exact = {
+        source: scope.source,
+        filmId: scope.filmId,
+        sessionId: result.sessionId,
+        reviewRef: result.reviewRefs[0].reviewRef,
+      };
+      let observed = {
+        report: fixture as DemoMissingFilms | null,
+        copy: copy as import("./demo-release-pages.js").DemoFilmCopy | null,
+      };
+      const observe = async () => observed;
+      expect(
+        await read.review("alice", exact, observe, async () => {
+          if (drift === "file")
+            observed = { report: fixture, copy: { ...copy, fileId: 403 } };
+          if (drift === "rights") observed = { report: null, copy: null };
+          if (drift === "expired") now = 600_000;
+          if (drift === "identity")
+            observed = { report: fixture, copy: { ...copy, tmdbId: 900079 } };
+          if (drift === "ambiguous")
+            observed = {
+              report: {
+                ...fixture,
+                candidateComparisons: [
+                  fixture.candidateComparisons![0]!,
+                  fixture.candidateComparisons![0]!,
+                ],
+              },
+              copy,
+            };
+          return "imported";
+        }),
+      ).toEqual(unavailable);
+      observed = { report: fixture, copy };
+      expect(
+        await read.review("alice", exact, observe, async () => "clear"),
+      ).toEqual(unavailable);
+    },
+  );
+});

@@ -1148,6 +1148,23 @@ export default {
   demoEpisodeReleaseResolution: "Résolution annoncée : {{value}}p",
   demoEpisodeReleaseScoreUnknown: "Score déclaré non renseigné",
   demoEpisodeReleaseScore: "Score déclaré : {{value}}",
+  demoFilmReviewOpen: "Vérifier ce résultat fictif",
+  demoFilmReviewUnavailable: "Résultat expiré, modifié ou indisponible.",
+  demoFilmReviewReadOnly: "Lecture seule : aucun transfert lancé.",
+  "demoFilmReview-clear":
+    "Aucun transfert actif ni demande ou import correspondant dans la fenêtre observée.",
+  "demoFilmReview-active-transfer":
+    "Un transfert est déjà en cours pour ce film sur cette source.",
+  "demoFilmReview-queue-unavailable":
+    "File de recette indisponible ou incomplète.",
+  "demoFilmReview-history-unavailable":
+    "Historique de recette indisponible ou incomplet.",
+  "demoFilmReview-requested":
+    "Une demande correspondante figure dans l’historique de recette.",
+  "demoFilmReview-imported":
+    "Un import correspondant figure dans l’historique ; le fichier a été vérifié séparément.",
+  "demoFilmReview-failed":
+    "Un échec correspondant figure dans l’historique de recette.",
   demoReleasePageOpen: "Ouvrir les pages de la session fictive",
   demoReleasePageNumber: "Page {{value}}",
   demoReleasePagePrevious: "Page précédente",

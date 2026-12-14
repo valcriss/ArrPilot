@@ -129,6 +129,7 @@ import {
   demoEpisodeReleaseReceiptPath,
   demoEpisodeReleaseFollowupPath,
   demoReleasePagePath,
+  demoFilmReleaseReviewPath,
 } from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type {
@@ -193,6 +194,8 @@ import {
   type DemoLibraryResult,
 } from "@arrpilot/core";
 import {
+  type DemoFilmReview,
+  type DemoFilmReviewInput,
   type DemoReleasePage,
   type DemoReleasePageInput,
 } from "../application/demo-release-pages.js";
@@ -202,7 +205,10 @@ import {
 } from "../application/demo-private-calendar-feed.js";
 import type { createDemoDigestPreferences } from "../application/demo-digest-preferences.js";
 import type { createDemoObservationReadState } from "../application/demo-observation-read-state.js";
-import { demoReleasePageInput } from "./demo-release-page-schema.js";
+import {
+  demoFilmReviewInput,
+  demoReleasePageInput,
+} from "./demo-release-page-schema.js";
 import { demoLibraryQuerySchema } from "./demo-library-query-schema.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
 import {
@@ -756,6 +762,10 @@ export function createLocalWebLoginRoutes(
       userId: string,
       input: DemoEpisodeReleaseRequest,
     ) => Promise<DemoEpisodeReleaseResult>;
+    reviewFilmRelease?: (
+      userId: string,
+      input: DemoFilmReviewInput,
+    ) => Promise<DemoFilmReview>;
     readReleasePage?: (
       userId: string,
       input: DemoReleasePageInput,
@@ -834,6 +844,7 @@ export function createLocalWebLoginRoutes(
     readEpisodeReleaseReceipt,
     readEpisodeReleaseFollowup,
     readReleasePage,
+    reviewFilmRelease,
     drafts,
     fixtureDraftPreview,
     fixtureDraftPublication,
@@ -1433,11 +1444,32 @@ export function createLocalWebLoginRoutes(
           return reply(response, 401);
         return reply(response, 200, undefined, result);
       }
+      if (reviewFilmRelease && request.url === demoFilmReleaseReviewPath) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          demoFilmReviewInput,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await reviewFilmRelease(session.userId, body.value);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        return reply(response, 200, undefined, result);
+      }
       if (readReleasePage && request.url === demoReleasePagePath) {
         if (request.method !== "POST") return reply(response, 404);
         if (!allowsMutation(request)) return reply(response, 403);
         const token = cookies.read("session", request.rawHeaders);
-        const session = token === null ? null : await resolveSession(token);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
         if (session === null) return reply(response, 401);
         const body = await readBoundedLocalJson(
           request.rawHeaders,
@@ -1447,12 +1479,10 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
-        return reply(
-          response,
-          200,
-          undefined,
-          await readReleasePage(session.userId, body.value),
-        );
+        const result = await readReleasePage(session.userId, body.value);
+        if ((await resolveSession(token))?.userId !== session.userId)
+          return reply(response, 401);
+        return reply(response, 200, undefined, result);
       }
       if (
         readFixtureMovieTags &&
