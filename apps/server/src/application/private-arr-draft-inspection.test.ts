@@ -943,6 +943,10 @@ test("binds series recording to the Web session and freezes the exact observed s
     string,
     import("./fixture-rehearsal-catalogue.js").FixtureRehearsedSeries[]
   >();
+  const operations = new Map<
+    string,
+    import("./fixture-rehearsal-catalogue.js").FixtureRehearsedSeries
+  >();
   let readable = true;
   let writable = true;
   let observed = [0, 1, 3, 5];
@@ -964,6 +968,24 @@ test("binds series recording to the Web session and freezes the exact observed s
       },
     ),
   };
+  const durable = {
+    ...series,
+    recordOnce(
+      namespace: string,
+      operation: string,
+      row: import("./fixture-rehearsal-catalogue.js").FixtureRehearsedSeries,
+    ) {
+      const result = series.record(namespace, [row]);
+      if (result === "recorded") operations.set(namespace + operation, row);
+      return result;
+    },
+    replay(namespace: string, operation: string) {
+      const row = operations.get(namespace + operation);
+      return row
+        ? { state: "recorded" as const, row }
+        : { state: "absent" as const };
+    },
+  };
   const lookup = async () => [
     {
       tvdbId: 912,
@@ -972,7 +994,7 @@ test("binds series recording to the Web session and freezes the exact observed s
     },
   ];
   const web = createPrivateArrDraftAddition(f.options, lookup, {
-    series,
+    series: durable,
     read: () => [],
     record: () => "unavailable",
   });
@@ -1051,7 +1073,26 @@ test("binds series recording to the Web session and freezes the exact observed s
     state: "series-recorded",
     row: checked.row,
   });
-  expect(await place()).toMatchObject({ state: "series-duplicate" });
+  expect(await place()).toMatchObject({
+    state: "series-recorded",
+    row: checked.row,
+  });
+  expect(await place("session-2")).toMatchObject({ state: "series-stale" });
+  expect(
+    await web.seriesRehearsal(
+      "admin",
+      {
+        ...command,
+        selection: {
+          ...selection,
+          intent: { ...selection.intent, futureSeasons: true },
+        },
+      },
+      permission,
+      "session-1",
+    ),
+  ).toMatchObject({ state: "series-stale" });
+  expect(series.record).toHaveBeenCalledTimes(2);
   expect(await review()).toMatchObject({ state: "series-duplicate" });
   observed = [0, 1, 3, 5, 6];
   expect(await read()).toMatchObject({ rows: [{ seasons: [3, 5] }] });

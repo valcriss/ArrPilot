@@ -83,3 +83,50 @@ test("separates Sonarr rehearsal rows from film rows and rejects malformed seaso
     db.close();
   }
 });
+
+test("commits the rehearsed series and replay reference together and reopens them", () => {
+  const temp = mkdtempSync(join(tmpdir(), "arrpilot-series-operation-"));
+  const file = join(temp, "fixture.sqlite");
+  let db = new DatabaseSync(file);
+  const scope = fixtureRehearsalNamespace("owner", "sonarr", "revision");
+  const otherScope = fixtureRehearsalNamespace("other", "sonarr", "revision");
+  const request = "a".repeat(64);
+  const alternative = "b".repeat(64);
+  const row = {
+    tvdbId: 912,
+    title: "Test Balises",
+    year: 2026,
+    profile: { id: 2, name: "Profil de recette" },
+    folder: { id: 3, path: "/test-series" },
+    selection: "latest" as const,
+    seasons: [3, 5],
+    futureSeasons: false,
+    monitored: true,
+    initialSearch: false,
+  };
+  try {
+    let store = createSqliteFixtureRehearsalCatalogue(db).series;
+    db.exec(`CREATE TRIGGER reject_receipt BEFORE INSERT ON rehearsal_series_operations
+      BEGIN SELECT RAISE(FAIL, 'test only'); END;`);
+    expect(store.recordOnce(scope, request, row)).toBe("unavailable");
+    expect(store.read(scope)).toEqual([]);
+    expect(store.replay(scope, request)).toEqual({ state: "absent" });
+    db.exec("DROP TRIGGER reject_receipt");
+    expect(store.recordOnce(scope, request, row)).toBe("recorded");
+    db.close();
+    db = new DatabaseSync(file);
+    store = createSqliteFixtureRehearsalCatalogue(db).series;
+    expect(store.replay(scope, request)).toEqual({ state: "recorded", row });
+    expect(store.recordOnce(scope, request, row)).toBe("recorded");
+    expect(store.recordOnce(scope, request, { ...row, seasons: [6] })).toBe(
+      "unavailable",
+    );
+    expect(store.recordOnce(scope, alternative, row)).toBe("duplicate");
+    expect(store.replay(scope, alternative)).toEqual({ state: "absent" });
+    expect(store.replay(otherScope, request)).toEqual({ state: "absent" });
+    expect(store.read(scope)).toEqual([row]);
+  } finally {
+    db.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

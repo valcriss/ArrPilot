@@ -3,6 +3,7 @@ import {
   fixtureSeriesRehearsalRead,
   fixtureSeriesRehearsalRequest,
   projectSeriesRehearsal,
+  seriesRehearsalOperation,
 } from "./fixture-series-rehearsal.js";
 import {
   fixtureRehearsalNamespace,
@@ -179,6 +180,30 @@ export function createPrivateArrDraftAddition(
     const currentRevision = () => revision(actor, source, kind, permission);
     const start = await currentRevision();
     if (!start) return null;
+    const namespace = fixtureRehearsalNamespace(actor, source, start);
+    const result = { source, kind, mode: "rehearsal-catalogue" as const };
+    const operation =
+      parsed.data.stage === "record"
+        ? seriesRehearsalOperation(
+            session,
+            namespace,
+            selection,
+            parsed.data.proof,
+          )
+        : null;
+    if (operation) {
+      const previous = seriesCatalogue.replay(namespace, operation);
+      if ((await currentRevision()) !== start || permission.signal.aborted)
+        return null;
+      if (previous.state === "recorded")
+        return {
+          ...result,
+          state: "series-recorded" as const,
+          row: previous.row,
+        };
+      if (previous.state === "unavailable")
+        return { ...result, state: "series-unavailable" as const };
+    }
     const observation = await previewPageSelection(
       actor,
       selection,
@@ -187,9 +212,7 @@ export function createPrivateArrDraftAddition(
     if ((await currentRevision()) !== start || permission.signal.aborted)
       return null;
     const plan = projectSeriesRehearsal(selection, observation);
-    const result = { source, kind, mode: "rehearsal-catalogue" as const };
     if (plan === null) return { ...result, state: "series-not-ready" as const };
-    const namespace = fixtureRehearsalNamespace(actor, source, start);
     const proof = seriesProof.sign(session, start, selection, plan);
     if (parsed.data.stage === "review") {
       const current = seriesCatalogue.read(namespace);
@@ -204,9 +227,9 @@ export function createPrivateArrDraftAddition(
         proof,
       };
     }
-    if (!seriesProof.matches(proof, parsed.data.proof))
+    if (!operation || !seriesProof.matches(proof, parsed.data.proof))
       return { ...result, state: "series-stale" as const };
-    const saved = seriesCatalogue.record(namespace, [plan.row]);
+    const saved = seriesCatalogue.recordOnce(namespace, operation, plan.row);
     if (saved !== "recorded")
       return {
         ...result,

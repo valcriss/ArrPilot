@@ -5,6 +5,7 @@ import {
   fixtureRehearsedSeries,
   maxFixtureRehearsedRows,
   type FixtureRehearsalCatalogue,
+  type FixtureRehearsalReplayStore,
 } from "../application/fixture-rehearsal-catalogue.js";
 
 const maxStoredRows = 256;
@@ -45,7 +46,7 @@ function createStore<Row>(
     namespace: string,
     rows: readonly Row[],
   ): "recorded" | "duplicate" | "unavailable";
-} {
+} & FixtureRehearsalReplayStore<Row> {
   db.exec(`
     CREATE TABLE IF NOT EXISTS ${table} (
       scope TEXT NOT NULL CHECK (length(scope) = 64),
@@ -53,6 +54,24 @@ function createStore<Row>(
       json TEXT NOT NULL CHECK (length(CAST(json AS BLOB)) <= ${maxPayloadSize}),
       PRIMARY KEY (scope, ${column})
     ) STRICT, WITHOUT ROWID;
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ${table}_operations (
+      scope TEXT NOT NULL CHECK (length(scope) = 64),
+      operation TEXT NOT NULL CHECK (length(operation) = 64),
+      item_id INTEGER NOT NULL,
+      PRIMARY KEY (scope, operation),
+      UNIQUE (scope, item_id),
+      FOREIGN KEY (scope, item_id) REFERENCES ${table}(scope, ${column})
+    ) STRICT, WITHOUT ROWID;
+  `);
+  const selectOperation = db.prepare(`
+    SELECT o.item_id AS id, r.json FROM ${table}_operations o
+    LEFT JOIN ${table} r ON r.scope = o.scope AND r.${column} = o.item_id
+    WHERE o.scope = ? AND o.operation = ?
+  `);
+  const insertOperation = db.prepare(`
+    INSERT INTO ${table}_operations (scope, operation, item_id) VALUES (?, ?, ?)
   `);
   const select = db.prepare(`
     SELECT ${column} AS id, json FROM ${table} WHERE scope = ?
@@ -76,6 +95,68 @@ function createStore<Row>(
     }
     return items;
   }
+  function record(
+    namespace: string,
+    rows: readonly Row[],
+    operation?: string,
+  ): "recorded" | "duplicate" | "unavailable" {
+    if (
+      !namespacePattern.test(namespace) ||
+      rows.length < 1 ||
+      rows.length > maxFixtureRehearsedRows ||
+      (operation !== undefined &&
+        (!namespacePattern.test(operation) || rows.length !== 1))
+    )
+      return "unavailable";
+    const parsed = rows.map((row) => schema.safeParse(row));
+    if (parsed.some((row) => !row.success)) return "unavailable";
+    const items = parsed.flatMap((row) => (row.success ? [row.data] : []));
+    if (new Set(items.map(identity)).size !== items.length) return "duplicate";
+    let begun = false;
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      begun = true;
+      if (operation !== undefined) {
+        const previous = selectOperation.get(namespace, operation);
+        if (previous) {
+          if (
+            previous.id !== identity(items[0] as Row) ||
+            previous.json !== JSON.stringify(items[0])
+          )
+            return "unavailable";
+          return "recorded";
+        }
+      }
+      const existing = read(namespace);
+      if (!existing) return "unavailable";
+      const observed = new Set(existing.map(identity));
+      if (items.some((row) => observed.has(identity(row)))) return "duplicate";
+      const total = count.get()?.total;
+      if (
+        typeof total !== "number" ||
+        total + items.length > maxStoredRows ||
+        existing.length + items.length > maxFixtureRehearsedRows
+      )
+        return "unavailable";
+      for (const row of items)
+        insert.run(namespace, identity(row), JSON.stringify(row));
+      if (operation !== undefined)
+        insertOperation.run(namespace, operation, identity(items[0] as Row));
+      db.exec("COMMIT");
+      begun = false;
+      return "recorded";
+    } catch {
+      return "unavailable";
+    } finally {
+      if (begun) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // No partial result is ever reported as a successful receipt.
+        }
+      }
+    }
+  }
   return {
     read(namespace) {
       try {
@@ -84,49 +165,30 @@ function createStore<Row>(
         return null;
       }
     },
-    record(namespace, rows) {
+    record,
+    recordOnce(namespace, operation, row) {
+      return record(namespace, [row], operation);
+    },
+    replay(namespace, operation) {
       if (
         !namespacePattern.test(namespace) ||
-        rows.length < 1 ||
-        rows.length > maxFixtureRehearsedRows
+        !namespacePattern.test(operation)
       )
-        return "unavailable";
-      const parsed = rows.map((row) => schema.safeParse(row));
-      if (parsed.some((row) => !row.success)) return "unavailable";
-      const items = parsed.flatMap((row) => (row.success ? [row.data] : []));
-      if (new Set(items.map(identity)).size !== items.length)
-        return "duplicate";
-      let begun = false;
+        return { state: "unavailable" };
       try {
-        db.exec("BEGIN IMMEDIATE");
-        begun = true;
-        const existing = read(namespace);
-        if (!existing) return "unavailable";
-        const observed = new Set(existing.map(identity));
-        if (items.some((row) => observed.has(identity(row))))
-          return "duplicate";
-        const total = count.get()?.total;
+        const previous = selectOperation.get(namespace, operation);
+        if (!previous) return { state: "absent" };
         if (
-          typeof total !== "number" ||
-          total + items.length > maxStoredRows ||
-          existing.length + items.length > maxFixtureRehearsedRows
+          typeof previous.json !== "string" ||
+          Buffer.byteLength(previous.json) > maxPayloadSize
         )
-          return "unavailable";
-        for (const row of items)
-          insert.run(namespace, identity(row), JSON.stringify(row));
-        db.exec("COMMIT");
-        begun = false;
-        return "recorded";
+          return { state: "unavailable" };
+        const row = schema.safeParse(JSON.parse(previous.json));
+        if (!row.success || identity(row.data) !== previous.id)
+          return { state: "unavailable" };
+        return { state: "recorded", row: row.data };
       } catch {
-        return "unavailable";
-      } finally {
-        if (begun) {
-          try {
-            db.exec("ROLLBACK");
-          } catch {
-            // No partial result is ever reported as a successful receipt.
-          }
-        }
+        return { state: "unavailable" };
       }
     },
   };
