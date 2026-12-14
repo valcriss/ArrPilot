@@ -1,3 +1,4 @@
+import { createDemoEpisodeBatchReceipts } from "../dist/application/demo-episode-batch-receipts.js";
 import { reviewDemoEpisodeBatch } from "../dist/application/demo-episode-release-batch.js";
 import { performance } from "node:perf_hooks";
 import {
@@ -1365,6 +1366,7 @@ async function serveFixture({
       userId,
       input,
       stillSignedIn = async () => true,
+      recordProof = () => {},
     ) => {
       const current = snapshot;
       const snapshotRevision = episodeSnapshotRevision;
@@ -1388,6 +1390,12 @@ async function serveFixture({
             observed.report,
             fixtureReadinessReader(observed, stillSignedIn),
           );
+          if (result.status === "review")
+            recordProof([
+              observed.report,
+              result.fixtureQueue,
+              result.fixtureHistory,
+            ]);
           return {
             result,
             referenceState: () =>
@@ -1416,6 +1424,54 @@ async function serveFixture({
           return new Set(grant);
         },
       );
+    };
+    const episodeBatchReceipts = createDemoEpisodeBatchReceipts(
+      () => performance.now() + episodeReleaseClockOffset,
+    );
+    const batchProof = (userId, stillSignedIn) => async (request) => {
+      const proofs = [];
+      const review = await reviewEpisodeReleaseBatch(
+        userId,
+        request,
+        stillSignedIn,
+        (proof) => proofs.push(proof),
+      );
+      return review.status === "batch" &&
+        review.allReady &&
+        proofs.length === request.choices.length
+        ? createHash("sha256").update(JSON.stringify(proofs)).digest("hex")
+        : null;
+    };
+    const mayReadBatchReceipt = (userId, stillSignedIn) => async (sources) => {
+      const revision = observerAccessRevision;
+      if (!(await stillSignedIn())) return false;
+      const scope = await lease.readArrReadScope(userId);
+      return (
+        scope !== null &&
+        (userId !== observer.id || revision === observerAccessRevision) &&
+        sources.every((source) => scope.includes(source))
+      );
+    };
+    const batchSimulationFixture = {
+      prepare: (userId, input, stillSignedIn) =>
+        episodeBatchReceipts.prepare(
+          userId,
+          input,
+          batchProof(userId, stillSignedIn),
+        ),
+      confirm: (userId, input, stillSignedIn) =>
+        episodeBatchReceipts.confirm(
+          userId,
+          input,
+          batchProof(userId, stillSignedIn),
+          mayReadBatchReceipt(userId, stillSignedIn),
+        ),
+      read: (userId, input, stillSignedIn = async () => true) =>
+        episodeBatchReceipts.read(
+          userId,
+          input,
+          mayReadBatchReceipt(userId, stillSignedIn),
+        ),
     };
     const simulateEpisodeRelease = async (userId, input, stillSignedIn) => {
       const observed = await observeEpisodeRelease(userId, input);
@@ -1876,6 +1932,8 @@ async function serveFixture({
               ? {
                   readEpisodeReleasePage: (input) =>
                     readEpisodeReleasePage(userId, input),
+                  readEpisodeBatchReceipt: (input) =>
+                    batchSimulationFixture.read(userId, input),
                   reviewEpisodeReleaseBatch: (input) =>
                     reviewEpisodeReleaseBatch(userId, input),
                   reviewEpisodeRelease: (input) =>
@@ -2074,6 +2132,7 @@ async function serveFixture({
             readEpisodeReleasePage,
             reviewEpisodeRelease,
             reviewEpisodeReleaseBatch,
+            batchSimulationFixture,
             simulateEpisodeRelease,
             readEpisodeReleaseReceipt,
             readEpisodeReleaseFollowup,

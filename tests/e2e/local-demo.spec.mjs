@@ -4076,6 +4076,10 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     const followupTool = "read_demo_episode_release_followup";
     const batchUrl = demo.url + "/api/v1/demo/episode-release-batch";
     const batchTool = "review_demo_episode_release_batch";
+    const batchPrepare = demo.url + "/api/v1/demo/episode-batch-prepare";
+    const batchConfirm = demo.url + "/api/v1/demo/episode-batch-confirm";
+    const batchReceipt = demo.url + "/api/v1/demo/episode-batch-receipt";
+    const batchReceiptTool = "read_demo_episode_batch_receipt";
 
     const reviewInput = (target, page, index = 0) => ({
       ...target,
@@ -4820,6 +4824,131 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
     await expect(batch.getByRole("button", { name: /Confirmer/u })).toHaveCount(
       0,
     );
+    const simulation = batch.getByRole("group", {
+      name: "Simulation groupée de recette",
+    });
+    const prepareGroup = simulation.getByRole("button", {
+      name: "Préparer la simulation du groupe",
+    });
+    const confirmGroup = simulation.getByRole("button", {
+      name: "Confirmer la simulation du groupe",
+    });
+    for (const url of [batchPrepare, batchConfirm, batchReceipt]) {
+      expect(
+        (
+          await request.post(url, { headers: { Origin: demo.url }, data: {} })
+        ).status(),
+      ).toBe(401);
+      expect(
+        (
+          await page.request.post(url, {
+            headers: { Origin: "https://example.invalid" },
+            data: {},
+          })
+        ).status(),
+      ).toBe(403);
+    }
+    expect(
+      await readMcp(demo.fixtureMcpToken, batchReceiptTool, {
+        requestId: "10203040-5060-4080-90a0-010203040506",
+      }),
+    ).toEqual({ status: "unavailable" });
+    // The preview has no authorization token. Preparation revalidates the
+    // same ordered pair, and an explicit checkbox still gates confirmation.
+    const preparations = page.waitForResponse(batchPrepare);
+    await prepareGroup.click();
+    expect(await (await preparations).json()).toMatchObject({
+      status: "prepared",
+      count: 2,
+    });
+    await expect(confirmGroup).toBeDisabled();
+    await simulation.getByRole("checkbox").check();
+    await historyMode("unavailable-main");
+    const batchRefusal = page.waitForResponse(batchConfirm);
+    await confirmGroup.click();
+    const deniedBatch = await batchRefusal;
+    const deniedCommand = deniedBatch.request().postDataJSON();
+    expect(deniedCommand.choices).toEqual(picks);
+    expect(await deniedBatch.json()).toEqual({ status: "blocked" });
+    expect(
+      await readMcp(demo.fixtureMcpToken, batchReceiptTool, {
+        requestId: deniedCommand.requestId,
+      }),
+    ).toEqual({ status: "unavailable" });
+    await expect(simulation.getByRole("alert")).toContainText(
+      "n’a pas pu être confirmé",
+    );
+    await historyMode("normal");
+    const invalidated = await page.request.post(batchConfirm, {
+      headers: { Origin: demo.url },
+      data: deniedCommand,
+    });
+    expect(await invalidated.json()).toEqual({ status: "unavailable" });
+    const preparedAgain = page.waitForResponse(batchPrepare);
+    await prepareGroup.click();
+    expect(await (await preparedAgain).json()).toMatchObject({
+      status: "prepared",
+      count: 2,
+    });
+    await simulation.getByRole("checkbox").check();
+    let confirmedBatch;
+    let lostBatchReceipt;
+    await page.route(
+      batchConfirm,
+      async (route) => {
+        confirmedBatch = route.request().postDataJSON();
+        lostBatchReceipt = await (await route.fetch()).json();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await confirmGroup.click();
+    await expect(simulation.getByRole("alert")).toContainText(
+      "Réponse non reçue",
+    );
+    expect(lostBatchReceipt).toMatchObject({
+      status: "simulated",
+      mode: "fixture-only",
+      effect: "none",
+      count: 2,
+    });
+    const fetched = page.waitForResponse(batchReceipt);
+    await simulation.getByRole("button", { name: "Retrouver le reçu" }).click();
+    expect(await (await fetched).json()).toEqual(lostBatchReceipt);
+    await expect(
+      simulation.getByText(lostBatchReceipt.receiptId, { exact: true }),
+    ).toBeVisible();
+    expect(
+      await readMcp(demo.fixtureMcpToken, batchReceiptTool, {
+        requestId: confirmedBatch.requestId,
+      }),
+    ).toEqual(lostBatchReceipt);
+    expect(
+      await readMcp(demo.fixtureObserver.mcpToken, batchReceiptTool, {
+        requestId: confirmedBatch.requestId,
+      }),
+    ).toEqual({ status: "unavailable" });
+    const retry = await page.request.post(batchConfirm, {
+      headers: { Origin: demo.url },
+      data: confirmedBatch,
+    });
+    expect(await retry.json()).toEqual(lostBatchReceipt);
+    const conflict = await page.request.post(batchConfirm, {
+      headers: { Origin: demo.url },
+      data: {
+        ...confirmedBatch,
+        choices: [...confirmedBatch.choices].reverse(),
+      },
+    });
+    expect(await conflict.json()).toEqual({ status: "conflict" });
+    expect(
+      (
+        await page.request.post(batchConfirm, {
+          headers: { Origin: demo.url },
+          data: { ...confirmedBatch, confirmed: false },
+        })
+      ).status(),
+    ).toBe(400);
     await historyMode("unavailable-main");
     expect(await readBatch(picks)).toMatchObject({
       allReady: false,

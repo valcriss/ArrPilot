@@ -1,4 +1,12 @@
 import {
+  demoEpisodeBatchPrepareRequest,
+  demoEpisodeBatchConfirmRequest,
+  demoEpisodeBatchReceiptRequest,
+  type DemoEpisodeBatchPrepareResult,
+  type DemoEpisodeBatchConfirmResult,
+  type DemoEpisodeBatchReceiptResult,
+} from "../application/demo-episode-batch-receipts.js";
+import {
   demoEpisodeReleaseBatchRequest,
   type DemoEpisodeReleaseBatchRequest,
   type DemoEpisodeReleaseBatchResult,
@@ -114,6 +122,9 @@ import {
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
   demoEpisodeReleaseBatchPath,
+  demoEpisodeBatchPreparePath,
+  demoEpisodeBatchConfirmPath,
+  demoEpisodeBatchReceiptPath,
   demoEpisodeReleaseSimulationPath,
   demoEpisodeReleaseReceiptPath,
   demoEpisodeReleaseFollowupPath,
@@ -715,6 +726,23 @@ export function createLocalWebLoginRoutes(
       userId: string,
       input: DemoEpisodeReleaseReceiptRequest,
     ) => Promise<DemoEpisodeReleaseReceiptResult>;
+    batchSimulationFixture?: Readonly<{
+      prepare: (
+        userId: string,
+        input: unknown,
+        stillSignedIn: () => Promise<boolean>,
+      ) => Promise<DemoEpisodeBatchPrepareResult>;
+      confirm: (
+        userId: string,
+        input: unknown,
+        stillSignedIn: () => Promise<boolean>,
+      ) => Promise<DemoEpisodeBatchConfirmResult>;
+      read: (
+        userId: string,
+        input: unknown,
+        stillSignedIn: () => Promise<boolean>,
+      ) => Promise<DemoEpisodeBatchReceiptResult>;
+    }>;
     reviewEpisodeReleaseBatch?: (
       userId: string,
       input: DemoEpisodeReleaseBatchRequest,
@@ -801,6 +829,7 @@ export function createLocalWebLoginRoutes(
     readEpisodeReleasePage,
     reviewEpisodeRelease,
     reviewEpisodeReleaseBatch,
+    batchSimulationFixture,
     simulateEpisodeRelease,
     readEpisodeReleaseReceipt,
     readEpisodeReleaseFollowup,
@@ -1289,6 +1318,47 @@ export function createLocalWebLoginRoutes(
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
         const result = await read(session.userId, body.value, stillSignedIn);
+        if (!(await stillSignedIn())) return reply(response, 401);
+        return reply(response, 200, undefined, result);
+      }
+      if (
+        batchSimulationFixture &&
+        (request.url === demoEpisodeBatchPreparePath ||
+          request.url === demoEpisodeBatchConfirmPath ||
+          request.url === demoEpisodeBatchReceiptPath)
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const stillSignedIn = async () =>
+          (await resolveSession(token))?.userId === session.userId;
+        const [schema, handle] =
+          request.url === demoEpisodeBatchPreparePath
+            ? ([
+                demoEpisodeBatchPrepareRequest,
+                batchSimulationFixture.prepare,
+              ] as const)
+            : request.url === demoEpisodeBatchConfirmPath
+              ? ([
+                  demoEpisodeBatchConfirmRequest,
+                  batchSimulationFixture.confirm,
+                ] as const)
+              : ([
+                  demoEpisodeBatchReceiptRequest,
+                  batchSimulationFixture.read,
+                ] as const);
+        const body = await readBoundedLocalJson<unknown>(
+          request.rawHeaders,
+          request,
+          maxBody,
+          schema,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const result = await handle(session.userId, body.value, stillSignedIn);
         if (!(await stillSignedIn())) return reply(response, 401);
         return reply(response, 200, undefined, result);
       }

@@ -1,4 +1,10 @@
 import {
+  demoEpisodeBatchReceiptRequest,
+  demoEpisodeBatchReceiptResult,
+  type DemoEpisodeBatchReceiptRequest,
+  type DemoEpisodeBatchReceiptResult,
+} from "../application/demo-episode-batch-receipts.js";
+import {
   demoEpisodeReleaseBatchRequest,
   demoEpisodeReleaseBatchResult,
   type DemoEpisodeReleaseBatchRequest,
@@ -1103,6 +1109,9 @@ export function createDemoSeriesMcpHandler(
     readEpisodeReleaseReceipt?: (
       input: DemoEpisodeReleaseReceiptRequest,
     ) => Promise<DemoEpisodeReleaseReceiptResult>;
+    readEpisodeBatchReceipt?: (
+      input: DemoEpisodeBatchReceiptRequest,
+    ) => Promise<DemoEpisodeBatchReceiptResult>;
     reviewEpisodeReleaseBatch?: (
       input: DemoEpisodeReleaseBatchRequest,
     ) => Promise<DemoEpisodeReleaseBatchResult>;
@@ -1879,6 +1888,31 @@ export function createDemoSeriesMcpHandler(
         },
         async (input) => {
           const result = await readEpisodeReleaseFollowup(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    const readEpisodeBatchReceipt =
+      fixtureCapabilities?.readEpisodeBatchReceipt;
+    if (readEpisodeBatchReceipt)
+      server.registerTool(
+        "read_demo_episode_batch_receipt",
+        {
+          description:
+            "Read an existing fictional group receipt using its original request ID, only for the same account permitted to read every source. It proves a simulation only. This tool cannot prepare, confirm or start a transfer.",
+          inputSchema: demoEpisodeBatchReceiptRequest,
+          outputSchema: demoEpisodeBatchReceiptResult,
+          annotations: {
+            readOnlyHint: true,
+            idempotentHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readEpisodeBatchReceipt(input);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

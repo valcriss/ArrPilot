@@ -200,3 +200,15 @@ Le serveur relit les droits et les preuves de chaque résultat, puis
 revérifie les accès et les références avant de rendre le récapitulatif.
 La vérification ne retourne ni référence de confirmation ni reçu, et
 ne lance aucune action native.
+
+Si tous les choix d’un groupe d’au moins deux épisodes sont prêts, le Web
+peut préparer puis confirmer explicitement une simulation. La préparation
+lie le même groupe ordonné et ses observations au compte pendant deux
+minutes. Au clic de confirmation, chaque choix et chaque droit sont
+revérifiés. Si l’un des choix a changé, aucun reçu n’est créé.
+Un reçu unique reste consultable dix minutes, par son identifiant de
+requête, sur le Web ou via `read_demo_episode_batch_receipt` en lecture
+seule. Il reste réservé au compte autorisé sur toutes les sources du
+groupe. Un nouvel essai du même corps avec le même identifiant retrouve
+le reçu déjà émis ; un corps modifié est refusé. Toutes ces étapes sont
+fictives et ne demandent aucun transfert à Sonarr.

@@ -1052,6 +1052,14 @@ export default {
   demoEpisodeBatchNote:
     "{{count}} choices out of 8. One result per episode and source. No transfer will be started.",
   demoEpisodeBatchSeries: "Series {{number}}",
+  demoEpisodeBatchSimulationTitle: "Group fixture simulation",
+  demoEpisodeBatchPrepareSimulation: "Prepare the group simulation",
+  demoEpisodeBatchSimulationConsent:
+    "Confirm only a simulation of these choices, with no transfer",
+  demoEpisodeBatchConfirmSimulation: "Confirm group simulation",
+  demoEpisodeBatchReceiptLabel: "Fictional group receipt, no transfer started:",
+  demoEpisodeBatchSimulationRefused:
+    "The group could not be confirmed. Check the selection before trying again.",
   demoEpisodeBatchSlot: "Choice {{number}}",
   demoEpisodeBatchRemove: "Remove choice {{number}}",
   demoEpisodeBatchCheck: "Review selected results",
