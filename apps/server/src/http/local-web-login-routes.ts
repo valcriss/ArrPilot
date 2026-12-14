@@ -788,7 +788,7 @@ export function createLocalWebLoginRoutes(
     reviewEpisodeReleaseBatch?: (
       userId: string,
       input: DemoEpisodeReleaseBatchRequest,
-      stillSignedIn: () => Promise<boolean>,
+      context: DemoReadContext,
     ) => Promise<DemoEpisodeReleaseBatchResult>;
     reviewEpisodeRelease?: (
       userId: string,
@@ -1457,13 +1457,9 @@ export function createLocalWebLoginRoutes(
           );
           if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
           if (response.destroyed) return;
-          const result = await reviewEpisodeReleaseBatch(
-            session.userId,
-            body.value,
-            stillSignedIn,
+          return await replyDemoRead(response, stillSignedIn, (context) =>
+            reviewEpisodeReleaseBatch(session.userId, body.value, context),
           );
-          if (!(await stillSignedIn())) return reply(response, 401);
-          return reply(response, 200, undefined, result);
         }
         if (!reviewEpisodeRelease) return reply(response, 404);
         const body = await readBoundedLocalJson(

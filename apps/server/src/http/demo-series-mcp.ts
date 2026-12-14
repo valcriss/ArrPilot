@@ -1161,6 +1161,7 @@ export function createDemoSeriesMcpHandler(
     ) => Promise<DemoEpisodeBatchReceiptResult>;
     reviewEpisodeReleaseBatch?: (
       input: DemoEpisodeReleaseBatchRequest,
+      signal: AbortSignal,
     ) => Promise<DemoEpisodeReleaseBatchResult>;
     reviewEpisodeRelease?: (
       input: DemoEpisodeReleaseReviewRequest,
@@ -2024,7 +2025,7 @@ export function createDemoSeriesMcpHandler(
         "review_demo_episode_release_batch",
         {
           description:
-            "Read a bounded recap of up to eight displayed fictional results, at most one per source and exact episode. Supply each unchanged page-issued session and review reference. Rows map to input positions; blocked, expired, duplicate and unavailable are separate. No confirmation reference, native action or receipt is returned.",
+            "Read a bounded recap of up to eight displayed fictional results, at most one per source and exact episode. Supply each unchanged page-issued session and review reference. Rows map to input positions; blocked, expired, duplicate, unavailable, limited, timed-out and cancelled are separate. No confirmation reference, native action or receipt is returned.",
           inputSchema: demoEpisodeReleaseBatchRequest,
           outputSchema: demoEpisodeReleaseBatchResult,
           annotations: {
@@ -2034,8 +2035,11 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async (input) => {
-          const result = await reviewEpisodeReleaseBatch(input);
+        async (input, ctx) => {
+          const result = await reviewEpisodeReleaseBatch(
+            input,
+            ctx.mcpReq.signal,
+          );
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

@@ -1097,6 +1097,10 @@ export default {
   "demoEpisodeBatchRow-ready": "Prêt en recette",
   "demoEpisodeBatchRow-duplicate": "Doublon pour cet épisode et cette source",
   "demoEpisodeBatchRow-expired": "Référence expirée",
+  "demoEpisodeBatchRow-limited":
+    "Limite de consultations atteinte. Réessaie dans un instant.",
+  "demoEpisodeBatchRow-timed-out": "Délai de consultation dépassé",
+  "demoEpisodeBatchRow-cancelled": "Consultation annulée",
   "demoEpisodeBatchRow-unavailable": "Choix non consultable",
   demoEpisodeReviewButton: "Vérifier le résultat {{title}}",
   demoEpisodeReviewTitle: "Récapitulatif du résultat fictif",

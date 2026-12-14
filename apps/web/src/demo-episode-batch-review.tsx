@@ -20,7 +20,15 @@ type Choice = Omit<EpisodeSimulationChoice, "simulationRef">;
 type Slot = { choice: Choice; label: string };
 type Row =
   | { status: "ready"; potentialReplacement: boolean }
-  | { status: "duplicate" | "expired" | "unavailable" }
+  | {
+      status:
+        | "duplicate"
+        | "expired"
+        | "unavailable"
+        | "timed-out"
+        | "cancelled"
+        | "limited";
+    }
   | {
       status: "blocked";
       reason: (typeof demoEpisodeReviewBlockReasons)[number];
@@ -63,6 +71,17 @@ function readBatch(value: unknown, length: number): View {
         break;
       case "duplicate":
       case "expired":
+      case "limited":
+        if (
+          row.reason !== "account-limit" &&
+          row.reason !== "source-limit" &&
+          row.reason !== "service-limit"
+        )
+          return { status: "unavailable" };
+        rows.push({ status: "limited" });
+        break;
+      case "timed-out":
+      case "cancelled":
       case "unavailable":
         rows.push({ status: row.status });
         break;
@@ -210,7 +229,12 @@ export function DemoEpisodeBatchProvider({
             {t("demoEpisodeBatchCheck")}
           </button>
           {view?.status === "pending" && (
-            <p role="status">{t("demoWorksLoading")}</p>
+            <>
+              <p role="status">{t("demoWorksLoading")}</p>
+              <button type="button" onClick={clearReview}>
+                {t("demoReadCancel")}
+              </button>
+            </>
           )}
           {view?.status === "unavailable" && (
             <p role="alert">{t("demoEpisodeBatchUnavailable")}</p>

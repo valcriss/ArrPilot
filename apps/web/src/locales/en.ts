@@ -1072,6 +1072,10 @@ export default {
   "demoEpisodeBatchRow-ready": "Ready in the fixture",
   "demoEpisodeBatchRow-duplicate": "Duplicate for this episode and source",
   "demoEpisodeBatchRow-expired": "Reference expired",
+  "demoEpisodeBatchRow-limited":
+    "Consultation limit reached. Try again shortly.",
+  "demoEpisodeBatchRow-timed-out": "Consultation timed out",
+  "demoEpisodeBatchRow-cancelled": "Consultation cancelled",
   "demoEpisodeBatchRow-unavailable": "Choice unavailable",
   demoEpisodeReviewButton: "Review result {{title}}",
   demoEpisodeReviewTitle: "Fictional result review",
