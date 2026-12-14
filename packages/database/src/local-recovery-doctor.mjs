@@ -1,0 +1,94 @@
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { resolveRecoveryCollection } from "./local-recovery-collection.mjs";
+import {
+  parseSealedRecoveryArchiveName,
+  preflightSealedRecoveryArchive,
+} from "./local-recovery-sealed.mjs";
+
+const freshForMs = 36 * 3_600_000;
+
+const known = new Map([
+  ["RECOVERY_SEALED_KEY_UNAVAILABLE", "archive-key-unavailable"],
+  ["RECOVERY_SEALED_FORMAT", "invalid-format"],
+  ["RECOVERY_SEALED_LIMIT", "verification-limit"],
+  ["RECOVERY_SEALED_INTEGRITY", "archive-authentication-failed"],
+  ["RECOVERY_ARCHIVE_UNAVAILABLE", "archive-unavailable"],
+  ["RECOVERY_KEY_UNAVAILABLE", "installation-key-unavailable"],
+  ["RECOVERY_KEY_INCOMPATIBLE", "installation-key-incompatible"],
+  ["RECOVERY_SEALED_SCRATCH", "private-scratch-unavailable"],
+]);
+
+/** Report only what can be checked without starting or restoring anything. */
+export async function inspectSealedRecoveryHealth({
+  directory,
+  archive,
+  scratch,
+  now,
+  loadArchiveKey,
+  loadVault,
+}) {
+  const claimed = parseSealedRecoveryArchiveName(archive);
+  if (claimed === null)
+    throw Object.assign(new Error("Invalid archive ID"), {
+      code: "RECOVERY_ARCHIVE_ID",
+    });
+  if (!Number.isSafeInteger(now) || !Number.isFinite(new Date(now).getTime()))
+    throw Object.assign(new Error("Invalid check time"), {
+      code: "RECOVERY_DOCTOR_TIME",
+    });
+  const ageMs = now - claimed;
+  const freshness =
+    ageMs < 0 ? "future" : ageMs > freshForMs ? "stale" : "fresh";
+  const report = {
+    archive,
+    freshness,
+    timeSource: "declared-archive-id",
+    freshForHours: 36,
+  };
+  const blocked = (reason, schema = "not-verified") => ({
+    ...report,
+    status: "blocked",
+    schema,
+    reason,
+  });
+  let root;
+  try {
+    root = (await resolveRecoveryCollection(directory)).root;
+  } catch {
+    return blocked("collection-unavailable");
+  }
+  try {
+    const entry = await lstat(join(root, archive), { bigint: true });
+    if (!entry.isFile() || entry.nlink !== 1n || (entry.mode & 0o077n) !== 0n)
+      return blocked("archive-unavailable");
+  } catch (error) {
+    return blocked(
+      error?.code === "ENOENT" ? "archive-missing" : "archive-unavailable",
+    );
+  }
+  try {
+    const installationKey = await preflightSealedRecoveryArchive(
+      root,
+      archive,
+      scratch,
+      loadArchiveKey,
+      loadVault,
+    );
+    return {
+      ...report,
+      status: "verified",
+      schema: "compatible",
+      installationKey,
+    };
+  } catch (error) {
+    const code = error?.code;
+    if (typeof code === "string" && code.startsWith("DATABASE_SCHEMA_"))
+      return blocked("schema-unverified", "unverified");
+    const reason = known.get(code) ?? "verification-failed";
+    return blocked(
+      reason,
+      reason.startsWith("installation-key-") ? "compatible" : "not-verified",
+    );
+  }
+}
