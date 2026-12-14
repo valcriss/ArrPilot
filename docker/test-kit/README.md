@@ -209,6 +209,22 @@ Cette répétition utilise des volumes distincts sur un seul moteur
 Docker. Elle ne prouve ni un transfert entre hôtes ni la coordination
 d’ordonnanceurs réels.
 
+### Vérifier la portabilité de l’archive entre architectures
+
+La CI distingue cette recette SQLite du test Docker ci-dessus. Un runner
+AMD64 génère une archive chiffrée à partir d’une base créée pour le test.
+Seuls le fichier chiffré et son empreinte transitent par l’artefact de la CI.
+Un runner ARM64 séparé vérifie l’empreinte, refuse une copie altérée, puis
+authentifie et restaure le fichier original dans une base neuve. Le compte
+et son facteur 2FA configuré sont conservés ; sessions et droits sont
+supprimés et la source est désactivée.
+
+Les clés publiques du scénario ne servent qu’à cette fixture. Aucun
+fichier de configuration, média, secret ni archive d’une installation
+n’est transféré. Le scénario valide les octets et le schéma entre
+architectures ; il ne valide ni le retour ARM64 vers AMD64, ni le démarrage
+d’une installation transférée, ni la coordination des ordonnanceurs.
+
 ### Vérifier l’image de retour en recette
 
 La CI reconstruit une image précédente depuis un commit Git exact et
