@@ -157,8 +157,12 @@ docker compose --env-file images.env -p "$restore_project" ps
 Le serveur de test ne publie toujours pas de port ni de page de connexion.
 La CI vérifie une nouvelle connexion 2FA dans son client local isolé,
 refuse l’ancienne session et vérifie que la source et le contenu de l’archive
-n’ont pas changé. Elle teste aussi une mauvaise clé et une destination
-déjà occupée. Le kit ne planifie ni rotation, ni sauvegarde, ni restauration.
+n’ont pas changé. Après reconnexion, le catalogue de test reste vide jusqu’à
+ce que le scénario réautorise explicitement une seule source fictive. Le Web
+et le client MCP de recette lisent alors la même source ; le retrait de cette
+autorisation la masque de nouveau sur les deux surfaces. Ce scénario ne
+publie aucun endpoint et ne configure aucune instance réelle. La CI teste
+aussi une mauvaise clé et une destination déjà occupée. Le kit ne planifie ni rotation, ni sauvegarde, ni restauration.
 
 ## Arrêter ou supprimer l’essai
 

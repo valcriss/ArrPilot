@@ -302,7 +302,7 @@ node -e '
   assert.deepEqual(data.preserved, { accounts: 1, confirmedFactors: 1 });
   assert.equal(data.reset.sessionsInvalidated, 1);
   assert.equal(data.reset.grantsRemoved, 1);
-  assert.equal(data.reset.sourcesDisabled, 1);
+  assert.equal(data.reset.sourcesDisabled, 2);
   assert.doesNotMatch(report, /@example\.invalid|fictitious-recovery-credential/u);
 ' "$backup_id" "$preview"
 test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --format '{{.Name}}')"
@@ -328,6 +328,9 @@ kit "$restore_project" exec -T --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 \
 kit "$restore_project" stop server >/dev/null
 test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$restored")" = 0:false
 recovery_source "$restore_project" restored-wrong-key-login "${wrong_key_flags[@]}"
-recovery_source "$restore_project" restored-fresh-login "${key_flags[@]}"
+catalogue_proof=$(recovery_source "$restore_project" restored-fresh-login "${key_flags[@]}")
+test "$catalogue_proof" = "Restored catalogue: fresh 2FA, matching Web/MCP reads, no old access or ungranted source."
+echo "$catalogue_proof"
+recovery_source "$source_project" source
 test "$(archive_fingerprint)" = "$before"
 echo "The extracted offline kit restored a verified encrypted archive to a new project and proved fresh 2FA with previous access revoked."
