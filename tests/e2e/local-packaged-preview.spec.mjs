@@ -202,6 +202,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let rehearsalFilms = [];
     let rehearsedSeries = [];
     let committedSeriesCommand;
+    let titleSearchVariant = "normal";
     let singleFilmCommand;
     let singleFilmRows = [];
     let committedMovieCollection;
@@ -632,6 +633,26 @@ test("the private setup saves disabled drafts after two factors and never reveal
       if (body.kind === "titleSearch") {
         expect(body.input.title).toBe("Balises");
         expect(body.input.year).toBe(2026);
+        if (titleSearchVariant === "unavailable") {
+          await route.fulfill({ json: { state: "unavailable" } });
+          return;
+        }
+        if (titleSearchVariant === "empty") {
+          await route.fulfill({
+            json: {
+              state: "observed",
+              searchId: "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
+              page: 1,
+              pages: 1,
+              pageSize: 10,
+              total: 0,
+              candidates: [],
+              conflicting: 0,
+              truncated: false,
+            },
+          });
+          return;
+        }
         await route.fulfill({
           json: {
             state: "observed",
@@ -986,6 +1007,38 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await discovery
       .getByRole("button", { name: "Voir la fiche du titre" })
       .click();
+    const searchAgain = discovery.getByRole("button", {
+      name: "Chercher le titre de test",
+    });
+    const detailAgain = discovery.getByRole("button", {
+      name: "Voir la fiche du titre",
+    });
+    titleSearchVariant = "unavailable";
+    await searchAgain.click();
+    await expect(
+      discovery.getByText(
+        "Source de métadonnées de test indisponible. Relance la recherche pour réessayer.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(detailAgain).toBeHidden();
+    await expect(
+      discovery.getByRole("option", { name: /TVDB 912/u }),
+    ).toHaveCount(0);
+    titleSearchVariant = "empty";
+    await searchAgain.click();
+    await expect(
+      discovery.getByText("Aucun titre de test ne correspond.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(detailAgain).toBeHidden();
+    titleSearchVariant = "normal";
+    await searchAgain.click();
+    await discovery
+      .getByRole("combobox", { name: "Titre de test trouvé" })
+      .selectOption({ label: "Les Balises (2026) · TVDB 912" });
+    await detailAgain.click();
     const sheet = discovery.getByRole("region", { name: "Fiche de test" });
     await expect(sheet.getByText("The Beacons")).toBeVisible();
     await expect(sheet.getByText("42 min")).toBeVisible();
