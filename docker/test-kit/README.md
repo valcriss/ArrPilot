@@ -168,6 +168,12 @@ sans programmer de tâche réelle. Le scénario vérifie l’archive du jour
 avant de la déclarer terminée, borne les tentatives et ne rattrape pas
 les jours manqués. Il ne supprime aucune archive.
 
+Un scénario séparé de rotation en recette sélectionne une archive chiffrée
+hors rétention 7/4/6, puis la met à l’écart seulement après confirmation de
+son identifiant exact et nouvelle vérification. La copie vérifiée est
+conservée et peut être restaurée dans un emplacement séparé. Ce scénario
+n’est pas une commande du kit et n’effectue aucune purge.
+
 ### Vérifier l’image de retour en recette
 
 La CI reconstruit une image précédente depuis un commit Git exact et
