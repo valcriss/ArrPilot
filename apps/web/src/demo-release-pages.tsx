@@ -7,6 +7,7 @@ import {
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
 import { DemoFilmSimulation } from "./demo-film-simulation";
+import { readInterruption, type DemoReadStatus } from "./demo-read-message";
 import type { Copy } from "./i18n";
 
 type Page = {
@@ -27,7 +28,8 @@ const observations = [
   "imported",
   "failed",
 ] as const;
-type Review = "pending" | "unavailable" | (typeof observations)[number];
+type Review =
+  DemoReadStatus | "pending" | "unavailable" | (typeof observations)[number];
 
 export function DemoReleasePages({
   source,
@@ -38,9 +40,9 @@ export function DemoReleasePages({
   filmId: number;
   t: Copy;
 }) {
-  const [result, setResult] = useState<Page | "pending" | "unavailable" | null>(
-    null,
-  );
+  const [result, setResult] = useState<
+    Page | DemoReadStatus | "pending" | "unavailable" | null
+  >(null);
   const [review, setReview] = useState<Review | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -68,6 +70,11 @@ export function DemoReleasePages({
       });
       if (!response.ok) throw new Error("Page unavailable");
       const data: unknown = await response.json();
+      const interruption = readInterruption(data);
+      if (interruption) {
+        if (!controller.signal.aborted) setResult(interruption);
+        return;
+      }
       if (
         typeof data !== "object" ||
         data === null ||
@@ -158,6 +165,11 @@ export function DemoReleasePages({
       });
       if (!response.ok) throw new Error("Review unavailable");
       const data: unknown = await response.json();
+      const interruption = readInterruption(data);
+      if (interruption) {
+        if (!controller.signal.aborted) setReview(interruption);
+        return;
+      }
       if (
         typeof data !== "object" ||
         data === null ||
@@ -188,13 +200,30 @@ export function DemoReleasePages({
 
   return (
     <div>
-      {(result === null || result === "unavailable") && (
+      {(result === null ||
+        (typeof result === "string" && result !== "pending")) && (
         <button type="button" onClick={() => void load(1)}>
           {t("demoReleasePageOpen")}
         </button>
       )}
       {result === "pending" && (
-        <p aria-live="polite">{t("demoWorksLoading")}</p>
+        <>
+          <p aria-live="polite">{t("demoWorksLoading")}</p>
+          <button
+            type="button"
+            onClick={() => {
+              pending.current?.abort();
+              setResult("cancelled");
+            }}
+          >
+            {t("demoReadCancel")}
+          </button>
+        </>
+      )}
+      {(result === "limited" ||
+        result === "cancelled" ||
+        result === "timed-out") && (
+        <p role="alert">{t(`demoRead-${result}`)}</p>
       )}
       {result === "unavailable" && (
         <p role="alert">{t("demoReleasePageUnavailable")}</p>
@@ -229,15 +258,38 @@ export function DemoReleasePages({
               {t("demoFilmReviewOpen")}
             </button>
           )}
-          {review === "pending" && <p role="status">{t("demoWorksLoading")}</p>}
+          {review === "pending" && (
+            <>
+              <p role="status">{t("demoWorksLoading")}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  pending.current?.abort();
+                  setReview("cancelled");
+                }}
+              >
+                {t("demoReadCancel")}
+              </button>
+            </>
+          )}
+          {(review === "limited" ||
+            review === "cancelled" ||
+            review === "timed-out") && (
+            <p role="alert">{t(`demoRead-${review}`)}</p>
+          )}
           {review === "unavailable" && (
             <p role="alert">{t("demoFilmReviewUnavailable")}</p>
           )}
-          {review && review !== "pending" && review !== "unavailable" && (
-            <p role="status">
-              {t(`demoFilmReview-${review}`)} {t("demoFilmReviewReadOnly")}
-            </p>
-          )}
+          {review &&
+            review !== "pending" &&
+            review !== "unavailable" &&
+            review !== "limited" &&
+            review !== "cancelled" &&
+            review !== "timed-out" && (
+              <p role="status">
+                {t(`demoFilmReview-${review}`)} {t("demoFilmReviewReadOnly")}
+              </p>
+            )}
           {review === "clear" && result.reviewRef !== undefined && (
             <DemoFilmSimulation
               key={result.reviewRef}

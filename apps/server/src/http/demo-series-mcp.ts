@@ -1,4 +1,8 @@
 import {
+  demoReadInterruptionSchema,
+  type DemoAdmitted,
+} from "../application/demo-read-admission.js";
+import {
   demoEpisodeBatchReceiptRequest,
   demoEpisodeBatchReceiptResult,
   type DemoEpisodeBatchReceiptRequest,
@@ -1133,12 +1137,18 @@ export function createDemoSeriesMcpHandler(
   readHealth?: DemoReader<DemoHealthResult>,
   readMissingFilms?: DemoReader<DemoMissingFilms>,
   readMissingEpisodes?: DemoReader<DemoMissingEpisodes>,
-  readReleasePage?: (input: DemoReleasePageInput) => Promise<DemoReleasePage>,
+  readReleasePage?: (
+    input: DemoReleasePageInput,
+    signal: AbortSignal,
+  ) => Promise<DemoAdmitted<DemoReleasePage>>,
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
     readFilmReceipt?: (input: DemoFilmReceiptInput) => Promise<DemoFilmReceipt>;
-    reviewFilmRelease?: (input: DemoFilmReviewInput) => Promise<DemoFilmReview>;
+    reviewFilmRelease?: (
+      input: DemoFilmReviewInput,
+      signal: AbortSignal,
+    ) => Promise<DemoAdmitted<DemoFilmReview>>;
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
     readEpisodeReleaseFollowup?: (
       input: DemoEpisodeReleaseReceiptRequest,
@@ -1154,10 +1164,12 @@ export function createDemoSeriesMcpHandler(
     ) => Promise<DemoEpisodeReleaseBatchResult>;
     reviewEpisodeRelease?: (
       input: DemoEpisodeReleaseReviewRequest,
-    ) => Promise<DemoEpisodeReleaseReviewResult>;
+      signal: AbortSignal,
+    ) => Promise<DemoAdmitted<DemoEpisodeReleaseReviewResult>>;
     readEpisodeReleasePage?: (
       input: DemoEpisodeReleaseRequest,
-    ) => Promise<DemoEpisodeReleaseResult>;
+      signal: AbortSignal,
+    ) => Promise<DemoAdmitted<DemoEpisodeReleaseResult>>;
     readFixtureReferences?: (
       source: string,
     ) =>
@@ -1864,7 +1876,10 @@ export function createDemoSeriesMcpHandler(
           description:
             "Open or continue a short-lived view of existing synthetic candidates for one exact source and film. Page size defaults to 10; continue with the same size and session ID. Includes rejected rows in native order. No real search, selection or download.",
           inputSchema: demoReleasePageInput,
-          outputSchema: releasePageSchema,
+          outputSchema: z.union([
+            releasePageSchema,
+            demoReadInterruptionSchema,
+          ]),
           annotations: {
             title: "Read a synthetic release page",
             readOnlyHint: true,
@@ -1872,8 +1887,8 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async (input) => {
-          const result = await readReleasePage(input);
+        async (input, ctx) => {
+          const result = await readReleasePage(input, ctx.mcpReq.signal);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,
@@ -1912,15 +1927,15 @@ export function createDemoSeriesMcpHandler(
           description:
             "Review one displayed synthetic film result by session and reference. Reads exact fixture queue and bounded history; never searches or starts a transfer.",
           inputSchema: demoFilmReviewInput,
-          outputSchema: filmReviewSchema,
+          outputSchema: z.union([filmReviewSchema, demoReadInterruptionSchema]),
           annotations: {
             readOnlyHint: true,
             destructiveHint: false,
             openWorldHint: false,
           },
         },
-        async (input) => {
-          const result = await reviewFilmRelease(input);
+        async (input, ctx) => {
+          const result = await reviewFilmRelease(input, ctx.mcpReq.signal);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,
@@ -2035,7 +2050,10 @@ export function createDemoSeriesMcpHandler(
           description:
             "Read a consultative recap of an explicitly shown fictional episode result. Use the same episode, session ID, candidate ID and opaque reviewRef from its page. Rejections, packs, uncertain scope and other accounts are refused. Re-reads an isolated queue for this episode and bounded fixture history for the exact result. An active transfer, previous request or import, or unusable evidence blocks a new simulation. A failed event alone is reported, not equated with a request or import. Never reads a native queue or history or starts any action.",
           inputSchema: demoEpisodeReleaseReviewRequest,
-          outputSchema: demoEpisodeReleaseReviewResult,
+          outputSchema: z.union([
+            demoEpisodeReleaseReviewResult,
+            demoReadInterruptionSchema,
+          ]),
           annotations: {
             readOnlyHint: true,
             destructiveHint: false,
@@ -2043,8 +2061,8 @@ export function createDemoSeriesMcpHandler(
             openWorldHint: false,
           },
         },
-        async (input) => {
-          const result = await reviewEpisodeRelease(input);
+        async (input, ctx) => {
+          const result = await reviewEpisodeRelease(input, ctx.mcpReq.signal);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,
@@ -2059,15 +2077,18 @@ export function createDemoSeriesMcpHandler(
           description:
             "Compare fictional Sonarr candidates for an exact episode. Filter exact compatible offers by default or read all in fixture order, including rejection reasons and broader packs. If the exact episode has a fixture file, include known differences against that file without implying an upgrade. No native search, queue, or download.",
           inputSchema: demoEpisodeReleaseRequest,
-          outputSchema: demoEpisodeReleaseResult,
+          outputSchema: z.union([
+            demoEpisodeReleaseResult,
+            demoReadInterruptionSchema,
+          ]),
           annotations: {
             readOnlyHint: true,
             destructiveHint: false,
             openWorldHint: false,
           },
         },
-        async (input) => {
-          const result = await readEpisodeReleasePage(input);
+        async (input, ctx) => {
+          const result = await readEpisodeReleasePage(input, ctx.mcpReq.signal);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

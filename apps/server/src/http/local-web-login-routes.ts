@@ -1,3 +1,7 @@
+import type {
+  DemoAdmitted,
+  DemoReadContext,
+} from "../application/demo-read-admission.js";
 import {
   demoEpisodeBatchPrepareRequest,
   demoEpisodeBatchConfirmRequest,
@@ -454,6 +458,24 @@ const security = {
   "Cross-Origin-Resource-Policy": "same-origin",
 };
 
+async function replyDemoRead<T>(
+  response: ServerResponse,
+  stillSignedIn: () => Promise<boolean>,
+  read: (context: DemoReadContext) => Promise<T>,
+) {
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  response.once("close", abort);
+  try {
+    const result = await read({ signal: stop.signal, stillSignedIn });
+    if (response.destroyed) return;
+    if (!(await stillSignedIn())) return reply(response, 401);
+    return reply(response, 200, undefined, result);
+  } finally {
+    response.off("close", abort);
+  }
+}
+
 function reply(
   response: ServerResponse,
   statusCode: number,
@@ -771,11 +793,13 @@ export function createLocalWebLoginRoutes(
     reviewEpisodeRelease?: (
       userId: string,
       input: DemoEpisodeReleaseReviewRequest,
-    ) => Promise<DemoEpisodeReleaseReviewResult>;
+      context: DemoReadContext,
+    ) => Promise<DemoAdmitted<DemoEpisodeReleaseReviewResult>>;
     readEpisodeReleasePage?: (
       userId: string,
       input: DemoEpisodeReleaseRequest,
-    ) => Promise<DemoEpisodeReleaseResult>;
+      context: DemoReadContext,
+    ) => Promise<DemoAdmitted<DemoEpisodeReleaseResult>>;
     filmSimulation?: {
       prepare(
         owner: string,
@@ -796,11 +820,13 @@ export function createLocalWebLoginRoutes(
     reviewFilmRelease?: (
       userId: string,
       input: DemoFilmReviewInput,
-    ) => Promise<DemoFilmReview>;
+      context: DemoReadContext,
+    ) => Promise<DemoAdmitted<DemoFilmReview>>;
     readReleasePage?: (
       userId: string,
       input: DemoReleasePageInput,
-    ) => Promise<DemoReleasePage>;
+      context: DemoReadContext,
+    ) => Promise<DemoAdmitted<DemoReleasePage>>;
     fixtureHealth?: Readonly<{
       read: (userId: string) => Promise<DemoHealthResult | null>;
       refresh: (
@@ -1448,10 +1474,12 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
-        const result = await reviewEpisodeRelease(session.userId, body.value);
-        if ((await resolveSession(token))?.userId !== session.userId)
-          return reply(response, 401);
-        return reply(response, 200, undefined, result);
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) =>
+            reviewEpisodeRelease(session.userId, body.value, context),
+        );
       }
       if (
         readEpisodeReleasePage &&
@@ -1471,10 +1499,12 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
-        const result = await readEpisodeReleasePage(session.userId, body.value);
-        if ((await resolveSession(token))?.userId !== session.userId)
-          return reply(response, 401);
-        return reply(response, 200, undefined, result);
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) =>
+            readEpisodeReleasePage(session.userId, body.value, context),
+        );
       }
       if (
         filmSimulation &&
@@ -1555,10 +1585,11 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
-        const result = await reviewFilmRelease(session.userId, body.value);
-        if ((await resolveSession(token))?.userId !== session.userId)
-          return reply(response, 401);
-        return reply(response, 200, undefined, result);
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) => reviewFilmRelease(session.userId, body.value, context),
+        );
       }
       if (readReleasePage && request.url === demoReleasePagePath) {
         if (request.method !== "POST") return reply(response, 404);
@@ -1575,10 +1606,11 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
-        const result = await readReleasePage(session.userId, body.value);
-        if ((await resolveSession(token))?.userId !== session.userId)
-          return reply(response, 401);
-        return reply(response, 200, undefined, result);
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) => readReleasePage(session.userId, body.value, context),
+        );
       }
       if (
         readFixtureMovieTags &&

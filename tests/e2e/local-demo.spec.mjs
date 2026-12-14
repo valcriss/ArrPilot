@@ -5182,6 +5182,78 @@ test("walkthrough connects library, missing episodes and paged film candidates i
     const copy = filmView.getByRole("region", {
       name: "Les Balises du soir · radarr-main",
     });
+    const readFilmPage = "read_demo_release_page";
+    const mainScope = { source: "radarr-main", filmId: 38 };
+    const nearbySource = { source: "radarr-west", filmId: 78 };
+    const openPage = copy.getByRole("button", {
+      name: "Ouvrir les pages de la session fictive",
+    });
+    async function holdSource(source) {
+      const confirmed = once(child, "message");
+      child.send({ type: "fixture-consultation-hold", source });
+      expect((await confirmed)[0]).toBe("fixture-consultation-hold-changed");
+    }
+    function heldMcp(id, signal) {
+      return globalThis
+        .fetch(demo.mcpUrl, {
+          signal,
+          method: "POST",
+          headers: {
+            Accept: accept,
+            Authorization: "Bearer " + demo.fixtureMcpToken,
+            "Content-Type": "application/json",
+            "MCP-Protocol-Version": version,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name: readFilmPage, arguments: mainScope },
+          }),
+        })
+        .then(async (reply) => {
+          expect(reply.ok).toBe(true);
+          await reply.text();
+          return "done";
+        })
+        .catch((error) => {
+          if (!signal.aborted) throw error;
+          return "cancelled";
+        });
+    }
+    await holdSource("radarr-main");
+    const firstAbort = new globalThis.AbortController();
+    const secondAbort = new globalThis.AbortController();
+    const firstHeld = once(child, "message");
+    const firstRead = heldMcp(7001, firstAbort.signal);
+    expect((await firstHeld)[0]).toBe("fixture-consultation-held");
+    const secondHeld = once(child, "message");
+    const secondRead = heldMcp(7002, secondAbort.signal);
+    expect((await secondHeld)[0]).toBe("fixture-consultation-held");
+    await openPage.click();
+    await expect(copy.getByRole("alert")).toContainText(
+      "Trop de consultations en cours",
+    );
+    expect(await mcp(readFilmPage, nearbySource)).toEqual({
+      status: "limited",
+      reason: "account-limit",
+    });
+    firstAbort.abort();
+    expect(await firstRead).toBe("cancelled");
+    await expect
+      .poll(() => mcp(readFilmPage, nearbySource))
+      .toMatchObject({ status: "available" });
+    const webHeld = once(child, "message");
+    await openPage.click();
+    expect((await webHeld)[0]).toBe("fixture-consultation-held");
+    await copy.getByRole("button", { name: "Annuler la consultation" }).click();
+    await expect(copy.getByRole("alert")).toContainText("Consultation annulée");
+    await expect
+      .poll(() => mcp(readFilmPage, nearbySource))
+      .toMatchObject({ status: "available" });
+    await holdSource(null);
+    expect(await secondRead).toBe("done");
+
     const firstResponse = page.waitForResponse(
       demo.url + "/api/v1/demo/release-page",
     );

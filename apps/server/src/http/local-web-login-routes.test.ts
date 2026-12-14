@@ -1399,3 +1399,108 @@ test("film simulation Web routes enforce origin, exact inputs and a live session
     await new Promise<void>((done) => server.close(() => done()));
   }
 });
+
+test("individual film and episode consultation transport observes disconnects and keeps limits distinct", async () => {
+  let active = true;
+  let hold = false;
+  const waiter = new AbortController();
+  const stopped = new AbortController();
+  let handler: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void handler(request, response),
+  );
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const where = server.address();
+    if (where === null || typeof where === "string")
+      throw Error("No local socket");
+    const origin = "http://127.0.0.1:" + where.port;
+    handler = createLocalWebLoginRoutes({
+      port: where.port,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => undefined,
+      },
+      resolveSession: async (token) =>
+        active && token === session ? { userId: "owner" } : null,
+      readReleasePage: async (_user, _input, context) => {
+        expect(await context.stillSignedIn?.()).toBe(true);
+        if (hold) {
+          await new Promise<void>((resolve) => {
+            context.signal.addEventListener(
+              "abort",
+              () => {
+                stopped.abort();
+                resolve();
+              },
+              { once: true },
+            );
+            waiter.abort();
+          });
+          return { status: "cancelled" };
+        }
+        return { status: "limited", reason: "source-limit" };
+      },
+      readEpisodeReleasePage: async () => ({ status: "timed-out" }),
+      reviewEpisodeRelease: async () => {
+        active = false;
+        return { status: "limited", reason: "account-limit" };
+      },
+    });
+    const body = { source: "radarr-main", filmId: 38 };
+    const episode = {
+      source: "sonarr-main",
+      seriesId: 23,
+      season: 1,
+      episode: 2,
+    };
+    const send = (
+      path: string,
+      value: unknown,
+      signal: AbortSignal = new AbortController().signal,
+    ) =>
+      fetch(origin + "/api/v1/demo/" + path, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          cookie: "arrpilot-dev-session=" + session,
+        },
+        body: JSON.stringify(value),
+        signal,
+      });
+    expect(await (await send("release-page", body)).json()).toEqual({
+      status: "limited",
+      reason: "source-limit",
+    });
+    expect(await (await send("episode-release-page", episode)).json()).toEqual({
+      status: "timed-out",
+    });
+    expect(
+      (
+        await send("episode-release-review", {
+          ...episode,
+          sessionId: "a".repeat(32),
+          candidateId: "candidate-1",
+          reviewRef: "b".repeat(32),
+        })
+      ).status,
+    ).toBe(401);
+    active = true;
+    hold = true;
+    const stop = new AbortController();
+    const waiting = once(waiter.signal, "abort");
+    const cancellation = once(stopped.signal, "abort");
+    const response = send("release-page", body, stop.signal).catch(() => null);
+    await waiting;
+    stop.abort();
+    await cancellation;
+    expect(await response).toBeNull();
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+});

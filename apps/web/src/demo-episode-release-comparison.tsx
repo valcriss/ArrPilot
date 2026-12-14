@@ -16,6 +16,7 @@ import {
   type DemoEpisodeCandidateScopes,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
+import { readInterruption, type DemoReadStatus } from "./demo-read-message";
 import type { Copy } from "./i18n";
 import {
   DemoEpisodeSimulationConfirmation,
@@ -65,7 +66,10 @@ type Page = {
   candidates: Row[];
   existingFile?: File;
 };
-type View = Page | { status: "pending" | "unavailable" | "expired" } | null;
+type View =
+  | Page
+  | { status: "pending" | "unavailable" | "expired" | DemoReadStatus }
+  | null;
 const pageSize = 2;
 type Review =
   | {
@@ -79,7 +83,7 @@ type Review =
       status: "blocked";
       reason: (typeof demoEpisodeReviewBlockReasons)[number];
     }
-  | { status: "expired" | "unavailable" | "pending" };
+  | { status: "expired" | "unavailable" | "pending" | DemoReadStatus };
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -95,6 +99,8 @@ function readPage(
   ticket?: string,
 ): View {
   const x = record(raw);
+  const interruption = readInterruption(x);
+  if (interruption) return { status: interruption };
   if (!x || x.status !== "available")
     return { status: x?.status === "expired" ? "expired" : "unavailable" };
   const n = record(x.counts);
@@ -367,6 +373,11 @@ export function DemoEpisodeReleaseComparison({
       if (!response.ok) throw new Error("Review unavailable");
       const data = record(await response.json());
       if (controller.signal.aborted) return;
+      const interruption = readInterruption(data);
+      if (interruption) {
+        setRecap({ status: interruption });
+        return;
+      }
       if (data?.status === "expired") {
         setRecap({ status: "expired" });
         return;
@@ -447,7 +458,10 @@ export function DemoEpisodeReleaseComparison({
     >
       {result === null ||
       result.status === "expired" ||
-      result.status === "unavailable" ? (
+      result.status === "unavailable" ||
+      result.status === "limited" ||
+      result.status === "timed-out" ||
+      result.status === "cancelled" ? (
         <button type="button" onClick={() => void load(filter, 1)}>
           {compareFile
             ? t("demoEpisodeFileOpen", { episode })
@@ -455,8 +469,24 @@ export function DemoEpisodeReleaseComparison({
         </button>
       ) : null}
       {result?.status === "pending" ? (
-        <p role="status">{t("demoWorksLoading")}</p>
+        <>
+          <p role="status">{t("demoWorksLoading")}</p>
+          <button
+            type="button"
+            onClick={() => {
+              pending.current?.abort();
+              setResult({ status: "cancelled" });
+            }}
+          >
+            {t("demoReadCancel")}
+          </button>
+        </>
       ) : null}
+      {(result?.status === "limited" ||
+        result?.status === "timed-out" ||
+        result?.status === "cancelled") && (
+        <p role="alert">{t(`demoRead-${result.status}`)}</p>
+      )}
       {result?.status === "expired" ? (
         <p role="alert">{t("demoEpisodeReleaseExpired")}</p>
       ) : null}
@@ -645,7 +675,22 @@ export function DemoEpisodeReleaseComparison({
                   {t(`demoEpisodeReviewBlocked-${recap.reason}`)}
                 </p>
               ) : recap.status === "pending" ? (
-                <p role="status">{t("demoWorksLoading")}</p>
+                <>
+                  <p role="status">{t("demoWorksLoading")}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      reviewPending.current?.abort();
+                      setRecap({ status: "cancelled" });
+                    }}
+                  >
+                    {t("demoReadCancel")}
+                  </button>
+                </>
+              ) : recap.status === "limited" ||
+                recap.status === "timed-out" ||
+                recap.status === "cancelled" ? (
+                <p role="alert">{t(`demoRead-${recap.status}`)}</p>
               ) : (
                 <p role="alert">
                   {t(
