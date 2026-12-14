@@ -1,5 +1,6 @@
 import {
   createSeriesRehearsalProof,
+  fixtureSeriesBatchRehearsalRequest,
   fixtureSeriesRehearsalRead,
   fixtureSeriesRehearsalRequest,
   projectSeriesRehearsal,
@@ -240,6 +241,82 @@ export function createPrivateArrDraftAddition(
       };
     return { ...result, state: "series-recorded" as const, row: plan.row };
   }
+  async function seriesBatchRehearsal(
+    actor: string,
+    raw: unknown,
+    permission: DiscoveryPermission,
+    session: string,
+  ) {
+    const input = fixtureSeriesBatchRehearsalRequest.safeParse(raw);
+    if (!input.success || !seriesCatalogue || !individual || !session)
+      return null;
+    const candidateKey = ({ selection }: (typeof input.data.items)[number]) =>
+      JSON.stringify([
+        selection.source,
+        selection.selected.service,
+        selection.selected.id,
+      ]);
+    const counts = new Map<string, number>();
+    for (const command of input.data.items) {
+      const key = candidateKey(command);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const items: Array<{
+      ordinal: number;
+      report?: NonNullable<Awaited<ReturnType<typeof seriesRehearsal>>>;
+      state: "duplicate-choice" | "not-visible" | "outcome";
+      source?: string;
+      revision?: string;
+    }> = [];
+    for (const [index, command] of input.data.items.entries()) {
+      if (permission.signal.aborted || !(await permission.stillSignedIn()))
+        return null;
+      const ordinal = index + 1;
+      if ((counts.get(candidateKey(command)) ?? 0) > 1) {
+        items.push({ ordinal, state: "duplicate-choice" });
+        continue;
+      }
+      const { source } = command.selection;
+      const start = await revision(actor, source, "sonarr", permission);
+      if (!start) {
+        items.push({ ordinal, state: "not-visible" });
+        continue;
+      }
+      const result = await seriesRehearsal(actor, command, permission, session);
+      items.push(
+        result
+          ? {
+              ordinal,
+              state: "outcome",
+              report: result,
+              source,
+              revision: start,
+            }
+          : { ordinal, state: "not-visible" },
+      );
+    }
+    const visible = [];
+    for (const { ordinal, state, report, source, revision: start } of items) {
+      if (permission.signal.aborted || !(await permission.stillSignedIn()))
+        return null;
+      if (state !== "outcome") {
+        visible.push({ ordinal, state });
+        continue;
+      }
+      if (
+        !source ||
+        (await revision(actor, source, "sonarr", permission)) !== start
+      ) {
+        visible.push({ ordinal, state: "not-visible" as const });
+        continue;
+      }
+      visible.push({ ordinal, state, report });
+    }
+    return permission.signal.aborted
+      ? null
+      : { mode: "series-batch-rehearsal" as const, items: visible };
+  }
+
   const discovery = individual && {
     async search(
       actor: string,
@@ -698,6 +775,9 @@ export function createPrivateArrDraftAddition(
     simulate,
     seriesRehearsalRead,
     seriesRehearsal,
+    seriesBatchRehearsal,
+    seriesBatchRehearsalAvailable:
+      seriesCatalogue !== undefined && Boolean(individual),
     catalogueSearch: library.search,
     cataloguePreview: library.preview,
     discovery,

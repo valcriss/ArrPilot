@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { z } from "zod";
+import { maxFixtureEntries } from "./fixture-addition-batch.js";
 import { fixtureTitleSelectedReport } from "./fixture-title-discovery-preview.js";
 import { fixtureTitleSessionPreviewInput } from "./fixture-title-search-sessions.js";
 import { fixtureDestinationChoiceSchema } from "./fixture-destination-preview.js";
@@ -31,15 +32,32 @@ const selection = fixtureTitleSessionPreviewInput.extend({
   kind: z.literal("sonarr"),
 });
 
+const reviewCommand = z.strictObject({ stage: z.literal("review"), selection });
+const recordCommand = z.strictObject({
+  stage: z.literal("record"),
+  selection,
+  proof,
+  confirmed: z.literal(true),
+});
+
 export const fixtureSeriesRehearsalRequest = z.discriminatedUnion("stage", [
-  z.strictObject({ stage: z.literal("review"), selection }),
-  z.strictObject({
-    stage: z.literal("record"),
-    selection,
-    proof,
-    confirmed: z.literal(true),
-  }),
+  reviewCommand,
+  recordCommand,
 ]);
+
+export const fixtureSeriesBatchRehearsalRequest = z.discriminatedUnion(
+  "stage",
+  [
+    z.strictObject({
+      stage: z.literal("review"),
+      items: z.array(reviewCommand).min(1).max(maxFixtureEntries),
+    }),
+    z.strictObject({
+      stage: z.literal("record"),
+      items: z.array(recordCommand).min(1).max(maxFixtureEntries),
+    }),
+  ],
+);
 
 type Selection = z.infer<typeof selection>;
 

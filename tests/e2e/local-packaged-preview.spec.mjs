@@ -164,6 +164,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
           ],
           privateAdditionAvailable: true,
           disposableTitleDiscoveryAvailable: true,
+          seriesBatchRehearsalAvailable: true,
         },
       });
     });
@@ -200,6 +201,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let rehearsalFilms = [];
     let rehearsedSeries = [];
     let committedSeriesCommand;
+    const batchSeriesAttempts = [];
     const intendedSeries = {
       tvdbId: 912,
       title: "Les Balises",
@@ -220,6 +222,54 @@ test("the private setup saves disabled drafts after two factors and never reveal
         expect(body.input.kind).toBe("sonarr");
         await route.fulfill({
           json: { state: "series-catalogue", rows: rehearsedSeries },
+        });
+        return;
+      }
+      if (body.kind === "seriesBatchRehearsal") {
+        expect(
+          body.input.items.map(({ selection }) => selection.selected.id),
+        ).toEqual([912]);
+        if (body.input.stage === "review") {
+          await route.fulfill({
+            json: {
+              mode: "series-batch-rehearsal",
+              items: [
+                {
+                  ordinal: 1,
+                  state: "outcome",
+                  report: {
+                    state: "series-review",
+                    row: intendedSeries,
+                    proof: "9".repeat(64),
+                  },
+                },
+              ],
+            },
+          });
+          return;
+        }
+        expect(body.input.items[0]).toMatchObject({
+          stage: "record",
+          confirmed: true,
+          proof: "9".repeat(64),
+        });
+        batchSeriesAttempts.push(body.input);
+        if (batchSeriesAttempts.length === 1) {
+          await route.abort("connectionreset");
+          return;
+        }
+        expect(body.input).toEqual(batchSeriesAttempts[0]);
+        await route.fulfill({
+          json: {
+            mode: "series-batch-rehearsal",
+            items: [
+              {
+                ordinal: 1,
+                state: "outcome",
+                report: { state: "series-recorded", row: intendedSeries },
+              },
+            ],
+          },
         });
         return;
       }
@@ -1181,6 +1231,30 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     expect(titleBatchRequestIds).toHaveLength(2);
     expect(new Set(titleBatchRequestIds).size).toBe(1);
+    await batch
+      .getByRole("button", { name: "Vérifier le lot de séries de recette" })
+      .click();
+    const recordSeriesBatch = batch.getByRole("button", {
+      name: "Inscrire le lot en recette",
+    });
+    await expect(batch.getByText(/Vérifiée · TVDB 912/u)).toBeVisible();
+    await expect(recordSeriesBatch).toBeDisabled();
+    await batch
+      .getByRole("checkbox", {
+        name: "Confirmer l’inscription des séries vérifiées uniquement",
+      })
+      .check();
+    await recordSeriesBatch.click();
+    await expect(
+      batch.getByText(/Pas de réponse confirmée pour tout le lot/u),
+    ).toBeVisible();
+    await batch
+      .getByRole("button", { name: "Vérifier le résultat du même lot" })
+      .click();
+    await expect(
+      batch.getByText(/Inscrite en recette · TVDB 912/u),
+    ).toBeVisible();
+    expect(batchSeriesAttempts).toHaveLength(2);
     await batch.getByRole("button", { name: "Retirer la ligne 2" }).click();
     await expect(rehearseBatch).toHaveCount(0);
     await expect(
