@@ -1034,6 +1034,29 @@ export default {
   demoEpisodeFileScoreDelta: "Écart de score : {{title}}",
   demoEpisodeFileNoExactDifference:
     "Pas de comparaison chiffrée : le résultat ne vise pas cet épisode seul.",
+  demoEpisodeFollowupTitle: "Suivi du scénario de recette",
+  demoEpisodeFollowupButton: "Consulter le suivi de recette",
+  demoEpisodeFollowupUnavailable: "Suivi indisponible pour ce reçu.",
+  demoEpisodeFollowupWindow:
+    "Scénario fictif du {{historyFrom}} au {{historyBefore}} (UTC, fin exclue). Rien n’a été envoyé à Sonarr.",
+  demoEpisodeFollowupObserved: "Observé",
+  demoEpisodeFollowupNotObserved: "Non observé dans cette période",
+  "demoEpisodeFollowup-accepted": "Demande acceptée",
+  "demoEpisodeFollowup-queued": "En file",
+  "demoEpisodeFollowup-transferring": "Transfert observé",
+  "demoEpisodeFollowup-transfer-completed": "Transfert terminé",
+  "demoEpisodeFollowup-imported": "Import observé",
+  "demoEpisodeFollowup-failed": "Échec observé",
+  demoEpisodeFollowupConflict:
+    "Les preuves de recette se contredisent pour cette tentative.",
+  demoEpisodeFollowupTimelineUnknown:
+    "Les étapes du transfert ne peuvent pas être vérifiées.",
+  "demoEpisodeFollowupFile-verified":
+    "Fichier de recette : preuve distincte vérifiée.",
+  "demoEpisodeFollowupFile-not-observed":
+    "Fichier de recette : aucune preuve pour cette tentative.",
+  "demoEpisodeFollowupFile-unknown":
+    "Fichier de recette : preuve indisponible.",
   demoEpisodeSimulationTitle: "Confirmation de simulation",
   demoEpisodeSimulationConfirm:
     "Confirmer uniquement la simulation, sans téléchargement",

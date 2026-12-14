@@ -3,6 +3,8 @@ import {
   demoEpisodeReleaseReviewRequest,
   demoEpisodeReleaseReceiptRequest,
   demoEpisodeReleaseReceiptResult,
+  demoEpisodeReleaseFollowupResult,
+  type DemoEpisodeReleaseFollowupResult,
   type DemoEpisodeReleaseReceiptRequest,
   type DemoEpisodeReleaseReceiptResult,
   demoEpisodeReleaseReviewResult,
@@ -1089,6 +1091,9 @@ export function createDemoSeriesMcpHandler(
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
     readDraftLibraryPreview?: DemoReader<DemoLibraryResult>;
+    readEpisodeReleaseFollowup?: (
+      input: DemoEpisodeReleaseReceiptRequest,
+    ) => Promise<DemoEpisodeReleaseFollowupResult>;
     readEpisodeReleaseReceipt?: (
       input: DemoEpisodeReleaseReceiptRequest,
     ) => Promise<DemoEpisodeReleaseReceiptResult>;
@@ -1840,6 +1845,31 @@ export function createDemoSeriesMcpHandler(
         },
         async (input) => {
           const result = await readEpisodeReleaseReceipt(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    const readEpisodeReleaseFollowup =
+      fixtureCapabilities?.readEpisodeReleaseFollowup;
+    if (readEpisodeReleaseFollowup)
+      server.registerTool(
+        "read_demo_episode_release_followup",
+        {
+          description:
+            "Read bounded fictional followup for an existing simulation receipt, same account and exact episode and request ID. Milestones are independent evidence. Missing events do not prove failure or absence, and an import does not prove a file. The file signal is from the fixture, never a native file check. No transfer or writes.",
+          inputSchema: demoEpisodeReleaseReceiptRequest,
+          outputSchema: demoEpisodeReleaseFollowupResult,
+          annotations: {
+            readOnlyHint: true,
+            idempotentHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readEpisodeReleaseFollowup(input);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

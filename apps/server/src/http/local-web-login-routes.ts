@@ -7,6 +7,7 @@ import {
   type DemoEpisodeReleaseSimulationResult,
   type DemoEpisodeReleaseReceiptRequest,
   type DemoEpisodeReleaseReceiptResult,
+  type DemoEpisodeReleaseFollowupResult,
   type DemoEpisodeReleaseReviewRequest,
   type DemoEpisodeReleaseReviewResult,
   type DemoEpisodeReleaseRequest,
@@ -109,6 +110,7 @@ import {
   demoEpisodeReleaseReviewPath,
   demoEpisodeReleaseSimulationPath,
   demoEpisodeReleaseReceiptPath,
+  demoEpisodeReleaseFollowupPath,
   demoReleasePagePath,
 } from "@arrpilot/core";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -698,6 +700,11 @@ export function createLocalWebLoginRoutes(
       input: DemoEpisodeReleaseSimulationRequest,
       stillSignedIn: () => Promise<boolean>,
     ) => Promise<DemoEpisodeReleaseSimulationResult>;
+    readEpisodeReleaseFollowup?: (
+      userId: string,
+      input: DemoEpisodeReleaseReceiptRequest,
+      stillSignedIn: () => Promise<boolean>,
+    ) => Promise<DemoEpisodeReleaseFollowupResult>;
     readEpisodeReleaseReceipt?: (
       userId: string,
       input: DemoEpisodeReleaseReceiptRequest,
@@ -784,6 +791,7 @@ export function createLocalWebLoginRoutes(
     reviewEpisodeRelease,
     simulateEpisodeRelease,
     readEpisodeReleaseReceipt,
+    readEpisodeReleaseFollowup,
     readReleasePage,
     drafts,
     fixtureDraftPreview,
@@ -1223,7 +1231,9 @@ export function createLocalWebLoginRoutes(
         (simulateEpisodeRelease &&
           request.url === demoEpisodeReleaseSimulationPath) ||
         (readEpisodeReleaseReceipt &&
-          request.url === demoEpisodeReleaseReceiptPath)
+          request.url === demoEpisodeReleaseReceiptPath) ||
+        (readEpisodeReleaseFollowup &&
+          request.url === demoEpisodeReleaseFollowupPath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
         if (!allowsMutation(request)) return reply(response, 403);
@@ -1253,7 +1263,11 @@ export function createLocalWebLoginRoutes(
           if (!(await stillSignedIn())) return reply(response, 401);
           return reply(response, 200, undefined, result);
         }
-        if (!readEpisodeReleaseReceipt) return reply(response, 404);
+        const read =
+          request.url === demoEpisodeReleaseFollowupPath
+            ? readEpisodeReleaseFollowup
+            : readEpisodeReleaseReceipt;
+        if (!read) return reply(response, 404);
         const body = await readBoundedLocalJson(
           request.rawHeaders,
           request,
@@ -1262,10 +1276,7 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
-        const result = await readEpisodeReleaseReceipt(
-          session.userId,
-          body.value,
-        );
+        const result = await read(session.userId, body.value, stillSignedIn);
         if (!(await stillSignedIn())) return reply(response, 401);
         return reply(response, 200, undefined, result);
       }

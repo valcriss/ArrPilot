@@ -88,6 +88,15 @@ test("the default app does not mount either of the demo transports", async () =>
       );
     }
     expect(
+      (
+        await server.inject({
+          method: "POST",
+          url: "/api/v1/demo/episode-release-followup",
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
       (await server.inject({ method: "POST", url: "/mcp", payload: {} }))
         .statusCode,
     ).toBe(404);
@@ -354,6 +363,92 @@ test("monitoring simulation tools advertise local writes separately and require 
     expect(
       await exec("get_demo_monitoring_simulations", {}),
     ).not.toHaveProperty("result.structuredContent");
+  } finally {
+    await handler.close();
+  }
+});
+
+test("the optional episode followup is read-only and accepts only a receipt lookup", async () => {
+  const name = "read_demo_episode_release_followup";
+  const input = {
+    source: "sonarr-main",
+    seriesId: 23,
+    season: 1,
+    episode: 2,
+    requestId: "10203040-5060-4080-90a0-010203040506",
+  };
+  const expected = { status: "unavailable" } as const;
+  const seen: unknown[] = [];
+  const handler = createDemoSeriesMcpHandler(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      async readEpisodeReleaseFollowup(lookup) {
+        seen.push(lookup);
+        return expected;
+      },
+    },
+  );
+  async function call(method: string, params?: unknown) {
+    const response = await handler.fetch(
+      new Request("http://127.0.0.1:31437/mcp", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 8, method, params }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    const payload = response.headers
+      .get("content-type")
+      ?.startsWith("text/event-stream")
+      ? raw
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : raw;
+    if (!payload) throw new Error("Missing MCP response");
+    return JSON.parse(payload) as unknown;
+  }
+  try {
+    expect(await call("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name,
+            annotations: {
+              readOnlyHint: true,
+              idempotentHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(
+      await call("tools/call", {
+        name,
+        arguments: { ...input, candidateId: "candidate-1" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(seen).toEqual([]);
+    expect(await call("tools/call", { name, arguments: input })).toMatchObject({
+      result: { structuredContent: expected },
+    });
+    expect(seen).toEqual([input]);
   } finally {
     await handler.close();
   }
