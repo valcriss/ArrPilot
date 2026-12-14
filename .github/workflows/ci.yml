@@ -181,6 +181,8 @@ jobs:
 
   recovery-fixture-arm64:
     name: Recovery fixture (ARM64 receiver)
+    outputs:
+      return-artifact-id: ${{ steps.return-fixture.outputs.artifact-id }}
     needs: recovery-fixture-amd64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
@@ -221,6 +223,54 @@ jobs:
           echo "Damaged transported fixture rejected."
           node packages/database/test/cross-runner-recovery.fixture.mjs consume "$fixture"
           echo "Cross-runner recovery: native AMD64 archive restored on native ARM64."
+
+      - name: Seal a separate synthetic return archive on native ARM64
+        run: |
+          test "$(uname -m)" = aarch64
+          test "$(node -p process.arch)" = arm64
+          node packages/database/test/cross-runner-recovery.fixture.mjs produce "$RUNNER_TEMP/arrpilot-return-fixture"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: return-fixture
+        with:
+          name: arrpilot-recovery-return-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/arrpilot-return-fixture/2026-12-14T20-00-00Z.arrpilot.enc
+            ${{ runner.temp }}/arrpilot-return-fixture/fixture-sha256.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  recovery-fixture-amd64-return:
+    name: Recovery fixture (AMD64 return and boot)
+    needs: recovery-fixture-arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm install --global "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec turbo run build --filter=@arrpilot/server...
+      - name: Check the producer identified exactly one return artifact
+        env:
+          FIXTURE_ARTIFACT_ID: ${{ needs.recovery-fixture-arm64.outputs.return-artifact-id }}
+        run: |
+          [[ "$FIXTURE_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.recovery-fixture-arm64.outputs.return-artifact-id }}
+          path: ${{ runner.temp }}/arrpilot-return-fixture
+          digest-mismatch: error
+      - name: Restore and boot the returned fixture on native AMD64
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(node -p process.arch)" = x64
+          node packages/database/test/cross-runner-recovery.fixture.mjs consume-and-boot "$RUNNER_TEMP/arrpilot-return-fixture"
+          echo "Cross-runner recovery: native ARM64 archive restored and booted on native AMD64."
 
   ci-gate:
     name: ci-gate

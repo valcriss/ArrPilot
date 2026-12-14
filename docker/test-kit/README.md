@@ -219,11 +219,18 @@ authentifie et restaure le fichier original dans une base neuve. Le compte
 et son facteur 2FA configuré sont conservés ; sessions et droits sont
 supprimés et la source est désactivée.
 
+Le runner ARM64 fabrique ensuite une autre archive fictive. Un troisième
+runner, AMD64, restaure celle-ci et démarre puis arrête deux fois le serveur
+compilé sur la boucle locale. Il vérifie l’ouverture de la base restaurée,
+l’état vivant du serveur, la libération du verrou SQLite entre les deux
+démarrages et l’absence de routes d’installation ou MCP sur ce serveur.
+
 Les clés publiques du scénario ne servent qu’à cette fixture. Aucun
 fichier de configuration, média, secret ni archive d’une installation
 n’est transféré. Le scénario valide les octets et le schéma entre
-architectures ; il ne valide ni le retour ARM64 vers AMD64, ni le démarrage
-d’une installation transférée, ni la coordination des ordonnanceurs.
+architectures et le démarrage local du serveur compilé sur AMD64. Il ne
+valide ni une reprise Compose inter-hôtes, ni l’état prêt en production,
+ni la coordination des ordonnanceurs.
 
 ### Vérifier l’image de retour en recette
 
