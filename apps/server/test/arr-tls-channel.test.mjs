@@ -24,6 +24,7 @@ import {
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
 import { createLocalOAuthFixtureProtocol } from "./local-mcp-oauth-fixture-protocol.mjs";
+import { createDisposableArrLookupContract } from "../dist/application/disposable-arr-lookup-contract.js";
 import { createPrivateArrDraftAddition } from "../dist/application/private-arr-draft-addition.js";
 import { createPrivateArrDraftInspection } from "../dist/application/private-arr-draft-inspection.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
@@ -660,35 +661,68 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   ];
   let lookupCount = 0;
   let onFixtureLookup;
-  const fixtureLookup = async ({ kind }, signal) => {
-    assert.equal(signal.aborted, false);
-    lookupCount++;
-    onFixtureLookup?.(kind);
-    return kind === "sonarr"
-      ? fixtureMetadata
-      : [
-          {
-            title: "Les Balises",
-            tmdbId: 913,
-            year: 2026,
-            collection: {
-              title: "Les Balises, la collection",
-              tmdbId: 925,
-              memberCount: 4,
-              members: [
-                {
-                  title: "Les Balises",
-                  tmdbId: 913,
-                  year: 2026,
-                  status: "released",
+  const fixtureLookup = createDisposableArrLookupContract(
+    async (request, signal) => {
+      const { source, method, path, query } = request;
+      const kind = path === "/api/v3/series/lookup" ? "sonarr" : "radarr";
+      assert.equal(method, "GET");
+      assert.equal(
+        path,
+        kind === "sonarr" ? "/api/v3/series/lookup" : "/api/v3/movie/lookup",
+      );
+      assert.equal(
+        kind === "radarr"
+          ? source === second.id
+          : [draft.id, third.id].includes(source),
+        true,
+      );
+      const entries = [...new URLSearchParams(query)];
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0][0], "term");
+      assert.ok(entries[0][1].length > 1);
+      assert.equal(signal.aborted, false);
+      lookupCount++;
+      onFixtureLookup?.(kind);
+      const payload =
+        kind === "sonarr"
+          ? fixtureMetadata
+          : [
+              {
+                title: "Les Balises",
+                tmdbId: 913,
+                year: 2026,
+                collection: {
+                  title: "Les Balises, la collection",
+                  tmdbId: 925,
+                  memberCount: 4,
+                  members: [
+                    {
+                      title: "Les Balises",
+                      tmdbId: 913,
+                      year: 2026,
+                      status: "released",
+                    },
+                    {
+                      title: "D’autres balises",
+                      tmdbId: 916,
+                      status: "released",
+                    },
+                    {
+                      title: "Balises à venir",
+                      tmdbId: 917,
+                      status: "upcoming",
+                    },
+                  ],
                 },
-                { title: "D’autres balises", tmdbId: 916, status: "released" },
-                { title: "Balises à venir", tmdbId: 917, status: "upcoming" },
-              ],
-            },
-          },
-        ];
-  };
+              },
+            ];
+      return {
+        status: 200,
+        contentType: "application/json",
+        body: Buffer.from(JSON.stringify(payload)),
+      };
+    },
+  );
   let trust = true;
   const { issuer, resource } = await protocol.start(clientVerbose, {
     pending,

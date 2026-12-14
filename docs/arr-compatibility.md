@@ -122,3 +122,18 @@ source et l’indisponibilité de Sonarr sans interruption côté Radarr.
 Les données sont jetables et aucun outil d’écriture ou de téléchargement
 n’est appelé. La recette ne couvre pas Claude ou ChatGPT à distance,
 un proxy public, ni une installation cliente.
+
+## Contrat de recherche en recette
+
+Le banc Web/MCP peut injecter un répondeur jetable qui imite les réponses
+des API v3 [Sonarr](https://github.com/Sonarr/Sonarr/blob/develop/src/Sonarr.Api.V3/Series/SeriesLookupController.cs)
+et [Radarr](https://github.com/Radarr/Radarr/blob/develop/src/Radarr.Api.V3/Movies/MovieLookupController.cs).
+Il reçoit la référence exacte de la source, un chemin GET fixe et un seul
+paramètre `term` encodé. L’année et l’identité TVDb/TMDb sont vérifiées
+localement sur les résultats. Un résultat vide est distinct d’une erreur
+HTTP, d’une réponse non JSON ou d’un format invalide.
+
+Ce test n’active pas la recherche native : aucun appel aux fournisseurs
+de métadonnées ni aux instances réelles. Le répondeur ne reçoit ni URL
+d’installation ni clé API. La présence en bibliothèque, le profil et le
+dossier restent des observations séparées liées à la source autorisée.
