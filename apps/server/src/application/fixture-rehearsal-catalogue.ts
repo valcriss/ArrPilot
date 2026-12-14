@@ -62,11 +62,25 @@ export type FixtureRehearsalReplayStore<Row> = {
   ): "recorded" | "duplicate" | "unavailable";
 };
 
+export type FixtureCollectionReplayStore = {
+  replayCollection(
+    namespace: string,
+    operation: string,
+  ): FixtureRehearsalReplay<unknown>;
+  recordCollection(
+    namespace: string,
+    operation: string,
+    rows: readonly FixtureRehearsedFilm[],
+    receipt: unknown,
+  ): "recorded" | "duplicate" | "unavailable";
+};
+
 export type FixtureRehearsalCatalogue =
-  FixtureRehearsalStore<FixtureRehearsedFilm> & {
-    series?: FixtureRehearsalStore<FixtureRehearsedSeries> &
-      FixtureRehearsalReplayStore<FixtureRehearsedSeries>;
-  };
+  FixtureRehearsalStore<FixtureRehearsedFilm> &
+    Partial<FixtureCollectionReplayStore> & {
+      series?: FixtureRehearsalStore<FixtureRehearsedSeries> &
+        FixtureRehearsalReplayStore<FixtureRehearsedSeries>;
+    };
 
 /** Same authenticated account and approved revision across transports.
  * No token, key, URL, or user ID stored in the catalogue. */

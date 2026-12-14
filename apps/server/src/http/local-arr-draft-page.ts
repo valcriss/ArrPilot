@@ -286,6 +286,9 @@ const disposableTitleCopy = {
     collectionStates: {
       "rehearsal-duplicate":
         "Un film de ce lot figure déjà dans le catalogue de recette. Aucun film ajouté.",
+      collectionRecordUnknown:
+        "Pas de réponse confirmée. Tu peux vérifier en renvoyant le même lot.",
+      collectionRecordRetry: "Vérifier cette inscription de collection",
       "rehearsal-unavailable": "Catalogue de recette indisponible.",
       "review-stale":
         "Le lot ou sa destination a changé. Vérifie à nouveau la sélection.",
@@ -405,6 +408,9 @@ const disposableTitleCopy = {
     collectionStates: {
       "rehearsal-duplicate":
         "A film in this batch already exists in the rehearsal catalogue. No film added.",
+      collectionRecordUnknown:
+        "No confirmed response. You can resend the same collection.",
+      collectionRecordRetry: "Check this collection registration",
       "rehearsal-unavailable": "Rehearsal catalogue unavailable.",
       "review-stale":
         "The batch or destination changed. Review the selection again.",
@@ -2270,6 +2276,13 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
             busy = false;
             syncDestination();
             if (!activeView() || !simulate.isConnected) return;
+            if (availableForRecording &&
+                (simulated === null || simulated.state === "rehearsal-unavailable")) {
+              summary.textContent = cat.collectionStates.collectionRecordUnknown;
+              simulate.textContent = cat.collectionStates.collectionRecordRetry;
+              simulate.disabled = false;
+              return;
+            }
             const expected = availableForRecording ? "collection-recorded" : "collection-simulated";
             if (simulated?.state !== expected) {
               showState(simulated);
@@ -2278,7 +2291,10 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
             }
             drawSelected(outcome, simulated.selected);
             if (availableForRecording) {
-              rehearsalFilms.push(...simulated.rehearsal);
+              for (const film of simulated.rehearsal) {
+                if (!rehearsalFilms.some((previous) => previous.tmdbId === film.tmdbId))
+                  rehearsalFilms.push(film);
+              }
               drawRehearsal();
             }
             summary.textContent = availableForRecording ? cat.collectionRecorded : cat.collectionSimulated;

@@ -600,6 +600,8 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const rehearsalCatalogue = {
     read: (scope) => catalogue.read(scope),
     record: (...args) => catalogue.record(...args),
+    recordCollection: (...args) => catalogue.recordCollection(...args),
+    replayCollection: (...args) => catalogue.replayCollection(...args),
     series: {
       read: (...args) => catalogue.series.read(...args),
       record: (...args) => catalogue.series.record(...args),
@@ -2184,9 +2186,22 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     storedViaWeb.collection.members[1].presence.state,
     "not-observed",
   );
+  const beforeCollectionReplay = hits.length;
+  assert.deepEqual(
+    await readReview("movieCollectionRecord", recordInput),
+    stored,
+    "the exact Web confirmation returns the recorded collection after reopening SQLite",
+  );
+  assert.equal(hits.length, beforeCollectionReplay);
   assert.equal(
-    (await readReview("movieCollectionRecord", recordInput)).state,
-    "rehearsal-duplicate",
+    (
+      await readReview("movieCollectionRecord", {
+        ...recordInput,
+        preparation: { ...recordInput.preparation, proof: "x".repeat(43) },
+      })
+    ).state,
+    "review-stale",
+    "an unrelated proof cannot recover a committed collection",
   );
   ungrant(second.id);
   assert.equal(

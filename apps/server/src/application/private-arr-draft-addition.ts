@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   createSeriesRehearsalProof,
   fixtureSeriesBatchRehearsalRequest,
@@ -15,6 +16,7 @@ import {
   createFixtureMovieCollectionPreparation,
   fixtureMovieCollectionInput,
   fixtureMovieCollectionRecordInput,
+  fixtureMovieCollectionRecorded,
   projectFixtureMovieCollection,
 } from "./fixture-movie-collection.js";
 import {
@@ -445,6 +447,7 @@ export function createPrivateArrDraftAddition(
       permission: DiscoveryPermission,
       scope = actor,
       canReadTarget: (source: string) => Promise<boolean> = async () => true,
+      replaySession?: string,
     ) {
       const ordinary = fixtureMovieCollectionInput.safeParse(raw);
       const record = fixtureMovieCollectionRecordInput.safeParse(raw);
@@ -477,6 +480,69 @@ export function createPrivateArrDraftAddition(
       if (start === null) return null;
       const origin = { source, kind };
       const namespace = fixtureRehearsalNamespace(actor, target, start);
+      const operation =
+        record.success &&
+        replaySession &&
+        rehearsal?.replayCollection &&
+        rehearsal.recordCollection
+          ? createHash("sha256")
+              .update(
+                JSON.stringify([
+                  "movie-collection-v1",
+                  replaySession,
+                  anchorStart,
+                  namespace,
+                  record.data,
+                ]),
+              )
+              .digest("hex")
+          : null;
+      if (operation) {
+        const previous = rehearsal?.replayCollection?.(namespace, operation);
+        if (
+          (await originRevision()) !== anchorStart ||
+          (await targetRevision()) !== start ||
+          permission.signal.aborted
+        )
+          return null;
+        if (previous?.state === "unavailable")
+          return { ...origin, state: "rehearsal-unavailable" as const };
+        if (previous?.state === "recorded") {
+          const saved = fixtureMovieCollectionRecorded.safeParse(previous.row);
+          const rows = rehearsal?.read(namespace);
+          const ids = (entries: readonly { tmdbId: number }[]) =>
+            JSON.stringify(
+              entries.map(({ tmdbId }) => tmdbId).sort((a, b) => a - b),
+            );
+          const expected = JSON.stringify(
+            record.success
+              ? [...record.data.selection.ids].sort((a, b) => a - b)
+              : [],
+          );
+          if (
+            !saved.success ||
+            saved.data.source !== source ||
+            saved.data.target !== target ||
+            !saved.data.rehearsal.length ||
+            !rows ||
+            ids(saved.data.selected) !== expected ||
+            ids(saved.data.rehearsal) !==
+              ids(
+                saved.data.selected.filter(
+                  ({ preparation }) => preparation === "simulated",
+                ),
+              ) ||
+            saved.data.rehearsal.some(
+              (row) => row.collectionId !== saved.data.collectionId,
+            ) ||
+            !saved.data.rehearsal.every((entry) =>
+              rows.some((row) => JSON.stringify(row) === JSON.stringify(entry)),
+            )
+          )
+            return { ...origin, state: "rehearsal-unavailable" as const };
+          return saved.data;
+        }
+      }
       let verifiedMetadata:
         ReturnType<typeof projectFixtureMovieCollection> | undefined;
       const result = await withSelectedPage(
@@ -520,7 +586,7 @@ export function createPrivateArrDraftAddition(
           )
             return observed;
           return prepareCollection(
-            scope,
+            replaySession ?? scope,
             observed,
             selection,
             preparation.stage === "record"
@@ -599,7 +665,20 @@ export function createPrivateArrDraftAddition(
           profile,
           folder,
         }));
-      const saved = rehearsal.record(namespace, planned);
+      const resultToStore = {
+        ...result,
+        state: "collection-recorded" as const,
+        mode: "rehearsal-catalogue" as const,
+        rehearsal: planned,
+      };
+      const saved = operation
+        ? rehearsal.recordCollection?.(
+            namespace,
+            operation,
+            planned,
+            resultToStore,
+          )
+        : rehearsal.record(namespace, planned);
       if (saved !== "recorded")
         return {
           ...origin,
@@ -608,12 +687,7 @@ export function createPrivateArrDraftAddition(
               ? ("rehearsal-duplicate" as const)
               : ("rehearsal-unavailable" as const),
         };
-      return {
-        ...result,
-        state: "collection-recorded" as const,
-        mode: "rehearsal-catalogue" as const,
-        rehearsal: planned,
-      };
+      return resultToStore;
     },
     async destination(
       actor: string,

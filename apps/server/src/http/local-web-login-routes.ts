@@ -2095,62 +2095,67 @@ export function createLocalWebLoginRoutes(
             stillSignedIn,
           };
           const result =
-            operation === "seriesBatchRehearsal"
-              ? await privateDraftAddition.seriesBatchRehearsal(
+            operation === "movieCollection" ||
+            operation === "movieCollectionRecord"
+              ? ((await privateDraftAddition.discovery?.movieCollection(
                   session.userId,
                   input.value.input,
                   permission,
+                  undefined,
+                  undefined,
                   csrf,
-                )
-              : operation === "seriesRehearsal"
-                ? await privateDraftAddition.seriesRehearsal(
+                )) ?? null)
+              : operation === "seriesBatchRehearsal"
+                ? await privateDraftAddition.seriesBatchRehearsal(
                     session.userId,
                     input.value.input,
                     permission,
                     csrf,
                   )
-                : operation === "rehearseTitleBatch"
-                  ? ((await privateDraftAddition.rehearseBatch?.(
+                : operation === "seriesRehearsal"
+                  ? await privateDraftAddition.seriesRehearsal(
                       session.userId,
                       input.value.input,
                       permission,
-                    )) ?? null)
-                  : operation === "titleBatch"
-                    ? ((await privateDraftAddition.batch?.(
+                      csrf,
+                    )
+                  : operation === "rehearseTitleBatch"
+                    ? ((await privateDraftAddition.rehearseBatch?.(
                         session.userId,
                         input.value.input,
                         permission,
                       )) ?? null)
-                    : operation === "titleSearch" ||
-                        operation === "titlePreview" ||
-                        operation === "titlePage" ||
-                        operation === "titleDetail" ||
-                        operation === "titlePresence" ||
-                        operation === "titleDestination" ||
-                        operation === "movieCollection" ||
-                        operation === "movieCollectionRecord"
-                      ? ((await privateDraftAddition.discovery?.[
-                          operation === "titleSearch"
-                            ? "search"
-                            : operation === "titlePage"
-                              ? "page"
-                              : operation === "titleDetail"
-                                ? "detail"
-                                : operation === "titlePresence"
-                                  ? "presence"
-                                  : operation === "titleDestination"
-                                    ? "destination"
-                                    : operation === "movieCollection" ||
-                                        operation === "movieCollectionRecord"
-                                      ? "movieCollection"
-                                      : "preview"
-                        ](session.userId, input.value.input, permission)) ??
-                        null)
-                      : await privateDraftAddition[operation](
+                    : operation === "titleBatch"
+                      ? ((await privateDraftAddition.batch?.(
                           session.userId,
                           input.value.input,
                           permission,
-                        );
+                        )) ?? null)
+                      : operation === "titleSearch" ||
+                          operation === "titlePreview" ||
+                          operation === "titlePage" ||
+                          operation === "titleDetail" ||
+                          operation === "titlePresence" ||
+                          operation === "titleDestination"
+                        ? ((await privateDraftAddition.discovery?.[
+                            operation === "titleSearch"
+                              ? "search"
+                              : operation === "titlePage"
+                                ? "page"
+                                : operation === "titleDetail"
+                                  ? "detail"
+                                  : operation === "titlePresence"
+                                    ? "presence"
+                                    : operation === "titleDestination"
+                                      ? "destination"
+                                      : "preview"
+                          ](session.userId, input.value.input, permission)) ??
+                          null)
+                        : await privateDraftAddition[operation](
+                            session.userId,
+                            input.value.input,
+                            permission,
+                          );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);
           return result === null
