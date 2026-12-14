@@ -139,6 +139,7 @@ test("previews an encrypted archive without exposing identities or leaving plain
       sessionsInvalidated: 0,
       grantsRemoved: 0,
       sourcesDisabled: 0,
+      monitoringRulesSuspended: 0,
       pendingFactorsDiscarded: 0,
       bootstrapTokensCleared: 0,
     },

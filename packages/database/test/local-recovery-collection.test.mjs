@@ -113,6 +113,7 @@ test("creates dated entries and restores the explicit older choice, not the late
       sessionsInvalidated: 0,
       grantsRemoved: 0,
       sourcesDisabled: 0,
+      monitoringRulesSuspended: 0,
       pendingFactorsDiscarded: 0,
       bootstrapTokensCleared: 0,
     },
@@ -251,6 +252,13 @@ test("previews the exact restore reset without changing the source, archive or d
       "INSERT INTO arr_instances VALUES ('enabled-fixture','sonarr','fixture',1), ('disabled-fixture','radarr','fixture',0)",
     ).run();
     db.prepare(
+      `INSERT INTO monitoring_rule_intents VALUES
+         ('planned', 'admin-preview', 'enabled-fixture', 501, 0, 1, 2000, 'scheduled', NULL),
+         ('already-paused', 'admin-preview', 'enabled-fixture', 502, 1, 0, 3000, 'suspended', 'operator'),
+         ('unfinished', 'admin-preview', 'enabled-fixture', 503, 0, 1, 4000, 'draft', NULL),
+         ('cancelled', 'admin-preview', 'enabled-fixture', 504, 1, 0, 5000, 'cancelled', NULL)`,
+    ).run();
+    db.prepare(
       "INSERT INTO arr_instance_grants VALUES ('admin-preview','enabled-fixture','read')",
     ).run();
     db.prepare(
@@ -295,6 +303,7 @@ test("previews the exact restore reset without changing the source, archive or d
       sessionsInvalidated: 1,
       grantsRemoved: 1,
       sourcesDisabled: 1,
+      monitoringRulesSuspended: 1,
       pendingFactorsDiscarded: 1,
       bootstrapTokensCleared: 1,
     },
@@ -308,7 +317,26 @@ test("previews the exact restore reset without changing the source, archive or d
   await restoreDatedRecoveryArchive(collection, first, restored, loadVault);
   const after = previewRestoreImpact(restored, first, "plain", "keys-verified");
   assert.deepEqual(after.preserved, preview.preserved);
-  assert.deepEqual(Object.values(after.reset), [0, 0, 0, 0, 0]);
+  assert.ok(Object.values(after.reset).every((count) => count === 0));
+  const recovered = new DatabaseSync(restored, { readOnly: true });
+  try {
+    assert.deepEqual(
+      recovered
+        .prepare(
+          "SELECT id, status, suspension_reason FROM monitoring_rule_intents ORDER BY id",
+        )
+        .all()
+        .map((row) => Object.values(row)),
+      [
+        ["already-paused", "suspended", "operator"],
+        ["cancelled", "cancelled", null],
+        ["planned", "suspended", "restored"],
+        ["unfinished", "draft", null],
+      ],
+    );
+  } finally {
+    recovered.close();
+  }
   assert.deepEqual(await readFile(source), sourceBytes);
   assert.deepEqual(await readFile(archive), archiveBytes);
 });

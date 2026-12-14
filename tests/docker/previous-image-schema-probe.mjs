@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { acquireStartupDatabase } from "@arrpilot/database";
 
 const source = "/var/lib/arrpilot/data/arrpilot.sqlite";
@@ -14,22 +13,11 @@ try {
   await copyFile(source + "-wal", copy + "-wal").catch((error) => {
     if (error?.code !== "ENOENT") throw error;
   });
-  const db = new DatabaseSync(copy, { allowExtension: false });
-  try {
-    db.exec("PRAGMA journal_mode = WAL");
-    // Make only the tmpfs copy incompatible; the actual recovery volume
-    // remains untouched and is never exposed to an incompatible boot.
-    assert.equal(
-      db
-        .prepare(
-          "DELETE FROM _prisma_migrations WHERE migration_name = (SELECT MAX(migration_name) FROM _prisma_migrations)",
-        )
-        .run().changes,
-      1,
-    );
-  } finally {
-    db.close();
-  }
+  const { assertDatabaseSchema } =
+    await import("file:///app/packages/database/dist/schema-check.mjs");
+  assert.throws(() => assertDatabaseSchema(copy), {
+    code: "DATABASE_SCHEMA_MIGRATION_UNKNOWN",
+  });
   const result = await acquireStartupDatabase(copy);
   if (result.status === "verified") await result.release();
   assert.deepEqual(result, {

@@ -494,6 +494,7 @@ node --input-type=module -e '
       sessionsInvalidated: 1,
       grantsRemoved: 1,
       sourcesDisabled: 2,
+      monitoringRulesSuspended: 0,
       pendingFactorsDiscarded: 0,
       bootstrapTokensCleared: 0,
     },

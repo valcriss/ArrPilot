@@ -92,6 +92,7 @@ function requireNoRestoredAccess(file) {
         EXISTS(SELECT 1 FROM web_sessions)
         OR EXISTS(SELECT 1 FROM arr_instance_grants)
         OR EXISTS(SELECT 1 FROM arr_instances WHERE is_enabled <> 0)
+        OR EXISTS(SELECT 1 FROM monitoring_rule_intents WHERE status = 'scheduled')
         OR EXISTS(SELECT 1 FROM totp_factors WHERE confirmed_at_ms IS NULL)
         OR EXISTS(SELECT 1 FROM bootstrap_state WHERE token_digest IS NOT NULL)
         AS present

@@ -132,21 +132,36 @@ jobs:
         run: |
           node --test tests/docker/installation-preflight.test.mjs
           bash tests/docker/installation-smoke.sh arrpilot-local:smoke arrpilot-local:init
-      - name: Check standalone offline Compose kit with an earlier image
+      - name: Verify the current kit and the preceding schema boundary
         env:
           ARRPILOT_KIT_PREVIOUS_REVISION: 5fd7d814e4282a6475d5d5a8a25b712380f611a0
         run: |
           set -euo pipefail
           test "$(git rev-parse "$ARRPILOT_KIT_PREVIOUS_REVISION^{commit}")" = "$ARRPILOT_KIT_PREVIOUS_REVISION"
           git merge-base --is-ancestor "$ARRPILOT_KIT_PREVIOUS_REVISION" HEAD
-          git archive "$ARRPILOT_KIT_PREVIOUS_REVISION" |
-            docker build --platform "linux/${{ matrix.arch }}" --target runtime \
-              --label "org.opencontainers.image.revision=$ARRPILOT_KIT_PREVIOUS_REVISION" \
-              --iidfile "$RUNNER_TEMP/arrpilot-previous-image.id" -
+          old_tree=$(mktemp -d "$RUNNER_TEMP/arrpilot-previous.XXXXXX")
+          trap 'rm -rf -- "$old_tree"' EXIT
+          git archive "$ARRPILOT_KIT_PREVIOUS_REVISION" | tar -xf - -C "$old_tree"
+          docker build --platform "linux/${{ matrix.arch }}" --target runtime \
+            --label "org.opencontainers.image.revision=$ARRPILOT_KIT_PREVIOUS_REVISION" \
+            --iidfile "$RUNNER_TEMP/arrpilot-previous-image.id" \
+            --tag arrpilot-local:previous-runtime "$old_tree"
+          docker build --platform "linux/${{ matrix.arch }}" --target local-init \
+            --label "org.opencontainers.image.revision=$ARRPILOT_KIT_PREVIOUS_REVISION" \
+            --tag arrpilot-local:previous-init "$old_tree"
           export ARRPILOT_KIT_PREVIOUS_IMAGE_ID
           ARRPILOT_KIT_PREVIOUS_IMAGE_ID=$(cat "$RUNNER_TEMP/arrpilot-previous-image.id")
+          test "$(docker image inspect --format '{{.Id}}' arrpilot-local:previous-runtime)" = "$ARRPILOT_KIT_PREVIOUS_IMAGE_ID"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}:{{.Os}}/{{.Architecture}}' arrpilot-local:previous-init)" = "$ARRPILOT_KIT_PREVIOUS_REVISION:linux/${{ matrix.arch }}"
           node --test tests/docker/offline-images.test.mjs
           bash tests/docker/offline-images-smoke.sh "linux/${{ matrix.arch }}"
+          # Fresh historical kit and resources: the old initializer creates the
+          # backup, restores it, and boots the exact old runtime. No ledger rewrite.
+          old_log="$RUNNER_TEMP/arrpilot-previous-recovery.log"
+          env -u ARRPILOT_KIT_PREVIOUS_IMAGE_ID -u ARRPILOT_KIT_PREVIOUS_REVISION \
+            bash "$old_tree/tests/docker/offline-kit-smoke.sh" arrpilot-local:previous-runtime arrpilot-local:previous-init | tee "$old_log"
+          grep -Fq 'The extracted offline kit restored a verified encrypted archive to a new project and proved fresh 2FA with previous access revoked.' "$old_log"
+          echo "Previous kit restored, booted and stopped on its own pre-migration archive."
 
   recovery-fixture-amd64:
     name: Recovery fixture (AMD64 producer)

@@ -17,6 +17,12 @@ const changes = [
     "UPDATE arr_instances SET is_enabled = 0",
   ],
   [
+    "monitoringRulesSuspended",
+    "monitoring_rule_intents",
+    "WHERE status = 'scheduled'",
+    "UPDATE monitoring_rule_intents SET status = 'suspended', suspension_reason = 'restored'",
+  ],
+  [
     "pendingFactorsDiscarded",
     "totp_factors",
     "WHERE confirmed_at_ms IS NULL",
