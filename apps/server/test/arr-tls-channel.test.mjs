@@ -2213,6 +2213,57 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     (await readReview("movieCollection", movieCollection)).rehearsal.length,
     1,
   );
+  const freshFilm = await readReview("titleSearch", {
+    ...privateFilm,
+    title: "balises",
+  });
+  const individualFilm = {
+    ...movieDetails,
+    searchId: freshFilm.searchId,
+    selected: freshFilm.candidates[0],
+    intent: { kind: "radarr", mode: "manual-later" },
+    profile: { id: 5, name: "Profil de film" },
+    folder: { id: 9, path: "/test-films" },
+  };
+  const filmReview = { stage: "review", selection: individualFilm };
+  assert.equal(
+    (await readReview("filmRehearsal", filmReview)).state,
+    "film-not-ready",
+  );
+  const keepMovies = movies;
+  movies = [];
+  const checkedFilm = await readReview("filmRehearsal", filmReview);
+  assert.equal(checkedFilm.state, "film-review");
+  assert.equal(checkedFilm.row.tmdbId, 913);
+  assert.equal(checkedFilm.row.collectionId, null);
+  const confirmFilm = {
+    stage: "record",
+    confirmed: true,
+    selection: individualFilm,
+    proof: checkedFilm.proof,
+  };
+  const recordedFilm = await readReview("filmRehearsal", confirmFilm);
+  assert.equal(recordedFilm.state, "film-recorded");
+  assert.deepEqual(recordedFilm.row, checkedFilm.row);
+  rehearsalDb.close();
+  rehearsalDb = new DatabaseSync(rehearsalFile);
+  catalogue = createSqliteFixtureRehearsalCatalogue(rehearsalDb);
+  const beforeFilmReplay = hits.length;
+  assert.deepEqual(
+    await readReview("filmRehearsal", confirmFilm),
+    recordedFilm,
+  );
+  assert.equal(hits.length, beforeFilmReplay);
+  const filmsOnly = await readReview("filmRehearsal", {
+    stage: "read",
+    source: privateFilm,
+  });
+  assert.deepEqual(filmsOnly.rows, [recordedFilm.row]);
+  assert.equal(
+    (await readReview("filmRehearsal", filmReview)).state,
+    "film-duplicate",
+  );
+  movies = keepMovies;
   assert.ok(
     hitMethods.length > 0 && hitMethods.every((method) => method === "GET"),
   );

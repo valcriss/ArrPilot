@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { createSqliteFixtureRehearsalCatalogue } from "../infrastructure/fixture-rehearsal-catalogue-sqlite.js";
 import { expect, test, vi } from "vitest";
 import {
   createLocalMcpPrivateArrAddition,
@@ -1103,4 +1105,82 @@ test("binds series recording to the Web session and freezes the exact observed s
   permission.stillSignedIn.mockResolvedValue(false);
   expect(await read()).toBeNull();
   expect(await place()).toBeNull();
+});
+
+test("confirms one exact Radarr film and recovers only its approved command", async () => {
+  const f = fixture("radarr");
+  const db = new DatabaseSync(":memory:");
+  try {
+    const catalogue = createSqliteFixtureRehearsalCatalogue(db);
+    const lookup = async () => [{ title: "Balises", tmdbId: 912, year: 2026 }];
+    const web = createPrivateArrDraftAddition(f.options, lookup, catalogue);
+    const source = { source: draftId, kind: "radarr" };
+    const query = { title: "Balises" };
+    const page = await web.discovery?.search(
+      "admin",
+      { ...source, ...query },
+      f.permission,
+    );
+    if (page?.state !== "observed") throw new Error("Missing test search");
+    const selection = {
+      ...source,
+      query,
+      searchId: page.searchId,
+      selected: page.candidates[0],
+      intent: { kind: "radarr", mode: "manual-later" },
+      profile: { id: 5, name: "Profil privé" },
+      folder: { id: 6, path: "/test" },
+    };
+    const send = (input: unknown, session = "web-session") =>
+      web.filmRehearsal("admin", input, f.permission, session);
+    const read = { stage: "read", source };
+    const check = { stage: "review", selection };
+    expect(web.filmReceiptAvailable).toBe(true);
+    expect(await send({})).toBeNull();
+    expect(await send(check, "")).toBeNull();
+    expect(
+      await f.review.filmRehearsal("admin", check, f.permission, "session"),
+    ).toBeNull();
+    expect(await send(read)).toMatchObject({ rows: [] });
+    expect(
+      await send({ ...check, selection: { ...selection, intent: undefined } }),
+    ).toMatchObject({ state: "film-not-ready" });
+    const checked = await send(check);
+    if (checked?.state !== "film-review")
+      throw new Error("Missing film review");
+    expect(checked.row).toMatchObject({
+      tmdbId: 912,
+      collectionId: null,
+      monitored: true,
+      initialSearch: false,
+    });
+    const record = {
+      stage: "record",
+      confirmed: true,
+      selection,
+      proof: checked.proof,
+    };
+    expect(await send(record, "other-session")).toMatchObject({
+      state: "film-stale",
+    });
+    expect(await send({ ...record, confirmed: false })).toBeNull();
+    const recorded = await send(record);
+    expect(recorded).toMatchObject({
+      state: "film-recorded",
+      row: checked.row,
+    });
+    expect(await send(record)).toEqual(recorded);
+    expect(await send({ ...record, proof: "0".repeat(64) })).toMatchObject({
+      state: "film-stale",
+    });
+    expect(await send(check)).toMatchObject({ state: "film-duplicate" });
+    expect(await send(read)).toMatchObject({ rows: [checked.row] });
+    f.mutate();
+    expect(await send(read)).toMatchObject({ rows: [] });
+    expect(await send(record)).toMatchObject({ state: "film-not-ready" });
+    f.permission.stillSignedIn.mockResolvedValue(false);
+    expect(await send(record)).toBeNull();
+  } finally {
+    db.close();
+  }
 });

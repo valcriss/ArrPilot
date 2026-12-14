@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
 import {
+  createFilmRehearsalProof,
+  fixtureFilmRecorded,
+  fixtureFilmRehearsalRequest,
+  filmRehearsalOperation,
+  projectFilmRehearsal,
+} from "./fixture-film-rehearsal.js";
+import {
   createSeriesRehearsalProof,
   fixtureSeriesBatchRehearsalRequest,
   fixtureSeriesRehearsalRead,
@@ -138,6 +145,109 @@ export function createPrivateArrDraftAddition(
   }
   const seriesCatalogue = rehearsal?.series;
   const seriesProof = createSeriesRehearsalProof();
+  const filmReceiptAvailable = Boolean(
+    rehearsal?.replayCollection && rehearsal.recordCollection && individual,
+  );
+  const filmProof = createFilmRehearsalProof();
+  async function filmRehearsal(
+    actor: string,
+    raw: unknown,
+    permission: DiscoveryPermission,
+    session: string,
+  ) {
+    const input = fixtureFilmRehearsalRequest.safeParse(raw);
+    if (
+      !input.success ||
+      !rehearsal?.replayCollection ||
+      !rehearsal.recordCollection ||
+      !individual ||
+      !session
+    )
+      return null;
+    const command = input.data;
+    const { source, kind } =
+      command.stage === "read" ? command.source : command.selection;
+    const readRevision = () => revision(actor, source, kind, permission);
+    const start = await readRevision();
+    if (!start) return null;
+    const current = async () =>
+      (await readRevision()) === start && !permission.signal.aborted;
+    const namespace = fixtureRehearsalNamespace(actor, source, start);
+    const result = { source, kind, mode: "film-rehearsal" as const };
+    if (command.stage === "read") {
+      const rows = rehearsal.read(namespace);
+      return rows && (await current())
+        ? {
+            ...result,
+            state: "film-catalogue" as const,
+            rows: rows.filter((row) => row.collectionId === null),
+          }
+        : null;
+    }
+    const { selection } = command;
+    const operation =
+      command.stage === "record"
+        ? filmRehearsalOperation(session, namespace, selection, command.proof)
+        : null;
+    if (operation) {
+      const previous = rehearsal.replayCollection(namespace, operation);
+      if (!(await current())) return null;
+      if (previous.state === "unavailable")
+        return { ...result, state: "film-unavailable" as const };
+      if (previous.state === "recorded") {
+        const saved = fixtureFilmRecorded.safeParse(previous.row);
+        const rows = rehearsal.read(namespace);
+        if (
+          !saved.success ||
+          saved.data.source !== source ||
+          saved.data.row.tmdbId !== selection.selected.id ||
+          !rows?.some(
+            (row) => JSON.stringify(row) === JSON.stringify(saved.data.row),
+          )
+        )
+          return { ...result, state: "film-unavailable" as const };
+        return saved.data;
+      }
+    }
+    const observation = await previewPageSelection(
+      actor,
+      selection,
+      permission,
+    );
+    if (!(await current())) return null;
+    const plan = projectFilmRehearsal(selection, observation);
+    if (!plan) return { ...result, state: "film-not-ready" as const };
+    const proof = filmProof.sign(session, start, selection, plan);
+    const rows = rehearsal.read(namespace);
+    if (!rows) return { ...result, state: "film-unavailable" as const };
+    if (command.stage === "review") {
+      if (rows.some((row) => row.tmdbId === plan.row.tmdbId))
+        return { ...result, state: "film-duplicate" as const };
+      return { ...result, state: "film-review" as const, row: plan.row, proof };
+    }
+    if (!operation || !filmProof.matches(proof, command.proof))
+      return { ...result, state: "film-stale" as const };
+    const confirmed = {
+      ...result,
+      state: "film-recorded" as const,
+      row: plan.row,
+    };
+    const saved = rehearsal.recordCollection(
+      namespace,
+      operation,
+      [plan.row],
+      confirmed,
+    );
+    return saved === "recorded"
+      ? confirmed
+      : {
+          ...result,
+          state:
+            saved === "duplicate"
+              ? ("film-duplicate" as const)
+              : ("film-unavailable" as const),
+        };
+  }
   async function seriesRehearsalRead(
     actor: string,
     raw: unknown,
@@ -847,6 +957,8 @@ export function createPrivateArrDraftAddition(
     destination,
     addition,
     simulate,
+    filmRehearsal,
+    filmReceiptAvailable,
     seriesRehearsalRead,
     seriesRehearsal,
     seriesBatchRehearsal,
