@@ -17,6 +17,7 @@ const recovery = mode === "kit-recovery";
 const jobs = {
   "backup-rehearsal": "backup",
   "preview-recovery": "preview",
+  "doctor-recovery": "doctor",
   "restore-rehearsal": "restore",
 };
 if (recovery) {
@@ -97,7 +98,7 @@ for (const [name, service] of Object.entries(model.services)) {
         return [source, target, read_only ?? false];
       }),
       [
-        ...(name === "preview-recovery"
+        ...(name === "preview-recovery" || name === "doctor-recovery"
           ? []
           : [["fixture-data", "/var/lib/arrpilot", false]]),
         [

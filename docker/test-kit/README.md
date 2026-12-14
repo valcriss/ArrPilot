@@ -174,6 +174,27 @@ son identifiant exact et nouvelle vérification. La copie vérifiée est
 conservée et peut être restaurée dans un emplacement séparé. Ce scénario
 n’est pas une commande du kit et n’effectue aucune purge.
 
+### Diagnostiquer une archive chiffrée hors ligne
+
+Avec les mêmes volumes de clés en lecture seule et l’identifiant exact,
+sans `latest` ni montage du volume de destination :
+
+```sh
+recette "$restore_project" run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  --volume "$installation_key:/run/arrpilot-recovery/data/encryption_key:ro" \
+  doctor-recovery doctor-encrypted "$archive_id"
+```
+
+Le rapport sépare l’intégrité, le schéma et les clés de l’âge déclaré par
+l’identifiant. Le code de sortie est 0 si l’archive est vérifiée et date de
+36 h au plus, 4 si elle est vérifiée mais ancienne ou future, et 1 si la
+vérification est bloquée. Une archive altérée et une mauvaise clé
+d’archive peuvent produire le même échec d’authentification ; une clé
+d’installation incompatible est signalée séparément. Un résultat
+`verified` ne prouve ni le démarrage du serveur ni l’état de l’installation.
+Aucune restauration ni planification n’est lancée.
+
 ### Vérifier l’image de retour en recette
 
 La CI reconstruit une image précédente depuis un commit Git exact et

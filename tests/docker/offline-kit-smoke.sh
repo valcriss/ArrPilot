@@ -322,6 +322,38 @@ expect_rejected RECOVERY_ARCHIVE_ID recover_run "$restore_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" preview-recovery preview-encrypted latest
 expect_rejected RECOVERY_SEALED_INTEGRITY recover_run "$restore_project" \
   "${wrong_sealed_flags[@]}" "${key_flags[@]}" preview-recovery preview-encrypted "$backup_id"
+doctor_json() {
+  local expected_code=$1 expected_status=$2 expected_detail=$3 output code=0
+  shift 3
+  output=$(recover_run "$restore_project" "$@") || code=$?
+  test "$code" = "$expected_code"
+  node --input-type=module -e '
+    import assert from "node:assert/strict";
+    const [json, status, detail] = process.argv.slice(1);
+    const report = JSON.parse(json);
+    assert.equal(report.status, status);
+    assert.equal(report.timeSource, "declared-archive-id");
+    if (status === "verified") {
+      assert.equal(report.schema, "compatible");
+      assert.equal(report.freshness, detail);
+      assert.equal(report.installationKey, "keys-verified");
+    } else assert.equal(report.reason, detail);
+    assert.doesNotMatch(json, /\/var\/lib|@example\.invalid|fictitious-recovery-credential/u);
+  ' "$output" "$expected_status" "$expected_detail"
+}
+expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: doctor-encrypted' recover_run "$restore_project" \
+  "${sealed_flags[@]}" "${key_flags[@]}" doctor-recovery restore-encrypted "$backup_id"
+expect_rejected RECOVERY_ARCHIVE_ID recover_run "$restore_project" \
+  doctor-recovery doctor-encrypted latest
+doctor_json 0 verified fresh "${sealed_flags[@]}" "${key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
+doctor_json 1 blocked archive-missing doctor-recovery doctor-encrypted 2025-01-01T00-00-00Z.arrpilot.enc
+doctor_json 1 blocked archive-key-unavailable "${key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
+doctor_json 1 blocked archive-authentication-failed "${wrong_sealed_flags[@]}" "${key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
+doctor_json 1 blocked installation-key-unavailable "${sealed_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
+doctor_json 1 blocked installation-key-incompatible "${sealed_flags[@]}" "${wrong_key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
+test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --format '{{.Name}}')"
+test "$(archive_fingerprint)" = "$before"
+echo "Offline archive doctor verified exact selection, no destination, and separate missing or incompatible keys."
 preview=$(recover_run "$restore_project" "${sealed_flags[@]}" "${key_flags[@]}" preview-recovery preview-encrypted "$backup_id")
 node -e '
   const assert = require("node:assert/strict");
