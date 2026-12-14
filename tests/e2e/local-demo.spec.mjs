@@ -5105,7 +5105,7 @@ test("walkthrough connects library, missing episodes and paged film candidates i
   request,
 }) => {
   const child = spawn(process.execPath, [script, "--walkthrough"], {
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "ignore", "ipc"],
   });
   const reader = createInterface({ input: child.stdout });
   try {
@@ -5192,6 +5192,11 @@ test("walkthrough connects library, missing episodes and paged film candidates i
     await expect(
       copy.getByText("Page 1 · candidate-1", { exact: false }),
     ).toBeVisible();
+    const reviewButton = copy.getByRole("button", {
+      name: "Vérifier ce résultat fictif",
+    });
+    await expect(reviewButton).toHaveCount(0);
+    expect(first.reviewRefs).toBeUndefined();
     await copy.getByRole("button", { name: "Page suivante" }).click();
     await expect(
       copy.getByText("Page 2 · candidate-2", { exact: false }),
@@ -5209,6 +5214,74 @@ test("walkthrough connects library, missing episodes and paged film candidates i
       status: "available",
       candidates: [{ id: "candidate-2", decision: "approved" }],
     });
+
+    const second = await mcp("read_demo_release_page", payload);
+    expect(second.reviewRefs).toEqual([
+      { id: "candidate-2", reviewRef: expect.any(String) },
+    ]);
+    const exact = {
+      source: payload.source,
+      filmId: payload.filmId,
+      sessionId: first.sessionId,
+      reviewRef: second.reviewRefs[0].reviewRef,
+    };
+    const tool = "review_demo_film_release";
+    const reviewUrl = demo.url + "/api/v1/demo/film-release-review";
+    expect(
+      (
+        await request.post(reviewUrl, {
+          headers: { Origin: demo.url, "Sec-Fetch-Site": "same-origin" },
+          data: exact,
+        })
+      ).status(),
+    ).toBe(401);
+    async function setFilmMode(mode) {
+      const confirmed = once(child, "message");
+      child.send({ type: "fixture-film-review", mode });
+      expect((await confirmed)[0]).toBe("fixture-film-review-changed");
+    }
+    async function reviewThroughBoth() {
+      const pending = page.waitForResponse(reviewUrl);
+      await reviewButton.click();
+      const result = await (await pending).json();
+      expect(result).toEqual(await mcp(tool, exact));
+      return result;
+    }
+    expect(await reviewThroughBoth()).toEqual({
+      status: "reviewed",
+      source: "radarr-main",
+      filmId: 38,
+      tmdbId: 900078,
+      candidateId: "candidate-2",
+      fileObserved: true,
+      evidence: "clear",
+      provenance: "synthetic-release",
+    });
+    await expect(copy.getByText(/aucun transfert lancé/u)).toBeVisible();
+    for (const [mode, evidence] of [
+      ["active-west", "clear"],
+      ["active-main", "active-transfer"],
+      ["queue-incomplete", "queue-unavailable"],
+      ["queue-unavailable", "queue-unavailable"],
+      ["requested", "requested"],
+      ["imported", "imported"],
+      ["failed", "failed"],
+      ["history-incomplete", "history-unavailable"],
+      ["history-unavailable", "history-unavailable"],
+    ]) {
+      await setFilmMode(mode);
+      expect(await reviewThroughBoth()).toMatchObject({
+        evidence,
+        fileObserved: true,
+      });
+    }
+    await setFilmMode("normal");
+    expect(await mcp(tool, { ...exact, reviewRef: "a".repeat(32) })).toEqual({
+      status: "unavailable",
+    });
+    expect(
+      await mcp(tool, { ...exact, source: "radarr-west", filmId: 78 }),
+    ).toEqual({ status: "unavailable" });
 
     // Same visible film is not the same account. Read rights can be granted
     // and removed in this isolated demo without touching a real instance.
@@ -5233,7 +5306,24 @@ test("walkthrough connects library, missing episodes and paged film candidates i
       observer,
     );
     expect(ownPage).toMatchObject({ status: "available", total: 2 });
+    expect(await mcp(tool, exact, observer)).toEqual({ status: "unavailable" });
+    const observerReview = {
+      ...observerScope,
+      sessionId: ownPage.sessionId,
+      reviewRef: ownPage.reviewRefs[0].reviewRef,
+    };
+    expect(await mcp(tool, observerReview, observer)).toMatchObject({
+      status: "reviewed",
+    });
     await setObserverAccess(false);
+    expect(await mcp(tool, observerReview, observer)).toEqual({
+      status: "unavailable",
+    });
+    await setFilmMode("replace-file");
+    expect(await reviewThroughBoth()).toEqual({ status: "unavailable" });
+    await expect(copy.getByRole("alert")).toContainText(
+      "Résultat expiré, modifié ou indisponible.",
+    );
     expect(
       await mcp(
         "read_demo_release_page",

@@ -10,6 +10,38 @@ export const maxDemoReleaseSessions = 64;
 export const demoReleasePageDefault = 10;
 export const demoReleasePageMaximum = 30;
 
+export type DemoFilmReviewInput = {
+  source: string;
+  filmId: number;
+  sessionId: string;
+  reviewRef: string;
+};
+
+export type DemoFilmTarget = {
+  source: string;
+  filmId: number;
+  tmdbId: number;
+  candidateId: string;
+};
+
+export type DemoFilmCopy = {
+  tmdbId: number;
+  fileId: number;
+  grantRevision: number;
+  quality: DemoMissingFilms["quality"][number];
+};
+
+export const demoFilmReviewEvidence = [
+  "clear",
+  "active-transfer",
+  "queue-unavailable",
+  "history-unavailable",
+  "requested",
+  "imported",
+  "failed",
+] as const;
+export type DemoFilmReviewEvidence = (typeof demoFilmReviewEvidence)[number];
+
 export type DemoReleasePageInput = {
   source: string;
   filmId: number;
@@ -24,6 +56,8 @@ type Entry = {
   capturedAt: string;
   expires: number;
   pageSize: number;
+  copy: DemoFilmCopy | null;
+  references: Map<string, string>;
 };
 
 /** In-memory demo only. A reference never grants access or authorizes a write. */
@@ -31,15 +65,42 @@ export function createDemoReleasePages(
   clock: () => number = () => performance.now(),
 ) {
   const entries = new Map<string, Entry>();
-  return function readPage(
+  const unavailable = { status: "unavailable" } as const;
+
+  function prune(now: number) {
+    for (const [id, entry] of entries)
+      if (now >= entry.expires) entries.delete(id);
+  }
+
+  function match(
+    report: DemoMissingFilms | null,
+    source: string,
+    filmId: number,
+  ) {
+    const capture = report?.candidateObservation;
+    const groups = report?.candidateComparisons?.filter(
+      (row) => row.source === source && row.filmId === filmId,
+    );
+    const group = groups?.[0];
+    return capture &&
+      capture.status !== "expired" &&
+      groups?.length === 1 &&
+      group &&
+      capture.sources.some(
+        (row) => row.id === source && row.status === "observed",
+      )
+      ? { capture, group }
+      : null;
+  }
+
+  function readPage(
     userId: string,
     report: DemoMissingFilms | null,
     input: DemoReleasePageInput,
+    copy: DemoFilmCopy | null = null,
   ) {
     const now = clock();
-    for (const [id, entry] of entries)
-      if (now >= entry.expires) entries.delete(id);
-    const unavailable = { status: "unavailable" } as const;
+    prune(now);
     const { source, filmId, page, pageSize } = input;
     let sessionId = input.sessionId;
     let entry = sessionId === undefined ? undefined : entries.get(sessionId);
@@ -53,25 +114,17 @@ export function createDemoReleasePages(
     )
       return unavailable;
 
-    const observation = report?.candidateObservation;
-    const group = report?.candidateComparisons?.find(
-      (row) => row.source === source && row.filmId === filmId,
-    );
-    if (
-      !observation ||
-      observation.status === "expired" ||
-      !group ||
-      !observation.sources.some(
-        (row) => row.id === source && row.status === "observed",
-      )
-    ) {
+    const current = match(report, source, filmId);
+    if (!current) {
       if (sessionId !== undefined) entries.delete(sessionId);
       return unavailable;
     }
+    const { capture: observation, group } = current;
     if (sessionId !== undefined && entry) {
       if (
         observation.capturedAt !== entry.capturedAt ||
-        !isDeepStrictEqual(group, entry.group)
+        !isDeepStrictEqual(group, entry.group) ||
+        !isDeepStrictEqual(copy, entry.copy)
       ) {
         entries.delete(sessionId);
         return unavailable;
@@ -95,12 +148,24 @@ export function createDemoReleasePages(
         capturedAt: observation.capturedAt,
         expires: now + demoCandidateTtlMs - age,
         pageSize,
+        copy: structuredClone(copy),
+        references: new Map(),
       };
       entries.set(sessionId, entry);
     }
     const candidates = entry.group.candidates;
     const offset = (page - 1) * pageSize;
     if (offset >= candidates.length) return unavailable;
+    const shown = candidates.slice(offset, offset + pageSize);
+    const reviewRefs = shown.flatMap((candidate) => {
+      if (!entry.copy || candidate.decision !== "approved") return [];
+      let reviewRef = entry.references.get(candidate.id);
+      if (reviewRef === undefined) {
+        reviewRef = randomBytes(24).toString("base64url");
+        entry.references.set(candidate.id, reviewRef);
+      }
+      return [{ id: candidate.id, reviewRef }];
+    });
     return {
       status: "available" as const,
       sessionId,
@@ -110,10 +175,81 @@ export function createDemoReleasePages(
       pageSize,
       total: candidates.length,
       hasNext: offset + pageSize < candidates.length,
-      candidates: candidates.slice(offset, offset + pageSize),
+      candidates: shown,
+      ...(reviewRefs.length === 0 ? {} : { reviewRefs }),
     };
-  };
+  }
+
+  function resolve(userId: string, input: DemoFilmReviewInput) {
+    prune(clock());
+    const entry = entries.get(input.sessionId);
+    if (
+      !entry ||
+      !entry.copy ||
+      entry.userId !== userId ||
+      entry.group.source !== input.source ||
+      entry.group.filmId !== input.filmId
+    )
+      return null;
+    const candidate = entry.group.candidates.find(
+      (row) =>
+        row.decision === "approved" &&
+        entry.references.get(row.id) === input.reviewRef,
+    );
+    return candidate ? { entry, candidate, copy: entry.copy } : null;
+  }
+
+  async function review(
+    userId: string,
+    input: DemoFilmReviewInput,
+    observe: () => Promise<{
+      report: DemoMissingFilms | null;
+      copy: DemoFilmCopy | null;
+    }>,
+    readEvidence: (target: DemoFilmTarget) => Promise<DemoFilmReviewEvidence>,
+  ) {
+    const selected = resolve(userId, input);
+    if (!selected) return unavailable;
+    const { entry, candidate, copy } = selected;
+    async function stillCurrent() {
+      const current = await observe();
+      const resolved = resolve(userId, input);
+      const snapshot = match(current.report, input.source, input.filmId);
+      if (
+        resolved?.entry === entry &&
+        snapshot &&
+        snapshot.capture.capturedAt === entry.capturedAt &&
+        isDeepStrictEqual(snapshot.group, entry.group) &&
+        isDeepStrictEqual(current.copy, copy)
+      )
+        return true;
+      if (resolved?.entry === entry) entries.delete(input.sessionId);
+      return false;
+    }
+    if (!(await stillCurrent())) return unavailable;
+    const target = {
+      source: input.source,
+      filmId: input.filmId,
+      tmdbId: copy.tmdbId,
+      candidateId: candidate.id,
+    };
+    const evidence = await readEvidence(target);
+    if (!(await stillCurrent())) return unavailable;
+    return {
+      status: "reviewed" as const,
+      ...target,
+      fileObserved: true as const,
+      evidence,
+      provenance: "synthetic-release" as const,
+    };
+  }
+
+  return Object.assign(readPage, { review });
 }
+
+export type DemoFilmReview = Awaited<
+  ReturnType<ReturnType<typeof createDemoReleasePages>["review"]>
+>;
 
 export type DemoReleasePage = ReturnType<
   ReturnType<typeof createDemoReleasePages>

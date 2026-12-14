@@ -17,3 +17,10 @@ export const demoReleasePageInput = z.strictObject({
     .default(demoReleasePageDefault),
   sessionId: z.string().regex(demoReleaseSessionPattern).optional(),
 });
+
+export const demoFilmReviewInput = z.strictObject({
+  source: z.string().regex(demoSourceIdPattern),
+  filmId: z.int().positive(),
+  sessionId: z.string().regex(demoReleaseSessionPattern),
+  reviewRef: z.string().regex(demoReleaseSessionPattern),
+});

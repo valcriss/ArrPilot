@@ -1122,6 +1122,23 @@ export default {
   demoEpisodeReleaseResolution: "Advertised resolution: {{value}}p",
   demoEpisodeReleaseScoreUnknown: "Reported score unknown",
   demoEpisodeReleaseScore: "Reported score: {{value}}",
+  demoFilmReviewOpen: "Review this synthetic result",
+  demoFilmReviewUnavailable: "Result expired, changed, or unavailable.",
+  demoFilmReviewReadOnly: "Read only: no transfer started.",
+  "demoFilmReview-clear":
+    "No active transfer or matching request or import in the observed window.",
+  "demoFilmReview-active-transfer":
+    "An active transfer already exists for this film on this source.",
+  "demoFilmReview-queue-unavailable":
+    "Fixture queue unavailable or incomplete.",
+  "demoFilmReview-history-unavailable":
+    "Fixture history unavailable or incomplete.",
+  "demoFilmReview-requested":
+    "A matching request was observed in fixture history.",
+  "demoFilmReview-imported":
+    "A matching import was observed; the file was checked separately.",
+  "demoFilmReview-failed":
+    "A matching failure was observed in fixture history.",
   demoReleasePageOpen: "Open synthetic session pages",
   demoReleasePageNumber: "Page {{value}}",
   demoReleasePagePrevious: "Previous page",
