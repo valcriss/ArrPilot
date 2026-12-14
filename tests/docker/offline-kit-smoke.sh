@@ -283,7 +283,8 @@ test -n "$source_container"
 test "$(docker inspect --format '{{.State.Running}}:{{.Image}}:{{.HostConfig.NetworkMode}}:{{len .HostConfig.PortBindings}}' "$source_container")" = "true:$server_image:none:0"
 test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/arrpilot"}}{{.Name}}{{end}}{{end}}' "$source_container")" = "${source_project}_fixture-data"
 kit "$source_project" exec -T --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 \
-  --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 --workdir /app/apps/server \
+  --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 \
+  --env ARRPILOT_SMOKE_EXPECT_RECOVERY_SOURCE=1 --workdir /app/apps/server \
   server node --input-type=module < "$here/probe.mjs"
 kit "$source_project" stop server >/dev/null
 assert_source_stopped() {
