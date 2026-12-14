@@ -603,6 +603,8 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     series: {
       read: (...args) => catalogue.series.read(...args),
       record: (...args) => catalogue.series.record(...args),
+      replay: (...args) => catalogue.series.replay(...args),
+      recordOnce: (...args) => catalogue.series.recordOnce(...args),
     },
   };
   const scopedOptions = { approval, store: lease, openEnvelope: vault.open };
@@ -2075,14 +2077,20 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const storedSeries = await readReview("seriesRehearsal", confirmSeries);
   assert.equal(storedSeries.state, "series-recorded");
   assert.deepEqual(storedSeries.row, reviewLatest.row);
-  assert.equal(
-    (await readReview("seriesRehearsal", confirmSeries)).state,
-    "series-duplicate",
+  assert.deepEqual(
+    await readReview("seriesRehearsal", confirmSeries),
+    storedSeries,
+    "the identical approved command returns its original result",
   );
   fixtureMetadata[0].seasons.push({ seasonNumber: 7 });
   rehearsalDb.close();
   rehearsalDb = new DatabaseSync(rehearsalFile);
   catalogue = createSqliteFixtureRehearsalCatalogue(rehearsalDb);
+  assert.deepEqual(
+    await readReview("seriesRehearsal", confirmSeries),
+    storedSeries,
+    "the committed result survives reopening SQLite and newer native seasons",
+  );
   const seriesViaWeb = await readReview("seriesRehearsalRead", privateSource);
   assert.deepEqual(seriesViaWeb.rows, [storedSeries.row]);
   assert.deepEqual(
@@ -2095,6 +2103,20 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     searchId: newNativePage.searchId,
     selected: newNativePage.candidates[0],
   });
+  assert.equal(
+    (
+      await readReview("seriesRehearsal", {
+        stage: "review",
+        selection: {
+          ...latest,
+          searchId: newNativePage.searchId,
+          selected: newNativePage.candidates[0],
+        },
+      })
+    ).state,
+    "series-duplicate",
+    "a new review is not treated as a replay of the approved command",
+  );
   assert.equal(currentSeries.registration.state, "not-observed");
   assert.deepEqual(currentSeries.intent.numbers, [5, 7]);
   ungrant(draft.id);
