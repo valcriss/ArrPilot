@@ -126,6 +126,9 @@ const seriesRehearsalCopy = {
     confirm: "Confirmer cette inscription de recette",
     record: "Inscrire la série en recette",
     recorded: "Série inscrite en recette. Sonarr n’a pas été modifié.",
+    unknown:
+      "Pas de réponse confirmée. Tu peux vérifier en renvoyant le même choix.",
+    retry: "Vérifier cette inscription",
     duplicate: "Cette série est déjà inscrite en recette.",
     stale: "Le choix ou la source a changé. Vérifie de nouveau le parcours.",
     notReady:
@@ -145,6 +148,9 @@ const seriesRehearsalCopy = {
     confirm: "Confirm this rehearsal registration",
     record: "Record series in rehearsal",
     recorded: "Series recorded in rehearsal. Sonarr was not changed.",
+    unknown:
+      "No confirmed response. You can check by resending the same selection.",
+    retry: "Check this registration",
     duplicate: "This series is already recorded in rehearsal.",
     stale: "The selection or source changed. Review it again.",
     notReady:
@@ -1523,6 +1529,12 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
         seriesRecording = false;
         if (result?.state === "series-recorded") void loadRehearsedSeries();
         if (!active()) return;
+        if (result === null || result.state === "series-unavailable") {
+          summary.textContent = seriesCopy.unknown;
+          record.textContent = seriesCopy.retry;
+          record.disabled = false;
+          return;
+        }
         summary.textContent = result?.state === "series-recorded"
           ? seriesCopy.recorded : describe(result);
         seriesAction.replaceChildren(summary);

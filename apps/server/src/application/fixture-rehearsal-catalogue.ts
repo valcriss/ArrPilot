@@ -50,9 +50,22 @@ type FixtureRehearsalStore<Row> = {
   ): "recorded" | "duplicate" | "unavailable";
 };
 
+export type FixtureRehearsalReplay<Row> =
+  { state: "recorded"; row: Row } | { state: "absent" | "unavailable" };
+
+export type FixtureRehearsalReplayStore<Row> = {
+  replay(namespace: string, operation: string): FixtureRehearsalReplay<Row>;
+  recordOnce(
+    namespace: string,
+    operation: string,
+    row: Row,
+  ): "recorded" | "duplicate" | "unavailable";
+};
+
 export type FixtureRehearsalCatalogue =
   FixtureRehearsalStore<FixtureRehearsedFilm> & {
-    series?: FixtureRehearsalStore<FixtureRehearsedSeries>;
+    series?: FixtureRehearsalStore<FixtureRehearsedSeries> &
+      FixtureRehearsalReplayStore<FixtureRehearsedSeries>;
   };
 
 /** Same authenticated account and approved revision across transports.

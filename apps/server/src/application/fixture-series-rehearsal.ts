@@ -1,4 +1,9 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import { z } from "zod";
 import { fixtureTitleSelectedReport } from "./fixture-title-discovery-preview.js";
 import { fixtureTitleSessionPreviewInput } from "./fixture-title-search-sessions.js";
@@ -80,6 +85,27 @@ export function projectSeriesRehearsal(
     initialSearch: intent.intent.initialSearch,
   });
   return row.success ? { row: row.data, observation: parsed.data } : null;
+}
+
+/** Identifies an already approved command without keeping its session or proof.
+ * It authenticates nothing on its own: a missing entry still needs live proof. */
+export function seriesRehearsalOperation(
+  session: string,
+  namespace: string,
+  choice: Selection,
+  providedProof: string,
+) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "series-rehearsal-v1",
+        session,
+        namespace,
+        choice,
+        providedProof,
+      ]),
+    )
+    .digest("hex");
 }
 
 /** Binds a Web review to the actual session, search, source approval and

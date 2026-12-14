@@ -199,6 +199,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let collectionWritingEnabled = false;
     let rehearsalFilms = [];
     let rehearsedSeries = [];
+    let committedSeriesCommand;
     const intendedSeries = {
       tvdbId: 912,
       title: "Les Balises",
@@ -243,7 +244,13 @@ test("the private setup saves disabled drafts after two factors and never reveal
           confirmed: true,
           proof: "8".repeat(64),
         });
-        rehearsedSeries = [intendedSeries];
+        if (committedSeriesCommand === undefined) {
+          rehearsedSeries = [intendedSeries];
+          committedSeriesCommand = body.input;
+          await route.abort("connectionreset");
+          return;
+        }
+        expect(body.input).toEqual(committedSeriesCommand);
         await route.fulfill({
           json: { state: "series-recorded", row: intendedSeries },
         });
@@ -961,6 +968,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByRole("checkbox", { name: "Confirmer cette inscription de recette" })
       .check();
     await recordSeries.click();
+    await expect(
+      page.getByText("Pas de réponse confirmée.", { exact: false }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Vérifier cette inscription" })
+      .click();
     await expect(
       discovery.getByText(
         "Série inscrite en recette. Sonarr n’a pas été modifié.",
