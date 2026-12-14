@@ -89,9 +89,6 @@ cleanup() {
   if ! "${compose[@]}" --profile maintenance --profile operator down --volumes --remove-orphans >/dev/null; then
     status=1
   fi
-  if [[ -n "${previous_container:-}" ]]; then
-    if ! docker rm -f "$previous_container" >/dev/null; then status=1; fi
-  fi
   if [[ "${recovery_started:-}" = yes ]]; then
     for target in "${recovery_projects[@]}"; do
       if ! "${compose_clean[@]}" -p "$target" --env-file images.env \
@@ -320,8 +317,9 @@ archive_fingerprint() {
     ' "$backup_id"
 }
 source_database_fingerprint() {
-  local data_volume="${source_project}_fixture-data"
-  test "$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$data_volume")" = "$source_project"
+  local owner=${1:-$source_project}
+  local data_volume="${owner}_fixture-data"
+  test "$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$data_volume")" = "$owner"
   docker run --rm --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=volume,source=$data_volume,target=/var/lib/arrpilot,readonly" \
     --entrypoint node "$init_image" -e '
@@ -436,8 +434,6 @@ if [[ -n "$previous_image" ]]; then
   source_volume="${source_project}_fixture-data"
   restored_volume="${restore_project}_fixture-data"
   rollback_volume="${rollback_project}_fixture-data"
-  previous_name="$rollback_project-previous"
-  test -z "$(docker ps -aq --filter "name=^/$previous_name$")"
   test ! "$rollback_volume" = "$source_volume"
   test ! "$rollback_volume" = "$restored_volume"
 
@@ -449,26 +445,14 @@ if [[ -n "$previous_image" ]]; then
   previous_args=(--pull=never --network none --read-only --user 10001:10001
     --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m
     --workdir /app/apps/server)
-  # Prove that the earlier image's own schema verifier rejects a deliberately
-  # incompatible temporary copy; the recovered volume is mounted read-only.
+  # The real current-schema copy, not a deliberately altered ledger.
+  unchanged=$(source_database_fingerprint "$rollback_project")
   docker run --rm -i "${previous_args[@]}" \
     --mount "type=volume,source=$rollback_volume,target=/var/lib/arrpilot,readonly" \
     --entrypoint node "$previous_image" --input-type=module < "$here/previous-image-schema-probe.mjs"
-
-  previous_container=$(docker run -d --name "$previous_name" --init "${previous_args[@]}" \
-    --mount "type=volume,source=$rollback_volume,target=/var/lib/arrpilot" \
-    --env "ARRPILOT_DATABASE_FILE=/var/lib/arrpilot/data/arrpilot.sqlite" \
-    --env ARRPILOT_PORT=3451 "$previous_image")
-  test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.ReadonlyRootfs}}:{{len .HostConfig.PortBindings}}' "$previous_container")" = "$previous_image:none:true:0"
-  test "$(docker inspect --format '{{range .Mounts}}{{if ne .Type "tmpfs"}}{{.Name}}:{{.Destination}}{{end}}{{end}}' "$previous_container")" = "$rollback_volume:/var/lib/arrpilot"
-  test -z "$(docker port "$previous_container")"
-  docker exec -i --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 \
-    --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 "$previous_container" \
-    node --input-type=module < "$here/probe.mjs"
-  docker stop -t 60 "$previous_container" >/dev/null
-  test "$(docker inspect --format '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$previous_container")" = 0:false
+  test "$(source_database_fingerprint "$rollback_project")" = "$unchanged"
   recovery_source "$rollback_project" restored
-  echo "Previous image ${previous_revision} booted and stopped cleanly on its separate compatible recovery volume."
+  echo "Previous image ${previous_revision} rejected the actual newer schema without modifying its restored volume."
 fi
 recovery_source "$source_project" source
 test "$(source_database_fingerprint)" = "$source_before"

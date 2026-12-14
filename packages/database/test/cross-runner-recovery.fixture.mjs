@@ -69,6 +69,9 @@ async function produce(transport, scratch) {
     db.prepare(
       "INSERT INTO arr_instances VALUES (?, 'sonarr', 'Synthetic source', 1)",
     ).run(source);
+    db.prepare(
+      "INSERT INTO monitoring_rule_intents VALUES (?, ?, ?, 501, 0, 1, 2000, 'scheduled', NULL)",
+    ).run("fake-past-due-monitoring", account, source);
     db.prepare("INSERT INTO arr_instance_grants VALUES (?, ?, 'read')").run(
       account,
       source,
@@ -170,6 +173,7 @@ async function consume(transport, scratch, boot = false) {
   assert.equal(preview.reset.sessionsInvalidated, 1);
   assert.equal(preview.reset.grantsRemoved, 1);
   assert.equal(preview.reset.sourcesDisabled, 1);
+  assert.equal(preview.reset.monitoringRulesSuspended, 1);
 
   const destination = join(scratch, "destination.sqlite");
   await restoreSealedRecoveryArchive(
@@ -204,6 +208,17 @@ async function consume(transport, scratch, boot = false) {
         .get(source)?.is_enabled,
       0,
     );
+    const rule = db
+      .prepare(
+        "SELECT status, suspension_reason, initial_monitored, desired_monitored FROM monitoring_rule_intents WHERE id = ?",
+      )
+      .get("fake-past-due-monitoring");
+    assert.deepEqual(rule && { ...rule }, {
+      status: "suspended",
+      suspension_reason: "restored",
+      initial_monitored: 0,
+      desired_monitored: 1,
+    });
   } finally {
     db.close();
   }

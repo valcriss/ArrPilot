@@ -232,19 +232,26 @@ architectures et le démarrage local du serveur compilé sur AMD64. Il ne
 valide ni une reprise Compose inter-hôtes, ni l’état prêt en production,
 ni la coordination des ordonnanceurs.
 
-### Vérifier l’image de retour en recette
+### Vérifier la frontière entre deux schémas en recette
 
-La CI reconstruit une image précédente depuis un commit Git exact et
-vérifie son identifiant Docker avant usage. Elle démarre cette image sur
-un **troisième volume de recette**, restauré depuis la même archive
-vérifiée. Elle teste aussi le refus d’un schéma incompatible, uniquement
-sur une copie temporaire. Ni le volume de départ ni le volume ayant
-servi au scénario courant ne sont montés dans l’image précédente.
+La CI reconstruit le serveur et l’initialiseur de la version précédente
+depuis le même commit Git exact. Le serveur historique refuse une copie
+restaurée au schéma courant ; son volume est monté en lecture seule et
+son empreinte est comparée avant et après. Le kit historique distinct
+crée et restaure ensuite une archive chiffrée neuve de son propre schéma,
+démarre et arrête l’ancienne image et vérifie une nouvelle connexion 2FA.
+Aucun registre de migrations n’est modifié pour ces tests.
 
-Cela prouve un retour d’image sur un schéma compatible, pas un retour
-vers un schéma antérieur ni un retour arrière de production. Une
-restauration qui ne correspond pas au schéma de l’image choisie doit
-rester bloquée.
+Garde l’archive pré-migration et la version des outils qui l’a créée.
+Un retour d’image utilise un volume neuf restauré depuis cette archive
+avec les outils compatibles, pas un volume plus récent ni une conversion
+descendante du schéma.
+
+Les intentions datées de suivi sont conservées dans la copie restaurée.
+L’aperçu indique combien de règles planifiées seront suspendues ; elles
+le sont ensuite avec le motif de restauration, sans changer les
+brouillons, les annulations ou les motifs de suspension déjà présents.
+Aucun ordonnanceur, réactivation ou appel Sonarr/Radarr n’est ajouté.
 
 ## Arrêter ou supprimer l’essai
 
