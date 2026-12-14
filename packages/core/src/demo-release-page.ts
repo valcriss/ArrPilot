@@ -46,3 +46,7 @@ export function demoEpisodeBatchKey(choice: {
     choice.episode,
   ]);
 }
+
+export const demoEpisodeBatchPreparePath = "/api/v1/demo/episode-batch-prepare";
+export const demoEpisodeBatchConfirmPath = "/api/v1/demo/episode-batch-confirm";
+export const demoEpisodeBatchReceiptPath = "/api/v1/demo/episode-batch-receipt";

@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { DemoEpisodeBatchSimulation } from "./demo-episode-batch-simulation";
 import type { EpisodeSimulationChoice } from "./demo-episode-simulation-confirmation";
 import type { Copy, Message } from "./i18n";
 
@@ -222,6 +223,13 @@ export function DemoEpisodeBatchProvider({
                   : "demoEpisodeBatchPartial",
               )}
             </p>
+          )}
+          {view?.status === "batch" && view.allReady && slots.length > 1 && (
+            <DemoEpisodeBatchSimulation
+              key={JSON.stringify(slots.map(({ choice }) => choice.reviewRef))}
+              choices={slots.map(({ choice }) => choice)}
+              t={t}
+            />
           )}
         </section>
       )}

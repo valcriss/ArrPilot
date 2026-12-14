@@ -1075,6 +1075,15 @@ export default {
   demoEpisodeBatchNote:
     "{{count}} choix sur 8. Un seul résultat par épisode et par source. Aucun transfert ne sera lancé.",
   demoEpisodeBatchSeries: "Série {{number}}",
+  demoEpisodeBatchSimulationTitle: "Simulation groupée de recette",
+  demoEpisodeBatchPrepareSimulation: "Préparer la simulation du groupe",
+  demoEpisodeBatchSimulationConsent:
+    "Je confirme uniquement la simulation de ces choix, sans transfert",
+  demoEpisodeBatchConfirmSimulation: "Confirmer la simulation du groupe",
+  demoEpisodeBatchReceiptLabel:
+    "Reçu fictif du groupe, aucun transfert lancé :",
+  demoEpisodeBatchSimulationRefused:
+    "Le groupe n’a pas pu être confirmé. Vérifie la sélection avant de réessayer.",
   demoEpisodeBatchSlot: "Choix {{number}}",
   demoEpisodeBatchRemove: "Retirer le choix {{number}}",
   demoEpisodeBatchCheck: "Vérifier la sélection groupée",

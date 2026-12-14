@@ -381,6 +381,7 @@ test("the optional episode followup and batch review are strictly read-only", as
   const seen: unknown[] = [];
   const batchName = "review_demo_episode_release_batch";
   const batching: unknown[] = [];
+  const receipts: unknown[] = [];
   const handler = createDemoSeriesMcpHandler(
     undefined,
     undefined,
@@ -393,6 +394,10 @@ test("the optional episode followup and batch review are strictly read-only", as
     undefined,
     undefined,
     {
+      async readEpisodeBatchReceipt(lookup) {
+        receipts.push(lookup);
+        return expected;
+      },
       async reviewEpisodeReleaseBatch(lookup) {
         batching.push(lookup);
         return expected;
@@ -492,6 +497,45 @@ test("the optional episode followup and batch review are strictly read-only", as
     ).toMatchObject({
       result: { structuredContent: expected },
     });
+    const receiptName = "read_demo_episode_batch_receipt";
+    const listing = await call("tools/list");
+    expect(listing).toMatchObject({
+      result: {
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: receiptName,
+            annotations: {
+              readOnlyHint: true,
+              idempotentHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          }),
+        ]),
+      },
+    });
+    expect(JSON.stringify(listing)).not.toContain(
+      '"name":"confirm_demo_episode_batch',
+    );
+    expect(JSON.stringify(listing)).not.toContain(
+      '"name":"prepare_demo_episode_batch',
+    );
+    expect(
+      await call("tools/call", {
+        name: receiptName,
+        arguments: { requestId: input.requestId, confirmed: true },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(receipts).toEqual([]);
+    expect(
+      await call("tools/call", {
+        name: receiptName,
+        arguments: { requestId: input.requestId },
+      }),
+    ).toMatchObject({
+      result: { structuredContent: expected },
+    });
+    expect(receipts).toEqual([{ requestId: input.requestId }]);
     expect(batching).toEqual([{ choices }]);
     expect(seen).toEqual([input]);
   } finally {
