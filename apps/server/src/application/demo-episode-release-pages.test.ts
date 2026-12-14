@@ -418,6 +418,58 @@ describe("read-only selection of one displayed episode result", () => {
     pageSize: 1,
   });
 
+  it("rechecks the exact displayed reference without another read or confirmation", () => {
+    let now = 0;
+    const read = createDemoEpisodeReleasePages(() => now);
+    const input = snapshot();
+    const page = read("owner", request, input);
+    if (page.status !== "available" || !page.candidates[0])
+      throw new Error("Missing test candidate");
+    const { id, reviewRef } = page.candidates[0];
+    const choice = {
+      ...target,
+      sessionId: page.sessionId,
+      candidateId: id,
+      reviewRef,
+    };
+    expect(read.referenceState("owner", choice, input)).toBe("current");
+    expect(read.referenceState("other", choice, input)).toBe("unavailable");
+    expect(read.referenceState("owner", choice, null)).toBe("unavailable");
+    expect(read.referenceState("owner", { ...choice, episode: 3 }, input)).toBe(
+      "unavailable",
+    );
+    expect(
+      read.referenceState("owner", { ...choice, seriesId: 99 }, input),
+    ).toBe("unavailable");
+    expect(read.referenceState("owner", { ...choice, season: 2 }, input)).toBe(
+      "unavailable",
+    );
+    expect(
+      read.referenceState("owner", { ...choice, source: "sonarr-east" }, input),
+    ).toBe("unavailable");
+    expect(
+      read.referenceState(
+        "owner",
+        { ...choice, reviewRef: "x".repeat(32) },
+        input,
+      ),
+    ).toBe("unavailable");
+    expect(
+      read.referenceState(
+        "owner",
+        { ...choice, sessionId: "x".repeat(32) },
+        input,
+      ),
+    ).toBe("unavailable");
+    expect(
+      read.referenceState("owner", choice, { ...input, nativeEpisodeId: 999 }),
+    ).toBe("unavailable");
+    now = demoCandidateTtlMs;
+    expect(read.referenceState("owner", choice, input)).toBe("expired");
+    now = Number.NaN;
+    expect(read.referenceState("owner", choice, input)).toBe("unavailable");
+  });
+
   it("only reviews an explicitly shown row with its own opaque reference", async () => {
     const read = createDemoEpisodeReleasePages(() => 0);
     const input = snapshot();

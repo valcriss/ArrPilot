@@ -1,4 +1,9 @@
 import {
+  demoEpisodeReleaseBatchRequest,
+  type DemoEpisodeReleaseBatchRequest,
+  type DemoEpisodeReleaseBatchResult,
+} from "../application/demo-episode-release-batch.js";
+import {
   demoEpisodeReleaseRequest,
   demoEpisodeReleaseReviewRequest,
   demoEpisodeReleaseSimulationRequest,
@@ -108,6 +113,7 @@ import {
 import {
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
+  demoEpisodeReleaseBatchPath,
   demoEpisodeReleaseSimulationPath,
   demoEpisodeReleaseReceiptPath,
   demoEpisodeReleaseFollowupPath,
@@ -709,6 +715,11 @@ export function createLocalWebLoginRoutes(
       userId: string,
       input: DemoEpisodeReleaseReceiptRequest,
     ) => Promise<DemoEpisodeReleaseReceiptResult>;
+    reviewEpisodeReleaseBatch?: (
+      userId: string,
+      input: DemoEpisodeReleaseBatchRequest,
+      stillSignedIn: () => Promise<boolean>,
+    ) => Promise<DemoEpisodeReleaseBatchResult>;
     reviewEpisodeRelease?: (
       userId: string,
       input: DemoEpisodeReleaseReviewRequest,
@@ -789,6 +800,7 @@ export function createLocalWebLoginRoutes(
     monitoringSimulations,
     readEpisodeReleasePage,
     reviewEpisodeRelease,
+    reviewEpisodeReleaseBatch,
     simulateEpisodeRelease,
     readEpisodeReleaseReceipt,
     readEpisodeReleaseFollowup,
@@ -1281,8 +1293,10 @@ export function createLocalWebLoginRoutes(
         return reply(response, 200, undefined, result);
       }
       if (
-        reviewEpisodeRelease &&
-        request.url === demoEpisodeReleaseReviewPath
+        (reviewEpisodeRelease &&
+          request.url === demoEpisodeReleaseReviewPath) ||
+        (reviewEpisodeReleaseBatch &&
+          request.url === demoEpisodeReleaseBatchPath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
         if (!allowsMutation(request)) return reply(response, 403);
@@ -1290,6 +1304,29 @@ export function createLocalWebLoginRoutes(
         if (token === null) return reply(response, 401);
         const session = await resolveSession(token);
         if (session === null) return reply(response, 401);
+        const stillSignedIn = async () =>
+          (await resolveSession(token))?.userId === session.userId;
+        if (
+          request.url === demoEpisodeReleaseBatchPath &&
+          reviewEpisodeReleaseBatch
+        ) {
+          const body = await readBoundedLocalJson(
+            request.rawHeaders,
+            request,
+            maxBody,
+            demoEpisodeReleaseBatchRequest,
+          );
+          if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+          if (response.destroyed) return;
+          const result = await reviewEpisodeReleaseBatch(
+            session.userId,
+            body.value,
+            stillSignedIn,
+          );
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return reply(response, 200, undefined, result);
+        }
+        if (!reviewEpisodeRelease) return reply(response, 404);
         const body = await readBoundedLocalJson(
           request.rawHeaders,
           request,

@@ -30,3 +30,19 @@ export const demoEpisodeFollowupMilestones = [
   "imported",
   "failed",
 ] as const;
+
+export const demoEpisodeReleaseBatchPath = "/api/v1/demo/episode-release-batch";
+export const maxDemoEpisodeReleaseBatch = 8;
+export function demoEpisodeBatchKey(choice: {
+  source: string;
+  seriesId: number;
+  season: number;
+  episode: number;
+}): string {
+  return JSON.stringify([
+    choice.source,
+    choice.seriesId,
+    choice.season,
+    choice.episode,
+  ]);
+}

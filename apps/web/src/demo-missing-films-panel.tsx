@@ -1105,7 +1105,11 @@ function EpisodeCandidateScopes({
               </li>
             ))}
           </ul>
-          <DemoEpisodeReleaseComparison scope={scope} t={t} />
+          <DemoEpisodeReleaseComparison
+            scope={scope}
+            seriesLabel={rowTitle(row)}
+            t={t}
+          />
         </section>
       ))}
     </section>

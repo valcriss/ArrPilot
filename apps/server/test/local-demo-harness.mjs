@@ -1,3 +1,4 @@
+import { reviewDemoEpisodeBatch } from "../dist/application/demo-episode-release-batch.js";
 import { performance } from "node:perf_hooks";
 import {
   classifyDemoEpisodeReviewQueue,
@@ -1333,7 +1334,10 @@ async function serveFixture({
             ? historyMode
             : undefined;
         const history = await readDemoFixtureEpisodeHistory(target, {
-          unavailable: historyMode === "unavailable",
+          unavailable:
+            historyMode === "unavailable" ||
+            (historyMode === "unavailable-main" &&
+              target.source === "sonarr-main"),
           incomplete: historyMode === "incomplete",
           event,
         });
@@ -1355,6 +1359,62 @@ async function serveFixture({
         input,
         observed.report,
         fixtureReadinessReader(observed),
+      );
+    };
+    const reviewEpisodeReleaseBatch = async (
+      userId,
+      input,
+      stillSignedIn = async () => true,
+    ) => {
+      const current = snapshot;
+      const snapshotRevision = episodeSnapshotRevision;
+      const observerRevision = observerAccessRevision;
+      const queueRevision = episodeReviewQueueRevision;
+      const historyRevision = episodeReviewHistoryRevision;
+      const replaced = episodeFileReplacement;
+      const health = healthScenario;
+      return reviewDemoEpisodeBatch(
+        input,
+        async (choice) => {
+          if (!(await stillSignedIn()))
+            return {
+              result: { status: "unavailable" },
+              referenceState: () => "unavailable",
+            };
+          const observed = await observeEpisodeRelease(userId, choice);
+          const result = await episodeReleasePages.review(
+            userId,
+            choice,
+            observed.report,
+            fixtureReadinessReader(observed, stillSignedIn),
+          );
+          return {
+            result,
+            referenceState: () =>
+              episodeReleasePages.referenceState(
+                userId,
+                choice,
+                observed.report,
+              ),
+          };
+        },
+        async () => {
+          if (!(await stillSignedIn())) return null;
+          const grant = await lease.readArrReadScope(userId);
+          if (
+            grant === null ||
+            current !== snapshot ||
+            snapshotRevision !== episodeSnapshotRevision ||
+            (userId === observer.id &&
+              observerRevision !== observerAccessRevision) ||
+            queueRevision !== episodeReviewQueueRevision ||
+            historyRevision !== episodeReviewHistoryRevision ||
+            replaced !== episodeFileReplacement ||
+            health !== healthScenario
+          )
+            return null;
+          return new Set(grant);
+        },
       );
     };
     const simulateEpisodeRelease = async (userId, input, stillSignedIn) => {
@@ -1723,6 +1783,7 @@ async function serveFixture({
               "failed",
               "unavailable",
               "incomplete",
+              "unavailable-main",
             ].includes(mode)
           ) {
             episodeReviewHistoryMode = mode;
@@ -1815,6 +1876,8 @@ async function serveFixture({
               ? {
                   readEpisodeReleasePage: (input) =>
                     readEpisodeReleasePage(userId, input),
+                  reviewEpisodeReleaseBatch: (input) =>
+                    reviewEpisodeReleaseBatch(userId, input),
                   reviewEpisodeRelease: (input) =>
                     reviewEpisodeRelease(userId, input),
                   readEpisodeReleaseFollowup: (input) =>
@@ -2010,6 +2073,7 @@ async function serveFixture({
         ? {
             readEpisodeReleasePage,
             reviewEpisodeRelease,
+            reviewEpisodeReleaseBatch,
             simulateEpisodeRelease,
             readEpisodeReleaseReceipt,
             readEpisodeReleaseFollowup,

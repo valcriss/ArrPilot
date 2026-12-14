@@ -614,6 +614,31 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     };
   }
 
+  function referenceState(
+    owner: string,
+    request: DemoEpisodeReleaseReviewRequest,
+    observed: Snapshot | null,
+  ): "current" | "expired" | "unavailable" {
+    const entry = entries.get(request.sessionId);
+    const now = clock();
+    if (
+      !entry ||
+      !Number.isFinite(now) ||
+      entry.owner !== owner ||
+      entry.query.source !== request.source ||
+      entry.query.seriesId !== request.seriesId ||
+      entry.query.season !== request.season ||
+      entry.query.episode !== request.episode ||
+      entry.reviews.get(request.candidateId) !== request.reviewRef ||
+      observed === null
+    )
+      return "unavailable";
+    if (entry.observation === null || entry.expires <= now) return "expired";
+    return isDeepStrictEqual(entry.observation, observed)
+      ? "current"
+      : "unavailable";
+  }
+
   async function review(
     owner: string,
     request: DemoEpisodeReleaseReviewRequest,
@@ -814,5 +839,11 @@ export function createDemoEpisodeReleasePages(clock = () => performance.now()) {
     return outcome;
   }
 
-  return Object.assign(read, { review, simulate, readReceipt, readFollowup });
+  return Object.assign(read, {
+    review,
+    referenceState,
+    simulate,
+    readReceipt,
+    readFollowup,
+  });
 }
