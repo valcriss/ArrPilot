@@ -2,7 +2,8 @@
 
 Ce kit sert à vérifier l’installation sur un volume jetable. Il ne contient pas
 les images et n’est pas destiné à la production. Garde ensemble les fichiers
-du kit, dont `recovery.yaml` si tu veux tester la restauration. Sur le poste de test, il faut seulement un moteur Docker
+du kit, dont `recovery.yaml` pour la restauration et `target-check.yaml`
+pour le contrôle facultatif de la destination. Il faut seulement un moteur Docker
 local, Docker Compose v2 et **deux images déjà chargées**, du même build et
 de l’architecture du poste : serveur et initialisation. Pas de dépôt, de
 compilation, de registre ni de service Arr. La clé de test n’est nécessaire
@@ -194,6 +195,28 @@ d’archive peuvent produire le même échec d’authentification ; une clé
 d’installation incompatible est signalée séparément. Un résultat
 `verified` ne prouve ni le démarrage du serveur ni l’état de l’installation.
 Aucune restauration ni planification n’est lancée.
+
+### Vérifier un volume de destination déjà créé
+
+Si le volume dédié existe déjà, contrôle-le avant une reprise. La
+commande accepte uniquement ce volume externe, le monte en lecture seule
+et ne crée pas de destination si le nom n’existe pas. Elle ne monte ni
+archive ni clé et ne démarre pas le serveur.
+
+```sh
+ARRPILOT_KIT_TARGET_VOLUME='nom-exact-du-volume-de-destination' \
+  docker compose --env-file images.env -p arrpilot-controle-cible \
+  -f target-check.yaml run --rm -T --no-deps --pull never check-target
+```
+
+Le rapport `observed-empty` signifie que le volume était vide ou ne
+contenait qu’un répertoire `data` vide au moment du contrôle (code 0).
+Tout autre contenu, y compris une base, un journal ou un verrou,
+bloque le contrôle (code 1). Ne supprime rien pour contourner ce refus :
+choisis une autre destination. Cette lecture ne prend pas de verrou et
+ne garantit pas qu’un autre processus ne peut pas écrire plus tard.
+Arrête les processus concernés, vérifie séparément l’archive et laisse
+la commande de restauration effectuer ses propres contrôles exclusifs.
 
 ### Répéter un transfert vers un volume distinct
 

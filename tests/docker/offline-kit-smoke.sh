@@ -54,11 +54,11 @@ existing=$(resources)
 test -z "$existing"
 
 # Only the standalone kit files cross from the repository to the empty location.
-tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml images.env.example recovery.yaml
+tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml images.env.example recovery.yaml target-check.yaml
 mkdir "$scratch/standalone"
 cd "$scratch/standalone"
 tar -xf "$scratch/kit.tar"
-test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example\n./recovery.yaml'
+test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example\n./recovery.yaml\n./target-check.yaml'
 test ! -e .git && test ! -e Dockerfile
 if [[ -n "$prepared_env" ]]; then
   cp -- "$prepared_env" images.env
@@ -366,6 +366,35 @@ doctor_json 1 blocked archive-key-unavailable "${key_flags[@]}" doctor-recovery 
 doctor_json 1 blocked archive-authentication-failed "${wrong_sealed_flags[@]}" "${key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
 doctor_json 1 blocked installation-key-unavailable "${sealed_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
 doctor_json 1 blocked installation-key-incompatible "${sealed_flags[@]}" "${wrong_key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
+target_clean=(env -u ARRPILOT_KIT_INIT_REPOSITORY -u ARRPILOT_KIT_INIT_TAG
+  -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES -u COMPOSE_PROJECT_NAME
+  docker compose --env-file images.env -p "$restore_project" --file target-check.yaml)
+target_check() {
+  local target=$1
+  shift
+  ARRPILOT_KIT_TARGET_VOLUME="$target" "${target_clean[@]}" run --rm -T --no-deps --pull never check-target "$@"
+}
+target_volume="${restore_project}_fixture-data"
+if target_check "$target_volume" >/dev/null 2>&1 || docker volume inspect "$target_volume" >/dev/null 2>&1; then
+  echo "The target check accepted or created a missing external volume." >&2
+  exit 2
+fi
+ARRPILOT_KIT_TARGET_VOLUME="${source_project}_fixture-data" \
+  "${target_clean[@]}" config --format json > "$scratch/kit-target.json"
+node -e '
+  const assert = require("node:assert/strict");
+  const config = require(process.argv[1]);
+  const service = config.services["check-target"];
+  assert.equal(config.volumes["checked-target"].external, true);
+  assert.equal(service.network_mode, "none");
+  assert.equal(service.pull_policy, "never");
+  assert.equal(service.read_only, true);
+  assert.equal(service.user, "10001:10001");
+  assert.deepEqual(service.ports ?? [], []);
+  assert.equal(service.volumes.length, 1);
+  assert.equal(service.volumes[0].read_only, true);
+  assert.equal(service.volumes[0].volume.nocopy, true);
+' "$scratch/kit-target.json"
 test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --format '{{.Name}}')"
 test "$(archive_fingerprint)" = "$before"
 echo "Offline archive doctor verified exact selection, no destination, and separate missing or incompatible keys."
@@ -387,6 +416,30 @@ test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --
 expect_rejected RECOVERY_KEY_INCOMPATIBLE recover_run "$restore_project" \
   "${sealed_flags[@]}" "${wrong_key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
 assert_no_destination
+target_report() {
+  local expected=$1 status=$2 detail=$3 output code=0
+  shift 3
+  output=$(target_check "$@") || code=$?
+  test "$code" = "$expected"
+  node --input-type=module -e '
+    import assert from "node:assert/strict";
+    const [json, status, detail] = process.argv.slice(1);
+    const report = JSON.parse(json);
+    assert.deepEqual(report, {
+      status,
+      [status === "blocked" ? "reason" : "layout"]: detail,
+      exclusive: false,
+      effect: "none",
+    });
+  ' "$output" "$status" "$detail"
+}
+target_report 0 observed-empty empty-data-directory "$target_volume"
+target_report 1 blocked volume-not-empty "${source_project}_fixture-data"
+expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: check-recovery-target' target_check "$target_volume" restore-encrypted "$backup_id"
+assert_no_destination
+test "$(source_database_fingerprint)" = "$source_before"
+test "$(archive_fingerprint)" = "$before"
+echo "Offline target check refused the missing and occupied destinations, and observed the empty volume without changes."
 expect_rejected RECOVERY_TARGET_EXISTS recover_run "$source_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
 export_copy() {
@@ -406,6 +459,7 @@ archive_volume="$transferred_volume" doctor_json 0 verified fresh "${sealed_flag
   doctor-recovery doctor-encrypted "$backup_id"
 test "$(archive_volume="$transferred_volume" recover_run "$restore_project" "${sealed_flags[@]}" "${key_flags[@]}" \
   restore-rehearsal restore-encrypted "$backup_id")" = restored
+target_report 1 blocked volume-not-empty "$target_volume"
 expect_rejected RECOVERY_TARGET_EXISTS recover_run "$restore_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
 test "$(archive_fingerprint)" = "$before"
