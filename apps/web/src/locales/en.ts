@@ -1,4 +1,9 @@
 export default {
+  demoSimulationOpenReceipt: "Find the entries for this receipt",
+  demoSimulationReceiptSelected:
+    "The entries for this receipt are selected. Run the preview to verify them.",
+  demoSimulationReceiptUnavailable:
+    "This receipt is no longer fully visible. No entries were preselected.",
   demoMonitoringUndoBatchPreview: "Preview selection (up to 8)",
   demoMonitoringUndoBatchSelect: "Select {{title}}",
   demoMonitoringUndoBatchSelectionCount:

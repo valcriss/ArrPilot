@@ -1,4 +1,9 @@
 export default {
+  demoSimulationOpenReceipt: "Retrouver les entrées de ce reçu",
+  demoSimulationReceiptSelected:
+    "Les entrées de ce reçu sont sélectionnées. Lance l’aperçu pour les vérifier.",
+  demoSimulationReceiptUnavailable:
+    "Ce reçu n’est plus entièrement visible. Aucune entrée n’a été présélectionnée.",
   demoMonitoringUndoBatchPreview: "Prévisualiser la sélection (8 maximum)",
   demoMonitoringUndoBatchSelect: "Sélectionner {{title}}",
   demoMonitoringUndoBatchSelectionCount:

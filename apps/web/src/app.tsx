@@ -202,6 +202,10 @@ export function App({
   const [monitoringBatch, setMonitoringBatch] = useState<
     readonly DemoMixedMonitoringBatchItem[]
   >([]);
+  const [monitoringReceipt, setMonitoringReceipt] = useState<{
+    ids: readonly string[];
+    revision: number;
+  }>();
   function addToMonitoringBatch(item: DemoMixedMonitoringBatchItem) {
     const key = demoMixedMonitoringItemKey(item);
     setMonitoringBatch((items) =>
@@ -235,7 +239,10 @@ export function App({
     setAgendaObservation(undefined);
     setAgendaSeries(undefined);
     setQuery("");
-    if (next !== page) setEpisodeShortcut(undefined);
+    if (next !== page) {
+      setEpisodeShortcut(undefined);
+      setMonitoringReceipt(undefined);
+    }
     content.current?.focus();
   }
   function nav(caption: string, links: Page[]) {
@@ -585,8 +592,9 @@ export function App({
               {monitoringSimulationFixture &&
                 (fixtureSeriesPage || fixtureMoviesPage) && (
                   <DemoMonitoringSimulations
-                    key={"simulation-history:" + page}
+                    key={`simulation-history:${page}:${monitoringReceipt?.revision ?? 0}`}
                     t={t}
+                    receiptIds={monitoringReceipt?.ids}
                   />
                 )}
               {libraryFixture && (fixtureSeriesPage || fixtureMoviesPage) && (
@@ -604,6 +612,12 @@ export function App({
                     t={t}
                     items={monitoringBatch}
                     recordSimulation={monitoringSimulationFixture}
+                    onReviewSimulation={(ids) =>
+                      setMonitoringReceipt((previous) => ({
+                        ids,
+                        revision: (previous?.revision ?? 0) + 1,
+                      }))
+                    }
                     onRemove={(index) =>
                       setMonitoringBatch((items) =>
                         items.filter((_, n) => n !== index),
