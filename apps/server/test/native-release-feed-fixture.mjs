@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { URL } from "node:url";
+
+const namespace = "http://www.newznab.com/DTD/2010/feeds/attributes/";
+// Public synthetic catalogue identities already seeded by the binary harness.
+const cases = {
+  sonarr: {
+    query: "tvsearch",
+    identity: "tvdbid",
+    id: "2000000001",
+    category: 5040,
+    title: "Le.Phare.en.carton.S01E01.1080p.WEB-DL.H264-FIXTURE",
+  },
+  radarr: {
+    query: "movie",
+    identity: "tmdbid",
+    id: "2000000003",
+    category: 2040,
+    title: "L.Ile.en.papier.2024.1080p.WEB-DL.H264-FIXTURE",
+  },
+};
+
+function caps(kind, category) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<caps><server title="ArrPilot disposable fixture" />
+<limits max="100" default="100" />
+<searching>
+<search available="no" />
+<tv-search available="${kind === "sonarr" ? "yes" : "no"}" supportedParams="tvdbid,season,ep" />
+<movie-search available="${kind === "radarr" ? "yes" : "no"}" supportedParams="tmdbid" />
+</searching><categories><category id="${category}" name="Fixture" /></categories></caps>`;
+}
+
+function feed(item, origin, show) {
+  const size = 125000000;
+  const url = origin + "/no-download";
+  const date = new Date(Date.now() - 3_600_000).toUTCString();
+  const content = show
+    ? `<item><title>${item.title}</title><guid isPermaLink="false">arrpilot-disposable-release</guid>
+<link>${url}</link><pubDate>${date}</pubDate><description>Fictional test metadata only</description>
+<category>${item.category}</category>
+<enclosure url="${url}" length="${size}" type="application/x-nzb" />
+<newznab:attr name="size" value="${size}" />
+<newznab:attr name="category" value="${item.category}" />
+<newznab:attr name="${item.identity}" value="${item.id}" /></item>`
+    : "";
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:newznab="${namespace}"><channel><title>ArrPilot fixture</title>
+<link>${origin}</link><description>Fictional test metadata only</description>
+<newznab:response offset="0" total="${show ? 1 : 0}" />${content}</channel></rss>`;
+}
+
+/** Fixture only. No links have content and no user configuration is accepted. */
+export async function startNativeReleaseFeedFixture(kind) {
+  assert.ok(kind === "sonarr" || kind === "radarr");
+  const item = cases[kind];
+  let origin;
+  let mode = "observed";
+  const stats = { caps: 0, searches: 0, refused: 0, downloads: 0 };
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, origin);
+    if (url.pathname === "/no-download") {
+      stats.downloads++;
+      response.writeHead(410).end();
+      return;
+    }
+    const query = url.searchParams;
+    if (
+      request.method !== "GET" ||
+      url.origin !== origin ||
+      url.pathname !== "/api" ||
+      query.getAll("t").length !== 1
+    ) {
+      stats.refused++;
+      response.writeHead(404).end();
+      return;
+    }
+    let xml;
+    const type = query.get("t");
+    if (type === "caps") {
+      stats.caps++;
+      xml = caps(kind, item.category);
+    } else if (
+      type === item.query &&
+      query.getAll(item.identity).length === 1 &&
+      query.get(item.identity) === item.id &&
+      (kind !== "sonarr" ||
+        (/^0?1$/u.test(query.get("season") ?? "") &&
+          /^0?1$/u.test(query.get("ep") ?? "")))
+    ) {
+      stats.searches++;
+      xml = feed(item, origin, mode !== "empty");
+    } else {
+      stats.refused++;
+      response.writeHead(404).end();
+      return;
+    }
+    response
+      .writeHead(200, {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Cache-Control": "no-store",
+        Connection: "close",
+      })
+      .end(xml);
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await ready;
+  origin = "http://127.0.0.1:" + server.address().port;
+  return {
+    origin,
+    category: item.category,
+    stats: () => ({ ...stats }),
+    change(next) {
+      assert.ok(next === "empty" || next === "observed");
+      mode = next;
+    },
+    async [Symbol.asyncDispose]() {
+      await new Promise((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    },
+  };
+}
