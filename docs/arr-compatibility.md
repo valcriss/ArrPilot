@@ -240,3 +240,10 @@ reste non vérifiée. Le Web et le MCP rendent uniquement cet état, sans
 identifiant de file, et ne déclenchent aucune action. Les lignes sont
 fictives : elles ne démontrent pas une corrélation des demandes
 avec une file Radarr réelle.
+
+Le reçu groupé applique la même lecture à chaque épisode de recette
+dans l’ordre confirmé. Une preuve trouvée pour un membre ne remplit
+pas les cases des autres. Une page partielle sur une source donne
+« état non vérifié » pour cette ligne, tout en préservant les preuves
+indépendantes des autres membres autorisés. Une perte de droit bloque
+la restitution du lot et aucune ligne brute de file ne sort du banc.

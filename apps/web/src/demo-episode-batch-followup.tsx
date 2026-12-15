@@ -34,7 +34,7 @@ function read(raw: unknown, receipt: Receipt, count: number): Result {
   for (const [index, rawRow] of (data.rows as unknown[]).entries()) {
     const row = record(rawRow);
     const observation = decodeFollowupObservation(row?.observation);
-    if (row?.index !== index || !observation) return "unavailable";
+    if (row?.index !== index || !observation?.queue) return "unavailable";
     result.push(observation);
   }
   return result;

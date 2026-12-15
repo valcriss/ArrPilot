@@ -9,6 +9,10 @@ import {
   unknownDemoEpisodeFollowup,
 } from "./demo-episode-followup.js";
 import { demoQueuePageSize } from "./demo-arr-queue.js";
+import {
+  classifyDemoFollowupQueue,
+  demoFollowupQueueState,
+} from "./demo-followup-queue.js";
 import { demoFilmReceiptSchema } from "./demo-film-receipts.js";
 import { demoHistoryWindow } from "./demo-episode-history.js";
 
@@ -56,14 +60,8 @@ const queuePage = z.strictObject({
     .max(demoQueuePageSize),
 });
 
-const filmQueueObservation = z.enum([
-  "observed",
-  "empty",
-  "other-request",
-  "unknown",
-]);
 const filmObservation = demoEpisodeFollowupObservation.extend({
-  queue: filmQueueObservation,
+  queue: demoFollowupQueueState,
 });
 const unknownFilmFollowup = {
   ...unknownDemoEpisodeFollowup,
@@ -94,28 +92,20 @@ const matches = (a: DemoFilmFollowupBinding, b: DemoFilmFollowupBinding) =>
 function projectQueue(
   target: DemoFilmFollowupBinding,
   raw: unknown,
-): z.infer<typeof filmQueueObservation> {
+): z.infer<typeof demoFollowupQueueState> {
   const page = queuePage.safeParse(raw);
   if (!page.success || page.data.records.length !== page.data.totalRecords)
     return "unknown";
-  const { records } = page.data;
-  if (records.length === 0) return "empty";
-  const ids = new Set<number>();
-  let exact = 0;
-  for (const row of records) {
+  return classifyDemoFollowupQueue(page.data.records, (row) => {
     const sameRequest = matches(target, row);
     if (
       row.source !== target.source ||
-      ids.has(row.id) ||
       (row.filmId === target.filmId) !== (row.tmdbId === target.tmdbId) ||
       (row.receiptId === target.receiptId && !sameRequest)
     )
-      return "unknown";
-    ids.add(row.id);
-    if (sameRequest) exact++;
-  }
-  if (exact > 1) return "unknown";
-  return exact === 1 ? "observed" : "other-request";
+      return "conflict";
+    return sameRequest ? "exact" : "other";
+  });
 }
 
 function projectTimeline(target: DemoFilmFollowupBinding, raw: unknown) {

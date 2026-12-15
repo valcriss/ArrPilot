@@ -6,8 +6,8 @@ import {
 import { z } from "zod";
 import { demoEpisodeReleaseBatchRequest } from "./demo-episode-release-batch.js";
 import {
-  demoEpisodeFollowupObservation,
-  unknownDemoEpisodeFollowup,
+  demoEpisodeBatchMemberFollowupObservation,
+  unknownDemoEpisodeBatchMemberFollowup,
   type DemoEpisodeFollowupBinding,
 } from "./demo-episode-followup.js";
 
@@ -68,7 +68,7 @@ export const demoEpisodeBatchFollowupResult = z.discriminatedUnion("status", [
             .int()
             .min(0)
             .max(maxDemoEpisodeReleaseBatch - 1),
-          observation: demoEpisodeFollowupObservation,
+          observation: demoEpisodeBatchMemberFollowupObservation,
         }),
       )
       .min(2)
@@ -81,7 +81,7 @@ export type DemoEpisodeBatchFollowupResult = z.infer<
 type Observe = (
   member: DemoEpisodeFollowupBinding & Pick<Member, "season" | "episode">,
   index: number,
-) => Promise<z.infer<typeof demoEpisodeFollowupObservation> | null>;
+) => Promise<z.infer<typeof demoEpisodeBatchMemberFollowupObservation> | null>;
 
 export type DemoEpisodeBatchReceiptResult = z.infer<
   typeof demoEpisodeBatchReceiptResult
@@ -353,10 +353,13 @@ export function createDemoEpisodeBatchReceipts(clock: () => number) {
           observe({ ...item, receiptId: entry.outcome.receiptId }, index),
         )
         .catch(() => null);
-      const proof = demoEpisodeFollowupObservation.safeParse(observed);
+      const proof =
+        demoEpisodeBatchMemberFollowupObservation.safeParse(observed);
       rows.push({
         index,
-        observation: proof.success ? proof.data : unknownDemoEpisodeFollowup,
+        observation: proof.success
+          ? proof.data
+          : unknownDemoEpisodeBatchMemberFollowup,
       });
     }
     if (
