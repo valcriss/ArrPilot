@@ -921,6 +921,17 @@ export default {
   demoIsolatedReleaseOpen: "Compare results",
   demoIsolatedReleaseHeading: "Comparison: {{title}}",
   demoIsolatedReleaseNote: "Test data only. No download.",
+  demoIsolatedHistoryLabel: "Read fixture history",
+  "demoIsolatedHistory-empty": "No entries in the page checked.",
+  "demoIsolatedHistory-observed": "Recorded events for this catalogue item.",
+  "demoIsolatedHistory-unverified": "Page incomplete or not verified.",
+  "demoIsolatedHistory-unavailable": "History unavailable.",
+  "demoIsolatedHistory-grab-recorded": "Grab recorded",
+  "demoIsolatedHistory-import-recorded": "Import recorded",
+  "demoIsolatedHistory-failure-recorded": "Failure recorded",
+  "demoIsolatedHistory-other-event-recorded": "Other event recorded",
+  demoIsolatedHistoryLimit:
+    "No link to an ArrPilot receipt has been established. File presence was not checked.",
   demoIsolatedReleaseClose: "Close comparison",
   demoIsolatedReleasePending: "Looking up results…",
   demoIsolatedReleaseUnavailable:

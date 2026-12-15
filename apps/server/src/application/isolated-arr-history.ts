@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isolatedReleaseComparisonRequest } from "./isolated-arr-release-projection.js";
 
 export const nativeHistoryPageSize = 25;
 const nativeId = z.int().min(1).max(2_147_483_647);
@@ -36,12 +37,33 @@ const labels = {
   downloadFolderImported: "import-recorded",
   downloadFailed: "failure-recorded",
 } as const;
-type HistoryObservation = {
-  status: "empty" | "observed" | "unverified";
-  evidence: ((typeof labels)[keyof typeof labels] | "other-event-recorded")[];
-  receiptCorrelation: "not-established";
-  fileEvidence: "not-checked";
-};
+export const isolatedNativeHistoryRequest = isolatedReleaseComparisonRequest;
+export type IsolatedNativeHistoryRequest = z.infer<
+  typeof isolatedNativeHistoryRequest
+>;
+const historyObservation = z.strictObject({
+  status: z.enum(["empty", "observed", "unverified"]),
+  evidence: z
+    .array(
+      z.enum([
+        "grab-recorded",
+        "import-recorded",
+        "failure-recorded",
+        "other-event-recorded",
+      ]),
+    )
+    .max(4),
+  receiptCorrelation: z.literal("not-established"),
+  fileEvidence: z.literal("not-checked"),
+});
+export const isolatedNativeHistoryResult = z.union([
+  historyObservation,
+  z.strictObject({ status: z.literal("unavailable") }),
+]);
+type HistoryObservation = z.infer<typeof historyObservation>;
+export type IsolatedNativeHistoryResult = z.infer<
+  typeof isolatedNativeHistoryResult
+>;
 const limits = {
   receiptCorrelation: "not-established",
   fileEvidence: "not-checked",

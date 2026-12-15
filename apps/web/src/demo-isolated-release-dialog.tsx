@@ -124,6 +124,115 @@ export function canCompareIsolatedRelease(row: DemoMissingSearchRow) {
   );
 }
 
+const historyEvents = [
+  "grab-recorded",
+  "import-recorded",
+  "failure-recorded",
+  "other-event-recorded",
+] as const;
+type History = {
+  status: "empty" | "observed" | "unverified";
+  evidence: (typeof historyEvents)[number][];
+};
+function decodeNativeHistory(raw: unknown): History | null {
+  const x = record(raw);
+  if (
+    !x ||
+    (x.status !== "empty" &&
+      x.status !== "observed" &&
+      x.status !== "unverified") ||
+    x.receiptCorrelation !== "not-established" ||
+    x.fileEvidence !== "not-checked" ||
+    !Array.isArray(x.evidence) ||
+    x.evidence.length > historyEvents.length ||
+    (x.status === "observed") !== x.evidence.length > 0 ||
+    new Set(x.evidence).size !== x.evidence.length
+  )
+    return null;
+  const evidence: History["evidence"] = [];
+  for (const rawEvent of x.evidence) {
+    const event = historyEvents.find((kind) => kind === rawEvent);
+    if (!event) return null;
+    evidence.push(event);
+  }
+  return { status: x.status, evidence };
+}
+function IsolatedNativeHistory({
+  row,
+  t,
+}: {
+  row: DemoMissingSearchRow;
+  t: Copy;
+}) {
+  const controller = useRef<AbortController | null>(null);
+  const [history, setHistory] = useState<History | "pending" | "unavailable">();
+  useEffect(() => () => controller.current?.abort(), []);
+  async function load() {
+    if (controller.current) return;
+    const active = new AbortController();
+    controller.current = active;
+    setHistory("pending");
+    const target =
+      row.season === null
+        ? { kind: "film", movieId: row.mediaId }
+        : {
+            kind: "episode",
+            seriesId: row.mediaId,
+            seasonNumber: row.season,
+            episodeNumber: row.episode,
+          };
+    try {
+      const response = await fetch(
+        "/api/v1/demo/library/isolated-native-history",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: row.source, target }),
+          signal: active.signal,
+          redirect: "error",
+          cache: "no-store",
+        },
+      );
+      const result = response.ok
+        ? decodeNativeHistory(await response.json())
+        : null;
+      if (!active.signal.aborted) setHistory(result ?? "unavailable");
+    } catch {
+      if (!active.signal.aborted) setHistory("unavailable");
+    } finally {
+      if (controller.current === active) controller.current = null;
+    }
+  }
+  return (
+    <section aria-label={t("demoIsolatedHistoryLabel")}>
+      <button
+        type="button"
+        disabled={history === "pending"}
+        onClick={() => void load()}
+      >
+        {t("demoIsolatedHistoryLabel")}
+      </button>
+      {history === "pending" && <p role="status">{t("demoWorksLoading")}</p>}
+      {history === "unavailable" && (
+        <p role="alert">{t("demoIsolatedHistory-unavailable")}</p>
+      )}
+      {history && typeof history === "object" && (
+        <>
+          <p role="status">{t(`demoIsolatedHistory-${history.status}`)}</p>
+          {history.evidence.length > 0 && (
+            <ul>
+              {history.evidence.map((event) => (
+                <li key={event}>{t(`demoIsolatedHistory-${event}`)}</li>
+              ))}
+            </ul>
+          )}
+          <p>{t("demoIsolatedHistoryLimit")}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 type State =
   | { status: "pending" | "unavailable" }
   | {
@@ -221,6 +330,13 @@ export function DemoIsolatedReleaseDialog({
     >
       <h3 id={title}>{t("demoIsolatedReleaseHeading", { title: label })}</h3>
       <p>{t("demoIsolatedReleaseNote")}</p>
+      {"rows" in result && (
+        <IsolatedNativeHistory
+          key={[row.source, row.mediaId, row.season, row.episode].join(":")}
+          row={row}
+          t={t}
+        />
+      )}
       <form method="dialog">
         <button>{t("demoIsolatedReleaseClose")}</button>
       </form>

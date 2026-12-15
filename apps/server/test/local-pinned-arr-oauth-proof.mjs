@@ -29,6 +29,7 @@ export function createPinnedArrOAuthProof({
   scoped,
   readLibrary,
   readReleasePage,
+  readNativeHistory,
 }) {
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map([
@@ -60,6 +61,20 @@ export function createPinnedArrOAuthProof({
           };
           const bind = createLocalMcpOAuthReadBinding(bindingOptions);
           return createLocalMcpOAuthCatalogue({
+            ...(readNativeHistory
+              ? {
+                  async readIsolatedNativeHistory(auth, input, signal) {
+                    const grant = bind(auth);
+                    if (!grant) return { status: "unavailable" };
+                    return readNativeHistory(grant.accountId, input, {
+                      signal,
+                      stillSignedIn: async () =>
+                        (await grant.readRestriction())?.has(input.source) ===
+                        true,
+                    });
+                  },
+                }
+              : {}),
             ...(readReleasePage
               ? {
                   async readIsolatedReleasePage(auth, input, signal) {
