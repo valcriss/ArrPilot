@@ -187,6 +187,19 @@ recette "$restore_project" run --rm -T --no-deps --pull never \
   doctor-recovery doctor-encrypted "$archive_id"
 ```
 
+Si l’archive authentifiée ne correspond pas au schéma du kit, le rapport
+reste bloqué. `schemaDetails` distingue les migrations attendues mais
+absentes, une migration inconnue du kit et un historique ou un schéma
+non vérifiable. `kitMigration` est la dernière migration du kit local, pas
+la version détectée de l’archive. Une migration inconnue ne veut pas
+forcément dire que l’archive est plus récente ; une migration manquante
+ne prouve pas qu’elle constitue une version ancienne valide.
+
+Utilise la révision du kit documentée au moment de la sauvegarde et
+refais le diagnostic avant toute recette. Si l’historique, la structure
+ou la référence locale sont incertains, conserve l’archive intacte et
+examine l’écart. Ce contrôle n’exécute aucune migration.
+
 Le rapport sépare l’intégrité, le schéma et les clés de l’âge déclaré par
 l’identifiant. Le code de sortie est 0 si l’archive est vérifiée et date de
 36 h au plus, 4 si elle est vérifiée mais ancienne ou future, et 1 si la

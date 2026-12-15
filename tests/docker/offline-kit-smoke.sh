@@ -197,6 +197,11 @@ archive_key_volume="$project-archive-key"
 wrong_key_volume="$project-wrong-key"
 wrong_archive_key_volume="$project-wrong-archive-key"
 recovery_volumes=("$archive_volume" "$transferred_volume" "$key_volume" "$archive_key_volume" "$wrong_key_volume" "$wrong_archive_key_volume")
+if [[ -n "$previous_image" ]]; then
+  historical_data="$project-historical-data"
+  historical_archive="$project-historical-archive"
+  recovery_volumes+=("$historical_data" "$historical_archive")
+fi
 for target in "${recovery_projects[@]}"; do
   test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$target")"
   test -z "$(docker volume ls --filter "name=^${target}_fixture-data$" --format '{{.Name}}')"
@@ -620,6 +625,41 @@ if [[ -n "$previous_image" ]]; then
   test "$(source_database_fingerprint "$rollback_project")" = "$unchanged"
   recovery_source "$rollback_project" restored
   echo "Previous image ${previous_revision} rejected the actual newer schema without modifying its restored volume."
+
+  # A separate old initializer creates the real historical ledger and encrypted
+  # archive. The current diagnostic must classify it without migrating it.
+  old_init=$(docker image inspect --format '{{.Id}}' arrpilot-local:previous-init)
+  test "$old_init" != "$init_image"
+  test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$old_init")" = "$previous_revision"
+  legacy_options=(--pull=never --network none --read-only --user 10001:10001
+    --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m
+    --mount "type=volume,source=$historical_data,target=/var/lib/arrpilot")
+  test "$(docker run --rm "${legacy_options[@]}" "$old_init")" = initialized
+  old_archive_id=$(docker run --rm "${legacy_options[@]}" \
+    --mount "type=volume,source=$historical_archive,target=/var/lib/arrpilot-archive" \
+    --mount "type=volume,source=$archive_key_volume,target=/run/arrpilot-archive-key,readonly" \
+    --entrypoint node "$old_init" /workspace/packages/database/tools/local-recovery-image.mjs backup-encrypted)
+  original_old_ciphertext=$(backup_id="$old_archive_id" archive_fingerprint "$historical_archive")
+  status=0
+  schema_report=$(archive_volume="$historical_archive" recover_run "$rollback_project" \
+    "${sealed_flags[@]}" doctor-recovery doctor-encrypted "$old_archive_id") || status=$?
+  test "$status" = 1
+  node -e '
+    const assert = require("node:assert/strict");
+    const [json, id] = process.argv.slice(1);
+    const report = JSON.parse(json);
+    assert.equal(report.archive, id);
+    assert.equal(report.status, "blocked");
+    assert.equal(report.reason, "schema-unverified");
+    assert.equal(report.schema, "unverified");
+    assert.equal(report.schemaDetails.finding, "kit-migrations-missing-from-archive");
+    assert.equal(report.schemaDetails.nextStep, "verify-compatible-kit-before-rehearsal");
+    assert.match(report.schemaDetails.kitMigration, /^\d{14}_[a-z0-9_]+$/);
+    assert.doesNotMatch(json, /\/var\/lib|@example\.invalid/);
+  ' "$schema_report" "$old_archive_id"
+  test "$(backup_id="$old_archive_id" archive_fingerprint "$historical_archive")" = "$original_old_ciphertext"
+  echo "Offline archive doctor classified a genuine historical schema without modifying the archive."
+
 fi
 recovery_source "$source_project" source
 test "$(source_database_fingerprint)" = "$source_before"
