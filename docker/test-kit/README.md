@@ -200,6 +200,19 @@ refais le diagnostic avant toute recette. Si l’historique, la structure
 ou la référence locale sont incertains, conserve l’archive intacte et
 examine l’écart. Ce contrôle n’exécute aucune migration.
 
+Pour vérifier un kit candidat, utilise la paire serveur/initialiseur de la
+révision consignée. Garde le même identifiant et compare le SHA-256 du
+même fichier chiffré avant et après le diagnostic. Monte l’archive et les
+clés en lecture seule, sans monter le volume de destination. Ne recrée
+pas une archive pour contourner le refus. Si le candidat renvoie
+`verified` et `compatible`, tu as confirmé la lisibilité et la
+compatibilité de cette archive avec ce kit, pas que le serveur démarre.
+Si le candidat bloque avec la bonne clé, conserve l’archive et arrête-toi.
+
+La CI exécute ce parcours sur AMD64 et ARM64 : le kit courant refuse
+l’archive historique, le kit historique refuse une mauvaise clé puis
+vérifie les mêmes octets avec la bonne clé, sans destination montée.
+
 Le rapport sépare l’intégrité, le schéma et les clés de l’âge déclaré par
 l’identifiant. Le code de sortie est 0 si l’archive est vérifiée et date de
 36 h au plus, 4 si elle est vérifiée mais ancienne ou future, et 1 si la

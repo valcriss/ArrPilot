@@ -632,10 +632,10 @@ if [[ -n "$previous_image" ]]; then
   test "$old_init" != "$init_image"
   test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$old_init")" = "$previous_revision"
   legacy_options=(--pull=never --network none --read-only --user 10001:10001
-    --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m
-    --mount "type=volume,source=$historical_data,target=/var/lib/arrpilot")
-  test "$(docker run --rm "${legacy_options[@]}" "$old_init")" = initialized
-  old_archive_id=$(docker run --rm "${legacy_options[@]}" \
+    --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m)
+  local_legacy_data="type=volume,source=$historical_data,target=/var/lib/arrpilot"
+  test "$(docker run --rm "${legacy_options[@]}" --mount "$local_legacy_data" "$old_init")" = initialized
+  old_archive_id=$(docker run --rm "${legacy_options[@]}" --mount "$local_legacy_data" \
     --mount "type=volume,source=$historical_archive,target=/var/lib/arrpilot-archive" \
     --mount "type=volume,source=$archive_key_volume,target=/run/arrpilot-archive-key,readonly" \
     --entrypoint node "$old_init" /workspace/packages/database/tools/local-recovery-image.mjs backup-encrypted)
@@ -659,6 +659,41 @@ if [[ -n "$previous_image" ]]; then
   ' "$schema_report" "$old_archive_id"
   test "$(backup_id="$old_archive_id" archive_fingerprint "$historical_archive")" = "$original_old_ciphertext"
   echo "Offline archive doctor classified a genuine historical schema without modifying the archive."
+
+  # Check the exact same ciphertext with the documented candidate, not an
+  # archive recreated by the candidate. Keep both database volumes unmounted.
+  test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$old_init")" = \
+    "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$previous_image")"
+  historical_doctor() {
+    local sealed_key=$1
+    docker run --rm "${legacy_options[@]}" \
+      --mount "type=volume,source=$historical_archive,target=/var/lib/arrpilot-archive,readonly" \
+      --mount "type=volume,source=$sealed_key,target=/run/arrpilot-archive-key,readonly" \
+      --entrypoint node "$old_init" /workspace/packages/database/tools/local-recovery-image.mjs \
+      --kit-doctor doctor-encrypted "$old_archive_id"
+  }
+  status=0
+  candidate_blocked=$(historical_doctor "$wrong_archive_key_volume") || status=$?
+  test "$status" = 1
+  candidate_verified=$(historical_doctor "$archive_key_volume")
+  node -e '
+    const assert = require("node:assert/strict");
+    const [rejected, accepted, id] = process.argv.slice(1);
+    const blocked = JSON.parse(rejected);
+    const proof = JSON.parse(accepted);
+    assert.equal(blocked.archive, id);
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.reason, "archive-authentication-failed");
+    assert.equal(blocked.schema, "not-verified");
+    assert.equal(proof.archive, id);
+    assert.equal(proof.status, "verified");
+    assert.equal(proof.schema, "compatible");
+    assert.equal(proof.timeSource, "declared-archive-id");
+    assert.equal(proof.installationKey, "keys-not-required");
+    assert.doesNotMatch(rejected + accepted, /\/var\/lib|@example\.invalid/u);
+  ' "$candidate_blocked" "$candidate_verified" "$old_archive_id"
+  test "$(backup_id="$old_archive_id" archive_fingerprint "$historical_archive")" = "$original_old_ciphertext"
+  echo "The documented historical kit verified the same encrypted archive without mounting a destination."
 
 fi
 recovery_source "$source_project" source
