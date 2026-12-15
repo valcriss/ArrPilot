@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -305,6 +306,85 @@ export async function verifyLoadedBundle(
   return { status: "loaded-images-verified", platform, server, initializer };
 }
 
+function kitVariables(bundle) {
+  return [
+    ["ARRPILOT_KIT_SERVER_REPOSITORY", "arrpilot-local"],
+    ["ARRPILOT_KIT_SERVER_TAG", bundle.server.ref.split(":")[1]],
+    ["ARRPILOT_KIT_INIT_REPOSITORY", "arrpilot-local"],
+    ["ARRPILOT_KIT_INIT_TAG", bundle.initializer.ref.split(":")[1]],
+  ];
+}
+
+function kitEnv(vars) {
+  return vars.map(([name, value]) => name + "=" + value + "\n").join("");
+}
+
+export async function reviewFirstStart(
+  directory,
+  trustedManifestSha,
+  envFile,
+  project,
+  run = docker,
+) {
+  if (
+    typeof project !== "string" ||
+    !/^[a-z0-9][a-z0-9_-]{0,62}$/u.test(project) ||
+    /\s/u.test(project)
+  )
+    fail("An explicit disposable Compose project name is required");
+  const bundle = await inspectReceiver(
+    directory,
+    trustedManifestSha,
+    run,
+    true,
+  );
+  const vars = kitVariables(bundle);
+  if (
+    vars.some(
+      ([key, value]) =>
+        process.env[key] !== undefined && process.env[key] !== value,
+    )
+  )
+    fail("Exported image settings do not match the verified kit");
+  const text = await safeFile(envFile, 4096n, (handle) => handle.readFile());
+  if (!text.equals(Buffer.from(kitEnv(vars))))
+    fail("The kit environment must match the verified images exactly");
+
+  // By name even without a Compose label, since a prior operation could
+  // have created the expected data volume outside the shipped Compose file.
+  const expected = project + "_fixture-data";
+  const label = "label=com.docker.compose.project=" + project;
+  const [named, volumes, containers] = await Promise.all([
+    run([
+      "volume",
+      "ls",
+      "--filter",
+      "name=" + expected,
+      "--format",
+      "{{.Name}}",
+    ]),
+    run(["volume", "ls", "--filter", label, "--format", "{{.Name}}"]),
+    run(["container", "ls", "--all", "--filter", label, "--format", "{{.ID}}"]),
+  ]);
+  const volumeOccupied =
+    named.split(/\r?\n/u).includes(expected) || volumes.trim() !== "";
+  const containerOccupied = containers.trim() !== "";
+  return {
+    status:
+      volumeOccupied || containerOccupied
+        ? "blocked"
+        : "no-project-resources-observed",
+    platform: bundle.platform,
+    images: "verified",
+    environment: "matched",
+    volume: volumeOccupied ? "present" : "none-observed",
+    container: containerOccupied ? "present" : "none-observed",
+    exclusive: false,
+    runtimeBoot: "not-checked",
+    effect: "none",
+  };
+}
+
 export async function prepareKitEnvironment(
   directory,
   trustedManifestSha,
@@ -317,18 +397,11 @@ export async function prepareKitEnvironment(
     run,
     true,
   );
-  const vars = [
-    ["ARRPILOT_KIT_SERVER_REPOSITORY", "arrpilot-local"],
-    ["ARRPILOT_KIT_SERVER_TAG", bundle.server.ref.split(":")[1]],
-    ["ARRPILOT_KIT_INIT_REPOSITORY", "arrpilot-local"],
-    ["ARRPILOT_KIT_INIT_TAG", bundle.initializer.ref.split(":")[1]],
-  ];
   try {
-    await writeFile(
-      destination,
-      vars.map(([name, value]) => name + "=" + value + "\n").join(""),
-      { mode: 0o600, flag: "wx" },
-    );
+    await writeFile(destination, kitEnv(kitVariables(bundle)), {
+      mode: 0o600,
+      flag: "wx",
+    });
   } catch (error) {
     if (error?.code === "EEXIST")
       fail("The kit environment file already exists");
@@ -349,8 +422,13 @@ async function main(args) {
     return verifyLoadedBundle(directory, values[0]);
   if (mode === "ready-kit" && directory && values.length === 2)
     return prepareKitEnvironment(directory, values[0], values[1]);
+  if (mode === "review-first-start" && directory && values.length === 3) {
+    const report = await reviewFirstStart(directory, ...values);
+    if (report.status === "blocked") process.exitCode = 4;
+    return report;
+  }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, or ready-kit <directory> <manifest-sha256> <new-env-file>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, or review-first-start <directory> <manifest-sha256> <env-file> <new-project>",
   );
 }
 

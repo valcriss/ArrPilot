@@ -475,3 +475,26 @@ un nouveau nom de fichier et passe-le à `--env-file`. Les valeurs par défaut
 sont celles du kit CI.
 L’outil ne charge, ne retague et ne supprime aucune image. Il n’est pas un
 installateur de production.
+
+### Vérifier le projet avant une première installation jetable
+
+Depuis le kit extrait, avant `first-run`, utilise le même fichier généré
+par `ready-kit` et le nom de projet que tu passeras à Compose :
+
+```sh
+project=arrpilot-essai-01
+node offline-images.mjs review-first-start "$image_bundle" "$manifest_sha256" images.env "$project"
+```
+
+Le bilan revérifie les deux images locales et l’architecture, le contenu
+exact de `images.env` et les éventuelles surcharges d’alias du terminal.
+Il vérifie qu’aucun conteneur, même arrêté, n’est associé à ce projet et
+qu’aucun volume n’utilise le nom attendu ou l’étiquette de ce projet.
+Si l’un existe, le bilan renvoie le code 4 : choisis un autre nom pour un
+premier essai, sans supprimer ni réutiliser les ressources existantes.
+
+Un résultat `no-project-resources-observed` n’est pas une réservation du nom
+et ne vérifie pas le démarrage. Garde le même moteur et les mêmes choix,
+utilise le `compose.yaml` livré (passé explicitement avec `-f compose.yaml`),
+et refais le contrôle si le contexte change. La commande ne crée rien, ne
+monte aucun volume et ne démarre aucun conteneur.

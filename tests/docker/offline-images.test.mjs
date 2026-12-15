@@ -10,12 +10,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { test } from "node:test";
 import {
   exportBundle,
   preflightBundle,
   verifyLoadedBundle,
   prepareKitEnvironment,
+  reviewFirstStart,
   validAlias,
   verifyBundle,
 } from "../../docker/test-kit/offline-images.mjs";
@@ -308,4 +310,98 @@ test("reports the exact installed pair without writing a kit environment or load
     ),
     /must be loaded/u,
   );
+});
+
+test("reviews the exact first-start environment and refuses an occupied project without starting anything", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "out");
+  const envFile = join(parent, "images.env");
+  const { run } = fixtureDocker();
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    run,
+  );
+  await prepareKitEnvironment(target, manifestSha256, envFile, run);
+  const envContent = await readFile(envFile);
+  const project = "arrpilot-fixture-01";
+  const expected = project + "_fixture-data";
+  const projectLabel = "label=com.docker.compose.project=" + project;
+  let named = expected + "-other";
+  let volumes = "";
+  let containers = "";
+  const commands = [];
+  const receiver = async (args) => {
+    commands.push(args);
+    const key = args[3];
+    if (args[0] === "volume") {
+      assert.deepEqual(args.slice(0, 3), ["volume", "ls", "--filter"]);
+      if (key === "name=" + expected) return named;
+      assert.equal(key, projectLabel);
+      return volumes;
+    }
+    if (args[0] === "container") {
+      assert.deepEqual(args, [
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        projectLabel,
+        "--format",
+        "{{.ID}}",
+      ]);
+      return containers;
+    }
+    return run(args);
+  };
+  const review = (file = envFile, name = project) =>
+    reviewFirstStart(target, manifestSha256, file, name, receiver);
+  assert.deepEqual(await review(), {
+    status: "no-project-resources-observed",
+    platform,
+    images: "verified",
+    environment: "matched",
+    volume: "none-observed",
+    container: "none-observed",
+    exclusive: false,
+    runtimeBoot: "not-checked",
+    effect: "none",
+  });
+  named += "\n" + expected;
+  assert.equal((await review()).volume, "present");
+  assert.equal((await review()).status, "blocked");
+  named = "";
+  volumes = "other-project-labeled-volume";
+  assert.equal((await review()).volume, "present");
+  volumes = "";
+  containers = "stopped-fixture-id";
+  assert.equal((await review()).container, "present");
+  assert.equal((await review()).status, "blocked");
+  await assert.rejects(review(envFile, "bad-project\n"), /disposable Compose/);
+  const envLink = join(parent, "linked.env");
+  await symlink(envFile, envLink);
+  await assert.rejects(review(envLink), /regular file/);
+  const ambient = "ARRPILOT_KIT_SERVER_TAG";
+  const original = process.env[ambient];
+  try {
+    process.env[ambient] = "wrong-local-alias";
+    await assert.rejects(review(), /Exported image settings/);
+  } finally {
+    if (original === undefined) delete process.env[ambient];
+    else process.env[ambient] = original;
+  }
+  assert.deepEqual(await readFile(envFile), envContent);
+  await writeFile(envFile, envContent.toString().replace("=smoke", "=other"));
+  await assert.rejects(review(), /environment must match/);
+  const allowed = new Set([
+    "context show",
+    "context inspect",
+    "info --format",
+    "volume ls",
+    "container ls",
+    "image inspect",
+  ]);
+  assert.ok(commands.every((args) => allowed.has(args.slice(0, 2).join(" "))));
 });
