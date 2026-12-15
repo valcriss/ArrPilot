@@ -165,8 +165,13 @@ ciblé observe une réponse non vide issue du binaire, puis une réponse
 vide lorsque le flux de test renvoie volontairement zéro résultat.
 Une clé refusée n'atteint pas le flux ; ni la file ni l'historique ne
 contiennent de transfert et le lien factice n'est jamais demandé.
-Ce contrôle ne démontre pas qu'une réponse vide d'une installation
-réelle permet de distinguer toutes les pannes de ses indexeurs.
+Le contrôle fait ensuite répondre au même flux par HTTP 503 et vérifie
+que la demande l'a atteint. Sur les deux versions épinglées, le GET
+natif renvoie alors exactement le même résultat vide que lorsque le
+flux répond correctement sans résultat. Le caractère vide ne prouve
+donc ni le bon fonctionnement du flux ni l'absence de correspondance.
+Ce résultat concerne les deux versions et le scénario contrôlés,
+pas toutes les pannes possibles d'une installation réelle.
 
 L’ordre natif est conservé. Un candidat hors cible ou ambigu compte
 comme non vérifié, pas comme un résultat vide. Les packs restent
@@ -182,7 +187,10 @@ la session ; les suivantes renvoient le même ordre de la source, sans
 relancer la recherche. Les filtres distinguent tous les résultats,
 les cibles exactes acceptées, les rejets et les packs. Un filtre sans
 correspondance ne signifie pas que le flux est vide ; le compteur de
-lignes non vérifiées concerne toujours l’observation initiale.
+lignes non vérifiées concerne toujours l’observation initiale. La
+réponse paginée indique `feedHealth: "unverified"` ; le message Web
+distingue la réponse vide, qui ne confirme pas la santé du flux,
+d'une indisponibilité détectée ou d'un filtre sans correspondance.
 
 La session est gardée uniquement en mémoire dans le harnais. Elle est
 liée au compte, à la session Web ou au jeton MCP de test, aux droits et à

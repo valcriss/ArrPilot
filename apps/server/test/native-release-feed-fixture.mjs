@@ -58,7 +58,7 @@ export async function startNativeReleaseFeedFixture(kind) {
   const item = cases[kind];
   let origin;
   let mode = "observed";
-  const stats = { caps: 0, searches: 0, refused: 0, downloads: 0 };
+  const stats = { caps: 0, searches: 0, refused: 0, outages: 0, downloads: 0 };
   const server = createServer((request, response) => {
     const url = new URL(request.url, origin);
     if (url.pathname === "/no-download") {
@@ -91,6 +91,13 @@ export async function startNativeReleaseFeedFixture(kind) {
           /^0?1$/u.test(query.get("ep") ?? "")))
     ) {
       stats.searches++;
+      if (mode === "outage") {
+        stats.outages++;
+        response
+          .writeHead(503, { Connection: "close", "Cache-Control": "no-store" })
+          .end();
+        return;
+      }
       xml = feed(item, origin, mode !== "empty");
     } else {
       stats.refused++;
@@ -114,7 +121,7 @@ export async function startNativeReleaseFeedFixture(kind) {
     category: item.category,
     stats: () => ({ ...stats }),
     change(next) {
-      assert.ok(next === "empty" || next === "observed");
+      assert.ok(next === "empty" || next === "observed" || next === "outage");
       mode = next;
     },
     async [Symbol.asyncDispose]() {

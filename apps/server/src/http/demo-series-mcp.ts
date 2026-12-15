@@ -2124,7 +2124,7 @@ export function createDemoSeriesMcpHandler(
         "compare_isolated_arr_releases",
         {
           description:
-            "Compare read-only release evidence for one exact movie or episode in a disposable Sonarr or Radarr test fixture. It never uses an indexer or downloads.",
+            "Compare read-only release evidence for one exact movie or episode in a disposable Sonarr or Radarr test fixture. It never uses an indexer or downloads. An empty response reports returned rows only; it does not verify upstream health.",
           inputSchema: isolatedReleaseComparisonRequest,
           outputSchema: z.union([
             isolatedReleaseComparison,
@@ -2154,7 +2154,7 @@ export function createDemoSeriesMcpHandler(
         "read_isolated_arr_release_page",
         {
           description:
-            "Read a filtered page of read-only release evidence in the disposable Sonarr or Radarr fixture. Start on page one without a session ID, then reuse the returned session ID with the same target to filter or paginate without a new search. The ID cannot select or transfer anything.",
+            "Read a filtered page of read-only release evidence in the disposable Sonarr or Radarr fixture. Start on page one without a session ID, then reuse the returned session ID with the same target to filter or paginate without a new search. The ID cannot select or transfer anything. A native empty response does not verify the feed; it can also occur during an outage.",
           inputSchema: isolatedReleasePageRequest,
           outputSchema: z.union([
             isolatedReleasePage,
