@@ -117,9 +117,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Build local image on the native runner
-        run: docker build --pull --platform "linux/${{ matrix.arch }}" --tag arrpilot-local:smoke .
+        run: |
+          revision=$(git rev-parse HEAD)
+          docker build --pull --platform "linux/${{ matrix.arch }}" --target runtime \
+            --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=server \
+            --tag arrpilot-local:smoke .
       - name: Build separate offline initializer
-        run: docker build --platform "linux/${{ matrix.arch }}" --target local-init --tag arrpilot-local:init .
+        run: |
+          revision=$(git rev-parse HEAD)
+          docker build --platform "linux/${{ matrix.arch }}" --target local-init \
+            --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=initializer \
+            --tag arrpilot-local:init .
       - name: Check first run, boot, shutdown and private setup
         run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -148,6 +156,7 @@ jobs:
             --tag arrpilot-local:previous-runtime "$old_tree"
           docker build --platform "linux/${{ matrix.arch }}" --target local-init \
             --label "org.opencontainers.image.revision=$ARRPILOT_KIT_PREVIOUS_REVISION" \
+            --label org.arrpilot.kit.role=initializer \
             --tag arrpilot-local:previous-init "$old_tree"
           export ARRPILOT_KIT_PREVIOUS_IMAGE_ID
           ARRPILOT_KIT_PREVIOUS_IMAGE_ID=$(cat "$RUNNER_TEMP/arrpilot-previous-image.id")
