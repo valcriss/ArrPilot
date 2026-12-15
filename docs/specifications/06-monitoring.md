@@ -67,3 +67,10 @@ sur la copie, dans la même transaction que le changement d’état. Un second
 passage ne remplace pas l’événement. Le diagnostic privé distingue la date
 observée de l’échéance prévue : les suspensions sans événement gardent une
 date inconnue. La lecture ne réactive pas la règle.
+
+Dans le Web privé de recette, l’inventaire par source indique pour chaque
+règle la raison de la suspension et l’échéance prévue. Les pages précédente
+et suivante relisent la source autorisée. Ouvrir un diagnostic distingue
+l’échéance de la date de suspension et présente le suivi enregistré à la
+création et l’état que la règle prévoyait. Ces valeurs locales ne décrivent
+ni le suivi actuel dans Arr ni une autorisation de reprendre.

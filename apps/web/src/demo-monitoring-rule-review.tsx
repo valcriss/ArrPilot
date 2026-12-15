@@ -6,15 +6,22 @@ import {
 import { useState } from "react";
 import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
 
-type Review =
-  | { state: "not-visible" | "unavailable" }
-  | {
-      state: "suspended";
-      reason: "restored" | "operator";
-      suspensionObservedAt: string | null;
-      source: "disabled" | "enabled";
-      access: "read-only-recorded" | "write-recorded";
-    };
+type SuspendedReview = {
+  state: "suspended";
+  reason: "restored" | "operator";
+  suspensionObservedAt: string | null;
+  dueAt: string;
+  initialMonitored: boolean;
+  desiredMonitored: boolean;
+  source: "disabled" | "enabled";
+  access: "read-only-recorded" | "write-recorded";
+};
+
+type Review = { state: "not-visible" | "unavailable" } | SuspendedReview;
+const isUtcInstant = (value: unknown): value is string =>
+  typeof value === "string" &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString() === value;
 
 function readReview(value: unknown): Review | null {
   if (typeof value !== "object" || value === null || !("state" in value))
@@ -25,10 +32,13 @@ function readReview(value: unknown): Review | null {
     value.state !== "suspended" ||
     !("suspensionObservedAt" in value) ||
     (value.suspensionObservedAt !== null &&
-      (typeof value.suspensionObservedAt !== "string" ||
-        !Number.isFinite(Date.parse(value.suspensionObservedAt)) ||
-        new Date(value.suspensionObservedAt).toISOString() !==
-          value.suspensionObservedAt)) ||
+      !isUtcInstant(value.suspensionObservedAt)) ||
+    !("dueAt" in value) ||
+    !isUtcInstant(value.dueAt) ||
+    !("initialMonitored" in value) ||
+    typeof value.initialMonitored !== "boolean" ||
+    !("desiredMonitored" in value) ||
+    typeof value.desiredMonitored !== "boolean" ||
     !("reason" in value) ||
     (value.reason !== "restored" && value.reason !== "operator") ||
     !("source" in value) ||
@@ -44,16 +54,20 @@ function readReview(value: unknown): Review | null {
     state: value.state,
     reason: value.reason,
     suspensionObservedAt: value.suspensionObservedAt,
+    dueAt: value.dueAt,
+    initialMonitored: value.initialMonitored,
+    desiredMonitored: value.desiredMonitored,
     source: value.source,
     access: value.access,
   };
 }
 
 type Anchor = { dueMs: number; ruleId: string };
+type InventoryRow = { ruleId: string; review: SuspendedReview };
 type ListRequest = { source: string; after?: Anchor };
 type ListResult =
   | { state: "not-visible" | "unavailable" }
-  | { state: "listed"; rules: string[]; next: Anchor | null };
+  | { state: "listed"; rules: InventoryRow[]; next: Anchor | null };
 
 const isRuleId = (id: unknown): id is string =>
   typeof id === "string" &&
@@ -73,37 +87,82 @@ function readList(value: unknown): ListResult | null {
     !("next" in value)
   )
     return null;
-  const rules: string[] = [];
+  const rules: InventoryRow[] = [];
+  const seen = new Set<string>();
   for (const row of value.rules as unknown[]) {
     if (
       typeof row !== "object" ||
       row === null ||
       !("ruleId" in row) ||
       !isRuleId(row.ruleId) ||
-      readReview(row)?.state !== "suspended"
+      seen.has(row.ruleId)
     )
       return null;
-    rules.push(row.ruleId);
+    const review = readReview(row);
+    if (review?.state !== "suspended") return null;
+    seen.add(row.ruleId);
+    rules.push({ ruleId: row.ruleId, review });
   }
   let next: Anchor | null = null;
   if (value.next !== null) {
+    const last = rules.at(-1);
     const anchor = value.next;
     if (
       typeof anchor !== "object" ||
       !anchor ||
       !("ruleId" in anchor) ||
       !isRuleId(anchor.ruleId) ||
-      anchor.ruleId !== rules.at(-1) ||
+      !last ||
+      anchor.ruleId !== last.ruleId ||
       !("dueMs" in anchor) ||
       typeof anchor.dueMs !== "number" ||
       !Number.isSafeInteger(anchor.dueMs) ||
       anchor.dueMs < 1 ||
-      anchor.dueMs > 8_640_000_000_000_000
+      anchor.dueMs > 8_640_000_000_000_000 ||
+      anchor.dueMs !== Date.parse(last.review.dueAt)
     )
       return null;
     next = { dueMs: anchor.dueMs, ruleId: anchor.ruleId };
   }
   return { state: "listed", rules, next };
+}
+
+function UtcTime({ value, french }: { value: string; french: boolean }) {
+  return (
+    <time dateTime={value}>
+      {new Intl.DateTimeFormat(french ? "fr-FR" : "en-GB", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "UTC",
+      }).format(new Date(value))}{" "}
+      UTC
+    </time>
+  );
+}
+
+function RuleReason({
+  reason,
+  french,
+}: {
+  reason: SuspendedReview["reason"];
+  french: boolean;
+}) {
+  return reason === "restored"
+    ? french
+      ? "Suspendue après restauration."
+      : "Suspended after restoration."
+    : french
+      ? "Suspendue par un opérateur."
+      : "Suspended by an operator.";
+}
+
+function RuleDue({ value, french }: { value: string; french: boolean }) {
+  return (
+    <>
+      {french ? "Échéance prévue : " : "Scheduled due time: "}
+      <UtcTime value={value} french={french} />
+    </>
+  );
 }
 
 function RuleInventory({
@@ -116,6 +175,7 @@ function RuleInventory({
   onReset: () => void;
 }) {
   const [source, setSource] = useState("");
+  const [previous, setPrevious] = useState<readonly (Anchor | null)[]>([]);
   const valid = demoSourceIdPattern.test(source) && !/\s/u.test(source);
   const { request, setRequest, current } = useDemoMonitoringPreview<
     ListRequest,
@@ -135,6 +195,7 @@ function RuleInventory({
           event.preventDefault();
           if (valid) {
             onReset();
+            setPrevious([]);
             setRequest({ source });
           }
         }}
@@ -148,6 +209,7 @@ function RuleInventory({
             spellCheck={false}
             onChange={(event) => {
               setSource(event.target.value);
+              setPrevious([]);
               setRequest(undefined);
               onReset();
             }}
@@ -177,14 +239,32 @@ function RuleInventory({
       </div>
       {list?.state === "listed" && list.rules.length > 0 && (
         <ul>
-          {list.rules.map((id) => (
-            <li key={id}>
-              <button type="button" onClick={() => onSelect(id)}>
-                {id}
+          {list.rules.map(({ ruleId, review }) => (
+            <li key={ruleId}>
+              <button type="button" onClick={() => onSelect(ruleId)}>
+                {ruleId}
               </button>
+              <p>
+                <RuleReason reason={review.reason} french={french} />{" "}
+                <RuleDue value={review.dueAt} french={french} />
+              </p>
             </li>
           ))}
         </ul>
+      )}
+      {previous.length > 0 && current && (
+        <button
+          type="button"
+          onClick={() => {
+            if (request?.source !== source) return;
+            const after = previous.at(-1);
+            onReset();
+            setPrevious((stack) => stack.slice(0, -1));
+            setRequest(after ? { source, after } : { source });
+          }}
+        >
+          {french ? "Page précédente" : "Previous page"}
+        </button>
       )}
       {list?.state === "listed" && list.next && (
         <button
@@ -192,6 +272,7 @@ function RuleInventory({
           onClick={() => {
             if (list.next && request?.source === source) {
               onReset();
+              setPrevious((stack) => [...stack, request.after ?? null]);
               setRequest({ source, after: list.next });
             }
           }}
@@ -281,13 +362,33 @@ export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
           {result?.state === "suspended" && (
             <>
               <p>
-                {result.reason === "restored"
+                <RuleReason reason={result.reason} french={french} />
+              </p>
+              <p>
+                <RuleDue value={result.dueAt} french={french} />
+              </p>
+              <p>
+                {french
+                  ? "Suivi enregistré à la création : "
+                  : "Monitoring recorded at creation: "}
+                {result.initialMonitored
                   ? french
-                    ? "Suspendue après restauration."
-                    : "Suspended after restoration."
+                    ? "actif"
+                    : "on"
                   : french
-                    ? "Suspendue par un opérateur."
-                    : "Suspended by an operator."}
+                    ? "inactif"
+                    : "off"}
+                {" · "}
+                {french
+                  ? "Suivi prévu par la règle : "
+                  : "Monitoring intended by the rule: "}
+                {result.desiredMonitored
+                  ? french
+                    ? "actif"
+                    : "on"
+                  : french
+                    ? "inactif"
+                    : "off"}
               </p>
               <p>
                 {result.suspensionObservedAt === null ? (
@@ -301,14 +402,10 @@ export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
                     {french
                       ? "Suspension enregistrée le "
                       : "Suspension recorded on "}
-                    <time dateTime={result.suspensionObservedAt}>
-                      {new Intl.DateTimeFormat(french ? "fr-FR" : "en-GB", {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                        timeZone: "UTC",
-                      }).format(new Date(result.suspensionObservedAt))}{" "}
-                      UTC
-                    </time>
+                    <UtcTime
+                      value={result.suspensionObservedAt}
+                      french={french}
+                    />
                   </>
                 )}
               </p>

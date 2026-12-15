@@ -31,6 +31,9 @@ test("private fixture shows the reason, then clears it when the selection change
           ? {
               state: "suspended",
               reason: "restored",
+              dueAt: "2027-01-08T10:00:00.000Z",
+              initialMonitored: false,
+              desiredMonitored: true,
               suspensionObservedAt:
                 input.ruleId === "fixture-restored-rule"
                   ? "2026-12-15T03:21:00.000Z"
@@ -53,14 +56,21 @@ test("private fixture shows the reason, then clears it when the selection change
   await expect(status).toContainText("Suspendue après restauration.");
   await expect(status).toContainText("La source est désactivée.");
   await expect(status).toContainText("Aucune reprise lancée.");
-  await expect(status.locator("time")).toHaveAttribute(
-    "datetime",
-    "2026-12-15T03:21:00.000Z",
+  await expect(status).toContainText("Échéance prévue");
+  await expect(status).toContainText(
+    "Suivi enregistré à la création : inactif",
   );
+  await expect(status).toContainText("Suivi prévu par la règle : actif");
+  await expect(
+    status.locator('time[datetime="2027-01-08T10:00:00.000Z"]'),
+  ).toBeVisible();
+  await expect(
+    status.locator('time[datetime="2026-12-15T03:21:00.000Z"]'),
+  ).toBeVisible();
   await input.fill("fixture-undated-rule");
   await submit.click();
   await expect(status).toContainText("Date de suspension inconnue.");
-  await expect(status.locator("time")).toHaveCount(0);
+  await expect(status.locator("time")).toHaveCount(1);
   await input.fill("fixture-not-visible");
   await expect(status).not.toContainText("Suspendue après restauration.");
   await submit.click();
@@ -95,6 +105,9 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
   const review = {
     state: "suspended",
     reason: "restored",
+    dueAt: "2027-01-08T10:00:00.000Z",
+    initialMonitored: true,
+    desiredMonitored: false,
     suspensionObservedAt: null,
     source: "disabled",
     access: "read-only-recorded",
@@ -104,6 +117,14 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
   await page.route("**/api/v1/demo/library/rule-suspensions", async (route) => {
     const input = route.request().postDataJSON();
     calls.push(input);
+    if (input.source === "broken-source")
+      return route.fulfill({
+        json: {
+          state: "listed",
+          rules: [{ ...review, ruleId: "stale-rule" }],
+          next: { ruleId: "stale-rule", dueMs: Date.parse(review.dueAt) + 1 },
+        },
+      });
     return route.fulfill({
       json:
         input.source !== "fixture-source"
@@ -111,25 +132,31 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
           : input.after
             ? {
                 state: "listed",
-                rules: [{ ...review, ruleId: "rule-b" }],
+                rules: [{ ...review, ruleId: "rule-b", reason: "operator" }],
                 next: null,
               }
             : {
                 state: "listed",
                 rules: [{ ...review, ruleId: "rule-a" }],
-                next: { ruleId: "rule-a", dueMs: 2000 },
+                next: { ruleId: "rule-a", dueMs: Date.parse(review.dueAt) },
               },
     });
   });
   await page.route(path, async (route) => {
     expect(route.request().postDataJSON()).toEqual({ ruleId: "rule-b" });
-    await route.fulfill({ json: review });
+    await route.fulfill({ json: { ...review, reason: "operator" } });
   });
   await page.goto(web);
   const list = page.getByRole("region", { name: "Règles suspendues" });
   const source = list.getByLabel("Identifiant de la source");
   await source.fill("fixture-source");
   await list.getByRole("button", { name: "Afficher les règles" }).click();
+  await expect(list.getByRole("button", { name: "rule-a" })).toBeVisible();
+  await expect(list).toContainText("Suspendue après restauration.");
+  await expect(list).toContainText("Échéance prévue");
+  await list.getByRole("button", { name: "Page suivante" }).click();
+  await expect(list).toContainText("Suspendue par un opérateur.");
+  await list.getByRole("button", { name: "Page précédente" }).click();
   await expect(list.getByRole("button", { name: "rule-a" })).toBeVisible();
   await list.getByRole("button", { name: "Page suivante" }).click();
   await list.getByRole("button", { name: "rule-b" }).click();
@@ -145,9 +172,22 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
   await expect(list.getByRole("status")).toContainText(
     "Aucune règle suspendue accessible.",
   );
+  await source.fill("broken-source");
+  await list.getByRole("button", { name: "Afficher les règles" }).click();
+  await expect(list.getByRole("status")).toContainText("Liste indisponible.");
+  await expect(list.getByRole("button", { name: "stale-rule" })).toHaveCount(0);
   expect(calls).toEqual([
     { source: "fixture-source" },
-    { source: "fixture-source", after: { ruleId: "rule-a", dueMs: 2000 } },
+    {
+      source: "fixture-source",
+      after: { ruleId: "rule-a", dueMs: Date.parse(review.dueAt) },
+    },
+    { source: "fixture-source" },
+    {
+      source: "fixture-source",
+      after: { ruleId: "rule-a", dueMs: Date.parse(review.dueAt) },
+    },
     { source: "other-source" },
+    { source: "broken-source" },
   ]);
 });
