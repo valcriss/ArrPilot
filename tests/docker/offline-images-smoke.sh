@@ -52,6 +52,57 @@ node -e '
   });
 ' "$scratch/receipt.json" "$scratch/loaded.json"
 node "$tool" ready-kit "$bundle" "$sha" "$scratch/verified-images.env"
+# Verify an untouched disposable namespace, then independently check a named
+# orphan volume and a stopped container. Nothing is run by the reviewer.
+suffix=$(basename "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
+project="arrpilot-prestart-$suffix"
+volume="${project}_fixture-data"
+guard="${project}-unstarted"
+review() {
+  node "$tool" review-first-start "$bundle" "$sha" "$scratch/verified-images.env" "$project"
+}
+assert_review() {
+  local status=$1 state=$2 volume_state=$3 container_state=$4 code=0 output
+  output=$(review) || code=$?
+  test "$code" = "$status"
+  node -e '
+    const assert = require("node:assert/strict");
+    const [json, status, volume, container, platform] = process.argv.slice(1);
+    assert.deepEqual(JSON.parse(json), {
+      status, platform, images: "verified", environment: "matched", volume,
+      container, exclusive: false, runtimeBoot: "not-checked", effect: "none",
+    });
+  ' "$output" "$state" "$volume_state" "$container_state" "$platform"
+}
+assert_review 0 no-project-resources-observed none-observed none-observed
+test -z "$(docker container ls --all --filter "label=com.docker.compose.project=$project" --quiet)"
+test -z "$(docker volume ls --filter "name=^$volume$" --format '{{.Name}}')"
+cleanup_review() {
+  local status=$?
+  trap - EXIT
+  if [[ -n "${created_container:-}" ]]; then
+    docker container rm "$created_container" >/dev/null || status=1
+  fi
+  if [[ "${created_volume:-}" = yes ]]; then
+    docker volume rm "$volume" >/dev/null || status=1
+  fi
+  rm -rf -- "$scratch"
+  exit "$status"
+}
+trap cleanup_review EXIT
+docker volume create "$volume" >/dev/null
+created_volume=yes
+assert_review 4 blocked present none-observed
+docker volume rm "$volume" >/dev/null
+created_volume=no
+created_container=$(docker container create --pull never --network none --read-only --name "$guard" \
+  --label "com.docker.compose.project=$project" arrpilot-local:smoke)
+assert_review 4 blocked none-observed present
+test "$(docker container inspect --format '{{.State.Status}}' "$created_container")" = created
+docker container rm "$created_container" >/dev/null
+created_container=""
+assert_review 0 no-project-resources-observed none-observed none-observed
+echo "Offline first-start review verified the exact environment and refused both existing resources without starting a container."
 bash "$here/offline-kit-smoke.sh" arrpilot-local:smoke arrpilot-local:init "$scratch/verified-images.env"
 printf 'x' >> "$bundle/images.tar"
 if node "$tool" verify "$bundle" "$sha" >/dev/null 2>&1; then
