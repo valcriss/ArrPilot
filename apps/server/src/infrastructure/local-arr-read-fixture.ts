@@ -1,3 +1,8 @@
+import {
+  isolatedReleaseTarget,
+  projectIsolatedArrReleases,
+  type IsolatedReleaseTarget,
+} from "../application/isolated-arr-release-projection.js";
 import { demoFilmHistoryPath } from "../application/demo-film-history.js";
 import { demoEpisodeFollowupFixturePath } from "../application/demo-episode-followup.js";
 import { demoHistoryPath } from "../application/demo-episode-history.js";
@@ -241,6 +246,24 @@ export function createLocalArrHealthFixture(
   );
 }
 
+/** Exact, read-only release query for a known fixture target. No RSS fallback. */
+export function createLocalArrReleaseFixture(
+  target: IsolatedReleaseTarget,
+  options: LocalArrOptions,
+) {
+  const selected = isolatedReleaseTarget.parse(target);
+  return createLoopbackReader(
+    selected.kind === "episode" ? "Sonarr" : "Radarr",
+    selected.kind === "episode"
+      ? `/api/v3/release?episodeId=${selected.episodeId}`
+      : `/api/v3/release?movieId=${selected.movieId}`,
+    (value) => projectIsolatedArrReleases(selected, value),
+    options,
+    maxBytes,
+    "Local fixture release search unavailable",
+  );
+}
+
 function createLoopbackReader<T>(
   kind: "Sonarr" | "Radarr",
   path:
@@ -255,7 +278,9 @@ function createLoopbackReader<T>(
     | typeof demoFilmHistoryPath
     | typeof demoEpisodeFollowupFixturePath
     | `/api/v3/episode?seriesId=${number}`
-    | `/api/v3/moviefile?movieId=${number}`,
+    | `/api/v3/moviefile?movieId=${number}`
+    | `/api/v3/release?episodeId=${number}`
+    | `/api/v3/release?movieId=${number}`,
   project: (value: unknown) => T | null,
   options: LocalArrOptions,
   limit: number,

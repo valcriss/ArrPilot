@@ -23,8 +23,14 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     const diagnosticsPath = libraryPath + "/source-diagnostics";
     expect((await request.get(diagnosticsPath)).status()).toBe(401);
 
-    async function compare(resource, name) {
-      const web = await page.request.get(libraryPath + resource);
+    async function compare(resource, name, input) {
+      const web =
+        input === undefined
+          ? await page.request.get(libraryPath + resource)
+          : await page.request.post(libraryPath + resource, {
+              headers: { Origin: demo.url },
+              data: input,
+            });
       expect(web.status()).toBe(200);
       const response = await request.post(demo.mcpUrl, {
         headers: {
@@ -36,7 +42,7 @@ test("the browser and local MCP explain both isolated catalogues", async ({
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name, arguments: {} },
+          params: { name, arguments: input ?? {} },
         },
       });
       expect(response.status()).toBe(200);
@@ -80,6 +86,79 @@ test("the browser and local MCP explain both isolated catalogues", async ({
         library: { series: [{ id: 21, title: "Série fictive" }] },
       },
     ]);
+
+    const comparison = "/isolated-release-comparison";
+    const tool = "compare_isolated_arr_releases";
+    const filmTarget = {
+      source: "radarr-main",
+      target: { kind: "film", movieId: 21, tmdbId: 42 },
+    };
+    const episodeTarget = {
+      source: "sonarr-main",
+      target: {
+        kind: "episode",
+        episodeId: 8,
+        seriesId: 21,
+        seasonNumber: 1,
+        episodeNumber: 1,
+      },
+    };
+    expect(
+      (
+        await request.post(libraryPath + comparison, {
+          headers: { Origin: demo.url },
+          data: episodeTarget,
+        })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await page.request.post(libraryPath + comparison, {
+          headers: { Origin: "https://example.invalid" },
+          data: episodeTarget,
+        })
+      ).status(),
+    ).toBe(403);
+    const filmComparison = await compare(comparison, tool, filmTarget);
+    expect(filmComparison).toEqual({
+      status: "observed",
+      rows: [
+        {
+          rank: 1,
+          scope: "film",
+          decision: "approved",
+          qualityId: 8,
+          sizeBytes: 125000000,
+          customFormatScore: 18,
+          rejectionCount: 0,
+        },
+      ],
+      omitted: 0,
+    });
+    const episodeComparison = await compare(comparison, tool, episodeTarget);
+    expect(episodeComparison).toMatchObject({
+      status: "partial",
+      rows: [
+        { rank: 1, scope: "episode", decision: "approved" },
+        { rank: 2, scope: "pack", decision: "rejected" },
+      ],
+      omitted: 1,
+    });
+    expect(JSON.stringify(episodeComparison)).not.toMatch(
+      /https|guid|reviewRef|not-an-action-reference/iu,
+    );
+    expect(
+      await compare(comparison, tool, {
+        ...episodeTarget,
+        source: "radarr-main",
+      }),
+    ).toEqual({ status: "unavailable" });
+    expect(
+      await compare(comparison, tool, {
+        ...filmTarget,
+        target: { ...filmTarget.target, tmdbId: 99 },
+      }),
+    ).toEqual({ status: "unavailable" });
 
     await page.getByText("Ouvrir les épisodes manquants").click();
     const episode = page

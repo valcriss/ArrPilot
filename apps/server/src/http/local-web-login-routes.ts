@@ -1,4 +1,9 @@
 import {
+  isolatedReleaseComparisonRequest,
+  type IsolatedReleaseComparison,
+  type IsolatedReleaseComparisonRequest,
+} from "../application/isolated-arr-release-projection.js";
+import {
   privateMonitoringReviewInput,
   privateMonitoringListInput,
   type PrivateMonitoringListReader,
@@ -817,6 +822,11 @@ export function createLocalWebLoginRoutes(
       input: DemoEpisodeReleaseReviewRequest,
       context: DemoReadContext,
     ) => Promise<DemoAdmitted<DemoEpisodeReleaseReviewResult>>;
+    readIsolatedReleaseComparison?: (
+      userId: string,
+      input: IsolatedReleaseComparisonRequest,
+      context: DemoReadContext,
+    ) => Promise<DemoAdmitted<IsolatedReleaseComparison>>;
     readEpisodeReleasePage?: (
       userId: string,
       input: DemoEpisodeReleaseRequest,
@@ -917,6 +927,7 @@ export function createLocalWebLoginRoutes(
     listPrivateMonitoringRules,
     readMonitoringUndo,
     monitoringSimulations,
+    readIsolatedReleaseComparison,
     readEpisodeReleasePage,
     reviewEpisodeRelease,
     reviewEpisodeReleaseBatch,
@@ -1499,6 +1510,31 @@ export function createLocalWebLoginRoutes(
           async () => (await resolveSession(token))?.userId === session.userId,
           (context) =>
             reviewEpisodeRelease(session.userId, body.value, context),
+        );
+      }
+      if (
+        readIsolatedReleaseComparison &&
+        request.url === "/api/v1/demo/library/isolated-release-comparison"
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          isolatedReleaseComparisonRequest,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) =>
+            readIsolatedReleaseComparison(session.userId, body.value, context),
         );
       }
       if (

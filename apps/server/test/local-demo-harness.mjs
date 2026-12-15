@@ -764,14 +764,17 @@ async function serveFixture({
         bump();
       }
     }
+    const dualReaders =
+      dualArr && dualFixture
+        ? createLocalDualArrReaders({
+            sonarr: { ...dualFixture.sonarr.config, id: "sonarr-main" },
+            radarr: { ...dualFixture.radarr.config, id: "radarr-main" },
+          })
+        : undefined;
     const readDual =
-      dualArr &&
-      dualFixture &&
+      dualReaders &&
       createLocalDualArrLibrary({
-        ...createLocalDualArrReaders({
-          sonarr: { ...dualFixture.sonarr.config, id: "sonarr-main" },
-          radarr: { ...dualFixture.radarr.config, id: "radarr-main" },
-        }),
+        ...dualReaders,
         asOf: "2026-12-10",
         getScope: async (userId) => {
           const ids = await readFixtureScope(userId);
@@ -1279,6 +1282,21 @@ async function serveFixture({
         );
       };
     };
+    const readIsolatedReleaseComparison = dualReaders
+      ? admitted(async (_userId, input, canContinue, signal) => {
+          const expected =
+            input.target.kind === "episode" ? "sonarr-main" : "radarr-main";
+          if (input.source !== expected) return { status: "unavailable" };
+          try {
+            return await dualReaders.readReleases(input.target, {
+              canContinue,
+              signal,
+            });
+          } catch {
+            return { status: "unavailable" };
+          }
+        })
+      : undefined;
     const mcpReadContext = (signal) => {
       const disconnect = mcpDisconnect.getStore();
       return {
@@ -2268,6 +2286,16 @@ async function serveFixture({
                     filmSimulation.read(userId, input),
                 }
               : {}),
+            ...(readIsolatedReleaseComparison
+              ? {
+                  readIsolatedReleaseComparison: (input, signal) =>
+                    readIsolatedReleaseComparison(
+                      userId,
+                      input,
+                      mcpReadContext(signal),
+                    ),
+                }
+              : {}),
             ...(episodeCandidates
               ? {
                   readEpisodeReleasePage: (input, signal) =>
@@ -2478,6 +2506,9 @@ async function serveFixture({
       readMissingEpisodes,
       ...(compareCopies
         ? { readReleasePage, reviewFilmRelease: readFilmReview, filmSimulation }
+        : {}),
+      ...(readIsolatedReleaseComparison
+        ? { readIsolatedReleaseComparison }
         : {}),
       ...(episodeCandidates
         ? {

@@ -205,3 +205,97 @@ test("stops ancillary reads when the common deadline expires", async () => {
   ).toBe(0);
   expect(sonarr.calls).not.toContain("/api/v3/episode?seriesId=22");
 });
+
+test("release evidence is returned only while the exact identity, version and grant still match", async () => {
+  let allowed = true;
+  let revokeOnResults = false;
+  let filmTmdbId = 42;
+  let version = radarrVersion;
+  await using sonarr = await localSource("s", sonarrVersion, (path) => {
+    if (path === statusPath)
+      return { appName: "Sonarr", version: sonarrVersion };
+    if (path === "/api/v3/series") return [media];
+    if (path === "/api/v3/episode?seriesId=21") return [episode(21)];
+    if (path === "/api/v3/release?episodeId=8") return [];
+    return undefined;
+  });
+  await using radarr = await localSource("r", radarrVersion, (path) => {
+    if (path === statusPath) return { appName: "Radarr", version };
+    if (path === "/api/v3/movie")
+      return [{ ...media, hasFile: false, tmdbId: filmTmdbId }];
+    if (path === "/api/v3/release?movieId=21") {
+      if (revokeOnResults) allowed = false;
+      return [];
+    }
+    return undefined;
+  });
+  const reader = createLocalDualArrReaders({
+    sonarr: sonarr.config,
+    radarr: radarr.config,
+  });
+  const admit = {
+    signal: new AbortController().signal,
+    canContinue: async () => allowed,
+  };
+  const film = { kind: "film", movieId: 21, tmdbId: 42 } as const;
+  const exactEpisode = {
+    kind: "episode",
+    seriesId: 21,
+    episodeId: 8,
+    seasonNumber: 1,
+    episodeNumber: 2,
+  } as const;
+
+  expect(await reader.readReleases(film, admit)).toMatchObject({
+    status: "empty",
+  });
+  expect(await reader.readReleases(exactEpisode, admit)).toMatchObject({
+    status: "empty",
+  });
+  expect(radarr.calls).toEqual([
+    statusPath,
+    "/api/v3/movie",
+    "/api/v3/release?movieId=21",
+    statusPath,
+    "/api/v3/movie",
+  ]);
+  expect(sonarr.calls).toEqual([
+    statusPath,
+    "/api/v3/series",
+    "/api/v3/episode?seriesId=21",
+    "/api/v3/release?episodeId=8",
+    statusPath,
+    "/api/v3/series",
+    "/api/v3/episode?seriesId=21",
+  ]);
+
+  radarr.calls.length = 0;
+  version = "1.0.0.1";
+  await expect(reader.readReleases(film, admit)).rejects.toThrow(
+    "Isolated Arr source unavailable",
+  );
+  expect(radarr.calls).toEqual([statusPath]);
+  radarr.calls.length = 0;
+  version = radarrVersion;
+  filmTmdbId = 43;
+  await expect(reader.readReleases(film, admit)).rejects.toThrow(
+    "Isolated release target unavailable",
+  );
+  expect(radarr.calls).toEqual([statusPath, "/api/v3/movie"]);
+  radarr.calls.length = 0;
+  filmTmdbId = 42;
+  revokeOnResults = true;
+  await expect(reader.readReleases(film, admit)).rejects.toThrow(
+    "Isolated Arr source unavailable",
+  );
+  expect(radarr.calls).toEqual([
+    statusPath,
+    "/api/v3/movie",
+    "/api/v3/release?movieId=21",
+  ]);
+  radarr.calls.length = 0;
+  await expect(reader.readReleases(film, admit)).rejects.toThrow(
+    "Isolated Arr source unavailable",
+  );
+  expect(radarr.calls).toEqual([]);
+});

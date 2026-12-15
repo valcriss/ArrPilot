@@ -17,6 +17,18 @@ export async function startDualArrHttpFixture({
     monitored: true,
     hasFile: false,
   };
+  const candidate = {
+    approved: true,
+    temporarilyRejected: false,
+    rejected: false,
+    downloadAllowed: true,
+    quality: { quality: { id: 8 } },
+    size: 125_000_000,
+    customFormatScore: 18,
+    rejections: [],
+    guid: "not-an-action-reference",
+    downloadUrl: "https://example.invalid/fixture-only",
+  };
   const vendors = [];
   let identityChange;
   async function vendor(name) {
@@ -55,6 +67,7 @@ export async function startDualArrHttpFixture({
               ? [
                   {
                     ...movie,
+                    tmdbId: 42,
                     minimumAvailability: "released",
                     digitalRelease: "2024-01-02",
                   },
@@ -74,6 +87,29 @@ export async function startDualArrHttpFixture({
                 airDate: "2024-01-02",
               },
             ];
+          break;
+        case "/compat/api/v3/release?episodeId=8":
+          if (isSonarr && populated && identityChange === undefined) {
+            const episode = {
+              ...candidate,
+              mappedSeriesId: id,
+              mappedSeasonNumber: 1,
+            };
+            payload = [
+              { ...episode, fullSeason: false, mappedEpisodeNumbers: [1] },
+              {
+                ...episode,
+                fullSeason: true,
+                mappedEpisodeNumbers: [1, 2],
+                rejected: true,
+              },
+              { ...episode, fullSeason: false, mappedEpisodeNumbers: [2] },
+            ];
+          }
+          break;
+        case "/compat/api/v3/release?movieId=21":
+          if (!isSonarr && populated)
+            payload = [{ ...candidate, mappedMovieId: id, tmdbId: 42 }];
           break;
         case "/compat/api/v3/queue?page=1&pageSize=25":
           if (!isSonarr || identityChange === undefined)
