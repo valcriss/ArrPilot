@@ -153,3 +153,17 @@ test("limits retained snapshots per user and never extends expiration on read", 
     status: "unavailable",
   });
 });
+
+test("an empty observation does not attest that the upstream feed is healthy", async () => {
+  const x = fixture();
+  const result = await x.read(input, x.access, {
+    resolve: x.fixture.resolve,
+    observe: async () => ({ status: "empty", rows: [], omitted: 0 }),
+  });
+  expect(result).toMatchObject({
+    status: "empty",
+    feedHealth: "unverified",
+    total: 0,
+    rows: [],
+  });
+});

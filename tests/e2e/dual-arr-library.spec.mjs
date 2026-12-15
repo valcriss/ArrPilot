@@ -186,6 +186,7 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     expect(webEvidence).toEqual(mcpEvidence);
     expect(webEvidence).toMatchObject({
       status: "partial",
+      feedHealth: "unverified",
       total: 12,
       rows: [{ rank: 1 }],
     });
@@ -304,6 +305,29 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     await expect(filmDialog.getByText("Rang 1 · Film exact")).toBeVisible();
     await filmDialog.press("Escape");
     await expect(filmDialog).toHaveCount(0);
+    await page.route(libraryPath + pageResource, (route) =>
+      route.fulfill({
+        json: {
+          status: "empty",
+          feedHealth: "unverified",
+          sessionId: webSession,
+          page: 1,
+          pageSize: 10,
+          filter: "all",
+          total: 0,
+          omitted: 0,
+          rows: [],
+        },
+      }),
+    );
+    await openFilm.click();
+    await expect(filmDialog.getByRole("status")).toContainText(
+      "Le bon fonctionnement du flux n’est pas confirmé.",
+    );
+    await expect(filmDialog.getByRole("alert")).toHaveCount(0);
+    await filmDialog.press("Escape");
+    await expect(filmDialog).toHaveCount(0);
+    await page.unroute(libraryPath + pageResource);
     await page.route(libraryPath + pageResource, (route) =>
       route.fulfill({ json: { status: "unavailable" } }),
     );

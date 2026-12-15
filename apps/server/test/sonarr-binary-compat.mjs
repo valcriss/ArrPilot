@@ -437,6 +437,13 @@ async function checkNativeReleaseRead(kind, catalogue, options, feed) {
     feed.stats().searches > before.searches,
     "A new search must reach the fixture",
   );
+  const beforeOutage = feed.stats();
+  feed.change("outage");
+  assert.deepEqual(await read(), { status: "empty", rows: [], omitted: 0 });
+  assert.ok(
+    feed.stats().outages > beforeOutage.outages,
+    "The empty result must follow a proven upstream HTTP 503",
+  );
   assert.equal(feed.stats().downloads, 0);
   const queue = await createLocalArrQueueFixture(
     kind === "sonarr" ? "Sonarr" : "Radarr",
@@ -448,6 +455,11 @@ async function checkNativeReleaseRead(kind, catalogue, options, feed) {
     "Pinned " +
       kind +
       " native release read: one mapped fictional result, then empty; no download request or queue entry.\n",
+  );
+  process.stdout.write(
+    "Pinned " +
+      kind +
+      " native release outage: upstream HTTP 503 returned the same empty result as an empty feed.\n",
   );
 }
 

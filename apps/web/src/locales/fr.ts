@@ -935,7 +935,8 @@ export default {
   demoIsolatedReleasePending: "Recherche des résultats…",
   demoIsolatedReleaseUnavailable:
     "Comparaison indisponible. Aucun ancien résultat affiché.",
-  demoIsolatedReleaseEmpty: "Aucun résultat pour cette cible.",
+  demoIsolatedReleaseEmpty:
+    "La source n’a renvoyé aucun résultat. Le bon fonctionnement du flux n’est pas confirmé.",
   demoIsolatedReleasePartial:
     "Résultats partiels. Lignes non vérifiées : {{value}}.",
   demoIsolatedReleaseFilter: "Filtrer les résultats",

@@ -915,7 +915,8 @@ export default {
   demoIsolatedReleasePending: "Looking up results…",
   demoIsolatedReleaseUnavailable:
     "Comparison unavailable. No old results shown.",
-  demoIsolatedReleaseEmpty: "No results for this target.",
+  demoIsolatedReleaseEmpty:
+    "The source returned no results. Feed health is not confirmed.",
   demoIsolatedReleasePartial: "Partial results. Unverified rows: {{value}}.",
   demoIsolatedReleaseFilter: "Filter results",
   "demoIsolatedReleaseFilter-all": "All results",

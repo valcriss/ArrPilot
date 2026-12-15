@@ -26,6 +26,8 @@ export const isolatedReleasePage = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("unavailable") }),
   z.strictObject({
     status: z.enum(["empty", "observed", "partial"]),
+    // A native 200 [] is not evidence that the upstream indexer is healthy.
+    feedHealth: z.literal("unverified"),
     sessionId: z.uuidv4(),
     filter: isolatedReleasePageFilter,
     page: z.int().min(1).max(120),
@@ -106,6 +108,7 @@ function view(
   const start = (page - 1) * pageSize;
   return {
     status,
+    feedHealth: "unverified",
     sessionId: id,
     filter,
     page,

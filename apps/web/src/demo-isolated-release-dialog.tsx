@@ -60,6 +60,7 @@ function decode(raw: unknown, film: boolean, query: Query): Result | null {
       x.status !== "observed" &&
       x.status !== "partial") ||
     !Array.isArray(x.rows) ||
+    x.feedHealth !== "unverified" ||
     typeof x.sessionId !== "string" ||
     !sessionPattern.test(x.sessionId) ||
     (query.sessionId !== undefined && x.sessionId !== query.sessionId) ||
