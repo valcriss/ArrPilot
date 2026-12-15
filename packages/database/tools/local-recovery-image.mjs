@@ -14,6 +14,7 @@ import {
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
 import { reviewLocalMonitoringRule } from "../src/local-monitoring-rule-review.mjs";
+import { inspectLocalRecoveryTarget } from "../src/local-recovery-target.mjs";
 import { inspectSealedRecoveryHealth } from "../src/local-recovery-doctor.mjs";
 import { previewLocalRecoveryRetention } from "../src/local-recovery-retention.mjs";
 import {
@@ -48,6 +49,7 @@ const kitCommands = new Map([
   ["--kit-backup", "backup-encrypted"],
   ["--kit-preview", "preview-encrypted"],
   ["--kit-doctor", "doctor-encrypted"],
+  ["--kit-target-check", "check-recovery-target"],
   ["--kit-restore", "restore-encrypted"],
 ]);
 const [mode, ...args] = command;
@@ -75,6 +77,7 @@ const arity = new Map([
   ["preflight-encrypted", 1],
   ["preview-encrypted", 1],
   ["doctor-encrypted", 1],
+  ["check-recovery-target", 0],
   ["restore-encrypted", 1],
   ["verify-dated", 1],
   ["export-dated", 1],
@@ -180,6 +183,11 @@ async function run() {
           loadRecoveryVault,
         ),
       );
+    case "check-recovery-target": {
+      const report = await inspectLocalRecoveryTarget("/var/lib/arrpilot");
+      if (report.status !== "observed-empty") process.exitCode = 1;
+      return JSON.stringify(report);
+    }
     case "doctor-encrypted": {
       const report = await inspectSealedRecoveryHealth({
         directory: archiveDirectory,
@@ -267,7 +275,7 @@ if (
   !verifyRollback
 ) {
   console.error(
-    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, check-recovery-target, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
   );
   process.exitCode = 2;
 } else {
