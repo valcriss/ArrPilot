@@ -15,7 +15,10 @@ import {
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
 import { rehearseDailyBackup } from "../src/local-daily-backup-rehearsal.mjs";
-import { reviewLocalMonitoringRule } from "../src/local-monitoring-rule-review.mjs";
+import {
+  rehearseLocalMonitoringRule,
+  reviewLocalMonitoringRule,
+} from "../src/local-monitoring-rule-review.mjs";
 import { inspectLocalRecoveryPlan } from "../src/local-recovery-plan.mjs";
 import { inspectLocalRecoveryTarget } from "../src/local-recovery-target.mjs";
 import { inspectLocalRecoveryCoverage } from "../src/local-recovery-coverage.mjs";
@@ -86,6 +89,7 @@ const verifyRollback =
 const arity = new Map([
   ["upgrade-readiness", 0],
   ["review-monitoring-rule", 1],
+  ["rehearse-monitoring-rule", 3],
   ["plan-upgrade-space", 0],
   ["rehearse-upgrade", 0],
   ["verify-upgrade-snapshot", 0],
@@ -132,6 +136,17 @@ async function run() {
     case "review-monitoring-rule": {
       const report = await reviewLocalMonitoringRule(database, args[0]);
       if (report.status === "not-found") process.exitCode = 4;
+      return JSON.stringify(report);
+    }
+
+    case "rehearse-monitoring-rule": {
+      const report = await rehearseLocalMonitoringRule(
+        database,
+        args[0],
+        parseRecoveryInstant(args[1]),
+        args[2],
+      );
+      if (report.state === "not-found") process.exitCode = 4;
       return JSON.stringify(report);
     }
 
@@ -359,7 +374,7 @@ if (
   process.exitCode = 2;
 } else if (arity.get(mode) !== args.length && !verifyRollback) {
   console.error(
-    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, daily-backup-rehearsal <UTC instant> <IANA timezone>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, rehearse-monitoring-rule <rule ID> <UTC instant> <monitored|unmonitored|unknown>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, daily-backup-rehearsal <UTC instant> <IANA timezone>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
   );
   process.exitCode = 2;
 } else {
