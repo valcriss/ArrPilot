@@ -1,5 +1,6 @@
 import {
   createLocalArrReadFixture,
+  createLocalArrReleaseFixture,
   createLocalRadarrMovieFileFixture,
   createLocalArrQueueFixture,
   createLocalSonarrEpisodeFixture,
@@ -25,6 +26,7 @@ import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
+import { startNativeReleaseFeedFixture } from "./native-release-feed-fixture.mjs";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 import {
@@ -328,6 +330,127 @@ const pinned = {
   radarr: matrix.adapters.radarr.applicationVersion,
 };
 
+async function seedNativeReleaseFeed(data, kind, feed) {
+  assert.match(feed.origin, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u);
+  const file = join(data, kind + ".db");
+  const metadata = await lstat(file);
+  assert.ok(
+    metadata.isFile() &&
+      metadata.nlink === 1 &&
+      metadata.uid === process.getuid(),
+  );
+  using database = new DatabaseSync(file);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    assert.equal(
+      database.prepare("SELECT COUNT(*) AS count FROM Indexers").get().count,
+      0,
+    );
+    assertNoTransferState(database);
+    assert.equal(
+      database
+        .prepare(
+          `INSERT INTO Indexers (Name, Implementation, Settings, ConfigContract,
+       EnableRss, EnableAutomaticSearch, EnableInteractiveSearch, Priority, Tags, DownloadClientId)
+       VALUES ('ArrPilot local metadata fixture', 'Newznab', ?, 'NewznabSettings', 0, 0, 1, 25, '[]', 0)`,
+        )
+        .run(
+          JSON.stringify({
+            baseUrl: feed.origin,
+            apiPath: "/api",
+            categories: [feed.category],
+            animeCategories: [],
+          }),
+        ).changes,
+      1,
+    );
+    database.exec("COMMIT");
+  } finally {
+    if (database.isTransaction) database.exec("ROLLBACK");
+  }
+}
+
+function assertNoTransferState(database) {
+  for (const table of ["DownloadClients", "History"])
+    assert.equal(
+      database.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count,
+      0,
+      "Native release proof created unexpected transfer state",
+    );
+}
+
+async function checkNativeReleaseRead(kind, catalogue, options, feed) {
+  let target;
+  if (kind === "sonarr") {
+    const [series] = catalogue.series;
+    const rows = await createLocalSonarrEpisodeFixture(
+      series.id,
+      (raw) => projectDemoSonarrEpisodes(series.id, raw),
+      options,
+    )();
+    assert.equal(rows.length, 1);
+    target = {
+      kind: "episode",
+      seriesId: series.id,
+      episodeId: rows[0].nativeId,
+      seasonNumber: rows[0].season,
+      episodeNumber: rows[0].episode,
+    };
+  } else {
+    target = {
+      kind: "film",
+      movieId: catalogue.movies[0].id,
+      tmdbId: 2_000_000_003,
+    };
+  }
+  const read = createLocalArrReleaseFixture(target, {
+    ...options,
+    timeoutMs: 12000,
+  });
+  const beforeDenial = feed.stats().searches;
+  await assert.rejects(
+    createLocalArrReleaseFixture(target, {
+      ...options,
+      key: "invalid-test-key-not-from-user",
+    })(),
+    { message: "Local fixture release search unavailable" },
+  );
+  assert.equal(feed.stats().searches, beforeDenial);
+  const result = await read();
+  assert.equal(
+    result.status,
+    "observed",
+    "Expected one mapped native metadata row",
+  );
+  assert.equal(result.omitted, 0);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].scope, target.kind);
+  assert.equal(result.rows[0].rank, 1);
+  assert.equal(result.rows[0].sizeBytes, 125000000);
+  const before = feed.stats();
+  assert.ok(before.caps >= 1 && before.searches >= 1);
+  assert.equal(before.refused, 0);
+  assert.equal(before.downloads, 0);
+  feed.change("empty");
+  assert.deepEqual(await read(), { status: "empty", rows: [], omitted: 0 });
+  assert.ok(
+    feed.stats().searches > before.searches,
+    "A new search must reach the fixture",
+  );
+  assert.equal(feed.stats().downloads, 0);
+  const queue = await createLocalArrQueueFixture(
+    kind === "sonarr" ? "Sonarr" : "Radarr",
+    (raw) => projectDemoArrQueue(kind, raw),
+    options,
+  )();
+  assert.equal(queue.size, 0);
+  process.stdout.write(
+    "Pinned " +
+      kind +
+      " native release read: one mapped fictional result, then empty; no download request or queue entry.\n",
+  );
+}
+
 async function withVendor(kind, binary, version, run) {
   assert.equal(
     version,
@@ -407,16 +530,21 @@ async function withVendor(kind, binary, version, run) {
         "Media server must exit normally or on SIGTERM before offline seeding",
       );
     }
+    let releaseFeed;
     await run({
       read,
       port,
       key,
       stop: () => stopChild(child),
-      populate: async () => {
+      populate: async (feed) => {
         await stopForSeeding();
         const expected = await (kind === "sonarr"
           ? seedSyntheticSeries(data)
           : seedSyntheticMovie(data));
+        if (feed) {
+          await seedNativeReleaseFeed(data, kind, feed);
+          releaseFeed = feed;
+        }
         await startChild();
         await waitForStatus(child, probe, version);
         return expected;
@@ -432,6 +560,14 @@ async function withVendor(kind, binary, version, run) {
         return { movies: [{ ...movie, hasFile: true }] };
       },
     });
+    if (releaseFeed) {
+      await stopForSeeding();
+      using database = new DatabaseSync(join(data, kind + ".db"), {
+        readOnly: true,
+      });
+      assertNoTransferState(database);
+      assert.equal(releaseFeed.stats().downloads, 0);
+    }
   } finally {
     try {
       if (child?.pid) await stopChild(child);
@@ -441,6 +577,8 @@ async function withVendor(kind, binary, version, run) {
   }
 }
 async function runSingle(kind, binary, version) {
+  await requireIsolation();
+  await using feed = await startNativeReleaseFeedFixture(kind);
   await withVendor(
     kind,
     binary,
@@ -488,7 +626,11 @@ async function runSingle(kind, binary, version) {
                 basePath: "/compat",
               },
             )(),
-          populate,
+          populate: async () => {
+            const catalogue = await populate(feed);
+            await checkNativeReleaseRead(kind, catalogue, options, feed);
+            return catalogue;
+          },
         });
         process.stdout.write(
           "Authenticated Web and MCP handler agree on catalogue and missing episode cases, including empty and unavailable queues, rejected episode reads, and revocation.\n",
@@ -547,7 +689,8 @@ async function runSingle(kind, binary, version) {
             return file.resolution;
           },
           populate: async () => {
-            const catalogue = await populate();
+            const catalogue = await populate(feed);
+            await checkNativeReleaseRead(kind, catalogue, options, feed);
             const [movie] = catalogue.movies;
             assert.ok(movie && movie.hasFile === false);
             await checkRadarrEmptyFileCatalogue(movie.id, {

@@ -156,8 +156,17 @@ autorisations sont relues avant et après. Les routes GET ciblées sont
 décrites dans les contrôleurs épinglés de
 [Sonarr 4.0.20.3014](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Indexers/ReleaseController.cs)
 et [Radarr 7.0.3.10918](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseController.cs) ;
-ce scénario utilise leurs formes sur des réponses fictives, pas leurs
-indexeurs ni une instance réelle.
+le test Web/MCP utilise des réponses fictives. Un contrôle séparé lance
+aussi chaque binaire épinglé avec un catalogue jetable, dans un espace
+réseau sans route externe. Son seul flux de résultats est un serveur
+de test sur boucle locale, sans lien téléchargeable, client de
+téléchargement, RSS ni recherche automatique. Le même lecteur GET
+ciblé observe une réponse non vide issue du binaire, puis une réponse
+vide lorsque le flux de test renvoie volontairement zéro résultat.
+Une clé refusée n'atteint pas le flux ; ni la file ni l'historique ne
+contiennent de transfert et le lien factice n'est jamais demandé.
+Ce contrôle ne démontre pas qu'une réponse vide d'une installation
+réelle permet de distinguer toutes les pannes de ses indexeurs.
 
 L’ordre natif est conservé. Un candidat hors cible ou ambigu compte
 comme non vérifié, pas comme un résultat vide. Les packs restent
