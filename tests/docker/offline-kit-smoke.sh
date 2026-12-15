@@ -486,10 +486,12 @@ plan_run() {
     "${plan_clean[@]}" run --rm -T --no-deps --pull never \
     "${sealed_flags[@]}" "${key_flags[@]}" plan-recovery "$@"
 }
+# The service name does not pass the explicit command to the entrypoint.
+expect_rejected "RECOVERY_EXPLICIT_COMMAND_REQUIRED: plan-recovery" plan_run "$target_volume" "$backup_id" "$before"
 plan_json() {
   local expected=$1 status=$2 archive_status=$3 target_status=$4 output code=0
   shift 4
-  output=$(plan_run "$@") || code=$?
+  output=$(plan_run "$1" plan-recovery "${@:2}") || code=$?
   test "$code" = "$expected"
   node --input-type=module -e '
     import assert from "node:assert/strict";
