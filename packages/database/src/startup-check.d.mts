@@ -170,6 +170,25 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ) => Buffer | null,
         revision: unknown,
       ) => Promise<Buffer | null>;
+      /** Redacted local evidence, never authority to resume a rule. */
+      readonly readPrivateMonitoringRule: (
+        subjectId: unknown,
+        ruleId: unknown,
+        sourceId?: unknown,
+      ) => Promise<
+        | { state: "not-visible" }
+        | { state: "unavailable" }
+        | {
+            state: "suspended";
+            reason: "restored" | "operator";
+            dueAt: string;
+            initialMonitored: boolean;
+            desiredMonitored: boolean;
+            source: "enabled" | "disabled";
+            access: "write-recorded" | "read-only-recorded";
+            externalState: "not-checked";
+          }
+      >;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

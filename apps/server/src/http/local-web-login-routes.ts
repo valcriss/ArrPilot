@@ -1,3 +1,7 @@
+import {
+  privateMonitoringReviewInput,
+  type PrivateMonitoringReviewReader,
+} from "../application/private-monitoring-review.js";
 import type {
   DemoAdmitted,
   DemoReadContext,
@@ -164,6 +168,7 @@ import {
   demoMonitoringHistoryPath,
   demoMonitoringSimulationPath,
   demoMonitoringSimulationUndoPath,
+  demoMonitoringRuleReviewPath,
   demoMonitoringUndoPreviewPath,
   type DemoMonitoringHistory,
   type DemoMonitoringUndoRequest,
@@ -729,6 +734,7 @@ export function createLocalWebLoginRoutes(
     readMonitoringHistory?: (
       userId: string,
     ) => Promise<DemoMonitoringHistory | null>;
+    readPrivateMonitoringRule?: PrivateMonitoringReviewReader;
     readMonitoringUndo?: (
       userId: string,
       args: DemoMonitoringUndoRequest,
@@ -901,6 +907,7 @@ export function createLocalWebLoginRoutes(
     readSeriesMonitoringBatch,
     readMixedMonitoringBatch,
     readMonitoringHistory,
+    readPrivateMonitoringRule,
     readMonitoringUndo,
     monitoringSimulations,
     readEpisodeReleasePage,
@@ -2624,7 +2631,8 @@ export function createLocalWebLoginRoutes(
         request.url === demoMixedMonitoringBatchPath ||
         request.url === demoMonitoringSimulationPath ||
         request.url === demoMonitoringSimulationUndoPath ||
-        request.url === demoMonitoringUndoPreviewPath
+        request.url === demoMonitoringUndoPreviewPath ||
+        request.url === demoMonitoringRuleReviewPath
       ) {
         async function preview<T>(
           schema: z.ZodType<T>,
@@ -2667,6 +2675,14 @@ export function createLocalWebLoginRoutes(
             monitoringSimulations &&
               ((userId, input) =>
                 monitoringSimulations.undo(userId, input.eventId)),
+          );
+        if (request.url === demoMonitoringRuleReviewPath)
+          return preview(
+            privateMonitoringReviewInput,
+            256,
+            readPrivateMonitoringRule &&
+              ((subjectId, { ruleId }) =>
+                readPrivateMonitoringRule(subjectId, ruleId)),
           );
         if (request.url === demoMonitoringUndoPreviewPath)
           return preview(demoMonitoringUndoInput, 256, readMonitoringUndo);

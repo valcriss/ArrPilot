@@ -1,4 +1,9 @@
 import {
+  privateMcpMonitoringReviewInput,
+  privateMonitoringReviewOutput,
+  type createPrivateMcpMonitoringReview,
+} from "../application/private-monitoring-review.js";
+import {
   fixtureSeriesRehearsalRead,
   fixtureSeriesRehearsalReadResult,
 } from "../application/fixture-series-rehearsal.js";
@@ -88,6 +93,9 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
+  readPrivateMonitoringRule?: ReturnType<
+    typeof createPrivateMcpMonitoringReview
+  >;
   privateAddition?: ReturnType<typeof createLocalMcpPrivateArrAddition>;
   readPrivateSource?: ReturnType<typeof createLocalMcpPrivateArrRead>;
   readAccountView?: ReturnType<typeof createLocalMcpOAuthAccountView>;
@@ -108,6 +116,33 @@ export function createLocalMcpOAuthCatalogue(options: {
         name: "arrpilot-oauth-fixture-reader",
         version: "0.0.0",
       });
+      const reviewRule = options.readPrivateMonitoringRule;
+      if (reviewRule) {
+        server.registerTool(
+          "review_local_suspended_monitoring_rule",
+          {
+            description:
+              "Explain the local suspension of one exact fictional rule for its owner. No external verification, changes, or permission to resume.",
+            inputSchema: privateMcpMonitoringReviewInput,
+            outputSchema: privateMonitoringReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input) => {
+            const result =
+              authInfo === undefined
+                ? { state: "not-visible" as const }
+                : await reviewRule(authInfo, input);
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
+            };
+          },
+        );
+      }
       if (readPrivateSource) {
         registerLocalOAuthPrivateSourceTool(server, (source, signal) =>
           authInfo === undefined

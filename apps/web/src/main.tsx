@@ -21,6 +21,9 @@ createRoot(root).render(
       monitoringSimulationFixture={root.hasAttribute(
         "data-monitoring-simulation-fixture",
       )}
+      monitoringRuleReviewFixture={root.hasAttribute(
+        "data-monitoring-rule-review-fixture",
+      )}
       libraryFixture={root.hasAttribute("data-library-fixture")}
       radarrFixture={root.hasAttribute("data-radarr-fixture")}
       oauthFixture={root.hasAttribute("data-oauth-grants-fixture")}

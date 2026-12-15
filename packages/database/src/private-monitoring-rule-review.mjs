@@ -1,0 +1,50 @@
+import { DatabaseSync } from "node:sqlite";
+
+/** Read one redacted suspension under the server's verified startup lease.
+ * The application must authenticate the caller and check its channel scope.
+ * Missing rules, non-owners, and revoked source rights are indistinguishable. */
+export function readPrivateMonitoringRuleUnderLease(
+  file,
+  subjectId,
+  ruleId,
+  sourceId,
+) {
+  const db = new DatabaseSync(file, {
+    readOnly: true,
+    allowExtension: false,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 500");
+    const row = db
+      .prepare(
+        `
+        SELECT r.suspension_reason, r.due_at_ms, r.initial_monitored,
+               r.desired_monitored, a.is_enabled, g.level
+        FROM monitoring_rule_intents AS r
+        JOIN user_accounts AS u ON u.id = r.creator_id AND u.is_active = 1
+        JOIN roles AS role ON role.key = u.role_key AND role.is_builtin = 1
+        JOIN arr_instances AS a ON a.id = r.instance_id
+        JOIN arr_instance_grants AS g
+          ON g.user_id = u.id AND g.instance_id = a.id
+        WHERE r.id = ? AND u.id = ? AND r.status = 'suspended'
+          AND (? IS NULL OR a.id = ?)
+          AND role.key IN ('administrator', 'user', 'observer')
+          AND g.level IN ('read', 'write')
+      `,
+      )
+      .get(ruleId, subjectId, sourceId ?? null, sourceId ?? null);
+    if (!row) return { state: "not-visible" };
+    return {
+      state: "suspended",
+      reason: row.suspension_reason,
+      dueAt: new Date(row.due_at_ms).toISOString(),
+      initialMonitored: row.initial_monitored === 1,
+      desiredMonitored: row.desired_monitored === 1,
+      source: row.is_enabled === 1 ? "enabled" : "disabled",
+      access: row.level === "write" ? "write-recorded" : "read-only-recorded",
+      externalState: "not-checked",
+    };
+  } finally {
+    db.close();
+  }
+}

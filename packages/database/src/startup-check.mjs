@@ -241,6 +241,35 @@ export async function acquireStartupDatabase(databasePath) {
               revision,
               true,
             ),
+      readPrivateMonitoringRule: (subjectId, ruleId, sourceId) => {
+        if (
+          typeof subjectId !== "string" ||
+          subjectId.length < 1 ||
+          subjectId.length > 128 ||
+          typeof ruleId !== "string" ||
+          !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/u.test(ruleId) ||
+          /\s/u.test(ruleId) ||
+          (sourceId !== undefined &&
+            (typeof sourceId !== "string" ||
+              sourceId.length < 1 ||
+              sourceId.length > 128 ||
+              /\s/u.test(sourceId) ||
+              sourceId.includes("\0")))
+        )
+          return Promise.resolve({ state: "not-visible" });
+        return scope
+          .run(async () => {
+            const { readPrivateMonitoringRuleUnderLease } =
+              await import("./private-monitoring-rule-review.mjs");
+            return readPrivateMonitoringRuleUnderLease(
+              lease.database,
+              subjectId,
+              ruleId,
+              sourceId,
+            );
+          })
+          .catch(() => ({ state: "unavailable" }));
+      },
       readArrReadScope: (userId) => {
         if (
           typeof userId !== "string" ||
