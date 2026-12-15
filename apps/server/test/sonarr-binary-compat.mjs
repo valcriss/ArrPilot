@@ -1,6 +1,7 @@
 import {
   createLocalArrReadFixture,
   createLocalArrReleaseFixture,
+  createLocalArrNativeHistoryFixture,
   createLocalRadarrMovieFileFixture,
   createLocalArrQueueFixture,
   createLocalSonarrEpisodeFixture,
@@ -379,6 +380,61 @@ function assertNoTransferState(database) {
     );
 }
 
+async function seedNativeHistory(data, target, total) {
+  const film = target.kind === "film";
+  const file = join(data, film ? "radarr.db" : "sonarr.db");
+  const metadata = await lstat(file);
+  assert.ok(
+    metadata.isFile() &&
+      metadata.nlink === 1 &&
+      metadata.uid === process.getuid(),
+  );
+  using database = new DatabaseSync(file);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    assertNativeHistoryOnly(database, total === 3 ? 0 : 3);
+    const mediaIds = film
+      ? [target.movieId]
+      : [target.seriesId, target.episodeId];
+    const insert = database.prepare(
+      film
+        ? "INSERT INTO History (MovieId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, '{}', ?, NULL, '[]')"
+        : "INSERT INTO History (SeriesId, EpisodeId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, ?, '{}', ?, NULL, '[]')",
+    );
+    const first = total === 3 ? 0 : 3;
+    for (let i = first; i < total; i++)
+      assert.equal(
+        insert.run(
+          ...mediaIds,
+          "ArrPilot fictional native history",
+          "2024-01-03T00:00:" + String(i).padStart(2, "0") + "Z",
+          JSON.stringify({ quality: 7, revision: { version: 1, real: 0 } }),
+          [1, 3, 4][i % 3],
+        ).changes,
+        1,
+      );
+    database.exec("COMMIT");
+  } finally {
+    if (database.isTransaction) database.exec("ROLLBACK");
+  }
+}
+
+function assertNativeHistoryOnly(database, expectedHistory) {
+  assert.equal(
+    database.prepare("SELECT COUNT(*) AS count FROM Indexers").get().count,
+    0,
+  );
+  assert.equal(
+    database.prepare("SELECT COUNT(*) AS count FROM DownloadClients").get()
+      .count,
+    0,
+  );
+  assert.equal(
+    database.prepare("SELECT COUNT(*) AS count FROM History").get().count,
+    expectedHistory,
+  );
+}
+
 async function checkNativeReleaseRead(kind, catalogue, options, feed) {
   let target;
   if (kind === "sonarr") {
@@ -543,7 +599,18 @@ async function withVendor(kind, binary, version, run) {
       );
     }
     let releaseFeed;
+    let historyRecords;
     await run({
+      populateNativeHistory: async (target, total) => {
+        assert.equal(releaseFeed, undefined);
+        assert.equal(target.kind, kind === "sonarr" ? "episode" : "film");
+        assert.ok(total === 3 || (total === 26 && historyRecords === 3));
+        await stopForSeeding();
+        await seedNativeHistory(data, target, total);
+        historyRecords = total;
+        await startChild();
+        await waitForStatus(child, probe, version);
+      },
       read,
       port,
       key,
@@ -580,6 +647,13 @@ async function withVendor(kind, binary, version, run) {
       assertNoTransferState(database);
       assert.equal(releaseFeed.stats().downloads, 0);
     }
+    if (historyRecords !== undefined) {
+      await stopForSeeding();
+      using database = new DatabaseSync(join(data, kind + ".db"), {
+        readOnly: true,
+      });
+      assertNativeHistoryOnly(database, historyRecords);
+    }
   } finally {
     try {
       if (child?.pid) await stopChild(child);
@@ -588,6 +662,78 @@ async function withVendor(kind, binary, version, run) {
     }
   }
 }
+async function checkPinnedHistory(kind, binary, version) {
+  await withVendor(
+    kind,
+    binary,
+    version,
+    async ({ port, key, populate, populateNativeHistory }) => {
+      const options = { port, key, basePath: "/compat" };
+      const catalogue = await populate();
+      let target, foreign;
+      if (kind === "sonarr") {
+        const [series] = catalogue.series;
+        const rows = await createLocalSonarrEpisodeFixture(
+          series.id,
+          (raw) => projectDemoSonarrEpisodes(series.id, raw),
+          options,
+        )();
+        assert.equal(rows.length, 1);
+        target = {
+          kind: "episode",
+          seriesId: series.id,
+          episodeId: rows[0].nativeId,
+        };
+        foreign = { ...target, episodeId: target.episodeId + 1_000_000 };
+      } else {
+        target = { kind: "film", movieId: catalogue.movies[0].id };
+        foreign = { ...target, movieId: target.movieId + 1_000_000 };
+      }
+      const limits = {
+        receiptCorrelation: "not-established",
+        fileEvidence: "not-checked",
+      };
+      const empty = { status: "empty", evidence: [], ...limits };
+      const history = createLocalArrNativeHistoryFixture(target, options);
+      assert.deepEqual(await history(), empty);
+      await populateNativeHistory(target, 3);
+      assert.deepEqual(await history(), {
+        status: "observed",
+        evidence: ["grab-recorded", "import-recorded", "failure-recorded"],
+        ...limits,
+      });
+      assert.deepEqual(
+        await createLocalArrNativeHistoryFixture(foreign, options)(),
+        empty,
+      );
+      await assert.rejects(
+        createLocalArrNativeHistoryFixture(target, {
+          ...options,
+          key: "invalid-test-key-not-from-user",
+        })(),
+        { message: "Local native history unavailable" },
+      );
+      await populateNativeHistory(target, 26);
+      assert.deepEqual(await history(), {
+        status: "unverified",
+        evidence: [],
+        ...limits,
+      });
+      const queue = await createLocalArrQueueFixture(
+        kind === "sonarr" ? "Sonarr" : "Radarr",
+        (raw) => projectDemoArrQueue(kind, raw),
+        options,
+      )();
+      assert.equal(queue.size, 0);
+    },
+  );
+  process.stdout.write(
+    "Pinned " +
+      kind +
+      " native history: exact, empty, refused and incomplete reads never prove a receipt or a file.\n",
+  );
+}
+
 async function runSingle(kind, binary, version) {
   await requireIsolation();
   await using feed = await startNativeReleaseFeedFixture(kind);
@@ -786,4 +932,5 @@ if (kind === "mixed") {
   assert.equal(peerBinary, undefined);
   assert.equal(peerVersion, undefined);
   await runSingle(kind, binary, version);
+  await checkPinnedHistory(kind, binary, version);
 }

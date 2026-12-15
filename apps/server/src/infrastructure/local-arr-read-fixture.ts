@@ -1,4 +1,9 @@
 import {
+  nativeHistoryTarget,
+  projectIsolatedArrHistory,
+  type NativeHistoryTarget,
+} from "../application/isolated-arr-history.js";
+import {
   isolatedReleaseTarget,
   projectIsolatedArrReleases,
   type IsolatedReleaseTarget,
@@ -264,6 +269,26 @@ export function createLocalArrReleaseFixture(
   );
 }
 
+/** Native history of a catalogue item on the pinned loopback fixtures only. */
+export function createLocalArrNativeHistoryFixture(
+  target: NativeHistoryTarget,
+  options: LocalArrOptions,
+): (
+  signal?: AbortSignal,
+) => Promise<ReturnType<typeof projectIsolatedArrHistory>> {
+  const selected = nativeHistoryTarget.parse(target);
+  return createLoopbackReader(
+    selected.kind === "episode" ? "Sonarr" : "Radarr",
+    selected.kind === "episode"
+      ? `/api/v3/history?page=1&pageSize=25&seriesIds=${selected.seriesId}&episodeId=${selected.episodeId}`
+      : `/api/v3/history?page=1&pageSize=25&movieIds=${selected.movieId}`,
+    (value) => projectIsolatedArrHistory(selected, value),
+    options,
+    maxBytes,
+    "Local native history unavailable",
+  );
+}
+
 function createLoopbackReader<T>(
   kind: "Sonarr" | "Radarr",
   path:
@@ -280,7 +305,9 @@ function createLoopbackReader<T>(
     | `/api/v3/episode?seriesId=${number}`
     | `/api/v3/moviefile?movieId=${number}`
     | `/api/v3/release?episodeId=${number}`
-    | `/api/v3/release?movieId=${number}`,
+    | `/api/v3/release?movieId=${number}`
+    | `/api/v3/history?page=1&pageSize=25&seriesIds=${number}&episodeId=${number}`
+    | `/api/v3/history?page=1&pageSize=25&movieIds=${number}`,
   project: (value: unknown) => T | null,
   options: LocalArrOptions,
   limit: number,
