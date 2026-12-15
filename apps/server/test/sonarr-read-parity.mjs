@@ -71,6 +71,11 @@ export async function checkArrReadParity({
   );
   assert.ok(prepareFilmMetadata === undefined || (!isSonarr && readFilmWorks));
   assert.ok(dual === undefined || (isSonarr && peer !== undefined));
+  assert.ok(
+    !(dual?.releaseFeeds && dual?.populateHistory),
+    "Release and history fixtures must be separate",
+  );
+  const historyEnabled = !!(dual?.releaseFeeds || dual?.populateHistory);
   const hasEpisodes = dual !== undefined || readEpisodes !== undefined;
   const hasFilms = dual !== undefined || readFilmWorks !== undefined;
   let filmResolutionReads = 0;
@@ -83,7 +88,7 @@ export async function checkArrReadParity({
     peer === undefined
       ? undefined
       : {
-          id: dual?.releaseFeeds
+          id: historyEnabled
             ? "radarr-main"
             : isSonarr
               ? "radarr-peer"
@@ -203,7 +208,7 @@ export async function checkArrReadParity({
         );
       });
     const readNativeHistory =
-      dual?.releaseFeeds &&
+      historyEnabled &&
       ((subject, input, context) => {
         if ((input.source === sourceId) !== (input.target.kind === "episode"))
           return Promise.resolve({ status: "unavailable" });
@@ -879,6 +884,11 @@ export async function checkArrReadParity({
         receiptCorrelation: "not-established",
         fileEvidence: "not-checked",
       };
+      let retainedFilmHistory = emptyHistory;
+      async function expectHistoryAcrossChannels(input, expected) {
+        assert.deepEqual(await webHistory(input), expected);
+        assert.deepEqual(await sdkTool(historyTool, input), expected);
+      }
       if (readNativeHistory) {
         await webHistory(episodeHistory, false);
         for (const input of [episodeHistory, filmHistory]) {
@@ -896,6 +906,36 @@ export async function checkArrReadParity({
             status: "unavailable",
           });
         }
+      }
+      if (dual.populateHistory) {
+        const fixtureSetup = {
+          signal: new globalThis.AbortController().signal,
+          canContinue: async () => true,
+        };
+        const exactEpisode = await dualReaders.resolveReleaseTarget(
+          episodeHistory.target,
+          fixtureSetup,
+        );
+        const exactFilm = await dualReaders.resolveReleaseTarget(
+          filmHistory.target,
+          fixtureSetup,
+        );
+        const observedHistory = {
+          ...emptyHistory,
+          status: "observed",
+          evidence: ["grab-recorded", "import-recorded", "failure-recorded"],
+        };
+        await dual.populateHistory(exactEpisode, 3);
+        await dual.populateHistory(exactFilm, 3);
+        await expectHistoryAcrossChannels(episodeHistory, observedHistory);
+        await expectHistoryAcrossChannels(filmHistory, observedHistory);
+        await dual.populateHistory(exactEpisode, 26);
+        await expectHistoryAcrossChannels(episodeHistory, {
+          ...emptyHistory,
+          status: "unverified",
+        });
+        await expectHistoryAcrossChannels(filmHistory, observedHistory);
+        retainedFilmHistory = observedHistory;
       }
       let revokedRelease;
       let unaffectedRelease;
@@ -985,11 +1025,11 @@ export async function checkArrReadParity({
         assert.deepEqual(await sdkTool(historyTool, episodeHistory), {
           status: "unavailable",
         });
-        assert.deepEqual(await webHistory(filmHistory), emptyHistory);
-        assert.deepEqual(await sdkTool(historyTool, filmHistory), emptyHistory);
-        process.stdout.write(
-          "Pinned mixed history parity: private Web and OAuth MCP matched exact media, refused crossed identities and respected source revocation.\n",
-        );
+        await expectHistoryAcrossChannels(filmHistory, retainedFilmHistory);
+        if (!dual.populateHistory)
+          process.stdout.write(
+            "Pinned mixed history parity: private Web and OAuth MCP matched exact media, refused crossed identities and respected source revocation.\n",
+          );
       }
       if (revokedRelease) {
         const calls = dual.releaseFeeds.sonarr.stats().searches;
@@ -1088,6 +1128,15 @@ export async function checkArrReadParity({
       }
       await stop();
       await verifySonarrUnavailable();
+      if (dual.populateHistory) {
+        await expectHistoryAcrossChannels(episodeHistory, {
+          status: "unavailable",
+        });
+        await expectHistoryAcrossChannels(filmHistory, retainedFilmHistory);
+        process.stdout.write(
+          "Pinned populated history parity: private Web and OAuth MCP separated recorded events, truncation and refusal without proving a receipt or a file.\n",
+        );
+      }
       return;
     }
     let library = isSonarr ? { series: [] } : { movies: [] };

@@ -882,9 +882,14 @@ async function runMixed(
   sonarrVersion,
   radarrBinary,
   radarrVersion,
+  historyOnly = false,
 ) {
-  await using sonarrFeed = await startNativeReleaseFeedFixture("sonarr");
-  await using radarrFeed = await startNativeReleaseFeedFixture("radarr");
+  await using sonarrFeed = historyOnly
+    ? null
+    : await startNativeReleaseFeedFixture("sonarr");
+  await using radarrFeed = historyOnly
+    ? null
+    : await startNativeReleaseFeedFixture("radarr");
   await withVendor("radarr", radarrBinary, radarrVersion, async (radarr) => {
     await withVendor("sonarr", sonarrBinary, sonarrVersion, async (sonarr) => {
       await checkArrReadParity({
@@ -892,7 +897,15 @@ async function runMixed(
         stop: sonarr.stop,
         peer: { read: radarr.read },
         dual: {
-          releaseFeeds: { sonarr: sonarrFeed, radarr: radarrFeed },
+          ...(historyOnly
+            ? {
+                populateHistory: (target, total) =>
+                  (target.kind === "episode"
+                    ? sonarr
+                    : radarr
+                  ).populateNativeHistory(target, total),
+              }
+            : { releaseFeeds: { sonarr: sonarrFeed, radarr: radarrFeed } }),
           sonarr: {
             port: sonarr.port,
             key: sonarr.key,
@@ -913,9 +926,10 @@ async function runMixed(
       });
     });
   });
-  process.stdout.write(
-    "Authenticated Web and the OAuth SDK MCP client agree on the catalogue, dated agenda and source diagnostics across both pinned binaries, a shared native ID, withdrawal of Sonarr rights and a Sonarr-only outage.\n",
-  );
+  if (!historyOnly)
+    process.stdout.write(
+      "Authenticated Web and the OAuth SDK MCP client agree on the catalogue, dated agenda and source diagnostics across both pinned binaries, a shared native ID, withdrawal of Sonarr rights and a Sonarr-only outage.\n",
+    );
 }
 
 const [binary, version, kind = "sonarr", peerBinary, peerVersion, ...extra] =
@@ -926,6 +940,7 @@ if (kind === "mixed") {
   assert.equal(version, pinned.sonarr);
   assert.equal(peerVersion, pinned.radarr);
   await runMixed(binary, version, peerBinary, peerVersion);
+  await runMixed(binary, version, peerBinary, peerVersion, true);
 } else {
   assert.ok(binary && (kind === "sonarr" || kind === "radarr"));
   assert.equal(version, pinned[kind]);
