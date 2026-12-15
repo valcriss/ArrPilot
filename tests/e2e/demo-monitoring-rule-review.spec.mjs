@@ -114,6 +114,7 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
     externalState: "not-checked",
   };
   const calls = [];
+  let allowed = true;
   await page.route("**/api/v1/demo/library/rule-suspensions", async (route) => {
     const input = route.request().postDataJSON();
     calls.push(input);
@@ -127,7 +128,7 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
       });
     return route.fulfill({
       json:
-        input.source !== "fixture-source"
+        input.source !== "fixture-source" || !allowed
           ? { state: "listed", rules: [], next: null }
           : input.after
             ? {
@@ -144,7 +145,11 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
   });
   await page.route(path, async (route) => {
     expect(route.request().postDataJSON()).toEqual({ ruleId: "rule-b" });
-    await route.fulfill({ json: { ...review, reason: "operator" } });
+    await route.fulfill({
+      json: allowed
+        ? { ...review, reason: "operator" }
+        : { state: "not-visible" },
+    });
   });
   await page.goto(web);
   const list = page.getByRole("region", { name: "Règles suspendues" });
@@ -163,6 +168,33 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
   const reviewPanel = page.getByRole("region", { name: "Règle suspendue" });
   await expect(reviewPanel.getByRole("status")).toContainText(
     "Date de suspension inconnue.",
+  );
+  allowed = false;
+  const listRequestsBeforeReview = calls.length;
+  await reviewPanel
+    .getByRole("button", { name: "Examiner", exact: true })
+    .click();
+  await expect(list.getByRole("status")).toContainText(
+    "La liste précédente a été masquée.",
+  );
+  expect(calls).toHaveLength(listRequestsBeforeReview);
+  await expect(list.getByRole("button", { name: "rule-b" })).toHaveCount(0);
+  await expect(list).not.toContainText("Échéance prévue");
+  await expect(
+    list.getByRole("button", { name: "Page précédente" }),
+  ).toHaveCount(0);
+  await expect(
+    reviewPanel.getByLabel("Identifiant exact de la règle"),
+  ).toHaveValue("");
+  await expect(reviewPanel.getByRole("status")).toContainText(
+    "Règle introuvable ou inaccessible.",
+  );
+  await expect(reviewPanel).not.toContainText("Échéance prévue");
+  await expect(source).toHaveValue("fixture-source");
+  await expect(source).toBeFocused();
+  await list.getByRole("button", { name: "Afficher les règles" }).click();
+  await expect(list.getByRole("status")).toContainText(
+    "Aucune règle suspendue accessible.",
   );
   await source.fill("other-source");
   await expect(reviewPanel.getByRole("status")).not.toContainText(
@@ -187,6 +219,7 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
       source: "fixture-source",
       after: { ruleId: "rule-a", dueMs: Date.parse(review.dueAt) },
     },
+    { source: "fixture-source" },
     { source: "other-source" },
     { source: "broken-source" },
   ]);

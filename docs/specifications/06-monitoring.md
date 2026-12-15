@@ -74,3 +74,9 @@ et suivante relisent la source autorisée. Ouvrir un diagnostic distingue
 l’échéance de la date de suspension et présente le suivi enregistré à la
 création et l’état que la règle prévoyait. Ces valeurs locales ne décrivent
 ni le suivi actuel dans Arr ni une autorisation de reprendre.
+
+Si le diagnostic ouvert depuis l’inventaire ne peut plus confirmer une
+règle, le Web retire la liste et la fiche précédentes. La source choisie
+reste saisie, mais l’affichage nécessite une nouvelle demande explicite.
+Ce refus ne distingue pas une révocation, une règle devenue invisible
+ou une indisponibilité du diagnostic.

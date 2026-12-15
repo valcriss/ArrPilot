@@ -3,7 +3,7 @@ import {
   demoMonitoringRuleListPath,
   demoSourceIdPattern,
 } from "@arrpilot/core";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
 
 type SuspendedReview = {
@@ -167,14 +167,23 @@ function RuleDue({ value, french }: { value: string; french: boolean }) {
 
 function RuleInventory({
   french,
+  source,
+  setSource,
+  refreshRequired,
   onSelect,
   onReset,
 }: {
   french: boolean;
+  source: string;
+  setSource: (source: string) => void;
+  refreshRequired: boolean;
   onSelect: (id: string) => void;
   onReset: () => void;
 }) {
-  const [source, setSource] = useState("");
+  const sourceInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (refreshRequired) sourceInput.current?.focus();
+  }, [refreshRequired]);
   const [previous, setPrevious] = useState<readonly (Anchor | null)[]>([]);
   const valid = demoSourceIdPattern.test(source) && !/\s/u.test(source);
   const { request, setRequest, current } = useDemoMonitoringPreview<
@@ -203,6 +212,7 @@ function RuleInventory({
         <label>
           {french ? "Identifiant de la source" : "Source ID"}{" "}
           <input
+            ref={sourceInput}
             value={source}
             maxLength={40}
             autoComplete="off"
@@ -220,6 +230,13 @@ function RuleInventory({
         </button>
       </form>
       <div role="status">
+        {refreshRequired && !request && (
+          <p>
+            {french
+              ? "La liste précédente a été masquée. Affiche de nouveau les règles pour vérifier l’accès."
+              : "The previous list was hidden. Show the rules again to verify access."}
+          </p>
+        )}
         {request && !current && (french ? "Lecture en cours…" : "Reading…")}
         {current && (list === null || list?.state === "unavailable") && (
           <p>
@@ -284,23 +301,45 @@ function RuleInventory({
   );
 }
 
+type ReviewRequest = { ruleId: string };
+
 export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
   const [id, setId] = useState("");
-  const { request, setRequest, current } = useDemoMonitoringPreview(
-    demoMonitoringRuleReviewPath,
-    readReview,
+  const [source, setSource] = useState("");
+  const [inventoryRevision, setInventoryRevision] = useState(0);
+  const fromInventory = useRef<ReviewRequest | undefined>(undefined);
+  const onReviewSettled = useCallback(
+    (completed: ReviewRequest, value: Review | null) => {
+      if (completed !== fromInventory.current || value?.state === "suspended")
+        return;
+      fromInventory.current = undefined;
+      setId("");
+      setInventoryRevision((value) => value + 1);
+    },
+    [],
   );
+  const { request, setRequest, current } = useDemoMonitoringPreview<
+    ReviewRequest,
+    Review
+  >(demoMonitoringRuleReviewPath, readReview, onReviewSettled);
   const result = current?.result;
   const valid = isRuleId(id);
   return (
     <>
       <RuleInventory
+        key={inventoryRevision}
         french={french}
+        source={source}
+        setSource={setSource}
+        refreshRequired={inventoryRevision > 0}
         onSelect={(ruleId) => {
+          const selected = { ruleId };
+          fromInventory.current = selected;
           setId(ruleId);
-          setRequest({ ruleId });
+          setRequest(selected);
         }}
         onReset={() => {
+          fromInventory.current = undefined;
           setId("");
           setRequest(undefined);
         }}
@@ -320,7 +359,12 @@ export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid) setRequest({ ruleId: id });
+            if (valid) {
+              const selected = { ruleId: id };
+              if (fromInventory.current?.ruleId === id)
+                fromInventory.current = selected;
+              setRequest(selected);
+            }
           }}
         >
           <label>
@@ -331,6 +375,7 @@ export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => {
+                fromInventory.current = undefined;
                 setRequest(undefined);
                 setId(event.target.value);
               }}
