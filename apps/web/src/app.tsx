@@ -26,6 +26,7 @@ import { DemoMissingMediaPanel } from "./demo-missing-films-panel";
 import { DemoArrSourceDiagnosticsPanel } from "./demo-arr-source-diagnostics-panel";
 import { DemoHealthPanel } from "./demo-health-panel";
 import { DemoInstallationDiagnosticsPanel } from "./demo-installation-diagnostics-panel";
+import { DemoMonitoringRuleReview } from "./demo-monitoring-rule-review";
 import { DemoMonitoringHistoryPanel } from "./demo-monitoring-history";
 import { DemoMonitoringPanel } from "./demo-monitoring-panel";
 import { DemoWorksPanel } from "./demo-works-panel";
@@ -152,6 +153,7 @@ export function App({
   radarrFixture = false,
   libraryFixture = false,
   monitoringSimulationFixture = false,
+  monitoringRuleReviewFixture = false,
   healthFixture = false,
   arrSourceDiagnosticsFixture = false,
   calendarFixture = false,
@@ -166,6 +168,7 @@ export function App({
   radarrFixture?: boolean;
   libraryFixture?: boolean;
   monitoringSimulationFixture?: boolean;
+  monitoringRuleReviewFixture?: boolean;
   healthFixture?: boolean;
   arrSourceDiagnosticsFixture?: boolean;
   calendarFixture?: boolean;
@@ -470,6 +473,9 @@ export function App({
                 </div>
               </div>
             </>
+          )}
+          {page === "overview" && monitoringRuleReviewFixture && (
+            <DemoMonitoringRuleReview french={locale === "fr"} />
           )}
           {page === "queue" && (
             <Panel title={t("imports")} note={t("noDownloads")}>

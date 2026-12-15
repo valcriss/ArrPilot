@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -225,4 +225,101 @@ test("an unrepresentable expiration does not open a local setup window", async (
   } finally {
     await lease.release();
   }
+});
+
+test("leases redacted evidence to the exact active owner with a current grant", async (t) => {
+  const dir = await realpath(
+    await mkdtemp(join(tmpdir(), "monitoring-owner-")),
+  );
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "fixture.sqlite");
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const fixture = new DatabaseSync(file);
+  t.after(() => fixture.close());
+  fixture.exec(`
+    INSERT INTO user_accounts VALUES
+      ('owner', 'owner@example.invalid', 1, 'user', CURRENT_TIMESTAMP),
+      ('outsider', 'outsider@example.invalid', 1, 'administrator', CURRENT_TIMESTAMP);
+    INSERT INTO arr_instances VALUES ('private-source', 'sonarr', 'Private label', 0);
+    INSERT INTO arr_instance_grants VALUES
+      ('owner', 'private-source', 'read'),
+      ('outsider', 'private-source', 'write');
+    INSERT INTO monitoring_rule_intents VALUES
+      ('selected', 'owner', 'private-source', 123, 0, 1, 2000, 'suspended', 'restored'),
+      ('planned', 'owner', 'private-source', 456, 0, 1, 3000, 'scheduled', NULL);
+  `);
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified", JSON.stringify(lease));
+  t.after(() => lease.release());
+  const untouched = fixture
+    .prepare("SELECT * FROM monitoring_rule_intents ORDER BY id")
+    .all();
+  const unavailable = { state: "not-visible" };
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule(
+      "owner",
+      "selected",
+      "different-source",
+    ),
+    unavailable,
+  );
+  assert.equal(
+    (
+      await lease.readPrivateMonitoringRule(
+        "owner",
+        "selected",
+        "private-source",
+      )
+    ).state,
+    "suspended",
+  );
+
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule("outsider", "selected"),
+    unavailable,
+  );
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule("owner", "missing"),
+    unavailable,
+  );
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule("owner", "planned"),
+    unavailable,
+  );
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule("owner", "selected\n"),
+    unavailable,
+  );
+  assert.deepEqual(await lease.readPrivateMonitoringRule("owner", "selected"), {
+    state: "suspended",
+    reason: "restored",
+    dueAt: "1970-01-01T00:00:02.000Z",
+    initialMonitored: false,
+    desiredMonitored: true,
+    source: "disabled",
+    access: "read-only-recorded",
+    externalState: "not-checked",
+  });
+  fixture.exec("UPDATE user_accounts SET is_active = 0 WHERE id = 'owner'");
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule("owner", "selected"),
+    unavailable,
+  );
+  fixture.exec(`
+    UPDATE user_accounts SET is_active = 1 WHERE id = 'owner';
+    DELETE FROM arr_instance_grants WHERE user_id = 'owner';
+  `);
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule("owner", "selected"),
+    unavailable,
+  );
+  assert.deepEqual(
+    fixture.prepare("SELECT * FROM monitoring_rule_intents ORDER BY id").all(),
+    untouched,
+  );
+  await lease.release();
+  assert.deepEqual(await lease.readPrivateMonitoringRule("owner", "selected"), {
+    state: "unavailable",
+  });
 });

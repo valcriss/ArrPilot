@@ -15,6 +15,8 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { createPrivateMcpMonitoringReview } from "../dist/application/private-monitoring-review.js";
+import { createLocalMcpOAuthReadBinding } from "../dist/application/local-mcp-oauth-account-library.js";
 import { createLocalMcpOAuthCatalogue } from "../dist/http/local-mcp-oauth-catalogue.js";
 import {
   createLocalMcpPrivateArrAddition,
@@ -742,6 +744,10 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       return createLocalMcpOAuthCatalogue({
         resourceOrigin,
         issuer,
+        readPrivateMonitoringRule: createPrivateMcpMonitoringReview(
+          createLocalMcpOAuthReadBinding(readers.oauth),
+          lease.readPrivateMonitoringRule,
+        ),
         readPrivateSource: createLocalMcpPrivateArrRead(readers),
         privateAddition: createLocalMcpPrivateArrAddition(
           readers,
@@ -788,6 +794,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       cancelBrowser: async () => undefined,
     },
     privateSourceSetup: true,
+    readPrivateMonitoringRule: lease.readPrivateMonitoringRule,
     oauthConsent: pending,
     oauthGrants: consents,
     drafts: {
@@ -910,6 +917,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   };
   const mcp = await connectClient([draft.id]);
   const name = "read_private_arr_fixture_catalogue";
+  const ruleTool = "review_local_suspended_monitoring_rule";
   const optionsTool = "list_private_arr_fixture_addition_options";
   const previewTool = "preview_private_arr_fixture_addition";
   const lookupTool = "search_private_arr_fixture_catalogue";
@@ -929,6 +937,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.deepEqual(
     tools.tools.map((tool) => tool.name),
     [
+      ruleTool,
       name,
       rehearseTitleBatchTool,
       titleBatchTool,
@@ -957,6 +966,67 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   );
   const readMcp = (source = draft.id) =>
     mcp.callTool({ name, arguments: { source } });
+
+  const ruleReviewPath = "/api/v1/demo/library/monitoring-rule-review";
+  const ruleId = "fixture-restored-rule";
+  const otherRuleId = "fixture-other-owner-rule";
+  f.withDb((db) => {
+    db.prepare(
+      "INSERT INTO user_accounts VALUES ('private-second-rule-owner', 'second-rule@example.invalid', 1, 'user', CURRENT_TIMESTAMP)",
+    ).run();
+    const add = db.prepare(
+      "INSERT INTO monitoring_rule_intents VALUES (?, ?, ?, 123, 0, 1, 2000, 'suspended', 'restored')",
+    );
+    add.run(ruleId, f.adminId, draft.id);
+    add.run(otherRuleId, "private-second-rule-owner", draft.id);
+  });
+  const readStoredRules = () =>
+    f.withDb((db) =>
+      db.prepare("SELECT * FROM monitoring_rule_intents ORDER BY id").all(),
+    );
+  const storedRulesBefore = readStoredRules();
+  const reviewWeb = async (id, authenticated = true) => {
+    const response = await globalThis.fetch(origin + ruleReviewPath, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/json",
+        ...(authenticated ? { Cookie: cookie } : {}),
+      },
+      body: JSON.stringify({ ruleId: id }),
+    });
+    if (!authenticated) return response.status;
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const reviewMcp = async (id, source = draft.id) =>
+    (await mcp.callTool({ name: ruleTool, arguments: { ruleId: id, source } }))
+      .structuredContent;
+  const hidden = { state: "not-visible" };
+  assert.equal(await reviewWeb(ruleId, false), 401);
+  const localRule = await reviewWeb(ruleId);
+  assert.deepEqual(localRule, {
+    state: "suspended",
+    reason: "restored",
+    dueAt: "1970-01-01T00:00:02.000Z",
+    initialMonitored: false,
+    desiredMonitored: true,
+    source: "disabled",
+    access: "read-only-recorded",
+    externalState: "not-checked",
+  });
+  assert.deepEqual(await reviewMcp(ruleId), localRule);
+  assert.deepEqual(await reviewMcp(ruleId, second.id), hidden);
+  for (const id of [otherRuleId, "fixture-absent-rule"]) {
+    assert.deepEqual(await reviewWeb(id), hidden);
+    assert.deepEqual(await reviewMcp(id), hidden);
+  }
+  ungrant(draft.id);
+  assert.deepEqual(await reviewWeb(ruleId), hidden);
+  assert.deepEqual(await reviewMcp(ruleId), hidden);
+  grant(draft.id);
+  assert.deepEqual(readStoredRules(), storedRulesBefore);
+  assert.deepEqual(hits, [], "the rule review does not contact the vendor");
 
   assert.equal((await readMcp(second.id)).isError, true);
   assert.deepEqual(hits, []);

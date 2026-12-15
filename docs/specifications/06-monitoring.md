@@ -52,3 +52,12 @@ L’aperçu groupé de la démo accepte jusqu’à 20 copies exactes sélectionn
 Le même panier peut mélanger des films Radarr et des séries Sonarr fictives. On peut le former en passant d’un catalogue à l’autre, puis retirer une ligne ou toute une source autorisée. Un aperçu relit les droits et identités exactes, distingue les conflits et ne réutilise pas les résultats précédents si le panier ou la cible change. Pour un film, la présence du fichier est une observation qui ne change pas dans la simulation ; les compteurs d’épisodes ne concernent que les séries. L’outil série reste compatible.
 
 Le journal de démonstration expose uniquement des changements fictifs prédéfinis, filtrés par droit courant, avec acteur, canal, date UTC, copie et drapeaux avant/après. Une ligne exacte peut faire l’objet d’un aperçu de restauration du drapeau antérieur, avant l’expiration de 30 jours à l’horloge de démonstration. La preuve courante doit correspondre à la copie et à l’état après le changement ; une opération plus récente, même sans écart de drapeau, bloque l’aperçu. Une lecture indisponible ne prouve rien, et une ligne inaccessible est traitée comme inconnue. Aucun événement n’est écrit, aucune annulation ni aucun effet sur les téléchargements n’est exécuté.
+
+Dans le banc privé de recette, l’examen d’une règle suspendue est consultatif.
+Le Web exige une session et le MCP un jeton de lecture avec consentement
+courant pour la source exacte. Les deux vérifient le propriétaire et le droit
+local courant. Une règle absente, celle d’un autre compte et celle dont le
+droit a été retiré ont la même réponse. Une source désactivée peut être
+signalée au propriétaire qui dispose encore d’un droit local et, en MCP,
+du consentement correspondant. L’examen ne vérifie pas Arr, ne déclare
+jamais la reprise possible et ne modifie ni la règle ni la source.
