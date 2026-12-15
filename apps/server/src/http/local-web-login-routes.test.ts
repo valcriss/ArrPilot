@@ -40,6 +40,9 @@ test("fixture routes gate page and data, validate origin and promote credentials
       eventIds: ["mh-rehearsal"],
     })),
     undo: vi.fn(async () => ({ state: "unavailable" }) as const),
+    undoBatch: vi.fn(async () => ({
+      rows: [{ state: "unavailable" as const }],
+    })),
   };
   let handle: ReturnType<typeof createLocalWebLoginRoutes>;
   const server = createServer(

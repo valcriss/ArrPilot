@@ -51,6 +51,8 @@ import {
 import {
   demoMonitoringHistoryOutput,
   demoMonitoringSimulationInput,
+  demoMonitoringSimulationUndoBatchInput,
+  demoMonitoringSimulationUndoBatchOutput,
   demoMonitoringSimulationReceipt,
   demoMonitoringSimulationUndoOutput,
   demoMonitoringUndoInput,
@@ -1190,6 +1192,11 @@ export function createDemoSeriesMcpHandler(
       ) => Promise<DemoMonitoringSimulationReceipt | null>;
       read: () => Promise<DemoMonitoringHistory | null>;
       undo: (eventId: string) => Promise<DemoMonitoringSimulationUndo | null>;
+      undoBatch?: (
+        eventIds: readonly string[],
+      ) => Promise<z.infer<
+        typeof demoMonitoringSimulationUndoBatchOutput
+      > | null>;
     };
     readMonitoringHistory?: () => Promise<DemoMonitoringHistory | null>;
     readMonitoringUndo?: (
@@ -1507,6 +1514,23 @@ export function createDemoSeriesMcpHandler(
         },
         async ({ eventId }) => simulationResult(await simulation.undo(eventId)),
       );
+      const undoBatch = simulation.undoBatch;
+      if (undoBatch)
+        server.registerTool(
+          "preview_demo_monitoring_simulation_undo_batch",
+          {
+            description:
+              "Explain which of up to eight selected private fictional entries can be previewed. One current account-scoped observation. Ordered redacted rows; no external effects or changes.",
+            inputSchema: demoMonitoringSimulationUndoBatchInput,
+            outputSchema: demoMonitoringSimulationUndoBatchOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async ({ eventIds }) => simulationResult(await undoBatch(eventIds)),
+        );
     }
     const readMonitoringHistory = fixtureCapabilities?.readMonitoringHistory;
     if (readMonitoringHistory) {

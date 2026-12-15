@@ -257,3 +257,16 @@ arguments après une réponse perdue. Sans ce champ, les demandes sont
 distinctes. Le reçu reste propre au compte et au canal ; si son contenu,
 les droits, l’observation ou le délai ne correspondent plus, rien n’est
 réenregistré. Aucun service externe n’est appelé.
+
+### Prévisualiser l’annulation de plusieurs simulations
+
+Dans le journal privé de recette, sélectionner jusqu’à huit entrées, puis
+prévisualiser la sélection. Chaque ligne indique si l’inversion hypothétique
+peut être affichée, si le délai de 30 jours est dépassé, si une simulation plus
+récente existe ou si le suivi observé ne correspond plus. Une entrée absente,
+non vérifiable ou qui n’est plus accessible ne donne aucun détail.
+
+L’outil MCP de recette `preview_demo_monitoring_simulation_undo_batch` accepte
+les mêmes identifiants distincts et rend une ligne par position demandée.
+Le groupe est comparé à un seul instantané autorisé. Aucun appel à Arr, aucune
+écriture dans le journal et aucune annulation réelle ne sont effectués.

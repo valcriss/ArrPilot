@@ -292,3 +292,107 @@ test("rolls back simulated history if the receipt cannot be written", async () =
     db.close();
   }
 });
+
+test("previews only selected undo rows from one fresh scoped read without exposing unavailable entries", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    let date = "2026-11-30T12:00:00.000Z";
+    let reads = 0;
+    let revoked = false;
+    const movies = [film, { ...film, id: 22 }, { ...film, id: 23 }];
+    let live = movies;
+    const store = createSqliteDemoMonitoringSimulationStore(db);
+    const journal = createDemoMonitoringSimulationJournal({
+      store,
+      observationFor: async () => {
+        reads++;
+        return {
+          library: {
+            sources: revoked
+              ? []
+              : [
+                  {
+                    id: "radarr-main",
+                    kind: "radarr",
+                    status: "available",
+                    library: { movies: live },
+                  },
+                ],
+          },
+          copies: revoked
+            ? []
+            : live.map((media) => ({
+                source: "radarr-main",
+                kind: "radarr",
+                media,
+              })),
+        };
+      },
+      now: () => date,
+    });
+    async function append(movieId: number, owner = "active") {
+      const row = await journal.record(owner, "web", {
+        ...request,
+        items: [{ ...request.items[0], movieId }],
+      });
+      if (row?.state !== "recorded" || !row.eventIds[0])
+        throw Error("Missing test event");
+      return row.eventIds[0];
+    }
+    const expired = await append(23);
+    date = "2026-12-30T12:00:00.000Z";
+    const superseded = await append(21);
+    const changed = await append(22);
+    const ready = await append(21);
+    const otherOwner = await append(21, "other");
+    live = [movies[0]!, { ...movies[1]!, monitored: true }, movies[2]!];
+    const before = store.read("active");
+    const selection = [
+      ready,
+      changed,
+      superseded,
+      otherOwner,
+      expired,
+      "mh-missing",
+    ];
+    reads = 0;
+    expect(await journal.undoBatch("active", selection)).toEqual({
+      rows: [
+        {
+          state: "preview",
+          simulatedFrom: true,
+          simulatedTo: false,
+          observedMonitored: false,
+        },
+        { state: "observed-change" },
+        { state: "superseded" },
+        { state: "unavailable" },
+        { state: "expired" },
+        { state: "unavailable" },
+      ],
+    });
+    expect(reads).toBe(1);
+    expect(await journal.undoBatch("active", [ready, ready])).toBeNull();
+    expect(await journal.undoBatch("active", [ready + "\n"])).toBeNull();
+    expect(
+      await journal.undoBatch(
+        "active",
+        Array.from({ length: 9 }, (_, i) => "mh-test-" + i),
+      ),
+    ).toBeNull();
+    expect(reads).toBe(1);
+    expect(await journal.undo("active", changed)).toEqual({
+      state: "conflict",
+    });
+    expect(await journal.undo("active", superseded)).toEqual({
+      state: "conflict",
+    });
+    revoked = true;
+    expect(await journal.undoBatch("active", selection)).toEqual({
+      rows: selection.map(() => ({ state: "unavailable" })),
+    });
+    expect(store.read("active")).toEqual(before);
+  } finally {
+    db.close();
+  }
+});

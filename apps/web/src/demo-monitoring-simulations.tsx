@@ -1,6 +1,11 @@
 import {
   demoMonitoringSimulationPath,
   demoMonitoringSimulationUndoPath,
+  demoMonitoringSimulationUndoBatchPath,
+  maxDemoMonitoringUndoBatch,
+  type DemoMonitoringUndoBatchRequest,
+  type DemoMonitoringUndoBatchResult,
+  type DemoMonitoringUndoBatchRow,
   readDemoMonitoringHistory,
   type DemoMonitoringHistory,
   type DemoMonitoringUndoRequest,
@@ -47,6 +52,42 @@ function readPreview(value: unknown): Preview | null {
   };
 }
 
+function readBatch(
+  value: unknown,
+  request: DemoMonitoringUndoBatchRequest,
+): DemoMonitoringUndoBatchResult | null {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("rows" in value) ||
+    !Array.isArray(value.rows) ||
+    value.rows.length !== request.eventIds.length
+  )
+    return null;
+  const rows: DemoMonitoringUndoBatchRow[] = [];
+  for (const raw of value.rows as unknown[]) {
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "state" in raw &&
+      (raw.state === "superseded" || raw.state === "observed-change") &&
+      Object.keys(raw).length === 1
+    ) {
+      rows.push({ state: raw.state });
+      continue;
+    }
+    const row = readPreview(raw);
+    if (!row || row.state === "conflict") return null;
+    if (row.state === "unavailable" || row.state === "expired") {
+      rows.push({ state: row.state });
+      continue;
+    }
+    if (row.state !== "preview") return null;
+    rows.push(row);
+  }
+  return { rows };
+}
+
 export function DemoMonitoringSimulations({ t }: { t: Copy }) {
   const [open, setOpen] = useState(false);
   return (
@@ -70,6 +111,22 @@ function SimulationJournal({ t }: { t: Copy }) {
     DemoMonitoringUndoRequest,
     Preview
   >(demoMonitoringSimulationUndoPath, readPreview);
+  const [picked, setPicked] = useState<readonly string[]>([]);
+  const batch = useDemoMonitoringPreview<
+    DemoMonitoringUndoBatchRequest,
+    DemoMonitoringUndoBatchResult
+  >(demoMonitoringSimulationUndoBatchPath, readBatch);
+  function toggle(id: string) {
+    setRequest(undefined);
+    batch.setRequest(undefined);
+    setPicked((ids) =>
+      ids.includes(id)
+        ? ids.filter((entry) => entry !== id)
+        : ids.length < maxDemoMonitoringUndoBatch
+          ? [...ids, id]
+          : ids,
+    );
+  }
   useEffect(() => {
     const controller = new AbortController();
     function settle(history: DemoMonitoringHistory | null) {
@@ -107,6 +164,8 @@ function SimulationJournal({ t }: { t: Copy }) {
         type="button"
         onClick={() => {
           setRequest(undefined);
+          batch.setRequest(undefined);
+          setPicked([]);
           setRevision((value) => value + 1);
         }}
       >
@@ -119,45 +178,103 @@ function SimulationJournal({ t }: { t: Copy }) {
       ) : history.events.length === 0 ? (
         <p>{t("demoMonitoringJournalEmpty")}</p>
       ) : (
-        <ol>
-          {history.events.map((event) => (
-            <li key={event.id}>
-              <strong>{t("demoMonitoringJournalIdentity", event)}</strong>
-              <p>
-                {event.channel.toUpperCase()} ·{" "}
-                <time dateTime={event.changedAt}>{event.changedAt}</time>
-              </p>
-              <p>
-                {t("demoSimulationBefore", { title: status(event.before) })} ·{" "}
-                {t("demoSimulationAfter", { title: status(event.after) })}
-              </p>
-              <button
-                type="button"
-                onClick={() => setRequest({ eventId: event.id })}
-              >
-                {t("demoMonitoringJournalPreview")}
-              </button>
-              {request?.eventId === event.id && (
-                <p role="status">
-                  {current === undefined
-                    ? t("demoSeriesBatchLoading")
-                    : current.result?.state === "preview" &&
-                        current.result.simulatedFrom === event.after &&
-                        current.result.simulatedTo === event.before
-                      ? t("demoSimulationUndo", {
-                          title: status(current.result.simulatedFrom),
-                          source: status(current.result.simulatedTo),
-                        })
-                      : current.result?.state === "expired"
-                        ? t("demoMonitoringJournalExpired")
-                        : current.result?.state === "conflict"
-                          ? t("demoMonitoringJournalConflict")
-                          : fallback}
-                </p>
-              )}
-            </li>
-          ))}
-        </ol>
+        <>
+          <button
+            type="button"
+            disabled={
+              !picked.length ||
+              (batch.request !== undefined && batch.current === undefined)
+            }
+            onClick={() => {
+              setRequest(undefined);
+              batch.setRequest({ eventIds: picked });
+            }}
+          >
+            {t("demoMonitoringUndoBatchPreview")}
+          </button>
+          {batch.request && !batch.current && (
+            <p role="status">{t("demoSeriesBatchLoading")}</p>
+          )}
+          {batch.current?.result === null && <p role="status">{fallback}</p>}
+          <ol>
+            {history.events.map((event) => {
+              const index = batch.request?.eventIds.indexOf(event.id) ?? -1;
+              const row = batch.current?.result?.rows[index];
+              if (row?.state === "unavailable")
+                return (
+                  <li key={event.id}>
+                    <p role="status">{t("demoMonitoringUndoBatchHidden")}</p>
+                  </li>
+                );
+              return (
+                <li key={event.id}>
+                  <strong>{t("demoMonitoringJournalIdentity", event)}</strong>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(event.id)}
+                      disabled={
+                        !picked.includes(event.id) &&
+                        picked.length >= maxDemoMonitoringUndoBatch
+                      }
+                      onChange={() => toggle(event.id)}
+                    />
+                    {t("demoMonitoringUndoBatchSelect", { title: event.title })}
+                  </label>
+                  <p>
+                    {event.channel.toUpperCase()} ·{" "}
+                    <time dateTime={event.changedAt}>{event.changedAt}</time>
+                  </p>
+                  <p>
+                    {t("demoSimulationBefore", { title: status(event.before) })}{" "}
+                    · {t("demoSimulationAfter", { title: status(event.after) })}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      batch.setRequest(undefined);
+                      setRequest({ eventId: event.id });
+                    }}
+                  >
+                    {t("demoMonitoringJournalPreview")}
+                  </button>
+                  {request?.eventId === event.id && (
+                    <p role="status">
+                      {current === undefined
+                        ? t("demoSeriesBatchLoading")
+                        : current.result?.state === "preview" &&
+                            current.result.simulatedFrom === event.after &&
+                            current.result.simulatedTo === event.before
+                          ? t("demoSimulationUndo", {
+                              title: status(current.result.simulatedFrom),
+                              source: status(current.result.simulatedTo),
+                            })
+                          : current.result?.state === "expired"
+                            ? t("demoMonitoringJournalExpired")
+                            : current.result?.state === "conflict"
+                              ? t("demoMonitoringJournalConflict")
+                              : fallback}
+                    </p>
+                  )}
+                  {row && (
+                    <p role="status">
+                      {row.state === "preview"
+                        ? t("demoSimulationUndo", {
+                            title: status(row.simulatedFrom),
+                            source: status(row.simulatedTo),
+                          })
+                        : row.state === "expired"
+                          ? t("demoMonitoringJournalExpired")
+                          : row.state === "superseded"
+                            ? t("demoMonitoringUndoBatchSuperseded")
+                            : t("demoMonitoringUndoBatchChanged")}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </>
       )}
     </section>
   );

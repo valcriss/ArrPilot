@@ -380,6 +380,66 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
       ).json(),
     ).toEqual(preview);
 
+    const batchUndoPath = base + "/monitoring-simulation-undo-batch-preview";
+    const toolBatchUndo = "preview_demo_monitoring_simulation_undo_batch";
+    const newer = await mcp("record_demo_monitoring_simulation", {
+      ...change,
+      confirmed: true,
+    });
+    expect(newer.state).toBe("recorded");
+    const newerId = newer.eventIds[0];
+    const requestBatch = { eventIds: [newerId, id, "mh-missing"] };
+    const expectedBatch = {
+      rows: [preview, { state: "superseded" }, { state: "unavailable" }],
+    };
+    expect(await mcp(toolBatchUndo, requestBatch)).toEqual(expectedBatch);
+    expect(
+      await (
+        await page.request.post(batchUndoPath, {
+          headers: header,
+          data: requestBatch,
+        })
+      ).json(),
+    ).toEqual(expectedBatch);
+    expect(
+      (
+        await page.request.post(batchUndoPath, {
+          headers: header,
+          data: { eventIds: [id, id] },
+        })
+      ).status(),
+    ).toBe(400);
+    expect(
+      (
+        await page.request.post(batchUndoPath, {
+          headers: { Origin: "http://localhost:331" },
+          data: requestBatch,
+        })
+      ).status(),
+    ).toBe(403);
+    await journal.getByRole("button", { name: /Actualiser/ }).click();
+    const selections = journal.getByRole("checkbox", {
+      name: "Sélectionner Latitude Zéro",
+    });
+    await expect(selections).toHaveCount(2);
+    await selections.nth(0).check();
+    await selections.nth(1).check();
+    await journal
+      .getByRole("button", { name: "Prévisualiser la sélection (8 maximum)" })
+      .click();
+    await expect(journal).toContainText(
+      "Une simulation plus récente existe pour cet élément.",
+    );
+    await expect(journal).toContainText("Le suivi réel reste inchangé.");
+    await selections.nth(1).uncheck();
+    await expect(journal).not.toContainText(
+      "Une simulation plus récente existe pour cet élément.",
+    );
+    const historyAfterBatch = await (await page.request.get(path)).json();
+    expect(historyAfterBatch.events.map((event) => event.id)).toEqual([
+      newerId,
+      id,
+    ]);
     const otherToken = demo.fixtureObserver.mcpToken;
     expect(
       (await mcp("get_demo_monitoring_simulations", {}, otherToken)).events,
@@ -451,7 +511,7 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
       ),
     ).toEqual({ state: "unavailable" });
     expect((await (await page.request.get(path)).json()).events).toEqual(
-      state.events,
+      historyAfterBatch.events,
     );
   } finally {
     await observerContext?.close();

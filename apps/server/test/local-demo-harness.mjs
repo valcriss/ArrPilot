@@ -2337,6 +2337,8 @@ async function serveFixture({
                     read: () => monitoringSimulations.read(userId),
                     undo: (eventId) =>
                       monitoringSimulations.undo(userId, eventId),
+                    undoBatch: (eventIds) =>
+                      monitoringSimulations.undoBatch(userId, eventIds),
                   },
                 }
               : {}),
