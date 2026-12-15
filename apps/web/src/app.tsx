@@ -156,6 +156,7 @@ export function App({
   monitoringRuleReviewFixture = false,
   healthFixture = false,
   arrSourceDiagnosticsFixture = false,
+  isolatedReleaseComparisonFixture = false,
   calendarFixture = false,
   missingFilmsFixture = false,
   missingEpisodesFixture = false,
@@ -171,6 +172,7 @@ export function App({
   monitoringRuleReviewFixture?: boolean;
   healthFixture?: boolean;
   arrSourceDiagnosticsFixture?: boolean;
+  isolatedReleaseComparisonFixture?: boolean;
   calendarFixture?: boolean;
   missingFilmsFixture?: boolean;
   missingEpisodesFixture?: boolean;
@@ -555,12 +557,18 @@ export function App({
                 <DemoMovieSearchPanel t={t} />
               )}
               {missingFilmsFixture && fixtureMoviesPage && (
-                <DemoMissingMediaPanel key="missing-films" view="films" t={t} />
+                <DemoMissingMediaPanel
+                  key="missing-films"
+                  view="films"
+                  t={t}
+                  compareReleases={isolatedReleaseComparisonFixture}
+                />
               )}
               {missingEpisodesFixture && fixtureSeriesPage && (
                 <DemoMissingMediaPanel
                   key={episodeShortcut?.revision ?? "missing-episodes"}
                   initialSeries={episodeShortcut?.selection}
+                  compareReleases={isolatedReleaseComparisonFixture}
                   view="episodes"
                   t={t}
                 />

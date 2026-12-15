@@ -920,3 +920,20 @@ select {
   display: block;
   max-inline-size: 100%;
 }
+
+.demo-isolated-release-dialog {
+  box-sizing: border-box;
+  inline-size: min(42rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: clamp(0.75rem, 3vw, 1.5rem);
+  color: CanvasText;
+  background: Canvas;
+}
+
+.demo-isolated-release-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}

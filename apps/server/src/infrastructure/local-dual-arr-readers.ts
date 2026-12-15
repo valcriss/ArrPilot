@@ -1,5 +1,7 @@
 import {
+  isolatedReleaseLookup,
   isolatedReleaseTarget,
+  type IsolatedReleaseLookup,
   type IsolatedReleaseTarget,
 } from "../application/isolated-arr-release-projection.js";
 import { requireLocalArrProbe } from "../application/local-arr-source-diagnostics.js";
@@ -104,16 +106,16 @@ export function createLocalDualArrReaders({
   };
 
   async function readReleases(
-    target: IsolatedReleaseTarget,
+    target: IsolatedReleaseLookup,
     permit: LocalDualArrAdmission,
   ) {
-    const selected = isolatedReleaseTarget.parse(target);
+    const selected = isolatedReleaseLookup.parse(target);
     const isEpisode = selected.kind === "episode";
     const source = isEpisode ? sonarr : radarr;
     const probe = isEpisode ? sonarrProbe : radarrProbe;
     const version = isEpisode ? sonarrVersion : radarrVersion;
     const unavailable = () => new Error("Isolated release target unavailable");
-    async function requireIdentity() {
+    async function requireIdentity(): Promise<IsolatedReleaseTarget> {
       await requirePermission(permit);
       if (selected.kind === "episode") {
         const { series } = await readSeries(permit.signal);
@@ -125,35 +127,53 @@ export function createLocalDualArrReaders({
           (value) => projectDemoSonarrEpisodes(selected.seriesId, value),
           sonarr,
         )(permit.signal);
+        const hit = episodes.find(
+          ({ season, episode }) =>
+            season === selected.seasonNumber &&
+            episode === selected.episodeNumber,
+        );
         if (
-          !episodes.some(
-            ({ nativeId, season, episode }) =>
-              nativeId === selected.episodeId &&
-              season === selected.seasonNumber &&
-              episode === selected.episodeNumber,
-          )
+          !hit ||
+          (selected.episodeId !== undefined &&
+            selected.episodeId !== hit.nativeId)
         )
           throw unavailable();
-      } else {
-        const { copies } = await readFilms(permit.signal);
-        if (
-          !copies.some(
-            ({ media, canonicalId }) =>
-              media.id === selected.movieId && canonicalId === selected.tmdbId,
-          )
-        )
-          throw unavailable();
+        await requirePermission(permit);
+        return isolatedReleaseTarget.parse({
+          ...selected,
+          episodeId: hit.nativeId,
+        });
       }
+      const { copies } = await readFilms(permit.signal);
+      const matches = copies.filter(
+        ({ media }) => media.id === selected.movieId,
+      );
+      const found = matches[0]?.canonicalId;
+      if (
+        matches.length !== 1 ||
+        found === undefined ||
+        (selected.tmdbId !== undefined && selected.tmdbId !== found)
+      )
+        throw unavailable();
       await requirePermission(permit);
+      return isolatedReleaseTarget.parse({ ...selected, tmdbId: found });
     }
     await requireVersion(permit, probe, version);
-    await requireIdentity();
+    const exact = await requireIdentity();
     const result = await createLocalArrReleaseFixture(
-      selected,
+      exact,
       source,
     )(permit.signal);
     await requireVersion(permit, probe, version);
-    await requireIdentity();
+    const latest = await requireIdentity();
+    // Assert a second observation of the same native/canonical identity even
+    // when the initial caller provided only the visible row coordinates.
+    if (
+      exact.kind === "episode"
+        ? latest.kind !== "episode" || latest.episodeId !== exact.episodeId
+        : latest.kind !== "film" || latest.tmdbId !== exact.tmdbId
+    )
+      throw unavailable();
     return result;
   }
 

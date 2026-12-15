@@ -166,6 +166,29 @@ test("the browser and local MCP explain both isolated catalogues", async ({
       .getByRole("row")
       .filter({ hasText: "Série fictive" });
     await expect(episode).toContainText("sonarr-main");
+    const openEpisode = episode.getByRole("button", {
+      name: "Comparer les résultats",
+    });
+    await openEpisode.click();
+    const episodeDialog = page.getByRole("dialog", {
+      name: "Comparaison : Série fictive · S01E01",
+    });
+    await expect(episodeDialog).toBeVisible();
+    await expect(
+      episodeDialog.getByText("Résultats partiels. Lignes non vérifiées : 1."),
+    ).toBeVisible();
+    await expect(
+      episodeDialog.getByText("Rang 1 · Épisode exact"),
+    ).toBeVisible();
+    await expect(episodeDialog.getByText("Rang 2 · Pack")).toBeVisible();
+    await expect(episodeDialog.getByText("Rejeté par la source")).toBeVisible();
+    await expect(episodeDialog.getByRole("link")).toHaveCount(0);
+    await episodeDialog
+      .getByRole("button", { name: "Fermer la comparaison" })
+      .click();
+    await expect(episodeDialog).toHaveCount(0);
+    await expect(openEpisode).toBeFocused();
+
     const episodes = await compare(
       "/missing-episodes",
       "list_demo_missing_episodes",
@@ -190,6 +213,29 @@ test("the browser and local MCP explain both isolated catalogues", async ({
       .getByRole("row")
       .filter({ hasText: "Film fictif" });
     await expect(film).toContainText("Seuil atteint, aucun fichier déclaré");
+    const openFilm = film.getByRole("button", {
+      name: "Comparer les résultats",
+    });
+    await openFilm.click();
+    const filmDialog = page.getByRole("dialog", {
+      name: "Comparaison : Film fictif",
+    });
+    await expect(filmDialog.getByText("Rang 1 · Film exact")).toBeVisible();
+    await filmDialog.press("Escape");
+    await expect(filmDialog).toHaveCount(0);
+    await page.route(libraryPath + comparison, (route) =>
+      route.fulfill({ json: { status: "unavailable" } }),
+    );
+    await openFilm.click();
+    await expect(filmDialog.getByRole("alert")).toContainText(
+      "Aucun ancien résultat affiché.",
+    );
+    await expect(filmDialog.getByText("Rang 1 · Film exact")).toHaveCount(0);
+    await filmDialog
+      .getByRole("button", { name: "Fermer la comparaison" })
+      .click();
+    await page.unroute(libraryPath + comparison);
+
     const films = await compare("/missing-films", "list_demo_missing_films");
     expect(films.rows).toMatchObject([
       {
