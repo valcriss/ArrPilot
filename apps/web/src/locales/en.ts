@@ -1,7 +1,12 @@
 export default {
   demoMonitoringUndoBatchPreview: "Preview selection (up to 8)",
   demoMonitoringUndoBatchSelect: "Select {{title}}",
-  demoMonitoringUndoBatchHidden: "Entry not found or inaccessible.",
+  demoMonitoringUndoBatchSelectionCount:
+    "{{count}} of {{total}} entries selected.",
+  demoMonitoringUndoBatchTotals:
+    "{{count}} of {{total}} entries can be previewed. Nothing was undone.",
+  demoMonitoringUndoBatchRefreshRequired:
+    "The selection could not be verified. Refresh the journal to see which entries are accessible.",
   demoMonitoringUndoBatchSuperseded: "A newer simulation exists for this item.",
   demoMonitoringUndoBatchChanged:
     "The observed state no longer matches this simulation.",

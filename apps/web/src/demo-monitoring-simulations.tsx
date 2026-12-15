@@ -60,6 +60,7 @@ function readBatch(
     !value ||
     typeof value !== "object" ||
     !("rows" in value) ||
+    Object.keys(value).length !== 1 ||
     !Array.isArray(value.rows) ||
     value.rows.length !== request.eventIds.length
   )
@@ -153,6 +154,22 @@ function SimulationJournal({ t }: { t: Copy }) {
   const lost =
     current !== undefined &&
     (current.result === null || current.result.state === "unavailable");
+  const batchRows = batch.current?.result?.rows;
+  const batchObsolete =
+    batch.current !== undefined &&
+    (!batchRows ||
+      batchRows.some((row, index) => {
+        if (row.state === "unavailable") return true;
+        if (row.state !== "preview") return false;
+        const id = batch.current?.request.eventIds[index];
+        const event = history?.events.find((entry) => entry.id === id);
+        return (
+          !event ||
+          row.simulatedFrom !== event.after ||
+          row.simulatedTo !== event.before
+        );
+      }));
+  const ready = batchRows?.filter((row) => row.state === "preview").length ?? 0;
   const fallback = t("demoMonitoringJournalGone");
   return (
     <section
@@ -173,12 +190,20 @@ function SimulationJournal({ t }: { t: Copy }) {
       </button>
       {history === undefined ? (
         <p role="status">{t("demoSeriesBatchLoading")}</p>
+      ) : batchObsolete ? (
+        <p role="status">{t("demoMonitoringUndoBatchRefreshRequired")}</p>
       ) : history === null || lost ? (
         <p role="status">{fallback}</p>
       ) : history.events.length === 0 ? (
         <p>{t("demoMonitoringJournalEmpty")}</p>
       ) : (
         <>
+          <p>
+            {t("demoMonitoringUndoBatchSelectionCount", {
+              count: picked.length,
+              total: maxDemoMonitoringUndoBatch,
+            })}
+          </p>
           <button
             type="button"
             disabled={
@@ -195,17 +220,18 @@ function SimulationJournal({ t }: { t: Copy }) {
           {batch.request && !batch.current && (
             <p role="status">{t("demoSeriesBatchLoading")}</p>
           )}
-          {batch.current?.result === null && <p role="status">{fallback}</p>}
+          {batchRows && (
+            <p role="status">
+              {t("demoMonitoringUndoBatchTotals", {
+                count: ready,
+                total: batchRows.length,
+              })}
+            </p>
+          )}
           <ol>
             {history.events.map((event) => {
               const index = batch.request?.eventIds.indexOf(event.id) ?? -1;
               const row = batch.current?.result?.rows[index];
-              if (row?.state === "unavailable")
-                return (
-                  <li key={event.id}>
-                    <p role="status">{t("demoMonitoringUndoBatchHidden")}</p>
-                  </li>
-                );
               return (
                 <li key={event.id}>
                   <strong>{t("demoMonitoringJournalIdentity", event)}</strong>
@@ -256,7 +282,7 @@ function SimulationJournal({ t }: { t: Copy }) {
                               : fallback}
                     </p>
                   )}
-                  {row && (
+                  {row && row.state !== "unavailable" && (
                     <p role="status">
                       {row.state === "preview"
                         ? t("demoSimulationUndo", {
