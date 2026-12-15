@@ -54,11 +54,11 @@ existing=$(resources)
 test -z "$existing"
 
 # Only the standalone kit files cross from the repository to the empty location.
-tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml images.env.example recovery-plan.yaml recovery.yaml target-check.yaml
+tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml daily-rehearsal.yaml images.env.example recovery-plan.yaml recovery.yaml target-check.yaml
 mkdir "$scratch/standalone"
 cd "$scratch/standalone"
 tar -xf "$scratch/kit.tar"
-test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example\n./recovery-plan.yaml\n./recovery.yaml\n./target-check.yaml'
+test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./daily-rehearsal.yaml\n./images.env.example\n./recovery-plan.yaml\n./recovery.yaml\n./target-check.yaml'
 test ! -e .git && test ! -e Dockerfile
 if [[ -n "$prepared_env" ]]; then
   cp -- "$prepared_env" images.env
@@ -197,6 +197,9 @@ archive_key_volume="$project-archive-key"
 wrong_key_volume="$project-wrong-key"
 wrong_archive_key_volume="$project-wrong-archive-key"
 recovery_volumes=("$archive_volume" "$transferred_volume" "$key_volume" "$archive_key_volume" "$wrong_key_volume" "$wrong_archive_key_volume")
+daily_archive="$project-daily-archive"
+daily_journal="$project-daily-journal"
+recovery_volumes+=("$daily_archive" "$daily_journal")
 if [[ -n "$previous_image" ]]; then
   historical_data="$project-historical-data"
   historical_archive="$project-historical-archive"
@@ -336,6 +339,69 @@ source_database_fingerprint() {
 }
 source_before=$(source_database_fingerprint)
 before=$(archive_fingerprint)
+
+# The daily runner is a disposable single invocation, not a timer.
+daily_clean=(env -u ARRPILOT_KIT_INIT_REPOSITORY -u ARRPILOT_KIT_INIT_TAG
+  -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES -u COMPOSE_PROJECT_NAME
+  docker compose --env-file images.env -p "$source_project" --file daily-rehearsal.yaml)
+daily_compose() {
+  ARRPILOT_REHEARSAL_SOURCE="${source_project}_fixture-data" \
+    ARRPILOT_REHEARSAL_ARCHIVES="$daily_archive" \
+    ARRPILOT_REHEARSAL_JOURNAL="$daily_journal" "${daily_clean[@]}" "$@"
+}
+daily_run() {
+  daily_compose run --rm -T --no-deps --pull never "${sealed_flags[@]}" "${key_flags[@]}" "$@"
+}
+unset ARRPILOT_REHEARSAL_SOURCE ARRPILOT_REHEARSAL_ARCHIVES ARRPILOT_REHEARSAL_JOURNAL
+if "${daily_clean[@]}" config >/dev/null 2>&1; then
+  echo "Daily rehearsal silently selected test volumes." >&2
+  exit 2
+fi
+daily_compose config --format json > "$scratch/kit-daily.json"
+node -e '
+  const assert = require("node:assert/strict");
+  const model = JSON.parse(require("node:fs").readFileSync(process.argv[1]));
+  const [source, archives, journal, image] = process.argv.slice(2);
+  assert.deepEqual(Object.keys(model.services), ["daily-backup"]);
+  const job = model.services["daily-backup"];
+  assert.equal(job.image, image);
+  assert.equal(job.network_mode, "none");
+  assert.equal(job.restart, "no");
+  assert.equal(job.read_only, true);
+  assert.equal(job.user, "10001:10001");
+  assert.deepEqual(job.cap_drop, ["ALL"]);
+  assert.equal(job.ports?.length ?? 0, 0);
+  assert.deepEqual(job.volumes.map(({ type, source, target }) => [type, source, target]), [
+    ["volume", "rehearsal-source", "/var/lib/arrpilot"],
+    ["volume", "rehearsal-archives", "/var/lib/arrpilot-archive"],
+    ["volume", "rehearsal-journal", "/var/lib/arrpilot-backup-journal"],
+  ]);
+  assert.deepEqual(Object.values(model.volumes).map(v => v.name).sort(), [source, archives, journal].sort());
+  assert.ok(Object.values(model.volumes).every(v => v.external === true));
+' "$scratch/kit-daily.json" "${source_project}_fixture-data" "$daily_archive" "$daily_journal" "$ARRPILOT_LOCAL_INIT_IMAGE"
+expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: daily-backup-rehearsal' daily_run \
+  daily-backup restore-encrypted "$backup_id"
+before_due=$(daily_run daily-backup daily-backup-rehearsal 2026-03-29T00:59:59Z Europe/Paris)
+test "$before_due" = '{"status":"not-due","day":"2026-03-29"}'
+daily_code=0
+alias_report=$(daily_journal="$daily_archive" daily_run daily-backup \
+  daily-backup-rehearsal 2026-03-29T01:00:00Z Europe/Paris) || daily_code=$?
+test "$daily_code" = 4
+test "$alias_report" = '{"status":"blocked","day":"2026-03-29"}'
+daily_code=0
+daily_run --entrypoint node daily-backup --input-type=module < "$here/daily-backup-interruption.mjs" || daily_code=$?
+test "$daily_code" = 86
+daily_id=2026-03-29T01-00-00Z.arrpilot.enc
+daily_before=$(backup_id="$daily_id" archive_fingerprint "$daily_archive")
+daily_result=$(daily_run daily-backup daily-backup-rehearsal 2026-03-29T01:00:30Z Europe/Paris)
+test "$daily_result" = '{"status":"verified","day":"2026-03-29"}'
+daily_repeat=$(daily_run daily-backup daily-backup-rehearsal 2026-03-29T01:01:00Z Europe/Paris)
+test "$daily_repeat" = '{"status":"already-verified","day":"2026-03-29"}'
+test "$(backup_id="$daily_id" archive_fingerprint "$daily_archive")" = "$daily_before"
+test "$(source_database_fingerprint)" = "$source_before"
+assert_source_stopped
+echo "Offline daily backup adopted the same encrypted archive after the rehearsal container exited."
+
 expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: preview-encrypted' recover_run "$restore_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" preview-recovery restore-encrypted "$backup_id"
 expect_rejected RECOVERY_ARCHIVE_ID recover_run "$restore_project" \

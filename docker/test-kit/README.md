@@ -175,6 +175,39 @@ son identifiant exact et nouvelle vérification. La copie vérifiée est
 conservée et peut être restaurée dans un emplacement séparé. Ce scénario
 n’est pas une commande du kit et n’effectue aucune purge.
 
+### Rejouer une sauvegarde quotidienne sur un jeu de recette
+
+Utilise une base de recette arrêtée, un volume d’archives chiffrées dédié
+et un journal persistant distinct des deux autres volumes. Ne réutilise
+aucun volume de production. Les trois volumes Docker doivent déjà
+exister. Renseigne leur nom exact et les deux fichiers de clés propres
+au jeu de recette :
+
+```sh
+ARRPILOT_REHEARSAL_SOURCE="$fixture_source" \
+ARRPILOT_REHEARSAL_ARCHIVES="$fixture_daily_archives" \
+ARRPILOT_REHEARSAL_JOURNAL="$fixture_daily_journal" \
+docker compose --env-file images.env -f daily-rehearsal.yaml \
+  run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  --volume "$installation_key:/run/arrpilot-recovery/data/encryption_key:ro" \
+  daily-backup daily-backup-rehearsal 2026-03-29T01:00:00Z Europe/Paris
+```
+
+L’instant est une horloge de recette explicite. À Paris, dans cet
+exemple, 01 h UTC correspond à 03 h locale après le passage à l’heure
+d’été. Avant 03 h locale, le résultat est `not-due`. Une nouvelle
+invocation dans la même journée garde le nom réservé par le journal.
+Si une archive a déjà été publiée avant une interruption, elle est
+vérifiée avant d’être adoptée sans réécriture (`verified`). Une
+journée déjà validée renvoie `already-verified` : c’est un état
+du journal, pas une nouvelle vérification du fichier. Ne supprime
+ni le journal ni l’archive pour forcer une reprise.
+
+Un résultat bloqué ou en échec ne prouve aucune sauvegarde. Aucun
+service ne tourne en arrière-plan, aucun horaire réel n’est activé,
+et cette commande n’effectue ni restauration ni rotation.
+
 ### Comparer deux politiques de conservation sans supprimer d’archive
 
 Sur le volume d’archives chiffrées sélectionné pour la recette, lance le
