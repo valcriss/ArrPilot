@@ -775,3 +775,20 @@ Il exige deux images locales préchargées du même build, chacune avec un tag
 explicite. La CI extrait ces fichiers seuls dans un répertoire vide, lance
 l’initialisation puis vérifie la persistance après recréation, sur AMD64
 et ARM64. Ce n’est ni le Compose de production, ni une release GHCR.
+
+### Recette de restauration Compose sur un second hôte
+
+La CI teste le transfert **AMD64 vers ARM64** avec deux moteurs natifs. Le
+premier projet Compose, jetable, est arrêté avant de produire l’archive
+chiffrée. L’artefact ne contient que le chiffré et un reçu avec l’identifiant
+exact et l’empreinte SHA-256. Aucune clé ni fichier SQLite n’est transféré :
+les deux hôtes utilisent les clés publiques et fictives de la recette,
+générées localement dans des volumes séparés. Ne jamais utiliser ces clés
+pour une installation réelle.
+
+Le second hôte vérifie le reçu, authentifie l’archive avec le kit hors
+réseau, puis restaure dans un nouveau volume. Il démarre et arrête deux fois
+le serveur sans port publié. La recette vérifie une nouvelle connexion 2FA
+ainsi que la révocation des anciens accès ; les règles restaurées restent
+suspendues. L’archive et le reçu restent inchangés. Cette recette ne valide
+pas un déploiement de production ni un retour Compose ARM64 vers AMD64.
