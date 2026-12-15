@@ -440,6 +440,7 @@ export {
   demoMonitoringSimulationPath,
   demoMonitoringSimulationUndoPath,
   demoMonitoringRuleReviewPath,
+  demoMonitoringRuleListPath,
   demoMonitoringUndoPreviewPath,
   demoMonitoringHistoryIdPattern,
   demoMonitoringHistoryActors,

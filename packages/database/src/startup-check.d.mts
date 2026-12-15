@@ -1,3 +1,15 @@
+type PrivateMonitoringSuspension = {
+  state: "suspended";
+  reason: "restored" | "operator";
+  dueAt: string;
+  suspensionObservedAt: string | null;
+  initialMonitored: boolean;
+  desiredMonitored: boolean;
+  source: "enabled" | "disabled";
+  access: "write-recorded" | "read-only-recorded";
+  externalState: "not-checked";
+};
+
 import type { Buffer } from "node:buffer";
 import type {
   createSecretEnvelope,
@@ -178,16 +190,20 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         | { state: "not-visible" }
         | { state: "unavailable" }
+        | PrivateMonitoringSuspension
+      >;
+      /** Bounded source-specific inventory using the same redacted snapshot. */
+      readonly listPrivateMonitoringRules: (
+        subjectId: unknown,
+        sourceId: unknown,
+        after?: { dueMs: number; ruleId: string },
+      ) => Promise<
+        | { state: "not-visible" }
+        | { state: "unavailable" }
         | {
-            state: "suspended";
-            reason: "restored" | "operator";
-            dueAt: string;
-            suspensionObservedAt: string | null;
-            initialMonitored: boolean;
-            desiredMonitored: boolean;
-            source: "enabled" | "disabled";
-            access: "write-recorded" | "read-only-recorded";
-            externalState: "not-checked";
+            state: "listed";
+            next: { dueMs: number; ruleId: string } | null;
+            rules: (PrivateMonitoringSuspension & { ruleId: string })[];
           }
       >;
       /** Read-only snapshot for an already authenticated subject. */

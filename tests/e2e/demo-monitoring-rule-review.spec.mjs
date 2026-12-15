@@ -70,11 +70,84 @@ test("private fixture shows the reason, then clears it when the selection change
     .filter({ has: page.locator('option[value="en"]') })
     .selectOption("en");
   await expect(
-    page.getByRole("region", { name: "Suspended rule" }).getByRole("status"),
+    page
+      .getByRole("region", { name: "Suspended rule", exact: true })
+      .getByRole("status"),
   ).toContainText("Rule not found or inaccessible.");
   expect(calls).toEqual([
     { ruleId: "fixture-restored-rule" },
     { ruleId: "fixture-undated-rule" },
     { ruleId: "fixture-not-visible" },
+  ]);
+});
+
+test("browses suspended rules then opens a diagnostic without typing the rule ID", async ({
+  page,
+}) => {
+  await page.route(web, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      'id="root"',
+      'id="root" data-monitoring-rule-review-fixture',
+    );
+    await route.fulfill({ response, body });
+  });
+  const review = {
+    state: "suspended",
+    reason: "restored",
+    suspensionObservedAt: null,
+    source: "disabled",
+    access: "read-only-recorded",
+    externalState: "not-checked",
+  };
+  const calls = [];
+  await page.route("**/api/v1/demo/library/rule-suspensions", async (route) => {
+    const input = route.request().postDataJSON();
+    calls.push(input);
+    return route.fulfill({
+      json:
+        input.source !== "fixture-source"
+          ? { state: "listed", rules: [], next: null }
+          : input.after
+            ? {
+                state: "listed",
+                rules: [{ ...review, ruleId: "rule-b" }],
+                next: null,
+              }
+            : {
+                state: "listed",
+                rules: [{ ...review, ruleId: "rule-a" }],
+                next: { ruleId: "rule-a", dueMs: 2000 },
+              },
+    });
+  });
+  await page.route(path, async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ ruleId: "rule-b" });
+    await route.fulfill({ json: review });
+  });
+  await page.goto(web);
+  const list = page.getByRole("region", { name: "Règles suspendues" });
+  const source = list.getByLabel("Identifiant de la source");
+  await source.fill("fixture-source");
+  await list.getByRole("button", { name: "Afficher les règles" }).click();
+  await expect(list.getByRole("button", { name: "rule-a" })).toBeVisible();
+  await list.getByRole("button", { name: "Page suivante" }).click();
+  await list.getByRole("button", { name: "rule-b" }).click();
+  const reviewPanel = page.getByRole("region", { name: "Règle suspendue" });
+  await expect(reviewPanel.getByRole("status")).toContainText(
+    "Date de suspension inconnue.",
+  );
+  await source.fill("other-source");
+  await expect(reviewPanel.getByRole("status")).not.toContainText(
+    "Date de suspension inconnue.",
+  );
+  await list.getByRole("button", { name: "Afficher les règles" }).click();
+  await expect(list.getByRole("status")).toContainText(
+    "Aucune règle suspendue accessible.",
+  );
+  expect(calls).toEqual([
+    { source: "fixture-source" },
+    { source: "fixture-source", after: { ruleId: "rule-a", dueMs: 2000 } },
+    { source: "other-source" },
   ]);
 });
