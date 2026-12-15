@@ -162,6 +162,8 @@ function openMonitoringSimulationFixture(cleanup) {
     store: {
       read: (owner) => active?.read(owner) ?? null,
       append: (owner, events) => active?.append(owner, events) ?? false,
+      recordOnce: (owner, retry, events) =>
+        active?.recordOnce(owner, retry, events) ?? null,
     },
   };
 }

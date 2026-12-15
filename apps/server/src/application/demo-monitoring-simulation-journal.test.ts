@@ -161,3 +161,134 @@ test("rolls back a batch if a row fails, keeps bounded per-account data and hide
     db.close();
   }
 });
+
+test("recovers an exact confirmation from SQLite after reopen without duplicating history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "arrpilot-monitoring-receipt-"));
+  const file = join(dir, "journal.sqlite");
+  let db = new DatabaseSync(file);
+  const retry = {
+    nonce: "0123456789abcdef0123456789abcdef",
+    issuedAt: "2026-12-13T19:00:00.000Z",
+  };
+  let date = retry.issuedAt;
+  let visible = true;
+  const open = () =>
+    createDemoMonitoringSimulationJournal({
+      store: createSqliteDemoMonitoringSimulationStore(db),
+      observationFor: async () =>
+        visible ? snapshot : { library: { sources: [] }, copies: [] },
+      now: () => date,
+    });
+  const confirmation = { ...request, retry };
+  try {
+    let journal = open();
+    const [first, repeated] = await Promise.all([
+      journal.record("active", "web", confirmation),
+      journal.record("active", "web", confirmation),
+    ]);
+    expect(first?.state).toBe("recorded");
+    expect(repeated).toEqual(first);
+    db.close();
+    db = new DatabaseSync(file);
+    journal = open();
+    date = "2026-12-13T19:05:00.000Z";
+    expect(await journal.record("active", "web", confirmation)).toEqual(first);
+    expect((await journal.read("active"))?.events).toHaveLength(1);
+    expect(
+      await journal.record("active", "web", {
+        ...confirmation,
+        targetMonitored: false,
+      }),
+    ).toEqual({ state: "stale" });
+    visible = false;
+    expect(await journal.record("active", "web", confirmation)).toEqual({
+      state: "stale",
+    });
+    visible = true;
+    const differentOwner = await journal.record("other", "web", confirmation);
+    expect(differentOwner?.state).toBe("recorded");
+    expect(differentOwner).not.toEqual(first);
+    expect(await journal.record("active", "mcp", confirmation)).not.toEqual(
+      first,
+    );
+    date = "2026-12-13T19:10:00.000Z";
+    expect(await journal.record("active", "web", confirmation)).toEqual({
+      state: "stale",
+    });
+    expect((await journal.read("active"))?.events).toHaveLength(2);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("does not evict live confirmations or recreate an entry pruned from the visible journal", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    let date = "2026-12-13T19:00:00.000Z";
+    const journal = createDemoMonitoringSimulationJournal({
+      store: createSqliteDemoMonitoringSimulationStore(db),
+      observationFor: async () => snapshot,
+      now: () => date,
+    });
+    const withRetry = (nonce: number) => ({
+      ...request,
+      retry: { nonce: nonce.toString(16).padStart(32, "0"), issuedAt: date },
+    });
+    const old = withRetry(0);
+    const first = await journal.record("active", "web", old);
+    expect(first?.state).toBe("recorded");
+    for (let index = 1; index < 24; index++)
+      expect(
+        (await journal.record("active", "web", withRetry(index)))?.state,
+      ).toBe("recorded");
+    expect(await journal.record("active", "web", withRetry(24))).toBeNull();
+    expect(await journal.record("active", "web", old)).toEqual(first);
+    // A legacy repeat without retry metadata can push the entry out of the visible history.
+    expect((await journal.record("active", "web", request))?.state).toBe(
+      "recorded",
+    );
+    expect(await journal.record("active", "web", old)).toEqual({
+      state: "stale",
+    });
+    expect((await journal.read("active"))?.events).toHaveLength(24);
+    date = "2026-12-13T19:10:00.000Z";
+    expect((await journal.record("active", "web", withRetry(25)))?.state).toBe(
+      "recorded",
+    );
+    expect(await journal.record("active", "web", old)).toEqual({
+      state: "stale",
+    });
+  } finally {
+    db.close();
+  }
+});
+
+test("rolls back simulated history if the receipt cannot be written", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const issuedAt = "2026-12-13T19:00:00.000Z";
+    const journal = createDemoMonitoringSimulationJournal({
+      store: createSqliteDemoMonitoringSimulationStore(db),
+      observationFor: async () => snapshot,
+      now: () => issuedAt,
+    });
+    const input = {
+      ...request,
+      retry: { nonce: "0123456789abcdef0123456789abcdef", issuedAt },
+    };
+    db.exec(`
+      CREATE TRIGGER reject_fixture_receipt BEFORE INSERT ON demo_monitoring_simulation_receipts
+      BEGIN SELECT RAISE(ABORT, 'fixture-receipt-write-failed'); END;
+    `);
+    expect(await journal.record("active", "web", input)).toBeNull();
+    expect((await journal.read("active"))?.events).toEqual([]);
+    db.exec("DROP TRIGGER reject_fixture_receipt");
+    expect((await journal.record("active", "web", input))?.state).toBe(
+      "recorded",
+    );
+    expect((await journal.read("active"))?.events).toHaveLength(1);
+  } finally {
+    db.close();
+  }
+});

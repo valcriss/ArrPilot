@@ -243,3 +243,17 @@ encore être propriétaire de la règle et autorisé sur la source. Le MCP exige
 plus un accès OAuth à cette source, vérifié avant et après lecture. La liste
 vide ne révèle pas les règles d’un autre compte. Aucune de ces lectures
 n’interroge ni ne modifie Sonarr ou Radarr.
+
+### Retrouver la confirmation d’une simulation de surveillance
+
+Si la réponse disparaît après la confirmation Web, le bouton « Vérifier cette
+confirmation » renvoie la demande à l’identique, sans relance automatique.
+L’enregistrement et son reçu sont écrits ensemble ; dans les dix minutes,
+la même demande peut retrouver le même reçu après réouverture de la base.
+Le MCP de recette accepte la même option avec `retry: { nonce, issuedAt }`
+sur `record_demo_monitoring_simulation` : 32 caractères hexadécimaux minuscules
+et date UTC ISO avec millisecondes. Réutiliser ces valeurs et les mêmes
+arguments après une réponse perdue. Sans ce champ, les demandes sont
+distinctes. Le reçu reste propre au compte et au canal ; si son contenu,
+les droits, l’observation ou le délai ne correspondent plus, rien n’est
+réenregistré. Aucun service externe n’est appelé.

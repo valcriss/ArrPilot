@@ -1465,7 +1465,7 @@ export function createDemoSeriesMcpHandler(
         "record_demo_monitoring_simulation",
         {
           description:
-            "After explicit review and confirmation, record a fictional monitoring simulation in this account’s private demo journal. No monitoring, external service, file or download changes.",
+            "After explicit review and confirmation, record a fictional monitoring simulation in this account’s private demo journal. If the reply is lost, resend the exact same input and retry metadata (32 lowercase hex characters and an ISO UTC issue time) within ten minutes. No monitoring, external service, file or download changes.",
           inputSchema: demoMonitoringSimulationInput,
           outputSchema: demoMonitoringSimulationReceipt,
           annotations: {

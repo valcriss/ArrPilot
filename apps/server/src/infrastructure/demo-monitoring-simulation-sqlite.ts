@@ -4,7 +4,11 @@ import {
   type DemoMonitoringHistoryEvent,
 } from "@arrpilot/core";
 import type { DatabaseSync } from "node:sqlite";
-import type { DemoMonitoringSimulationStore } from "../application/demo-monitoring-simulation-journal.js";
+import type {
+  DemoMonitoringSimulationStore,
+  DemoMonitoringSimulationReceipt,
+  DemoSimulationRetry,
+} from "../application/demo-monitoring-simulation-journal.js";
 
 const eventBytes = 2048;
 
@@ -33,6 +37,16 @@ export function createSqliteDemoMonitoringSimulationStore(
     ) STRICT;
     CREATE INDEX IF NOT EXISTS demo_monitoring_simulations_owner
       ON demo_monitoring_simulations(owner, seq DESC);
+    CREATE TABLE IF NOT EXISTS demo_monitoring_simulation_receipts (
+      owner TEXT NOT NULL CHECK (length(owner) BETWEEN 1 AND 128),
+      request_key TEXT NOT NULL CHECK (length(request_key) BETWEEN 1 AND 64),
+      digest TEXT NOT NULL CHECK (length(digest) = 64),
+      expires_ms INTEGER NOT NULL,
+      event_ids TEXT NOT NULL CHECK (length(CAST(event_ids AS BLOB)) <= 1024),
+      PRIMARY KEY (owner, request_key)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS demo_monitoring_simulation_receipts_expiry
+      ON demo_monitoring_simulation_receipts(owner, expires_ms);
   `);
   const select = database.prepare(`
     SELECT event_id, payload FROM demo_monitoring_simulations
@@ -49,6 +63,20 @@ export function createSqliteDemoMonitoringSimulationStore(
       ORDER BY seq DESC LIMIT -1 OFFSET ?
     )
   `);
+  const lookup = database.prepare(`
+    SELECT digest, event_ids FROM demo_monitoring_simulation_receipts
+    WHERE owner = ? AND request_key = ?
+  `);
+  const addReceipt = database.prepare(`
+    INSERT INTO demo_monitoring_simulation_receipts VALUES (?, ?, ?, ?, ?)
+  `);
+  const expireReceipts = database.prepare(`
+    DELETE FROM demo_monitoring_simulation_receipts WHERE owner = ? AND expires_ms <= ?
+  `);
+  const countReceipts = database.prepare(`
+    SELECT COUNT(*) AS count FROM demo_monitoring_simulation_receipts WHERE owner = ?
+  `);
+
   function read(owner: string) {
     if (!validOwner(owner)) return null;
     const rows = select.all(owner, maxDemoMonitoringHistory + 1);
@@ -66,6 +94,85 @@ export function createSqliteDemoMonitoringSimulationStore(
     }
     return result;
   }
+  function record(
+    owner: string,
+    events: readonly DemoMonitoringHistoryEvent[],
+    retry?: DemoSimulationRetry,
+  ): DemoMonitoringSimulationReceipt | null {
+    if (
+      !validOwner(owner) ||
+      events.length > maxDemoMonitoringHistory ||
+      (!retry && events.length === 0)
+    )
+      return null;
+    let begun = false;
+    try {
+      database.exec("BEGIN IMMEDIATE");
+      begun = true;
+      const current = read(owner);
+      if (current === null) return null;
+      if (retry) {
+        const previous = lookup.get(owner, retry.key);
+        if (previous) {
+          if (
+            previous.digest !== retry.digest ||
+            events.length === 0 ||
+            typeof previous.event_ids !== "string"
+          )
+            return { state: "stale" };
+          const storedIds: unknown = JSON.parse(previous.event_ids);
+          if (!Array.isArray(storedIds) || storedIds.length !== events.length)
+            return { state: "stale" };
+          const ids = new Set(current.map(({ id }) => id));
+          const eventIds: string[] = [];
+          for (const id of storedIds as unknown[]) {
+            if (typeof id !== "string" || !ids.delete(id))
+              return { state: "stale" };
+            eventIds.push(id);
+          }
+          return { state: "recorded", eventIds };
+        }
+        if (!events.length) return { state: "no-changes" };
+        expireReceipts.run(owner, retry.nowMs);
+        // Never evict a live receipt and allow the same confirmation to append twice.
+        const count = countReceipts.get(owner)?.count;
+        if (typeof count !== "number" || count >= maxDemoMonitoringHistory)
+          return null;
+      }
+      let latest = current[0]?.changedAt;
+      const eventIds: string[] = [];
+      for (const row of events) {
+        const parsed = event(row);
+        if (!parsed || (latest !== undefined && parsed.changedAt < latest))
+          return null;
+        latest = parsed.changedAt;
+        insert.run(owner, parsed.id, JSON.stringify(parsed));
+        eventIds.push(parsed.id);
+      }
+      prune.run(owner, owner, maxDemoMonitoringHistory);
+      if (retry)
+        addReceipt.run(
+          owner,
+          retry.key,
+          retry.digest,
+          retry.expiresMs,
+          JSON.stringify(eventIds),
+        );
+      database.exec("COMMIT");
+      begun = false;
+      return { state: "recorded", eventIds };
+    } catch {
+      return null;
+    } finally {
+      if (begun) {
+        try {
+          database.exec("ROLLBACK");
+        } catch {
+          // An unavailable database never reports a successful write.
+        }
+      }
+    }
+  }
   return {
     read(owner) {
       try {
@@ -75,41 +182,10 @@ export function createSqliteDemoMonitoringSimulationStore(
       }
     },
     append(owner, events) {
-      if (
-        !validOwner(owner) ||
-        events.length < 1 ||
-        events.length > maxDemoMonitoringHistory
-      )
-        return false;
-      let begun = false;
-      try {
-        database.exec("BEGIN IMMEDIATE");
-        begun = true;
-        const current = read(owner);
-        if (current === null) return false;
-        let latest = current[0]?.changedAt;
-        for (const row of events) {
-          const parsed = event(row);
-          if (!parsed || (latest !== undefined && parsed.changedAt < latest))
-            return false;
-          latest = parsed.changedAt;
-          insert.run(owner, parsed.id, JSON.stringify(parsed));
-        }
-        prune.run(owner, owner, maxDemoMonitoringHistory);
-        database.exec("COMMIT");
-        begun = false;
-        return true;
-      } catch {
-        return false;
-      } finally {
-        if (begun) {
-          try {
-            database.exec("ROLLBACK");
-          } catch {
-            // An unavailable database never reports a successful write.
-          }
-        }
-      }
+      return record(owner, events)?.state === "recorded";
+    },
+    recordOnce(owner, retry, events) {
+      return record(owner, events, retry);
     },
   };
 }
