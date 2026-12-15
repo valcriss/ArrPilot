@@ -430,6 +430,10 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
     await expect(journal).toContainText(
       "Une simulation plus récente existe pour cet élément.",
     );
+    await expect(journal).toContainText("2 sur 8 entrées sélectionnées.");
+    await expect(journal).toContainText(
+      "1 sur 2 entrées prévisualisables. Rien n’a été annulé.",
+    );
     await expect(journal).toContainText("Le suivi réel reste inchangé.");
     await selections.nth(1).uncheck();
     await expect(journal).not.toContainText(
@@ -480,6 +484,17 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
         (event) => event.id,
       ),
     ).toEqual(recorded.eventIds);
+    await observer
+      .getByText("Journal privé des simulations", { exact: true })
+      .click();
+    const observerJournal = observer.getByRole("region", {
+      name: "Journal privé des simulations",
+    });
+    await observerJournal
+      .getByRole("checkbox", {
+        name: "Sélectionner Latitude Zéro",
+      })
+      .check();
     const csrf = (
       await (
         await page.request.get(demo.url + "/api/v1/demo/instance-drafts")
@@ -510,6 +525,18 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
         otherToken,
       ),
     ).toEqual({ state: "unavailable" });
+    await observerJournal
+      .getByRole("button", { name: "Prévisualiser la sélection (8 maximum)" })
+      .click();
+    await expect(observerJournal.getByRole("status")).toContainText(
+      "Actualise le journal pour revoir les entrées accessibles.",
+    );
+    await expect(observerJournal).not.toContainText("Latitude Zéro");
+    await expect(observerJournal.getByRole("checkbox")).toHaveCount(0);
+    await observerJournal.getByRole("button", { name: /Actualiser/ }).click();
+    await expect(observerJournal).toContainText(
+      "Aucun changement fictif visible avec les droits actuels.",
+    );
     expect((await (await page.request.get(path)).json()).events).toEqual(
       historyAfterBatch.events,
     );

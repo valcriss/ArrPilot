@@ -1,7 +1,12 @@
 export default {
   demoMonitoringUndoBatchPreview: "Prévisualiser la sélection (8 maximum)",
   demoMonitoringUndoBatchSelect: "Sélectionner {{title}}",
-  demoMonitoringUndoBatchHidden: "Entrée introuvable ou inaccessible.",
+  demoMonitoringUndoBatchSelectionCount:
+    "{{count}} sur {{total}} entrées sélectionnées.",
+  demoMonitoringUndoBatchTotals:
+    "{{count}} sur {{total}} entrées prévisualisables. Rien n’a été annulé.",
+  demoMonitoringUndoBatchRefreshRequired:
+    "La sélection n’a pas pu être vérifiée. Actualise le journal pour revoir les entrées accessibles.",
   demoMonitoringUndoBatchSuperseded:
     "Une simulation plus récente existe pour cet élément.",
   demoMonitoringUndoBatchChanged:
