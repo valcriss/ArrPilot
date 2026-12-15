@@ -1,5 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { expectedMigrations } from "./schema-check.mjs";
 import { resolveRecoveryCollection } from "./local-recovery-collection.mjs";
 import {
   parseSealedRecoveryArchiveName,
@@ -19,6 +20,39 @@ const known = new Map([
   ["RECOVERY_KEY_INCOMPATIBLE", "installation-key-incompatible"],
   ["RECOVERY_SEALED_SCRATCH", "private-scratch-unavailable"],
 ]);
+
+const mismatches = new Map([
+  ["DATABASE_SCHEMA_MIGRATION_MISSING", "kit-migrations-missing-from-archive"],
+  ["DATABASE_SCHEMA_MIGRATION_UNKNOWN", "archive-migration-not-known-to-kit"],
+  ["DATABASE_SCHEMA_MIGRATION_CHECKSUM", "migration-history-unverified"],
+  ["DATABASE_SCHEMA_MIGRATION_UNFINISHED", "migration-history-unverified"],
+  ["DATABASE_SCHEMA_MIGRATION_DUPLICATE", "migration-history-unverified"],
+  ["DATABASE_SCHEMA_LEDGER_MISSING", "migration-history-unverified"],
+]);
+
+/** Report only identifiers from packaged migrations, never from the archive. */
+export function describeRecoverySchemaMismatch(code) {
+  let kitMigration = null;
+  try {
+    kitMigration = Array.from(expectedMigrations().keys()).at(-1) ?? null;
+  } catch {
+    // Don't infer compatibility without a readable reference.
+  }
+  const finding =
+    mismatches.get(code) ??
+    (code === "DATABASE_SCHEMA_MANIFEST_INVALID"
+      ? "kit-reference-unavailable"
+      : "archive-schema-unverified");
+  return {
+    finding,
+    kitMigration,
+    nextStep:
+      finding === "kit-migrations-missing-from-archive" ||
+      finding === "archive-migration-not-known-to-kit"
+        ? "verify-compatible-kit-before-rehearsal"
+        : "preserve-archive-and-investigate",
+  };
+}
 
 /** Report only what can be checked without starting or restoring anything. */
 export async function inspectSealedRecoveryHealth({
@@ -96,7 +130,10 @@ export async function inspectSealedRecoveryHealth({
   } catch (error) {
     const code = error?.code;
     if (typeof code === "string" && code.startsWith("DATABASE_SCHEMA_"))
-      return blocked("schema-unverified", "unverified");
+      return {
+        ...blocked("schema-unverified", "unverified"),
+        schemaDetails: describeRecoverySchemaMismatch(code),
+      };
     const reason = known.get(code) ?? "verification-failed";
     return blocked(
       reason,

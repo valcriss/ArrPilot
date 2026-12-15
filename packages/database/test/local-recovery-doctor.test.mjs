@@ -18,7 +18,11 @@ import { test } from "node:test";
 import { createSecretEnvelope } from "@arrpilot/security";
 import { applyMigrations } from "./prisma-fixture.mjs";
 import { createSealedRecoveryArchive } from "../src/local-recovery-sealed.mjs";
-import { inspectSealedRecoveryHealth } from "../src/local-recovery-doctor.mjs";
+import {
+  describeRecoverySchemaMismatch,
+  inspectSealedRecoveryHealth,
+} from "../src/local-recovery-doctor.mjs";
+import { expectedMigrations } from "../src/schema-check.mjs";
 import { inspectLocalRecoveryPlan } from "../src/local-recovery-plan.mjs";
 
 test("offline archive doctor distinguishes freshness, missing archives and failed verification without restoring", async (t) => {
@@ -198,4 +202,34 @@ test("offline archive doctor distinguishes freshness, missing archives and faile
   assert.deepEqual(await readFile(join(directory, archive)), raw);
   assert.deepEqual(await readdir(scratch), []);
   assert.ok(!(await readdir(root)).includes("restore.sqlite"));
+});
+
+test("schema guidance distinguishes an exact ledger mismatch from unverified structure", () => {
+  const kitMigration = [...expectedMigrations().keys()].at(-1);
+  for (const [code, finding] of [
+    [
+      "DATABASE_SCHEMA_MIGRATION_MISSING",
+      "kit-migrations-missing-from-archive",
+    ],
+    ["DATABASE_SCHEMA_MIGRATION_UNKNOWN", "archive-migration-not-known-to-kit"],
+  ]) {
+    assert.deepEqual(describeRecoverySchemaMismatch(code), {
+      finding,
+      kitMigration,
+      nextStep: "verify-compatible-kit-before-rehearsal",
+    });
+  }
+  for (const [code, finding] of [
+    ["DATABASE_SCHEMA_MIGRATION_CHECKSUM", "migration-history-unverified"],
+    ["DATABASE_SCHEMA_MIGRATION_UNFINISHED", "migration-history-unverified"],
+    ["DATABASE_SCHEMA_INTEGRITY_FAILED", "archive-schema-unverified"],
+    ["DATABASE_SCHEMA_UNREADABLE", "archive-schema-unverified"],
+    ["DATABASE_SCHEMA_MANIFEST_INVALID", "kit-reference-unavailable"],
+  ]) {
+    assert.deepEqual(describeRecoverySchemaMismatch(code), {
+      finding,
+      kitMigration,
+      nextStep: "preserve-archive-and-investigate",
+    });
+  }
 });
