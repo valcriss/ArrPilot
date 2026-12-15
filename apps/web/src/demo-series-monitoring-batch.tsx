@@ -1,8 +1,10 @@
 import {
   demoMixedMonitoringBatchPath,
+  demoMonitoringHistoryIdPattern,
   demoMonitoringSimulationPath,
   demoMixedMonitoringItemKey,
   readDemoMixedMonitoringBatch,
+  maxDemoMonitoringUndoBatch,
   type DemoMonitoringBatchRow,
   type DemoMonitoringBatchVisibleState,
   type DemoMixedMonitoringBatchItem,
@@ -25,12 +27,14 @@ export function DemoSeriesMonitoringBatch({
   onRemove,
   onRemoveSource,
   recordSimulation = false,
+  onReviewSimulation,
 }: {
   t: Copy;
   items: readonly DemoMixedMonitoringBatchItem[];
   onRemove: (index: number) => void;
   onRemoveSource: (source: string) => void;
   recordSimulation?: boolean;
+  onReviewSimulation?: (ids: readonly string[]) => void;
 }) {
   const [target, setTarget] = useState<"" | "enable" | "disable">("");
   const { request, setRequest, current } = useDemoMonitoringPreview<
@@ -43,6 +47,7 @@ export function DemoSeriesMonitoringBatch({
   const [saved, setSaved] = useState<{
     request: DemoMixedMonitoringBatchRequest;
     outcome: "recorded" | "uncertain" | "rejected";
+    eventIds: readonly string[] | undefined;
     retry: { nonce: string; issuedAt: string };
   }>();
   const canRecord =
@@ -61,6 +66,7 @@ export function DemoSeriesMonitoringBatch({
           };
     setRecording(true);
     let outcome: "recorded" | "uncertain" | "rejected" = "uncertain";
+    let eventIds: readonly string[] | undefined;
     try {
       const response = await fetch(demoMonitoringSimulationPath, {
         method: "POST",
@@ -75,14 +81,34 @@ export function DemoSeriesMonitoringBatch({
       });
       const result: unknown = response.ok ? await response.json() : null;
       if (typeof result === "object" && result !== null && "state" in result) {
-        if (result.state === "recorded") outcome = "recorded";
+        if (result.state === "recorded" && "eventIds" in result) {
+          const ids: unknown = result.eventIds;
+          const expected = rows?.filter(
+            ({ state }) => state === "will-change",
+          ).length;
+          if (
+            Array.isArray(ids) &&
+            ids.length > 0 &&
+            ids.length === expected &&
+            ids.length <= maxDemoMonitoringUndoBatch &&
+            new Set(ids).size === ids.length &&
+            ids.every(
+              (id: unknown): id is string =>
+                typeof id === "string" &&
+                demoMonitoringHistoryIdPattern.test(id),
+            )
+          ) {
+            outcome = "recorded";
+            eventIds = ids;
+          }
+        }
         if (result.state === "stale" || result.state === "no-changes")
           outcome = "rejected";
       }
     } catch {
       // The service may already have saved it; never retry a write automatically.
     } finally {
-      setSaved({ request: reviewed, outcome, retry });
+      setSaved({ request: reviewed, outcome, retry, eventIds });
       setRecording(false);
     }
   }
@@ -185,6 +211,18 @@ export function DemoSeriesMonitoringBatch({
                 : "demoSimulationConfirm",
             )}
           </button>
+          {saved?.request === request &&
+            saved.eventIds &&
+            onReviewSimulation && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (saved.eventIds) onReviewSimulation(saved.eventIds);
+                }}
+              >
+                {t("demoSimulationOpenReceipt")}
+              </button>
+            )}
           {saved?.request === request && (
             <p role="status">
               {t(

@@ -349,19 +349,29 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
     expect(savedBeforeLostReply.eventIds).toEqual([id]);
     const historyFromMcp = await mcp("get_demo_monitoring_simulations", {});
     expect(historyFromMcp.events).toEqual(state.events);
-    await page
-      .getByText("Journal privé des simulations", { exact: true })
-      .click();
+    const receiptButton = group.getByRole("button", {
+      name: "Retrouver les entrées de ce reçu",
+    });
+    await receiptButton.click();
+    await expect(
+      page.getByText("Journal privé des simulations", {
+        exact: true,
+      }),
+    ).toBeFocused();
     const journal = page.getByRole("region", {
       name: "Journal privé des simulations",
     });
-    await expect(journal).toContainText("Latitude Zéro");
+    await expect(
+      journal.getByRole("checkbox", {
+        name: "Sélectionner Latitude Zéro",
+      }),
+    ).toBeChecked();
+    await expect(journal).toContainText("1 sur 8 entrées sélectionnées.");
+    await expect(journal).not.toContainText("Rien n’a été annulé.");
     await journal
       .getByRole("button", { name: "Prévisualiser l’annulation" })
       .click();
-    await expect(journal.getByRole("status")).toContainText(
-      "Le suivi réel reste inchangé.",
-    );
+    await expect(journal).toContainText("Le suivi réel reste inchangé.");
     const preview = {
       state: "preview",
       simulatedFrom: true,
@@ -417,10 +427,26 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
         })
       ).status(),
     ).toBe(403);
-    await journal.getByRole("button", { name: /Actualiser/ }).click();
+    await receiptButton.click();
     const selections = journal.getByRole("checkbox", {
       name: "Sélectionner Latitude Zéro",
     });
+    await expect(selections).toHaveCount(2);
+    await expect(selections.nth(0)).not.toBeChecked();
+    await expect(selections.nth(1)).toBeChecked();
+    const requestForReceipt = page.waitForRequest(
+      (req) => req.url() === batchUndoPath && req.method() === "POST",
+    );
+    await journal
+      .getByRole("button", { name: "Prévisualiser la sélection (8 maximum)" })
+      .click();
+    expect((await requestForReceipt).postDataJSON()).toEqual({
+      eventIds: [id],
+    });
+    await expect(journal).toContainText(
+      "Une simulation plus récente existe pour cet élément.",
+    );
+    await journal.getByRole("button", { name: /Actualiser/ }).click();
     await expect(selections).toHaveCount(2);
     await selections.nth(0).check();
     await selections.nth(1).check();

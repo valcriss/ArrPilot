@@ -10,7 +10,7 @@ import {
   type DemoMonitoringHistory,
   type DemoMonitoringUndoRequest,
 } from "@arrpilot/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Copy } from "./i18n";
 import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
 
@@ -89,20 +89,41 @@ function readBatch(
   return { rows };
 }
 
-export function DemoMonitoringSimulations({ t }: { t: Copy }) {
-  const [open, setOpen] = useState(false);
+export function DemoMonitoringSimulations({
+  t,
+  receiptIds,
+}: {
+  t: Copy;
+  receiptIds: readonly string[] | undefined;
+}) {
+  const [open, setOpen] = useState(receiptIds !== undefined);
+  const [initialIds, setInitialIds] = useState(receiptIds);
+  const summary = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (receiptIds) summary.current?.focus();
+  }, [receiptIds]);
   return (
     <details
       className="demo-works"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      open={open}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+        if (!event.currentTarget.open) setInitialIds(undefined);
+      }}
     >
-      <summary>{t("demoSimulationJournal")}</summary>
-      {open && <SimulationJournal t={t} />}
+      <summary ref={summary}>{t("demoSimulationJournal")}</summary>
+      {open && <SimulationJournal t={t} initialIds={initialIds} />}
     </details>
   );
 }
 
-function SimulationJournal({ t }: { t: Copy }) {
+function SimulationJournal({
+  t,
+  initialIds,
+}: {
+  t: Copy;
+  initialIds: readonly string[] | undefined;
+}) {
   const [revision, setRevision] = useState(0);
   const [receipt, setReceipt] = useState<{
     revision: number;
@@ -112,7 +133,7 @@ function SimulationJournal({ t }: { t: Copy }) {
     DemoMonitoringUndoRequest,
     Preview
   >(demoMonitoringSimulationUndoPath, readPreview);
-  const [picked, setPicked] = useState<readonly string[]>([]);
+  const [selection, setSelection] = useState<readonly string[]>();
   const batch = useDemoMonitoringPreview<
     DemoMonitoringUndoBatchRequest,
     DemoMonitoringUndoBatchResult
@@ -120,12 +141,12 @@ function SimulationJournal({ t }: { t: Copy }) {
   function toggle(id: string) {
     setRequest(undefined);
     batch.setRequest(undefined);
-    setPicked((ids) =>
-      ids.includes(id)
-        ? ids.filter((entry) => entry !== id)
-        : ids.length < maxDemoMonitoringUndoBatch
-          ? [...ids, id]
-          : ids,
+    setSelection(
+      picked.includes(id)
+        ? picked.filter((entry) => entry !== id)
+        : picked.length < maxDemoMonitoringUndoBatch
+          ? [...picked, id]
+          : picked,
     );
   }
   useEffect(() => {
@@ -151,6 +172,13 @@ function SimulationJournal({ t }: { t: Copy }) {
   const status = (value: boolean) =>
     t(value ? "radarrFixtureMonitored" : "radarrFixtureUnmonitored");
   const history = receipt?.revision === revision ? receipt.history : undefined;
+  const fromReceipt = selection === undefined && initialIds !== undefined;
+  const receiptVisible =
+    fromReceipt &&
+    history !== undefined &&
+    history !== null &&
+    initialIds.every((id) => history.events.some((event) => event.id === id));
+  const picked = selection ?? (receiptVisible ? initialIds : []);
   const lost =
     current !== undefined &&
     (current.result === null || current.result.state === "unavailable");
@@ -182,12 +210,21 @@ function SimulationJournal({ t }: { t: Copy }) {
         onClick={() => {
           setRequest(undefined);
           batch.setRequest(undefined);
-          setPicked([]);
+          setSelection([]);
           setRevision((value) => value + 1);
         }}
       >
         {t("demoMonitoringJournalRefresh")}
       </button>
+      {fromReceipt && history && !batchObsolete && !lost && (
+        <p role="status">
+          {t(
+            receiptVisible
+              ? "demoSimulationReceiptSelected"
+              : "demoSimulationReceiptUnavailable",
+          )}
+        </p>
+      )}
       {history === undefined ? (
         <p role="status">{t("demoSeriesBatchLoading")}</p>
       ) : batchObsolete ? (
