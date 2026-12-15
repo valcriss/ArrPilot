@@ -47,25 +47,23 @@ export const isolatedReleaseComparisonRequest = z.strictObject({
 export type IsolatedReleaseComparisonRequest = z.infer<
   typeof isolatedReleaseComparisonRequest
 >;
+export const isolatedReleaseRow = z.strictObject({
+  rank: z.int().min(1).max(120),
+  scope: z.enum(["film", "episode", "pack"]),
+  decision: z.enum(["approved", "rejected", "temporary", "unverified"]),
+  qualityId: positiveId.nullable(),
+  customFormatScore: int32.nullable(),
+  sizeBytes: z.int().min(0).nullable(),
+  rejectionCount: z.int().min(0).max(32).nullable(),
+});
+export const isolatedReleaseObservation = z.strictObject({
+  status: z.enum(["empty", "observed", "partial"]),
+  rows: z.array(isolatedReleaseRow).max(120),
+  omitted: z.int().min(0).max(120),
+});
 export const isolatedReleaseComparison = z.union([
   z.strictObject({ status: z.literal("unavailable") }),
-  z.strictObject({
-    status: z.enum(["empty", "observed", "partial"]),
-    rows: z
-      .array(
-        z.strictObject({
-          rank: z.int().min(1).max(120),
-          scope: z.enum(["film", "episode", "pack"]),
-          decision: z.enum(["approved", "rejected", "temporary", "unverified"]),
-          qualityId: positiveId.nullable(),
-          customFormatScore: int32.nullable(),
-          sizeBytes: z.int().min(0).nullable(),
-          rejectionCount: z.int().min(0).max(32).nullable(),
-        }),
-      )
-      .max(120),
-    omitted: z.int().min(0).max(120),
-  }),
+  isolatedReleaseObservation,
 ]);
 export type IsolatedReleaseComparison = z.infer<
   typeof isolatedReleaseComparison

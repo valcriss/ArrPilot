@@ -1,4 +1,9 @@
 import {
+  isolatedReleasePageRequest,
+  type IsolatedReleasePage,
+  type IsolatedReleasePageRequest,
+} from "../application/isolated-arr-release-pages.js";
+import {
   isolatedReleaseComparisonRequest,
   type IsolatedReleaseComparison,
   type IsolatedReleaseComparisonRequest,
@@ -152,7 +157,12 @@ import {
   demoFilmConfirmPath,
   demoFilmReceiptPath,
 } from "@arrpilot/core";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import type {
   ArrDemoDefaults,
   ArrDraft,
@@ -822,6 +832,11 @@ export function createLocalWebLoginRoutes(
       input: DemoEpisodeReleaseReviewRequest,
       context: DemoReadContext,
     ) => Promise<DemoAdmitted<DemoEpisodeReleaseReviewResult>>;
+    readIsolatedReleasePage?: (
+      userId: string,
+      input: IsolatedReleasePageRequest,
+      context: DemoReadContext & { credential: string },
+    ) => Promise<DemoAdmitted<IsolatedReleasePage>>;
     readIsolatedReleaseComparison?: (
       userId: string,
       input: IsolatedReleaseComparisonRequest,
@@ -928,6 +943,7 @@ export function createLocalWebLoginRoutes(
     readMonitoringUndo,
     monitoringSimulations,
     readIsolatedReleaseComparison,
+    readIsolatedReleasePage,
     readEpisodeReleasePage,
     reviewEpisodeRelease,
     reviewEpisodeReleaseBatch,
@@ -1535,6 +1551,36 @@ export function createLocalWebLoginRoutes(
           async () => (await resolveSession(token))?.userId === session.userId,
           (context) =>
             readIsolatedReleaseComparison(session.userId, body.value, context),
+        );
+      }
+      if (
+        readIsolatedReleasePage &&
+        request.url === "/api/v1/demo/library/isolated-release-page"
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          isolatedReleasePageRequest,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        const credential =
+          "web:" + createHash("sha256").update(token).digest("hex");
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) =>
+            readIsolatedReleasePage(session.userId, body.value, {
+              ...context,
+              credential,
+            }),
         );
       }
       if (
