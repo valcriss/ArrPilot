@@ -5,6 +5,7 @@ import {
   demoReleaseSessionPattern,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
+import { DemoSimulationFollowup } from "./demo-episode-simulation-followup";
 import type { Copy } from "./i18n";
 
 type Choice = {
@@ -20,7 +21,7 @@ type Stage =
       confirmationRef: string;
       requestId: string;
     }
-  | { kind: "receipt"; receiptId: string; requestId: string };
+  | { kind: "receipt"; receiptId: string; requestId: string; tmdbId: number };
 
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -113,10 +114,19 @@ export function DemoFilmSimulation({
       data.source === choice.source &&
       "filmId" in data &&
       data.filmId === choice.filmId &&
+      "tmdbId" in data &&
+      typeof data.tmdbId === "number" &&
+      Number.isSafeInteger(data.tmdbId) &&
+      data.tmdbId > 0 &&
       "candidateId" in data &&
       data.candidateId === candidateId
     ) {
-      setStage({ kind: "receipt", receiptId: data.receiptId, requestId });
+      setStage({
+        kind: "receipt",
+        receiptId: data.receiptId,
+        requestId,
+        tmdbId: data.tmdbId,
+      });
     } else if (
       kind === "confirming" &&
       data &&
@@ -198,6 +208,17 @@ export function DemoFilmSimulation({
           <p>
             {t("demoFilmSimulationRequest")} <code>{stage.requestId}</code>
           </p>
+          <DemoSimulationFollowup
+            t={t}
+            receipt={{
+              source: choice.source,
+              filmId: choice.filmId,
+              tmdbId: stage.tmdbId,
+              candidateId,
+              receiptId: stage.receiptId,
+              requestId: stage.requestId,
+            }}
+          />
         </>
       )}
     </section>

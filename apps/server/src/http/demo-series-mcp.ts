@@ -1,4 +1,8 @@
 import {
+  demoFilmFollowupResult,
+  type DemoFilmFollowupResult,
+} from "../application/demo-film-followup.js";
+import {
   isolatedReleasePage,
   isolatedReleasePageRequest,
   type IsolatedReleasePage,
@@ -1158,6 +1162,9 @@ export function createDemoSeriesMcpHandler(
   readCalendar?: DemoReader<DemoCalendar>,
   readComparisonHistory?: DemoReader<DemoComparison[]>,
   fixtureCapabilities?: Readonly<{
+    readFilmFollowup?: (
+      input: DemoFilmReceiptInput,
+    ) => Promise<DemoFilmFollowupResult>;
     readFilmReceipt?: (input: DemoFilmReceiptInput) => Promise<DemoFilmReceipt>;
     reviewFilmRelease?: (
       input: DemoFilmReviewInput,
@@ -1958,6 +1965,29 @@ export function createDemoSeriesMcpHandler(
         },
         async (input) => {
           const result = await readFilmReceipt(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    const readFilmFollowup = fixtureCapabilities?.readFilmFollowup;
+    if (readFilmFollowup)
+      server.registerTool(
+        "read_demo_film_release_followup",
+        {
+          description:
+            "Read fictional queue, timeline and independent file evidence for one owned Radarr simulation receipt. This does not start or confirm a real transfer.",
+          inputSchema: demoFilmReceiptInput,
+          outputSchema: demoFilmFollowupResult,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readFilmFollowup(input);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

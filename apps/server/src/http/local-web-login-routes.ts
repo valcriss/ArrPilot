@@ -1,3 +1,4 @@
+import type { DemoFilmFollowupResult } from "../application/demo-film-followup.js";
 import {
   isolatedReleasePageRequest,
   type IsolatedReleasePage,
@@ -156,6 +157,7 @@ import {
   demoFilmPreparePath,
   demoFilmConfirmPath,
   demoFilmReceiptPath,
+  demoFilmFollowupPath,
 } from "@arrpilot/core";
 import {
   createHash,
@@ -848,6 +850,11 @@ export function createLocalWebLoginRoutes(
       context: DemoReadContext,
     ) => Promise<DemoAdmitted<DemoEpisodeReleaseResult>>;
     filmSimulation?: {
+      followup?(
+        owner: string,
+        input: DemoFilmReceiptInput,
+        stillSignedIn: () => Promise<boolean>,
+      ): Promise<DemoFilmFollowupResult>;
       prepare(
         owner: string,
         input: DemoFilmPrepareInput,
@@ -1612,7 +1619,8 @@ export function createLocalWebLoginRoutes(
         filmSimulation &&
         (request.url === demoFilmPreparePath ||
           request.url === demoFilmConfirmPath ||
-          request.url === demoFilmReceiptPath)
+          request.url === demoFilmReceiptPath ||
+          (filmSimulation.followup && request.url === demoFilmFollowupPath))
       ) {
         if (request.method !== "POST") return reply(response, 404);
         if (!allowsMutation(request)) return reply(response, 403);
@@ -1664,11 +1672,12 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
-        const result = await filmSimulation.read(
-          session.userId,
-          body.value,
-          stillSignedIn,
-        );
+        const lookup =
+          request.url === demoFilmFollowupPath
+            ? filmSimulation.followup
+            : filmSimulation.read;
+        if (!lookup) return reply(response, 404);
+        const result = await lookup(session.userId, body.value, stillSignedIn);
         if (!(await stillSignedIn())) return reply(response, 401);
         return reply(response, 200, undefined, result);
       }

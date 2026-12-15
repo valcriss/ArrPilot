@@ -167,6 +167,7 @@ export {
   demoFilmPreparePath,
   demoFilmConfirmPath,
   demoFilmReceiptPath,
+  demoFilmFollowupPath,
   demoEpisodeReleasePagePath,
   demoEpisodeReleaseReviewPath,
   demoEpisodeReviewBlockReasons,

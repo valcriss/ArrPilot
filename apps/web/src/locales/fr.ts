@@ -1080,6 +1080,8 @@ export default {
   demoEpisodeFollowupTitle: "Suivi du scénario de recette",
   demoEpisodeFollowupButton: "Consulter le suivi de recette",
   demoEpisodeFollowupUnavailable: "Suivi indisponible pour ce reçu.",
+  demoFilmFollowupWindow:
+    "Scénario fictif du {{historyFrom}} au {{historyBefore}} (UTC, fin exclue). Rien n’a été envoyé à Radarr.",
   demoEpisodeFollowupWindow:
     "Scénario fictif du {{historyFrom}} au {{historyBefore}} (UTC, fin exclue). Rien n’a été envoyé à Sonarr.",
   demoEpisodeFollowupObserved: "Observé",

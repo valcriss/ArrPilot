@@ -2,6 +2,7 @@ export const demoReleasePagePath = "/api/v1/demo/release-page";
 export const demoFilmReleaseReviewPath = "/api/v1/demo/film-release-review";
 export const demoFilmPreparePath = "/api/v1/demo/film-release-prepare";
 export const demoFilmConfirmPath = "/api/v1/demo/film-release-confirm";
+export const demoFilmFollowupPath = "/api/v1/demo/film-release-followup";
 export const demoFilmReceiptPath = "/api/v1/demo/film-release-receipt";
 export const demoReleaseSessionPattern = /^[A-Za-z0-9_-]{32}$/u;
 export const demoEpisodeReleasePagePath = "/api/v1/demo/episode-release-page";
