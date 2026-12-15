@@ -232,6 +232,42 @@ architectures et le démarrage local du serveur compilé sur AMD64. Il ne
 valide ni une reprise Compose inter-hôtes, ni l’état prêt en production,
 ni la coordination des ordonnanceurs.
 
+### Répéter une reprise Compose entre deux machines
+
+Le parcours Compose complète le test SQLite ci-dessus dans les deux sens
+(AMD64 vers ARM64, puis ARM64 vers un autre AMD64). Le retour utilise
+une nouvelle sauvegarde d’une installation fictive indépendante, pas un
+redémarrage de l’ancien serveur ni une conversion de son volume.
+
+Ordre à suivre pour cette recette :
+
+1. Prépare deux moteurs Docker de test. Sur chaque hôte, vérifie le kit
+   du même commit et les deux images locales de son architecture.
+   Choisis un nouveau projet et un volume de destination vide.
+2. Sur la source de test, arrête le serveur avant de créer l’archive
+   chiffrée. Note l’identifiant exact, la version du kit et l’empreinte.
+   Laisse la source arrêtée pendant la validation de la cible.
+3. Copie uniquement le fichier chiffré et son reçu. Vérifie la copie
+   en la comparant à l’empreinte de confiance de la source. Ne copie
+   ni volume vivant, ni base en clair, ni fichier de configuration.
+   Pour une reprise hors recette, les clés compatibles se préparent
+   séparément et ne voyagent pas avec l’archive.
+4. Sur la cible, vérifie l’archive avec l’identifiant exact et la clé,
+   puis lis l’aperçu. En cas d’écart, arrête-toi avant de restaurer.
+   Ne lance pas `first-run` et ne remplace jamais une base existante.
+5. Restaure dans le projet neuf, puis démarre le serveur. Vérifie un
+   arrêt suivi d’un second démarrage et le retrait des anciennes
+   sessions et autorisations. Une nouvelle 2FA ne réactive ni les
+   instances ni les règles suspendues. Conserve l’archive d’origine.
+
+La [recette CI](../../.github/workflows/ci.yml) applique cet ordre avec
+`tests/docker/compose-cross-host-recovery.sh`. Le script est réservé aux
+données fictives : il crée ses propres projets et volumes jetables, utilise
+des clés de fixture et vérifie que la mauvaise clé est refusée avant la
+création de la destination. Ne l’utilise pas sur une installation réelle.
+Le kit de test ne publie aucun port et cette recette ne démontre ni la
+mise en production ni la reprise d’un ordonnanceur opérationnel.
+
 ### Vérifier la frontière entre deux schémas en recette
 
 La CI reconstruit le serveur et l’initialiseur de la version précédente
