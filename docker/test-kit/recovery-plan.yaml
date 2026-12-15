@@ -1,0 +1,43 @@
+# Optional standalone, read-only checks on an existing archive and destination.
+services:
+  plan-recovery:
+    image: "${ARRPILOT_KIT_INIT_REPOSITORY:?Set the local initializer image repository}:${ARRPILOT_KIT_INIT_TAG:?Set the exact local initializer image tag}"
+    entrypoint:
+      [
+        "node",
+        "/workspace/packages/database/tools/local-recovery-image.mjs",
+        "--kit-recovery-plan",
+      ]
+    command: []
+    network_mode: none
+    pull_policy: never
+    restart: "no"
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    logging:
+      driver: "none"
+    volumes:
+      - type: volume
+        source: checked-target
+        target: /var/lib/arrpilot
+        read_only: true
+        volume:
+          nocopy: true
+      - type: volume
+        source: checked-archive
+        target: /var/lib/arrpilot-archive
+        read_only: true
+        volume:
+          nocopy: true
+
+volumes:
+  checked-target:
+    external: true
+    name: "${ARRPILOT_KIT_TARGET_VOLUME:?Select an existing, dedicated rehearsal destination volume}"
+  checked-archive:
+    external: true
+    name: "${ARRPILOT_KIT_ARCHIVE_VOLUME:?Select an existing, dedicated rehearsal archive volume}"

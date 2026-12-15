@@ -40,6 +40,17 @@ with tarfile.open(base / "images.tar", "r:") as archive:
             tags[tag] = identity
     assert tags == expected
 PY
+node "$tool" verify-loaded "$bundle" "$sha" > "$scratch/loaded.json"
+node -e '
+  const assert = require("node:assert/strict");
+  const [manifest, report] = process.argv.slice(1).map(path => require(path));
+  assert.deepEqual(report, {
+    status: "loaded-images-verified",
+    platform: manifest.platform,
+    server: manifest.server,
+    initializer: manifest.initializer,
+  });
+' "$scratch/receipt.json" "$scratch/loaded.json"
 node "$tool" ready-kit "$bundle" "$sha" "$scratch/verified-images.env"
 bash "$here/offline-kit-smoke.sh" arrpilot-local:smoke arrpilot-local:init "$scratch/verified-images.env"
 printf 'x' >> "$bundle/images.tar"

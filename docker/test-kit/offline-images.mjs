@@ -291,6 +291,20 @@ export function preflightBundle(directory, trustedManifestSha, run = docker) {
   return inspectReceiver(directory, trustedManifestSha, run, false);
 }
 
+export async function verifyLoadedBundle(
+  directory,
+  trustedManifestSha,
+  run = docker,
+) {
+  const { platform, server, initializer } = await inspectReceiver(
+    directory,
+    trustedManifestSha,
+    run,
+    true,
+  );
+  return { status: "loaded-images-verified", platform, server, initializer };
+}
+
 export async function prepareKitEnvironment(
   directory,
   trustedManifestSha,
@@ -331,10 +345,12 @@ async function main(args) {
     return verifyBundle(directory, values[0]);
   if (mode === "preflight" && directory && values.length === 1)
     return preflightBundle(directory, values[0]);
+  if (mode === "verify-loaded" && directory && values.length === 1)
+    return verifyLoadedBundle(directory, values[0]);
   if (mode === "ready-kit" && directory && values.length === 2)
     return prepareKitEnvironment(directory, values[0], values[1]);
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight <directory> <manifest-sha256>, or ready-kit <directory> <manifest-sha256> <new-env-file>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, or ready-kit <directory> <manifest-sha256> <new-env-file>",
   );
 }
 

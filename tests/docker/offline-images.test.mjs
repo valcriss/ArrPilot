@@ -14,6 +14,7 @@ import { test } from "node:test";
 import {
   exportBundle,
   preflightBundle,
+  verifyLoadedBundle,
   prepareKitEnvironment,
   validAlias,
   verifyBundle,
@@ -277,4 +278,34 @@ test("writes a fresh Compose environment only after checking both already loaded
     /already exists/,
   );
   assert.equal(await readFile(env, "utf8"), "previous fixture");
+});
+
+test("reports the exact installed pair without writing a kit environment or loading images", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "arrpilot-loaded-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const target = join(parent, "bundle");
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    fixtureDocker().run,
+  );
+  const local = fixtureDocker();
+  const report = await verifyLoadedBundle(target, manifestSha256, local.run);
+  assert.deepEqual(report, {
+    status: "loaded-images-verified",
+    platform,
+    server: { ref: server, id: a },
+    initializer: { ref: initializer, id: b },
+  });
+  assert.deepEqual(await readdir(parent), ["bundle"]);
+  await assert.rejects(
+    verifyLoadedBundle(
+      target,
+      manifestSha256,
+      fixtureDocker({ ids: new Map() }).run,
+    ),
+    /must be loaded/u,
+  );
 });

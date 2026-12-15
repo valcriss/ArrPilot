@@ -54,11 +54,11 @@ existing=$(resources)
 test -z "$existing"
 
 # Only the standalone kit files cross from the repository to the empty location.
-tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml images.env.example recovery.yaml target-check.yaml
+tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml images.env.example recovery-plan.yaml recovery.yaml target-check.yaml
 mkdir "$scratch/standalone"
 cd "$scratch/standalone"
 tar -xf "$scratch/kit.tar"
-test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example\n./recovery.yaml\n./target-check.yaml'
+test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./images.env.example\n./recovery-plan.yaml\n./recovery.yaml\n./target-check.yaml'
 test ! -e .git && test ! -e Dockerfile
 if [[ -n "$prepared_env" ]]; then
   cp -- "$prepared_env" images.env
@@ -476,6 +476,50 @@ assert_no_destination
 test "$(source_database_fingerprint)" = "$source_before"
 test "$(archive_fingerprint)" = "$before"
 echo "Offline target check refused the missing and occupied destinations, and observed the empty volume without changes."
+plan_clean=(env -u ARRPILOT_KIT_INIT_REPOSITORY -u ARRPILOT_KIT_INIT_TAG
+  -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES -u COMPOSE_PROJECT_NAME
+  docker compose --env-file images.env -p "$restore_project" --file recovery-plan.yaml)
+plan_run() {
+  local target=$1
+  shift
+  ARRPILOT_KIT_ARCHIVE_VOLUME="$archive_volume" ARRPILOT_KIT_TARGET_VOLUME="$target" \
+    "${plan_clean[@]}" run --rm -T --no-deps --pull never \
+    "${sealed_flags[@]}" "${key_flags[@]}" plan-recovery "$@"
+}
+# The service name does not pass the explicit command to the entrypoint.
+expect_rejected "RECOVERY_EXPLICIT_COMMAND_REQUIRED: plan-recovery" plan_run "$target_volume" "$backup_id" "$before"
+plan_json() {
+  local expected=$1 status=$2 archive_status=$3 target_status=$4 output code=0
+  shift 4
+  output=$(plan_run "$1" plan-recovery "${@:2}") || code=$?
+  test "$code" = "$expected"
+  node --input-type=module -e '
+    import assert from "node:assert/strict";
+    const [json, status, archiveStatus, targetStatus, exact] = process.argv.slice(1);
+    const plan = JSON.parse(json);
+    assert.equal(plan.status, status);
+    assert.equal(plan.archive.archive, exact);
+    assert.equal(plan.archive.status, archiveStatus);
+    if (archiveStatus === "verified") {
+      assert.equal(plan.archive.sourceFingerprint, "matched");
+      assert.equal(plan.archive.installationKey, "keys-verified");
+    } else assert.equal(plan.archive.reason, "source-fingerprint-mismatch");
+    assert.equal(plan.destination.status, targetStatus);
+    assert.equal(plan.destination.effect, "none");
+    assert.equal(plan.runtimeBoot, "not-checked");
+    assert.equal(plan.exclusive, false);
+    assert.equal(plan.effect, "none");
+    assert.doesNotMatch(json, /\/var\/lib|@example\.invalid|fictitious-recovery-credential/u);
+  ' "$output" "$status" "$archive_status" "$target_status" "$backup_id"
+}
+plan_json 0 checks-passed verified observed-empty "$target_volume" "$backup_id" "$before"
+wrong_hash=$(node -e 'process.stdout.write((process.argv[1][0] === "0" ? "1" : "0") + process.argv[1].slice(1))' "$before")
+plan_json 1 blocked blocked observed-empty "$target_volume" "$backup_id" "$wrong_hash"
+plan_json 1 blocked verified blocked "${source_project}_fixture-data" "$backup_id" "$before"
+assert_no_destination
+test "$(source_database_fingerprint)" = "$source_before"
+test "$(archive_fingerprint)" = "$before"
+echo "Offline recovery plan matched the trusted ciphertext and refused a wrong fingerprint or occupied target without restoring."
 expect_rejected RECOVERY_TARGET_EXISTS recover_run "$source_project" \
   "${sealed_flags[@]}" "${key_flags[@]}" restore-rehearsal restore-encrypted "$backup_id"
 export_copy() {

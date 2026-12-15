@@ -242,6 +242,40 @@ ne garantit pas qu’un autre processus ne peut pas écrire plus tard.
 Arrête les processus concernés, vérifie séparément l’archive et laisse
 la commande de restauration effectuer ses propres contrôles exclusifs.
 
+### Préparer une reprise après transfert sur un autre hôte
+
+Utilise deux empreintes relevées **sur la source avant le transfert** :
+celle du manifeste d’images et celle du fichier d’archive chiffré.
+Ne les remplace pas par les empreintes calculées sur la copie reçue.
+
+1. Après avoir chargé les deux images locales de l’architecture cible,
+   exécute `node offline-images.mjs verify-loaded <dossier-des-images> <sha256-manifeste>`.
+   Cette commande confirme que les deux tags locaux pointent vers les
+   identités du manifeste. Elle ne charge aucune image et ne crée pas
+   de fichier. Vérifie que le fichier `images.env` reprend ces tags
+   sans surcharge dans le terminal, ou prépare un fichier neuf avec
+   `ready-kit`.
+2. Avec la copie chiffrée, les clés apportées séparément et un volume de
+   destination déjà créé pour cette recette, lance le bilan suivant :
+
+```sh
+ARRPILOT_KIT_ARCHIVE_VOLUME='volume-archive-existant' \
+ARRPILOT_KIT_TARGET_VOLUME='volume-cible-existant' \
+  docker compose --env-file images.env -p arrpilot-plan-reprise \
+  -f recovery-plan.yaml run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  --volume "$installation_key:/run/arrpilot-recovery/data/encryption_key:ro" \
+  plan-recovery plan-recovery "$archive_id" "$source_archive_sha256"
+```
+
+Le bilan compare l’empreinte sur les mêmes octets que ceux authentifiés.
+Il vérifie le schéma et la clé d’installation, puis observe la
+destination en lecture seule. `checks-passed` (0) confirme ces contrôles
+uniquement ; une archive ancienne ou future donne `attention` (4) et
+un contrôle bloqué donne 1. Aucun redémarrage ni restauration n’est
+lancé et aucun verrou n’est acquis. Un changement de tag, de volume
+ou d’archive après ce contrôle demande une nouvelle vérification.
+
 ### Répéter un transfert vers un volume distinct
 
 Le test Docker démarre et contrôle la source fictive, puis vérifie son
