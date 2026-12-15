@@ -76,6 +76,9 @@ async function seedRecovery() {
       "INSERT INTO arr_instance_grants VALUES (?, 'fixture-sonarr', 'write')",
     ).run(admin);
     db.prepare(
+      "INSERT INTO monitoring_rule_intents VALUES ('fixture-dated-rule', ?, 'fixture-sonarr', 501, 0, 1, 2000, 'scheduled', NULL)",
+    ).run(admin);
+    db.prepare(
       "INSERT INTO arr_instances VALUES ('fixture-draft', 'radarr', 'Fictitious Radarr draft', 0)",
     ).run();
     db.prepare(
@@ -166,6 +169,13 @@ async function verifyRecovery() {
         .get().n,
       1,
     );
+    const rule = db
+      .prepare(
+        "SELECT status, suspension_reason FROM monitoring_rule_intents WHERE id = 'fixture-dated-rule'",
+      )
+      .get();
+    assert.equal(rule?.status, retained ? "scheduled" : "suspended");
+    assert.equal(rule?.suspension_reason, retained ? null : "restored");
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
   } finally {
     db.close();
