@@ -52,15 +52,29 @@ const kitCommands = new Map([
   ["--kit-preview", "preview-encrypted"],
   ["--kit-doctor", "doctor-encrypted"],
   ["--kit-coverage", "backup-coverage"],
+  ["--kit-retention", "retention-preview"],
   ["--kit-target-check", "check-recovery-target"],
   ["--kit-recovery-plan", "plan-recovery"],
   ["--kit-restore", "restore-encrypted"],
 ]);
 const [mode, ...args] = command;
-const verifyEncrypted =
-  mode === "retention-preview" &&
-  args.length === 3 &&
-  args[2] === "--verify-encrypted";
+const retentionArgs = mode === "retention-preview" ? args.splice(2) : [];
+const verifyEncrypted = retentionArgs[0] === "--verify-encrypted";
+if (verifyEncrypted) retentionArgs.shift();
+
+function requestedRetentionPolicy() {
+  if (retentionArgs.length === 0) return undefined;
+  const match =
+    retentionArgs.length === 2 && retentionArgs[0] === "--keep"
+      ? /^([1-9][0-9]?)\/([1-9][0-9]?)\/([1-9][0-9]?)$/u.exec(retentionArgs[1])
+      : null;
+  if (!match)
+    throw Object.assign(new Error("Invalid retention policy"), {
+      code: "RECOVERY_RETENTION_POLICY",
+    });
+  const [daily, weekly, monthly] = match.slice(1).map(Number);
+  return { daily, weekly, monthly };
+}
 const verifyRollback =
   mode === "rehearse-upgrade" &&
   args.length === 2 &&
@@ -279,7 +293,9 @@ async function run() {
         await previewLocalRecoveryRetention(archiveDirectory, {
           asOf: args[0],
           timeZone: args[1],
-          ...(verifyEncrypted
+          policy: requestedRetentionPolicy(),
+          encryptedOnly: kitMode === "--kit-retention",
+          ...(verifyEncrypted || kitMode === "--kit-retention"
             ? { sealed: { scratch: sealedScratch, loadKey: loadArchiveKey } }
             : {}),
         }),
@@ -300,13 +316,9 @@ if (
       : "RECOVERY_UNSUPPORTED_KIT_COMMAND",
   );
   process.exitCode = 2;
-} else if (
-  arity.get(mode) !== args.length &&
-  !verifyEncrypted &&
-  !verifyRollback
-) {
+} else if (arity.get(mode) !== args.length && !verifyRollback) {
   console.error(
-    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
   );
   process.exitCode = 2;
 } else {

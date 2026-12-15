@@ -86,6 +86,23 @@ services:
         volume:
           nocopy: true
 
+  retention-recovery:
+    <<: *recovery
+    entrypoint:
+      [
+        "node",
+        "/workspace/packages/database/tools/local-recovery-image.mjs",
+        "--kit-retention",
+      ]
+    command: []
+    volumes:
+      - type: volume
+        source: fixture-archive
+        target: /var/lib/arrpilot-archive
+        read_only: true
+        volume:
+          nocopy: true
+
   restore-rehearsal:
     <<: *recovery
     entrypoint:

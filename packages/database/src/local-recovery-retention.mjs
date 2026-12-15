@@ -19,7 +19,30 @@ import {
 } from "./local-recovery-sealed.mjs";
 
 const dayMs = 86_400_000;
-const policy = { daily: 7, weekly: 4, monthly: 6 };
+const defaultPolicy = Object.freeze({ daily: 7, weekly: 4, monthly: 6 });
+const policyLimits = Object.freeze({ daily: 90, weekly: 52, monthly: 36 });
+
+function retentionPolicy(policy) {
+  if (policy === undefined) return { ...defaultPolicy };
+  if (
+    !policy ||
+    typeof policy !== "object" ||
+    Reflect.ownKeys(policy).length !== 3 ||
+    !Object.entries(policyLimits).every(
+      ([key, limit]) =>
+        Object.hasOwn(policy, key) &&
+        Number.isSafeInteger(policy[key]) &&
+        policy[key] >= 1 &&
+        policy[key] <= limit,
+    )
+  )
+    throw fail("RECOVERY_RETENTION_POLICY");
+  return {
+    daily: policy.daily,
+    weekly: policy.weekly,
+    monthly: policy.monthly,
+  };
+}
 const maxEntries = 256;
 const maxReadBytes = 2n * 1024n ** 3n;
 function fail(code) {
@@ -88,7 +111,7 @@ async function scanDirectory(directory, encryptedOnly) {
   };
 }
 
-function applyPolicy(entries, local, reference) {
+function applyPolicy(entries, local, reference, policy) {
   const now = local(reference);
   const seen = { day: new Set(), week: new Set(), month: new Set() };
   let first = true;
@@ -123,8 +146,9 @@ function applyPolicy(entries, local, reference) {
  */
 export async function previewLocalRecoveryRetention(
   directory,
-  { asOf, timeZone, sealed, encryptedOnly = false },
+  { asOf, timeZone, sealed, encryptedOnly = false, policy: requestedPolicy },
 ) {
+  const policy = retentionPolicy(requestedPolicy);
   const reference = parseRecoveryInstant(asOf);
   if (reference === null) throw fail("RECOVERY_RETENTION_TIME");
   const local = localCalendar(timeZone);
@@ -200,7 +224,7 @@ export async function previewLocalRecoveryRetention(
   if (!sameRecoveryEntry(before, await lstat(root, { bigint: true })))
     throw fail("RECOVERY_INVENTORY_CHANGED");
 
-  applyPolicy(entries, local, reference);
+  applyPolicy(entries, local, reference, policy);
   return {
     mode: "preview",
     asOf,

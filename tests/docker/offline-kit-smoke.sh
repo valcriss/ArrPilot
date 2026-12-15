@@ -407,6 +407,38 @@ expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: backup-coverage' recover_ru
 test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --format '{{.Name}}')"
 test "$(archive_fingerprint)" = "$before"
 echo "Offline backup coverage separated a verified archive, a gap and an unverified archive without restoring."
+
+retention_time=$(node -e 'console.log(new Date(Date.parse(process.argv[1]) + 864000000).toISOString().replace(".000Z", "Z"))' "$coverage_time")
+retention_default=$(recover_run "$restore_project" "${sealed_flags[@]}" \
+  retention-recovery retention-preview "$retention_time" UTC)
+retention_custom=$(recover_run "$restore_project" "${sealed_flags[@]}" \
+  retention-recovery retention-preview "$retention_time" UTC --keep 21/1/1)
+retention_blocked=$(recover_run "$restore_project" "${wrong_sealed_flags[@]}" \
+  retention-recovery retention-preview "$retention_time" UTC --keep 21/1/1)
+node -e '
+  const assert = require("node:assert/strict");
+  const [base, tuned, wrong, id] = process.argv.slice(1);
+  const reports = [base, tuned, wrong].map((json) => JSON.parse(json));
+  for (const report of reports) {
+    assert.equal(report.mode, "preview");
+    assert.equal(report.entries.length, 1);
+    assert.equal(report.entries[0].name, id);
+  }
+  assert.deepEqual(reports[0].policy, { daily: 7, weekly: 4, monthly: 6 });
+  assert.deepEqual(reports[1].policy, { daily: 21, weekly: 1, monthly: 1 });
+  assert.equal(reports[0].entries[0].reasons.includes("daily"), false);
+  assert.equal(reports[1].entries[0].reasons.includes("daily"), true);
+  assert.equal(reports[2].entries[0].status, "protected");
+  assert.doesNotMatch(base + tuned + wrong, /\/var\/lib|@example\.invalid/u);
+' "$retention_default" "$retention_custom" "$retention_blocked" "$backup_id"
+expect_rejected RECOVERY_RETENTION_POLICY recover_run "$restore_project" \
+  "${sealed_flags[@]}" retention-recovery retention-preview "$retention_time" UTC --keep 0/1/1
+expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: retention-preview' recover_run "$restore_project" \
+  retention-recovery restore-encrypted "$backup_id"
+test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --format '{{.Name}}')"
+test "$(archive_fingerprint)" = "$before"
+echo "Offline retention compared the default and custom policies without changing the encrypted archive."
+
 target_clean=(env -u ARRPILOT_KIT_INIT_REPOSITORY -u ARRPILOT_KIT_INIT_TAG
   -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES -u COMPOSE_PROJECT_NAME
   docker compose --env-file images.env -p "$restore_project" --file target-check.yaml)

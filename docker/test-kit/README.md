@@ -175,6 +175,35 @@ son identifiant exact et nouvelle vérification. La copie vérifiée est
 conservée et peut être restaurée dans un emplacement séparé. Ce scénario
 n’est pas une commande du kit et n’effectue aucune purge.
 
+### Comparer deux politiques de conservation sans supprimer d’archive
+
+Sur le volume d’archives chiffrées sélectionné pour la recette, lance le
+même inventaire à la même date et avec le même fuseau :
+
+```sh
+as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+recette "$restore_project" run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  retention-recovery retention-preview "$as_of" Europe/Paris
+recette "$restore_project" run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  retention-recovery retention-preview "$as_of" Europe/Paris --keep 21/4/6
+```
+
+Le rapport affiche les fenêtres appliquées, dans l’ordre jour, semaine,
+mois. Sans option, il conserve la règle 7/4/6. Les trois nombres sont
+obligatoires si l’option est utilisée : de 1 à 90 jours, de 1 à 52
+semaines et de 1 à 36 mois. Les semaines commencent le lundi ; ce sont
+des fenêtres calendaires dans le fuseau choisi, pas des quotas de fichiers.
+Compare les motifs de conservation de chaque archive, pas seulement
+les totaux. La dernière archive vérifiée reste protégée même si elle
+est en dehors des fenêtres. Une archive dont la vérification échoue ne
+devient jamais candidate à la rotation.
+
+Ce service lit uniquement le volume d’archives, sans volume de
+destination. L’aperçu ne modifie pas le réglage de l’installation,
+ne lance aucune rotation et ne supprime rien.
+
 ### Diagnostiquer une archive chiffrée hors ligne
 
 Avec les mêmes volumes de clés en lecture seule et l’identifiant exact,
