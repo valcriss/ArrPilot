@@ -196,6 +196,30 @@ d’installation incompatible est signalée séparément. Un résultat
 `verified` ne prouve ni le démarrage du serveur ni l’état de l’installation.
 Aucune restauration ni planification n’est lancée.
 
+### Repérer une fenêtre sans sauvegarde vérifiée
+
+Le bilan de couverture examine les sept dernières fenêtres de recette
+ayant commencé à 03 h locale, y compris celle en cours. Avant 03 h,
+elle appartient encore à la veille. Seuls les identifiants des archives
+chiffrées authentifiées sont affichés, au plus un par fenêtre ; la clé
+d’archive est lue séparément. Les archives en clair sont ignorées.
+
+```sh
+recette "$restore_project" run --rm -T --no-deps --pull never \
+  --volume "$archive_key:/run/arrpilot-archive-key/data/encryption_key:ro" \
+  coverage-recovery backup-coverage "$(date -u +%Y-%m-%dT%H:%M:%SZ)" Europe/Paris
+```
+
+Le code est 0 si les sept fenêtres ont une archive vérifiée, 4 si une
+fenêtre est sans archive observée ou reste non vérifiée, et 1 si
+l’inventaire est bloqué. Une archive peut couvrir une fenêtre sans
+prouver que l’ordonnanceur a tourné ; son identifiant déclare une date,
+pas un horodatage indépendant. L’état d’une fenêtre ouverte peut
+encore évoluer. Le bilan ne choisit pas une archive à restaurer,
+ne vérifie pas la clé d’installation et ne monte pas la destination.
+Pour préparer une reprise, choisis l’identifiant exact puis utilise
+`doctor-recovery` et l’aperçu existants.
+
 ### Vérifier un volume de destination déjà créé
 
 Si le volume dédié existe déjà, contrôle-le avant une reprise. La
