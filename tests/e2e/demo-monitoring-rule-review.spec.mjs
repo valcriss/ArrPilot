@@ -26,10 +26,15 @@ test("private fixture shows the reason, then clears it when the selection change
     calls.push(input);
     await route.fulfill({
       json:
-        input.ruleId === "fixture-restored-rule"
+        input.ruleId === "fixture-restored-rule" ||
+        input.ruleId === "fixture-undated-rule"
           ? {
               state: "suspended",
               reason: "restored",
+              suspensionObservedAt:
+                input.ruleId === "fixture-restored-rule"
+                  ? "2026-12-15T03:21:00.000Z"
+                  : null,
               source: "disabled",
               access: "read-only-recorded",
               externalState: "not-checked",
@@ -48,6 +53,14 @@ test("private fixture shows the reason, then clears it when the selection change
   await expect(status).toContainText("Suspendue après restauration.");
   await expect(status).toContainText("La source est désactivée.");
   await expect(status).toContainText("Aucune reprise lancée.");
+  await expect(status.locator("time")).toHaveAttribute(
+    "datetime",
+    "2026-12-15T03:21:00.000Z",
+  );
+  await input.fill("fixture-undated-rule");
+  await submit.click();
+  await expect(status).toContainText("Date de suspension inconnue.");
+  await expect(status.locator("time")).toHaveCount(0);
   await input.fill("fixture-not-visible");
   await expect(status).not.toContainText("Suspendue après restauration.");
   await submit.click();
@@ -61,6 +74,7 @@ test("private fixture shows the reason, then clears it when the selection change
   ).toContainText("Rule not found or inaccessible.");
   expect(calls).toEqual([
     { ruleId: "fixture-restored-rule" },
+    { ruleId: "fixture-undated-rule" },
     { ruleId: "fixture-not-visible" },
   ]);
 });

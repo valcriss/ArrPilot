@@ -131,12 +131,12 @@ export function backupLocalInstallation(database, snapshot) {
 }
 
 /** Restore only into a new file, using an archive made by this installation. */
-export function restoreLocalInstallation(snapshot, newDatabase) {
+export function restoreLocalInstallation(snapshot, newDatabase, { now } = {}) {
   return withOfflinePaths(snapshot, newDatabase, async (source, target) => {
     await requireStandalone(source);
     assertDatabaseSchema(source);
     await publishVerifiedCopy(source, target, async (staged) => {
-      resetRestoredAccess(staged);
+      resetRestoredAccess(staged, now);
       assertDatabaseSchema(staged);
       requireNoRestoredAccess(staged);
       await enableDatabaseWal(staged);

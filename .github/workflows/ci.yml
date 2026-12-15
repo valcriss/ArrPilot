@@ -134,7 +134,7 @@ jobs:
           bash tests/docker/installation-smoke.sh arrpilot-local:smoke arrpilot-local:init
       - name: Verify the current kit and the preceding schema boundary
         env:
-          ARRPILOT_KIT_PREVIOUS_REVISION: 5fd7d814e4282a6475d5d5a8a25b712380f611a0
+          ARRPILOT_KIT_PREVIOUS_REVISION: 452e3be1b41763e8a8e8afdd503950c233f19da4
         run: |
           set -euo pipefail
           test "$(git rev-parse "$ARRPILOT_KIT_PREVIOUS_REVISION^{commit}")" = "$ARRPILOT_KIT_PREVIOUS_REVISION"

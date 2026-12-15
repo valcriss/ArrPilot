@@ -32,6 +32,7 @@ test("reviews only the selected rule and never grants eligibility", async (t) =>
     status: "suspended",
     reason: "restored",
     dueAt: "1970-01-01T00:00:01.000Z",
+    suspensionObservedAt: null,
     initialMonitored: false,
     desiredMonitored: true,
     creator: "active",

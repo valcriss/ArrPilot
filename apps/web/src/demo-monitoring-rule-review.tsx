@@ -9,6 +9,12 @@ function readReview(value: unknown) {
     return { state: value.state };
   if (
     value.state !== "suspended" ||
+    !("suspensionObservedAt" in value) ||
+    (value.suspensionObservedAt !== null &&
+      (typeof value.suspensionObservedAt !== "string" ||
+        !Number.isFinite(Date.parse(value.suspensionObservedAt)) ||
+        new Date(value.suspensionObservedAt).toISOString() !==
+          value.suspensionObservedAt)) ||
     !("reason" in value) ||
     (value.reason !== "restored" && value.reason !== "operator") ||
     !("source" in value) ||
@@ -23,6 +29,7 @@ function readReview(value: unknown) {
   return {
     state: value.state,
     reason: value.reason,
+    suspensionObservedAt: value.suspensionObservedAt,
     source: value.source,
     access: value.access,
   };
@@ -102,6 +109,29 @@ export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
                 : french
                   ? "Suspendue par un opérateur."
                   : "Suspended by an operator."}
+            </p>
+            <p>
+              {result.suspensionObservedAt === null ? (
+                french ? (
+                  "Date de suspension inconnue."
+                ) : (
+                  "Suspension date unknown."
+                )
+              ) : (
+                <>
+                  {french
+                    ? "Suspension enregistrée le "
+                    : "Suspension recorded on "}
+                  <time dateTime={result.suspensionObservedAt}>
+                    {new Intl.DateTimeFormat(french ? "fr-FR" : "en-GB", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                      timeZone: "UTC",
+                    }).format(new Date(result.suspensionObservedAt))}{" "}
+                    UTC
+                  </time>
+                </>
+              )}
             </p>
             {result.source === "disabled" && (
               <p>

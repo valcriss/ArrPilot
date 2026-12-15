@@ -1009,6 +1009,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     state: "suspended",
     reason: "restored",
     dueAt: "1970-01-01T00:00:02.000Z",
+    suspensionObservedAt: null,
     initialMonitored: false,
     desiredMonitored: true,
     source: "disabled",
@@ -1016,6 +1017,19 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     externalState: "not-checked",
   });
   assert.deepEqual(await reviewMcp(ruleId), localRule);
+  f.withDb((db) =>
+    db
+      .prepare(
+        "INSERT INTO monitoring_rule_suspension_events (rule_id, observed_at_ms, reason) VALUES (?, 10000, 'restored')",
+      )
+      .run(ruleId),
+  );
+  const datedLocalRule = {
+    ...localRule,
+    suspensionObservedAt: "1970-01-01T00:00:10.000Z",
+  };
+  assert.deepEqual(await reviewWeb(ruleId), datedLocalRule);
+  assert.deepEqual(await reviewMcp(ruleId), datedLocalRule);
   assert.deepEqual(await reviewMcp(ruleId, second.id), hidden);
   for (const id of [otherRuleId, "fixture-absent-rule"]) {
     assert.deepEqual(await reviewWeb(id), hidden);
