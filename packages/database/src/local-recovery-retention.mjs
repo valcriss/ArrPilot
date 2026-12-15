@@ -61,7 +61,7 @@ function localCalendar(timeZone) {
   }
 }
 
-async function scanDirectory(directory) {
+async function scanDirectory(directory, encryptedOnly) {
   const files = [];
   let unidentified = 0;
   let scanned = 0;
@@ -69,7 +69,8 @@ async function scanDirectory(directory) {
   for await (const entry of handle) {
     if (++scanned > maxEntries) throw fail("RECOVERY_INVENTORY_LIMIT");
     const encrypted = entry.name.endsWith(".arrpilot.enc");
-    if (!encrypted && !entry.name.endsWith(".arrpilot")) continue;
+    if (!encrypted && (encryptedOnly || !entry.name.endsWith(".arrpilot")))
+      continue;
     const at = encrypted
       ? parseSealedRecoveryArchiveName(entry.name)
       : parseRecoveryArchiveName(entry.name);
@@ -122,14 +123,14 @@ function applyPolicy(entries, local, reference) {
  */
 export async function previewLocalRecoveryRetention(
   directory,
-  { asOf, timeZone, sealed },
+  { asOf, timeZone, sealed, encryptedOnly = false },
 ) {
   const reference = parseRecoveryInstant(asOf);
   if (reference === null) throw fail("RECOVERY_RETENTION_TIME");
   const local = localCalendar(timeZone);
   const { root, stats: before } = await resolveRecoveryCollection(directory);
 
-  const { files, unidentified } = await scanDirectory(root);
+  const { files, unidentified } = await scanDirectory(root, encryptedOnly);
   let remaining = maxReadBytes;
   const entries = [];
   let archiveKey;

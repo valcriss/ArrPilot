@@ -366,6 +366,42 @@ doctor_json 1 blocked archive-key-unavailable "${key_flags[@]}" doctor-recovery 
 doctor_json 1 blocked archive-authentication-failed "${wrong_sealed_flags[@]}" "${key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
 doctor_json 1 blocked installation-key-unavailable "${sealed_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
 doctor_json 1 blocked installation-key-incompatible "${sealed_flags[@]}" "${wrong_key_flags[@]}" doctor-recovery doctor-encrypted "$backup_id"
+coverage_time=$(node -e '
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})Z\.arrpilot\.enc$/.exec(process.argv[1]);
+  if (!match) process.exit(1);
+  process.stdout.write(match[1] + ":" + match[2] + ":" + match[3] + "Z");
+' "$backup_id")
+coverage_later=$(node -e '
+  process.stdout.write(new Date(Date.parse(process.argv[1]) + 86400000).toISOString().replace(".000Z", "Z"));
+' "$coverage_time")
+coverage_json() {
+  local reference=$1 first=$2 second=$3 output code=0
+  shift 3
+  output=$(recover_run "$restore_project" "$@" coverage-recovery backup-coverage "$reference" UTC) || code=$?
+  test "$code" = 4
+  node -e '
+    const assert = require("node:assert/strict");
+    const [json, first, second, archive] = process.argv.slice(1);
+    const report = JSON.parse(json);
+    assert.equal(report.status, "attention");
+    assert.equal(report.scheduler, "not-checked");
+    assert.equal(report.installationKey, "not-checked");
+    assert.equal(report.boundaryHour, 3);
+    assert.equal(report.days.length, 7);
+    assert.deepEqual(report.days.slice(0, 2).map(day => day.status), [first, second]);
+    for (const day of report.days)
+      assert.equal(day.archiveId, day.status === "verified-archive-observed" ? archive : undefined);
+    assert.doesNotMatch(json, /\/var\/lib|@example\.invalid|fictitious-recovery-credential/u);
+  ' "$output" "$first" "$second" "$backup_id"
+}
+coverage_json "$coverage_time" verified-archive-observed no-archive-observed "${sealed_flags[@]}"
+coverage_json "$coverage_later" no-archive-observed verified-archive-observed "${sealed_flags[@]}"
+coverage_json "$coverage_time" unverified no-archive-observed "${wrong_sealed_flags[@]}"
+expect_rejected 'RECOVERY_EXPLICIT_COMMAND_REQUIRED: backup-coverage' recover_run "$restore_project" \
+  coverage-recovery restore-encrypted "$backup_id"
+test -z "$(docker volume ls --filter "name=^${restore_project}_fixture-data$" --format '{{.Name}}')"
+test "$(archive_fingerprint)" = "$before"
+echo "Offline backup coverage separated a verified archive, a gap and an unverified archive without restoring."
 target_clean=(env -u ARRPILOT_KIT_INIT_REPOSITORY -u ARRPILOT_KIT_INIT_TAG
   -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES -u COMPOSE_PROJECT_NAME
   docker compose --env-file images.env -p "$restore_project" --file target-check.yaml)
