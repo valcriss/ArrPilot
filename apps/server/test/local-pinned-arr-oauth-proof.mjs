@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { URL, URLSearchParams } from "node:url";
 import {
   Client,
@@ -8,7 +9,10 @@ import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { createLocalOAuthFixtureProtocol } from "./local-mcp-oauth-fixture-protocol.mjs";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
-import { createLocalMcpOAuthAccountView } from "../dist/application/local-mcp-oauth-account-library.js";
+import {
+  createLocalMcpOAuthAccountView,
+  createLocalMcpOAuthReadBinding,
+} from "../dist/application/local-mcp-oauth-account-library.js";
 import { createLocalMcpOAuthCatalogue } from "../dist/http/local-mcp-oauth-catalogue.js";
 
 const { AbortSignal, fetch } = globalThis;
@@ -24,6 +28,7 @@ export function createPinnedArrOAuthProof({
   sources,
   scoped,
   readLibrary,
+  readReleasePage,
 }) {
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map([
@@ -49,13 +54,34 @@ export function createPinnedArrOAuthProof({
         pending,
         scoped,
         createCatalogue({ resourceOrigin, issuer, resolve }) {
+          const bindingOptions = {
+            readConsent: async (id) => consents.read(id),
+            revalidate: async ({ token }) => resolve(token),
+          };
+          const bind = createLocalMcpOAuthReadBinding(bindingOptions);
           return createLocalMcpOAuthCatalogue({
+            ...(readReleasePage
+              ? {
+                  async readIsolatedReleasePage(auth, input, signal) {
+                    const grant = bind(auth);
+                    if (!grant) return { status: "unavailable" };
+                    return readReleasePage(grant.accountId, input, {
+                      signal,
+                      credential:
+                        "mcp:" +
+                        createHash("sha256").update(auth.token).digest("hex"),
+                      stillSignedIn: async () =>
+                        (await grant.readRestriction())?.has(input.source) ===
+                        true,
+                    });
+                  },
+                }
+              : {}),
             resourceOrigin,
             issuer,
             readAccountView: createLocalMcpOAuthAccountView({
               readLibrary,
-              readConsent: async (id) => consents.read(id),
-              revalidate: async ({ token }) => resolve(token),
+              ...bindingOptions,
             }),
             verifier: {
               async verifyAccessToken(token) {

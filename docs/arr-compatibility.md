@@ -198,3 +198,13 @@ l’identité native de la cible. Chaque page revérifie ces conditions ;
 une référence expirée, étrangère ou devenue invalide ne renvoie aucune
 ligne. Les références ne permettent ni choix d’un candidat pour une
 action, ni mise en file, ni téléchargement.
+
+Le scénario mixte relie également le POST Web authentifié et l’outil
+MCP OAuth à la lecture des binaires épinglés, sur ces seuls flux locaux.
+Il compare l’épisode Sonarr et le film Radarr, vérifie que les pages
+suivantes ne relancent pas de recherche et refuse les références
+croisées Web/MCP ainsi que l’accès après retrait du droit. Sur les
+mêmes sources, une réponse vide et un HTTP 503 du flux restent sans
+attestation de bon fonctionnement. Ce contrôle utilise le contrat
+HTTP privé et le client MCP de recette ; l’affichage du navigateur est
+vérifié séparément sur les réponses de test.
