@@ -20,6 +20,8 @@ import {
 } from "../application/demo-read-admission.js";
 import {
   demoEpisodeBatchReceiptRequest,
+  demoEpisodeBatchFollowupResult,
+  type DemoEpisodeBatchFollowupResult,
   demoEpisodeBatchReceiptResult,
   type DemoEpisodeBatchReceiptRequest,
   type DemoEpisodeBatchReceiptResult,
@@ -1177,6 +1179,9 @@ export function createDemoSeriesMcpHandler(
     readEpisodeReleaseReceipt?: (
       input: DemoEpisodeReleaseReceiptRequest,
     ) => Promise<DemoEpisodeReleaseReceiptResult>;
+    readEpisodeBatchFollowup?: (
+      input: DemoEpisodeBatchReceiptRequest,
+    ) => Promise<DemoEpisodeBatchFollowupResult>;
     readEpisodeBatchReceipt?: (
       input: DemoEpisodeBatchReceiptRequest,
     ) => Promise<DemoEpisodeBatchReceiptResult>;
@@ -2061,6 +2066,29 @@ export function createDemoSeriesMcpHandler(
         },
         async (input) => {
           const result = await readEpisodeReleaseFollowup(input);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    const readBatchFollowup = fixtureCapabilities?.readEpisodeBatchFollowup;
+    if (readBatchFollowup)
+      server.registerTool(
+        "read_demo_episode_batch_followup",
+        {
+          description:
+            "Read fictional follow-up evidence in the original order of an owned group receipt. Queue, import and independent file evidence are distinct. Never creates a receipt or starts a transfer.",
+          inputSchema: demoEpisodeBatchReceiptRequest,
+          outputSchema: demoEpisodeBatchFollowupResult,
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input) => {
+          const result = await readBatchFollowup(input);
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

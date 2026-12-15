@@ -4978,6 +4978,94 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
         requestId: confirmedBatch.requestId,
       }),
     ).toEqual({ status: "unavailable" });
+    const batchFollowupUrl = demo.url + "/api/v1/demo/episode-batch-followup";
+    const batchFollowupTool = "read_demo_episode_batch_followup";
+    const groupReceipt = { requestId: confirmedBatch.requestId };
+    expect(
+      (
+        await request.post(batchFollowupUrl, {
+          headers: { Origin: demo.url },
+          data: groupReceipt,
+        })
+      ).status(),
+    ).toBe(401);
+    expect(
+      await readMcp(
+        demo.fixtureObserver.mcpToken,
+        batchFollowupTool,
+        groupReceipt,
+      ),
+    ).toEqual({ status: "unavailable" });
+    async function readGroupFollowup(modes) {
+      const changed = once(child, "message");
+      child.send({
+        type: "fixture-episode-batch-followup",
+        receiptId: lostBatchReceipt.receiptId,
+        modes,
+      });
+      expect((await changed)[0]).toBe("fixture-episode-batch-followup-changed");
+      const received = page.waitForResponse(batchFollowupUrl);
+      await simulation
+        .getByRole("button", { name: "Consulter le suivi du lot" })
+        .click();
+      const response = await received;
+      expect(response.status()).toBe(200);
+      expect(response.headers()["cache-control"]).toBe("no-store");
+      expect(response.request().postDataJSON()).toEqual(groupReceipt);
+      const data = await response.json();
+      expect(data).toMatchObject({
+        status: "followup",
+        receiptId: lostBatchReceipt.receiptId,
+        requestId: confirmedBatch.requestId,
+        effect: "none",
+        count: 2,
+      });
+      expect(
+        await readMcp(demo.fixtureMcpToken, batchFollowupTool, groupReceipt),
+      ).toEqual(data);
+      expect(JSON.stringify(data)).not.toMatch(
+        /nativeEpisodeId|candidateId|downloadUrl|fileId/u,
+      );
+      return data.rows;
+    }
+    const group = simulation.getByRole("region", {
+      name: "Suivi de recette du lot",
+    });
+    const firstProof = group.getByRole("listitem").nth(0);
+    const secondProof = group.getByRole("listitem").nth(1);
+    expect(await readGroupFollowup(["imported", "file"])).toMatchObject([
+      {
+        index: 0,
+        observation: {
+          timeline: "observed",
+          milestones: expect.arrayContaining(["imported"]),
+          file: "not-observed",
+        },
+      },
+      { index: 1, observation: { timeline: "observed", file: "verified" } },
+    ]);
+    await expect(firstProof).toContainText(
+      "aucune preuve pour cette tentative",
+    );
+    await expect(secondProof).toContainText("preuve distincte vérifiée");
+    expect(
+      await readGroupFollowup(["unavailable", "other-result"]),
+    ).toMatchObject([
+      {
+        index: 0,
+        observation: { timeline: "unknown", milestones: [], file: "unknown" },
+      },
+      {
+        index: 1,
+        observation: {
+          timeline: "observed",
+          milestones: [],
+          file: "not-observed",
+        },
+      },
+    ]);
+    await expect(firstProof).toContainText("preuve indisponible");
+    await expect(secondProof).not.toContainText("preuve distincte vérifiée");
     const retry = await page.request.post(batchConfirm, {
       headers: { Origin: demo.url },
       data: confirmedBatch,

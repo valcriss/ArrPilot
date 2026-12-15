@@ -8,7 +8,7 @@ import type { EpisodeSimulationChoice } from "./demo-episode-simulation-confirma
 import type { Copy } from "./i18n";
 
 type Milestone = (typeof demoEpisodeFollowupMilestones)[number];
-type Observation = {
+export type FollowupObservation = {
   status: "available";
   timeline: "observed" | "unknown" | "conflict";
   milestones: Milestone[];
@@ -16,7 +16,7 @@ type Observation = {
   from: string;
   before: string;
 };
-type Followup = { status: "pending" | "unavailable" } | Observation;
+type Followup = { status: "pending" | "unavailable" } | FollowupObservation;
 type EpisodeReceipt = Pick<
   EpisodeSimulationChoice,
   "source" | "seriesId" | "season" | "episode" | "candidateId"
@@ -44,13 +44,22 @@ const unavailable = { status: "unavailable" } as const;
 
 function readFollowup(value: unknown, receipt: Receipt): Followup {
   const data = record(value);
-  const proof = record(data?.observation);
-  const iso = /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/u;
   if (
     data?.status !== "followup" ||
     data.mode !== "fixture-only" ||
     data.effect !== "none" ||
-    Object.entries(receipt).some(([key, match]) => data[key] !== match) ||
+    Object.entries(receipt).some(([key, match]) => data[key] !== match)
+  )
+    return unavailable;
+  return decodeFollowupObservation(data.observation) ?? unavailable;
+}
+
+export function decodeFollowupObservation(
+  raw: unknown,
+): FollowupObservation | null {
+  const proof = record(raw);
+  const iso = /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/u;
+  if (
     !proof ||
     (proof.timeline !== "observed" &&
       proof.timeline !== "unknown" &&
@@ -70,7 +79,7 @@ function readFollowup(value: unknown, receipt: Receipt): Followup {
     !iso.test(proof.before) ||
     Date.parse(proof.before) - Date.parse(proof.from) !== 86_400_000
   )
-    return unavailable;
+    return null;
   return {
     status: "available",
     timeline: proof.timeline,
@@ -155,40 +164,54 @@ export function DemoSimulationFollowup({
         <p role="alert">{t("demoEpisodeFollowupUnavailable")}</p>
       )}
       {followup?.status === "available" && (
-        <>
-          <p role="status">
-            {t(film ? "demoFilmFollowupWindow" : "demoEpisodeFollowupWindow", {
-              historyFrom: followup.from.slice(0, 10),
-              historyBefore: followup.before.slice(0, 10),
-            })}
-          </p>
-          {followup.timeline === "observed" ? (
-            <dl>
-              {demoEpisodeFollowupMilestones.map((kind) => (
-                <div key={kind}>
-                  <dt>{t(`demoEpisodeFollowup-${kind}`)}</dt>
-                  <dd>
-                    {t(
-                      followup.milestones.includes(kind)
-                        ? "demoEpisodeFollowupObserved"
-                        : "demoEpisodeFollowupNotObserved",
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p role="alert">
-              {t(
-                followup.timeline === "conflict"
-                  ? "demoEpisodeFollowupConflict"
-                  : "demoEpisodeFollowupTimelineUnknown",
-              )}
-            </p>
-          )}
-          <p>{t(`demoEpisodeFollowupFile-${followup.file}`)}</p>
-        </>
+        <DemoFollowupEvidence followup={followup} film={film} t={t} />
       )}
     </section>
+  );
+}
+
+export function DemoFollowupEvidence({
+  followup,
+  film = false,
+  t,
+}: {
+  followup: FollowupObservation;
+  film?: boolean;
+  t: Copy;
+}) {
+  return (
+    <>
+      <p role="status">
+        {t(film ? "demoFilmFollowupWindow" : "demoEpisodeFollowupWindow", {
+          historyFrom: followup.from.slice(0, 10),
+          historyBefore: followup.before.slice(0, 10),
+        })}
+      </p>
+      {followup.timeline === "observed" ? (
+        <dl>
+          {demoEpisodeFollowupMilestones.map((kind) => (
+            <div key={kind}>
+              <dt>{t(`demoEpisodeFollowup-${kind}`)}</dt>
+              <dd>
+                {t(
+                  followup.milestones.includes(kind)
+                    ? "demoEpisodeFollowupObserved"
+                    : "demoEpisodeFollowupNotObserved",
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p role="alert">
+          {t(
+            followup.timeline === "conflict"
+              ? "demoEpisodeFollowupConflict"
+              : "demoEpisodeFollowupTimelineUnknown",
+          )}
+        </p>
+      )}
+      <p>{t(`demoEpisodeFollowupFile-${followup.file}`)}</p>
+    </>
   );
 }

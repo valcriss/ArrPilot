@@ -6,6 +6,7 @@ import {
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
 import type { EpisodeSimulationChoice } from "./demo-episode-simulation-confirmation";
+import { DemoEpisodeBatchFollowup } from "./demo-episode-batch-followup";
 import type { Copy } from "./i18n";
 
 type Choice = Omit<EpisodeSimulationChoice, "simulationRef">;
@@ -164,10 +165,17 @@ export function DemoEpisodeBatchSimulation({
           {t("demoEpisodeSimulationRequestId")} <code>{requestId}</code>
         </p>
       )}
-      {outcome?.kind === "received" && (
-        <p role="status">
-          {t("demoEpisodeBatchReceiptLabel")} <code>{outcome.receiptId}</code>
-        </p>
+      {outcome?.kind === "received" && requestId && (
+        <>
+          <p role="status">
+            {t("demoEpisodeBatchReceiptLabel")} <code>{outcome.receiptId}</code>
+          </p>
+          <DemoEpisodeBatchFollowup
+            choices={choices}
+            receipt={{ receiptId: outcome.receiptId, requestId }}
+            t={t}
+          />
+        </>
       )}
       {outcome?.kind === "refused" && (
         <p role="alert">{t("demoEpisodeBatchSimulationRefused")}</p>

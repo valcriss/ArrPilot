@@ -54,4 +54,6 @@ export function demoEpisodeBatchKey(choice: {
 
 export const demoEpisodeBatchPreparePath = "/api/v1/demo/episode-batch-prepare";
 export const demoEpisodeBatchConfirmPath = "/api/v1/demo/episode-batch-confirm";
+export const demoEpisodeBatchFollowupPath =
+  "/api/v1/demo/episode-batch-followup";
 export const demoEpisodeBatchReceiptPath = "/api/v1/demo/episode-batch-receipt";

@@ -1094,6 +1094,8 @@ export default {
   demoEpisodeBatchNote:
     "{{count}} choices out of 8. One result per episode and source. No transfer will be started.",
   demoEpisodeBatchSeries: "Series {{number}}",
+  demoEpisodeBatchFollowupTitle: "Batch fixture follow-up",
+  demoEpisodeBatchFollowupButton: "Read batch follow-up",
   demoEpisodeBatchSimulationTitle: "Group fixture simulation",
   demoEpisodeBatchPrepareSimulation: "Prepare the group simulation",
   demoEpisodeBatchSimulationConsent:
