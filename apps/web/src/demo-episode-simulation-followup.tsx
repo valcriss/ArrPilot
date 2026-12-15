@@ -1,6 +1,7 @@
 import {
   demoEpisodeFollowupMilestones,
   demoEpisodeReleaseFollowupPath,
+  demoFilmFollowupPath,
 } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
 import type { EpisodeSimulationChoice } from "./demo-episode-simulation-confirmation";
@@ -16,13 +17,22 @@ type Observation = {
   before: string;
 };
 type Followup = { status: "pending" | "unavailable" } | Observation;
-type Receipt = Pick<
+type EpisodeReceipt = Pick<
   EpisodeSimulationChoice,
   "source" | "seriesId" | "season" | "episode" | "candidateId"
 > & {
   requestId: string;
   receiptId: string;
 };
+type FilmReceipt = {
+  source: string;
+  filmId: number;
+  tmdbId: number;
+  candidateId: string;
+  requestId: string;
+  receiptId: string;
+};
+type Receipt = EpisodeReceipt | FilmReceipt;
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -71,13 +81,21 @@ function readFollowup(value: unknown, receipt: Receipt): Followup {
   };
 }
 
-export function DemoEpisodeSimulationFollowup({
+export function DemoEpisodeSimulationFollowup(props: {
+  receipt: EpisodeReceipt;
+  t: Copy;
+}) {
+  return <DemoSimulationFollowup {...props} />;
+}
+
+export function DemoSimulationFollowup({
   receipt,
   t,
 }: {
   receipt: Receipt;
   t: Copy;
 }) {
+  const film = "filmId" in receipt;
   const [followup, setFollowup] = useState<Followup>();
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -87,16 +105,29 @@ export function DemoEpisodeSimulationFollowup({
     pending.current = controller;
     setFollowup({ status: "pending" });
     try {
-      const { source, seriesId, season, episode, requestId } = receipt;
-      const response = await fetch(demoEpisodeReleaseFollowupPath, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-        signal: controller.signal,
-        body: JSON.stringify({ source, seriesId, season, episode, requestId }),
-      });
+      const { source, requestId } = receipt;
+      const payload =
+        "filmId" in receipt
+          ? { requestId }
+          : {
+              source,
+              seriesId: receipt.seriesId,
+              season: receipt.season,
+              episode: receipt.episode,
+              requestId,
+            };
+      const response = await fetch(
+        film ? demoFilmFollowupPath : demoEpisodeReleaseFollowupPath,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          redirect: "error",
+          cache: "no-store",
+          signal: controller.signal,
+          body: JSON.stringify(payload),
+        },
+      );
       const result = response.ok
         ? readFollowup(await response.json(), receipt)
         : unavailable;
@@ -126,7 +157,7 @@ export function DemoEpisodeSimulationFollowup({
       {followup?.status === "available" && (
         <>
           <p role="status">
-            {t("demoEpisodeFollowupWindow", {
+            {t(film ? "demoFilmFollowupWindow" : "demoEpisodeFollowupWindow", {
               historyFrom: followup.from.slice(0, 10),
               historyBefore: followup.before.slice(0, 10),
             })}

@@ -5497,6 +5497,87 @@ test("walkthrough connects library, missing episodes and paged film candidates i
     await expect(simulation.getByRole("status")).toContainText(
       committed.receiptId,
     );
+    const followupUrl = demo.url + "/api/v1/demo/film-release-followup";
+    const followupTool = "read_demo_film_release_followup";
+    expect(
+      (
+        await request.post(followupUrl, {
+          headers: csrfHeaders,
+          data: receiptRead,
+        })
+      ).status(),
+    ).toBe(401);
+    expect(await mcp(followupTool, { requestId: before })).toEqual({
+      status: "unavailable",
+    });
+    expect(await mcp(followupTool, receiptRead, observer)).toEqual({
+      status: "unavailable",
+    });
+    for (const [mode, timeline, milestones, file, label] of [
+      [
+        "queued",
+        "observed",
+        ["queued"],
+        "unknown",
+        "Fichier de recette : preuve indisponible.",
+      ],
+      [
+        "imported",
+        "observed",
+        ["imported"],
+        "unknown",
+        "Fichier de recette : preuve indisponible.",
+      ],
+      [
+        "verified",
+        "observed",
+        ["imported"],
+        "verified",
+        "Fichier de recette : preuve distincte vérifiée.",
+      ],
+      [
+        "conflict",
+        "conflict",
+        [],
+        "unknown",
+        "Fichier de recette : preuve indisponible.",
+      ],
+      [
+        "unavailable",
+        "unknown",
+        [],
+        "unknown",
+        "Fichier de recette : preuve indisponible.",
+      ],
+    ]) {
+      const changed = once(child, "message");
+      child.send({ type: "fixture-film-followup", mode });
+      expect((await changed)[0]).toBe("fixture-film-followup-changed");
+      const loaded = page.waitForResponse(followupUrl);
+      await simulation
+        .getByRole("button", { name: "Consulter le suivi de recette" })
+        .click();
+      const response = await loaded;
+      expect(response.status()).toBe(200);
+      expect(response.headers()["cache-control"]).toBe("no-store");
+      const followup = await response.json();
+      expect(followup).toMatchObject({
+        status: "followup",
+        receiptId: committed.receiptId,
+        requestId: command.requestId,
+        effect: "none",
+        observation: { timeline, milestones, file },
+      });
+      expect(await mcp(followupTool, receiptRead)).toEqual(followup);
+      expect(JSON.stringify(followup)).not.toMatch(
+        /fileId|https?:|downloadUrl/iu,
+      );
+      await expect(simulation.getByText(label, { exact: true })).toBeVisible();
+      if (mode === "conflict")
+        await expect(
+          simulation.getByText(/preuves de recette se contredisent/u),
+        ).toBeVisible();
+    }
     expect(await filmCall(confirmUrl, command)).toEqual(committed);
     expect(
       await filmCall(confirmUrl, { ...command, reviewRef: "c".repeat(32) }),

@@ -1057,6 +1057,8 @@ export default {
   demoEpisodeFollowupTitle: "Fixture scenario followup",
   demoEpisodeFollowupButton: "Read fixture followup",
   demoEpisodeFollowupUnavailable: "Followup is unavailable for this receipt.",
+  demoFilmFollowupWindow:
+    "Fictional scenario from {{historyFrom}} to {{historyBefore}} (UTC, end excluded). Nothing was sent to Radarr.",
   demoEpisodeFollowupWindow:
     "Fictional scenario from {{historyFrom}} to {{historyBefore}} (UTC, end excluded). Nothing was sent to Sonarr.",
   demoEpisodeFollowupObserved: "Observed",

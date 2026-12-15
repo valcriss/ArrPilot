@@ -208,3 +208,15 @@ mêmes sources, une réponse vide et un HTTP 503 du flux restent sans
 attestation de bon fonctionnement. Ce contrôle utilise le contrat
 HTTP privé et le client MCP de recette ; l’affichage du navigateur est
 vérifié séparément sur les réponses de test.
+
+### Suivi d’un reçu de film simulé
+
+Dans le harnais de recette, le bouton de suivi sous le reçu de film
+et l’outil MCP `read_demo_film_release_followup` consultent le même
+scénario Radarr fictif. Seul le compte propriétaire du reçu peut le
+lire ; le droit sur la source et l’identité du film sont revérifiés.
+Les étapes observées dans une fenêtre bornée, dont la file et l’import,
+ne prouvent pas la présence du fichier. Une preuve indépendante et
+liée au même reçu est nécessaire. Les preuves contradictoires ou
+indisponibles restent signalées comme telles. Aucun fichier n’est
+créé et aucune demande de transfert n’est envoyée.

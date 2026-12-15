@@ -1,3 +1,5 @@
+import { readDemoFilmFollowup } from "../dist/application/demo-film-followup.js";
+import { demoHistoryWindow } from "../dist/application/demo-episode-history.js";
 import { createIsolatedReleasePages } from "../dist/application/isolated-arr-release-pages.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createDemoReadAdmission } from "../dist/application/demo-read-admission.js";
@@ -1334,6 +1336,8 @@ async function serveFixture({
       };
     };
     let filmReviewMode = "normal";
+    let filmFollowupScenario = "accepted";
+    let filmFollowupRevision = 0;
     let filmReviewRevision = 0;
     let filmFixtureFileReplaced = false;
     let episodeFileReplacement = false;
@@ -2105,6 +2109,22 @@ async function serveFixture({
           filmReviewRevision++;
           process.send("fixture-film-review-changed");
         }
+        if (
+          compareCopies &&
+          message?.type === "fixture-film-followup" &&
+          [
+            "accepted",
+            "queued",
+            "imported",
+            "verified",
+            "conflict",
+            "unavailable",
+          ].includes(message.mode)
+        ) {
+          filmFollowupScenario = message.mode;
+          filmFollowupRevision++;
+          process.send("fixture-film-followup-changed");
+        }
         if (message === "replace-fixture-episode-file" && episodeCandidates) {
           episodeFileReplacement = true;
           process.send("fixture-episode-file-replaced");
@@ -2261,7 +2281,65 @@ async function serveFixture({
         (userId !== observer.id || revision === observerAccessRevision)
       );
     };
+    const filmFollowup = async (
+      userId,
+      input,
+      stillSignedIn = async () => true,
+    ) => {
+      const currentSnapshot = snapshot;
+      const revision = observerAccessRevision;
+      const fixtureRevision = filmReviewRevision;
+      const followupRevision = filmFollowupRevision;
+      const current = async () =>
+        (await stillSignedIn()) &&
+        currentSnapshot === snapshot &&
+        fixtureRevision === filmReviewRevision &&
+        followupRevision === filmFollowupRevision &&
+        (userId !== observer.id || revision === observerAccessRevision);
+      const authorize = filmAuthorize(userId, current);
+      return readDemoFilmFollowup(
+        () => filmReceipts.read(userId, input, authorize),
+        async (target) => {
+          const { copy } = await observeFilmRelease(userId, target);
+          if (!copy || copy.tmdbId !== target.tmdbId || !(await current()))
+            throw new Error("Film follow-up unavailable");
+          const mode = filmFollowupScenario;
+          if (mode === "unavailable") return null;
+          const kinds =
+            mode === "conflict"
+              ? ["imported", "failed"]
+              : mode === "verified"
+                ? ["imported"]
+                : [mode];
+          return {
+            source: target.source,
+            timeline: {
+              ...demoHistoryWindow,
+              page: 1,
+              pageSize: 24,
+              totalRecords: kinds.length,
+              records: kinds.map((kind, i) => ({
+                ...target,
+                kind,
+                id: i + 1,
+                at: demoHistoryWindow.from,
+              })),
+            },
+            // Independent, scenario-specific observation. The pre-existing
+            // copy used during review is not evidence for this receipt.
+            file:
+              mode === "verified"
+                ? {
+                    status: "checked",
+                    record: { ...target, fileId: copy.fileId + 10_000 },
+                  }
+                : { status: "not-checked" },
+          };
+        },
+      );
+    };
     const filmSimulation = {
+      followup: filmFollowup,
       prepare: (userId, input, stillSignedIn) =>
         filmReceipts.prepare(userId, input, filmProof(userId, stillSignedIn)),
       confirm: (userId, input, stillSignedIn) =>
@@ -2310,6 +2388,7 @@ async function serveFixture({
               ? {
                   reviewFilmRelease: (input, signal) =>
                     readFilmReview(userId, input, mcpReadContext(signal)),
+                  readFilmFollowup: (input) => filmFollowup(userId, input),
                   readFilmReceipt: (input) =>
                     filmSimulation.read(userId, input),
                 }
