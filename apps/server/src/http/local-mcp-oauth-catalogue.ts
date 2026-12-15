@@ -1,3 +1,9 @@
+import {
+  isolatedNativeHistoryRequest,
+  isolatedNativeHistoryResult,
+  type IsolatedNativeHistoryRequest,
+  type IsolatedNativeHistoryResult,
+} from "../application/isolated-arr-history.js";
 import { z } from "zod";
 import {
   isolatedReleasePage,
@@ -107,6 +113,11 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
+  readIsolatedNativeHistory?: (
+    auth: AuthInfo,
+    input: IsolatedNativeHistoryRequest,
+    signal?: AbortSignal,
+  ) => Promise<DemoAdmitted<IsolatedNativeHistoryResult>>;
   readIsolatedReleasePage?: (
     auth: AuthInfo,
     input: IsolatedReleasePageRequest,
@@ -138,6 +149,35 @@ export function createLocalMcpOAuthCatalogue(options: {
         name: "arrpilot-oauth-fixture-reader",
         version: "0.0.0",
       });
+      const nativeHistory = options.readIsolatedNativeHistory;
+      if (nativeHistory) {
+        server.registerTool(
+          "read_isolated_arr_native_history",
+          {
+            description:
+              "Consult native history for one catalogue item in an isolated fixture. It never proves a receipt link or file presence.",
+            inputSchema: isolatedNativeHistoryRequest,
+            outputSchema: z.union([
+              isolatedNativeHistoryResult,
+              demoReadInterruptionSchema,
+            ]),
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const result = authInfo
+              ? await nativeHistory(authInfo, input, ctx.mcpReq.signal)
+              : { status: "unavailable" as const };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
+            };
+          },
+        );
+      }
       const releasePage = options.readIsolatedReleasePage;
       if (releasePage) {
         server.registerTool(

@@ -1,3 +1,8 @@
+import {
+  isolatedNativeHistoryRequest,
+  type IsolatedNativeHistoryResult,
+  type IsolatedNativeHistoryRequest,
+} from "../application/isolated-arr-history.js";
 import type { DemoFilmFollowupResult } from "../application/demo-film-followup.js";
 import {
   isolatedReleasePageRequest,
@@ -841,6 +846,11 @@ export function createLocalWebLoginRoutes(
       input: DemoEpisodeReleaseReviewRequest,
       context: DemoReadContext,
     ) => Promise<DemoAdmitted<DemoEpisodeReleaseReviewResult>>;
+    readIsolatedNativeHistory?: (
+      userId: string,
+      input: IsolatedNativeHistoryRequest,
+      context: DemoReadContext,
+    ) => Promise<DemoAdmitted<IsolatedNativeHistoryResult>>;
     readIsolatedReleasePage?: (
       userId: string,
       input: IsolatedReleasePageRequest,
@@ -958,6 +968,7 @@ export function createLocalWebLoginRoutes(
     monitoringSimulations,
     readIsolatedReleaseComparison,
     readIsolatedReleasePage,
+    readIsolatedNativeHistory,
     readEpisodeReleasePage,
     reviewEpisodeRelease,
     reviewEpisodeReleaseBatch,
@@ -1570,6 +1581,31 @@ export function createLocalWebLoginRoutes(
           async () => (await resolveSession(token))?.userId === session.userId,
           (context) =>
             readIsolatedReleaseComparison(session.userId, body.value, context),
+        );
+      }
+      if (
+        readIsolatedNativeHistory &&
+        request.url === "/api/v1/demo/library/isolated-native-history"
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          isolatedNativeHistoryRequest,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) =>
+            readIsolatedNativeHistory(session.userId, body.value, context),
         );
       }
       if (

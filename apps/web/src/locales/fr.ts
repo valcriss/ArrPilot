@@ -941,6 +941,17 @@ export default {
   demoIsolatedReleaseHeading: "Comparaison : {{title}}",
   demoIsolatedReleaseNote:
     "Données de recette uniquement. Aucun téléchargement.",
+  demoIsolatedHistoryLabel: "Consulter l’historique de recette",
+  "demoIsolatedHistory-empty": "Aucune entrée dans la page consultée.",
+  "demoIsolatedHistory-observed": "Événements enregistrés pour ce média.",
+  "demoIsolatedHistory-unverified": "Page incomplète ou non vérifiée.",
+  "demoIsolatedHistory-unavailable": "Historique indisponible.",
+  "demoIsolatedHistory-grab-recorded": "Demande enregistrée",
+  "demoIsolatedHistory-import-recorded": "Import enregistré",
+  "demoIsolatedHistory-failure-recorded": "Échec enregistré",
+  "demoIsolatedHistory-other-event-recorded": "Autre événement enregistré",
+  demoIsolatedHistoryLimit:
+    "Aucun lien établi avec un reçu ArrPilot. Présence du fichier non vérifiée.",
   demoIsolatedReleaseClose: "Fermer la comparaison",
   demoIsolatedReleasePending: "Recherche des résultats…",
   demoIsolatedReleaseUnavailable:

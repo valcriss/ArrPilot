@@ -202,6 +202,24 @@ export async function checkArrReadParity({
           },
         );
       });
+    const readNativeHistory =
+      dual?.releaseFeeds &&
+      ((subject, input, context) => {
+        if ((input.source === sourceId) !== (input.target.kind === "episode"))
+          return Promise.resolve({ status: "unavailable" });
+        const revision = releaseScopeRevisions.get(input.source) ?? 0;
+        const allowed = async () =>
+          (await context.stillSignedIn()) &&
+          (await scoped(subject))?.has(input.source) === true &&
+          (releaseScopeRevisions.get(input.source) ?? 0) === revision;
+        return admit(subject, input.source, context.signal, allowed, (signal) =>
+          dualReaders.readNativeHistory(input.target, {
+            signal,
+            canContinue: async () =>
+              !signal.aborted && (await allowed()) && !signal.aborted,
+          }),
+        );
+      });
     const oauthProof = readDual
       ? createPinnedArrOAuthProof({
           accountId: admin.id,
@@ -209,6 +227,7 @@ export async function checkArrReadParity({
           scoped,
           readLibrary: readDual,
           readReleasePage,
+          readNativeHistory,
         })
       : undefined;
 
@@ -369,6 +388,9 @@ export async function checkArrReadParity({
         ? {}
         : {
             ...oauthProof.webOptions,
+            ...(readNativeHistory
+              ? { readIsolatedNativeHistory: readNativeHistory }
+              : {}),
             ...(readReleasePage
               ? { readIsolatedReleasePage: readReleasePage }
               : {}),
@@ -825,6 +847,56 @@ export async function checkArrReadParity({
         assert.equal(response.headers.get("cache-control"), "no-store");
         return response.json();
       }
+      const historyPath = libraryPath + "/isolated-native-history";
+      const historyTool = "read_isolated_arr_native_history";
+      async function webHistory(input, authorized = true) {
+        const response = await post(
+          historyPath,
+          input,
+          authorized ? cookie : undefined,
+        );
+        assert.equal(response.status, authorized ? 200 : 401);
+        if (!authorized) return null;
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        return response.json();
+      }
+      const episodeHistory = {
+        source: sourceId,
+        target: {
+          kind: "episode",
+          seriesId: series.series[0].id,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        },
+      };
+      const filmHistory = {
+        source: filmSource,
+        target: { kind: "film", movieId: movies.movies[0].id },
+      };
+      const emptyHistory = {
+        status: "empty",
+        evidence: [],
+        receiptCorrelation: "not-established",
+        fileEvidence: "not-checked",
+      };
+      if (readNativeHistory) {
+        await webHistory(episodeHistory, false);
+        for (const input of [episodeHistory, filmHistory]) {
+          assert.deepEqual(await webHistory(input), emptyHistory);
+          assert.deepEqual(await sdkTool(historyTool, input), emptyHistory);
+        }
+        const wrongSource = { ...episodeHistory, source: filmSource };
+        const wrongEpisode = {
+          ...episodeHistory,
+          target: { ...episodeHistory.target, episodeId: 2_000_000_017 },
+        };
+        for (const input of [wrongSource, wrongEpisode]) {
+          assert.deepEqual(await webHistory(input), { status: "unavailable" });
+          assert.deepEqual(await sdkTool(historyTool, input), {
+            status: "unavailable",
+          });
+        }
+      }
       let revokedRelease;
       let unaffectedRelease;
       if (dual.releaseFeeds) {
@@ -906,6 +978,19 @@ export async function checkArrReadParity({
       const callsBeforeRevocation = dual.requestCounts?.()[0];
       releaseScopeRevisions.set(sourceId, 1);
       revoke();
+      if (readNativeHistory) {
+        assert.deepEqual(await webHistory(episodeHistory), {
+          status: "unavailable",
+        });
+        assert.deepEqual(await sdkTool(historyTool, episodeHistory), {
+          status: "unavailable",
+        });
+        assert.deepEqual(await webHistory(filmHistory), emptyHistory);
+        assert.deepEqual(await sdkTool(historyTool, filmHistory), emptyHistory);
+        process.stdout.write(
+          "Pinned mixed history parity: private Web and OAuth MCP matched exact media, refused crossed identities and respected source revocation.\n",
+        );
+      }
       if (revokedRelease) {
         const calls = dual.releaseFeeds.sonarr.stats().searches;
         assert.deepEqual(await sdkTool(releaseTool, revokedRelease), {

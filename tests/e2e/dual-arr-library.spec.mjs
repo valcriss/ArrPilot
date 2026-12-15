@@ -236,6 +236,60 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     await expect(episodeDialog.getByText("Rang 2 · Pack")).toBeVisible();
     await expect(episodeDialog.getByText("Rejeté par la source")).toBeVisible();
     await expect(episodeDialog.getByRole("link")).toHaveCount(0);
+    let historyCalls = 0;
+    await page.route("**/isolated-native-history", async (route) => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().postDataJSON()).toEqual({
+        source: episodeTarget.source,
+        target: {
+          kind: "episode",
+          seriesId: episodeTarget.target.seriesId,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        },
+      });
+      historyCalls++;
+      await route.fulfill({
+        json: {
+          status:
+            historyCalls === 1
+              ? "observed"
+              : historyCalls === 2
+                ? "unverified"
+                : "unavailable",
+          ...(historyCalls < 3
+            ? {
+                evidence: historyCalls === 1 ? ["import-recorded"] : [],
+                receiptCorrelation: "not-established",
+                fileEvidence: "not-checked",
+              }
+            : {}),
+        },
+      });
+    });
+    const readHistory = episodeDialog.getByRole("button", {
+      name: "Consulter l’historique de recette",
+    });
+    await expect(readHistory).toBeVisible();
+    expect(historyCalls).toBe(0);
+    await readHistory.click();
+    await expect(
+      episodeDialog.getByText("Import enregistré", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      episodeDialog.getByText(/Aucun lien établi avec un reçu ArrPilot/),
+    ).toBeVisible();
+    await readHistory.click();
+    await expect(
+      episodeDialog.getByText("Page incomplète ou non vérifiée."),
+    ).toBeVisible();
+    await expect(
+      episodeDialog.getByText("Import enregistré", { exact: true }),
+    ).toHaveCount(0);
+    await readHistory.click();
+    await expect(
+      episodeDialog.getByText("Historique indisponible.", { exact: true }),
+    ).toBeVisible();
     const nextPage = episodeDialog.getByRole("button", { name: "Suivante" });
     await expect(episodeDialog.getByText("Page 1 sur 2")).toBeVisible();
     await nextPage.click();

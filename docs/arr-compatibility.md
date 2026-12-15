@@ -264,3 +264,10 @@ dans l’historique ne vérifie pas le fichier. Un événement enregistré
 pour ce média ne prouve pas qu’il provient d’un reçu ArrPilot. Ce banc
 n’ajoute aucun outil Web/MCP, transfert, commande Arr ou preuve de
 corrélation avec un reçu.
+
+Dans le parcours privé de recette, cette consultation a son propre
+bouton Web et son propre outil OAuth MCP en lecture seule. La source et
+l’identité du média sont contrôlées avant et après lecture. La sortie ne
+change ni le reçu de simulation, ni l’état de la file ou du fichier.
+Le banc mixte vérifie les refus après retrait du droit et l’accès à la
+source qui reste autorisée.
