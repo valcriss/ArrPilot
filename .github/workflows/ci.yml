@@ -166,9 +166,10 @@ jobs:
   recovery-fixture-amd64:
     name: Recovery fixture (AMD64 producer)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       artifact-id: ${{ steps.fixture.outputs.artifact-id }}
+      compose-artifact-id: ${{ steps.compose-fixture.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -193,6 +194,24 @@ jobs:
             ${{ runner.temp }}/arrpilot-recovery-fixture/fixture-sha256.txt
           if-no-files-found: error
           retention-days: 1
+      - name: Build native offline Compose fixture images
+        run: |
+          docker build --platform linux/amd64 --target runtime --tag arrpilot-local:compose-cross-host-runtime .
+          docker build --platform linux/amd64 --target local-init --tag arrpilot-local:compose-cross-host-init .
+      - name: Stop Compose source and produce the sealed fixture artifact
+        run: |
+          node --test tests/docker/compose-recovery-transit.test.mjs
+          bash tests/docker/compose-cross-host-recovery.sh produce \
+            "$RUNNER_TEMP/arrpilot-compose-cross-host" arrpilot-local:compose-cross-host-runtime arrpilot-local:compose-cross-host-init
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: compose-fixture
+        with:
+          name: arrpilot-compose-recovery-fixture-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/arrpilot-compose-cross-host/archive.enc
+            ${{ runner.temp }}/arrpilot-compose-cross-host/receipt.json
+          if-no-files-found: error
+          retention-days: 1
 
   recovery-fixture-arm64:
     name: Recovery fixture (ARM64 receiver)
@@ -200,7 +219,7 @@ jobs:
       return-artifact-id: ${{ steps.return-fixture.outputs.artifact-id }}
     needs: recovery-fixture-amd64
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -253,6 +272,23 @@ jobs:
             ${{ runner.temp }}/arrpilot-return-fixture/fixture-sha256.txt
           if-no-files-found: error
           retention-days: 1
+      - name: Validate the exact Compose fixture artifact ID
+        env:
+          FIXTURE_ARTIFACT_ID: ${{ needs.recovery-fixture-amd64.outputs.compose-artifact-id }}
+        run: '[[ "$FIXTURE_ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.recovery-fixture-amd64.outputs.compose-artifact-id }}
+          path: ${{ runner.temp }}/arrpilot-compose-cross-host
+          digest-mismatch: error
+      - name: Build native offline Compose fixture images
+        run: |
+          docker build --platform linux/arm64 --target runtime --tag arrpilot-local:compose-cross-host-runtime .
+          docker build --platform linux/arm64 --target local-init --tag arrpilot-local:compose-cross-host-init .
+      - name: Restore and boot the offline kit on the second host
+        run: |
+          bash tests/docker/compose-cross-host-recovery.sh receive \
+            "$RUNNER_TEMP/arrpilot-compose-cross-host" arrpilot-local:compose-cross-host-runtime arrpilot-local:compose-cross-host-init
 
   recovery-fixture-amd64-return:
     name: Recovery fixture (AMD64 return and boot)
