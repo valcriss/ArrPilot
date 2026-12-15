@@ -87,6 +87,17 @@ export async function rehearseDailyBackup({
     (await realpath(dirname(journal))) !== dirname(journal)
   )
     return { status: "blocked", day };
+  // Different container mount paths can still point at the same volume.
+  const directories = await Promise.all(
+    [root, dirname(database), dirname(journal)].map((path) =>
+      lstat(path, { bigint: true }),
+    ),
+  );
+  if (
+    new Set(directories.map(({ dev, ino }) => `${dev}:${ino}`)).size !==
+    directories.length
+  )
+    return { status: "blocked", day };
   const handle = await open(journal, "wx", 0o600).catch((error) => {
     if (error.code === "EEXIST") return null;
     throw error;

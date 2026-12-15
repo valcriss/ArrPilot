@@ -1,0 +1,45 @@
+# Standalone offline rehearsal on three dedicated, existing test volumes.
+services:
+  daily-backup:
+    image: "${ARRPILOT_KIT_INIT_REPOSITORY:?Set the local initializer image repository}:${ARRPILOT_KIT_INIT_TAG:?Set the exact local initializer image tag}"
+    entrypoint:
+      [
+        "node",
+        "/workspace/packages/database/tools/local-recovery-image.mjs",
+        "--kit-daily-rehearsal",
+      ]
+    command: []
+    network_mode: none
+    pull_policy: never
+    restart: "no"
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    logging:
+      driver: "none"
+    volumes:
+      - type: volume
+        source: rehearsal-source
+        target: /var/lib/arrpilot
+        volume:
+          nocopy: true
+      - type: volume
+        source: rehearsal-archives
+        target: /var/lib/arrpilot-archive
+      - type: volume
+        source: rehearsal-journal
+        target: /var/lib/arrpilot-backup-journal
+
+volumes:
+  rehearsal-source:
+    external: true
+    name: "${ARRPILOT_REHEARSAL_SOURCE:?Select the stopped disposable source volume}"
+  rehearsal-archives:
+    external: true
+    name: "${ARRPILOT_REHEARSAL_ARCHIVES:?Select the dedicated rehearsal archive volume}"
+  rehearsal-journal:
+    external: true
+    name: "${ARRPILOT_REHEARSAL_JOURNAL:?Select the dedicated rehearsal journal volume}"

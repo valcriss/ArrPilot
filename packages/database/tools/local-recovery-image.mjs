@@ -7,12 +7,14 @@ import {
 } from "../src/local-recovery-archive.mjs";
 import {
   createDatedRecoveryArchive,
+  parseRecoveryInstant,
   exportDatedRecoveryArchive,
   preflightDatedRecoveryArchive,
   previewDatedRecoveryArchive,
   restoreDatedRecoveryArchive,
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
+import { rehearseDailyBackup } from "../src/local-daily-backup-rehearsal.mjs";
 import { reviewLocalMonitoringRule } from "../src/local-monitoring-rule-review.mjs";
 import { inspectLocalRecoveryPlan } from "../src/local-recovery-plan.mjs";
 import { inspectLocalRecoveryTarget } from "../src/local-recovery-target.mjs";
@@ -53,6 +55,7 @@ const kitCommands = new Map([
   ["--kit-doctor", "doctor-encrypted"],
   ["--kit-coverage", "backup-coverage"],
   ["--kit-retention", "retention-preview"],
+  ["--kit-daily-rehearsal", "daily-backup-rehearsal"],
   ["--kit-target-check", "check-recovery-target"],
   ["--kit-recovery-plan", "plan-recovery"],
   ["--kit-restore", "restore-encrypted"],
@@ -105,6 +108,7 @@ const arity = new Map([
   ["preview-dated", 1],
   ["restore-dated", 1],
   ["retention-preview", 2],
+  ["daily-backup-rehearsal", 2],
 ]);
 
 async function loadRecoveryVault() {
@@ -288,6 +292,43 @@ async function run() {
         loadRecoveryVault,
       );
       return "restored";
+    case "daily-backup-rehearsal": {
+      if (kitMode !== "--kit-daily-rehearsal")
+        throw Object.assign(new Error("Dedicated fixture service required"), {
+          code: "RECOVERY_DAILY_REHEARSAL_SERVICE",
+        });
+      const now = parseRecoveryInstant(args[0]);
+      const timeZone = args[1];
+      if (
+        now === null ||
+        timeZone.length > 64 ||
+        !/^(?:UTC|[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)+)$/u.test(
+          timeZone,
+        )
+      )
+        throw Object.assign(new Error("Invalid rehearsal clock"), {
+          code: "RECOVERY_DAILY_REHEARSAL_CLOCK",
+        });
+      const report = await rehearseDailyBackup({
+        now,
+        timeZone,
+        database,
+        archives: archiveDirectory,
+        journal: "/var/lib/arrpilot-backup-journal/data/journal.sqlite",
+        scratch: sealedScratch,
+        loadArchiveKey,
+        loadVault: loadRecoveryVault,
+      }).catch((error) => {
+        if (error instanceof RangeError)
+          throw Object.assign(new Error("Invalid rehearsal clock"), {
+            code: "RECOVERY_DAILY_REHEARSAL_CLOCK",
+          });
+        throw error;
+      });
+      if (!["not-due", "verified", "already-verified"].includes(report.status))
+        process.exitCode = 4;
+      return JSON.stringify(report);
+    }
     case "retention-preview":
       return JSON.stringify(
         await previewLocalRecoveryRetention(archiveDirectory, {
@@ -318,7 +359,7 @@ if (
   process.exitCode = 2;
 } else if (arity.get(mode) !== args.length && !verifyRollback) {
   console.error(
-    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, daily-backup-rehearsal <UTC instant> <IANA timezone>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
   );
   process.exitCode = 2;
 } else {
