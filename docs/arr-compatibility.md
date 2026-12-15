@@ -247,3 +247,20 @@ pas les cases des autres. Une page partielle sur une source donne
 « état non vérifié » pour cette ligne, tout en préservant les preuves
 indépendantes des autres membres autorisés. Une perte de droit bloque
 la restitution du lot et aucune ligne brute de file ne sort du banc.
+
+### Historique natif isolé : événement de catalogue, pas preuve de reçu
+
+Le banc teste en lecture seule l’historique paginé ciblé des binaires
+épinglés [Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryController.cs)
+et [Radarr](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/History/HistoryController.cs).
+Un jeu jetable distinct, sans indexeur ni client de téléchargement,
+contient des événements fictifs insérés hors ligne pendant l’arrêt du
+binaire. La lecture cible un film ou un épisode ; page vide, page
+tronquée et refus d’accès ne sont pas assimilés. Une ligne d’un autre
+média rend la preuve non vérifiée.
+
+Le résultat ne livre que des catégories d’événements. Un import présent
+dans l’historique ne vérifie pas le fichier. Un événement enregistré
+pour ce média ne prouve pas qu’il provient d’un reçu ArrPilot. Ce banc
+n’ajoute aucun outil Web/MCP, transfert, commande Arr ou preuve de
+corrélation avec un reçu.
