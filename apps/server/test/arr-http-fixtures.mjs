@@ -37,7 +37,9 @@ import {
 import {
   demoEpisodeFollowupFixturePath,
   projectDemoEpisodeFollowup,
+  projectDemoEpisodeBatchMemberFollowup,
   unknownDemoEpisodeFollowup,
+  unknownDemoEpisodeBatchMemberFollowup,
 } from "../dist/application/demo-episode-followup.js";
 import {
   demoFilmHistoryPath,
@@ -283,6 +285,19 @@ export async function readDemoFixtureEpisodeFollowup(target, scenario) {
               : "candidate-1",
         }
       : target;
+  const batch = scenario?.batch === true;
+  const queueRows =
+    mode === "queued"
+      ? [{ ...target, id: 1 }]
+      : mode === "other-result"
+        ? [
+            {
+              ...witnessed,
+              id: 1,
+              receiptId: "10203040-5060-4080-90a0-010203040599",
+            },
+          ]
+        : [];
   const records = kinds.map((kind, index) => ({
     ...witnessed,
     kind,
@@ -296,6 +311,16 @@ export async function readDemoFixtureEpisodeFollowup(target, scenario) {
       ? null
       : {
           source: target.source,
+          ...(batch
+            ? {
+                queue: {
+                  page: 1,
+                  pageSize: 25,
+                  totalRecords: mode === "partial-queue" ? 1 : queueRows.length,
+                  records: queueRows,
+                },
+              }
+            : {}),
           timeline: {
             ...demoHistoryWindow,
             page: 1,
@@ -315,10 +340,15 @@ export async function readDemoFixtureEpisodeFollowup(target, scenario) {
         },
     (options) =>
       createLocalSonarrFollowupFixture(
-        (value) => projectDemoEpisodeFollowup(target, value),
+        (value) =>
+          batch
+            ? projectDemoEpisodeBatchMemberFollowup(target, value)
+            : projectDemoEpisodeFollowup(target, value),
         { ...options, timeoutMs: 500 },
       ),
-  ).catch(() => unknownDemoEpisodeFollowup);
+  ).catch(() =>
+    batch ? unknownDemoEpisodeBatchMemberFollowup : unknownDemoEpisodeFollowup,
+  );
 }
 
 const episode = (seriesId, episodeNumber, options = {}) => ({

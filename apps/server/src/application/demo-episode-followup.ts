@@ -4,6 +4,11 @@ import {
   demoSourceIdPattern,
 } from "@arrpilot/core";
 import { z } from "zod";
+import { demoQueuePageSize } from "./demo-arr-queue.js";
+import {
+  classifyDemoFollowupQueue,
+  demoFollowupQueueState,
+} from "./demo-followup-queue.js";
 import { demoHistoryWindow } from "./demo-episode-history.js";
 
 export const demoEpisodeFollowupFixturePath =
@@ -34,6 +39,12 @@ const timeline = z.strictObject({
   before: z.literal(demoHistoryWindow.before),
   records: z.array(entry).max(24),
 });
+const memberQueuePage = z.strictObject({
+  page: z.literal(1),
+  pageSize: z.literal(demoQueuePageSize),
+  totalRecords: z.int().min(0).max(demoQueuePageSize),
+  records: z.array(binding.extend({ id })).max(demoQueuePageSize),
+});
 const fileRecord = binding.extend({ fileId: id });
 const file = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("not-checked") }),
@@ -57,6 +68,13 @@ export const unknownDemoEpisodeFollowup: Observation = {
   file: "unknown",
   ...demoHistoryWindow,
 };
+export const demoEpisodeBatchMemberFollowupObservation =
+  demoEpisodeFollowupObservation.extend({ queue: demoFollowupQueueState });
+export const unknownDemoEpisodeBatchMemberFollowup = {
+  ...unknownDemoEpisodeFollowup,
+  queue: "unknown",
+} as const;
+
 const matches = (
   one: DemoEpisodeFollowupBinding,
   two: DemoEpisodeFollowupBinding,
@@ -132,4 +150,35 @@ export function projectDemoEpisodeFollowup(
     ),
     file: fileState,
   };
+}
+
+/** A per-source synthetic queue page, projected for only one receipt member. */
+export function projectDemoEpisodeBatchMemberFollowup(
+  target: DemoEpisodeFollowupBinding,
+  raw: unknown,
+): z.infer<typeof demoEpisodeBatchMemberFollowupObservation> {
+  const followup = projectDemoEpisodeFollowup(target, raw);
+  if (
+    followup === unknownDemoEpisodeFollowup ||
+    !raw ||
+    typeof raw !== "object"
+  )
+    return unknownDemoEpisodeBatchMemberFollowup;
+  const page = memberQueuePage.safeParse("queue" in raw ? raw.queue : null);
+  if (!page.success || page.data.records.length !== page.data.totalRecords)
+    return { ...followup, queue: "unknown" };
+  const queue = classifyDemoFollowupQueue(page.data.records, (row) => {
+    const sameEpisode = row.nativeEpisodeId === target.nativeEpisodeId;
+    if (
+      row.source !== target.source ||
+      (row.seriesId === target.seriesId) !== (row.tvdbId === target.tvdbId) ||
+      (sameEpisode && row.seriesId !== target.seriesId) ||
+      (sameEpisode &&
+        row.receiptId === target.receiptId &&
+        row.candidateId !== target.candidateId)
+    )
+      return "conflict";
+    return matches(target, row) ? "exact" : "other";
+  });
+  return { ...followup, queue };
 }

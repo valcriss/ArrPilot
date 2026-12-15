@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   projectDemoEpisodeFollowup,
+  projectDemoEpisodeBatchMemberFollowup,
   unknownDemoEpisodeFollowup,
 } from "./demo-episode-followup.js";
 import { demoHistoryWindow } from "./demo-episode-history.js";
@@ -156,5 +157,62 @@ describe("episode followup observes rather than infers milestones", () => {
       milestones: [],
       file: "unknown",
     });
+  });
+});
+
+describe("exact queue for one member of a fixture batch receipt", () => {
+  const active = { ...target, id: 8 };
+  const page = (records: unknown[], totalRecords = records.length) => ({
+    ...evidence([row]),
+    queue: { page: 1, pageSize: 25, totalRecords, records },
+  });
+
+  it("distinguishes an empty page, the exact member, and a different member", () => {
+    expect(projectDemoEpisodeBatchMemberFollowup(target, page([])).queue).toBe(
+      "empty",
+    );
+    expect(
+      projectDemoEpisodeBatchMemberFollowup(target, page([active])),
+    ).toMatchObject({
+      queue: "observed",
+      milestones: ["accepted"],
+      file: "not-observed",
+    });
+    expect(
+      projectDemoEpisodeBatchMemberFollowup(
+        target,
+        page([{ ...active, nativeEpisodeId: target.nativeEpisodeId + 1 }]),
+      ).queue,
+    ).toBe("other-request");
+    expect(
+      projectDemoEpisodeBatchMemberFollowup(
+        target,
+        page([
+          { ...active, receiptId: "10203040-5060-4080-90a0-010203040599" },
+        ]),
+      ).queue,
+    ).toBe("other-request");
+  });
+
+  it("does not borrow proof from a partial, contradictory or cross-source page", () => {
+    expect(projectDemoEpisodeBatchMemberFollowup(target, null).queue).toBe(
+      "unknown",
+    );
+    expect(
+      projectDemoEpisodeBatchMemberFollowup(target, page([active], 2)),
+    ).toMatchObject({
+      queue: "unknown",
+      milestones: ["accepted"],
+    });
+    for (const corrupt of [
+      { ...active, source: "sonarr-east" },
+      { ...active, tvdbId: target.tvdbId + 1 },
+      { ...active, seriesId: target.seriesId + 1, tvdbId: target.tvdbId + 1 },
+      { ...active, candidateId: "candidate-2" },
+    ]) {
+      expect(
+        projectDemoEpisodeBatchMemberFollowup(target, page([corrupt])).queue,
+      ).toBe("unknown");
+    }
   });
 });

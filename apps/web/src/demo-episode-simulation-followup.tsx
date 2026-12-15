@@ -221,9 +221,7 @@ export function DemoFollowupEvidence({
           )}
         </p>
       )}
-      {film && followup.queue && (
-        <p>{t(`demoFilmFollowupQueue-${followup.queue}`)}</p>
-      )}
+      {followup.queue && <p>{t(`demoFollowupQueue-${followup.queue}`)}</p>}
       <p>{t(`demoEpisodeFollowupFile-${followup.file}`)}</p>
     </>
   );

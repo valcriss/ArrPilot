@@ -5040,20 +5040,48 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
           timeline: "observed",
           milestones: expect.arrayContaining(["imported"]),
           file: "not-observed",
+          queue: "empty",
         },
       },
-      { index: 1, observation: { timeline: "observed", file: "verified" } },
+      {
+        index: 1,
+        observation: { timeline: "observed", file: "verified", queue: "empty" },
+      },
     ]);
     await expect(firstProof).toContainText(
       "aucune preuve pour cette tentative",
     );
     await expect(secondProof).toContainText("preuve distincte vérifiée");
+    await expect(firstProof).toContainText(
+      "File de recette : vide au moment de la lecture.",
+    );
+    await expect(secondProof).toContainText(
+      "File de recette : vide au moment de la lecture.",
+    );
+    expect(await readGroupFollowup(["queued", "partial-queue"])).toMatchObject([
+      { index: 0, observation: { queue: "observed", file: "not-observed" } },
+      { index: 1, observation: { queue: "unknown" } },
+    ]);
+    await expect(firstProof).toContainText(
+      "File de recette : demande retrouvée.",
+    );
+    await expect(secondProof).toContainText(
+      "File de recette : état non vérifié.",
+    );
+    await expect(secondProof).not.toContainText(
+      "File de recette : demande retrouvée.",
+    );
     expect(
       await readGroupFollowup(["unavailable", "other-result"]),
     ).toMatchObject([
       {
         index: 0,
-        observation: { timeline: "unknown", milestones: [], file: "unknown" },
+        observation: {
+          timeline: "unknown",
+          milestones: [],
+          file: "unknown",
+          queue: "unknown",
+        },
       },
       {
         index: 1,
@@ -5061,11 +5089,18 @@ test("demonstrates exact, broader and unconfirmed Sonarr candidate scope without
           timeline: "observed",
           milestones: [],
           file: "not-observed",
+          queue: "other-request",
         },
       },
     ]);
     await expect(firstProof).toContainText("preuve indisponible");
     await expect(secondProof).not.toContainText("preuve distincte vérifiée");
+    await expect(firstProof).toContainText(
+      "File de recette : état non vérifié.",
+    );
+    await expect(secondProof).toContainText(
+      "File de recette : seules d’autres demandes sont visibles.",
+    );
     const retry = await page.request.post(batchConfirm, {
       headers: { Origin: demo.url },
       data: confirmedBatch,

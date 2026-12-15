@@ -341,6 +341,7 @@ describe("exact evidence for grouped follow-up", () => {
             timeline: "observed",
             milestones: ["queued"],
             file: "unknown",
+            queue: "observed",
             from: "2026-12-13T00:00:00.000Z",
             before: "2026-12-14T00:00:00.000Z",
           };
@@ -359,11 +360,17 @@ describe("exact evidence for grouped follow-up", () => {
             timeline: "observed",
             milestones: ["queued"],
             file: "unknown",
+            queue: "observed",
           },
         },
         {
           index: 1,
-          observation: { timeline: "unknown", milestones: [], file: "unknown" },
+          observation: {
+            timeline: "unknown",
+            milestones: [],
+            file: "unknown",
+            queue: "unknown",
+          },
         },
       ],
     });

@@ -1709,6 +1709,7 @@ async function serveFixture({
               : undefined;
           if (!mode) return null;
           const evidence = await readDemoFixtureEpisodeFollowup(exact, {
+            batch: true,
             receiptId: exact.receiptId,
             mode,
           });
@@ -2157,6 +2158,7 @@ async function serveFixture({
               "conflict",
               "unavailable",
               "other-result",
+              "partial-queue",
             ].includes(mode),
           )
         ) {
