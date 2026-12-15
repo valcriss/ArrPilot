@@ -19,6 +19,7 @@ const jobs = {
   "preview-recovery": "preview",
   "doctor-recovery": "doctor",
   "coverage-recovery": "coverage",
+  "retention-recovery": "retention",
   "restore-rehearsal": "restore",
 };
 if (recovery) {
@@ -103,6 +104,7 @@ for (const [name, service] of Object.entries(model.services)) {
           "preview-recovery",
           "doctor-recovery",
           "coverage-recovery",
+          "retention-recovery",
         ].includes(name)
           ? []
           : [["fixture-data", "/var/lib/arrpilot", false]]),

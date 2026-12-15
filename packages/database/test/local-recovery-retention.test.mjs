@@ -115,6 +115,69 @@ test("classifies across local midnight and selects one latest archive per rollin
   );
 });
 
+test("compares a custom retention policy on the same untouched inventory", async (t) => {
+  const { directory, add } = await setup(t);
+  const recent = "2026-12-13T23:10:00Z";
+  const older = "2026-12-05T23:10:00Z";
+  const recentFile = await add(recent);
+  const olderFile = await add(older);
+  const before = await Promise.all(
+    [recentFile, olderFile].map((file) => readFile(file)),
+  );
+  const standard = await previewLocalRecoveryRetention(directory, settings);
+  const policy = { daily: 10, weekly: 1, monthly: 1 };
+  const custom = await previewLocalRecoveryRetention(directory, {
+    ...settings,
+    policy,
+  });
+  assert.deepEqual(custom.policy, policy);
+  assert.notEqual(custom.policy, policy);
+  assert.deepEqual(byDate(standard, older), {
+    status: "keep",
+    reasons: ["weekly"],
+  });
+  assert.deepEqual(byDate(custom, older), {
+    status: "keep",
+    reasons: ["daily"],
+  });
+  assert.deepEqual(
+    await Promise.all([recentFile, olderFile].map((file) => readFile(file))),
+    before,
+  );
+  const later = await previewLocalRecoveryRetention(directory, {
+    asOf: "2027-12-01T00:00:00Z",
+    timeZone: "Europe/Paris",
+    policy,
+  });
+  assert.deepEqual(byDate(later, recent), {
+    status: "keep",
+    reasons: ["latest-verified"],
+  });
+});
+
+test("rejects malformed or out-of-range policies before scanning archives", async () => {
+  for (const policy of [
+    null,
+    "7/4/6",
+    { daily: 7 },
+    { daily: 7, weekly: 4, monthly: 6, extra: 1 },
+    { daily: "7", weekly: 4, monthly: 6 },
+    { daily: 0, weekly: 4, monthly: 6 },
+    { daily: 91, weekly: 4, monthly: 6 },
+    { daily: 7, weekly: 53, monthly: 6 },
+    { daily: 7, weekly: 4, monthly: 37 },
+    { daily: 7.5, weekly: 4, monthly: 6 },
+  ]) {
+    await assert.rejects(
+      previewLocalRecoveryRetention("/absent-fixture-collection", {
+        ...settings,
+        policy,
+      }),
+      { code: "RECOVERY_RETENTION_POLICY" },
+    );
+  }
+});
+
 test("handles both DST boundaries using the local calendar and keeps the last good archive even when old", async (t) => {
   const { directory, add } = await setup(t);
   for (const [month, day, early, late] of [
