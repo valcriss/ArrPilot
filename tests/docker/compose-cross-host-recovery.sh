@@ -41,7 +41,7 @@ fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 suffix=$(basename "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
-project="arrpilot-host-recovery-$phase-$suffix"
+project="arrpilot-offline-kit-${phase}${suffix}"
 archive="$project-archive"
 install_key="$project-installation-key"
 archive_key="$project-archive-key"
@@ -82,7 +82,8 @@ for volume in "$archive" "$install_key" "$archive_key" "$wrong_archive_key"; do
   created+=("$volume")
 done
 "${recovery[@]}" --profile maintenance --profile operator config --format json > model.json
-node "$here/compose-contract.mjs" "$project" kit-recovery model.json "$archive"
+ARRPILOT_LOCAL_SERVER_IMAGE="$runtime" ARRPILOT_LOCAL_INIT_IMAGE="$initializer" \
+  node "$here/compose-contract.mjs" "$project" kit-recovery model.json "$archive"
 
 fixture() {
   local action=$1
@@ -154,7 +155,17 @@ key_flags=(--volume "$install_key:/run/arrpilot-recovery:ro")
   --entrypoint node "$init_id" -e '
     const fs = require("node:fs");
     const [id] = process.argv.slice(1);
-    fs.writeFileSync("/var/lib/arrpilot-archive/data/" + id, fs.readFileSync(0), { mode: 0o600, flag: "wx" });
+    void (async () => {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of process.stdin) {
+        size += chunk.length;
+        if (size > 4 * 1024 ** 2) throw Error("Oversized encrypted fixture");
+        chunks.push(chunk);
+      }
+      if (!size) throw Error("Missing encrypted fixture");
+      fs.writeFileSync("/var/lib/arrpilot-archive/data/" + id, Buffer.concat(chunks, size), { mode: 0o600, flag: "wx" });
+    })();
   ' "$id" < "$transport/archive.enc"
 expected=$(sha256sum < "$transport/archive.enc")
 test "$(archive_bytes | sha256sum)" = "$expected"
@@ -167,6 +178,7 @@ if wrong=$("${recovery[@]}" run --rm -T --no-deps --pull never \
   exit 1
 fi
 test -z "$(docker volume ls --filter "name=^${project}_fixture-data$" --format '{{.Name}}')"
+echo "Second host rejected the wrong archive key without creating a destination."
 preview=$("${recovery[@]}" run --rm -T --no-deps --pull never "${sealed_flags[@]}" "${key_flags[@]}" \
   preview-recovery preview-encrypted "$id")
 node -e '
