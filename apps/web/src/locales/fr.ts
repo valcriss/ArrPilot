@@ -1090,6 +1090,12 @@ export default {
   demoEpisodeFollowupTitle: "Suivi du scénario de recette",
   demoEpisodeFollowupButton: "Consulter le suivi de recette",
   demoEpisodeFollowupUnavailable: "Suivi indisponible pour ce reçu.",
+  "demoFilmFollowupQueue-observed": "File de recette : demande retrouvée.",
+  "demoFilmFollowupQueue-empty":
+    "File de recette : vide au moment de la lecture.",
+  "demoFilmFollowupQueue-other-request":
+    "File de recette : seules d’autres demandes sont visibles.",
+  "demoFilmFollowupQueue-unknown": "File de recette : état non vérifié.",
   demoFilmFollowupWindow:
     "Scénario fictif du {{historyFrom}} au {{historyBefore}} (UTC, fin exclue). Rien n’a été envoyé à Radarr.",
   demoEpisodeFollowupWindow:
