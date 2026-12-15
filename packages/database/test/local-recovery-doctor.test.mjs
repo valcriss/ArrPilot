@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { createSecretKey } from "node:crypto";
+import { createSecretKey, createHash } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -19,6 +19,7 @@ import { createSecretEnvelope } from "@arrpilot/security";
 import { applyMigrations } from "./prisma-fixture.mjs";
 import { createSealedRecoveryArchive } from "../src/local-recovery-sealed.mjs";
 import { inspectSealedRecoveryHealth } from "../src/local-recovery-doctor.mjs";
+import { inspectLocalRecoveryPlan } from "../src/local-recovery-plan.mjs";
 
 test("offline archive doctor distinguishes freshness, missing archives and failed verification without restoring", async (t) => {
   const tempfs =
@@ -97,6 +98,51 @@ test("offline archive doctor distinguishes freshness, missing archives and faile
     JSON.stringify(report),
     /\/tmp|doctor@example|fixture-factor/u,
   );
+  const target = join(root, "target");
+  await mkdir(target);
+  const bytes = await readFile(join(directory, archive));
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const plan = (overrides = {}) =>
+    inspectLocalRecoveryPlan({
+      target,
+      directory,
+      archive,
+      scratch,
+      now: at,
+      expectedSha256: sha,
+      loadArchiveKey,
+      loadVault,
+      ...overrides,
+    });
+  assert.deepEqual(await plan(), {
+    status: "checks-passed",
+    archive: { ...expected, sourceFingerprint: "matched" },
+    destination: {
+      status: "observed-empty",
+      layout: "empty-volume",
+      exclusive: false,
+      effect: "none",
+    },
+    runtimeBoot: "not-checked",
+    exclusive: false,
+    effect: "none",
+  });
+  const wrongDigest = await plan({ expectedSha256: "0".repeat(64) });
+  assert.equal(wrongDigest.status, "blocked");
+  assert.equal(wrongDigest.archive.reason, "source-fingerprint-mismatch");
+  assert.equal(wrongDigest.archive.sourceFingerprint, undefined);
+  assert.equal((await plan({ now: at + 37 * 3600000 })).status, "attention");
+  assert.deepEqual(await readdir(target), []);
+  await writeFile(join(target, "protected-fixture"), "do not replace");
+  const occupied = await plan();
+  assert.equal(occupied.status, "blocked");
+  assert.equal(occupied.destination.reason, "volume-not-empty");
+  assert.equal(
+    await readFile(join(target, "protected-fixture"), "utf8"),
+    "do not replace",
+  );
+  assert.deepEqual(await readdir(scratch), []);
+  assert.deepEqual(await readFile(join(directory, archive)), bytes);
   assert.deepEqual(await run({ now: at + 36 * 3600000 }), expected);
   assert.deepEqual(await run({ now: at + 36 * 3600000 + 1 }), {
     ...expected,

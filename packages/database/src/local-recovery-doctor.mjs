@@ -13,6 +13,7 @@ const known = new Map([
   ["RECOVERY_SEALED_FORMAT", "invalid-format"],
   ["RECOVERY_SEALED_LIMIT", "verification-limit"],
   ["RECOVERY_SEALED_INTEGRITY", "archive-authentication-failed"],
+  ["RECOVERY_ARCHIVE_FINGERPRINT", "source-fingerprint-mismatch"],
   ["RECOVERY_ARCHIVE_UNAVAILABLE", "archive-unavailable"],
   ["RECOVERY_KEY_UNAVAILABLE", "installation-key-unavailable"],
   ["RECOVERY_KEY_INCOMPATIBLE", "installation-key-incompatible"],
@@ -27,6 +28,7 @@ export async function inspectSealedRecoveryHealth({
   now,
   loadArchiveKey,
   loadVault,
+  expectedSha256,
 }) {
   const claimed = parseSealedRecoveryArchiveName(archive);
   if (claimed === null)
@@ -36,6 +38,14 @@ export async function inspectSealedRecoveryHealth({
   if (!Number.isSafeInteger(now) || !Number.isFinite(new Date(now).getTime()))
     throw Object.assign(new Error("Invalid check time"), {
       code: "RECOVERY_DOCTOR_TIME",
+    });
+  if (
+    expectedSha256 !== undefined &&
+    (typeof expectedSha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(expectedSha256))
+  )
+    throw Object.assign(new Error("Invalid source fingerprint"), {
+      code: "RECOVERY_ARCHIVE_FINGERPRINT",
     });
   const ageMs = now - claimed;
   const freshness =
@@ -74,12 +84,14 @@ export async function inspectSealedRecoveryHealth({
       scratch,
       loadArchiveKey,
       loadVault,
+      expectedSha256,
     );
     return {
       ...report,
       status: "verified",
       schema: "compatible",
       installationKey,
+      ...(expectedSha256 === undefined ? {} : { sourceFingerprint: "matched" }),
     };
   } catch (error) {
     const code = error?.code;

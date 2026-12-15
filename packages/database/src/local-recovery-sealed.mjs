@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   createSecretKey,
   hkdfSync,
   KeyObject,
@@ -205,7 +206,14 @@ async function readSealedHeader(source, fileSize) {
   return { header, size };
 }
 
-async function authenticate(archive, name, key, consume, observed) {
+async function authenticate(
+  archive,
+  name,
+  key,
+  consume,
+  observed,
+  expectedSha256,
+) {
   const before = await entry(archive);
   if (!before?.isFile() || before.nlink !== 1n || (before.mode & 0o077n) !== 0n)
     throw fail("RECOVERY_ARCHIVE_UNAVAILABLE");
@@ -231,13 +239,17 @@ async function authenticate(archive, name, key, consume, observed) {
       },
     );
     decipher.setAAD(additionalData(header, name));
-    decipher.setAuthTag(await readExact(source, tagSize, headerSize + size));
+    const tag = await readExact(source, tagSize, headerSize + size);
+    decipher.setAuthTag(tag);
+    const hash =
+      expectedSha256 === undefined ? null : createHash("sha256").update(header);
     for (let at = 0; at < size; at += block) {
       const ciphertext = await readExact(
         source,
         Math.min(block, size - at),
         headerSize + at,
       );
+      hash?.update(ciphertext);
       const bytes = decipher.update(ciphertext);
       try {
         if (consume) await consume(bytes);
@@ -256,6 +268,8 @@ async function authenticate(archive, name, key, consume, observed) {
     } finally {
       final.fill(0);
     }
+    if (hash && hash.update(tag).digest("hex") !== expectedSha256)
+      throw fail("RECOVERY_ARCHIVE_FINGERPRINT");
     const current = await entry(archive);
     if (
       !current ||
@@ -305,7 +319,15 @@ export async function createSealedRecoveryArchive(
   return name;
 }
 
-function withAuthenticatedSnapshot(archive, name, scratch, key, use, observed) {
+function withAuthenticatedSnapshot(
+  archive,
+  name,
+  scratch,
+  key,
+  use,
+  observed,
+  expectedSha256,
+) {
   return makeScratch(scratch, async (payload) => {
     const output = await open(payload, "wx", 0o600);
     try {
@@ -316,6 +338,7 @@ function withAuthenticatedSnapshot(archive, name, scratch, key, use, observed) {
         key,
         (bytes) => output.writeFile(bytes),
         observed,
+        expectedSha256,
       );
     } finally {
       await output.close();
@@ -332,6 +355,7 @@ async function withPlainRecoveryArchive(
   loadKey,
   use,
   observed,
+  expectedSha256,
 ) {
   if (parseSealedRecoveryArchiveName(name) === null)
     throw fail("RECOVERY_ARCHIVE_ID");
@@ -343,6 +367,7 @@ async function withPlainRecoveryArchive(
     await archiveKey(loadKey),
     use,
     observed,
+    expectedSha256,
   );
 }
 
@@ -389,6 +414,7 @@ export function preflightSealedRecoveryArchive(
   scratch,
   loadKey,
   loadInstallationVault,
+  expectedSha256,
 ) {
   return withPlainRecoveryArchive(
     directory,
@@ -396,6 +422,8 @@ export function preflightSealedRecoveryArchive(
     scratch,
     loadKey,
     (payload) => checkLocalRecoveryKeys(payload, loadInstallationVault),
+    undefined,
+    expectedSha256,
   );
 }
 

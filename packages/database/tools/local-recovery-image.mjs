@@ -14,6 +14,7 @@ import {
   verifyDatedRecoveryArchive,
 } from "../src/local-recovery-collection.mjs";
 import { reviewLocalMonitoringRule } from "../src/local-monitoring-rule-review.mjs";
+import { inspectLocalRecoveryPlan } from "../src/local-recovery-plan.mjs";
 import { inspectLocalRecoveryTarget } from "../src/local-recovery-target.mjs";
 import { inspectLocalRecoveryCoverage } from "../src/local-recovery-coverage.mjs";
 import { inspectSealedRecoveryHealth } from "../src/local-recovery-doctor.mjs";
@@ -52,6 +53,7 @@ const kitCommands = new Map([
   ["--kit-doctor", "doctor-encrypted"],
   ["--kit-coverage", "backup-coverage"],
   ["--kit-target-check", "check-recovery-target"],
+  ["--kit-recovery-plan", "plan-recovery"],
   ["--kit-restore", "restore-encrypted"],
 ]);
 const [mode, ...args] = command;
@@ -81,6 +83,7 @@ const arity = new Map([
   ["doctor-encrypted", 1],
   ["backup-coverage", 2],
   ["check-recovery-target", 0],
+  ["plan-recovery", 2],
   ["restore-encrypted", 1],
   ["verify-dated", 1],
   ["export-dated", 1],
@@ -201,6 +204,21 @@ async function run() {
       else if (report.status === "attention") process.exitCode = 4;
       return JSON.stringify(report);
     }
+    case "plan-recovery": {
+      const report = await inspectLocalRecoveryPlan({
+        target: "/var/lib/arrpilot",
+        directory: archiveDirectory,
+        archive: args[0],
+        expectedSha256: args[1],
+        scratch: sealedScratch,
+        now: Date.now(),
+        loadArchiveKey,
+        loadVault: loadRecoveryVault,
+      });
+      if (report.status === "blocked") process.exitCode = 1;
+      else if (report.status === "attention") process.exitCode = 4;
+      return JSON.stringify(report);
+    }
     case "doctor-encrypted": {
       const report = await inspectSealedRecoveryHealth({
         directory: archiveDirectory,
@@ -288,7 +306,7 @@ if (
   !verifyRollback
 ) {
   console.error(
-    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] on local test volumes.",
   );
   process.exitCode = 2;
 } else {
