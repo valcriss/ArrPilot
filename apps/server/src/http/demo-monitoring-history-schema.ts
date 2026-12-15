@@ -9,6 +9,7 @@ import {
   maxDemoMonitoringHistory,
 } from "@arrpilot/core";
 import { z } from "zod/v4";
+import { demoSimulationRetryId } from "../application/demo-monitoring-simulation-journal.js";
 import { demoMixedMonitoringBatchInput } from "./demo-series-pause-schema.js";
 
 const eventId = z.string().regex(demoMonitoringHistoryIdPattern);
@@ -53,6 +54,12 @@ export const demoMonitoringUndoOutput = z.discriminatedUnion("state", [
 export const demoMonitoringSimulationInput =
   demoMixedMonitoringBatchInput.safeExtend({
     confirmed: z.literal(true),
+    retry: z
+      .strictObject({
+        nonce: z.string().length(32).regex(demoSimulationRetryId),
+        issuedAt: moment,
+      })
+      .optional(),
   });
 export const demoMonitoringSimulationReceipt = z.discriminatedUnion("state", [
   z.strictObject({

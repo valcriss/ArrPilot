@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   demoMonitoringUndoDays,
   isDemoBroadcastInstant,
@@ -9,10 +9,71 @@ import {
   type DemoSeriesSnapshot,
 } from "@arrpilot/core";
 
+export type DemoSimulationRetry = {
+  key: string;
+  digest: string;
+  nowMs: number;
+  expiresMs: number;
+};
+
+export const demoSimulationRetryId = /^[a-f0-9]{32}$/u;
+const retryWindowMs = 10 * 60_000;
+
+type RetryInput = { retry?: { nonce: string; issuedAt: string } | undefined };
+
+function makeRetry(
+  channel: "mcp" | "web",
+  input: DemoMixedMonitoringBatchRequest & RetryInput,
+  now: string,
+): DemoSimulationRetry | null {
+  const hint = input.retry;
+  if (
+    !hint ||
+    !demoSimulationRetryId.test(hint.nonce) ||
+    !isDemoBroadcastInstant(hint.issuedAt)
+  )
+    return null;
+  const issuedMs = Date.parse(hint.issuedAt);
+  const nowMs = Date.parse(now);
+  const expiresMs = issuedMs + retryWindowMs;
+  if (
+    new Date(issuedMs).toISOString() !== hint.issuedAt ||
+    nowMs < issuedMs ||
+    nowMs >= expiresMs
+  )
+    return null;
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.targetMonitored,
+        input.items.map((item) => [
+          item.kind,
+          item.source,
+          item.kind === "series" ? item.seriesId : item.movieId,
+          item.title,
+          item.year,
+          item.expectedMonitored,
+        ]),
+      ]),
+    )
+    .digest("hex");
+  return {
+    key: `${channel}:${issuedMs}:${hint.nonce}`,
+    digest,
+    nowMs,
+    expiresMs,
+  };
+}
+
 export type DemoMonitoringSimulationStore = {
   /** Newest first, by insertion order even when timestamps tie. */
   read(owner: string): DemoMonitoringHistoryEvent[] | null;
   append(owner: string, events: readonly DemoMonitoringHistoryEvent[]): boolean;
+  recordOnce?(
+    owner: string,
+    retry: DemoSimulationRetry,
+    events: readonly DemoMonitoringHistoryEvent[],
+  ): DemoMonitoringSimulationReceipt | null;
 };
 
 export type DemoMonitoringSimulationReceipt =
@@ -86,7 +147,7 @@ export function createDemoMonitoringSimulationJournal({
     async record(
       owner: string,
       channel: "mcp" | "web",
-      input: DemoMixedMonitoringBatchRequest & { confirmed: true },
+      input: DemoMixedMonitoringBatchRequest & { confirmed: true } & RetryInput,
     ): Promise<DemoMonitoringSimulationReceipt | null> {
       if (input.confirmed !== true) return null;
       const snapshot = await observationFor(owner);
@@ -124,6 +185,11 @@ export function createDemoMonitoringSimulationJournal({
           ];
         },
       );
+      if (input.retry !== undefined) {
+        const retry = makeRetry(channel, input, changedAt);
+        if (!retry) return { state: "stale" };
+        return store.recordOnce?.(owner, retry, events) ?? null;
+      }
       if (!events.length) return { state: "no-changes" };
       return store.append(owner, events)
         ? { state: "recorded", eventIds: events.map(({ id }) => id) }

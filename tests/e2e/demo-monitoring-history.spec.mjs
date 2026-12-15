@@ -307,17 +307,36 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
       .click();
     await expect(confirm).toBeVisible();
     expect((await (await page.request.get(path)).json()).events).toEqual([]);
+    const confirmationBodies = [];
+    let savedBeforeLostReply;
+    await page.route(path, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      confirmationBodies.push(route.request().postDataJSON());
+      if (confirmationBodies.length !== 1) return route.continue();
+      const committed = await route.fetch();
+      expect(committed.status()).toBe(200);
+      savedBeforeLostReply = await committed.json();
+      await route.abort("connectionreset");
+    });
     await confirm.click();
+    const retry = group.getByRole("button", {
+      name: "Vérifier cette confirmation",
+    });
+    await expect(retry).toBeVisible();
+    expect(savedBeforeLostReply?.state).toBe("recorded");
+    expect(confirmationBodies).toHaveLength(1);
+    const reopened = once(child, "message");
+    child.send("reopen-fixture-monitoring-store");
+    expect(await reopened).toEqual(["fixture-monitoring-store-reopened"]);
+    await retry.click();
     await expect(
       group.getByText(
         "Simulation enregistrée. Rien n’a changé dans Sonarr ou Radarr.",
       ),
     ).toBeVisible();
     await expect(confirm).toBeDisabled();
-
-    const reopened = once(child, "message");
-    child.send("reopen-fixture-monitoring-store");
-    expect(await reopened).toEqual(["fixture-monitoring-store-reopened"]);
+    expect(confirmationBodies).toHaveLength(2);
+    expect(confirmationBodies[1]).toEqual(confirmationBodies[0]);
     const state = await (await page.request.get(path)).json();
     expect(state.events).toHaveLength(1);
     expect(state.events[0]).toMatchObject({
@@ -327,6 +346,7 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
       after: true,
     });
     const id = state.events[0].id;
+    expect(savedBeforeLostReply.eventIds).toEqual([id]);
     const historyFromMcp = await mcp("get_demo_monitoring_simulations", {});
     expect(historyFromMcp.events).toEqual(state.events);
     await page
@@ -371,12 +391,27 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
         otherToken,
       ),
     ).toEqual({ state: "unavailable" });
+    const mcpConfirmation = {
+      ...change,
+      confirmed: true,
+      retry: {
+        nonce: "0123456789abcdef0123456789abcdef",
+        issuedAt: new Date().toISOString(),
+      },
+    };
     const recorded = await mcp(
       "record_demo_monitoring_simulation",
-      { ...change, confirmed: true },
+      mcpConfirmation,
       otherToken,
     );
     expect(recorded.state).toBe("recorded");
+    expect(
+      await mcp(
+        "record_demo_monitoring_simulation",
+        mcpConfirmation,
+        otherToken,
+      ),
+    ).toEqual(recorded);
     observerContext = await browser.newContext();
     const observer = await observerContext.newPage();
     await signIn(observer, demo, demo.fixtureObserver);
@@ -398,6 +433,13 @@ test("confirms a private monitoring simulation and previews its reversal in Web 
         })
       ).status(),
     ).toBe(204);
+    expect(
+      await mcp(
+        "record_demo_monitoring_simulation",
+        mcpConfirmation,
+        otherToken,
+      ),
+    ).toEqual({ state: "stale" });
     expect(
       (await mcp("get_demo_monitoring_simulations", {}, otherToken)).events,
     ).toEqual([]);

@@ -42,7 +42,8 @@ export function DemoSeriesMonitoringBatch({
   const [recording, setRecording] = useState(false);
   const [saved, setSaved] = useState<{
     request: DemoMixedMonitoringBatchRequest;
-    ok: boolean;
+    outcome: "recorded" | "uncertain" | "rejected";
+    retry: { nonce: string; issuedAt: string };
   }>();
   const canRecord =
     recordSimulation &&
@@ -51,8 +52,15 @@ export function DemoSeriesMonitoringBatch({
     rows.some(({ state }) => state === "will-change") &&
     rows.every(({ state }) => state === "unchanged" || state === "will-change");
   async function save(reviewed: DemoMixedMonitoringBatchRequest) {
+    const retry =
+      saved?.request === reviewed
+        ? saved.retry
+        : {
+            nonce: globalThis.crypto.randomUUID().replaceAll("-", ""),
+            issuedAt: new Date().toISOString(),
+          };
     setRecording(true);
-    let ok = false;
+    let outcome: "recorded" | "uncertain" | "rejected" = "uncertain";
     try {
       const response = await fetch(demoMonitoringSimulationPath, {
         method: "POST",
@@ -63,18 +71,18 @@ export function DemoSeriesMonitoringBatch({
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ ...reviewed, confirmed: true }),
+        body: JSON.stringify({ ...reviewed, confirmed: true, retry }),
       });
       const result: unknown = response.ok ? await response.json() : null;
-      ok =
-        typeof result === "object" &&
-        result !== null &&
-        "state" in result &&
-        result.state === "recorded";
+      if (typeof result === "object" && result !== null && "state" in result) {
+        if (result.state === "recorded") outcome = "recorded";
+        if (result.state === "stale" || result.state === "no-changes")
+          outcome = "rejected";
+      }
     } catch {
       // The service may already have saved it; never retry a write automatically.
     } finally {
-      setSaved({ request: reviewed, ok });
+      setSaved({ request: reviewed, outcome, retry });
       setRecording(false);
     }
   }
@@ -165,15 +173,26 @@ export function DemoSeriesMonitoringBatch({
         <div>
           <button
             type="button"
-            disabled={recording || saved?.request === request}
+            disabled={
+              recording ||
+              (saved?.request === request && saved.outcome !== "uncertain")
+            }
             onClick={() => void save(request)}
           >
-            {t("demoSimulationConfirm")}
+            {t(
+              saved?.request === request && saved.outcome === "uncertain"
+                ? "demoSimulationRetry"
+                : "demoSimulationConfirm",
+            )}
           </button>
           {saved?.request === request && (
             <p role="status">
               {t(
-                saved.ok ? "demoSimulationSaved" : "demoSimulationNotConfirmed",
+                saved.outcome === "recorded"
+                  ? "demoSimulationSaved"
+                  : saved.outcome === "uncertain"
+                    ? "demoSimulationRetryAvailable"
+                    : "demoSimulationNotConfirmed",
               )}
             </p>
           )}

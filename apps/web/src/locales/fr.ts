@@ -1,5 +1,8 @@
 export default {
   demoSimulationConfirm: "Confirmer et enregistrer la simulation",
+  demoSimulationRetry: "Vérifier cette confirmation",
+  demoSimulationRetryAvailable:
+    "Réponse non reçue. Tu peux renvoyer la même confirmation sans créer de doublon.",
   demoSimulationSaved:
     "Simulation enregistrée. Rien n’a changé dans Sonarr ou Radarr.",
   demoSimulationNotConfirmed:
