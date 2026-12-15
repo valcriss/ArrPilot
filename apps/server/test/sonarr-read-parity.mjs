@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import process from "node:process";
 import {
   demoCalendarPath,
   demoDestinationSettingsPath,
@@ -23,6 +24,8 @@ import { resolveWebSession } from "../dist/application/resolve-web-session.js";
 import { createLocalWebLoginRoutes } from "../dist/http/local-web-login-routes.js";
 import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 
+import { createDemoReadAdmission } from "../dist/application/demo-read-admission.js";
+import { createIsolatedReleasePages } from "../dist/application/isolated-arr-release-pages.js";
 import { createPinnedArrOAuthProof } from "./local-pinned-arr-oauth-proof.mjs";
 import { localArrDiagnosticsPath } from "../dist/application/local-arr-source-diagnostics.js";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
@@ -80,7 +83,11 @@ export async function checkArrReadParity({
     peer === undefined
       ? undefined
       : {
-          id: isSonarr ? "radarr-peer" : "sonarr-peer",
+          id: dual?.releaseFeeds
+            ? "radarr-main"
+            : isSonarr
+              ? "radarr-peer"
+              : "sonarr-peer",
           kind: isSonarr ? "radarr" : "sonarr",
           name: isSonarr ? "Isolated Radarr peer" : "Isolated Sonarr peer",
           read: peer.read,
@@ -143,24 +150,65 @@ export async function checkArrReadParity({
       return current === null ? null : new Set(current);
     };
     const diagnosticsTime = asOf + "T12:00:00.000Z";
-    const readDual =
+    const dualReaders =
       dual === undefined
         ? undefined
-        : createLocalDualArrLibrary({
-            ...createLocalDualArrReaders({
-              sonarr: { ...dual.sonarr, id: sourceId },
-              radarr: { ...dual.radarr, id: secondary.id },
-            }),
-            asOf,
-            getScope: scoped,
-            clock: () => diagnosticsTime,
+        : createLocalDualArrReaders({
+            sonarr: { ...dual.sonarr, id: sourceId },
+            radarr: { ...dual.radarr, id: secondary.id },
           });
+    const readDual =
+      dualReaders &&
+      createLocalDualArrLibrary({
+        ...dualReaders,
+        asOf,
+        getScope: scoped,
+        clock: () => diagnosticsTime,
+      });
+    const releaseScopeRevisions = new Map();
+    const pages = createIsolatedReleasePages();
+    const admit = createDemoReadAdmission({ deadlineMs: 12000 });
+    const readReleasePage =
+      dual?.releaseFeeds &&
+      ((subject, input, context) => {
+        const revision = releaseScopeRevisions.get(input.source) ?? 0;
+        const allowed = async () =>
+          (await context.stillSignedIn()) &&
+          (await scoped(subject))?.has(input.source) === true &&
+          (releaseScopeRevisions.get(input.source) ?? 0) === revision;
+        return admit(
+          subject,
+          input.source,
+          context.signal,
+          allowed,
+          (signal) => {
+            const canContinue = async () =>
+              !signal.aborted && (await allowed()) && !signal.aborted;
+            const permit = { signal, canContinue };
+            return pages(
+              input,
+              {
+                userId: subject,
+                credential: context.credential,
+                scopeRevision: revision,
+                allowed: canContinue,
+              },
+              {
+                resolve: (target) =>
+                  dualReaders.resolveReleaseTarget(target, permit),
+                observe: (exact) => dualReaders.readReleases(exact, permit),
+              },
+            );
+          },
+        );
+      });
     const oauthProof = readDual
       ? createPinnedArrOAuthProof({
           accountId: admin.id,
           sources: [sourceId, secondary.id],
           scoped,
           readLibrary: readDual,
+          readReleasePage,
         })
       : undefined;
 
@@ -321,6 +369,9 @@ export async function checkArrReadParity({
         ? {}
         : {
             ...oauthProof.webOptions,
+            ...(readReleasePage
+              ? { readIsolatedReleasePage: readReleasePage }
+              : {}),
             readCalendar: async (subject) =>
               (await readDual(subject))?.calendar ?? null,
             readSourceDiagnostics: async (subject) =>
@@ -757,8 +808,118 @@ export async function checkArrReadParity({
         ),
       );
 
+      const releasePath = libraryPath + "/isolated-release-page";
+      const releaseTool = "read_isolated_arr_release_page";
+      async function webRelease(input, authorized = true) {
+        const response = await request(releasePath, {
+          method: "POST",
+          headers: {
+            ...(authorized ? { Cookie: cookie } : {}),
+            Origin: origin,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(input),
+        });
+        assert.equal(response.status, authorized ? 200 : 401);
+        if (!authorized) return null;
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        return response.json();
+      }
+      let revokedRelease;
+      let unaffectedRelease;
+      if (dual.releaseFeeds) {
+        for (const [feed, input, scope] of [
+          [
+            dual.releaseFeeds.sonarr,
+            {
+              source: sourceId,
+              target: {
+                kind: "episode",
+                seriesId: series.series[0].id,
+                seasonNumber: 1,
+                episodeNumber: 1,
+              },
+            },
+            "episode",
+          ],
+          [
+            dual.releaseFeeds.radarr,
+            {
+              source: filmSource,
+              target: { kind: "film", movieId: movies.movies[0].id },
+            },
+            "film",
+          ],
+        ]) {
+          await webRelease(input, false);
+          const webResult = await webRelease(input);
+          const mcpResult = await sdkTool(releaseTool, input);
+          const { sessionId: webId, ...webEvidence } = webResult;
+          const { sessionId: mcpId, ...mcpEvidence } = mcpResult;
+          assert.equal(webEvidence.status, "observed");
+          assert.equal(webEvidence.feedHealth, "unverified");
+          assert.equal(webEvidence.rows.length, 1);
+          assert.equal(webEvidence.rows[0].scope, scope);
+          assert.equal(webEvidence.rows[0].sizeBytes, 125000000);
+          assert.notEqual(webId, mcpId);
+          assert.deepEqual(webEvidence, mcpEvidence);
+          const firstSearches = feed.stats().searches;
+          assert.ok(firstSearches >= 2);
+          for (const [call, id] of [
+            [webRelease, webId],
+            [(value) => sdkTool(releaseTool, value), mcpId],
+          ]) {
+            const page = await call({
+              ...input,
+              sessionId: id,
+              page: 2,
+              pageSize: 1,
+            });
+            assert.deepEqual(page.rows, []);
+            assert.equal(page.total, 1);
+          }
+          assert.deepEqual(
+            await sdkTool(releaseTool, { ...input, sessionId: webId }),
+            { status: "unavailable" },
+          );
+          assert.deepEqual(await webRelease({ ...input, sessionId: mcpId }), {
+            status: "unavailable",
+          });
+          assert.equal(feed.stats().searches, firstSearches);
+          feed.change("empty");
+          const empty = await webRelease(input);
+          assert.equal(empty.status, "empty");
+          assert.equal(empty.feedHealth, "unverified");
+          const priorOutages = feed.stats().outages;
+          feed.change("outage");
+          const ambiguous = await sdkTool(releaseTool, input);
+          assert.equal(ambiguous.status, "empty");
+          assert.equal(ambiguous.feedHealth, "unverified");
+          assert.deepEqual(ambiguous.rows, []);
+          assert.ok(feed.stats().outages > priorOutages);
+          assert.equal(feed.stats().downloads, 0);
+          if (scope === "episode")
+            revokedRelease = { ...input, sessionId: mcpId };
+          else unaffectedRelease = { ...input, sessionId: mcpId };
+        }
+      }
       const callsBeforeRevocation = dual.requestCounts?.()[0];
+      releaseScopeRevisions.set(sourceId, 1);
       revoke();
+      if (revokedRelease) {
+        const calls = dual.releaseFeeds.sonarr.stats().searches;
+        assert.deepEqual(await sdkTool(releaseTool, revokedRelease), {
+          status: "unavailable",
+        });
+        assert.equal(dual.releaseFeeds.sonarr.stats().searches, calls);
+        assert.equal(
+          (await sdkTool(releaseTool, unaffectedRelease)).status,
+          "observed",
+        );
+        process.stdout.write(
+          "Pinned mixed release parity: authenticated Web and OAuth MCP matched native rows, reused pages, refused crossed and revoked sessions, and left both feeds unverified after empty responses or HTTP 503.\n",
+        );
+      }
       assert.deepEqual((await compareLibrary()).sources, [
         {
           id: filmSource,
@@ -793,6 +954,11 @@ export async function checkArrReadParity({
           )
           .run(admin.id, sourceId),
       );
+
+      if (revokedRelease)
+        assert.deepEqual(await sdkTool(releaseTool, revokedRelease), {
+          status: "unavailable",
+        });
 
       async function verifySonarrUnavailable() {
         assert.deepEqual((await compareLibrary()).sources, [

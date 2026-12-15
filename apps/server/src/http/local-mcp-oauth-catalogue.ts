@@ -1,3 +1,14 @@
+import { z } from "zod";
+import {
+  isolatedReleasePage,
+  isolatedReleasePageRequest,
+  type IsolatedReleasePage,
+  type IsolatedReleasePageRequest,
+} from "../application/isolated-arr-release-pages.js";
+import {
+  demoReadInterruptionSchema,
+  type DemoAdmitted,
+} from "../application/demo-read-admission.js";
 import {
   privateMcpMonitoringReviewInput,
   privateMonitoringListInput,
@@ -96,6 +107,11 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
+  readIsolatedReleasePage?: (
+    auth: AuthInfo,
+    input: IsolatedReleasePageRequest,
+    signal: AbortSignal,
+  ) => Promise<DemoAdmitted<IsolatedReleasePage>>;
   listPrivateMonitoringRules?: ReturnType<
     typeof createPrivateMcpMonitoringList
   >;
@@ -122,6 +138,35 @@ export function createLocalMcpOAuthCatalogue(options: {
         name: "arrpilot-oauth-fixture-reader",
         version: "0.0.0",
       });
+      const releasePage = options.readIsolatedReleasePage;
+      if (releasePage) {
+        server.registerTool(
+          "read_isolated_arr_release_page",
+          {
+            description:
+              "Read one page of release evidence from a disposable fixture. Reuse its session for filtering or pagination. An empty response does not verify feed health. No transfer.",
+            inputSchema: isolatedReleasePageRequest,
+            outputSchema: z.union([
+              isolatedReleasePage,
+              demoReadInterruptionSchema,
+            ]),
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const result = authInfo
+              ? await releasePage(authInfo, input, ctx.mcpReq.signal)
+              : { status: "unavailable" as const };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
+            };
+          },
+        );
+      }
       const reviewRule = options.readPrivateMonitoringRule;
       if (reviewRule) {
         server.registerTool(

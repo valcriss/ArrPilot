@@ -737,6 +737,8 @@ async function runMixed(
   radarrBinary,
   radarrVersion,
 ) {
+  await using sonarrFeed = await startNativeReleaseFeedFixture("sonarr");
+  await using radarrFeed = await startNativeReleaseFeedFixture("radarr");
   await withVendor("radarr", radarrBinary, radarrVersion, async (radarr) => {
     await withVendor("sonarr", sonarrBinary, sonarrVersion, async (sonarr) => {
       await checkArrReadParity({
@@ -744,6 +746,7 @@ async function runMixed(
         stop: sonarr.stop,
         peer: { read: radarr.read },
         dual: {
+          releaseFeeds: { sonarr: sonarrFeed, radarr: radarrFeed },
           sonarr: {
             port: sonarr.port,
             key: sonarr.key,
@@ -758,8 +761,8 @@ async function runMixed(
           },
         },
         populate: async () => ({
-          series: await sonarr.populate(),
-          movies: await radarr.populate(),
+          series: await sonarr.populate(sonarrFeed),
+          movies: await radarr.populate(radarrFeed),
         }),
       });
     });
