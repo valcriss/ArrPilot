@@ -178,6 +178,7 @@ export {
   demoEpisodeBatchPreparePath,
   demoEpisodeBatchConfirmPath,
   demoEpisodeBatchReceiptPath,
+  demoEpisodeBatchFollowupPath,
   maxDemoEpisodeReleaseBatch,
   demoEpisodeBatchKey,
   demoEpisodeFollowupMilestones,

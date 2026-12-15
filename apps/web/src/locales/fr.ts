@@ -1120,6 +1120,8 @@ export default {
   demoEpisodeBatchNote:
     "{{count}} choix sur 8. Un seul résultat par épisode et par source. Aucun transfert ne sera lancé.",
   demoEpisodeBatchSeries: "Série {{number}}",
+  demoEpisodeBatchFollowupTitle: "Suivi de recette du lot",
+  demoEpisodeBatchFollowupButton: "Consulter le suivi du lot",
   demoEpisodeBatchSimulationTitle: "Simulation groupée de recette",
   demoEpisodeBatchPrepareSimulation: "Préparer la simulation du groupe",
   demoEpisodeBatchSimulationConsent:

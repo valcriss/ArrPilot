@@ -297,3 +297,129 @@ describe("private grouped fixture confirmation and bounded receipts", () => {
     );
   });
 });
+
+describe("exact evidence for grouped follow-up", () => {
+  const members = [one, east].map((choice, index) => {
+    const { source, seriesId, season, episode, candidateId } = choice;
+    return {
+      source,
+      seriesId,
+      season,
+      episode,
+      candidateId,
+      tvdbId: 900_001 + index,
+      nativeEpisodeId: 200 + index,
+    };
+  });
+  const exact = async () => ({ fingerprint: "a".repeat(64), members });
+  async function reviewed(store: Engine, nowProof = exact) {
+    const ready = await store.prepare("owner", input, nowProof);
+    if (ready.status !== "prepared")
+      throw new Error("Cannot prepare test receipt");
+    return {
+      ...input,
+      requestId,
+      confirmationRef: ready.confirmationRef,
+      confirmed: true,
+    };
+  }
+
+  it("binds observations to exact receipt members and preserves their order", async () => {
+    const store = engine();
+    const ready = await reviewed(store);
+    const receipt = await store.confirm("owner", ready, exact, allows);
+    if (receipt.status !== "simulated") throw new Error("Missing test receipt");
+    const seen: unknown[] = [];
+    const result = await store.followup(
+      "owner",
+      { requestId },
+      allows,
+      async (member) => {
+        seen.push(member);
+        if (member.source === one.source)
+          return {
+            timeline: "observed",
+            milestones: ["queued"],
+            file: "unknown",
+            from: "2026-12-13T00:00:00.000Z",
+            before: "2026-12-14T00:00:00.000Z",
+          };
+        throw new Error("One synthetic source was unavailable");
+      },
+    );
+    expect(seen).toEqual(
+      members.map((member) => ({ ...member, receiptId: receipt.receiptId })),
+    );
+    expect(result).toMatchObject({
+      status: "followup",
+      rows: [
+        {
+          index: 0,
+          observation: {
+            timeline: "observed",
+            milestones: ["queued"],
+            file: "unknown",
+          },
+        },
+        {
+          index: 1,
+          observation: { timeline: "unknown", milestones: [], file: "unknown" },
+        },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toMatch(
+      /nativeEpisodeId|candidateId|sonarr-main/u,
+    );
+  });
+
+  it("does not start observations for a different account and suppresses rows after revocation", async () => {
+    const store = engine();
+    const ready = await reviewed(store);
+    await store.confirm("owner", ready, exact, allows);
+    let authorized = true;
+    let reads = 0;
+    async function observe() {
+      reads++;
+      authorized = false;
+      return null;
+    }
+    expect(
+      await store.followup("another", { requestId }, allows, observe),
+    ).toEqual(unavailable);
+    expect(reads).toBe(0);
+    expect(
+      await store.followup(
+        "owner",
+        { requestId },
+        async () => authorized,
+        observe,
+      ),
+    ).toEqual(unavailable);
+    expect(reads).toBe(1);
+  });
+
+  it("refuses changed native identities between preparation and confirmation", async () => {
+    const store = engine();
+    const ready = await reviewed(store);
+    const changed = async () => ({
+      fingerprint: "a".repeat(64),
+      members: members.map((member) => ({
+        ...member,
+        nativeEpisodeId: member.nativeEpisodeId + 1,
+      })),
+    });
+    expect(await store.confirm("owner", ready, changed, allows)).toEqual({
+      status: "blocked",
+    });
+  });
+
+  it("does not adopt unrelated coordinates while preparing the receipt", async () => {
+    const store = engine();
+    expect(
+      await store.prepare("owner", input, async () => ({
+        fingerprint: "a".repeat(64),
+        members: [members[1]!, members[0]!],
+      })),
+    ).toEqual({ status: "blocked" });
+  });
+});

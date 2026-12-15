@@ -220,3 +220,14 @@ ne prouvent pas la présence du fichier. Une preuve indépendante et
 liée au même reçu est nécessaire. Les preuves contradictoires ou
 indisponibles restent signalées comme telles. Aucun fichier n’est
 créé et aucune demande de transfert n’est envoyée.
+
+### Suivi d’un reçu groupé d’épisodes
+
+Le Web privé et `read_demo_episode_batch_followup` affichent les
+observations de recette dans l’ordre du reçu groupé, sans modifier
+le reçu ni lancer de transfert. Le lot conserve l’identité exacte
+de chaque épisode et du résultat confirmé ; un événement d’un
+autre résultat ne remplit aucune étape. L’import et la preuve de
+fichier restent indépendants. Une source indisponible n’efface pas
+l’observation d’un autre épisode, mais une perte de droit sur le lot
+empêche de restituer les preuves.

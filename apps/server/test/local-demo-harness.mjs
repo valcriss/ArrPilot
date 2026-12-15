@@ -1346,6 +1346,7 @@ async function serveFixture({
     let episodeReviewHistoryMode = "normal";
     let episodeReviewHistoryRevision = 0;
     let episodeFollowupScenario = null;
+    let batchFollowupScenario = null;
     let episodeReleaseClockOffset = 0;
     const episodeReleasePages = createDemoEpisodeReleasePages(
       () => performance.now() + episodeReleaseClockOffset,
@@ -1581,12 +1582,20 @@ async function serveFixture({
           observed.report,
           fixtureReadinessReader(observed, signedIn, signal),
         );
-        if (result.status === "review")
-          recordProof([
-            observed.report,
-            result.fixtureQueue,
-            result.fixtureHistory,
-          ]);
+        if (result.status === "review" && observed.report)
+          recordProof({
+            proof: [
+              observed.report,
+              result.fixtureQueue,
+              result.fixtureHistory,
+            ],
+            member: {
+              ...observed.report.identity,
+              tvdbId: observed.report.tvdbId,
+              nativeEpisodeId: observed.report.nativeEpisodeId,
+              candidateId: result.candidateId,
+            },
+          });
         return {
           result,
           referenceState: () =>
@@ -1641,7 +1650,12 @@ async function serveFixture({
       return review.status === "batch" &&
         review.allReady &&
         proofs.length === request.choices.length
-        ? createHash("sha256").update(JSON.stringify(proofs)).digest("hex")
+        ? {
+            fingerprint: createHash("sha256")
+              .update(JSON.stringify(proofs.map(({ proof }) => proof)))
+              .digest("hex"),
+            members: proofs.map(({ member }) => member),
+          }
         : null;
     };
     const mayReadBatchReceipt = (userId, stillSignedIn) => async (sources) => {
@@ -1654,7 +1668,58 @@ async function serveFixture({
         sources.every((source) => scope.includes(source))
       );
     };
+    const readBatchFollowup = (
+      userId,
+      input,
+      stillSignedIn = async () => true,
+    ) => {
+      const currentSnapshot = snapshot;
+      const currentEpisodeVersion = episodeVersion();
+      const accessRevision = observerAccessRevision;
+      const scenario = batchFollowupScenario;
+      const current = async () =>
+        (await stillSignedIn()) &&
+        currentSnapshot === snapshot &&
+        currentEpisodeVersion === episodeVersion() &&
+        scenario === batchFollowupScenario &&
+        (userId !== observer.id || accessRevision === observerAccessRevision);
+      return episodeBatchReceipts.followup(
+        userId,
+        input,
+        mayReadBatchReceipt(userId, current),
+        async ({ season, episode, ...exact }, index) => {
+          const observed = await observeEpisodeRelease(userId, {
+            ...exact,
+            season,
+            episode,
+          });
+          if (
+            observed.report?.tvdbId !== exact.tvdbId ||
+            observed.report?.nativeEpisodeId !== exact.nativeEpisodeId ||
+            !observed.report.candidates.some(
+              ({ id }) => id === exact.candidateId,
+            ) ||
+            !(await observed.stillCurrent()) ||
+            !(await current())
+          )
+            return null;
+          const mode =
+            scenario?.receiptId === exact.receiptId
+              ? scenario.modes[index]
+              : undefined;
+          if (!mode) return null;
+          const evidence = await readDemoFixtureEpisodeFollowup(exact, {
+            receiptId: exact.receiptId,
+            mode,
+          });
+          return (await observed.stillCurrent()) && (await current())
+            ? evidence
+            : null;
+        },
+      );
+    };
     const batchSimulationFixture = {
+      followup: readBatchFollowup,
       prepare: (userId, input, stillSignedIn) =>
         episodeBatchReceipts.prepare(
           userId,
@@ -2079,6 +2144,29 @@ async function serveFixture({
           process.send("fixture-episode-followup-changed");
         }
         if (
+          episodeCandidates &&
+          message?.type === "fixture-episode-batch-followup" &&
+          /^[0-9a-f-]{36}$/u.test(message.receiptId) &&
+          Array.isArray(message.modes) &&
+          message.modes.length <= 8 &&
+          message.modes.every((mode) =>
+            [
+              "queued",
+              "imported",
+              "file",
+              "conflict",
+              "unavailable",
+              "other-result",
+            ].includes(mode),
+          )
+        ) {
+          batchFollowupScenario = {
+            receiptId: message.receiptId,
+            modes: message.modes,
+          };
+          process.send("fixture-episode-batch-followup-changed");
+        }
+        if (
           (episodeCandidates || compareCopies) &&
           message?.type === "fixture-consultation-hold" &&
           [null, "radarr-main", "sonarr-main"].includes(message.source)
@@ -2421,6 +2509,8 @@ async function serveFixture({
                       input,
                       mcpReadContext(signal),
                     ),
+                  readEpisodeBatchFollowup: (input) =>
+                    readBatchFollowup(userId, input),
                   readEpisodeBatchReceipt: (input) =>
                     batchSimulationFixture.read(userId, input),
                   reviewEpisodeReleaseBatch: (input, signal) =>

@@ -5,6 +5,11 @@ import {
 } from "@arrpilot/core";
 import { z } from "zod";
 import { demoEpisodeReleaseBatchRequest } from "./demo-episode-release-batch.js";
+import {
+  demoEpisodeFollowupObservation,
+  unknownDemoEpisodeFollowup,
+  type DemoEpisodeFollowupBinding,
+} from "./demo-episode-followup.js";
 
 const choices = demoEpisodeReleaseBatchRequest.shape.choices.min(2);
 const token = z.string().regex(demoReleaseSessionPattern);
@@ -34,6 +39,50 @@ export const demoEpisodeBatchReceiptResult = z.discriminatedUnion("status", [
   receipt,
   unavailableSchema,
 ]);
+const member = choices.element
+  .pick({
+    source: true,
+    seriesId: true,
+    season: true,
+    episode: true,
+    candidateId: true,
+  })
+  .extend({
+    tvdbId: z.int().positive(),
+    nativeEpisodeId: z.int().positive(),
+  });
+type Member = z.infer<typeof member>;
+const membersSchema = z.array(member).min(2).max(maxDemoEpisodeReleaseBatch);
+const exactProof = z.strictObject({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/u),
+  members: membersSchema,
+});
+export const demoEpisodeBatchFollowupResult = z.discriminatedUnion("status", [
+  unavailableSchema,
+  receipt.extend({
+    status: z.literal("followup"),
+    rows: z
+      .array(
+        z.strictObject({
+          index: z
+            .int()
+            .min(0)
+            .max(maxDemoEpisodeReleaseBatch - 1),
+          observation: demoEpisodeFollowupObservation,
+        }),
+      )
+      .min(2)
+      .max(maxDemoEpisodeReleaseBatch),
+  }),
+]);
+export type DemoEpisodeBatchFollowupResult = z.infer<
+  typeof demoEpisodeBatchFollowupResult
+>;
+type Observe = (
+  member: DemoEpisodeFollowupBinding & Pick<Member, "season" | "episode">,
+  index: number,
+) => Promise<z.infer<typeof demoEpisodeFollowupObservation> | null>;
+
 export type DemoEpisodeBatchReceiptResult = z.infer<
   typeof demoEpisodeBatchReceiptResult
 >;
@@ -56,7 +105,9 @@ export type DemoEpisodeBatchConfirmResult =
     };
 
 type Selection = z.infer<typeof demoEpisodeBatchPrepareRequest>;
-type Prove = (selection: Selection) => Promise<string | null>;
+type Prove = (
+  selection: Selection,
+) => Promise<string | z.infer<typeof exactProof> | null>;
 type Authorize = (sources: readonly string[]) => Promise<boolean>;
 type Plan = {
   owner: string;
@@ -69,6 +120,7 @@ type Saved = {
   selection: string;
   command: string;
   sources: readonly string[];
+  members?: readonly Member[];
   expires: number;
   outcome: z.infer<typeof receipt>;
 };
@@ -91,9 +143,37 @@ export function createDemoEpisodeBatchReceipts(clock: () => number) {
   }
 
   async function verified(prove: Prove, selection: Selection) {
-    return Promise.resolve()
+    const raw = await Promise.resolve()
       .then(() => prove(selection))
       .catch(() => null);
+    if (typeof raw === "string")
+      return { fingerprint: digest(["legacy", raw]) };
+    const exact = exactProof.safeParse(raw);
+    if (
+      !exact.success ||
+      exact.data.members.length !== selection.choices.length
+    )
+      return null;
+    const native = new Set<string>();
+    for (const [index, m] of exact.data.members.entries()) {
+      const expected = selection.choices[index];
+      const key = JSON.stringify([m.source, m.nativeEpisodeId]);
+      if (
+        !expected ||
+        m.source !== expected.source ||
+        m.seriesId !== expected.seriesId ||
+        m.season !== expected.season ||
+        m.episode !== expected.episode ||
+        m.candidateId !== expected.candidateId ||
+        native.has(key)
+      )
+        return null;
+      native.add(key);
+    }
+    return {
+      fingerprint: digest(["exact", exact.data]),
+      members: exact.data.members,
+    };
   }
 
   async function prepare(
@@ -119,7 +199,7 @@ export function createDemoEpisodeBatchReceipts(clock: () => number) {
     plans.set(digest(confirmationRef), {
       owner,
       selection: digest(input.data.choices),
-      proof,
+      proof: proof.fingerprint,
       expires: now + confirmationTtl,
     });
     return {
@@ -204,7 +284,7 @@ export function createDemoEpisodeBatchReceipts(clock: () => number) {
     const winner = receipts.get(key);
     if (winner && now < winner.expires) return replay(winner, now);
     if (now >= plan.expires) return { status: "expired" };
-    if (proof === null || plan.proof !== proof) {
+    if (proof === null || plan.proof !== proof.fingerprint) {
       plans.delete(planKey);
       return { status: "blocked" };
     }
@@ -230,11 +310,62 @@ export function createDemoEpisodeBatchReceipts(clock: () => number) {
       selection,
       command,
       sources,
+      ...(proof.members ? { members: proof.members } : {}),
       expires: now + receiptTtl,
       outcome,
     });
     return outcome;
   }
 
-  return { prepare, confirm, read };
+  async function followup(
+    owner: string,
+    raw: unknown,
+    authorize: Authorize,
+    observe: Observe,
+  ): Promise<DemoEpisodeBatchFollowupResult> {
+    const input = demoEpisodeBatchReceiptRequest.safeParse(raw);
+    const started = clock();
+    if (!input.success || !owner || !Number.isFinite(started))
+      return unavailable;
+    cleanup(started);
+    const key = digest([owner, input.data.requestId]);
+    const entry = receipts.get(key);
+    if (
+      !entry?.members ||
+      (await readAuthorized(key, entry, started, authorize)).status !==
+        "simulated"
+    )
+      return unavailable;
+
+    const rows = [];
+    // Bound the total work and never read a later source after loss of scope.
+    for (const [index, item] of entry.members.entries()) {
+      const now = clock();
+      if (
+        !sameTime(started, now) ||
+        now >= entry.expires ||
+        (await readAuthorized(key, entry, started, authorize)).status !==
+          "simulated"
+      )
+        return unavailable;
+      const observed = await Promise.resolve()
+        .then(() =>
+          observe({ ...item, receiptId: entry.outcome.receiptId }, index),
+        )
+        .catch(() => null);
+      const proof = demoEpisodeFollowupObservation.safeParse(observed);
+      rows.push({
+        index,
+        observation: proof.success ? proof.data : unknownDemoEpisodeFollowup,
+      });
+    }
+    if (
+      (await readAuthorized(key, entry, started, authorize)).status !==
+      "simulated"
+    )
+      return unavailable;
+    return { ...entry.outcome, status: "followup", rows };
+  }
+
+  return { prepare, confirm, read, followup };
 }

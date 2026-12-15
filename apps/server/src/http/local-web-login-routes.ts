@@ -26,6 +26,7 @@ import {
   type DemoEpisodeBatchPrepareResult,
   type DemoEpisodeBatchConfirmResult,
   type DemoEpisodeBatchReceiptResult,
+  type DemoEpisodeBatchFollowupResult,
 } from "../application/demo-episode-batch-receipts.js";
 import {
   demoEpisodeReleaseBatchRequest,
@@ -149,6 +150,7 @@ import {
   demoEpisodeBatchPreparePath,
   demoEpisodeBatchConfirmPath,
   demoEpisodeBatchReceiptPath,
+  demoEpisodeBatchFollowupPath,
   demoEpisodeReleaseSimulationPath,
   demoEpisodeReleaseReceiptPath,
   demoEpisodeReleaseFollowupPath,
@@ -808,6 +810,11 @@ export function createLocalWebLoginRoutes(
       input: DemoEpisodeReleaseReceiptRequest,
     ) => Promise<DemoEpisodeReleaseReceiptResult>;
     batchSimulationFixture?: Readonly<{
+      followup?: (
+        userId: string,
+        input: unknown,
+        stillSignedIn: () => Promise<boolean>,
+      ) => Promise<DemoEpisodeBatchFollowupResult>;
       prepare: (
         userId: string,
         input: unknown,
@@ -1452,7 +1459,9 @@ export function createLocalWebLoginRoutes(
         batchSimulationFixture &&
         (request.url === demoEpisodeBatchPreparePath ||
           request.url === demoEpisodeBatchConfirmPath ||
-          request.url === demoEpisodeBatchReceiptPath)
+          request.url === demoEpisodeBatchReceiptPath ||
+          (batchSimulationFixture.followup &&
+            request.url === demoEpisodeBatchFollowupPath))
       ) {
         if (request.method !== "POST") return reply(response, 404);
         if (!allowsMutation(request)) return reply(response, 403);
@@ -1475,7 +1484,9 @@ export function createLocalWebLoginRoutes(
                 ] as const)
               : ([
                   demoEpisodeBatchReceiptRequest,
-                  batchSimulationFixture.read,
+                  request.url === demoEpisodeBatchFollowupPath
+                    ? batchSimulationFixture.followup
+                    : batchSimulationFixture.read,
                 ] as const);
         const body = await readBoundedLocalJson<unknown>(
           request.rawHeaders,
@@ -1485,6 +1496,7 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (response.destroyed) return;
+        if (!handle) return reply(response, 404);
         const result = await handle(session.userId, body.value, stillSignedIn);
         if (!(await stillSignedIn())) return reply(response, 401);
         return reply(response, 200, undefined, result);
