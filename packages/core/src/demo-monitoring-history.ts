@@ -7,6 +7,8 @@ import {
 } from "./demo-series-monitoring-batch.js";
 import type { DemoSeriesSnapshot } from "./demo-series-seasons.js";
 
+export const demoMonitoringRuleListPath =
+  "/api/v1/demo/library/rule-suspensions";
 export const demoMonitoringRuleReviewPath =
   "/api/v1/demo/library/monitoring-rule-review";
 export const demoMonitoringHistoryPath =

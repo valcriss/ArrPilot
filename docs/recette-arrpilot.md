@@ -226,3 +226,20 @@ les mêmes références, `confirmed: true` et la preuve de cette revue. Un autre
 consentement, une sélection différente, un doublon apparu ou une référence
 modifiée invalide l'aperçu. Le résultat indique par film « simulé », « déjà
 présent », « à venir » ou « à vérifier », sans effet sur la source.
+
+### Retrouver les règles suspendues d’une source
+
+Dans la recette privée, choisir l’identifiant d’une source et afficher ses
+règles suspendues. L’inventaire contient au plus 20 règles par page, triées par
+échéance puis par identifiant. Sélectionner une ligne ouvre son diagnostic :
+l’échéance n’est pas assimilée à la date observée de suspension.
+
+Dans le MCP de recette, `list_local_suspended_monitoring_rules` accepte
+`source` et, pour continuer, le champ `next` de la page précédente sous le nom
+`after`. L’identifiant d’une ligne sert ensuite à
+`review_local_suspended_monitoring_rule`. Chaque page est relue ; sa lecture
+n’est pas une autorisation d’exécuter ou de reprendre une règle. Le compte doit
+encore être propriétaire de la règle et autorisé sur la source. Le MCP exige en
+plus un accès OAuth à cette source, vérifié avant et après lecture. La liste
+vide ne révèle pas les règles d’un autre compte. Aucune de ces lectures
+n’interroge ni ne modifie Sonarr ou Radarr.

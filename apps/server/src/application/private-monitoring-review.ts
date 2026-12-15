@@ -13,20 +13,21 @@ export const privateMcpMonitoringReviewInput =
   privateMonitoringReviewInput.extend({
     source: z.string().regex(demoSourceIdPattern),
   });
+const privateSuspension = z.strictObject({
+  state: z.literal("suspended"),
+  reason: z.enum(["restored", "operator"]),
+  dueAt: z.iso.datetime(),
+  suspensionObservedAt: z.iso.datetime().nullable(),
+  initialMonitored: z.boolean(),
+  desiredMonitored: z.boolean(),
+  source: z.enum(["enabled", "disabled"]),
+  access: z.enum(["write-recorded", "read-only-recorded"]),
+  externalState: z.literal("not-checked"),
+});
 export const privateMonitoringReviewOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not-visible") }),
   z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({
-    state: z.literal("suspended"),
-    reason: z.enum(["restored", "operator"]),
-    dueAt: z.iso.datetime(),
-    suspensionObservedAt: z.iso.datetime().nullable(),
-    initialMonitored: z.boolean(),
-    desiredMonitored: z.boolean(),
-    source: z.enum(["enabled", "disabled"]),
-    access: z.enum(["write-recorded", "read-only-recorded"]),
-    externalState: z.literal("not-checked"),
-  }),
+  privateSuspension,
 ]);
 
 export type PrivateMonitoringReviewReader = (
@@ -49,6 +50,55 @@ export function createPrivateMcpMonitoringReview(
       if (!(await grant?.readRestriction())?.has(input.source) || !grant)
         return notVisible;
       const result = await read(grant.accountId, input.ruleId, input.source);
+      return (await grant.readRestriction())?.has(input.source)
+        ? result
+        : notVisible;
+    } catch {
+      return { state: "unavailable" } as const;
+    }
+  };
+}
+
+const pageAnchor = z.strictObject({
+  dueMs: z.number().int().min(1).max(8_640_000_000_000_000),
+  ruleId,
+});
+export const privateMonitoringListInput = z.strictObject({
+  source: z
+    .string()
+    .regex(demoSourceIdPattern)
+    .refine((value) => !/\s/u.test(value)),
+  after: pageAnchor.optional(),
+});
+export const privateMonitoringListOutput = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("not-visible") }),
+  z.strictObject({ state: z.literal("unavailable") }),
+  z.strictObject({
+    state: z.literal("listed"),
+    next: pageAnchor.nullable(),
+    rules: z.array(privateSuspension.extend({ ruleId })).max(20),
+  }),
+]);
+export type PrivateMonitoringListReader = (
+  subjectId: string,
+  source: string,
+  after?: z.infer<typeof pageAnchor>,
+) => Promise<z.infer<typeof privateMonitoringListOutput>>;
+
+export function createPrivateMcpMonitoringList(
+  bind: ReturnType<typeof createLocalMcpOAuthReadBinding>,
+  read: PrivateMonitoringListReader,
+) {
+  return async (
+    auth: AuthInfo,
+    input: z.infer<typeof privateMonitoringListInput>,
+  ) => {
+    const grant = bind(auth);
+    const notVisible = { state: "not-visible" } as const;
+    try {
+      if (!grant || !(await grant.readRestriction())?.has(input.source))
+        return notVisible;
+      const result = await read(grant.accountId, input.source, input.after);
       return (await grant.readRestriction())?.has(input.source)
         ? result
         : notVisible;

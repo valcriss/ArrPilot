@@ -1,5 +1,8 @@
 import {
   privateMcpMonitoringReviewInput,
+  privateMonitoringListInput,
+  privateMonitoringListOutput,
+  type createPrivateMcpMonitoringList,
   privateMonitoringReviewOutput,
   type createPrivateMcpMonitoringReview,
 } from "../application/private-monitoring-review.js";
@@ -93,6 +96,9 @@ export function createLocalMcpOAuthCatalogue(options: {
   resourceOrigin: string;
   issuer: string;
   verifier: OAuthTokenVerifier;
+  listPrivateMonitoringRules?: ReturnType<
+    typeof createPrivateMcpMonitoringList
+  >;
   readPrivateMonitoringRule?: ReturnType<
     typeof createPrivateMcpMonitoringReview
   >;
@@ -136,6 +142,33 @@ export function createLocalMcpOAuthCatalogue(options: {
               authInfo === undefined
                 ? { state: "not-visible" as const }
                 : await reviewRule(authInfo, input);
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
+            };
+          },
+        );
+      }
+      const listRules = options.listPrivateMonitoringRules;
+      if (listRules) {
+        server.registerTool(
+          "list_local_suspended_monitoring_rules",
+          {
+            description:
+              "List local fictional suspended rules for one authorized source. Use the returned next anchor with the same source. No external verification or changes.",
+            inputSchema: privateMonitoringListInput,
+            outputSchema: privateMonitoringListOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input) => {
+            const result =
+              authInfo === undefined
+                ? { state: "not-visible" as const }
+                : await listRules(authInfo, input);
             return {
               content: [{ type: "text", text: JSON.stringify(result) }],
               structuredContent: result,

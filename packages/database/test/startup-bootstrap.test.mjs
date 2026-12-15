@@ -252,6 +252,50 @@ test("leases redacted evidence to the exact active owner with a current grant", 
   const lease = await acquireStartupDatabase(file);
   assert.equal(lease.status, "verified", JSON.stringify(lease));
   t.after(() => lease.release());
+  const insert = fixture.prepare(
+    "INSERT INTO monitoring_rule_intents VALUES (?, 'owner', 'private-source', ?, 0, 1, 2000, 'suspended', 'operator')",
+  );
+  for (let i = 1; i <= 20; i++)
+    insert.run(`tie-${String(i).padStart(2, "0")}`, 500 + i);
+  const list = (owner = "owner", source = "private-source") =>
+    lease.listPrivateMonitoringRules(owner, source);
+  const page = await list();
+  assert.equal(page.state, "listed");
+  assert.deepEqual(page.next, { dueMs: 2000, ruleId: "tie-19" });
+  assert.equal(page.rules.length, 20);
+  assert.deepEqual(
+    page.rules.map((entry) => entry.ruleId),
+    [
+      "selected",
+      ...Array.from(
+        { length: 19 },
+        (_, i) => `tie-${String(i + 1).padStart(2, "0")}`,
+      ),
+    ],
+  );
+  assert.equal(page.rules[0].suspensionObservedAt, null);
+  assert.equal("itemId" in page.rules[0], false);
+  const following = await lease.listPrivateMonitoringRules(
+    "owner",
+    "private-source",
+    page.next,
+  );
+  assert.deepEqual(
+    following.rules.map((entry) => entry.ruleId),
+    ["tie-20"],
+  );
+  assert.equal(following.next, null);
+  const empty = { state: "listed", next: null, rules: [] };
+  assert.deepEqual(
+    await lease.listPrivateMonitoringRules("owner", "private-source", {
+      dueMs: NaN,
+      ruleId: "selected",
+    }),
+    { state: "not-visible" },
+  );
+  assert.deepEqual(await list("outsider"), empty);
+  assert.deepEqual(await list("owner", "different-source"), empty);
+  assert.deepEqual(await list("owner", "bad source"), { state: "not-visible" });
   const untouched = fixture
     .prepare("SELECT * FROM monitoring_rule_intents ORDER BY id")
     .all();
@@ -309,7 +353,9 @@ test("leases redacted evidence to the exact active owner with a current grant", 
   assert.equal(dated.state, "suspended");
   assert.equal(dated.suspensionObservedAt, "1970-01-01T00:00:10.000Z");
   assert.notEqual(dated.suspensionObservedAt, dated.dueAt);
+  assert.deepEqual((await list()).rules[0], { ruleId: "selected", ...dated });
   fixture.exec("UPDATE user_accounts SET is_active = 0 WHERE id = 'owner'");
+  assert.deepEqual(await list(), empty);
   assert.deepEqual(
     await lease.readPrivateMonitoringRule("owner", "selected"),
     unavailable,
@@ -318,6 +364,7 @@ test("leases redacted evidence to the exact active owner with a current grant", 
     UPDATE user_accounts SET is_active = 1 WHERE id = 'owner';
     DELETE FROM arr_instance_grants WHERE user_id = 'owner';
   `);
+  assert.deepEqual(await list(), empty);
   assert.deepEqual(
     await lease.readPrivateMonitoringRule("owner", "selected"),
     unavailable,
@@ -327,6 +374,7 @@ test("leases redacted evidence to the exact active owner with a current grant", 
     untouched,
   );
   await lease.release();
+  assert.deepEqual(await list(), { state: "unavailable" });
   assert.deepEqual(await lease.readPrivateMonitoringRule("owner", "selected"), {
     state: "unavailable",
   });

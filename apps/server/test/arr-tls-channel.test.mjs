@@ -15,7 +15,10 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
-import { createPrivateMcpMonitoringReview } from "../dist/application/private-monitoring-review.js";
+import {
+  createPrivateMcpMonitoringList,
+  createPrivateMcpMonitoringReview,
+} from "../dist/application/private-monitoring-review.js";
 import { createLocalMcpOAuthReadBinding } from "../dist/application/local-mcp-oauth-account-library.js";
 import { createLocalMcpOAuthCatalogue } from "../dist/http/local-mcp-oauth-catalogue.js";
 import {
@@ -744,6 +747,10 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       return createLocalMcpOAuthCatalogue({
         resourceOrigin,
         issuer,
+        listPrivateMonitoringRules: createPrivateMcpMonitoringList(
+          createLocalMcpOAuthReadBinding(readers.oauth),
+          lease.listPrivateMonitoringRules,
+        ),
         readPrivateMonitoringRule: createPrivateMcpMonitoringReview(
           createLocalMcpOAuthReadBinding(readers.oauth),
           lease.readPrivateMonitoringRule,
@@ -795,6 +802,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     },
     privateSourceSetup: true,
     readPrivateMonitoringRule: lease.readPrivateMonitoringRule,
+    listPrivateMonitoringRules: lease.listPrivateMonitoringRules,
     oauthConsent: pending,
     oauthGrants: consents,
     drafts: {
@@ -918,6 +926,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const mcp = await connectClient([draft.id]);
   const name = "read_private_arr_fixture_catalogue";
   const ruleTool = "review_local_suspended_monitoring_rule";
+  const ruleListTool = "list_local_suspended_monitoring_rules";
   const optionsTool = "list_private_arr_fixture_addition_options";
   const previewTool = "preview_private_arr_fixture_addition";
   const lookupTool = "search_private_arr_fixture_catalogue";
@@ -938,6 +947,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     tools.tools.map((tool) => tool.name),
     [
       ruleTool,
+      ruleListTool,
       name,
       rehearseTitleBatchTool,
       titleBatchTool,
@@ -979,6 +989,13 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     );
     add.run(ruleId, f.adminId, draft.id);
     add.run(otherRuleId, "private-second-rule-owner", draft.id);
+    for (let i = 1; i <= 20; i++) {
+      add.run(
+        `fixture-tail-${String(i).padStart(2, "0")}`,
+        f.adminId,
+        draft.id,
+      );
+    }
   });
   const readStoredRules = () =>
     f.withDb((db) =>
@@ -1002,7 +1019,32 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   const reviewMcp = async (id, source = draft.id) =>
     (await mcp.callTool({ name: ruleTool, arguments: { ruleId: id, source } }))
       .structuredContent;
+  const listWeb = async (after, session = true) => {
+    const response = await globalThis.fetch(
+      origin + "/api/v1/demo/library/rule-suspensions",
+      {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "Content-Type": "application/json",
+          ...(session ? { Cookie: cookie } : {}),
+        },
+        body: JSON.stringify({ source: draft.id, after }),
+      },
+    );
+    if (!session) return response.status;
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const listMcp = async (after, source = draft.id) =>
+    (
+      await mcp.callTool({
+        name: ruleListTool,
+        arguments: { source, ...(after ? { after } : {}) },
+      })
+    ).structuredContent;
   const hidden = { state: "not-visible" };
+  assert.equal(await listWeb(undefined, false), 401);
   assert.equal(await reviewWeb(ruleId, false), 401);
   const localRule = await reviewWeb(ruleId);
   assert.deepEqual(localRule, {
@@ -1030,6 +1072,23 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   };
   assert.deepEqual(await reviewWeb(ruleId), datedLocalRule);
   assert.deepEqual(await reviewMcp(ruleId), datedLocalRule);
+  const initialPage = await listWeb();
+  assert.equal(initialPage.state, "listed");
+  assert.equal(initialPage.rules.length, 20);
+  assert.deepEqual(initialPage.rules[0], { ruleId, ...datedLocalRule });
+  assert.equal(
+    initialPage.rules.some((row) => row.ruleId === otherRuleId),
+    false,
+  );
+  assert.deepEqual(await listMcp(), initialPage);
+  const finalPage = await listWeb(initialPage.next);
+  assert.deepEqual(
+    finalPage.rules.map((row) => row.ruleId),
+    ["fixture-tail-20"],
+  );
+  assert.equal(finalPage.next, null);
+  assert.deepEqual(await listMcp(initialPage.next), finalPage);
+  assert.deepEqual(await listMcp(initialPage.next, second.id), hidden);
   assert.deepEqual(await reviewMcp(ruleId, second.id), hidden);
   for (const id of [otherRuleId, "fixture-absent-rule"]) {
     assert.deepEqual(await reviewWeb(id), hidden);
@@ -1038,6 +1097,16 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   ungrant(draft.id);
   assert.deepEqual(await reviewWeb(ruleId), hidden);
   assert.deepEqual(await reviewMcp(ruleId), hidden);
+  assert.deepEqual(await listWeb(initialPage.next), {
+    state: "listed",
+    next: null,
+    rules: [],
+  });
+  assert.deepEqual(await listMcp(initialPage.next), {
+    state: "listed",
+    next: null,
+    rules: [],
+  });
   grant(draft.id);
   assert.deepEqual(readStoredRules(), storedRulesBefore);
   assert.deepEqual(hits, [], "the rule review does not contact the vendor");
