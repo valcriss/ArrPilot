@@ -1,4 +1,10 @@
 import {
+  isolatedReleaseComparisonRequest,
+  isolatedReleaseComparison,
+  type IsolatedReleaseComparison,
+  type IsolatedReleaseComparisonRequest,
+} from "../application/isolated-arr-release-projection.js";
+import {
   demoReadInterruptionSchema,
   type DemoAdmitted,
 } from "../application/demo-read-admission.js";
@@ -1169,6 +1175,10 @@ export function createDemoSeriesMcpHandler(
       input: DemoEpisodeReleaseReviewRequest,
       signal: AbortSignal,
     ) => Promise<DemoAdmitted<DemoEpisodeReleaseReviewResult>>;
+    readIsolatedReleaseComparison?: (
+      input: IsolatedReleaseComparisonRequest,
+      signal: AbortSignal,
+    ) => Promise<DemoAdmitted<IsolatedReleaseComparison>>;
     readEpisodeReleasePage?: (
       input: DemoEpisodeReleaseRequest,
       signal: AbortSignal,
@@ -2091,6 +2101,36 @@ export function createDemoSeriesMcpHandler(
         },
         async (input, ctx) => {
           const result = await reviewEpisodeRelease(input, ctx.mcpReq.signal);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    const readIsolatedReleaseComparison =
+      fixtureCapabilities?.readIsolatedReleaseComparison;
+    if (readIsolatedReleaseComparison)
+      server.registerTool(
+        "compare_isolated_arr_releases",
+        {
+          description:
+            "Compare read-only release evidence for one exact movie or episode in a disposable Sonarr or Radarr test fixture. It never uses an indexer or downloads.",
+          inputSchema: isolatedReleaseComparisonRequest,
+          outputSchema: z.union([
+            isolatedReleaseComparison,
+            demoReadInterruptionSchema,
+          ]),
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input, ctx) => {
+          const result = await readIsolatedReleaseComparison(
+            input,
+            ctx.mcpReq.signal,
+          );
           return {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,

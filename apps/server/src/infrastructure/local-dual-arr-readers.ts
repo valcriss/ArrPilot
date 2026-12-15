@@ -1,3 +1,7 @@
+import {
+  isolatedReleaseTarget,
+  type IsolatedReleaseTarget,
+} from "../application/isolated-arr-release-projection.js";
 import { requireLocalArrProbe } from "../application/local-arr-source-diagnostics.js";
 import { projectDemoArrQueue } from "../application/demo-arr-queue.js";
 import type { LocalDualArrAdmission } from "../application/local-dual-arr-library.js";
@@ -6,6 +10,7 @@ import { projectDemoRadarrWorks } from "../application/demo-work-projection.js";
 import {
   createLocalArrQueueFixture,
   createLocalArrReadFixture,
+  createLocalArrReleaseFixture,
   createLocalSonarrEpisodeFixture,
   type LocalArrOptions,
 } from "./local-arr-read-fixture.js";
@@ -98,7 +103,62 @@ export function createLocalDualArrReaders({
     return observed;
   };
 
+  async function readReleases(
+    target: IsolatedReleaseTarget,
+    permit: LocalDualArrAdmission,
+  ) {
+    const selected = isolatedReleaseTarget.parse(target);
+    const isEpisode = selected.kind === "episode";
+    const source = isEpisode ? sonarr : radarr;
+    const probe = isEpisode ? sonarrProbe : radarrProbe;
+    const version = isEpisode ? sonarrVersion : radarrVersion;
+    const unavailable = () => new Error("Isolated release target unavailable");
+    async function requireIdentity() {
+      await requirePermission(permit);
+      if (selected.kind === "episode") {
+        const { series } = await readSeries(permit.signal);
+        if (!series.some(({ id }) => id === selected.seriesId))
+          throw unavailable();
+        await requirePermission(permit);
+        const episodes = await createLocalSonarrEpisodeFixture(
+          selected.seriesId,
+          (value) => projectDemoSonarrEpisodes(selected.seriesId, value),
+          sonarr,
+        )(permit.signal);
+        if (
+          !episodes.some(
+            ({ nativeId, season, episode }) =>
+              nativeId === selected.episodeId &&
+              season === selected.seasonNumber &&
+              episode === selected.episodeNumber,
+          )
+        )
+          throw unavailable();
+      } else {
+        const { copies } = await readFilms(permit.signal);
+        if (
+          !copies.some(
+            ({ media, canonicalId }) =>
+              media.id === selected.movieId && canonicalId === selected.tmdbId,
+          )
+        )
+          throw unavailable();
+      }
+      await requirePermission(permit);
+    }
+    await requireVersion(permit, probe, version);
+    await requireIdentity();
+    const result = await createLocalArrReleaseFixture(
+      selected,
+      source,
+    )(permit.signal);
+    await requireVersion(permit, probe, version);
+    await requireIdentity();
+    return result;
+  }
+
   return {
+    readReleases,
     sonarr: {
       id: sonarr.id,
       async read(permit: LocalDualArrAdmission) {

@@ -137,3 +137,28 @@ Ce test n’active pas la recherche native : aucun appel aux fournisseurs
 de métadonnées ni aux instances réelles. Le répondeur ne reçoit ni URL
 d’installation ni clé API. La présence en bibliothèque, le profil et le
 dossier restent des observations séparées liées à la source autorisée.
+
+### Comparaison de résultats en recette isolée
+
+Le harnais `--dual-arr` compare le même film Radarr ou épisode Sonarr
+depuis le Web privé et l’outil MCP `compare_isolated_arr_releases`.
+Le scénario Chromium authentifié vérifie la même réponse sur les
+deux surfaces. Ce n’est ni un nouvel écran ni une capacité de production.
+
+La source est imposée par le type de cible. Une requête Sonarr utilise
+l’identifiant de l’épisode après vérification de la série, de la saison
+et du numéro ; une requête Radarr utilise l’identifiant du film après
+vérification de la correspondance TMDb. Les versions, les cibles et les
+autorisations sont relues avant et après. Les routes GET ciblées sont
+décrites dans les contrôleurs épinglés de
+[Sonarr 4.0.20.3014](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Indexers/ReleaseController.cs)
+et [Radarr 7.0.3.10918](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseController.cs) ;
+ce scénario utilise leurs formes sur des réponses fictives, pas leurs
+indexeurs ni une instance réelle.
+
+L’ordre natif est conservé. Un candidat hors cible ou ambigu compte
+comme non vérifié, pas comme un résultat vide. Les packs restent
+distincts des épisodes seuls. Le score, la taille et la qualité restent
+inconnus s’ils ne sont pas déclarés ; ni URLs, ni GUID, ni références
+d’exécution ne sont renvoyés. Aucune commande de téléchargement ou de
+mise en file n’est exécutée.
