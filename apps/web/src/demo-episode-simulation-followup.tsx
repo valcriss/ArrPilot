@@ -13,6 +13,7 @@ export type FollowupObservation = {
   timeline: "observed" | "unknown" | "conflict";
   milestones: Milestone[];
   file: "verified" | "not-observed" | "unknown";
+  queue?: "observed" | "empty" | "other-request" | "unknown";
   from: string;
   before: string;
 };
@@ -51,7 +52,10 @@ function readFollowup(value: unknown, receipt: Receipt): Followup {
     Object.entries(receipt).some(([key, match]) => data[key] !== match)
   )
     return unavailable;
-  return decodeFollowupObservation(data.observation) ?? unavailable;
+  const observation = decodeFollowupObservation(data.observation);
+  if (!observation || ("filmId" in receipt && !observation.queue))
+    return unavailable;
+  return observation;
 }
 
 export function decodeFollowupObservation(
@@ -73,6 +77,11 @@ export function decodeFollowupObservation(
     new Set(proof.milestones).size !== proof.milestones.length ||
     (proof.timeline !== "observed" && proof.milestones.length !== 0) ||
     (proof.timeline === "conflict" && proof.file !== "unknown") ||
+    (proof.queue !== undefined &&
+      proof.queue !== "observed" &&
+      proof.queue !== "empty" &&
+      proof.queue !== "other-request" &&
+      proof.queue !== "unknown") ||
     typeof proof.from !== "string" ||
     typeof proof.before !== "string" ||
     !iso.test(proof.from) ||
@@ -85,6 +94,7 @@ export function decodeFollowupObservation(
     timeline: proof.timeline,
     milestones: proof.milestones,
     file: proof.file,
+    ...(proof.queue === undefined ? {} : { queue: proof.queue }),
     from: proof.from,
     before: proof.before,
   };
@@ -210,6 +220,9 @@ export function DemoFollowupEvidence({
               : "demoEpisodeFollowupTimelineUnknown",
           )}
         </p>
+      )}
+      {film && followup.queue && (
+        <p>{t(`demoFilmFollowupQueue-${followup.queue}`)}</p>
       )}
       <p>{t(`demoEpisodeFollowupFile-${followup.file}`)}</p>
     </>

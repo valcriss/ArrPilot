@@ -5601,6 +5601,13 @@ test("walkthrough connects library, missing episodes and paged film candidates i
     expect(await mcp(followupTool, receiptRead, observer)).toEqual({
       status: "unavailable",
     });
+    const queueLabels = {
+      observed: "File de recette : demande retrouvée.",
+      empty: "File de recette : vide au moment de la lecture.",
+      "other-request":
+        "File de recette : seules d’autres demandes sont visibles.",
+      unknown: "File de recette : état non vérifié.",
+    };
     for (const [mode, timeline, milestones, file, label] of [
       [
         "queued",
@@ -5631,6 +5638,20 @@ test("walkthrough connects library, missing episodes and paged film candidates i
         "Fichier de recette : preuve indisponible.",
       ],
       [
+        "other-queue",
+        "observed",
+        ["accepted"],
+        "unknown",
+        "Fichier de recette : preuve indisponible.",
+      ],
+      [
+        "partial-queue",
+        "observed",
+        ["accepted"],
+        "unknown",
+        "Fichier de recette : preuve indisponible.",
+      ],
+      [
         "unavailable",
         "unknown",
         [],
@@ -5649,18 +5670,28 @@ test("walkthrough connects library, missing episodes and paged film candidates i
       expect(response.status()).toBe(200);
       expect(response.headers()["cache-control"]).toBe("no-store");
       const followup = await response.json();
+      const queue =
+        {
+          queued: "observed",
+          "other-queue": "other-request",
+          "partial-queue": "unknown",
+          unavailable: "unknown",
+        }[mode] ?? "empty";
       expect(followup).toMatchObject({
         status: "followup",
         receiptId: committed.receiptId,
         requestId: command.requestId,
         effect: "none",
-        observation: { timeline, milestones, file },
+        observation: { timeline, milestones, file, queue },
       });
       expect(await mcp(followupTool, receiptRead)).toEqual(followup);
       expect(JSON.stringify(followup)).not.toMatch(
         /fileId|https?:|downloadUrl/iu,
       );
       await expect(simulation.getByText(label, { exact: true })).toBeVisible();
+      await expect(
+        simulation.getByText(queueLabels[queue], { exact: true }),
+      ).toBeVisible();
       if (mode === "conflict")
         await expect(
           simulation.getByText(/preuves de recette se contredisent/u),

@@ -1067,6 +1067,11 @@ export default {
   demoEpisodeFollowupTitle: "Fixture scenario followup",
   demoEpisodeFollowupButton: "Read fixture followup",
   demoEpisodeFollowupUnavailable: "Followup is unavailable for this receipt.",
+  "demoFilmFollowupQueue-observed": "Fixture queue: this request was observed.",
+  "demoFilmFollowupQueue-empty": "Fixture queue: empty when checked.",
+  "demoFilmFollowupQueue-other-request":
+    "Fixture queue: only other requests were observed.",
+  "demoFilmFollowupQueue-unknown": "Fixture queue: state not verified.",
   demoFilmFollowupWindow:
     "Fictional scenario from {{historyFrom}} to {{historyBefore}} (UTC, end excluded). Nothing was sent to Radarr.",
   demoEpisodeFollowupWindow:

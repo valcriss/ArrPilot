@@ -120,3 +120,59 @@ test("foreign receipts and incomplete timelines do not establish this request's 
     file: "verified",
   });
 });
+
+test("keeps the exact fixture queue separate from import and file evidence", () => {
+  const withQueue = (records: unknown[], totalRecords = records.length) => ({
+    ...evidence([event], null),
+    queue: { page: 1, pageSize: 25, totalRecords, records },
+  });
+  const exact = { ...target, id: 8 };
+  const other = {
+    ...exact,
+    candidateId: "candidate-2",
+    receiptId: "10203040-5060-4080-90a0-010203040599",
+  };
+  const observed = projectDemoFilmFollowup(target, withQueue([exact]));
+  expect(observed).toMatchObject({
+    queue: "observed",
+    milestones: ["imported"],
+    file: "unknown",
+  });
+  expect(projectDemoFilmFollowup(target, withQueue([])).queue).toBe("empty");
+  expect(projectDemoFilmFollowup(target, withQueue([other])).queue).toBe(
+    "other-request",
+  );
+  expect(
+    projectDemoFilmFollowup(
+      target,
+      withQueue([
+        { ...exact, receiptId: "10203040-5060-4080-90a0-010203040599" },
+      ]),
+    ).queue,
+  ).toBe("other-request");
+  expect(projectDemoFilmFollowup(target, withQueue([], 1))).toMatchObject({
+    queue: "unknown",
+    milestones: ["imported"],
+  });
+  expect(projectDemoFilmFollowup(target, evidence([event], null)).queue).toBe(
+    "unknown",
+  );
+});
+
+test("ambiguous or cross-source fixture rows cannot confirm a queue entry", () => {
+  const exact = { ...target, id: 8 };
+  for (const records of [
+    [exact, { ...exact, id: 9 }],
+    [exact, { ...exact, candidateId: "candidate-2" }],
+    [{ ...exact, candidateId: "candidate-2" }],
+    [exact, { ...exact, id: 9, tmdbId: target.tmdbId + 1 }],
+    [exact, { ...exact, id: 9, source: "radarr-other" }],
+  ]) {
+    expect(
+      projectDemoFilmFollowup(target, {
+        ...evidence([], null),
+        queue: { page: 1, pageSize: 25, totalRecords: records.length, records },
+      }).queue,
+    ).toBe("unknown");
+  }
+});

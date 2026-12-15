@@ -231,3 +231,12 @@ autre résultat ne remplit aucune étape. L’import et la preuve de
 fichier restent indépendants. Une source indisponible n’efface pas
 l’observation d’un autre épisode, mais une perte de droit sur le lot
 empêche de restituer les preuves.
+
+Dans le suivi privé d’une demande de film de recette, la file est une
+observation distincte de l’historique, de l’import et du fichier. Une page
+complète peut être vide, contenir la demande exacte, ou ne contenir que
+d’autres demandes. Une page incomplète, contradictoire ou indisponible
+reste non vérifiée. Le Web et le MCP rendent uniquement cet état, sans
+identifiant de file, et ne déclenchent aucune action. Les lignes sont
+fictives : elles ne démontrent pas une corrélation des demandes
+avec une file Radarr réelle.

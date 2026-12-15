@@ -2206,6 +2206,8 @@ async function serveFixture({
             "imported",
             "verified",
             "conflict",
+            "other-queue",
+            "partial-queue",
             "unavailable",
           ].includes(message.mode)
         ) {
@@ -2398,9 +2400,29 @@ async function serveFixture({
               ? ["imported", "failed"]
               : mode === "verified"
                 ? ["imported"]
-                : [mode];
+                : mode === "other-queue" || mode === "partial-queue"
+                  ? ["accepted"]
+                  : [mode];
+          const queueRows =
+            mode === "queued"
+              ? [{ ...target, id: 1 }]
+              : mode === "other-queue"
+                ? [
+                    {
+                      ...target,
+                      id: 2,
+                      receiptId: "10203040-5060-4080-90a0-010203040599",
+                    },
+                  ]
+                : [];
           return {
             source: target.source,
+            queue: {
+              page: 1,
+              pageSize: 25,
+              totalRecords: mode === "partial-queue" ? 1 : queueRows.length,
+              records: queueRows,
+            },
             timeline: {
               ...demoHistoryWindow,
               page: 1,

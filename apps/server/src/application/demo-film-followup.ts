@@ -8,6 +8,7 @@ import {
   demoEpisodeFollowupObservation,
   unknownDemoEpisodeFollowup,
 } from "./demo-episode-followup.js";
+import { demoQueuePageSize } from "./demo-arr-queue.js";
 import { demoFilmReceiptSchema } from "./demo-film-receipts.js";
 import { demoHistoryWindow } from "./demo-episode-history.js";
 
@@ -46,6 +47,29 @@ const file = z.discriminatedUnion("status", [
   }),
 ]);
 
+const queuePage = z.strictObject({
+  page: z.literal(1),
+  pageSize: z.literal(demoQueuePageSize),
+  totalRecords: z.int().min(0).max(demoQueuePageSize),
+  records: z
+    .array(z.strictObject({ ...binding.shape, id }))
+    .max(demoQueuePageSize),
+});
+
+const filmQueueObservation = z.enum([
+  "observed",
+  "empty",
+  "other-request",
+  "unknown",
+]);
+const filmObservation = demoEpisodeFollowupObservation.extend({
+  queue: filmQueueObservation,
+});
+const unknownFilmFollowup = {
+  ...unknownDemoEpisodeFollowup,
+  queue: "unknown",
+} as const;
+
 export const demoFilmFollowupResult = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("unavailable") }),
   z.strictObject({
@@ -54,7 +78,7 @@ export const demoFilmFollowupResult = z.discriminatedUnion("status", [
     mode: z.literal("fixture-only"),
     effect: z.literal("none"),
     requestId: z.uuidv4(),
-    observation: demoEpisodeFollowupObservation,
+    observation: filmObservation,
   }),
 ]);
 
@@ -66,6 +90,33 @@ const matches = (a: DemoFilmFollowupBinding, b: DemoFilmFollowupBinding) =>
   a.tmdbId === b.tmdbId &&
   a.candidateId === b.candidateId &&
   a.receiptId === b.receiptId;
+
+function projectQueue(
+  target: DemoFilmFollowupBinding,
+  raw: unknown,
+): z.infer<typeof filmQueueObservation> {
+  const page = queuePage.safeParse(raw);
+  if (!page.success || page.data.records.length !== page.data.totalRecords)
+    return "unknown";
+  const { records } = page.data;
+  if (records.length === 0) return "empty";
+  const ids = new Set<number>();
+  let exact = 0;
+  for (const row of records) {
+    const sameRequest = matches(target, row);
+    if (
+      row.source !== target.source ||
+      ids.has(row.id) ||
+      (row.filmId === target.filmId) !== (row.tmdbId === target.tmdbId) ||
+      (row.receiptId === target.receiptId && !sameRequest)
+    )
+      return "unknown";
+    ids.add(row.id);
+    if (sameRequest) exact++;
+  }
+  if (exact > 1) return "unknown";
+  return exact === 1 ? "observed" : "other-request";
+}
 
 function projectTimeline(target: DemoFilmFollowupBinding, raw: unknown) {
   const page = timeline.safeParse(raw);
@@ -94,7 +145,7 @@ function projectTimeline(target: DemoFilmFollowupBinding, raw: unknown) {
 export function projectDemoFilmFollowup(
   target: DemoFilmFollowupBinding,
   raw: unknown,
-): z.infer<typeof demoEpisodeFollowupObservation> {
+): z.infer<typeof filmObservation> {
   if (
     !binding.safeParse(target).success ||
     typeof raw !== "object" ||
@@ -102,7 +153,9 @@ export function projectDemoFilmFollowup(
     !("source" in raw) ||
     raw.source !== target.source
   )
-    return unknownDemoEpisodeFollowup;
+    return unknownFilmFollowup;
+
+  const queue = projectQueue(target, "queue" in raw ? raw.queue : null);
 
   const signals = projectTimeline(
     target,
@@ -123,7 +176,7 @@ export function projectDemoFilmFollowup(
     signals?.has("failed") &&
     (signals.has("imported") || fileState === "verified")
   )
-    return { ...unknownDemoEpisodeFollowup, timeline: "conflict" };
+    return { ...unknownFilmFollowup, timeline: "conflict", queue };
   return {
     ...demoHistoryWindow,
     timeline: signals ? "observed" : "unknown",
@@ -131,6 +184,7 @@ export function projectDemoFilmFollowup(
       signals?.has(kind),
     ),
     file: fileState,
+    queue,
   };
 }
 
