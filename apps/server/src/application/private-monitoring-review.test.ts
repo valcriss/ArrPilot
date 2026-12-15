@@ -32,6 +32,7 @@ test("binds a fictional rule to the exact approved source and rechecks consent b
       state: "suspended",
       reason: "restored",
       dueAt: "2026-12-14T20:00:00Z",
+      suspensionObservedAt: null,
       initialMonitored: false,
       desiredMonitored: true,
       source: "disabled",

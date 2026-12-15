@@ -177,6 +177,7 @@ async function consume(transport, scratch, boot = false) {
   assert.equal(preview.reset.monitoringRulesSuspended, 1);
 
   const destination = join(scratch, "destination.sqlite");
+  const restoreStarted = Date.now();
   await restoreSealedRecoveryArchive(
     inbound,
     archive,
@@ -195,6 +196,9 @@ async function consume(transport, scratch, boot = false) {
   assert.equal(review.source, "disabled");
   assert.equal(review.localGrant, "not-recorded");
   assert.equal(review.externalState, "not-checked");
+  const observed = Date.parse(review.suspensionObservedAt);
+  assert.ok(observed >= restoreStarted && observed <= Date.now());
+  assert.notEqual(review.suspensionObservedAt, review.dueAt);
   const db = new DatabaseSync(destination, { readOnly: true });
   try {
     assert.equal(
@@ -218,6 +222,19 @@ async function consume(transport, scratch, boot = false) {
         .get(source)?.is_enabled,
       0,
     );
+    const events = db
+      .prepare(
+        "SELECT rule_id, observed_at_ms, reason FROM monitoring_rule_suspension_events",
+      )
+      .all()
+      .map((row) => ({ ...row }));
+    assert.deepEqual(events, [
+      {
+        rule_id: "fake-past-due-monitoring",
+        observed_at_ms: observed,
+        reason: "restored",
+      },
+    ]);
     const rule = db
       .prepare(
         "SELECT status, suspension_reason, initial_monitored, desired_monitored FROM monitoring_rule_intents WHERE id = ?",

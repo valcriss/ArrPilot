@@ -182,6 +182,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             state: "suspended";
             reason: "restored" | "operator";
             dueAt: string;
+            suspensionObservedAt: string | null;
             initialMonitored: boolean;
             desiredMonitored: boolean;
             source: "enabled" | "disabled";

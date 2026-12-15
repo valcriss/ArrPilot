@@ -295,12 +295,20 @@ test("leases redacted evidence to the exact active owner with a current grant", 
     state: "suspended",
     reason: "restored",
     dueAt: "1970-01-01T00:00:02.000Z",
+    suspensionObservedAt: null,
     initialMonitored: false,
     desiredMonitored: true,
     source: "disabled",
     access: "read-only-recorded",
     externalState: "not-checked",
   });
+  fixture.exec(
+    "INSERT INTO monitoring_rule_suspension_events (rule_id, observed_at_ms, reason) VALUES ('selected', 10000, 'restored')",
+  );
+  const dated = await lease.readPrivateMonitoringRule("owner", "selected");
+  assert.equal(dated.state, "suspended");
+  assert.equal(dated.suspensionObservedAt, "1970-01-01T00:00:10.000Z");
+  assert.notEqual(dated.suspensionObservedAt, dated.dueAt);
   fixture.exec("UPDATE user_accounts SET is_active = 0 WHERE id = 'owner'");
   assert.deepEqual(
     await lease.readPrivateMonitoringRule("owner", "selected"),

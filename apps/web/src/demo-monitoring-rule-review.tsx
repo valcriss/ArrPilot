@@ -2,13 +2,29 @@ import { demoMonitoringRuleReviewPath } from "@arrpilot/core";
 import { useState } from "react";
 import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
 
-function readReview(value: unknown) {
+type Review =
+  | { state: "not-visible" | "unavailable" }
+  | {
+      state: "suspended";
+      reason: "restored" | "operator";
+      suspensionObservedAt: string | null;
+      source: "disabled" | "enabled";
+      access: "read-only-recorded" | "write-recorded";
+    };
+
+function readReview(value: unknown): Review | null {
   if (typeof value !== "object" || value === null || !("state" in value))
     return null;
   if (value.state === "not-visible" || value.state === "unavailable")
     return { state: value.state };
   if (
     value.state !== "suspended" ||
+    !("suspensionObservedAt" in value) ||
+    (value.suspensionObservedAt !== null &&
+      (typeof value.suspensionObservedAt !== "string" ||
+        !Number.isFinite(Date.parse(value.suspensionObservedAt)) ||
+        new Date(value.suspensionObservedAt).toISOString() !==
+          value.suspensionObservedAt)) ||
     !("reason" in value) ||
     (value.reason !== "restored" && value.reason !== "operator") ||
     !("source" in value) ||
@@ -23,6 +39,7 @@ function readReview(value: unknown) {
   return {
     state: value.state,
     reason: value.reason,
+    suspensionObservedAt: value.suspensionObservedAt,
     source: value.source,
     access: value.access,
   };
@@ -102,6 +119,29 @@ export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
                 : french
                   ? "Suspendue par un opérateur."
                   : "Suspended by an operator."}
+            </p>
+            <p>
+              {result.suspensionObservedAt === null ? (
+                french ? (
+                  "Date de suspension inconnue."
+                ) : (
+                  "Suspension date unknown."
+                )
+              ) : (
+                <>
+                  {french
+                    ? "Suspension enregistrée le "
+                    : "Suspension recorded on "}
+                  <time dateTime={result.suspensionObservedAt}>
+                    {new Intl.DateTimeFormat(french ? "fr-FR" : "en-GB", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                      timeZone: "UTC",
+                    }).format(new Date(result.suspensionObservedAt))}{" "}
+                    UTC
+                  </time>
+                </>
+              )}
             </p>
             {result.source === "disabled" && (
               <p>

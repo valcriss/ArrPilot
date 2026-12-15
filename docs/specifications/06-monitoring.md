@@ -61,3 +61,9 @@ droit a été retiré ont la même réponse. Une source désactivée peut être
 signalée au propriétaire qui dispose encore d’un droit local et, en MCP,
 du consentement correspondant. L’examen ne vérifie pas Arr, ne déclare
 jamais la reprise possible et ne modifie ni la règle ni la source.
+
+La suspension provoquée par une restauration enregistre un événement daté
+sur la copie, dans la même transaction que le changement d’état. Un second
+passage ne remplace pas l’événement. Le diagnostic privé distingue la date
+observée de l’échéance prévue : les suspensions sans événement gardent une
+date inconnue. La lecture ne réactive pas la règle.

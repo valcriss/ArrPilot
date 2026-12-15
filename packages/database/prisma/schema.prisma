@@ -89,12 +89,12 @@ model TotpFactor {
 }
 
 model ArrInstance {
-  id        String             @id
-  kind      String
-  name      String
-  isEnabled Boolean            @default(false) @map("is_enabled")
-  grants    ArrInstanceGrant[]
-  draft     ArrInstanceDraft?
+  id              String                 @id
+  kind            String
+  name            String
+  isEnabled       Boolean                @default(false) @map("is_enabled")
+  grants          ArrInstanceGrant[]
+  draft           ArrInstanceDraft?
   monitoringRules MonitoringRuleIntent[]
 
   @@map("arr_instances")
@@ -136,19 +136,32 @@ model ArrDemoDraftDefaults {
 }
 
 model MonitoringRuleIntent {
-  id                String       @id
-  creatorId         String?      @map("creator_id")
-  instanceId        String?      @map("instance_id")
-  itemRef           Int          @map("item_ref")
-  initialMonitored  Boolean      @map("initial_monitored")
-  desiredMonitored  Boolean      @map("desired_monitored")
-  dueAtMs           BigInt       @map("due_at_ms")
-  status            String       @default("draft")
-  suspensionReason  String?      @map("suspension_reason")
-  creator           UserAccount? @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
-  instance          ArrInstance? @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  id               String       @id
+  creatorId        String?      @map("creator_id")
+  instanceId       String?      @map("instance_id")
+  itemRef          Int          @map("item_ref")
+  initialMonitored Boolean      @map("initial_monitored")
+  desiredMonitored Boolean      @map("desired_monitored")
+  dueAtMs          BigInt       @map("due_at_ms")
+  status           String       @default("draft")
+  suspensionReason String?      @map("suspension_reason")
+  creator          UserAccount? @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  instance         ArrInstance? @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  suspensionEvents MonitoringRuleSuspensionEvent[]
 
   @@index([creatorId])
   @@index([instanceId])
   @@map("monitoring_rule_intents")
+}
+
+model MonitoringRuleSuspensionEvent {
+  id           Int                  @id @default(autoincrement())
+  ruleId       String               @map("rule_id")
+  observedAtMs BigInt               @map("observed_at_ms")
+  reason       String
+  rule         MonitoringRuleIntent @relation(fields: [ruleId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([ruleId, id])
+  @@map("monitoring_rule_suspension_events")
 }

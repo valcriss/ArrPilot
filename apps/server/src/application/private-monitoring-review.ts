@@ -20,6 +20,7 @@ export const privateMonitoringReviewOutput = z.discriminatedUnion("state", [
     state: z.literal("suspended"),
     reason: z.enum(["restored", "operator"]),
     dueAt: z.iso.datetime(),
+    suspensionObservedAt: z.iso.datetime().nullable(),
     initialMonitored: z.boolean(),
     desiredMonitored: z.boolean(),
     source: z.enum(["enabled", "disabled"]),

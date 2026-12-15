@@ -434,7 +434,8 @@ review_before=$(source_database_fingerprint "$restore_project")
 review_result=$(review_monitoring_rule fixture-dated-rule)
 node -e '
   const assert = require("node:assert/strict");
-  const report = JSON.parse(process.argv[1]);
+  const { suspensionObservedAt, ...report } = JSON.parse(process.argv[1]);
+  assert.ok(Date.parse(suspensionObservedAt) > Date.parse(report.dueAt));
   assert.deepEqual(report, {
     status: "suspended",
     reason: "restored",

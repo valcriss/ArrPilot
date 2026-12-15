@@ -230,3 +230,68 @@ test("a corrupt archive, an orphan companion or a busy source never creates a ta
   }
   assert.deepEqual(await readdir(folder), ["source.sqlite"]);
 });
+
+test("records an observed restoration suspension once, preserving unknown older dates", async (t) => {
+  const { db, archive, recovered, folder } = await setup(t);
+  const writer = new DatabaseSync(db);
+  try {
+    writer.exec(`
+      INSERT INTO monitoring_rule_intents VALUES
+        ('scheduled-rule', NULL, NULL, 101, 0, 1, 2000, 'scheduled', NULL),
+        ('old-suspended', NULL, NULL, 102, 1, 0, 3000, 'suspended', 'operator'),
+        ('draft-rule', NULL, NULL, 103, 0, 1, 4000, 'draft', NULL);
+    `);
+  } finally {
+    writer.close();
+  }
+  const last =
+    "SELECT rule_id, observed_at_ms, reason FROM monitoring_rule_suspension_events";
+  await backupLocalInstallation(db, archive);
+  const originalArchive = await readFile(archive);
+  await assert.rejects(
+    restoreLocalInstallation(archive, recovered, { now: () => NaN }),
+    {
+      code: "RECOVERY_MONITORING_CLOCK_INVALID",
+    },
+  );
+  assert.equal((await readdir(folder)).includes("recovered.sqlite"), false);
+  await restoreLocalInstallation(archive, recovered, { now: () => 10_000 });
+  assert.deepEqual(
+    { ...read(recovered, last) },
+    {
+      rule_id: "scheduled-rule",
+      observed_at_ms: 10_000,
+      reason: "restored",
+    },
+  );
+  assert.equal(
+    read(
+      recovered,
+      "SELECT count(*) AS n FROM monitoring_rule_suspension_events",
+    ).n,
+    1,
+  );
+  assert.equal(
+    read(
+      recovered,
+      "SELECT suspension_reason FROM monitoring_rule_intents WHERE id = 'old-suspended'",
+    ).suspension_reason,
+    "operator",
+  );
+  assert.equal(read(db, last), undefined);
+  assert.deepEqual(await readFile(archive), originalArchive);
+  const copyArchive = join(folder, "copy.sqlite");
+  const secondRestore = join(folder, "second.sqlite");
+  await backupLocalInstallation(recovered, copyArchive);
+  await restoreLocalInstallation(copyArchive, secondRestore, {
+    now: () => 20_000,
+  });
+  assert.deepEqual(read(secondRestore, last), read(recovered, last));
+  assert.equal(
+    read(
+      secondRestore,
+      "SELECT count(*) AS n FROM monitoring_rule_suspension_events",
+    ).n,
+    1,
+  );
+});

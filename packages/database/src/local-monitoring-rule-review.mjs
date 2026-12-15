@@ -49,7 +49,9 @@ export async function reviewLocalMonitoringRule(file, id) {
       const row = db
         .prepare(
           `
-        SELECT r.status, r.suspension_reason, r.due_at_ms, r.initial_monitored,
+        SELECT r.status, r.suspension_reason, r.due_at_ms, (SELECT e.observed_at_ms FROM monitoring_rule_suspension_events AS e
+                 WHERE e.rule_id = r.id AND e.reason = r.suspension_reason
+                 ORDER BY e.id DESC LIMIT 1) AS suspended_at_ms, r.initial_monitored,
                r.desired_monitored, u.is_active, a.is_enabled, g.level
         FROM monitoring_rule_intents AS r
         LEFT JOIN user_accounts AS u ON u.id = r.creator_id
@@ -65,6 +67,11 @@ export async function reviewLocalMonitoringRule(file, id) {
         status: row.status,
         reason: row.suspension_reason,
         dueAt: new Date(row.due_at_ms).toISOString(),
+        suspensionObservedAt:
+          row.suspended_at_ms === null
+            ? null
+            : new Date(row.suspended_at_ms).toISOString(),
+
         initialMonitored: row.initial_monitored === 1,
         desiredMonitored: row.desired_monitored === 1,
         creator:
