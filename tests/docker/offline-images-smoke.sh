@@ -8,17 +8,20 @@ tool="$root/docker/test-kit/offline-images.mjs"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 bundle="$scratch/bundle"
+revision=$(git -C "$root" rev-parse HEAD)
 receipt=$(node "$tool" export "$bundle" "$platform" arrpilot-local:smoke arrpilot-local:init)
 sha=$(node -e 'console.log(JSON.parse(process.argv[1]).manifestSha256)' "$receipt")
 node "$tool" verify "$bundle" "$sha" > "$scratch/receipt.json"
 node "$tool" preflight "$bundle" "$sha" > "$scratch/preflight.json"
 cmp "$scratch/receipt.json" "$scratch/preflight.json"
-python3 - "$bundle" "$platform" <<'PY'
+python3 - "$bundle" "$platform" "$revision" <<'PY'
 import hashlib, json, pathlib, sys, tarfile
-base, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
+base, platform, revision = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 manifest = json.loads((base / "images.manifest.json").read_text())
 assert manifest["platform"] == platform
-expected = {manifest[key]["ref"]:manifest[key]["id"] for key in ("server", "initializer")}
+assert manifest["format"] == "arrpilot-offline-images-v2"
+assert manifest["revision"] == revision
+expected = {manifest[key]["ref"]:(manifest[key]["id"], key) for key in ("server", "initializer")}
 
 # Read only known metadata from our own Docker save archive. Never extract it
 # into the filesystem and never load or retag anything as part of this test.
@@ -34,12 +37,27 @@ with tarfile.open(base / "images.tar", "r:") as archive:
         identity = "sha256:" + hashlib.sha256(payload).hexdigest()
         fields = json.loads(payload)
         assert fields["os"] + "/" + fields["architecture"] == platform
+        labels = fields["config"]["Labels"]
+        assert labels["org.opencontainers.image.revision"] == revision
         for tag in entry["RepoTags"]:
             tag = tag.removeprefix("docker.io/library/")
             assert tag not in tags
-            tags[tag] = identity
+            tags[tag] = (identity, labels["org.arrpilot.kit.role"])
     assert tags == expected
 PY
+if [[ -n "${ARRPILOT_KIT_PREVIOUS_REVISION:-}" ]]; then
+  code=0
+  reason=$(node "$tool" export "$scratch/mixed-build" "$platform" arrpilot-local:smoke arrpilot-local:previous-init 2>&1) || code=$?
+  test "$code" = 1
+  test "$reason" = "Image roles must match and declare the same full source revision"
+  test ! -e "$scratch/mixed-build"
+fi
+code=0
+reason=$(node "$tool" export "$scratch/swapped-roles" "$platform" arrpilot-local:init arrpilot-local:smoke 2>&1) || code=$?
+test "$code" = 1
+test "$reason" = "Image roles must match and declare the same full source revision"
+test ! -e "$scratch/swapped-roles"
+echo "Offline image bundle verified both build roles and their source revision, and refused swapped or mixed pairs."
 node "$tool" verify-loaded "$bundle" "$sha" > "$scratch/loaded.json"
 node -e '
   const assert = require("node:assert/strict");
@@ -47,6 +65,7 @@ node -e '
   assert.deepEqual(report, {
     status: "loaded-images-verified",
     platform: manifest.platform,
+    revision: manifest.revision,
     server: manifest.server,
     initializer: manifest.initializer,
   });
@@ -67,12 +86,12 @@ assert_review() {
   test "$code" = "$status"
   node -e '
     const assert = require("node:assert/strict");
-    const [json, status, volume, container, platform] = process.argv.slice(1);
+    const [json, status, volume, container, platform, revision] = process.argv.slice(1);
     assert.deepEqual(JSON.parse(json), {
-      status, platform, images: "verified", environment: "matched", volume,
+      status, platform, revision, images: "verified", environment: "matched", volume,
       container, exclusive: false, runtimeBoot: "not-checked", effect: "none",
     });
-  ' "$output" "$state" "$volume_state" "$container_state" "$platform"
+  ' "$output" "$state" "$volume_state" "$container_state" "$platform" "$revision"
 }
 assert_review 0 no-project-resources-observed none-observed none-observed
 test -z "$(docker container ls --all --filter "label=com.docker.compose.project=$project" --quiet)"

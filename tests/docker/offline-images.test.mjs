@@ -27,6 +27,7 @@ const initializer = "arrpilot-local:init";
 const a = "sha256:" + "1".repeat(64);
 const b = "sha256:" + "2".repeat(64);
 const platform = "linux/amd64";
+const revision = "a".repeat(40);
 const archive = "images.tar";
 const manifestFile = "images.manifest.json";
 
@@ -38,6 +39,9 @@ function fixtureDocker({
   arch = "amd64",
   daemon = "linux/x86_64",
   endpoint = "unix:///var/run/docker.sock",
+  imageRevision = revision,
+  initializerRevision = imageRevision,
+  initializerRole = "initializer",
   changeAfterSave = false,
   failSave = false,
 } = {}) {
@@ -69,7 +73,18 @@ function fixtureDocker({
       throw Object.assign(new Error("not found"), {
         stderr: "Error response from daemon: No such image: " + ref,
       });
-    return JSON.stringify({ Id: id, Os: "linux", Architecture: arch });
+    return JSON.stringify({
+      Id: id,
+      Os: "linux",
+      Architecture: arch,
+      Config: {
+        Labels: {
+          "org.opencontainers.image.revision":
+            ref === server ? imageRevision : initializerRevision,
+          "org.arrpilot.kit.role": ref === server ? "server" : initializerRole,
+        },
+      },
+    });
   };
   return { run, calls };
 }
@@ -97,6 +112,8 @@ test("exports exactly the two fixture images and binds a separately verified man
   );
   const verified = await verifyBundle(target, exported.manifestSha256);
   assert.equal(verified.platform, platform);
+  assert.equal(verified.revision, revision);
+  assert.equal(verified.format, "arrpilot-offline-images-v2");
   assert.deepEqual(verified.server, { ref: server, id: a });
   assert.deepEqual(verified.initializer, { ref: initializer, id: b });
   await assert.rejects(
@@ -298,6 +315,7 @@ test("reports the exact installed pair without writing a kit environment or load
   assert.deepEqual(report, {
     status: "loaded-images-verified",
     platform,
+    revision,
     server: { ref: server, id: a },
     initializer: { ref: initializer, id: b },
   });
@@ -362,6 +380,7 @@ test("reviews the exact first-start environment and refuses an occupied project 
     status: "no-project-resources-observed",
     platform,
     images: "verified",
+    revision,
     environment: "matched",
     volume: "none-observed",
     container: "none-observed",
@@ -404,4 +423,62 @@ test("reviews the exact first-start environment and refuses an occupied project 
     "image inspect",
   ]);
   assert.ok(commands.every((args) => allowed.has(args.slice(0, 2).join(" "))));
+});
+
+test("refuses mixed source revisions or roles, while legacy bundles do not claim a revision", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "out");
+  for (const options of [
+    { initializerRevision: "b".repeat(40) },
+    { initializerRole: "server" },
+    { imageRevision: null },
+  ]) {
+    const { run, calls } = fixtureDocker(options);
+    await assert.rejects(
+      exportBundle(target, platform, server, initializer, run),
+      /roles must match and declare the same full source revision/u,
+    );
+    assert.ok(calls.every((args) => !args.includes("save")));
+  }
+  assert.deepEqual(await readdir(parent), []);
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    fixtureDocker().run,
+  );
+  await assert.rejects(
+    verifyLoadedBundle(
+      target,
+      manifestSha256,
+      fixtureDocker({ initializerRevision: "b".repeat(40) }).run,
+    ),
+    /roles or source revision do not match/,
+  );
+  await assert.rejects(
+    preflightBundle(
+      target,
+      manifestSha256,
+      fixtureDocker({ initializerRole: "server" }).run,
+    ),
+    /roles or source revision do not match/,
+  );
+
+  const manifest = await verifyBundle(target, manifestSha256);
+  const { revision: declared, ...oldFields } = manifest;
+  assert.equal(declared, revision);
+  const legacy =
+    JSON.stringify({ ...oldFields, format: "arrpilot-offline-images-v1" }) +
+    "\n";
+  await writeFile(join(target, manifestFile), legacy);
+  const legacySha = createHash("sha256").update(legacy).digest("hex");
+  const old = await verifyLoadedBundle(
+    target,
+    legacySha,
+    fixtureDocker({ imageRevision: null }).run,
+  );
+  assert.equal(old.revision, null);
+  assert.equal(old.server.id, a);
+  assert.equal(old.initializer.id, b);
 });

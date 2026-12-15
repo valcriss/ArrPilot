@@ -13,6 +13,11 @@ const manifestName = "images.manifest.json";
 const limit = 8n * 1024n ** 3n;
 const digest = /^[a-f0-9]{64}$/u;
 const imageId = /^sha256:[a-f0-9]{64}$/u;
+const gitRevision = /^[a-f0-9]{40}$/u;
+const revisionLabel = "org.opencontainers.image.revision";
+const roleLabel = "org.arrpilot.kit.role";
+const bundleV1 = "arrpilot-offline-images-v1";
+const bundleV2 = "arrpilot-offline-images-v2";
 const safeAlias = /^arrpilot-local:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/u;
 const platforms = new Set(["linux/amd64", "linux/arm64"]);
 const spawn = promisify(execFile);
@@ -83,7 +88,11 @@ async function fingerprint(file, expectedBytes) {
 
 function validManifest(m) {
   return (
-    m?.format === "arrpilot-offline-images-v1" &&
+    ((m?.format === bundleV1 && m.revision === undefined) ||
+      (m?.format === bundleV2 &&
+        typeof m.revision === "string" &&
+        m.revision.length === 40 &&
+        gitRevision.test(m.revision))) &&
     platforms.has(m.platform) &&
     m.archive?.name === archiveName &&
     typeof m.archive.bytes === "string" &&
@@ -184,7 +193,13 @@ async function inspectImage(run, ref, optional = false) {
     !platforms.has(image.Os + "/" + image.Architecture)
   )
     fail("Unsupported local image metadata");
-  return { ref, id: image.Id, platform: image.Os + "/" + image.Architecture };
+  return {
+    ref,
+    id: image.Id,
+    platform: image.Os + "/" + image.Architecture,
+    revision: image.Config?.Labels?.[revisionLabel],
+    role: image.Config?.Labels?.[roleLabel],
+  };
 }
 
 export async function exportBundle(
@@ -208,6 +223,15 @@ export async function exportBundle(
   const b = await inspectImage(run, initializer);
   if (a.platform !== platform || b.platform !== platform || a.id === b.id)
     fail("Image platform or identity does not match the requested pair");
+  if (
+    typeof a.revision !== "string" ||
+    a.revision.length !== 40 ||
+    !gitRevision.test(a.revision) ||
+    a.revision !== b.revision ||
+    a.role !== "server" ||
+    b.role !== "initializer"
+  )
+    fail("Image roles must match and declare the same full source revision");
 
   const output = resolve(directory);
   await mkdir(output, { mode: 0o700 });
@@ -235,7 +259,8 @@ export async function exportBundle(
       fail("A local image alias changed during export");
     const f = await fingerprint(imageFile);
     const manifest = {
-      format: "arrpilot-offline-images-v1",
+      format: bundleV2,
+      revision: a.revision,
       platform,
       archive: { name: archiveName, ...f },
       server: { ref: a.ref, id: a.id },
@@ -275,7 +300,8 @@ async function inspectReceiver(
   ]).get(daemon);
   if (platform !== bundle.platform)
     fail("Docker daemon platform does not match the bundle");
-  for (const image of [bundle.server, bundle.initializer]) {
+  for (const role of ["server", "initializer"]) {
+    const image = bundle[role];
     const current = await inspectImage(run, image.ref, true);
     if (!current && requireLoaded)
       fail("A verified image must be loaded before preparing the kit");
@@ -284,6 +310,12 @@ async function inspectReceiver(
       (current.id !== image.id || current.platform !== bundle.platform)
     )
       fail("A local alias already points to another image");
+    if (
+      current &&
+      bundle.format === bundleV2 &&
+      (current.revision !== bundle.revision || current.role !== role)
+    )
+      fail("Loaded image roles or source revision do not match the bundle");
   }
   return bundle;
 }
@@ -297,13 +329,19 @@ export async function verifyLoadedBundle(
   trustedManifestSha,
   run = docker,
 ) {
-  const { platform, server, initializer } = await inspectReceiver(
+  const { platform, server, initializer, revision } = await inspectReceiver(
     directory,
     trustedManifestSha,
     run,
     true,
   );
-  return { status: "loaded-images-verified", platform, server, initializer };
+  return {
+    status: "loaded-images-verified",
+    platform,
+    server,
+    initializer,
+    revision: revision ?? null,
+  };
 }
 
 function kitVariables(bundle) {
@@ -376,6 +414,7 @@ export async function reviewFirstStart(
         : "no-project-resources-observed",
     platform: bundle.platform,
     images: "verified",
+    revision: bundle.revision ?? null,
     environment: "matched",
     volume: volumeOccupied ? "present" : "none-observed",
     container: containerOccupied ? "present" : "none-observed",

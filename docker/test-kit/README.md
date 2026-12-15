@@ -439,6 +439,30 @@ Il n’est pas requis pour démarrer le kit si les images sont déjà présentes
 Sur le poste qui possède les deux images ArrPilot de test, indique
 `linux/amd64` ou `linux/arm64` suivant l’architecture native de la cible :
 
+Pour un nouvel export, les deux images doivent déclarer la même révision Git
+complète (`org.opencontainers.image.revision`) et leurs rôles distincts
+(`org.arrpilot.kit.role=server` ou `initializer`). La CI de recette les
+construit ainsi. Pour reproduire le test depuis un checkout de confiance,
+propre et sans fichier supplémentaire injecté dans le contexte de build :
+
+```sh
+revision=$(git rev-parse HEAD)
+platform=linux/amd64
+docker build --platform "$platform" --target runtime \
+  --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=server \
+  --tag arrpilot-local:smoke .
+docker build --platform "$platform" --target local-init \
+  --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=initializer \
+  --tag arrpilot-local:init .
+```
+
+Le manifeste v2 enregistre la révision déclarée et les identifiants des
+images. Les images locales doivent encore présenter les rôles et la
+révision attendus lors du contrôle. C’est une vérification de cohérence
+d’un lot dont tu connais l’empreinte, pas une signature ni une preuve
+indépendante de ce qui a servi au build. Un ancien manifeste v1 reste
+lisible, mais le rapport ne lui attribue aucune révision (`null`).
+
 ```sh
 node offline-images.mjs export nouveau-dossier linux/amd64 arrpilot-local:smoke arrpilot-local:init
 ```
