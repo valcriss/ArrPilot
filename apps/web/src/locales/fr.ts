@@ -927,6 +927,28 @@ export default {
   demoMissingNewestFirst: "Plus récentes d’abord",
   demoMissingSummariesUnfiltered:
     "Les récapitulatifs ci-dessous ne suivent pas les filtres.",
+  demoIsolatedReleaseOpen: "Comparer les résultats",
+  demoIsolatedReleaseHeading: "Comparaison : {{title}}",
+  demoIsolatedReleaseNote:
+    "Données de recette uniquement. Aucun téléchargement.",
+  demoIsolatedReleaseClose: "Fermer la comparaison",
+  demoIsolatedReleasePending: "Recherche des résultats…",
+  demoIsolatedReleaseUnavailable:
+    "Comparaison indisponible. Aucun ancien résultat affiché.",
+  demoIsolatedReleaseEmpty: "Aucun résultat pour cette cible.",
+  demoIsolatedReleasePartial:
+    "Résultats partiels. Lignes non vérifiées : {{value}}.",
+  demoIsolatedReleaseRank: "Rang {{value}}",
+  demoIsolatedReleaseQuality: "Identifiant qualité : {{value}}",
+  demoIsolatedReleaseQualityUnknown: "Qualité non renseignée",
+  demoIsolatedReleaseRejections: "Motifs de rejet : {{value}}",
+  "demoIsolatedReleaseScope-film": "Film exact",
+  "demoIsolatedReleaseScope-episode": "Épisode exact",
+  "demoIsolatedReleaseScope-pack": "Pack",
+  "demoIsolatedReleaseDecision-approved": "Accepté par la source",
+  "demoIsolatedReleaseDecision-rejected": "Rejeté par la source",
+  "demoIsolatedReleaseDecision-temporary": "Rejet temporaire",
+  "demoIsolatedReleaseDecision-unverified": "Compatibilité non confirmée",
   demoMissingTableTitle: "Titre",
   demoMissingEligibilityDate: "Date d’éligibilité",
   demoMissingAirDate: "Date de diffusion",

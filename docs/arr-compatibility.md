@@ -143,7 +143,10 @@ dossier restent des observations séparées liées à la source autorisée.
 Le harnais `--dual-arr` compare le même film Radarr ou épisode Sonarr
 depuis le Web privé et l’outil MCP `compare_isolated_arr_releases`.
 Le scénario Chromium authentifié vérifie la même réponse sur les
-deux surfaces. Ce n’est ni un nouvel écran ni une capacité de production.
+deux surfaces. Dans les lignes des films ou épisodes manquants, le bouton
+« Comparer les résultats » ouvre le détail de recette, sans saisie d’un
+identifiant natif : le serveur résout la cible dans le catalogue et vérifie
+qu’elle n’a pas changé pendant la requête. Aucun écran de production.
 
 La source est imposée par le type de cible. Une requête Sonarr utilise
 l’identifiant de l’épisode après vérification de la série, de la saison

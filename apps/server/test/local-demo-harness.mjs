@@ -190,7 +190,9 @@ async function assetsForFixture(calendar, oauth, dualArr, monitoringJournal) {
         (calendar ? " data-calendar-fixture" : "") +
         (oauth ? " data-oauth-grants-fixture" : "") +
         (monitoringJournal ? " data-monitoring-simulation-fixture" : "") +
-        (dualArr ? " data-arr-source-diagnostics-fixture" : "") +
+        (dualArr
+          ? " data-arr-source-diagnostics-fixture data-isolated-release-comparison-fixture"
+          : "") +
         "></div>",
     ),
     assets,

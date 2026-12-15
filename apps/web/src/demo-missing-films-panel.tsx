@@ -1,3 +1,7 @@
+import {
+  canCompareIsolatedRelease,
+  DemoIsolatedReleaseDialog,
+} from "./demo-isolated-release-dialog";
 import { Panel } from "@arrpilot/ui";
 import {
   demoMissingEpisodesPath,
@@ -70,10 +74,12 @@ export function DemoMissingMediaPanel({
   t,
   view,
   initialSeries,
+  compareReleases = false,
 }: {
   t: Copy;
   view: View;
   initialSeries?: DemoSeriesSelection | undefined;
+  compareReleases?: boolean;
 }) {
   const [series, setSeries] = useState(initialSeries);
   const [open, setOpen] = useState(series !== undefined);
@@ -97,6 +103,7 @@ export function DemoMissingMediaPanel({
           view={view}
           t={t}
           series={series}
+          compareReleases={compareReleases}
           clearSeries={() => {
             summary.current?.focus();
             setSeries(undefined);
@@ -111,11 +118,13 @@ function MissingDetails({
   t,
   view,
   series,
+  compareReleases,
   clearSeries,
 }: {
   t: Copy;
   view: View;
   series: DemoSeriesSelection | undefined;
+  compareReleases: boolean;
   clearSeries: () => void;
 }) {
   const [state, setState] = useState<Report | "error" | null>(null);
@@ -217,6 +226,7 @@ function MissingDetails({
           view={view}
           t={t}
           title={title}
+          compareReleases={compareReleases}
           series={series}
         />
       )}
@@ -225,6 +235,7 @@ function MissingDetails({
 }
 
 function MissingResult({
+  compareReleases,
   state,
   labels,
   view,
@@ -233,6 +244,7 @@ function MissingResult({
   series,
 }: {
   state: Report;
+  compareReleases: boolean;
   labels: Record<Row["state"], string>;
   view: View;
   t: Copy;
@@ -527,6 +539,7 @@ function MissingResult({
         <p>{t("demoMissingEmpty")}</p>
       ) : (
         <MissingMediaTable
+          compareReleases={compareReleases}
           rows={rows}
           title={title}
           view={view}
@@ -641,6 +654,7 @@ function missingReasonLabels(t: Copy): Record<Row["reason"], string> {
 }
 
 function MissingMediaTable({
+  compareReleases,
   rows,
   title,
   view,
@@ -648,11 +662,13 @@ function MissingMediaTable({
   t,
 }: {
   rows: Row[];
+  compareReleases: boolean;
   title: string;
   view: View;
   labels: Record<Row["state"], string>;
   t: Copy;
 }) {
+  const [selectedRelease, selectRelease] = useState<Row | null>(null);
   const reasonLabels = missingReasonLabels(t);
   const dateLabels: Record<Row["dateSources"][number], string> = {
     theatrical: t("demoDateSourceTheatrical"),
@@ -702,6 +718,17 @@ function MissingMediaTable({
               >
                 <th scope="row">
                   {rowTitle(row)}
+                  {compareReleases && canCompareIsolatedRelease(row) && (
+                    <small className="demo-missing-evidence">
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => selectRelease(row)}
+                      >
+                        {t("demoIsolatedReleaseOpen")}
+                      </button>
+                    </small>
+                  )}
                   <small className="demo-missing-evidence">
                     {row.genres === null
                       ? t("demoMissingGenresUnknown")
@@ -751,6 +778,14 @@ function MissingMediaTable({
           </tbody>
         </table>
       </div>
+      {selectedRelease !== null && (
+        <DemoIsolatedReleaseDialog
+          row={selectedRelease}
+          label={rowTitle(selectedRelease)}
+          t={t}
+          close={() => selectRelease(null)}
+        />
+      )}
     </>
   );
 }

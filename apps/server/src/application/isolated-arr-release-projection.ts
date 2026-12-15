@@ -22,9 +22,27 @@ export const isolatedReleaseTarget = z.discriminatedUnion("kind", [
 
 export type IsolatedReleaseTarget = z.infer<typeof isolatedReleaseTarget>;
 
+// A Web row supplies its catalogue coordinates. A caller that already
+// knows the exact native/canonical ID can additionally pin it.
+export const isolatedReleaseLookup = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("episode"),
+    episodeId: positiveId.optional(),
+    seriesId: positiveId,
+    seasonNumber: nonnegative,
+    episodeNumber: positiveId,
+  }),
+  z.strictObject({
+    kind: z.literal("film"),
+    movieId: positiveId,
+    tmdbId: positiveId.optional(),
+  }),
+]);
+export type IsolatedReleaseLookup = z.infer<typeof isolatedReleaseLookup>;
+
 export const isolatedReleaseComparisonRequest = z.strictObject({
   source: z.enum(["sonarr-main", "radarr-main"]),
-  target: isolatedReleaseTarget,
+  target: isolatedReleaseLookup,
 });
 export type IsolatedReleaseComparisonRequest = z.infer<
   typeof isolatedReleaseComparisonRequest

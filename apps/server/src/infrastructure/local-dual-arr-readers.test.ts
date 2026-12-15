@@ -209,6 +209,7 @@ test("stops ancillary reads when the common deadline expires", async () => {
 test("release evidence is returned only while the exact identity, version and grant still match", async () => {
   let allowed = true;
   let revokeOnResults = false;
+  let changeIdentityOnResults = false;
   let filmTmdbId = 42;
   let version = radarrVersion;
   await using sonarr = await localSource("s", sonarrVersion, (path) => {
@@ -225,6 +226,7 @@ test("release evidence is returned only while the exact identity, version and gr
       return [{ ...media, hasFile: false, tmdbId: filmTmdbId }];
     if (path === "/api/v3/release?movieId=21") {
       if (revokeOnResults) allowed = false;
+      if (changeIdentityOnResults) filmTmdbId = 43;
       return [];
     }
     return undefined;
@@ -283,6 +285,20 @@ test("release evidence is returned only while the exact identity, version and gr
   );
   expect(radarr.calls).toEqual([statusPath, "/api/v3/movie"]);
   radarr.calls.length = 0;
+  filmTmdbId = 42;
+  changeIdentityOnResults = true;
+  await expect(
+    reader.readReleases({ kind: "film", movieId: 21 }, admit),
+  ).rejects.toThrow("Isolated release target unavailable");
+  expect(radarr.calls).toEqual([
+    statusPath,
+    "/api/v3/movie",
+    "/api/v3/release?movieId=21",
+    statusPath,
+    "/api/v3/movie",
+  ]);
+  radarr.calls.length = 0;
+  changeIdentityOnResults = false;
   filmTmdbId = 42;
   revokeOnResults = true;
   await expect(reader.readReleases(film, admit)).rejects.toThrow(
