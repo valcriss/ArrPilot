@@ -1,4 +1,10 @@
 export default {
+  demoMonitoringUndoBatchPreview: "Preview selection (up to 8)",
+  demoMonitoringUndoBatchSelect: "Select {{title}}",
+  demoMonitoringUndoBatchHidden: "Entry not found or inaccessible.",
+  demoMonitoringUndoBatchSuperseded: "A newer simulation exists for this item.",
+  demoMonitoringUndoBatchChanged:
+    "The observed state no longer matches this simulation.",
   demoSimulationConfirm: "Confirm and record simulation",
   demoSimulationRetry: "Check this confirmation",
   demoSimulationRetryAvailable:

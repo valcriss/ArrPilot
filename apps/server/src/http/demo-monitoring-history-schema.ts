@@ -4,6 +4,8 @@ import {
   demoMonitoringHistoryKinds,
   demoMonitoringHistoryIdPattern,
   demoMonitoringUndoFailures,
+  demoMonitoringUndoBatchBlockers,
+  maxDemoMonitoringUndoBatch,
   demoSourceIdPattern,
   isDemoBroadcastInstant,
   maxDemoMonitoringHistory,
@@ -80,3 +82,30 @@ export const demoMonitoringSimulationUndoOutput = z.discriminatedUnion(
     }),
   ],
 );
+
+export const demoMonitoringSimulationUndoBatchInput = z.strictObject({
+  eventIds: z
+    .array(eventId.refine((value) => !/\s/u.test(value)))
+    .min(1)
+    .max(maxDemoMonitoringUndoBatch)
+    .refine((value) => new Set(value).size === value.length),
+});
+const undoBatchRow = z
+  .discriminatedUnion("state", [
+    z.strictObject({ state: z.enum(demoMonitoringUndoBatchBlockers) }),
+    z.strictObject({
+      state: z.literal("preview"),
+      simulatedFrom: z.boolean(),
+      simulatedTo: z.boolean(),
+      observedMonitored: z.boolean(),
+    }),
+  ])
+  .refine(
+    (row) =>
+      row.state !== "preview" ||
+      (row.simulatedFrom !== row.simulatedTo &&
+        row.observedMonitored === row.simulatedTo),
+  );
+export const demoMonitoringSimulationUndoBatchOutput = z.strictObject({
+  rows: z.array(undoBatchRow).min(1).max(maxDemoMonitoringUndoBatch),
+});

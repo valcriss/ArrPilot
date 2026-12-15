@@ -100,6 +100,7 @@ import {
 } from "@arrpilot/core";
 import {
   demoMonitoringSimulationInput,
+  demoMonitoringSimulationUndoBatchInput,
   demoMonitoringUndoInput,
 } from "./demo-monitoring-history-schema.js";
 import type { createDemoMonitoringSimulationJournal } from "../application/demo-monitoring-simulation-journal.js";
@@ -170,6 +171,7 @@ import {
   demoMonitoringHistoryPath,
   demoMonitoringSimulationPath,
   demoMonitoringSimulationUndoPath,
+  demoMonitoringSimulationUndoBatchPath,
   demoMonitoringRuleReviewPath,
   demoMonitoringRuleListPath,
   demoMonitoringUndoPreviewPath,
@@ -2636,6 +2638,7 @@ export function createLocalWebLoginRoutes(
         request.url === demoMixedMonitoringBatchPath ||
         request.url === demoMonitoringSimulationPath ||
         request.url === demoMonitoringSimulationUndoPath ||
+        request.url === demoMonitoringSimulationUndoBatchPath ||
         request.url === demoMonitoringUndoPreviewPath ||
         request.url === demoMonitoringRuleReviewPath ||
         request.url === demoMonitoringRuleListPath
@@ -2673,6 +2676,14 @@ export function createLocalWebLoginRoutes(
             monitoringSimulations &&
               ((userId, input) =>
                 monitoringSimulations.record(userId, "web", input)),
+          );
+        if (request.url === demoMonitoringSimulationUndoBatchPath)
+          return preview(
+            demoMonitoringSimulationUndoBatchInput,
+            512,
+            monitoringSimulations &&
+              ((userId, input) =>
+                monitoringSimulations.undoBatch(userId, input.eventIds)),
           );
         if (request.url === demoMonitoringSimulationUndoPath)
           return preview(

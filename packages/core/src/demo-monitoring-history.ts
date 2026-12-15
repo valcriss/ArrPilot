@@ -19,6 +19,27 @@ export const demoMonitoringSimulationPath =
   "/api/v1/demo/library/monitoring-simulations";
 export const demoMonitoringSimulationUndoPath =
   "/api/v1/demo/library/monitoring-simulation-undo-preview";
+export const demoMonitoringSimulationUndoBatchPath =
+  "/api/v1/demo/library/monitoring-simulation-undo-batch-preview";
+export const maxDemoMonitoringUndoBatch = 8;
+export const demoMonitoringUndoBatchBlockers = [
+  "unavailable",
+  "expired",
+  "superseded",
+  "observed-change",
+] as const;
+export type DemoMonitoringUndoBatchRequest = { eventIds: readonly string[] };
+export type DemoMonitoringUndoBatchRow =
+  | { state: (typeof demoMonitoringUndoBatchBlockers)[number] }
+  | {
+      state: "preview";
+      simulatedFrom: boolean;
+      simulatedTo: boolean;
+      observedMonitored: boolean;
+    };
+export type DemoMonitoringUndoBatchResult = {
+  rows: DemoMonitoringUndoBatchRow[];
+};
 export const demoMonitoringHistoryIdPattern =
   /^mh-[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/u;
 export const demoMonitoringHistoryActors = ["operator", "assistant"] as const;

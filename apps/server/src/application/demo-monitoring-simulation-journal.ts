@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   demoMonitoringUndoDays,
+  demoMonitoringHistoryIdPattern,
+  maxDemoMonitoringUndoBatch,
+  type DemoMonitoringUndoBatchRow,
+  type DemoMonitoringUndoBatchResult,
   isDemoBroadcastInstant,
   projectDemoMixedMonitoringBatch,
   type DemoMixedMonitoringBatchItem,
@@ -143,6 +147,39 @@ export function createDemoMonitoringSimulationJournal({
     if (events.some((event) => event.changedAt > asOf)) return null;
     return { asOf, snapshot, events };
   }
+  function preview(
+    current: NonNullable<Awaited<ReturnType<typeof scoped>>>,
+    eventId: string,
+  ): DemoMonitoringUndoBatchRow {
+    const index = current.events.findIndex(({ id }) => id === eventId);
+    const event = current.events[index];
+    if (!event) return { state: "unavailable" };
+    if (
+      Date.parse(current.asOf) - Date.parse(event.changedAt) >=
+      demoMonitoringUndoDays * 86_400_000
+    )
+      return { state: "expired" };
+    if (
+      current.events
+        .slice(0, index)
+        .some((other) => identity(other) === identity(event))
+    )
+      return { state: "superseded" };
+    // Nothing actually changed. Current catalogue must still match the
+    // *before* value, not the hypothetical outcome of the saved simulation.
+    const row = projectDemoMixedMonitoringBatch(current.snapshot, {
+      items: [itemFrom(event)],
+      targetMonitored: event.after,
+    })?.rows[0];
+    if (!row || row.state === "unavailable") return { state: "unavailable" };
+    if (row.state !== "will-change") return { state: "observed-change" };
+    return {
+      state: "preview",
+      simulatedFrom: event.after,
+      simulatedTo: event.before,
+      observedMonitored: row.observedMonitored,
+    };
+  }
   return {
     async record(
       owner: string,
@@ -207,34 +244,33 @@ export function createDemoMonitoringSimulationJournal({
     ): Promise<DemoMonitoringSimulationUndo | null> {
       const current = await scoped(owner);
       if (current === null) return null;
-      const index = current.events.findIndex(({ id }) => id === eventId);
-      const event = current.events[index];
-      if (!event) return { state: "unavailable" };
+      const row = preview(current, eventId);
+      switch (row.state) {
+        case "expired":
+        case "unavailable":
+          return { state: row.state };
+        case "preview":
+          return row;
+        default:
+          return { state: "conflict" };
+      }
+    },
+    async undoBatch(
+      owner: string,
+      eventIds: readonly string[],
+    ): Promise<DemoMonitoringUndoBatchResult | null> {
       if (
-        Date.parse(current.asOf) - Date.parse(event.changedAt) >=
-        demoMonitoringUndoDays * 86_400_000
+        eventIds.length < 1 ||
+        eventIds.length > maxDemoMonitoringUndoBatch ||
+        new Set(eventIds).size !== eventIds.length ||
+        eventIds.some(
+          (id) => !id || demoMonitoringHistoryIdPattern.exec(id)?.[0] !== id,
+        )
       )
-        return { state: "expired" };
-      if (
-        current.events
-          .slice(0, index)
-          .some((other) => identity(other) === identity(event))
-      )
-        return { state: "conflict" };
-      // Nothing actually changed. Current catalogue must still match the
-      // *before* value, not the hypothetical outcome of the saved simulation.
-      const row = projectDemoMixedMonitoringBatch(current.snapshot, {
-        items: [itemFrom(event)],
-        targetMonitored: event.after,
-      })?.rows[0];
-      if (!row || row.state === "unavailable") return { state: "unavailable" };
-      if (row.state !== "will-change") return { state: "conflict" };
-      return {
-        state: "preview",
-        simulatedFrom: event.after,
-        simulatedTo: event.before,
-        observedMonitored: row.observedMonitored,
-      };
+        return null;
+      const current = await scoped(owner);
+      if (current === null) return null;
+      return { rows: eventIds.map((id) => preview(current, id)) };
     },
   };
 }
