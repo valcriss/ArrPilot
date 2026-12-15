@@ -169,6 +169,13 @@ async function verifyRecovery() {
         .get().n,
       1,
     );
+    const rule = db
+      .prepare(
+        "SELECT status, suspension_reason FROM monitoring_rule_intents WHERE id = 'fixture-dated-rule'",
+      )
+      .get();
+    assert.equal(rule?.status, retained ? "scheduled" : "suspended");
+    assert.equal(rule?.suspension_reason, retained ? null : "restored");
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
   } finally {
     db.close();
