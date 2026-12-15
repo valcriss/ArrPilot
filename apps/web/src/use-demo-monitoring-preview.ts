@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 export function useDemoMonitoringPreview<Request, Result>(
   path: string,
   read: (input: unknown, request: Request) => Result | null,
+  onSettled?: (request: Request, result: Result | null) => void,
 ) {
   const [request, setRequest] = useState<Request>();
   const [receipt, setReceipt] = useState<{
@@ -15,7 +16,10 @@ export function useDemoMonitoringPreview<Request, Result>(
     if (request === undefined) return;
     const controller = new AbortController();
     const settle = (result: Result | null) => {
-      if (!controller.signal.aborted) setReceipt({ request, result });
+      if (!controller.signal.aborted) {
+        setReceipt({ request, result });
+        onSettled?.(request, result);
+      }
     };
     void (async () => {
       const response = await fetch(path, {
@@ -33,6 +37,6 @@ export function useDemoMonitoringPreview<Request, Result>(
       return response.ok ? read(await response.json(), request) : null;
     })().then(settle, () => settle(null));
     return () => controller.abort();
-  }, [path, read, request]);
+  }, [path, read, request, onSettled]);
   return { request, setRequest, current };
 }
