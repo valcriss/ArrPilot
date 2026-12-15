@@ -2,7 +2,17 @@ import { demoMonitoringRuleReviewPath } from "@arrpilot/core";
 import { useState } from "react";
 import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
 
-function readReview(value: unknown) {
+type Review =
+  | { state: "not-visible" | "unavailable" }
+  | {
+      state: "suspended";
+      reason: "restored" | "operator";
+      suspensionObservedAt: string | null;
+      source: "disabled" | "enabled";
+      access: "read-only-recorded" | "write-recorded";
+    };
+
+function readReview(value: unknown): Review | null {
   if (typeof value !== "object" || value === null || !("state" in value))
     return null;
   if (value.state === "not-visible" || value.state === "unavailable")
