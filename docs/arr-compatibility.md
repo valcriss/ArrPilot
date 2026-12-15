@@ -271,3 +271,12 @@ l’identité du média sont contrôlées avant et après lecture. La sortie ne
 change ni le reçu de simulation, ni l’état de la file ou du fichier.
 Le banc mixte vérifie les refus après retrait du droit et l’accès à la
 source qui reste autorisée.
+
+Une seconde campagne mixte, indépendante de celle de recherche, peuple
+hors ligne les historiques fictifs des deux instances. Les comptes déjà
+autorisés lisent les mêmes catégories via Web privé et MCP OAuth SDK.
+L’historique Sonarr dépasse ensuite la limite d’une page : les deux
+lecteurs retirent ses catégories au lieu de présenter la page tronquée
+comme complète. Radarr garde ses propres preuves, y compris après retrait
+du droit Sonarr puis arrêt du binaire. Les tables des indexeurs et
+des clients de téléchargement de ces instances restent vides.
