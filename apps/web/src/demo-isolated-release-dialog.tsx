@@ -14,10 +14,18 @@ type ReleaseRow = {
   sizeBytes: number | null;
   rejectionCount: number | null;
 };
+const filters = ["all", "compatible", "rejected", "pack"] as const;
+type Filter = (typeof filters)[number];
+const pageSize = 10;
+const sessionPattern =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
+type Query = { filter: Filter; page: number; sessionId?: string };
 type Result = {
   status: "empty" | "observed" | "partial";
   rows: ReleaseRow[];
   omitted: number;
+  total: number;
+  sessionId: string;
 };
 
 function record(raw: unknown) {
@@ -44,7 +52,7 @@ function nullableInt(
 ): raw is number | null {
   return raw === null || integer(raw, min, max);
 }
-function decode(raw: unknown, film: boolean): Result | null {
+function decode(raw: unknown, film: boolean, query: Query): Result | null {
   const x = record(raw);
   if (
     !x ||
@@ -52,11 +60,19 @@ function decode(raw: unknown, film: boolean): Result | null {
       x.status !== "observed" &&
       x.status !== "partial") ||
     !Array.isArray(x.rows) ||
-    x.rows.length > 120 ||
+    typeof x.sessionId !== "string" ||
+    !sessionPattern.test(x.sessionId) ||
+    (query.sessionId !== undefined && x.sessionId !== query.sessionId) ||
+    x.page !== query.page ||
+    x.pageSize !== pageSize ||
+    x.filter !== query.filter ||
+    !integer(x.total, 0, 120) ||
     !integer(x.omitted, 0, 120) ||
-    x.rows.length + x.omitted > 120 ||
-    (x.status === "empty" && x.rows.length !== 0) ||
-    (x.status === "observed" && x.rows.length === 0) ||
+    x.rows.length !==
+      Math.max(0, Math.min(pageSize, x.total - (query.page - 1) * pageSize)) ||
+    x.total + x.omitted > 120 ||
+    (x.status === "empty" && x.total !== 0) ||
+    (x.status === "observed" && query.filter === "all" && x.total === 0) ||
     (x.status === "partial") !== x.omitted > 0
   )
     return null;
@@ -71,7 +87,7 @@ function decode(raw: unknown, film: boolean): Result | null {
       !scope ||
       (scope === "film") !== film ||
       !decision ||
-      !integer(row.rank, previousRank + 1, x.rows.length + x.omitted) ||
+      !integer(row.rank, previousRank + 1, 120) ||
       !nullableInt(row.qualityId, 1, 2_147_483_647) ||
       !nullableInt(row.customFormatScore, -2_147_483_648, 2_147_483_647) ||
       !nullableInt(row.sizeBytes, 0) ||
@@ -89,7 +105,13 @@ function decode(raw: unknown, film: boolean): Result | null {
       rejectionCount: row.rejectionCount,
     });
   }
-  return { status: x.status, rows, omitted: x.omitted };
+  return {
+    status: x.status,
+    rows,
+    omitted: x.omitted,
+    sessionId: x.sessionId,
+    total: x.total,
+  };
 }
 
 export function canCompareIsolatedRelease(row: DemoMissingSearchRow) {
@@ -123,7 +145,9 @@ export function DemoIsolatedReleaseDialog({
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
+  const [query, setQuery] = useState<Query>({ filter: "all", page: 1 });
   const [result, setResult] = useState<State>({ status: "pending" });
+  const [navigating, setNavigating] = useState(false);
   useEffect(() => {
     const element = dialog.current;
     if (element && !element.open) element.showModal();
@@ -145,10 +169,10 @@ export function DemoIsolatedReleaseDialog({
           seasonNumber: row.season,
           episodeNumber: row.episode,
         };
-    void fetch("/api/v1/demo/library/isolated-release-comparison", {
+    void fetch("/api/v1/demo/library/isolated-release-page", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source: row.source, target }),
+      body: JSON.stringify({ source: row.source, target, ...query, pageSize }),
       signal: abort.signal,
       cache: "no-store",
     })
@@ -158,19 +182,32 @@ export function DemoIsolatedReleaseDialog({
         const reason = readInterruption(record(value));
         return reason
           ? { status: "interrupted" as const, reason }
-          : decode(value, film);
+          : decode(value, film, query);
       })
       .then(
         (value) => {
-          if (!abort.signal.aborted)
+          if (!abort.signal.aborted) {
             setResult(value ?? { status: "unavailable" });
+            setNavigating(false);
+          }
         },
         () => {
-          if (!abort.signal.aborted) setResult({ status: "unavailable" });
+          if (!abort.signal.aborted) {
+            setResult({ status: "unavailable" });
+            setNavigating(false);
+          }
         },
       );
     return () => abort.abort();
-  }, [row]);
+  }, [row, query]);
+  function navigate(filter: Filter, page: number) {
+    if (navigating || !("rows" in result) || page < 1) return;
+    if (filter === query.filter && page === query.page) return;
+    if (page > 1 && (page - 1) * pageSize >= result.total) return;
+    request.current?.abort();
+    setNavigating(true);
+    setQuery({ filter, page, sessionId: result.sessionId });
+  }
   return (
     <dialog
       ref={dialog}
@@ -186,7 +223,56 @@ export function DemoIsolatedReleaseDialog({
       <form method="dialog">
         <button>{t("demoIsolatedReleaseClose")}</button>
       </form>
-      {result.status === "pending" ? (
+      {"rows" in result && result.status !== "empty" && (
+        <>
+          <label>
+            {t("demoIsolatedReleaseFilter")}
+            <select
+              value={query.filter}
+              aria-disabled={navigating}
+              onChange={(event) => {
+                const filter = filters.find((f) => f === event.target.value);
+                if (filter !== undefined) navigate(filter, 1);
+              }}
+            >
+              {filters
+                .filter((f) => f !== "pack" || row.season !== null)
+                .map((filter) => (
+                  <option key={filter} value={filter}>
+                    {t(`demoIsolatedReleaseFilter-${filter}`)}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {result.total > pageSize && (
+            <nav aria-label={t("demoIsolatedReleasePagination")}>
+              <button
+                type="button"
+                aria-disabled={navigating || query.page <= 1}
+                onClick={() => navigate(query.filter, query.page - 1)}
+              >
+                {t("demoIsolatedReleasePrevious")}
+              </button>
+              <span>
+                {t("demoIsolatedReleasePage", {
+                  value: query.page,
+                  total: Math.ceil(result.total / pageSize),
+                })}
+              </span>
+              <button
+                type="button"
+                aria-disabled={
+                  navigating || query.page * pageSize >= result.total
+                }
+                onClick={() => navigate(query.filter, query.page + 1)}
+              >
+                {t("demoIsolatedReleaseNext")}
+              </button>
+            </nav>
+          )}
+        </>
+      )}
+      {navigating || result.status === "pending" ? (
         <p role="status">{t("demoIsolatedReleasePending")}</p>
       ) : result.status === "unavailable" || result.status === "interrupted" ? (
         <p role="alert">{t("demoIsolatedReleaseUnavailable")}</p>
@@ -199,6 +285,9 @@ export function DemoIsolatedReleaseDialog({
             <p role="status">
               {t("demoIsolatedReleasePartial", { value: result.omitted })}
             </p>
+          )}
+          {result.status !== "empty" && result.total === 0 && (
+            <p role="status">{t("demoIsolatedReleaseNoMatch")}</p>
           )}
           <ol className="demo-film-copy-grid">
             {result.rows.map((item) => (

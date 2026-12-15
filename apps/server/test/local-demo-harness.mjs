@@ -1,3 +1,4 @@
+import { createIsolatedReleasePages } from "../dist/application/isolated-arr-release-pages.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createDemoReadAdmission } from "../dist/application/demo-read-admission.js";
 import { createDemoSharedConsultation } from "../dist/application/demo-shared-consultation.js";
@@ -540,7 +541,10 @@ async function serveFixture({
     release = lease.release;
     const dualFixture =
       dualArr || (draftPreview && !draftHttpsPublication)
-        ? await startDualArrHttpFixture({ populated: true })
+        ? await startDualArrHttpFixture({
+            populated: true,
+            expandedReleases: dualArr,
+          })
         : undefined;
     if (dualFixture) cleanup.push(dualFixture.close);
     const httpsFixture = draftHttpsPublication
@@ -1267,6 +1271,7 @@ async function serveFixture({
                   (await current()) &&
                   !activeSignal.aborted,
                 activeSignal,
+                context,
               );
             },
           );
@@ -1297,6 +1302,27 @@ async function serveFixture({
           } catch {
             return { status: "unavailable" };
           }
+        })
+      : undefined;
+    const releasePages = createIsolatedReleasePages();
+    const readIsolatedReleasePage = dualReaders
+      ? admitted((userId, input, canContinue, signal, { credential }) => {
+          const permit = { canContinue, signal };
+          return releasePages(
+            input,
+            {
+              userId,
+              credential,
+              scopeRevision:
+                userId === observer.id ? observerAccessRevision : 0,
+              allowed: canContinue,
+            },
+            {
+              resolve: (target) =>
+                dualReaders.resolveReleaseTarget(target, permit),
+              observe: (exact) => dualReaders.readReleases(exact, permit),
+            },
+          );
         })
       : undefined;
     const mcpReadContext = (signal) => {
@@ -2298,6 +2324,16 @@ async function serveFixture({
                     ),
                 }
               : {}),
+            ...(readIsolatedReleasePage
+              ? {
+                  readIsolatedReleasePage: (input, signal) =>
+                    readIsolatedReleasePage(userId, input, {
+                      ...mcpReadContext(signal),
+                      // Each handler belongs to one fixed fixture bearer token.
+                      credential: "mcp:" + role,
+                    }),
+                }
+              : {}),
             ...(episodeCandidates
               ? {
                   readEpisodeReleasePage: (input, signal) =>
@@ -2509,6 +2545,7 @@ async function serveFixture({
       ...(compareCopies
         ? { readReleasePage, reviewFilmRelease: readFilmReview, filmSimulation }
         : {}),
+      ...(readIsolatedReleasePage ? { readIsolatedReleasePage } : {}),
       ...(readIsolatedReleaseComparison
         ? { readIsolatedReleaseComparison }
         : {}),

@@ -174,3 +174,19 @@ distincts des épisodes seuls. Le score, la taille et la qualité restent
 inconnus s’ils ne sont pas déclarés ; ni URLs, ni GUID, ni références
 d’exécution ne sont renvoyés. Aucune commande de téléchargement ou de
 mise en file n’est exécutée.
+
+La fenêtre de recette et l’outil MCP `read_isolated_arr_release_page`
+permettent aussi de filtrer ou de paginer une même observation pendant
+15 minutes (10 lignes par défaut, au plus 30). La première page ouvre
+la session ; les suivantes renvoient le même ordre de la source, sans
+relancer la recherche. Les filtres distinguent tous les résultats,
+les cibles exactes acceptées, les rejets et les packs. Un filtre sans
+correspondance ne signifie pas que le flux est vide ; le compteur de
+lignes non vérifiées concerne toujours l’observation initiale.
+
+La session est gardée uniquement en mémoire dans le harnais. Elle est
+liée au compte, à la session Web ou au jeton MCP de test, aux droits et à
+l’identité native de la cible. Chaque page revérifie ces conditions ;
+une référence expirée, étrangère ou devenue invalide ne renvoie aucune
+ligne. Les références ne permettent ni choix d’un candidat pour une
+action, ni mise en file, ni téléchargement.

@@ -23,15 +23,7 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     const diagnosticsPath = libraryPath + "/source-diagnostics";
     expect((await request.get(diagnosticsPath)).status()).toBe(401);
 
-    async function compare(resource, name, input) {
-      const web =
-        input === undefined
-          ? await page.request.get(libraryPath + resource)
-          : await page.request.post(libraryPath + resource, {
-              headers: { Origin: demo.url },
-              data: input,
-            });
-      expect(web.status()).toBe(200);
+    async function callMcp(name, input) {
       const response = await request.post(demo.mcpUrl, {
         headers: {
           Accept: "application/json, text/event-stream",
@@ -54,8 +46,20 @@ test("the browser and local MCP explain both isolated catalogues", async ({
             .find((line) => line.startsWith("data: "))
             ?.slice(6)
         : body;
+      return JSON.parse(json).result.structuredContent;
+    }
+
+    async function compare(resource, name, input) {
+      const web =
+        input === undefined
+          ? await page.request.get(libraryPath + resource)
+          : await page.request.post(libraryPath + resource, {
+              headers: { Origin: demo.url },
+              data: input,
+            });
+      expect(web.status()).toBe(200);
       const snapshot = await web.json();
-      expect(JSON.parse(json).result.structuredContent).toEqual(snapshot);
+      expect(await callMcp(name, input)).toEqual(snapshot);
       return snapshot;
     }
 
@@ -136,7 +140,10 @@ test("the browser and local MCP explain both isolated catalogues", async ({
       omitted: 0,
     });
     const episodeComparison = await compare(comparison, tool, episodeTarget);
-    expect(episodeComparison).toMatchObject({
+    expect({
+      ...episodeComparison,
+      rows: episodeComparison.rows.slice(0, 2),
+    }).toMatchObject({
       status: "partial",
       rows: [
         { rank: 1, scope: "episode", decision: "approved" },
@@ -158,6 +165,51 @@ test("the browser and local MCP explain both isolated catalogues", async ({
         ...filmTarget,
         target: { ...filmTarget.target, tmdbId: 99 },
       }),
+    ).toEqual({ status: "unavailable" });
+
+    const pageResource = "/isolated-release-page";
+    const pageTool = "read_isolated_arr_release_page";
+    const firstInput = { ...episodeTarget, pageSize: 1 };
+    const webReleasePage = async (data) => {
+      const response = await page.request.post(libraryPath + pageResource, {
+        headers: { Origin: demo.url },
+        data,
+      });
+      expect(response.status()).toBe(200);
+      return response.json();
+    };
+    const firstWebPage = await webReleasePage(firstInput);
+    const firstMcpPage = await callMcp(pageTool, firstInput);
+    const { sessionId: webSession, ...webEvidence } = firstWebPage;
+    const { sessionId: mcpSession, ...mcpEvidence } = firstMcpPage;
+    expect(webSession).not.toEqual(mcpSession);
+    expect(webEvidence).toEqual(mcpEvidence);
+    expect(webEvidence).toMatchObject({
+      status: "partial",
+      total: 12,
+      rows: [{ rank: 1 }],
+    });
+    const packPage = await webReleasePage({
+      ...firstInput,
+      sessionId: webSession,
+      page: 2,
+    });
+    expect(packPage).toMatchObject({ rows: [{ rank: 2, scope: "pack" }] });
+    expect(
+      await callMcp(pageTool, {
+        ...firstInput,
+        sessionId: mcpSession,
+        filter: "compatible",
+      }),
+    ).toMatchObject({
+      total: 1,
+      rows: [{ rank: 1, scope: "episode" }],
+    });
+    expect(
+      await webReleasePage({ ...firstInput, sessionId: mcpSession }),
+    ).toEqual({ status: "unavailable" });
+    expect(
+      await callMcp(pageTool, { ...firstInput, sessionId: webSession }),
     ).toEqual({ status: "unavailable" });
 
     await page.getByText("Ouvrir les épisodes manquants").click();
@@ -183,6 +235,35 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     await expect(episodeDialog.getByText("Rang 2 · Pack")).toBeVisible();
     await expect(episodeDialog.getByText("Rejeté par la source")).toBeVisible();
     await expect(episodeDialog.getByRole("link")).toHaveCount(0);
+    const nextPage = episodeDialog.getByRole("button", { name: "Suivante" });
+    await expect(episodeDialog.getByText("Page 1 sur 2")).toBeVisible();
+    await nextPage.click();
+    await expect(
+      episodeDialog.getByText("Rang 12 · Épisode exact"),
+    ).toBeVisible();
+    await expect(
+      episodeDialog.getByText("Rang 1 · Épisode exact", { exact: true }),
+    ).toHaveCount(0);
+    await expect(nextPage).toBeDisabled();
+    await expect(nextPage).toBeFocused();
+    await episodeDialog.getByRole("button", { name: "Précédente" }).click();
+    await expect(
+      episodeDialog.getByText("Rang 1 · Épisode exact", { exact: true }),
+    ).toBeVisible();
+    await episodeDialog
+      .getByRole("combobox", { name: "Filtrer les résultats" })
+      .selectOption("compatible");
+    await expect(
+      episodeDialog.getByText("Rang 1 · Épisode exact"),
+    ).toBeVisible();
+    await expect(episodeDialog.getByText("Rang 2 · Pack")).toHaveCount(0);
+    await episodeDialog
+      .getByRole("combobox", { name: "Filtrer les résultats" })
+      .selectOption("pack");
+    await expect(episodeDialog.getByText("Rang 2 · Pack")).toBeVisible();
+    await expect(episodeDialog.getByText("Rang 1 · Épisode exact")).toHaveCount(
+      0,
+    );
     await episodeDialog
       .getByRole("button", { name: "Fermer la comparaison" })
       .click();
@@ -223,7 +304,7 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     await expect(filmDialog.getByText("Rang 1 · Film exact")).toBeVisible();
     await filmDialog.press("Escape");
     await expect(filmDialog).toHaveCount(0);
-    await page.route(libraryPath + comparison, (route) =>
+    await page.route(libraryPath + pageResource, (route) =>
       route.fulfill({ json: { status: "unavailable" } }),
     );
     await openFilm.click();
@@ -234,7 +315,7 @@ test("the browser and local MCP explain both isolated catalogues", async ({
     await filmDialog
       .getByRole("button", { name: "Fermer la comparaison" })
       .click();
-    await page.unroute(libraryPath + comparison);
+    await page.unroute(libraryPath + pageResource);
 
     const films = await compare("/missing-films", "list_demo_missing_films");
     expect(films.rows).toMatchObject([

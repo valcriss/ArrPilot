@@ -1,4 +1,10 @@
 import {
+  isolatedReleasePage,
+  isolatedReleasePageRequest,
+  type IsolatedReleasePage,
+  type IsolatedReleasePageRequest,
+} from "../application/isolated-arr-release-pages.js";
+import {
   isolatedReleaseComparisonRequest,
   isolatedReleaseComparison,
   type IsolatedReleaseComparison,
@@ -1175,6 +1181,10 @@ export function createDemoSeriesMcpHandler(
       input: DemoEpisodeReleaseReviewRequest,
       signal: AbortSignal,
     ) => Promise<DemoAdmitted<DemoEpisodeReleaseReviewResult>>;
+    readIsolatedReleasePage?: (
+      input: IsolatedReleasePageRequest,
+      signal: AbortSignal,
+    ) => Promise<DemoAdmitted<IsolatedReleasePage>>;
     readIsolatedReleaseComparison?: (
       input: IsolatedReleaseComparisonRequest,
       signal: AbortSignal,
@@ -2128,6 +2138,36 @@ export function createDemoSeriesMcpHandler(
         },
         async (input, ctx) => {
           const result = await readIsolatedReleaseComparison(
+            input,
+            ctx.mcpReq.signal,
+          );
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        },
+      );
+    const readIsolatedReleasePage =
+      fixtureCapabilities?.readIsolatedReleasePage;
+    if (readIsolatedReleasePage)
+      server.registerTool(
+        "read_isolated_arr_release_page",
+        {
+          description:
+            "Read a filtered page of read-only release evidence in the disposable Sonarr or Radarr fixture. Start on page one without a session ID, then reuse the returned session ID with the same target to filter or paginate without a new search. The ID cannot select or transfer anything.",
+          inputSchema: isolatedReleasePageRequest,
+          outputSchema: z.union([
+            isolatedReleasePage,
+            demoReadInterruptionSchema,
+          ]),
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (input, ctx) => {
+          const result = await readIsolatedReleasePage(
             input,
             ctx.mcpReq.signal,
           );

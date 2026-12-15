@@ -105,80 +105,75 @@ export function createLocalDualArrReaders({
     return observed;
   };
 
+  const unavailable = () => new Error("Isolated release target unavailable");
+  async function resolveReleaseTarget(
+    target: IsolatedReleaseLookup,
+    permit: LocalDualArrAdmission,
+  ): Promise<IsolatedReleaseTarget> {
+    const selected = isolatedReleaseLookup.parse(target);
+    const isEpisode = selected.kind === "episode";
+    await requireVersion(
+      permit,
+      isEpisode ? sonarrProbe : radarrProbe,
+      isEpisode ? sonarrVersion : radarrVersion,
+    );
+    await requirePermission(permit);
+    if (selected.kind === "episode") {
+      const { series } = await readSeries(permit.signal);
+      if (!series.some(({ id }) => id === selected.seriesId))
+        throw unavailable();
+      await requirePermission(permit);
+      const episodes = await createLocalSonarrEpisodeFixture(
+        selected.seriesId,
+        (value) => projectDemoSonarrEpisodes(selected.seriesId, value),
+        sonarr,
+      )(permit.signal);
+      const hit = episodes.find(
+        ({ season, episode }) =>
+          season === selected.seasonNumber &&
+          episode === selected.episodeNumber,
+      );
+      if (
+        !hit ||
+        (selected.episodeId !== undefined &&
+          selected.episodeId !== hit.nativeId)
+      )
+        throw unavailable();
+      await requirePermission(permit);
+      return isolatedReleaseTarget.parse({
+        ...selected,
+        episodeId: hit.nativeId,
+      });
+    }
+    const { copies } = await readFilms(permit.signal);
+    const matches = copies.filter(({ media }) => media.id === selected.movieId);
+    const found = matches[0]?.canonicalId;
+    if (
+      matches.length !== 1 ||
+      found === undefined ||
+      (selected.tmdbId !== undefined && selected.tmdbId !== found)
+    )
+      throw unavailable();
+    await requirePermission(permit);
+    return isolatedReleaseTarget.parse({ ...selected, tmdbId: found });
+  }
+
   async function readReleases(
     target: IsolatedReleaseLookup,
     permit: LocalDualArrAdmission,
   ) {
-    const selected = isolatedReleaseLookup.parse(target);
-    const isEpisode = selected.kind === "episode";
-    const source = isEpisode ? sonarr : radarr;
-    const probe = isEpisode ? sonarrProbe : radarrProbe;
-    const version = isEpisode ? sonarrVersion : radarrVersion;
-    const unavailable = () => new Error("Isolated release target unavailable");
-    async function requireIdentity(): Promise<IsolatedReleaseTarget> {
-      await requirePermission(permit);
-      if (selected.kind === "episode") {
-        const { series } = await readSeries(permit.signal);
-        if (!series.some(({ id }) => id === selected.seriesId))
-          throw unavailable();
-        await requirePermission(permit);
-        const episodes = await createLocalSonarrEpisodeFixture(
-          selected.seriesId,
-          (value) => projectDemoSonarrEpisodes(selected.seriesId, value),
-          sonarr,
-        )(permit.signal);
-        const hit = episodes.find(
-          ({ season, episode }) =>
-            season === selected.seasonNumber &&
-            episode === selected.episodeNumber,
-        );
-        if (
-          !hit ||
-          (selected.episodeId !== undefined &&
-            selected.episodeId !== hit.nativeId)
-        )
-          throw unavailable();
-        await requirePermission(permit);
-        return isolatedReleaseTarget.parse({
-          ...selected,
-          episodeId: hit.nativeId,
-        });
-      }
-      const { copies } = await readFilms(permit.signal);
-      const matches = copies.filter(
-        ({ media }) => media.id === selected.movieId,
-      );
-      const found = matches[0]?.canonicalId;
-      if (
-        matches.length !== 1 ||
-        found === undefined ||
-        (selected.tmdbId !== undefined && selected.tmdbId !== found)
-      )
-        throw unavailable();
-      await requirePermission(permit);
-      return isolatedReleaseTarget.parse({ ...selected, tmdbId: found });
-    }
-    await requireVersion(permit, probe, version);
-    const exact = await requireIdentity();
+    const exact = await resolveReleaseTarget(target, permit);
     const result = await createLocalArrReleaseFixture(
       exact,
-      source,
+      exact.kind === "episode" ? sonarr : radarr,
     )(permit.signal);
-    await requireVersion(permit, probe, version);
-    const latest = await requireIdentity();
-    // Assert a second observation of the same native/canonical identity even
-    // when the initial caller provided only the visible row coordinates.
-    if (
-      exact.kind === "episode"
-        ? latest.kind !== "episode" || latest.episodeId !== exact.episodeId
-        : latest.kind !== "film" || latest.tmdbId !== exact.tmdbId
-    )
-      throw unavailable();
+    // Supplying the exact identity makes the second read reject replacements.
+    await resolveReleaseTarget(exact, permit);
     return result;
   }
-
   return {
     readReleases,
+    resolveReleaseTarget,
     sonarr: {
       id: sonarr.id,
       async read(permit: LocalDualArrAdmission) {

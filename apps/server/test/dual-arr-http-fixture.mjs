@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 export async function startDualArrHttpFixture({
   populated = false,
   observe = false,
+  expandedReleases = false,
 } = {}) {
   const versions = { Sonarr: "4.0.20.3014", Radarr: "7.0.3.10918" };
   const id = 21;
@@ -104,6 +105,13 @@ export async function startDualArrHttpFixture({
                 rejected: true,
               },
               { ...episode, fullSeason: false, mappedEpisodeNumbers: [2] },
+              ...Array.from({ length: expandedReleases ? 10 : 0 }, (_, i) => ({
+                ...episode,
+                fullSeason: false,
+                mappedEpisodeNumbers: [1],
+                approved: false,
+                size: episode.size + i + 1,
+              })),
             ];
           }
           break;
