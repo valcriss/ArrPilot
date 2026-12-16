@@ -1,0 +1,170 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { createLocalPrivateWebConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
+import type { createLocalMcpPrivateConsent } from "../application/local-mcp-private-consent.js";
+import {
+  localPrivateInteractionPath,
+  localPrivateOAuthScope,
+} from "../application/local-private-oauth-provider.js";
+
+type Pending = ReturnType<typeof createLocalPrivateWebConsentRequests>;
+type Active = ReturnType<typeof createLocalMcpPrivateConsent>;
+type Grant = {
+  addResourceScope: (resource: string, scope: string) => void;
+  save: () => Promise<string>;
+  destroy: () => Promise<void>;
+};
+type Provider = {
+  interactionDetails: (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) => Promise<
+    Readonly<{
+      uid: string;
+      prompt: { name: string };
+      params: Record<string, unknown>;
+    }>
+  >;
+  interactionFinished: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    result:
+      | { error: "access_denied" }
+      | {
+          login: { accountId: string; remember: false };
+          consent: { grantId: string };
+        },
+    options: { mergeWithLastSubmission: false },
+  ) => Promise<void>;
+  Grant: new (options: { accountId: string; clientId: string }) => Grant;
+};
+
+/** The provider has already verified the interaction cookie and exact
+ * registration. No browser auth cookie is accepted or returned here. */
+export function createLocalPrivateOAuthInteraction({
+  provider,
+  accountId,
+  clientId,
+  redirectUri,
+  resource,
+  sourceIds,
+  pending,
+  approvals,
+  onPending,
+  now = Date.now,
+}: {
+  provider: Provider;
+  accountId: string;
+  clientId: string;
+  redirectUri: string;
+  resource: URL;
+  sourceIds: readonly string[];
+  pending: Pending;
+  approvals: Active;
+  onPending: (handle: string, res: ServerResponse) => void;
+  now?: () => number;
+}) {
+  const handles = new Map<string, { handle: string; expiresAt: number }>();
+  const sources = [...sourceIds];
+  const audience = resource.href;
+  const replace = { mergeWithLastSubmission: false } as const;
+
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    const { uid, prompt, params } = await provider.interactionDetails(req, res);
+    if (
+      req.method !== "GET" ||
+      !/^[A-Za-z0-9_-]{1,128}$/u.test(uid) ||
+      req.url !== localPrivateInteractionPath + uid ||
+      params.client_id !== clientId ||
+      params.redirect_uri !== redirectUri ||
+      params.scope !== localPrivateOAuthScope ||
+      !(
+        params.resource === audience ||
+        (Array.isArray(params.resource) &&
+          params.resource.length === 1 &&
+          params.resource[0] === audience)
+      ) ||
+      prompt.name !== "login"
+    ) {
+      res.writeHead(403, { "Cache-Control": "no-store" }).end();
+      return;
+    }
+    const at = now();
+    for (const [id, row] of handles)
+      if (row.expiresAt <= at) handles.delete(id);
+
+    const row = handles.get(uid);
+    const decision = await pending.take(uid);
+    if (decision === null) {
+      // A retry can redisplay its handle while the operator is on the
+      // separate Web prompt. A pending handle is not an authenticated user.
+      const current = handles.get(uid);
+      if (current) {
+        onPending(current.handle, res);
+        return;
+      }
+      const handle =
+        handles.size < 32
+          ? pending.open({
+              providerRequest: uid,
+              accountId,
+              client: clientId,
+              sources,
+            })
+          : null;
+      if (!handle) {
+        res.writeHead(403, { "Cache-Control": "no-store" }).end();
+        return;
+      }
+      handles.set(uid, { handle, expiresAt: at + 120_000 });
+      onPending(handle, res);
+      return;
+    }
+    handles.delete(uid);
+    if (!row || row.expiresAt <= now() || decision.kind === "deny") {
+      await provider.interactionFinished(
+        req,
+        res,
+        { error: "access_denied" },
+        replace,
+      );
+      return;
+    }
+
+    const grant = new provider.Grant({ accountId, clientId });
+    grant.addResourceScope(audience, localPrivateOAuthScope);
+    const grantId = await grant.save();
+    try {
+      if (
+        !(await approvals.activate({
+          ...decision,
+          id: grantId,
+          accountId,
+          clientId,
+        }))
+      ) {
+        await grant.destroy();
+        await provider.interactionFinished(
+          req,
+          res,
+          { error: "access_denied" },
+          replace,
+        );
+        return;
+      }
+      await provider.interactionFinished(
+        req,
+        res,
+        {
+          login: { accountId, remember: false },
+          consent: { grantId },
+        },
+        replace,
+      );
+    } catch (error) {
+      for (const source of decision.sources)
+        approvals.revokeSource(accountId, grantId, source);
+      await grant.destroy();
+      throw error;
+    }
+  };
+}

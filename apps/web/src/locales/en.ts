@@ -398,6 +398,12 @@ export default {
   demoOAuthCancel: "Cancel",
   demoOAuthRevoke: "Revoke authorization",
   demoConsentTitle: "Authorize a demo MCP client",
+  privateConsentNote:
+    "Allow catalogue reads only for the sources you select. No changes or downloads.",
+  privateConsentApproved:
+    "Approval recorded. Return to the connection request to finish.",
+  privateConsentDenied:
+    "Approval denied. Return to the connection request to finish.",
   demoConsentNote:
     "This client requests read access. Choose which sources to share.",
   demoMcpCheckTitle: "Local MCP connection check",

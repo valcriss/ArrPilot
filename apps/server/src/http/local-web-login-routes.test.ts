@@ -1,3 +1,7 @@
+import {
+  createLocalFixtureConsentRequests,
+  createLocalPrivateWebConsentRequests,
+} from "../application/local-mcp-oauth-consent-requests.js";
 import type { ArrDemoDefaults } from "@arrpilot/database";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -1591,5 +1595,92 @@ test("native fixture history is opt-in and never returns evidence after losing t
     await new Promise<void>((done, reject) =>
       server.close((error) => (error ? reject(error) : done())),
     );
+  }
+});
+
+test("local MCP consent rejects CSRF reuse across session or fixture", async () => {
+  const sources = ["arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"];
+  const readScope = async () => new Set(sources);
+  const local = createLocalPrivateWebConsentRequests({ readScope });
+  const fixtures = createLocalFixtureConsentRequests({ readScope });
+  const providerRequest = "provider-verified";
+  const request = {
+    providerRequest,
+    accountId: "owner",
+    client: "Local SDK",
+    sources,
+  };
+  const id = local.open(request);
+  const fixtureId = fixtures.open(request);
+  const otherSession = "ws1_" + Buffer.alloc(32, 1).toString("base64url");
+  let active = true;
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer((req, res) => void routes(req, res));
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing test listener");
+    const origin = "http://localhost:" + address.port;
+    const path = "/api/v1/local-mcp/consent/" + id;
+    const demo = "/api/v1/demo/mcp/oauth-consent/";
+    const read = (suffix: string) =>
+      fetch(origin + suffix, {
+        headers: { Cookie: "arrpilot-dev-session=" + session },
+      });
+    routes = createLocalWebLoginRoutes({
+      port: address.port,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => undefined,
+      },
+      resolveSession: async (token) =>
+        (active && token === session) || token === otherSession
+          ? { userId: "owner" }
+          : null,
+      oauthConsent: fixtures,
+      privateMcpConsent: local,
+    });
+    expect(
+      (await fetch("http://127.0.0.1:" + address.port + path)).status,
+    ).toBe(403);
+    expect((await read(demo + id)).status).toBe(404);
+    expect((await read(path + "?bad=1")).status).toBe(404);
+    const accepted = await read(path);
+    expect(accepted.status).toBe(200);
+    const { csrf } = (await accepted.json()) as { csrf: string };
+    const fixturesResponse = await read(demo + fixtureId);
+    const fixturesData = (await fixturesResponse.json()) as { csrf: string };
+    const post = (body: object, key = csrf, cookie = session) =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "Content-Type": "application/json",
+          "X-ArrPilot-Csrf": key,
+          Cookie: "arrpilot-dev-session=" + cookie,
+        },
+        body: JSON.stringify(body),
+      });
+    const approval = { kind: "approve", sources };
+    expect((await post(approval, fixturesData.csrf)).status).toBe(403);
+    expect((await post(approval, csrf, otherSession)).status).toBe(403);
+    expect((await post({ ...approval, renew: true })).status).toBe(404);
+    expect((await post({ kind: "approve" })).status).toBe(400);
+    expect((await post(approval)).status).toBe(204);
+    const decision = await local.take(providerRequest);
+    if (decision?.kind !== "approve") throw new Error("Missing approval");
+    expect(await decision.stillSignedIn()).toBe(true);
+    active = false;
+    expect(await decision.stillSignedIn()).toBe(false);
+    expect(await local.take(providerRequest)).toBeNull();
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
   }
 });

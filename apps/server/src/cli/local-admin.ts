@@ -21,7 +21,7 @@ type Console = Readonly<{
 }>;
 
 const usage =
-  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve>\n";
+  "Usage: node apps/server/dist/local-admin.js <version|doctor|review-deployment|bootstrap-token|bootstrap-terminal|totp-terminal|bootstrap-serve|totp-serve|preview-serve|source-setup-serve|mcp-trial-serve>\n";
 
 export async function runLocalAdmin(
   argv: readonly string[],
@@ -56,7 +56,8 @@ export async function runLocalAdmin(
       command !== "totp-terminal" &&
       command !== "totp-serve" &&
       command !== "preview-serve" &&
-      command !== "source-setup-serve")
+      command !== "source-setup-serve" &&
+      command !== "mcp-trial-serve")
   ) {
     // Don't echo arguments: someone may have accidentally pasted a credential.
     io.stderr(usage);
@@ -102,13 +103,21 @@ export async function runLocalAdmin(
   if (command === "totp-serve")
     return runLocalTotpServe(databaseFile, env, io, signal);
 
-  if (command === "preview-serve" || command === "source-setup-serve")
+  if (
+    command === "preview-serve" ||
+    command === "source-setup-serve" ||
+    command === "mcp-trial-serve"
+  )
     return runLocalPreviewServe(
       databaseFile,
       env,
       io,
       signal,
-      command === "source-setup-serve" ? "source-setup" : "preview",
+      command === "mcp-trial-serve"
+        ? "mcp-trial"
+        : command === "source-setup-serve"
+          ? "source-setup"
+          : "preview",
     );
 
   let result: Awaited<ReturnType<typeof issueOfflineBootstrapToken>>;

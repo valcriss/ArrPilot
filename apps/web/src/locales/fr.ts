@@ -407,6 +407,12 @@ export default {
   demoOAuthCancel: "Annuler",
   demoOAuthRevoke: "Retirer l’autorisation",
   demoConsentTitle: "Autoriser un client MCP de démo",
+  privateConsentNote:
+    "Autorise uniquement la lecture du catalogue des sources que tu coches. Aucune modification ni aucun téléchargement.",
+  privateConsentApproved:
+    "Autorisation enregistrée. Reviens à la demande de connexion pour terminer.",
+  privateConsentDenied:
+    "Autorisation refusée. Reviens à la demande de connexion pour terminer.",
   demoConsentNote:
     "Ce client demande un accès en lecture. Choisis les sources à partager.",
   demoMcpCheckTitle: "Vérification locale du MCP",

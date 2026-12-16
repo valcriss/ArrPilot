@@ -208,6 +208,10 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
     return {
       expectedBaseUrl: baseUrl,
       digest: createHash("sha256").update(apiKey, "ascii").digest(),
+      fixtureTransport: Object.freeze({
+        admit: readOptions.admit,
+        connect: readOptions.connect,
+      }),
       pinnedVersion: version,
       readStatus: (permit) => readStatus(input, permit),
       readCatalogue: (permit) => readCatalogue(input, permit),

@@ -1,0 +1,132 @@
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import type { ServerResponse } from "node:http";
+import type { acquireStartupDatabase } from "@arrpilot/database";
+import { Provider, errors } from "oidc-provider";
+import { createLocalMcpAdminConsentCatalogue } from "../application/local-mcp-private-arr.js";
+import { createLocalPrivateWebConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
+import { startLocalPrivateOAuthRuntime } from "../http/local-private-oauth-runtime.js";
+
+const trialConfig = z.strictObject({
+  accountId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u),
+  clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/u),
+  redirectUri: z
+    .string()
+    .regex(/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/[A-Za-z0-9_/-]+$/u)
+    .max(256),
+  sourceIds: z
+    .array(
+      z.string().regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+    )
+    .min(1)
+    .max(2),
+});
+type Lease = Extract<
+  Awaited<ReturnType<typeof acquireStartupDatabase>>,
+  { status: "verified" }
+>;
+
+export function privateMcpTrialConfig(
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  const sources = env.ARRPILOT_PRIVATE_MCP_DRAFTS;
+  if (!sources || sources.length > 90) return null;
+  const parsed = trialConfig.safeParse({
+    accountId: env.ARRPILOT_PRIVATE_MCP_ACCOUNT,
+    clientId: env.ARRPILOT_PRIVATE_MCP_CLIENT,
+    redirectUri: env.ARRPILOT_PRIVATE_MCP_CALLBACK,
+    sourceIds: sources.split(","),
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+type Catalogue = Parameters<typeof createLocalMcpAdminConsentCatalogue>[0];
+type Trial = NonNullable<ReturnType<typeof privateMcpTrialConfig>>;
+
+/** Workshop only: selected drafts with a matching owner, address and key
+ * are read by the existing verified channel. No configuration is persisted. */
+export async function startLocalPrivateMcpTrial(
+  trial: Trial,
+  inspection: Catalogue & { store: Lease },
+  webOrigin: string,
+) {
+  async function isKnownAccount(id: string) {
+    if (id !== trial.accountId) return false;
+    const result = await inspection.store.readAdministratorInstallation(id);
+    return (
+      result.state === "available" &&
+      result.report.administrator === "configured" &&
+      result.report.secondFactor === "confirmed"
+    );
+  }
+  if (!(await isKnownAccount(trial.accountId)))
+    throw new Error("The trial requires a configured local administrator");
+  let runtime:
+    Awaited<ReturnType<typeof startLocalPrivateOAuthRuntime>> | undefined;
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    inspection,
+    trial.sourceIds,
+    ({ token }) => runtime?.revalidate(token) ?? Promise.resolve(null),
+  );
+  try {
+    const readScope = async (id: string) =>
+      (await isKnownAccount(id)) ? catalogue.readScope(id) : null;
+    const observed = await readScope(trial.accountId);
+    if (!observed || observed.size !== trial.sourceIds.length)
+      throw new Error("The trial requires exact approved drafts");
+    const pending = createLocalPrivateWebConsentRequests({ readScope });
+    runtime = await startLocalPrivateOAuthRuntime({
+      ...trial,
+      pending,
+      approvals: catalogue.consent,
+      isKnownAccount,
+      createProvider: (authority, configuration) =>
+        new Provider(authority, configuration),
+      invalidResource: () =>
+        new errors.InvalidTarget("Unknown private resource"),
+      invalidToken: () =>
+        new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
+      readPage: catalogue.readPage,
+      onPending(handle, response) {
+        showConsentLink(webOrigin, handle, response);
+      },
+    });
+    return { ...runtime, pending };
+  } catch (error) {
+    catalogue.consent.close();
+    throw error;
+  }
+}
+
+function showConsentLink(
+  webOrigin: string,
+  handle: string,
+  response: ServerResponse,
+) {
+  const web = new URL(webOrigin);
+  if (
+    web.hostname !== "localhost" ||
+    web.origin !== webOrigin ||
+    web.protocol !== "http:" ||
+    !web.port ||
+    !/^[a-f0-9]{32}$/u.test(handle)
+  )
+    throw new Error("Invalid private Web consent address");
+  const link = web.origin + "/login#oauth-consent=" + handle;
+  response
+    .writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy":
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+    })
+    .end(
+      '<!doctype html><html lang="fr"><meta charset="utf-8"><title>Accès MCP local</title>' +
+        "<h1>Autoriser la lecture locale</h1>" +
+        '<p><a target="_blank" rel="noopener noreferrer" href="' +
+        link +
+        '">Ouvrir la demande dans ArrPilot</a></p>' +
+        "<p>Après avoir accepté ou refusé dans le nouvel onglet, reviens ici et recharge cette page.</p></html>",
+    );
+}

@@ -39,12 +39,26 @@ export async function runLocalPreviewServe(
   env: Readonly<Record<string, string | undefined>>,
   io: Output,
   signal?: AbortSignal,
-  mode: "preview" | "source-setup" = "preview",
+  mode: "preview" | "source-setup" | "mcp-trial" = "preview",
+  privateMcpConsent?: Parameters<
+    typeof createLocalWebLoginRoutes
+  >[0]["privateMcpConsent"],
 ) {
   if (signal?.aborted) return 0;
   try {
     const bundle = await loadLocalWebPreviewBundle();
-    const sourceSetup = mode === "source-setup";
+    const sourceSetup = mode !== "preview";
+    const trialModule =
+      mode === "mcp-trial"
+        ? await import("./local-private-mcp-trial.js")
+        : undefined;
+    const trial = trialModule?.privateMcpTrialConfig(env);
+    if (trialModule && !trial) {
+      io.stderr(
+        "Specify the local MCP account, approved drafts, client and exact callback.\n",
+      );
+      return 2;
+    }
     const approvalFile = sourceSetup
       ? env.ARRPILOT_PRIVATE_ARR_APPROVAL_FILE
       : undefined;
@@ -52,6 +66,12 @@ export async function runLocalPreviewServe(
       approvalFile === undefined
         ? undefined
         : await readPrivateArrApprovalFile(approvalFile);
+    if (trial && !approval) {
+      io.stderr(
+        "The private MCP trial requires a local source approval file.\n",
+      );
+      return 2;
+    }
     const vault = await loadExternalSecretEnvelope(env, "installation-v1", {
       privateFile: true,
     });
@@ -82,13 +102,35 @@ export async function runLocalPreviewServe(
         await listening;
         const closed = once(server, "close");
         signal?.addEventListener("abort", stop, { once: true });
+        let runtime:
+          | Awaited<
+              ReturnType<
+                NonNullable<typeof trialModule>["startLocalPrivateMcpTrial"]
+              >
+            >
+          | undefined;
         try {
           if (signal?.aborted) return 0;
           const address = server.address();
           if (!address || typeof address === "string")
             throw new Error("Preview address unavailable");
+          const webOrigin =
+            "http://" +
+            (trial || (sourceSetup && privateMcpConsent)
+              ? "localhost:"
+              : "127.0.0.1:") +
+            address.port;
+          if (trialModule && trial && approval)
+            runtime = await trialModule.startLocalPrivateMcpTrial(
+              trial,
+              { approval, store: lease, openEnvelope: vault.open },
+              webOrigin,
+            );
+          if (signal?.aborted) return 0;
+          const consent = runtime?.pending ?? privateMcpConsent;
           routes = createLocalWebLoginRoutes({
             port: address.port,
+            ...(sourceSetup && consent ? { privateMcpConsent: consent } : {}),
             login: {
               beginBrowser: login.beginBrowser,
               cancelBrowser: login.cancelBrowser,
@@ -119,7 +161,9 @@ export async function runLocalPreviewServe(
                   ...bundle,
                   html: bundle.html.replace(
                     "data-packaged-preview>",
-                    "data-packaged-preview data-private-source-setup>",
+                    "data-packaged-preview data-private-source-setup" +
+                      (consent ? " data-private-mcp-catalogue" : "") +
+                      ">",
                   ),
                 }
               : bundle,
@@ -171,13 +215,17 @@ export async function runLocalPreviewServe(
                 }
               : {}),
           });
-          io.stdout("http://127.0.0.1:" + address.port + "\n");
+          io.stdout(webOrigin + "\n");
+          if (runtime) {
+            io.stdout("OAuth issuer: " + runtime.issuer + "\n");
+            io.stdout("Read-only MCP: " + runtime.resource.href + "\n");
+          }
           await closed;
           return 0;
         } finally {
           signal?.removeEventListener("abort", stop);
           stop();
-          await closed;
+          await Promise.all([closed, runtime?.close()]);
         }
       } finally {
         issued.clear();

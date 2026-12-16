@@ -249,6 +249,7 @@ export function createLocalOAuthFixtureProtocol({
     resource,
     clientId,
     onPending,
+    jar = cookieJar(),
   ) {
     const state = randomBytes(24).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");
@@ -264,7 +265,7 @@ export function createLocalOAuthFixtureProtocol({
       code_challenge: challenge,
       code_challenge_method: "S256",
     });
-    const callback = await followConsent(next, issuer, state, onPending);
+    const callback = await followConsent(next, issuer, state, onPending, jar);
     return {
       code: callback.get("code"),
       error: callback.get("error"),
@@ -272,8 +273,13 @@ export function createLocalOAuthFixtureProtocol({
     };
   }
 
-  async function followConsent(next, issuer, state, onPending) {
-    const jar = cookieJar();
+  async function followConsent(
+    next,
+    issuer,
+    state,
+    onPending,
+    jar = cookieJar(),
+  ) {
     for (let hop = 0; hop < 10; hop++) {
       assert.equal(next.origin, issuer);
       const response = await fetch(next, {
@@ -415,6 +421,7 @@ export function createLocalOAuthFixtureProtocol({
     listen,
     start,
     callIssuerForCode,
+    cookieJar,
     followConsent,
   };
 }

@@ -212,6 +212,28 @@ class PrivateReadLauncher(unittest.TestCase):
         for flag in ("--service-ports", "--publish", "--privileged"):
             self.assertNotIn(flag, read)
 
+    def test_mcp_trial_is_an_explicit_loopback_only_kit_step(self):
+        draft = "arr-34bc3a32-b283-40a1-88c4-48b2811c9da1"
+        args = dict(key=str(self.key), approvals=str(self.approvals),
+                    account="local-operator", client="private-test", draft=[draft],
+                    callback="http://127.0.0.1:48900/return")
+        self.invoke("mcp", **args)
+        cmd = self.exec.call_args.args[1]
+        self.assertEqual(cmd[-2:], ["private-web", "mcp-trial-serve"])
+        self.assertIn(f"ARRPILOT_PRIVATE_MCP_DRAFTS={draft}", cmd)
+        self.assertIn("ARRPILOT_PRIVATE_MCP_CALLBACK=" + args["callback"], cmd)
+        self.assertNotIn("test-only-never-in-arguments", repr(self.exec.call_args))
+        for flag in ("--service-ports", "--publish", "--privileged"):
+            self.assertNotIn(flag, cmd)
+        self.exec.reset_mock()
+        with self.assertRaisesRegex(self.launcher.Refused, "retour IPv4 local"):
+            self.invoke("mcp", **(args | {"callback": "https://example.invalid/return"}))
+        with self.assertRaisesRegex(self.launcher.Refused, "brouillons approuvés distincts"):
+            self.invoke("mcp", **(args | {"draft": [draft, draft]}))
+        with self.assertRaisesRegex(self.launcher.Refused, "réservés"):
+            self.invoke("read", **args)
+        self.exec.assert_not_called()
+
     def test_refuses_untrusted_inputs_and_wrong_project_before_launch(self):
         for step, options, pattern in (
             ("init", dict(project="production"), "nouveau projet"),
@@ -310,6 +332,46 @@ else:
             result = self.invoke(**overrides)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertFalse(self.log.exists())
+
+class CiNodeMirror(unittest.TestCase):
+    def test_only_the_approved_base_reference_changes(self):
+        recipe = (ROOT / "Dockerfile").read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            context = work / "archived snapshot"
+            context.mkdir()
+            source = context / "Dockerfile"
+            wrapper = work / "docker"
+            wrapper.write_text(
+                '#!/bin/sh\nset -eu\n'
+                'test "$1:$2:$3:$4" = build:--platform:linux/arm64:-f\n'
+                'test "$6" = "$SNAPSHOT"\n'
+                'printf "%s\\n" "$5" > "$RESULT.path"\n'
+                'cp "$5" "$RESULT"\n'
+            )
+            wrapper.chmod(0o700)
+            result_file = work / "recipe"
+            cmd = ["bash", str(ROOT / "docker/build-ci-node-mirror.sh"),
+                   str(context), "--platform", "linux/arm64"]
+            env = os.environ | {"PATH": f"{work}:{os.environ['PATH']}",
+                                "SNAPSHOT": str(context), "RESULT": str(result_file)}
+            source.write_text(recipe)
+            result = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(source.read_text(), recipe)
+            self.assertEqual(result_file.read_text(), recipe.replace(
+                "\nFROM node:", "\nFROM public.ecr.aws/docker/library/node:", 1
+            ))
+            self.assertFalse(Path((work / "recipe.path").read_text().strip()).exists())
+            result_file.unlink()
+            for rejected in (recipe.replace("bookworm-slim", "trixie-slim"),
+                             recipe + next(line for line in recipe.splitlines(keepends=True)
+                                           if line.startswith("FROM node:"))):
+                source.write_text(rejected)
+                result = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(result_file.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

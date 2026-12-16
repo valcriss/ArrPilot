@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { get as httpGet } from "node:http";
+import { URL, URLSearchParams } from "node:url";
 import { test } from "node:test";
 import { chmod, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { acquireStartupDatabase } from "@arrpilot/database";
+import { loadExternalSecretEnvelope } from "../dist/infrastructure/external-encryption-key.js";
 import { runLocalAdmin } from "../dist/cli/local-admin.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
 import { resolveWebSession } from "../dist/application/resolve-web-session.js";
@@ -372,4 +376,156 @@ test("source setup diagnoses approval file failures before mounting any route", 
   const lease = await acquireStartupDatabase(f.file);
   assert.equal(lease.status, "verified");
   await lease.release();
+});
+
+test("the opt-in MCP command starts three loopback endpoints and releases the lease on stop", async (t) => {
+  const f = await localPreviewFixture(t);
+  const out = [];
+  const err = [];
+  const ready = Promise.withResolvers();
+  const io = {
+    isTerminal: true,
+    isInputTerminal: true,
+    stdout: (line) => {
+      out.push(line.trim());
+      if (out.length === 3) ready.resolve(out);
+    },
+    stderr: (line) => err.push(line),
+  };
+  assert.equal(await runLocalAdmin(["mcp-trial-serve"], f.env, io), 2);
+  assert.match(err.shift(), /approved drafts/u);
+  const vault = await loadExternalSecretEnvelope(f.env, "installation-v1", {
+    privateFile: true,
+  });
+  const lease = await acquireStartupDatabase(f.file);
+  assert.equal(lease.status, "verified");
+  let draft;
+  const baseUrl = "https://sonarr.fixture.invalid/";
+  const apiKey = "fictitious-local-mcp-trial-key";
+  try {
+    draft = await lease.createArrDraft(
+      f.adminId,
+      { kind: "sonarr", name: "Sonarr d’essai", baseUrl, apiKey },
+      vault,
+    );
+    assert.equal(draft?.kind, "sonarr");
+  } finally {
+    await lease.release();
+  }
+  const approvalFile = join(dirname(f.file), "local-mcp-trial-approval.json");
+  await writeFile(
+    approvalFile,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          draftId: draft.id,
+          baseUrl,
+          address: "192.168.10.11",
+          keySha256: createHash("sha256").update(apiKey).digest("hex"),
+        },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  const client = "local-trial-test";
+  const redirect = "http://127.0.0.1:48900/client-callback";
+  const env = {
+    ...f.env,
+    ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: approvalFile,
+    ARRPILOT_PRIVATE_MCP_ACCOUNT: f.adminId,
+    ARRPILOT_PRIVATE_MCP_CLIENT: client,
+    ARRPILOT_PRIVATE_MCP_CALLBACK: redirect,
+    ARRPILOT_PRIVATE_MCP_DRAFTS: draft.id,
+  };
+  const cancel = new globalThis.AbortController();
+  const running = runLocalAdmin(["mcp-trial-serve"], env, io, cancel.signal);
+  let web;
+  let issuer;
+  let resource;
+  const fetch = (input, options) =>
+    globalThis.fetch(input, {
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(6000),
+      ...options,
+    });
+  try {
+    const [url, authority, mcp] = await Promise.race([
+      ready.promise,
+      running.then((code) => {
+        throw new Error(
+          "Local trial did not start: " + code + " " + err.join(""),
+        );
+      }),
+    ]);
+    web = new URL(url);
+    issuer = new URL(authority.replace("OAuth issuer: ", ""));
+    resource = new URL(mcp.replace("Read-only MCP: ", ""));
+    assert.equal(web.hostname, "localhost");
+    assert.equal(issuer.hostname, "127.0.0.1");
+    assert.equal(resource.hostname, "127.0.0.1");
+    assert.equal(new Set([web.port, issuer.port, resource.port]).size, 3);
+    assert.equal((await fetch(new URL("/mcp", web))).status, 404);
+    assert.equal((await fetch(resource)).status, 401);
+    const auth = new URL("/auth", issuer);
+    auth.search = new URLSearchParams({
+      response_type: "code",
+      client_id: client,
+      redirect_uri: redirect,
+      scope: "library:read",
+      resource: resource.href,
+      state: "explicit-trial-fixture",
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256")
+        .update("x".repeat(43))
+        .digest("base64url"),
+    });
+    const first = await fetch(auth);
+    assert.equal(first.status, 303);
+    const interaction = new URL(first.headers.get("location"), issuer);
+    const cookie = first.headers
+      .getSetCookie()
+      .map((entry) => entry.split(";")[0])
+      .join("; ");
+    const page = await fetch(interaction, { headers: { Cookie: cookie } });
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    const href = /href="([^"]+)"/u.exec(html)?.[1];
+    const consent = new URL(href);
+    assert.equal(consent.origin, web.origin);
+    assert.equal(consent.pathname, "/login");
+    assert.match(consent.hash, /^#oauth-consent=[0-9a-f]{32}$/u);
+    assert.doesNotMatch(html, new RegExp(apiKey, "u"));
+    const navigationStatus = await new Promise((resolve, reject) => {
+      httpGet(
+        consent,
+        {
+          headers: {
+            "Sec-Fetch-Site": "cross-site",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-User": "?1",
+          },
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        },
+      ).on("error", reject);
+    });
+    assert.equal(navigationStatus, 200);
+    const noLogin = await fetch(
+      new URL("/api/v1/local-mcp/consent/" + consent.hash.split("=")[1], web),
+    );
+    assert.equal(noLogin.status, 401);
+  } finally {
+    cancel.abort();
+    assert.equal(await running, 0);
+  }
+  assert.deepEqual(err, []);
+  for (const endpoint of [web, issuer, resource])
+    await assert.rejects(fetch(endpoint), /fetch failed/u);
+  const released = await acquireStartupDatabase(f.file);
+  assert.equal(released.status, "verified");
+  await released.release();
 });

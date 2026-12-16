@@ -16,18 +16,15 @@ type Entry = OpenRequest & {
   expiresAt: number;
   phase: "pending" | "checking" | "decided";
   decision?: Decision;
+  sessionGuard?: () => Promise<boolean>;
 };
 
-/** Local test coordinator, not an OAuth issuer or a browser route. Only a
- * verified test provider interaction opens a request; only that interaction
- * can consume its decision. No credential or callback URL is stored. */
-export function createLocalFixtureConsentRequests({
-  readScope,
-  now = Date.now,
-}: {
+type ConsentOptions = {
   readScope: (owner: string) => Promise<ReadonlySet<string> | null>;
   now?: () => number;
-}) {
+};
+
+function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
   const handles = new Map<string, Entry>();
   const providers = new Map<string, Entry>();
 
@@ -106,6 +103,7 @@ export function createLocalFixtureConsentRequests({
     handle: string,
     request: Decision,
     stillOwner: () => Promise<boolean> = async () => true,
+    sessionGuard?: () => Promise<boolean>,
   ) {
     const entry = current(handle, accountId);
     if (entry?.phase !== "pending") return false;
@@ -138,6 +136,7 @@ export function createLocalFixtureConsentRequests({
               sources: Object.freeze(selected),
               ...(renew ? { renew: true as const } : {}),
             });
+      if (selected !== null && sessionGuard) entry.sessionGuard = sessionGuard;
       entry.phase = "decided";
       return true;
     } catch {
@@ -147,24 +146,74 @@ export function createLocalFixtureConsentRequests({
     }
   }
 
-  async function take(providerRequest: string): Promise<Decision | null> {
+  async function take(providerRequest: string) {
     const entry = providers.get(providerRequest);
     if (entry?.phase !== "decided" || !(now() < entry.expiresAt)) return null;
-    const value = entry.decision ?? null;
+    const value = entry.decision;
+    const sessionGuard = entry.sessionGuard;
     delete entry.decision;
+    delete entry.sessionGuard;
+    if (!value) return null;
     // Keep an exhausted request reserved until the short expiry.
-    if (value?.kind !== "approve") return value;
+    if (value.kind === "deny") return { decision: value };
     try {
       const currentScope = await readScope(entry.accountId);
-      return currentScope &&
-        now() < entry.expiresAt &&
-        value.sources.every((id) => currentScope.has(id))
-        ? value
-        : { kind: "deny" };
+      if (
+        currentScope &&
+        value.sources.every((id) => currentScope.has(id)) &&
+        (!sessionGuard || (await sessionGuard())) &&
+        now() < entry.expiresAt
+      )
+        return { decision: value, sessionGuard };
     } catch {
-      return { kind: "deny" };
+      // A local identity or source lookup failed. Do not issue access.
     }
+    return { decision: { kind: "deny" as const } };
   }
 
   return { open, preview, decide, take };
+}
+
+/** The pre-existing fixture never delegates a browser session. */
+export function createLocalFixtureConsentRequests(options: ConsentOptions) {
+  const { open, preview, decide, take } = createConsentRequests(options);
+  return {
+    open,
+    preview,
+    decide,
+    async take(providerRequest: string): Promise<Decision | null> {
+      return (await take(providerRequest))?.decision ?? null;
+    },
+  };
+}
+
+/** Only an authenticated Web request can attach the exact session guard.
+ * The provider consumes only the decision for its exact interaction once. */
+export function createLocalPrivateWebConsentRequests(options: ConsentOptions) {
+  const { open, preview, decide, take } = createConsentRequests(options);
+  return {
+    open: (input: Omit<OpenRequest, "renewalAvailable">) =>
+      input.sources.length < 1 || input.sources.length > 2
+        ? null
+        : open({ ...input, renewalAvailable: false }),
+    preview,
+    decideBound: (
+      accountId: string,
+      handle: string,
+      decision: Decision,
+      stillOwner: () => Promise<boolean>,
+      stillSignedIn: () => Promise<boolean>,
+    ) => decide(accountId, handle, decision, stillOwner, stillSignedIn),
+    async take(providerRequest: string) {
+      const result = await take(providerRequest);
+      if (result === null) return null;
+      if (result.decision.kind === "deny" || !result.sessionGuard)
+        return { kind: "deny" as const };
+      return {
+        kind: "approve" as const,
+        sources: result.decision.sources,
+        stillSignedIn: result.sessionGuard,
+      };
+    },
+  };
 }

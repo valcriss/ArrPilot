@@ -43,12 +43,18 @@ for ref in "$server" "$initializer"; do
     fail "A requested local tag already exists; choose a fresh pair. No tag will be replaced."
   fi
 done
-docker build --pull --platform "linux/$arch" --target runtime \
+build=(docker build)
+context=("$scratch")
+if [[ "${ARRPILOT_CI_NODE_MIRROR:-}" == public-ecr ]]; then
+  build=(bash "$scratch/docker/build-ci-node-mirror.sh" "$scratch")
+  context=()
+fi
+"${build[@]}" --pull --platform "linux/$arch" --target runtime \
   --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=server \
-  --tag "$server" "$scratch"
-docker build --platform "linux/$arch" --target local-init \
+  --tag "$server" "${context[@]}"
+"${build[@]}" --platform "linux/$arch" --target local-init \
   --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=initializer \
-  --tag "$initializer" "$scratch"
+  --tag "$initializer" "${context[@]}"
 for role in server initializer; do
   if [[ "$role" == server ]]; then ref=$server; else ref=$initializer; fi
   labels=$(docker image inspect --format \

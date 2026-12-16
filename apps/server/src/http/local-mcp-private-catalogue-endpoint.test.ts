@@ -1,0 +1,192 @@
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { expect, test, vi } from "vitest";
+import { createLocalMcpPrivateCatalogueEndpoint } from "./local-mcp-private-catalogue-endpoint.js";
+
+const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+const origin = "http://127.0.0.1:30801";
+const issuer = "http://127.0.0.1:30802";
+const resource = new URL("/mcp", origin);
+const testMessage = (method: string, params?: unknown) =>
+  JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
+
+test("the dedicated local resource never registers demo, write, or download tools", async () => {
+  let revoked = false;
+  let visible = true;
+  let badReply: "throw" | "metadata" | undefined;
+  const readPage = vi.fn(async (_auth: unknown, query: unknown) => {
+    if (
+      !visible ||
+      typeof query !== "object" ||
+      query === null ||
+      !("source" in query) ||
+      query.source !== source
+    )
+      return null;
+    if (badReply === "throw")
+      throw new Error("never serialize upstream context");
+    return {
+      ...(badReply === "metadata"
+        ? { internal: "never return vendor metadata" }
+        : {}),
+      state: "observed" as const,
+      kind: "sonarr" as const,
+      page: 1,
+      totalMatches: 1,
+      nextPage: null,
+      rows: [
+        {
+          title: "Test",
+          year: 2020,
+          monitored: false,
+          files: "unknown" as const,
+        },
+      ],
+    };
+  });
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      async verifyAccessToken(token) {
+        if (revoked || token !== "approved-client")
+          throw new OAuthError(
+            OAuthErrorCode.InvalidToken,
+            "Invalid access token",
+          );
+        return {
+          token,
+          clientId: "local-reader",
+          resource,
+          scopes: ["library:read"],
+          expiresAt: Math.floor(Date.now() / 1000) + 60,
+        };
+      },
+    },
+    readPage,
+  });
+  const post = (
+    method: string,
+    params?: unknown,
+    extraHeaders: Record<string, string> = {},
+  ) =>
+    endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer approved-client",
+          ...extraHeaders,
+        },
+      }),
+    );
+  async function result(method: string, params?: unknown): Promise<unknown> {
+    const response = await post(method, params);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const row = (await response.text())
+        .split("\n")
+        .find((line) => line.startsWith("data: "));
+      if (!row) throw new Error("Missing MCP event data");
+      return JSON.parse(row.slice(6)) as unknown;
+    }
+    return response.json();
+  }
+  const choice = {
+    name: "read_local_arr_catalogue_page",
+    arguments: { source },
+  };
+  try {
+    const metadata = await endpoint.fetch(
+      new Request(origin + "/.well-known/oauth-protected-resource/mcp"),
+    );
+    expect(metadata.status).toBe(200);
+    expect(await metadata.json()).toMatchObject({
+      resource: resource.href,
+      authorization_servers: [issuer],
+      scopes_supported: ["library:read"],
+      resource_name: "ArrPilot private catalogue",
+    });
+    expect(
+      (await post("tools/list", undefined, { Authorization: "" })).status,
+    ).toBe(401);
+    expect(
+      (
+        await post("tools/call", choice, {
+          Origin: "https://elsewhere.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await endpoint.fetch(
+          new Request(resource, {
+            headers: { Authorization: "Bearer approved-client" },
+          }),
+        )
+      ).status,
+    ).toBe(405);
+    expect(await result("tools/list")).toMatchObject({
+      result: {
+        tools: [
+          {
+            name: choice.name,
+            annotations: { readOnlyHint: true, destructiveHint: false },
+          },
+        ],
+      },
+    });
+    expect(readPage).not.toHaveBeenCalled();
+    const response = await result("tools/call", choice);
+    expect(response).toMatchObject({
+      result: {
+        structuredContent: { state: "observed", rows: [{ title: "Test" }] },
+      },
+    });
+    expect(readPage).toHaveBeenCalledTimes(1);
+    expect(
+      await result("tools/call", { ...choice, name: "add_series" }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readPage).toHaveBeenCalledTimes(1);
+    visible = false;
+    expect(await result("tools/call", choice)).toMatchObject({
+      result: { isError: true, content: [{ text: "Source not visible." }] },
+    });
+    visible = true;
+    for (const bad of ["throw", "metadata"] as const) {
+      badReply = bad;
+      expect(await result("tools/call", choice)).toMatchObject({
+        result: { isError: true, content: [{ text: "Source not visible." }] },
+      });
+    }
+    revoked = true;
+    expect((await post("tools/call", choice)).status).toBe(401);
+    expect(readPage).toHaveBeenCalledTimes(4);
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("non-loopback resources and issuers cannot be configured", () => {
+  const options = {
+    resourceOrigin: origin,
+    issuer,
+    verifier: { verifyAccessToken: vi.fn() },
+    readPage: vi.fn(),
+  };
+  expect(() =>
+    createLocalMcpPrivateCatalogueEndpoint({
+      ...options,
+      resourceOrigin: "https://elsewhere.invalid",
+    }),
+  ).toThrow(/exact loopback/);
+  expect(() =>
+    createLocalMcpPrivateCatalogueEndpoint({
+      ...options,
+      issuer: "https://elsewhere.invalid",
+    }),
+  ).toThrow(/exact loopback/);
+});
