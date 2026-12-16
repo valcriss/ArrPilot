@@ -114,6 +114,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
       }),
     ).not.toBeVisible();
     expect(await page.content()).not.toContain(key);
+    const starterRow = page
+      .getByRole("listitem")
+      .filter({ hasText: "Sonarr de recette" });
+    let approvalStarterRequests = 0;
+    const countWriteOrRead = (request) => {
+      if (request.url().includes("/api/v1/demo/instance-drafts"))
+        approvalStarterRequests++;
+    };
+    page.on("request", countWriteOrRead);
+    await starterRow.getByText("Préparer l’approbation locale").click();
+    const starter = starterRow.getByRole("textbox", {
+      name: "Objet d’approbation à compléter : Sonarr de recette",
+    });
+    await expect(starter).toBeVisible();
+    await expect(starter).not.toBeEditable();
+    const starterData = JSON.parse(await starter.inputValue());
+    expect(starterData).toEqual({
+      draftId: await starterRow.locator("code").textContent(),
+      baseUrl: "https://source.example.invalid/",
+      address: "",
+      keySha256: "",
+    });
+    expect(await starter.inputValue()).not.toContain(key);
+    expect(approvalStarterRequests).toBe(0);
+    page.off("request", countWriteOrRead);
 
     // The browser exercises the actual packaged setup UI. The real approved
     // HTTPS/OAuth path is exercised by arr-tls-channel.test.mjs separately.

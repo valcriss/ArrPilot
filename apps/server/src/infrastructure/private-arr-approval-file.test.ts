@@ -43,6 +43,25 @@ test("accepts only exact pinned private HTTPS approvals with a digest", () => {
     expect(() => parsePrivateArrApproval(bad)).toThrow();
 });
 
+test("the browser approval starter cannot authorise an incomplete source", () => {
+  const starter = {
+    draftId: "arr-16109fc1-0dd8-4451-b5af-6a83633d520e",
+    baseUrl: "https://radarr.fixture.invalid/",
+    address: "",
+    keySha256: "",
+  };
+  expect(() =>
+    parsePrivateArrApproval({ version: 1, sources: [starter] }),
+  ).toThrow();
+  for (const partial of [
+    { ...starter, address: "192.168.10.12" },
+    { ...starter, keySha256: "cd".repeat(32) },
+  ])
+    expect(() =>
+      parsePrivateArrApproval({ version: 1, sources: [entry, partial] }),
+    ).toThrow();
+});
+
 test("loads only a bounded private regular file and sanitizes all errors", async () => {
   const dir = await mkdtemp(join(tmpdir(), "arrpilot-approval-"));
   const file = join(dir, "private-fixture.json");

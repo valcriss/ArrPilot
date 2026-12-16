@@ -78,7 +78,12 @@ private_web
 Ouvre l’adresse `127.0.0.1` imprimée et connecte-toi avec un nouveau code
 TOTP. Dans **Configurer une instance**, enregistre un brouillon Sonarr
 et un brouillon Radarr (URL HTTPS et clé de chacun). Aucun appel n’est
-fait aux sources à ce stade. Note leurs identifiants, puis Ctrl+C.
+fait aux sources à ce stade. Pour chaque brouillon complet, ouvre
+**Préparer l’approbation locale** et copie l’objet proposé dans la liste
+`sources` du fichier privé. L’identifiant et l’URL y figurent déjà ;
+l’adresse privée et l’empreinte de clé restent à vérifier et à remplir.
+Le modèle incomplet ne donne aucun droit et ne lance aucune lecture.
+Arrête ensuite la session avec Ctrl+C.
 
 Dans un nouveau fichier privé 0600, lisible par l’UID 10001, mets une
 entrée par brouillon. Pour chacune, vérifie indépendamment l’adresse
