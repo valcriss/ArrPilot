@@ -1009,7 +1009,7 @@ async function privateDockerMcp() {
         assert.equal(preview.status, 200);
         const { csrf, sources } = await preview.json();
         assert.deepEqual([...sources].sort(), [...matches].sort());
-        const response = await send(origin + path, {
+        const approval = await send(origin + path, {
           method: "POST",
           headers: {
             Cookie: session,
@@ -1019,7 +1019,7 @@ async function privateDockerMcp() {
           },
           body: JSON.stringify({ kind: "approve", sources: [selected] }),
         });
-        await empty(response, 204);
+        await empty(approval, 204);
         continue;
       }
       assert.ok([302, 303].includes(response.status));
