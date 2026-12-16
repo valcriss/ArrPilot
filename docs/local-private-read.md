@@ -111,6 +111,17 @@ stops the private UI and releases SQLite without deleting the drafts.
 
 ## Essai Docker Linux, sans compiler / Linux Docker rehearsal without a build
 
+Le kit de configuration autonome se construit avec
+`python3 docker/build-private-read-kit.py private-read.zip --revision SHA`.
+Indique la révision Git exacte des deux images préchargées. Ce ZIP ne contient
+aucune image ni secret et n'est pas publié par la CI. Le test Docker ouvre le
+ZIP en dehors du dépôt et utilise le [guide autonome](../docker/private-read-kit/README.md)
+et les fichiers qu'il contient.
+
+The configuration-only ZIP contains no images or credentials. CI builds it
+locally, extracts it outside the checkout, and uses the packaged Compose
+files with matching preloaded images. It does not publish the archive.
+
 Une fois les deux images de **même révision** chargées localement, le
 [Compose d’installation](../docker-compose.yml), son
 [exemple d’environnement](../.env.example) et le

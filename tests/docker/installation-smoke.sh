@@ -42,7 +42,33 @@ port=38081
 env_file="$scratch/fixture.env"
 printf 'ARRPILOT_INSTALL_SERVER_IMAGE=%s\nARRPILOT_INSTALL_INIT_IMAGE=%s\nARRPILOT_INSTALL_INTERNAL_PORT=%s\n' \
   "$runtime" "$initializer" "$port" > "$env_file"
-base=(docker compose --project-name "$project" -f "$root/docker-compose.yml")
+source_dir=$root
+overlay="$root/docker/private-read.compose.yaml"
+if [[ "$mode" == operator ]]; then
+  revision=$(git -C "$root" rev-parse HEAD)
+  test "$(docker image inspect --format '{{index .Config.Labels "org.arrpilot.kit.role"}}' "$runtime")" = server
+  test "$(docker image inspect --format '{{index .Config.Labels "org.arrpilot.kit.role"}}' "$initializer")" = initializer
+  images_arch=$(docker image inspect --format '{{.Architecture}}' "$runtime")
+  test "$(docker image inspect --format '{{.Architecture}}' "$initializer")" = "$images_arch"
+  for image in "$runtime" "$initializer"; do
+    test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$revision"
+  done
+  python3 "$root/docker/build-private-read-kit.py" "$scratch/private-read.zip" --revision "$revision"
+  source_dir="$scratch/extracted"
+  python3 -m zipfile -e "$scratch/private-read.zip" "$source_dir"
+  (cd "$source_dir" && sha256sum --strict -c SHA256SUMS)
+  test "$(cat "$source_dir/REVISION")" = "$revision"
+  test ! -e "$source_dir/.git"
+  test ! -e "$source_dir/package.json"
+  overlay="$source_dir/private-read.compose.yaml"
+  env_file="$source_dir/.env"
+  cp "$source_dir/.env.example" "$env_file"
+  sed -i \
+    -e "s|^ARRPILOT_INSTALL_SERVER_IMAGE=$|ARRPILOT_INSTALL_SERVER_IMAGE=$runtime|" \
+    -e "s|^ARRPILOT_INSTALL_INIT_IMAGE=$|ARRPILOT_INSTALL_INIT_IMAGE=$initializer|" \
+    -e "s|^ARRPILOT_INSTALL_INTERNAL_PORT=8080$|ARRPILOT_INSTALL_INTERNAL_PORT=$port|" "$env_file"
+fi
+base=(docker compose --project-directory "$source_dir" --project-name "$project" -f "$source_dir/docker-compose.yml")
 compose=("${base[@]}" --env-file "$env_file")
 profiles=(--profile preflight --profile maintenance --profile operator)
 review() {
@@ -50,7 +76,7 @@ review() {
 }
 
 # Reject an unedited sample and misconfigured port without starting anything.
-if "${base[@]}" --env-file "$root/.env.example" "${profiles[@]}" config --quiet >/dev/null 2>&1; then
+if "${base[@]}" --env-file "$source_dir/.env.example" "${profiles[@]}" config --quiet >/dev/null 2>&1; then
   echo "Unconfigured images were not rejected." >&2
   exit 1
 fi
@@ -138,7 +164,7 @@ key_env=(--env ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journe
 private_docker_web() (
   set -euo pipefail
   local_name="${project}-private-web"
-  private=("${compose[@]}" -f "$root/docker/private-read.compose.yaml" --profile private-web)
+  private=("${compose[@]}" -f "$overlay" --profile private-web)
   "${private[@]}" --profile preflight --profile maintenance --profile operator config --format json > "$scratch/with-private-web.json"
   node --input-type=module -e '
     import assert from "node:assert/strict";
@@ -257,6 +283,7 @@ private_docker_web() (
   printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   stop_private
   echo "Private Docker Web read both explicitly approved HTTPS sources after restart and kept Radarr available during a Sonarr-only outage."
+  echo "The extracted private Docker kit bootstrapped and read both sources using only its packaged Compose files and the matching preloaded images."
 
 )
 
