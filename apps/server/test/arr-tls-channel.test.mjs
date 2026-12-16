@@ -1964,6 +1964,40 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     ).structuredContent,
     webReady,
   );
+  const boundDestination = await readReview("titleDestination", {
+    ...destination,
+    choice: explicit,
+    prepareBatch: true,
+  });
+  assert.equal(boundDestination.state, "batch-choice");
+  const alternateSeries = boundDestination.selection;
+  assert.equal(alternateSeries.source, third.id);
+  assert.notEqual(alternateSeries.searchId, destination.searchId);
+  assert.deepEqual(alternateSeries.profile, explicit.profile);
+  assert.deepEqual(alternateSeries.folder, explicit.folder);
+  const targetBatch = await readReview("titleBatch", {
+    items: [alternateSeries],
+  });
+  assert.equal(targetBatch.items[0].state, "preview");
+  assert.deepEqual(targetBatch.items[0].report.intent.numbers, [0, 3]);
+  const mcpBound = (
+    await call(comparisonClient, destinationTool, {
+      ...mcpDestination,
+      choice: { ...explicit, proof: proofMcp.proof },
+      prepareBatch: true,
+    })
+  ).structuredContent;
+  assert.equal(mcpBound.state, "batch-choice");
+  assert.notEqual(mcpBound.selection.searchId, alternateSeries.searchId);
+  assert.deepEqual(
+    { ...mcpBound.selection, searchId: alternateSeries.searchId },
+    alternateSeries,
+  );
+  assert.equal(
+    (await readReview("titleBatch", { items: [mcpBound.selection] })).items[0]
+      .state,
+    "expired",
+  );
   const noSourceRead = hits.length;
   const changedIntent = {
     ...destination,
@@ -2000,6 +2034,14 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     ...destination,
     choice: explicit,
   });
+  assert.deepEqual(
+    await readReview("titleDestination", {
+      ...destination,
+      choice: explicit,
+      prepareBatch: true,
+    }),
+    { ...privateSource, state: "target-changed" },
+  );
   assert.equal(updated.destination.profile.state, "changed");
   assert.equal(updated.destination.folder.state, "confirmed");
   assert.deepEqual(updated.intent, {
