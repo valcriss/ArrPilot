@@ -1,9 +1,15 @@
+import argparse
+import contextlib
 import hashlib
+import importlib.util
+import io
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +37,7 @@ class PrivateReadKit(unittest.TestCase):
         self.assertEqual(first.read_bytes(), (self.work / "two.zip").read_bytes())
         sources = {
             ".env.example": ".env.example",
+            "arrpilot-local.py": "docker/private-read-kit/arrpilot-local.py",
             "README.md": "docker/private-read-kit/README.md",
             "docker-compose.yml": "docker-compose.yml",
             "private-read.compose.yaml": "docker/private-read.compose.yaml",
@@ -94,6 +101,144 @@ class PrivateReadKit(unittest.TestCase):
             self.assertNotEqual(self.extract(name + ".zip", name).returncode, 0)
             self.assertFalse((self.work / name).exists())
 
+
+
+class PrivateReadLauncher(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.work = Path(workspace.name)
+        archive = self.work / "kit.zip"
+        subprocess.run(
+            [sys.executable, str(BUILDER), str(archive), "--revision", REVISION],
+            check=True, capture_output=True, timeout=5,
+        )
+        self.kit = self.work / "extracted"
+        subprocess.run(
+            [sys.executable, str(BUILDER), str(archive), "--revision", REVISION,
+             "--extract-to", str(self.kit), "--sha256", hashlib.sha256(archive.read_bytes()).hexdigest()],
+            check=True, capture_output=True, timeout=5,
+        )
+        self.project = "arrpilot-essai-launcher"
+        self.volume = self.project + "_installation-data"
+        (self.kit / ".env").write_text(
+            "ARRPILOT_INSTALL_SERVER_IMAGE=arrpilot-local:smoke\n"
+            "ARRPILOT_INSTALL_INIT_IMAGE=arrpilot-local:init\n"
+        )
+        runner = self.kit / "arrpilot-local.py"
+        spec = importlib.util.spec_from_file_location("private_read_launcher", runner)
+        self.launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.launcher)
+        self.key = self.work / "private key"
+        self.approvals = self.work / "approval.json"
+        self.ca = self.work / "ca.pem"
+        for path in (self.key, self.approvals, self.ca):
+            path.write_text("test-only-never-in-arguments")
+            path.chmod(0o600)
+        self.running = ""
+        self.found = self.volume
+        self.approved_volume = f"local {self.project} installation-data null"
+        self.runtime_rev = REVISION
+        self.addCleanup(patch.stopall)
+        patch.object(self.launcher.platform, "machine", return_value="x86_64").start()
+        patch.object(self.launcher.sys, "platform", "linux").start()
+        patch.object(self.launcher.sys.stdin, "isatty", return_value=True).start()
+        patch.dict(os.environ, {"DOCKER_HOST": "unix:///var/run/docker.sock",
+                               "DOCKER_CONTEXT": "", "COMPOSE_FILE": "/not-this-kit",
+                               "ARRPILOT_INSTALL_SERVER_IMAGE": "not:our-image",
+                               "DOCKER_DEFAULT_PLATFORM": "linux/arm64"}, clear=True).start()
+        self.process = patch.object(self.launcher.subprocess, "run", side_effect=self.docker).start()
+        self.exec = patch.object(self.launcher.os, "execvpe").start()
+
+    def docker(self, argv, **kwargs):
+        self.assertEqual(argv[0], "docker")
+        self.assertNotIn("COMPOSE_FILE", kwargs["env"])
+        self.assertNotIn("ARRPILOT_INSTALL_SERVER_IMAGE", kwargs["env"])
+        tail = argv[1:]
+        if tail[0] == "info":
+            result = "linux/x86_64"
+        elif tail[:2] == ["image", "inspect"]:
+            result = (f"sha256:{'a' * 64} linux amd64 {self.runtime_rev} server"
+                      if tail[-1] == "arrpilot-local:smoke"
+                      else f"sha256:{'b' * 64} linux amd64 {REVISION} initializer")
+        elif tail[:2] == ["volume", "ls"]:
+            result = self.found
+        elif tail[:2] == ["volume", "inspect"]:
+            result = self.approved_volume
+        elif tail[0] == "ps":
+            result = self.running
+        elif tail[0] == "compose" and tail[-2:] == ["config", "--quiet"]:
+            result = ""
+        else:
+            self.fail(f"Unexpected Docker call: {tail!r}")
+        return subprocess.CompletedProcess(argv, 0, stdout=result)
+
+    def invoke(self, step, **kwargs):
+        options = dict(step=step, project=self.project, key=None, approvals=None, ca=None)
+        return self.launcher.launch(argparse.Namespace(**(options | kwargs)), self.kit)
+
+    def test_check_is_read_only_and_refuses_changed_kit_or_remote_engine(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.invoke("check")
+        self.assertIn("Aucun service lancé.", output.getvalue())
+        self.exec.assert_not_called()
+        self.process.reset_mock()
+        with patch.dict(os.environ, {"DOCKER_HOST": "ssh://example.invalid"}):
+            with self.assertRaisesRegex(self.launcher.Refused, "socket Unix local"):
+                self.invoke("check")
+        self.process.assert_not_called()
+        (self.kit / "private-read.compose.yaml").write_text("modified")
+        with self.assertRaisesRegex(self.launcher.Refused, "manifeste"):
+            self.invoke("check")
+        self.process.assert_not_called()
+
+    def test_steps_keep_explicit_mounts_and_no_pull_or_forwarded_flags(self):
+        self.found = ""
+        self.invoke("init")
+        cmd = self.exec.call_args.args[1]
+        self.assertEqual(cmd[-6:], ["run", "--rm", "--no-deps", "--pull", "never", "first-run"])
+        self.found = self.volume
+        self.invoke("setup", key=str(self.key))
+        setup = self.exec.call_args.args[1]
+        self.assertEqual(setup[-2:], ["private-web", "source-setup-serve"])
+        self.assertIn(f"{self.key}:/run/arrpilot-key:ro", setup)
+        self.assertNotIn("ARRPILOT_PRIVATE_ARR_APPROVAL_FILE=/run/arrpilot-approvals.json", setup)
+        self.invoke("read", key=str(self.key), approvals=str(self.approvals), ca=str(self.ca))
+        read = self.exec.call_args.args[1]
+        self.assertEqual(read[-2:], ["private-web", "source-setup-serve"])
+        self.assertIn(f"{self.approvals}:/run/arrpilot-approvals.json:ro", read)
+        self.assertIn(f"{self.ca}:/run/arrpilot-source-ca.pem:ro", read)
+        self.assertNotIn("test-only-never-in-arguments", repr(self.exec.call_args))
+        for flag in ("--service-ports", "--publish", "--privileged"):
+            self.assertNotIn(flag, read)
+
+    def test_refuses_untrusted_inputs_and_wrong_project_before_launch(self):
+        for step, options, pattern in (
+            ("init", dict(project="production"), "nouveau projet"),
+            ("init", {}, "volume existe"),
+            ("setup", dict(key=str(self.key), approvals=str(self.approvals)), "pas utilisés"),
+            ("read", dict(key=str(self.key)), "approbation"),
+        ):
+            with self.subTest(step=step, options=options):
+                with self.assertRaisesRegex(self.launcher.Refused, pattern):
+                    self.invoke(step, **options)
+        self.approvals.chmod(0o644)
+        with self.assertRaisesRegex(self.launcher.Refused, "fichier requis"):
+            self.invoke("read", key=str(self.key), approvals=str(self.approvals))
+        self.runtime_rev = "b3" * 20
+        with self.assertRaisesRegex(self.launcher.Refused, "révision"):
+            self.invoke("check")
+        self.exec.assert_not_called()
+
+    def test_refuses_running_service_and_nonlocal_or_adopted_volume(self):
+        self.running = "container-id"
+        with self.assertRaisesRegex(self.launcher.Refused, "Arrête"):
+            self.invoke("setup", key=str(self.key))
+        self.running = ""
+        self.approved_volume = f"local {self.project} installation-data {{\"type\":\"nfs\"}}"
+        with self.assertRaisesRegex(self.launcher.Refused, "volume d’essai"):
+            self.invoke("setup", key=str(self.key))
+        self.exec.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

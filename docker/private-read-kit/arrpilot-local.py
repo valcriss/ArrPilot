@@ -1,0 +1,201 @@
+"""Start one explicit step of a verified private ArrPilot trial on Linux."""
+import argparse
+from hashlib import sha256
+import os
+from pathlib import Path
+import platform
+import re
+import stat
+import subprocess
+import sys
+
+KIT_FILES = ("docker-compose.yml", "private-read.compose.yaml", ".env.example",
+             "README.md", "REVISION", "arrpilot-local.py")
+ENV_KEYS = {"ARRPILOT_INSTALL_SERVER_IMAGE", "ARRPILOT_INSTALL_INIT_IMAGE",
+            "ARRPILOT_INSTALL_INTERNAL_PORT"}
+ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
+
+
+class Refused(Exception):
+    pass
+
+
+def regular_file(path, private=False):
+    mode = path.lstat().st_mode
+    if not stat.S_ISREG(mode) or (private and mode & 0o077):
+        raise Refused("Un fichier requis doit être régulier, sans lien et privé si nécessaire.")
+    return path
+
+
+def mount_path(value, private=True):
+    path = Path(value)
+    def valid(path):
+        return ":" not in path and all(ord(ch) >= 32 for ch in path)
+
+    if not path.is_absolute() or not valid(value):
+        raise Refused("Utilise un chemin absolu sans deux-points ni caractère de contrôle.")
+    resolved = str(regular_file(path, private=private).resolve(strict=True))
+    if not valid(resolved):
+        raise Refused("Le chemin résolu n’est pas utilisable comme montage Docker.")
+    return resolved
+
+
+def verified_revision(root):
+    checksums = []
+    for name in sorted(KIT_FILES):
+        data = regular_file(root / name).read_bytes()
+        checksums.append(f"{sha256(data).hexdigest()}  {name}\n")
+    actual = regular_file(root / "SHA256SUMS").read_text(encoding="ascii")
+    if actual != "".join(checksums):
+        raise Refused("Le kit ne correspond plus au manifeste vérifié.")
+    revision = (root / "REVISION").read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise Refused("La révision du kit est invalide.")
+    return revision
+
+
+def selected_images(root):
+    values = {}
+    config = regular_file(root / ".env")
+    for line in config.read_text(encoding="ascii").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep or key not in ENV_KEYS or key in values:
+            raise Refused("Le .env doit être une copie complétée du modèle, sans secret.")
+        values[key] = value
+    runtime = values.get("ARRPILOT_INSTALL_SERVER_IMAGE", "")
+    initializer = values.get("ARRPILOT_INSTALL_INIT_IMAGE", "")
+    port = values.get("ARRPILOT_INSTALL_INTERNAL_PORT", "8080")
+    for image in (runtime, initializer):
+        if not re.fullmatch(r"[a-z0-9][a-zA-Z0-9./_:@-]{1,253}", image) or not (
+            re.search(r"@sha256:[a-f0-9]{64}$", image) or
+            re.search(r":[a-zA-Z0-9_][a-zA-Z0-9_.-]*$", image.rsplit("/", 1)[-1])
+        ) or image.endswith(":latest"):
+            raise Refused("Indique les références exactes des deux images locales (pas latest).")
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+        raise Refused("Le port interne du .env est invalide.")
+    return config, runtime, initializer
+
+
+def launch(args, root):
+    architecture = ARCHITECTURES.get(platform.machine())
+    if sys.platform != "linux" or architecture is None:
+        raise Refused("Ce lanceur est réservé à Docker Engine sur Linux AMD64 ou ARM64.")
+    if not re.fullmatch(r"arrpilot-essai-[a-z0-9][a-z0-9-]{0,28}", args.project):
+        raise Refused("Choisis un nouveau projet nommé arrpilot-essai- suivi d’un identifiant.")
+    revision = verified_revision(root)
+    config, runtime, initializer = selected_images(root)
+    if args.step in ("totp", "setup", "read") and not args.key:
+        raise Refused("Indique le fichier privé de la clé avec --key.")
+    if args.step == "read" and not args.approvals:
+        raise Refused("Indique le fichier privé d’approbation avec --approvals.")
+    if (args.key and args.step not in ("totp", "setup", "read")) or (
+        (args.approvals or args.ca) and args.step != "read"
+    ):
+        raise Refused("Ces fichiers ne sont pas utilisés par cette étape.")
+    mounts = []
+    for source, target, var, private in (
+        (args.key, "/run/arrpilot-key", "ARRPILOT_ENCRYPTION_KEY_FILE", True),
+        (args.approvals, "/run/arrpilot-approvals.json", "ARRPILOT_PRIVATE_ARR_APPROVAL_FILE", True),
+        (args.ca, "/run/arrpilot-source-ca.pem", "NODE_EXTRA_CA_CERTS", False),
+    ):
+        if source:
+            mounts.extend(("--volume", f"{mount_path(source, private)}:{target}:ro",
+                           "--env", f"{var}={target}"))
+
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("COMPOSE_", "ARRPILOT_")) and k != "DOCKER_DEFAULT_PLATFORM"}
+
+    def inspect(*cmd):
+        return subprocess.run(
+            ["docker", *cmd], check=True, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=env, text=True, timeout=15,
+        ).stdout.strip()
+
+    endpoint = env.get("DOCKER_HOST")
+    context = env.get("DOCKER_CONTEXT")
+    if context or not endpoint:
+        endpoint = inspect("context", "inspect", context or inspect("context", "show"),
+                           "--format", "{{.Endpoints.docker.Host}}")
+    if not endpoint.startswith("unix:///"):
+        raise Refused("Le contexte Docker doit pointer vers un socket Unix local.")
+    engine = inspect("info", "--format", "{{.OSType}}/{{.Architecture}}")
+    if engine not in (f"linux/{platform.machine()}", f"linux/{architecture}"):
+        raise Refused("Le moteur Docker ne correspond pas à l’architecture Linux hôte.")
+    ids = []
+    for image, role in ((runtime, "server"), (initializer, "initializer")):
+        metadata = inspect(
+            "image", "inspect", "--format",
+            '{{.Id}} {{.Os}} {{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.arrpilot.kit.role"}}',
+            image,
+        ).split()
+        if len(metadata) != 5 or not re.fullmatch(r"sha256:[a-f0-9]{64}", metadata[0]) or (
+            metadata[1:] != ["linux", architecture, revision, role]
+        ):
+            raise Refused("Les images locales doivent correspondre à la révision, à l’architecture et aux rôles du kit.")
+        ids.append(metadata[0])
+    if ids[0] == ids[1]:
+        raise Refused("Les deux images locales doivent être distinctes.")
+
+    project = args.project
+    volume = project + "_installation-data"
+    containers = inspect("ps", "-aq" if args.step == "init" else "-q",
+                         "--filter", f"label=com.docker.compose.project={project}")
+    found = inspect("volume", "ls", "--filter", f"name=^{volume}$", "--format", "{{.Name}}")
+    if containers:
+        raise Refused("Arrête les conteneurs du projet avant de poursuivre.")
+    if args.step == "init" and found:
+        raise Refused("Ce volume existe déjà : choisis un nouveau nom pour l’initialisation.")
+    if args.step not in ("check", "init"):
+        if found != volume or inspect(
+            "volume", "inspect", "--format",
+            '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}} {{json .Options}}',
+            volume,
+        ) not in (f"local {project} installation-data null", f"local {project} installation-data {{}}"):
+            raise Refused("Le volume d’essai attendu n’est pas reconnu. Initialise d’abord un projet neuf.")
+
+    base = ["docker", "compose", "--project-directory", str(root), "--project-name", project,
+            "--env-file", str(config), "-f", str(root / "docker-compose.yml"),
+            "-f", str(root / "private-read.compose.yaml")]
+    if args.step == "check":
+        inspect(*base[1:], "--profile", "maintenance", "--profile", "operator",
+                "--profile", "private-web", "config", "--quiet")
+        print("Kit et images locales vérifiés. Aucun service lancé.")
+        return
+    if not sys.stdin.isatty():
+        raise Refused("Lance cette étape dans un terminal privé interactif.")
+    service, command = {
+        "init": ("first-run", []),
+        "token": ("operator", ["bootstrap-token"]),
+        "admin": ("operator", ["bootstrap-terminal"]),
+        "totp": ("operator", ["totp-terminal"]),
+        "setup": ("private-web", ["source-setup-serve"]),
+        "read": ("private-web", ["source-setup-serve"]),
+    }[args.step]
+    run = base + ["run", "--rm", "--no-deps", "--pull", "never"]
+    if service == "private-web":
+        run.extend(("--name", f"{project}-private-web"))
+    os.execvpe("docker", run + mounts + [service] + command, env)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("step", choices=("check", "init", "token", "admin", "totp", "setup", "read"))
+    parser.add_argument("--key")
+    parser.add_argument("--approvals")
+    parser.add_argument("--ca")
+    try:
+        launch(parser.parse_args(), Path(__file__).resolve().parent)
+    except Refused as error:
+        print(error, file=sys.stderr)
+        return 2
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        print("Impossible de vérifier le kit, les fichiers ou le moteur Docker local.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

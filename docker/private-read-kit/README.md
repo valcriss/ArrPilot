@@ -3,7 +3,8 @@
 Ce dossier ne contient ni images, ni clé, ni base. Il s’utilise avec deux
 images **déjà chargées**, de l’architecture du Docker Engine Linux local :
 le serveur et son initialiseur. Il ne demande ni dépôt, ni Node/pnpm, ni
-compilation, ni accès à un registre. Ce n’est pas une release. Docker
+compilation, ni accès à un registre. Le lanceur utilise Python 3 et le
+plugin Docker Compose sur l’hôte. Ce n’est pas une release. Docker
 Desktop Windows/macOS et les démons distants ne sont pas validés.
 
 ## Recevoir le kit et les images depuis un autre hôte Linux
@@ -64,19 +65,21 @@ docker image inspect --format '{{.Id}} {{.Architecture}} {{index .Config.Labels 
   RÉFÉRENCE_RUNTIME RÉFÉRENCE_INIT
 ```
 
-Choisis un nom de **nouveau** projet local qui n’a ni conteneur ni volume.
-Dans le terminal ci-dessous remplace `arrpilot-essai` si nécessaire et
-conserve le même nom. Ne réutilise pas un projet de production.
+Choisis un nom de **nouveau** projet local qui commence par
+`arrpilot-essai-`. Conserve ce nom d’une étape à l’autre :
 
 ```sh
-arr() {
-  docker compose -p arrpilot-essai --env-file .env \
-    -f docker-compose.yml -f private-read.compose.yaml "$@"
-}
-arr run --rm --no-deps --pull never first-run
-arr run --rm --no-deps --pull never operator bootstrap-token
-arr run --rm --no-deps --pull never operator bootstrap-terminal
+arr() { python3 ./arrpilot-local.py --project arrpilot-essai-local "$@"; }
+arr check
+arr init
+arr token
+arr admin
 ```
+
+Le contrôle vérifie les fichiers du kit, le moteur Linux et les deux
+images déjà chargées, sans démarrer de service. Il ne valide pas les
+sources. L’initialisation refuse un projet qui a déjà un volume ou un
+conteneur.
 
 Utilise un terminal privé, sans redirection ni enregistrement. Saisis
 le jeton, l’adresse et le mot de passe aux invites. Prépare ensuite
@@ -94,9 +97,7 @@ lisible par le groupe ou les autres utilisateurs pour contourner un souci
 de montage. Pour inscrire l’authentificateur :
 
 ```sh
-arr run --rm --no-deps --pull never \
-  --volume /chemin/prive/installation.key:/run/arrpilot-key:ro \
-  --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-key operator totp-terminal
+arr totp --key /chemin/prive/installation.key
 ```
 
 ## Enregistrer deux brouillons puis autoriser leur lecture
@@ -104,13 +105,7 @@ arr run --rm --no-deps --pull never \
 Le serveur ordinaire doit rester arrêté. Ouvre la session privée :
 
 ```sh
-private_web() {
-  arr run --rm --no-deps --pull never \
-    --volume /chemin/prive/installation.key:/run/arrpilot-key:ro \
-    --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-key \
-    "$@" private-web source-setup-serve
-}
-private_web
+arr setup --key /chemin/prive/installation.key
 ```
 
 Ouvre l’adresse `127.0.0.1` imprimée et connecte-toi avec un nouveau code
@@ -146,9 +141,8 @@ elle-même dans ce fichier. Exemple fictif d’une entrée :
 Relance en montant les approbations en lecture seule :
 
 ```sh
-private_web \
-  --volume /chemin/prive/arr-approvals.json:/run/arrpilot-approvals.json:ro \
-  --env ARRPILOT_PRIVATE_ARR_APPROVAL_FILE=/run/arrpilot-approvals.json
+arr read --key /chemin/prive/installation.key \
+  --approvals /chemin/prive/arr-approvals.json
 ```
 
 Si le démarrage refuse le fichier d’approbation, le terminal indique
@@ -157,10 +151,10 @@ ou si son contenu est invalide. Vérifie le montage, le mode 0600 et les
 champs à compléter selon le message. ArrPilot ne démarre pas la page
 dans ces cas et n’affiche ni le chemin ni le contenu du fichier.
 
-Si tes sources utilisent une autorité de test, ajoute deux options au
-même appel : le montage du certificat **public** de cette autorité en
-lecture seule et `--env NODE_EXTRA_CA_CERTS=/chemin/dans/le/conteneur.pem`.
-Ne désactive pas la validation TLS.
+Si tes sources utilisent une autorité de test, ajoute
+`--ca /chemin/ca-publique.pem` à la commande `arr read`. Le lanceur
+monte le certificat **public** en lecture seule. La validation TLS reste
+obligatoire.
 
 Ouvre la nouvelle adresse et reconnecte-toi avec un nouveau code. Dans
 chaque brouillon, clique sur **Lire la source approuvée**. Filtre les titres
@@ -206,12 +200,11 @@ new local Linux Docker Engine project. Run the first command blocks above
 to initialize the volume, register the first admin and enroll 2FA with a
 private key file readable by container UID 10001. Use a private terminal.
 
-With the normal server stopped, run `private_web`, open the printed
+With the normal server stopped, run `arr setup --key /absolute/key`, open the printed
 loopback address and save one Sonarr and one Radarr draft. This makes no
 Arr requests. Stop, prepare both exact approvals following the JSON
-example, and restart with the approval file read-only. Mount any public
-test CA certificate separately and set `NODE_EXTRA_CA_CERTS` to its
-container path. Sign in with a fresh code and choose **Lire la source
+example, and run `arr read --key /absolute/key --approvals /absolute/approvals.json`.
+The launcher mounts the key and approvals read-only. Use `--ca` for a public test CA. Sign in with a fresh code and choose **Lire la source
 approuvée** for each source. Browse pages of 20 and filter locally by title
 or year, monitoring and reported files. File information comes from the
 source; it neither checks the disk nor proves a series is complete.
@@ -222,5 +215,5 @@ Ctrl+C stops the UI and retains the data.
 
 This opt-in UI shares the local host network but listens only on
 loopback. There is no public port or MCP server. Use trusted images on a
-private machine. The archive contains only configuration and instructions,
+private machine. The archive contains configuration, instructions and the local launcher,
 not images or secrets; Docker Desktop is not validated.
