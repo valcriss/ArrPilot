@@ -7,6 +7,40 @@ compilation, ni accès à un registre. Le lanceur utilise Python 3 et le
 plugin Docker Compose sur l’hôte. Ce n’est pas une release. Docker
 Desktop Windows/macOS et les démons distants ne sont pas validés.
 
+## Construire les images d’essai sur Linux
+
+Si tu disposes du dépôt sur un hôte Linux AMD64 ou ARM64, place-toi
+sur la révision Git que tu veux essayer. Depuis le dépôt :
+
+```sh
+bash docker/build-private-read-images.sh
+revision=$(git rev-parse HEAD)
+python3 docker/build-private-read-kit.py private-read.zip --revision "$revision"
+```
+
+Le constructeur utilise exactement les fichiers suivis de cette
+révision. Il laisse les changements locaux et fichiers non suivis hors
+du contexte Docker. Il construit les deux images dans le moteur local et
+affiche les références à recopier dans le fichier `.env` du kit. Il
+refuse les références déjà présentes ; il ne publie rien et ne lance
+aucun conteneur. Le premier build peut télécharger les bases et les
+dépendances : c’est l’utilisation du kit, une fois les images chargées,
+qui ne nécessite pas de registre.
+
+Sur ce même hôte, relève l’empreinte au moment de la production et
+utilise-la pour extraire le kit dans un dossier neuf :
+
+```sh
+sha_zip=$(sha256sum < private-read.zip)
+sha_zip=$(printf '%s\n' "$sha_zip" | cut -d ' ' -f 1)
+python3 docker/build-private-read-kit.py private-read.zip \
+  --revision "$revision" --sha256 "$sha_zip" --extract-to essai-local
+cd essai-local
+```
+
+Pour un transfert, communique l’empreinte séparément et suis la section
+suivante.
+
 ## Recevoir le kit et les images depuis un autre hôte Linux
 
 Si les images sont déjà préchargées et vérifiées, passe à la section

@@ -118,18 +118,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Build local image on the native runner
-        run: |
-          revision=$(git rev-parse HEAD)
-          docker build --pull --platform "linux/${{ matrix.arch }}" --target runtime \
-            --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=server \
-            --tag arrpilot-local:smoke .
-      - name: Build separate offline initializer
-        run: |
-          revision=$(git rev-parse HEAD)
-          docker build --platform "linux/${{ matrix.arch }}" --target local-init \
-            --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=initializer \
-            --tag arrpilot-local:init .
+      - name: Build the private trial pair locally from the committed snapshot
+        run: bash docker/build-private-read-images.sh arrpilot-local:smoke arrpilot-local:init
       - name: Check first run, boot, shutdown and private setup
         run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
