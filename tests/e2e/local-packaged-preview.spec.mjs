@@ -194,7 +194,22 @@ test("the private setup saves disabled drafts after two factors and never reveal
               : {
                   state: "available",
                   kind: "radarr",
-                  library: { movies: [{ title: "Film du lot", year: 2026 }] },
+                  library: {
+                    movies: [
+                      {
+                        title: "Film du lot",
+                        year: 2026,
+                        hasFile: false,
+                        monitored: true,
+                      },
+                      {
+                        title: "Film signalé",
+                        year: 2026,
+                        hasFile: true,
+                        monitored: false,
+                      },
+                    ],
+                  },
                 },
         });
         return;
@@ -211,8 +226,15 @@ test("the private setup saves disabled drafts after two factors and never reveal
                     ...Array.from({ length: 20 }, (_, i) => ({
                       title: "Série " + i,
                       year: 2026,
+                      monitored: i === 0,
+                      ...(i === 0 ? { reportedEpisodeFiles: 2 } : {}),
                     })),
-                    { title: "L’Île perdue", year: 2024 },
+                    {
+                      title: "L’Île perdue",
+                      year: 2024,
+                      monitored: true,
+                      reportedEpisodeFiles: 0,
+                    },
                   ],
                 },
               }
@@ -233,6 +255,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
       titlesRead.getByText("Titres 1 à 20 sur 21 · Page 1 sur 2."),
     ).toBeVisible();
     await expect(titlesRead.getByText("L’Île perdue")).toHaveCount(0);
+    await expect(
+      titlesRead.getByText("Suivi · 2 fichiers d’épisodes signalés par Sonarr"),
+    ).toBeVisible();
+    await expect(
+      titlesRead
+        .getByText("Non suivi · Information sur les fichiers non fournie")
+        .first(),
+    ).toBeVisible();
     const previousPage = titlesRead.getByRole("button", {
       name: "Page précédente",
     });
@@ -256,6 +286,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(nextPage).toBeHidden();
     await yearFilter.selectOption("");
+    const monitoring = titlesRead.getByRole("combobox", {
+      name: "Suivi des titres lus",
+    });
+    const files = titlesRead.getByRole("combobox", {
+      name: "Fichiers des titres lus",
+    });
+    await monitoring.selectOption("monitored");
+    await expect(
+      titlesRead.getByText("Titres 1 à 2 sur 2 · Page 1 sur 1."),
+    ).toBeVisible();
+    await files.selectOption("none");
+    await expect(
+      titlesRead.getByText(
+        "Suivi · Aucun fichier d’épisode signalé par Sonarr",
+      ),
+    ).toBeVisible();
+    await files.selectOption("unknown");
+    await expect(
+      titlesRead.getByText("Aucun titre correspondant dans cette lecture."),
+    ).toBeVisible();
+    await monitoring.selectOption("");
+    await expect(
+      titlesRead.getByText("Titres 1 à 19 sur 19 · Page 1 sur 1."),
+    ).toBeVisible();
+    await files.selectOption("");
     const titleFilter = titlesRead.getByRole("searchbox", {
       name: "Filtrer les titres lus",
     });
@@ -294,6 +349,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
       seriesRow.getByText("Aucune approbation locale", { exact: false }),
     ).toBeVisible();
     await expect(movieRow.getByText("Film du lot (2026)")).toBeVisible();
+    await expect(
+      movieRow.getByText("Suivi · Aucun fichier signalé par Radarr"),
+    ).toBeVisible();
+    await expect(
+      movieRow.getByText("Non suivi · Fichier signalé par Radarr"),
+    ).toBeVisible();
+    await movieRow
+      .getByRole("combobox", { name: "Fichiers des titres lus" })
+      .selectOption("reported");
+    await expect(movieRow.getByText("Film du lot (2026)")).toHaveCount(0);
+    await expect(movieRow.getByText("Film signalé (2026)")).toBeVisible();
     await expect(seriesRow.getByText("Film du lot (2026)")).toHaveCount(0);
     expect(groupDrafts).toHaveLength(2);
     expect(new Set(groupDrafts).size).toBe(2);

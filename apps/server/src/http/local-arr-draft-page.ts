@@ -2915,6 +2915,21 @@ function attachPrivateRead(row, item, group) {
   const yearLabel = document.createElement("label");
   const yearFilter = document.createElement("select");
   yearLabel.append("Année des titres lus ", yearFilter);
+  const monitoringLabel = document.createElement("label");
+  const monitoringFilter = document.createElement("select");
+  monitoringFilter.add(new Option("Tous", ""));
+  monitoringFilter.add(new Option("Suivis", "monitored"));
+  monitoringFilter.add(new Option("Non suivis", "unmonitored"));
+  monitoringLabel.append("Suivi des titres lus ", monitoringFilter);
+  const filesLabel = document.createElement("label");
+  const filesFilter = document.createElement("select");
+  filesFilter.add(new Option("Tous", ""));
+  filesFilter.add(new Option("Fichier signalé", "reported"));
+  filesFilter.add(new Option("Aucun fichier signalé", "none"));
+  filesFilter.add(new Option("Information non fournie", "unknown"));
+  filesLabel.append("Fichiers des titres lus ", filesFilter);
+  const note = document.createElement("p");
+  note.textContent = "États signalés par la source. ArrPilot ne vérifie pas les fichiers sur le disque.";
   const count = document.createElement("p");
   count.setAttribute("role", "status");
   const results = document.createElement("ul");
@@ -2926,7 +2941,7 @@ function attachPrivateRead(row, item, group) {
   previous.textContent = "Page précédente";
   next.textContent = "Page suivante";
   nav.append(previous, next);
-  panel.append(label, yearLabel, count, results, nav);
+  panel.append(label, yearLabel, monitoringLabel, filesLabel, note, count, results, nav);
   const pageSize = 20;
   let page = 0;
   let entries = [];
@@ -2941,11 +2956,32 @@ function attachPrivateRead(row, item, group) {
       yearFilter.add(new Option(year === 0 ? "Année inconnue" : String(year), String(year)));
     }
   }
+  function reportedFiles(entry) {
+    if (item.kind === "radarr") return entry.hasFile === true ? "reported" : entry.hasFile === false ? "none" : "unknown";
+    if (!Number.isSafeInteger(entry.reportedEpisodeFiles) || entry.reportedEpisodeFiles < 0) return "unknown";
+    return entry.reportedEpisodeFiles === 0 ? "none" : "reported";
+  }
+  function reportedMonitoring(entry) {
+    return entry.monitored === true ? "monitored" : entry.monitored === false ? "unmonitored" : "unknown";
+  }
+  function fileText(entry) {
+    const status = reportedFiles(entry);
+    if (status === "unknown") return "Information sur les fichiers non fournie";
+    if (item.kind === "radarr") return status === "reported" ? "Fichier signalé par Radarr" : "Aucun fichier signalé par Radarr";
+    if (status === "none") return "Aucun fichier d’épisode signalé par Sonarr";
+    const count = entry.reportedEpisodeFiles;
+    return count + (count === 1 ? " fichier d’épisode signalé" : " fichiers d’épisodes signalés") + " par Sonarr";
+  }
   function renderEntries() {
     const query = fold(filter.value.trim());
     const year = yearFilter.value;
+    const monitoring = monitoringFilter.value;
+    const files = filesFilter.value;
     const matches = entries.filter((entry) =>
-      (year === "" || String(entry.year) === year) && fold(entry.title).includes(query)
+      (year === "" || String(entry.year) === year) &&
+      (monitoring === "" || reportedMonitoring(entry) === monitoring) &&
+      (files === "" || reportedFiles(entry) === files) &&
+      fold(entry.title).includes(query)
     );
     const pages = Math.ceil(matches.length / pageSize);
     const start = page * pageSize;
@@ -2960,7 +2996,12 @@ function attachPrivateRead(row, item, group) {
     next.disabled = page + 1 >= pages;
     for (const entry of matches.slice(start, end)) {
       const result = document.createElement("li");
-      result.textContent = entry.year === 0 ? entry.title : entry.title + " (" + entry.year + ")";
+      const title = document.createElement("span");
+      title.textContent = entry.year === 0 ? entry.title : entry.title + " (" + entry.year + ")";
+      const detail = document.createElement("small");
+      const monitoring = { monitored: "Suivi", unmonitored: "Non suivi", unknown: "Suivi non renseigné" };
+      detail.textContent = monitoring[reportedMonitoring(entry)] + " · " + fileText(entry);
+      result.append(title, document.createElement("br"), detail);
       results.append(result);
     }
   }
@@ -2970,6 +3011,8 @@ function attachPrivateRead(row, item, group) {
   }
   filter.addEventListener("input", applyFilters);
   yearFilter.addEventListener("change", applyFilters);
+  monitoringFilter.addEventListener("change", applyFilters);
+  filesFilter.addEventListener("change", applyFilters);
   previous.addEventListener("click", () => { if (!previous.disabled) { page--; renderEntries(); } });
   next.addEventListener("click", () => { if (!next.disabled) { page++; renderEntries(); } });
   function sync() {
@@ -2982,6 +3025,7 @@ function attachPrivateRead(row, item, group) {
     group?.sync();
     panel.hidden = true;
     filter.value = "";
+    monitoringFilter.value = filesFilter.value = "";
     entries = [];
     page = 0;
     resetYears();

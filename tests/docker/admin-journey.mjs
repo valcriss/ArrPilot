@@ -899,7 +899,9 @@ async function privateDockerWeb(stage) {
             kind === "sonarr" ? "Le Phare en carton" : "L’Île en papier",
           );
           assert.equal(entries[0].year, 2024);
+          assert.equal(entries[0].monitored, true);
           if (kind === "radarr") assert.equal(entries[0].hasFile, false);
+          else assert.equal(entries[0].reportedEpisodeFiles, 0);
         } else {
           assert.equal(entries.length, 21);
           const titlePrefix =
@@ -907,6 +909,16 @@ async function privateDockerWeb(stage) {
           assert.equal(entries[0].title, titlePrefix + "1");
           assert.equal(entries[20].title, titlePrefix + "21");
           assert.equal(entries[20].year, 0);
+          assert.equal(entries[0].monitored, true);
+          assert.equal(entries[20].monitored, false);
+          if (kind === "radarr") {
+            assert.equal(entries[0].hasFile, true);
+            assert.equal(entries[20].hasFile, false);
+          } else {
+            assert.equal(entries[0].reportedEpisodeFiles, 2);
+            assert.equal(entries[1].reportedEpisodeFiles, undefined);
+            assert.equal(entries[20].reportedEpisodeFiles, 0);
+          }
         }
       }
     }
