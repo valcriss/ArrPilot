@@ -115,7 +115,10 @@ Ne désactive pas la validation TLS.
 
 Ouvre la nouvelle adresse et reconnecte-toi avec un nouveau code. Dans
 chaque brouillon, clique sur **Lire la source approuvée**. Filtre les titres
-déjà lus par leur nom, sans rappeler la source. Un catalogue
+déjà lus par leur nom, sans rappeler la source. Pour les lire en une
+fois, sélectionne les deux brouillons et clique sur **Lire les deux
+sources sélectionnées**. La sélection seule ne lance rien et chaque
+brouillon garde sa propre approbation et son propre résultat. Un catalogue
 vide n’est pas un échec. Si une source est refusée ou indisponible,
 vérifie son adresse, son certificat et son approbation sans élargir les
 droits. Ctrl+C ferme la page et libère la base sans supprimer les données.

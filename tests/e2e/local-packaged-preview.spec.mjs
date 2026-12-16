@@ -152,10 +152,29 @@ test("the private setup saves disabled drafts after two factors and never reveal
       });
     });
     let calls = 0;
+    let groupRead = false;
+    const groupDrafts = [];
+    let sonarrId;
     await page.route("**/instance-drafts/private-read", async (route) => {
       calls++;
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      const { draftId } = route.request().postDataJSON();
+      if (groupRead) {
+        groupDrafts.push(draftId);
+        await route.fulfill({
+          json:
+            draftId === sonarrId
+              ? { state: "not-approved" }
+              : {
+                  state: "available",
+                  kind: "radarr",
+                  library: { movies: [{ title: "Film du lot", year: 2026 }] },
+                },
+        });
+        return;
+      }
+      sonarrId = draftId;
       await route.fulfill({
         json:
           calls === 1
@@ -206,6 +225,33 @@ test("the private setup saves disabled drafts after two factors and never reveal
       seriesRow.getByText("Aucun ancien catalogue affiché.", { exact: false }),
     ).toBeVisible();
     expect(calls).toBe(2);
+
+    groupRead = true;
+    const groupRegion = page.getByRole("region", {
+      name: "Lecture groupée de deux sources",
+    });
+    const readBoth = groupRegion.getByRole("button", {
+      name: "Lire les deux sources sélectionnées",
+    });
+    await expect(readBoth).toBeDisabled();
+    await seriesRow.getByRole("checkbox").check();
+    await expect(readBoth).toBeDisabled();
+    await movieRow.getByRole("checkbox").check();
+    expect(calls).toBe(2);
+    await readBoth.click();
+    await expect(
+      groupRegion.getByText("Lecture terminée.", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      seriesRow.getByText("Aucune approbation locale", { exact: false }),
+    ).toBeVisible();
+    await expect(movieRow.getByText("Film du lot (2026)")).toBeVisible();
+    await expect(seriesRow.getByText("Film du lot (2026)")).toHaveCount(0);
+    expect(groupDrafts).toHaveLength(2);
+    expect(new Set(groupDrafts).size).toBe(2);
+    expect(groupDrafts).toContain(sonarrId);
+    expect(calls).toBe(4);
+
     await page.unroute("**/api/v1/demo/instance-drafts");
     await page.unroute("**/instance-drafts/private-read");
     const secondSonarr = "arr-16109fc1-0dd8-4451-b5af-6a83633d520e";

@@ -256,8 +256,10 @@ vérifier les points suivants sur **le même** essai :
    hors du kit. Créer deux brouillons et vérifier l’absence de requête
    aux sources de recette avant l’approbation explicite.
 4. Redémarrer avec les deux approbations, se reconnecter avec un nouveau
-   code 2FA, puis lire Sonarr et Radarr. Filtrer un titre revu dans la
-   liste sans nouvelle requête. Vérifier qu’une panne d’une source ne
+   code 2FA, puis sélectionner Sonarr et Radarr pour la lecture groupée.
+   Vérifier qu’aucune lecture ne démarre tant que le bouton n’est pas
+   activé. Filtrer un titre revu dans la liste sans nouvelle requête.
+   Vérifier qu’une panne d’une source ne
    masque pas l’autre et ne laisse pas un catalogue ancien affiché.
 5. Arrêter la session. Vérifier que le navigateur ne peut plus atteindre
    l’interface et qu’aucune requête d’écriture ou de téléchargement n’a
