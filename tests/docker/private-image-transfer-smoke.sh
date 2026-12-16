@@ -25,16 +25,30 @@ suffix=$(basename -- "$scratch" | tr -cd 'A-Za-z0-9')
 test -n "$suffix"
 unit="arrpilot-receiver-$suffix"
 started=no
+finished=no
 cleanup() {
-  local status=$?
+  local status=$? mount_status=0
   trap - EXIT
   if [[ "$started" == yes ]]; then
     if [[ "$status" != 0 ]]; then
       sudo -n journalctl -u "$unit.service" --no-pager -n 40 >&2 || true
     fi
     sudo -n systemctl stop "$unit.service" || exit 1
+    # Docker can leave the default namespace bind-mounted after shutdown.
+    # Touch only the exact path under this receiver's disposable exec root.
+    if sudo -n test -e "$scratch/exec/netns/default"; then
+      sudo -n mountpoint -q --nofollow -- "$scratch/exec/netns/default" || mount_status=$?
+      case "$mount_status" in
+        0) sudo -n umount -- "$scratch/exec/netns/default" || exit 1 ;;
+        32) ;;
+        *) exit 1 ;;
+      esac
+    fi
   fi
-  sudo -n rm -rf -- "$scratch" || status=1
+  sudo -n rm -rf --one-file-system -- "$scratch" || status=1
+  if [[ "$status" == 0 && "$finished" == yes ]]; then
+    echo "A distinct empty Docker Engine loaded the pair, ran the extracted private read journey, and retained no test containers or volumes."
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -105,4 +119,4 @@ echo "The native CI receiver loaded the verified private image pair from the tra
 bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
-echo "A distinct empty Docker Engine loaded the pair, ran the extracted private read journey, and retained no test containers or volumes."
+finished=yes
