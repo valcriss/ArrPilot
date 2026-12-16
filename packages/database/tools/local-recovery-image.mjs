@@ -86,6 +86,8 @@ const verifyRollback =
   args.length === 2 &&
   args[0] === "--verify-rollback" &&
   /^\d{14}_[a-z0-9_]{1,80}$/.test(args[1]);
+const acceptsEpisodeHypotheses =
+  mode === "rehearse-monitoring-rule" && args.length >= 3 && args.length <= 23;
 const arity = new Map([
   ["upgrade-readiness", 0],
   ["review-monitoring-rule", 1],
@@ -145,6 +147,7 @@ async function run() {
         args[0],
         args[1],
         args[2],
+        args.slice(3),
       );
       if (report.state === "not-found") process.exitCode = 4;
       return JSON.stringify(report);
@@ -372,9 +375,13 @@ if (
       : "RECOVERY_UNSUPPORTED_KIT_COMMAND",
   );
   process.exitCode = 2;
-} else if (arity.get(mode) !== args.length && !verifyRollback) {
+} else if (
+  arity.get(mode) !== args.length &&
+  !verifyRollback &&
+  !acceptsEpisodeHypotheses
+) {
   console.error(
-    "Expected review-monitoring-rule <rule ID>, rehearse-monitoring-rule <rule ID> <UTC instant> <monitored|unmonitored|unknown>, upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, daily-backup-rehearsal <UTC instant> <IANA timezone>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, rehearse-monitoring-rule <rule ID> <UTC instant> <monitored|unmonitored|unknown> [<season>:<episode>=<hypothesis> ...], upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, daily-backup-rehearsal <UTC instant> <IANA timezone>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
   );
   process.exitCode = 2;
 } else {

@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 function readIntent(file, ruleId) {
   const db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
   try {
-    db.exec("PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 500");
-    return db
+    db.exec("PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 500; BEGIN");
+    const row = db
       .prepare(
         `
         SELECT r.status, r.suspension_reason, r.due_at_ms, r.creator_id,
@@ -21,6 +21,19 @@ function readIntent(file, ruleId) {
       `,
       )
       .get(ruleId);
+    if (!row) return null;
+    const condition = db
+      .prepare(
+        "SELECT mode FROM monitoring_rule_episode_conditions WHERE rule_id = ?",
+      )
+      .get(ruleId);
+    if (!condition) return row;
+    const positions = db
+      .prepare(
+        "SELECT season, episode FROM monitoring_rule_episode_positions WHERE rule_id = ? ORDER BY ordinal LIMIT 21",
+      )
+      .all(ruleId);
+    return { ...row, condition: { ...condition, positions } };
   } finally {
     db.close();
   }
@@ -39,7 +52,48 @@ function localDecision(row, nowMs) {
     return "write-access-not-recorded";
   if (row.is_enabled !== 1 || !["sonarr", "radarr"].includes(row.kind))
     return "source-unavailable";
+  if (
+    row.condition &&
+    (row.kind !== "sonarr" ||
+      !["files-present", "profile-cutoff"].includes(row.condition.mode) ||
+      row.condition.positions.length < 1 ||
+      row.condition.positions.length > 20)
+  )
+    return "condition-invalid";
   return null;
+}
+
+function conditionDecision(condition, episodes) {
+  if (
+    !Array.isArray(episodes) ||
+    episodes.length !== condition.positions.length
+  )
+    return "condition-unverified";
+
+  const selected = new Set(
+    condition.positions.map(({ season, episode }) => `${season}:${episode}`),
+  );
+  let missing = false;
+  let belowCutoff = false;
+  let unknownQuality = false;
+  for (const row of episodes) {
+    if (
+      !Number.isInteger(row?.season) ||
+      !Number.isInteger(row?.episode) ||
+      !selected.delete(`${row.season}:${row.episode}`) ||
+      !["missing", "present", "below-cutoff", "at-cutoff"].includes(row.state)
+    )
+      return "condition-unverified";
+    missing ||= row.state === "missing";
+    belowCutoff ||= row.state === "below-cutoff";
+    unknownQuality ||= row.state === "present";
+  }
+  if (missing) return "waiting-for-files";
+  if (condition.mode === "profile-cutoff") {
+    if (unknownQuality) return "condition-unverified";
+    if (belowCutoff) return "waiting-for-quality";
+  }
+  return "condition-matches-at-review";
 }
 
 /**
@@ -79,6 +133,7 @@ export async function rehearseMonitoringRule(
   });
 
   let observed;
+  let evaluated;
   try {
     const evidence = await observeFixture(target);
     if (
@@ -86,8 +141,11 @@ export async function rehearseMonitoringRule(
       evidence?.itemRef === target.itemRef &&
       evidence?.kind === target.kind &&
       typeof evidence?.monitored === "boolean"
-    )
+    ) {
+      if (first.condition)
+        evaluated = conditionDecision(first.condition, evidence.episodes);
       observed = evidence.monitored;
+    }
   } catch {
     // Fixture failure and missing evidence never count as a matching observation.
   }
@@ -101,5 +159,5 @@ export async function rehearseMonitoringRule(
     return result("external-conflict");
   if (latest.initial_monitored === latest.desired_monitored)
     return result("no-change");
-  return result("matches-at-review");
+  return result(evaluated ?? "matches-at-review");
 }

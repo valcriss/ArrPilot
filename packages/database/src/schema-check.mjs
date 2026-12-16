@@ -268,6 +268,20 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id, rule_id, observed_at_ms, reason FROM monitoring_rule_suspension_events LIMIT 0",
     );
+    requireSchema(
+      table.get("monitoring_rule_episode_conditions"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
+      table.get("monitoring_rule_episode_positions"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT rule_id, mode FROM monitoring_rule_episode_conditions LIMIT 0",
+    );
+    db.prepare(
+      "SELECT rule_id, ordinal, season, episode FROM monitoring_rule_episode_positions LIMIT 0",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

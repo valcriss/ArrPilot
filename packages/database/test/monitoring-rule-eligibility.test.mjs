@@ -159,3 +159,89 @@ test("the maintenance wrapper labels assumptions and refuses an active lease", a
     }),
   );
 });
+
+test("uses exactly persisted Sonarr positions after reopening, with no change to the DB", async (t) => {
+  const { file, write } = await setup(t);
+  const { rehearseLocalMonitoringRule } =
+    await import("../src/local-monitoring-rule-review.mjs");
+  write(`
+    UPDATE arr_instances SET kind = 'sonarr' WHERE id = 'source';
+    INSERT INTO monitoring_rule_episode_conditions VALUES ('rule','profile-cutoff');
+    INSERT INTO monitoring_rule_episode_positions VALUES ('rule',1,1,2), ('rule',2,1,4);
+  `);
+  assert.throws(() =>
+    write(
+      "INSERT INTO monitoring_rule_episode_positions VALUES ('rule',3,1,2)",
+    ),
+  );
+  assert.throws(() =>
+    write(
+      "INSERT INTO monitoring_rule_episode_positions VALUES ('rule',21,1,8)",
+    ),
+  );
+  const before = await readFile(file);
+  const inspect = (...args) =>
+    rehearseLocalMonitoringRule(
+      file,
+      "rule",
+      "1970-01-01T00:00:01Z",
+      "unmonitored",
+      args,
+    );
+  for (const [arguments_, state] of [
+    [[], "condition-unverified"],
+    [["1:2=missing"], "condition-unverified"],
+    [["1:2=at-cutoff", "1:3=at-cutoff"], "condition-unverified"],
+    [["1:2=at-cutoff", "1:4=present"], "condition-unverified"],
+    [["1:2=at-cutoff", "1:4=missing"], "waiting-for-files"],
+    [["1:2=at-cutoff", "1:4=below-cutoff"], "waiting-for-quality"],
+    [["1:4=at-cutoff", "1:2=at-cutoff"], "condition-matches-at-review"],
+    [["1:2=at-cutoff", "1:4=at-cutoff"], "condition-matches-at-review"],
+  ]) {
+    const result = await inspect(...arguments_);
+    assert.equal(result.state, state);
+    assert.equal(result.externalState, "not-checked");
+    assert.equal(result.execution, "not-attempted");
+  }
+  for (const invalid of [
+    ["1:2=present", "1:2=missing"],
+    ["1:0=present"],
+    ["1:4=live"],
+    ["01:2=present"],
+  ]) {
+    await assert.rejects(inspect(...invalid), {
+      code: "RECOVERY_MONITORING_SCENARIO",
+    });
+  }
+  assert.deepEqual(await readFile(file), before);
+  write("UPDATE monitoring_rule_episode_conditions SET mode = 'files-present'");
+  assert.equal(
+    (await inspect("1:2=present", "1:4=present")).state,
+    "condition-matches-at-review",
+  );
+  write("DELETE FROM monitoring_rule_episode_positions");
+  assert.equal((await inspect()).state, "condition-invalid");
+});
+
+test("discards condition evidence if an exact position changes during evaluation", async (t) => {
+  const { file, write } = await setup(t);
+  write(`
+    UPDATE arr_instances SET kind = 'sonarr';
+    INSERT INTO monitoring_rule_episode_conditions VALUES ('rule','files-present');
+    INSERT INTO monitoring_rule_episode_positions VALUES ('rule',1,0,2);
+  `);
+  const result = await rehearseMonitoringRule(file, "rule", 1000, (target) => {
+    write("UPDATE monitoring_rule_episode_positions SET episode = 3");
+    return {
+      ...target,
+      monitored: false,
+      episodes: [{ season: 0, episode: 2, state: "present" }],
+    };
+  });
+  assert.equal(result.state, "intent-changed");
+  write("UPDATE arr_instances SET kind = 'radarr'");
+  const notSonarr = await rehearseMonitoringRule(file, "rule", 1000, () => {
+    assert.fail("non-Sonarr conditions do not obtain fixture evidence");
+  });
+  assert.equal(notSonarr.state, "condition-invalid");
+});

@@ -707,6 +707,26 @@ test "$(rehearse_monitoring_rule "$restore_project" fixture-dated-rule "$scenari
 future=$(rehearse_monitoring_rule "$source_project" fixture-dated-rule 1970-01-01T00:00:01Z unknown)
 test "$future" = '{"state":"not-due","mode":"rehearsal","execution":"not-attempted","scenarioAt":"1970-01-01T00:00:01.000Z","assumedState":"unknown","externalState":"not-checked"}'
 expect_rejected RECOVERY_MONITORING_SCENARIO rehearse_monitoring_rule "$restore_project" fixture-dated-rule "$scenario_at" live
+condition_state() {
+  local expected=$1
+  shift
+  local report
+  report=$(rehearse_monitoring_rule "$source_project" fixture-dated-rule "$scenario_at" unmonitored "$@")
+  node -e '
+    const assert = require("node:assert/strict");
+    const report = JSON.parse(process.argv[1]);
+    assert.equal(report.state, process.argv[2]);
+    assert.equal(report.externalState, "not-checked");
+    assert.equal(report.execution, "not-attempted");
+  ' "$report" "$expected"
+}
+condition_state condition-unverified 1:2=at-cutoff 1:3=at-cutoff
+condition_state waiting-for-files 1:2=at-cutoff 1:4=missing
+condition_state waiting-for-quality 1:2=at-cutoff 1:4=below-cutoff
+condition_state condition-matches-at-review 1:4=at-cutoff 1:2=at-cutoff
+condition_state condition-matches-at-review 1:2=at-cutoff 1:4=at-cutoff
+test "$(rehearse_monitoring_rule "$restore_project" fixture-dated-rule "$scenario_at" unmonitored 1:2=at-cutoff 1:4=at-cutoff)" = "$correctly_blocked"
+echo "Offline episode condition matched only persisted positions and never resumed the restored rule."
 test "$(source_database_fingerprint "$restore_project")" = "$review_before"
 test "$(source_database_fingerprint)" = "$source_before"
 echo "Offline monitoring rehearsal kept a restored rule suspended and an original future rule unchanged after reopening."

@@ -78,6 +78,11 @@ async function seedRecovery() {
     db.prepare(
       "INSERT INTO monitoring_rule_intents VALUES ('fixture-dated-rule', ?, 'fixture-sonarr', 501, 0, 1, 2000, 'scheduled', NULL)",
     ).run(admin);
+    db.exec(`
+      INSERT INTO monitoring_rule_episode_conditions VALUES ('fixture-dated-rule', 'profile-cutoff');
+      INSERT INTO monitoring_rule_episode_positions VALUES
+        ('fixture-dated-rule', 1, 1, 2), ('fixture-dated-rule', 2, 1, 4);
+    `);
     db.prepare(
       "INSERT INTO arr_instances VALUES ('fixture-draft', 'radarr', 'Fictitious Radarr draft', 0)",
     ).run();
@@ -176,6 +181,22 @@ async function verifyRecovery() {
       .get();
     assert.equal(rule?.status, retained ? "scheduled" : "suspended");
     assert.equal(rule?.suspension_reason, retained ? null : "restored");
+    const positions = db
+      .prepare(
+        `
+      SELECT c.mode, p.season, p.episode FROM monitoring_rule_episode_conditions c
+      JOIN monitoring_rule_episode_positions p ON p.rule_id = c.rule_id
+      WHERE c.rule_id = 'fixture-dated-rule' ORDER BY p.ordinal
+    `,
+      )
+      .all();
+    assert.deepEqual(
+      positions.map((entry) => [entry.mode, entry.season, entry.episode]),
+      [
+        ["profile-cutoff", 1, 2],
+        ["profile-cutoff", 1, 4],
+      ],
+    );
     assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
   } finally {
     db.close();
