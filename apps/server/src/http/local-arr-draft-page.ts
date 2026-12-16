@@ -688,6 +688,8 @@ const form = document.querySelector("form");
 const summary = document.querySelector("#summary");
 const status = document.querySelector("#status");
 const rows = document.querySelector("#draft-rows");
+const privateReadGroupHost = document.createElement("div");
+rows.before(privateReadGroupHost);
 const batchHost = document.querySelector("#fixture-addition-batch");
 let additionBatch;
 let disposableTitleBatch;
@@ -2872,7 +2874,7 @@ function appendDraftNextStep(row, item, capabilities) {
   row.append(next);
   return item.baseUrl && item.hasApiKey && item.demoDefaults ? next : null;
 }
-function attachPrivateRead(row, item) {
+function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Lire la source approuvée";
@@ -2893,6 +2895,7 @@ function attachPrivateRead(row, item) {
   const results = document.createElement("ul");
   panel.append(label, count, results);
   let entries = [];
+  let busy = false;
   function fold(value) {
     return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
   }
@@ -2911,9 +2914,14 @@ function attachPrivateRead(row, item) {
     }
   }
   filter.addEventListener("input", renderEntries);
-  button.addEventListener("click", async () => {
-    if (button.disabled || !csrf) return;
-    button.disabled = true;
+  function sync() {
+    button.disabled = busy || (group?.running() ?? false);
+  }
+  async function read() {
+    if (!row.isConnected || busy || !csrf) return;
+    busy = true;
+    sync();
+    group?.sync();
     panel.hidden = true;
     filter.value = "";
     entries = [];
@@ -2948,10 +2956,68 @@ function attachPrivateRead(row, item) {
     } catch {
       output.textContent = "Lecture privée indisponible.";
     } finally {
-      button.disabled = false;
+      busy = false;
+      sync();
+      group?.sync();
+    }
+  }
+  button.addEventListener("click", () => { if (!button.disabled) void read(); });
+  group?.add(row, item, { read, sync, busy: () => busy });
+  row.append(button, output, panel);
+}
+function makePrivateReadGroup() {
+  const section = document.createElement("section");
+  section.setAttribute("aria-label", "Lecture groupée de deux sources");
+  const hint = document.createElement("p");
+  hint.textContent = "Sélectionne deux brouillons. Leur approbation est vérifiée séparément.";
+  const go = document.createElement("button");
+  go.type = "button";
+  go.textContent = "Lire les deux sources sélectionnées";
+  go.disabled = true;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  section.append(hint, go, status);
+  const items = [];
+  let running = false;
+  function selected() {
+    return items.filter(({ check }) => check.checked);
+  }
+  function sync() {
+    const current = selected();
+    go.disabled = running || current.length !== 2 || current.some(({ control }) => control.busy());
+    for (const { check, control } of items) {
+      check.disabled = running || (!check.checked && current.length >= 2);
+      control.sync();
+    }
+  }
+  go.addEventListener("click", async () => {
+    if (go.disabled || !section.isConnected) return;
+    const current = selected();
+    if (current.length !== 2) return;
+    running = true;
+    sync();
+    status.textContent = "Lecture des deux sources en cours…";
+    try {
+      await Promise.all(current.map(({ control }) => control.read()));
+      if (section.isConnected) status.textContent = "Lecture terminée. Consulte le résultat sous chaque source.";
+    } finally {
+      running = false;
+      sync();
     }
   });
-  row.append(button, output, panel);
+  return {
+    section, sync, running: () => running,
+    add(row, item, control) {
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.setAttribute("aria-label", "Sélectionner pour la lecture groupée : " + item.name);
+      label.append(check, " Inclure dans la lecture groupée");
+      check.addEventListener("change", () => { status.textContent = ""; sync(); });
+      items.push({ check, control });
+      row.append(label);
+    },
+  };
 }
 async function load() {
   additionBatch?.invalidate();
@@ -2971,6 +3037,12 @@ async function load() {
   else if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
   updateTargets();
   rows.replaceChildren();
+  privateReadGroupHost.replaceChildren();
+  const privateReadGroup = payload.privateReadAvailable &&
+    payload.items.filter((item) => item.baseUrl && item.hasApiKey).length >= 2
+      ? makePrivateReadGroup()
+      : null;
+  if (privateReadGroup) privateReadGroupHost.append(privateReadGroup.section);
   for (const item of payload.items) {
     const row = document.createElement("li");
     const kind = item.kind === "sonarr" ? "Sonarr" : "Radarr";
@@ -3022,7 +3094,7 @@ async function load() {
       guide.addEventListener("click", () => selectGuide(item.id));
       row.append(guide);
     }
-    if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) attachPrivateRead(row, item);
+    if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) attachPrivateRead(row, item, privateReadGroup);
     if (payload.privateAdditionAvailable && item.baseUrl && item.hasApiKey)
       attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item, payload.disposableTitleDiscoveryAvailable, payload.filmRehearsalAvailable === true);
     if (payload.canRename) attachDraftEdit(row, item);
@@ -3030,6 +3102,7 @@ async function load() {
     if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);
     rows.append(row);
   }
+  privateReadGroup?.sync();
   accessSection.hidden = !payload.fixtureObserverAccessAvailable;
   if (!accessSection.hidden) {
     await loadAccess().catch(() => {
