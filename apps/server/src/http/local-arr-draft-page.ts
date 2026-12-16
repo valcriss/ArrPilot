@@ -2874,6 +2874,28 @@ function appendDraftNextStep(row, item, capabilities) {
   row.append(next);
   return item.baseUrl && item.hasApiKey && item.demoDefaults ? next : null;
 }
+function attachApprovalStarter(row, item) {
+  const section = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Préparer l’approbation locale";
+  const hint = document.createElement("p");
+  hint.textContent = "Modèle incomplet. Vérifie indépendamment l’adresse privée et calcule l’empreinte de la clé hors de cette page. Ne saisis pas la clé ici. Afficher ce modèle n’approuve pas la source et ne la contacte pas.";
+  const label = document.createElement("label");
+  const snippet = document.createElement("textarea");
+  snippet.readOnly = true;
+  snippet.rows = 7;
+  snippet.spellcheck = false;
+  snippet.setAttribute("aria-label", "Objet d’approbation à compléter : " + item.name);
+  snippet.value = JSON.stringify({
+    draftId: item.id,
+    baseUrl: item.baseUrl,
+    address: "",
+    keySha256: "",
+  }, null, 2);
+  label.append("Objet à copier dans la liste sources du fichier privé", snippet);
+  section.append(summary, hint, label);
+  row.append(section);
+}
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -3057,6 +3079,7 @@ async function load() {
       code.textContent = item.id;
       identifier.append("Identifiant du brouillon : ", code);
       row.append(identifier);
+      if (item.baseUrl && item.hasApiKey) attachApprovalStarter(row, item);
     }
     const nextVerification = appendDraftNextStep(row, item, payload);
     if (item.id === payload.fixtureDraftPreviewId) {
