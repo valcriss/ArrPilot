@@ -2896,16 +2896,10 @@ function attachApprovalStarter(row, item) {
   section.append(summary, hint, label);
   row.append(section);
 }
-function attachPrivateRead(row, item, group) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = "Lire la source approuvée";
-  button.setAttribute("aria-label", "Lire la source approuvée : " + item.name);
-  const output = document.createElement("p");
-  output.setAttribute("role", "status");
+function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   const panel = document.createElement("section");
   panel.hidden = true;
-  panel.setAttribute("aria-label", "Titres lus : " + item.name);
+  panel.setAttribute("aria-label", panelName);
   const label = document.createElement("label");
   const filter = document.createElement("input");
   filter.type = "search";
@@ -2930,22 +2924,26 @@ function attachPrivateRead(row, item, group) {
   filesLabel.append("Fichiers des titres lus ", filesFilter);
   const note = document.createElement("p");
   note.textContent = "États signalés par la source. ArrPilot ne vérifie pas les fichiers sur le disque.";
+  const sourceLabel = document.createElement("label");
+  const sourceFilter = document.createElement("select");
+  sourceLabel.append("Source des titres lus ", sourceFilter);
   const count = document.createElement("p");
   count.setAttribute("role", "status");
   const results = document.createElement("ul");
   const nav = document.createElement("nav");
-  nav.setAttribute("aria-label", "Pages des titres lus : " + item.name);
+  nav.setAttribute("aria-label", pagesName);
   const previous = document.createElement("button");
   const next = document.createElement("button");
   previous.type = next.type = "button";
   previous.textContent = "Page précédente";
   next.textContent = "Page suivante";
   nav.append(previous, next);
-  panel.append(label, yearLabel, monitoringLabel, filesLabel, note, count, results, nav);
+  panel.append(label, yearLabel, monitoringLabel, filesLabel);
+  if (grouped) panel.append(sourceLabel);
+  panel.append(note, count, results, nav);
   const pageSize = 20;
   let page = 0;
   let entries = [];
-  let busy = false;
   function fold(value) {
     return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
   }
@@ -2957,7 +2955,7 @@ function attachPrivateRead(row, item, group) {
     }
   }
   function reportedFiles(entry) {
-    if (item.kind === "radarr") return entry.hasFile === true ? "reported" : entry.hasFile === false ? "none" : "unknown";
+    if (entry.kind === "radarr") return entry.hasFile === true ? "reported" : entry.hasFile === false ? "none" : "unknown";
     if (!Number.isSafeInteger(entry.reportedEpisodeFiles) || entry.reportedEpisodeFiles < 0) return "unknown";
     return entry.reportedEpisodeFiles === 0 ? "none" : "reported";
   }
@@ -2967,7 +2965,7 @@ function attachPrivateRead(row, item, group) {
   function fileText(entry) {
     const status = reportedFiles(entry);
     if (status === "unknown") return "Information sur les fichiers non fournie";
-    if (item.kind === "radarr") return status === "reported" ? "Fichier signalé par Radarr" : "Aucun fichier signalé par Radarr";
+    if (entry.kind === "radarr") return status === "reported" ? "Fichier signalé par Radarr" : "Aucun fichier signalé par Radarr";
     if (status === "none") return "Aucun fichier d’épisode signalé par Sonarr";
     const count = entry.reportedEpisodeFiles;
     return count + (count === 1 ? " fichier d’épisode signalé" : " fichiers d’épisodes signalés") + " par Sonarr";
@@ -2977,10 +2975,12 @@ function attachPrivateRead(row, item, group) {
     const year = yearFilter.value;
     const monitoring = monitoringFilter.value;
     const files = filesFilter.value;
+    const source = sourceFilter.value;
     const matches = entries.filter((entry) =>
       (year === "" || String(entry.year) === year) &&
       (monitoring === "" || reportedMonitoring(entry) === monitoring) &&
       (files === "" || reportedFiles(entry) === files) &&
+      (source === "" || entry.source === source) &&
       fold(entry.title).includes(query)
     );
     const pages = Math.ceil(matches.length / pageSize);
@@ -3002,6 +3002,11 @@ function attachPrivateRead(row, item, group) {
       const monitoring = { monitored: "Suivi", unmonitored: "Non suivi", unknown: "Suivi non renseigné" };
       detail.textContent = monitoring[reportedMonitoring(entry)] + " · " + fileText(entry);
       result.append(title, document.createElement("br"), detail);
+      if (grouped) {
+        const origin = document.createElement("small");
+        origin.textContent = (entry.kind === "sonarr" ? "Série" : "Film") + " · " + entry.sourceLabel;
+        result.append(document.createElement("br"), origin);
+      }
       results.append(result);
     }
   }
@@ -3013,25 +3018,55 @@ function attachPrivateRead(row, item, group) {
   yearFilter.addEventListener("change", applyFilters);
   monitoringFilter.addEventListener("change", applyFilters);
   filesFilter.addEventListener("change", applyFilters);
+  sourceFilter.addEventListener("change", applyFilters);
   previous.addEventListener("click", () => { if (!previous.disabled) { page--; renderEntries(); } });
   next.addEventListener("click", () => { if (!next.disabled) { page++; renderEntries(); } });
+  function show(nextEntries, sources = []) {
+    entries = nextEntries;
+    page = 0;
+    filter.value = monitoringFilter.value = filesFilter.value = "";
+    sourceFilter.replaceChildren(new Option("Toutes les sources lues", ""));
+    for (const { source, label } of sources) sourceFilter.add(new Option(label, source));
+    resetYears();
+    panel.hidden = entries.length === 0;
+    renderEntries();
+  }
+  return { panel, show, clear: () => show([]) };
+}
+function privateReadMessage({ state, entries }) {
+  if (state === "available") return entries.length === 0
+    ? "Catalogue consultable, mais vide."
+    : "Catalogue consultable : " + entries.length + " résultat(s).";
+  return {
+    "not-approved": "Aucune approbation locale ne correspond à ce brouillon.",
+    "draft-changed": "L’adresse, la clé ou le droit a changé. Vérifie le brouillon et son approbation.",
+    unavailable: "Source approuvée indisponible. Aucun ancien catalogue affiché.",
+    "session-unavailable": "Session non vérifiée. Reconnecte-toi pour relire les sources.",
+  }[state] || "Lecture privée indisponible.";
+}
+function attachPrivateRead(row, item, group) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Lire la source approuvée";
+  button.setAttribute("aria-label", "Lire la source approuvée : " + item.name);
+  const output = document.createElement("p");
+  output.setAttribute("role", "status");
+  const catalogue = makePrivateCataloguePanel("Titres lus : " + item.name, "Pages des titres lus : " + item.name);
+  let busy = false;
   function sync() {
-    button.disabled = busy || (group?.running() ?? false);
+    button.disabled = busy || (group?.running() ?? false) || (group?.blocked() ?? false);
+  }
+  function display(result) {
+    if (!row.isConnected || (group?.blocked() && result.state !== "session-unavailable")) return;
+    output.textContent = privateReadMessage(result);
+    catalogue.show(result.entries || []);
   }
   async function read() {
-    if (!row.isConnected || busy || !csrf) return;
+    if (!row.isConnected || busy || !csrf) return { state: "failed" };
     busy = true;
     sync();
     group?.sync();
-    panel.hidden = true;
-    filter.value = "";
-    monitoringFilter.value = filesFilter.value = "";
-    entries = [];
-    page = 0;
-    resetYears();
-    nav.hidden = true;
-    count.textContent = "";
-    results.replaceChildren();
+    catalogue.clear();
     output.textContent = "Vérification de la connexion privée…";
     try {
       const response = await fetch("${privateArrDraftReadPath}", {
@@ -3039,37 +3074,31 @@ function attachPrivateRead(row, item, group) {
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
         body: JSON.stringify({ draftId: item.id }),
       });
-      if (!response.ok) throw new Error();
+      if (response.status === 401 || response.status === 403) return { state: "session-unavailable" };
+      if (!response.ok) return { state: "failed" };
       const proof = await response.json();
-      if (proof.state !== "available") {
-        output.textContent = {
-          "not-approved": "Aucune approbation locale ne correspond à ce brouillon.",
-          "draft-changed": "L’adresse, la clé ou le droit a changé. Vérifie le brouillon et son approbation.",
-          unavailable: "Source approuvée indisponible. Aucun ancien catalogue affiché.",
-        }[proof.state] || "Lecture privée indisponible.";
-        return;
-      }
+      if (proof.state !== "available") return { state: proof.state };
+      if (proof.kind !== item.kind) return { state: "failed" };
       const titles = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
-      output.textContent = titles.length === 0
-        ? "Catalogue consultable, mais vide."
-        : "Catalogue consultable : " + titles.length + " résultat(s).";
-      if (titles.length > 0) {
-        entries = titles;
-        resetYears();
-        renderEntries();
-        panel.hidden = false;
-      }
+      if (!Array.isArray(titles) || titles.length > 128) return { state: "failed" };
+      return { state: "available", entries: titles.map((entry) => ({ ...entry, kind: item.kind })) };
     } catch {
-      output.textContent = "Lecture privée indisponible.";
+      return { state: "failed" };
     } finally {
       busy = false;
       sync();
       group?.sync();
     }
   }
-  button.addEventListener("click", () => { if (!button.disabled) void read(); });
-  group?.add(row, item, { read, sync, busy: () => busy });
-  row.append(button, output, panel);
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    group?.invalidate();
+    const result = await read();
+    if (result.state === "session-unavailable") group?.sessionUnavailable();
+    display(result);
+  });
+  group?.add(row, item, { read, display, sync, busy: () => busy });
+  row.append(button, output, catalogue.panel);
 }
 function makePrivateReadGroup() {
   const section = document.createElement("section");
@@ -3082,17 +3111,33 @@ function makePrivateReadGroup() {
   go.disabled = true;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
-  section.append(hint, go, status);
+  const reports = document.createElement("ul");
+  reports.setAttribute("aria-label", "État des deux sources sélectionnées");
+  const catalogue = makePrivateCataloguePanel("Bibliothèque des sources sélectionnées", "Pages de la bibliothèque groupée", true);
+  section.append(hint, go, status, reports, catalogue.panel);
+  function invalidate() {
+    status.textContent = "";
+    reports.replaceChildren();
+    catalogue.clear();
+  }
   const items = [];
   let running = false;
+  let blocked = false;
   function selected() {
     return items.filter(({ check }) => check.checked);
   }
+  function sessionUnavailable() {
+    blocked = true;
+    invalidate();
+    status.textContent = privateReadMessage({ state: "session-unavailable" });
+    for (const { control } of items) control.display({ state: "session-unavailable" });
+    sync();
+  }
   function sync() {
     const current = selected();
-    go.disabled = running || current.length !== 2 || current.some(({ control }) => control.busy());
+    go.disabled = blocked || running || current.length !== 2 || current.some(({ control }) => control.busy());
     for (const { check, control } of items) {
-      check.disabled = running || (!check.checked && current.length >= 2);
+      check.disabled = blocked || running || (!check.checked && current.length >= 2);
       control.sync();
     }
   }
@@ -3100,27 +3145,54 @@ function makePrivateReadGroup() {
     if (go.disabled || !section.isConnected) return;
     const current = selected();
     if (current.length !== 2) return;
+    invalidate();
     running = true;
     sync();
     status.textContent = "Lecture des deux sources en cours…";
     try {
-      await Promise.all(current.map(({ control }) => control.read()));
-      if (section.isConnected) status.textContent = "Lecture terminée. Consulte le résultat sous chaque source.";
+      const results = await Promise.all(current.map(({ control }) => control.read()));
+      if (!section.isConnected) return;
+      if (results.some(({ state }) => state === "session-unavailable")) {
+        sessionUnavailable();
+        return;
+      }
+      const entries = [];
+      const sources = [];
+      current.forEach(({ control, item }, index) => {
+        const result = results[index];
+        const source = String(index + 1);
+        const label = source + ". " + item.name + " (" + (item.kind === "sonarr" ? "Sonarr" : "Radarr") + ")";
+        const line = document.createElement("li");
+        line.textContent = label + " : " + privateReadMessage(result);
+        reports.append(line);
+        control.display(result);
+        if (result.state !== "available") return;
+        sources.push({ source, label });
+        entries.push(...result.entries.map((entry) => ({ ...entry, source, sourceLabel: label })));
+      });
+      const order = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
+      entries.sort((a, b) => order.compare(a.title, b.title) || order.compare(a.source, b.source));
+      status.textContent = sources.length === 2
+        ? (entries.length ? "Lecture terminée. Deux sources consultées." : "Lecture terminée. Les deux bibliothèques sont vides.")
+        : sources.length === 1
+          ? "Lecture terminée. Résultat partiel : une seule source a été lue."
+          : "Lecture terminée. Aucune source n’a pu être lue.";
+      catalogue.show(entries, sources);
     } finally {
       running = false;
       sync();
     }
   });
   return {
-    section, sync, running: () => running,
+    section, sync, invalidate, sessionUnavailable, running: () => running, blocked: () => blocked,
     add(row, item, control) {
       const label = document.createElement("label");
       const check = document.createElement("input");
       check.type = "checkbox";
       check.setAttribute("aria-label", "Sélectionner pour la lecture groupée : " + item.name);
       label.append(check, " Inclure dans la lecture groupée");
-      check.addEventListener("change", () => { status.textContent = ""; sync(); });
-      items.push({ check, control });
+      check.addEventListener("change", () => { invalidate(); sync(); });
+      items.push({ check, control, item });
       row.append(label);
     },
   };
@@ -3132,6 +3204,7 @@ async function load() {
   disposableTitleBatch = undefined;
   batchHost.replaceChildren();
   batchHost.hidden = true;
+  privateReadGroupHost.replaceChildren();
   const result = await fetch("${localArrDraftApiPath}", { cache: "no-store" });
   if (!result.ok) throw new Error("unavailable");
   const payload = await result.json();
