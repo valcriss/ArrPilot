@@ -205,10 +205,13 @@ binaries are exercised separately in the non-Docker mixed test.
 
 Dans chaque job Docker Linux natif, la CI exporte la paire serveur et
 initialiseur, déplace l’archive et son manifeste dans un répertoire
-récepteur et vérifie leur intégrité avant import. Elle retire les deux
-images du Docker Engine du job, vérifie que leurs références et leurs
-identifiants ne sont plus présents, puis importe la paire hors registre
-et contrôle les identifiants, rôles, architecture et révision. Le test
-d’installation qui suit utilise ces images rechargées. Ce test n’efface
-pas le cache de construction, ne simule pas un autre Docker Engine,
-et n’envoie ni kit ni image dans un registre ou comme artefact public.
+récepteur et vérifie leur intégrité avant import. Un second moteur Docker
+du même runner utilise un socket Unix privé et des répertoires neufs,
+sans images, volumes ni conteneurs. Son réseau est séparé et ne contient
+que sa boucle locale. Il vérifie et charge la paire hors registre, puis
+exécute le parcours Web privé depuis le kit extrait avant d’être arrêté.
+La CI vérifie ensuite que le pont réseau du moteur de construction est
+toujours le même ; ce moteur ne perd aucune image. Cette
+recette CI n’est ni un test sur une seconde machine, ni une validation
+Docker Desktop. Aucun kit ni image n’est publié dans ce test. Voir
+[la documentation Docker sur les moteurs séparés](https://docs.docker.com/reference/cli/dockerd/#run-multiple-daemons).

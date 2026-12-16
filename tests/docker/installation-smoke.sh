@@ -310,7 +310,7 @@ if [[ "$mode" == operator ]]; then
   private_docker_web
   exit 0
 fi
-test "$mode" = recreation
+[[ "$mode" == recreation || "$mode" == recreation-only ]]
 
 start
 first=$(server_id)
@@ -348,4 +348,6 @@ probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_A
 stop "$recreated"
 echo "The installation Compose preserved its first administrator through recreation and verified a fresh private two-factor login without ingress."
 
-bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator
+if [[ "$mode" == recreation ]]; then
+  bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator
+fi

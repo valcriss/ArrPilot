@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run only on an ephemeral GitHub-hosted CI runner. This rehearsal removes
-# the two CI-local image references before loading the verified export.
+# Run only on an ephemeral GitHub-hosted CI runner. The receiver uses
+# a separate Docker Engine with no pre-existing images, volumes or cache.
 set -euo pipefail
 
 test "${GITHUB_ACTIONS:-}" = true
@@ -21,7 +21,53 @@ revision=$(git -C "$root" rev-parse HEAD)
 runtime=arrpilot-local:smoke
 initializer=arrpilot-local:init
 scratch=$(mktemp -d)
-trap 'rm -rf -- "$scratch"' EXIT
+suffix=$(basename -- "$scratch" | tr -cd 'A-Za-z0-9')
+test -n "$suffix"
+unit="arrpilot-receiver-$suffix"
+runtime_unit="$unit-runtime"
+receiver_ns="/run/netns/$unit"
+namespace_created=no
+runtime_started=no
+started=no
+finished=no
+cleanup() {
+  local status=$? mount_status=0
+  trap - EXIT
+  if [[ "$started" == yes ]]; then
+    if [[ "$status" != 0 ]]; then
+      sudo -n journalctl -u "$unit.service" --no-pager -n 40 >&2 || true
+    fi
+    sudo -n systemctl stop "$unit.service" || exit 1
+    # Docker can leave the default namespace bind-mounted after shutdown.
+    # Touch only the exact path under this receiver's disposable exec root.
+    if sudo -n test -e "$scratch/exec/netns/default"; then
+      sudo -n mountpoint -q --nofollow -- "$scratch/exec/netns/default" || mount_status=$?
+      case "$mount_status" in
+        0) sudo -n umount -- "$scratch/exec/netns/default" || exit 1 ;;
+        32) ;;
+        *) exit 1 ;;
+      esac
+    fi
+  fi
+  if [[ "$runtime_started" == yes ]]; then
+    sudo -n systemctl stop "$runtime_unit.service" || exit 1
+  fi
+  if [[ "$namespace_created" == yes ]]; then
+    sudo -n ip netns del "$unit" || exit 1
+  fi
+  sudo -n rm -rf --one-file-system -- "$scratch" || status=1
+  if [[ "$status" == 0 && "$finished" == yes ]]; then
+    # Compare the host link after stopping the receiver, not just during boot.
+    if [[ "$(cat "/sys/class/net/$producer_bridge/ifindex")" != "$producer_ifindex" ]]; then
+      echo "The producer Docker bridge did not survive the receiver rehearsal." >&2
+      exit 1
+    fi
+    echo "The receiver used a separate loopback-only network namespace and left the producer Docker bridge unchanged."
+    echo "A distinct empty Docker Engine loaded the pair, ran the extracted private read journey, and retained no test containers or volumes."
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
 
 receipt=$(node "$tool" export "$scratch/producer" "$platform" "$runtime" "$initializer")
 sha=$(node -e 'console.log(JSON.parse(process.argv[1]).manifestSha256)' "$receipt")
@@ -35,17 +81,61 @@ mkdir "$scratch/receiver"
 mv "$scratch/producer/images.tar" "$scratch/producer/images.manifest.json" "$scratch/receiver/"
 rmdir "$scratch/producer"
 bundle="$scratch/receiver"
-node "$tool" preflight "$bundle" "$sha" >/dev/null
-test "$(docker image inspect --format '{{.Id}}' "$runtime")" = "$runtime_id"
-test "$(docker image inspect --format '{{.Id}}' "$initializer")" = "$initializer_id"
-docker image rm "$runtime" "$initializer"
+# Use only a private Unix socket, a dedicated image store and the
+# built-in host/none networks inside an isolated loopback namespace.
+# The same-namespace rehearsal damaged the producer bridge on shutdown.
+producer_root=$(docker info --format '{{.DockerRootDir}}')
+producer_bridge=$(docker network inspect bridge --format '{{index .Options "com.docker.network.bridge.name"}}')
+[[ "$producer_bridge" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]
+producer_ifindex=$(cat "/sys/class/net/$producer_bridge/ifindex")
+[[ "$producer_ifindex" =~ ^[1-9][0-9]*$ ]]
+printf '{"features":{"containerd-snapshotter":false}}\n' > "$scratch/daemon.json"
+# Join only the network namespace. Systemd PrivateNetwork creates a
+# separate mount namespace as well, which breaks container init on these runners.
+sudo -n ip netns add "$unit"
+namespace_created=yes
+sudo -n nsenter --net="$receiver_ns" -- ip link set dev lo up
+printf 'version = 2\ndisabled_plugins = ["io.containerd.grpc.v1.cri"]\n' > "$scratch/containerd.toml"
+sudo -n systemd-run --quiet --unit "$runtime_unit" --collect \
+  "$(command -v nsenter)" --net="$receiver_ns" -- "$(command -v containerd)" \
+  --config "$scratch/containerd.toml" --address "$scratch/containerd.sock" \
+  --root "$scratch/containerd-root" --state "$scratch/containerd-state"
+runtime_started=yes
+for ((attempt=0; attempt<40; attempt++)); do
+  [[ ! -S "$scratch/containerd.sock" ]] || break
+  sleep 1
+done
+test -S "$scratch/containerd.sock"
+sudo -n systemd-run --quiet --unit "$unit" --collect \
+  "$(command -v nsenter)" --net="$receiver_ns" -- \
+  "$(command -v dockerd)" --config-file "$scratch/daemon.json" \
+  --containerd "$scratch/containerd.sock" \
+  --host "unix://$scratch/docker.sock" --group "$(id -gn)" \
+  --data-root "$scratch/data" --exec-root "$scratch/exec" \
+  --pidfile "$scratch/dockerd.pid" --bridge none --iptables=false \
+  --ip6tables=false --ip-masq=false --ip-forward=false --storage-driver overlay2
+started=yes
+export DOCKER_HOST="unix://$scratch/docker.sock"
+for ((attempt=0; attempt<40; attempt++)); do
+  if docker info --format '{{.DockerRootDir}}' > "$scratch/root" 2>/dev/null; then
+    break
+  fi
+  sleep 1
+done
+test "$(cat "$scratch/root")" = "$scratch/data"
+test "$producer_root" != "$scratch/data"
+images=$(docker image ls --all --quiet)
+containers=$(docker container ls --all --quiet)
+volumes=$(docker volume ls --quiet)
+test -z "$images"
+test -z "$containers"
+test -z "$volumes"
 for image in "$runtime" "$initializer" "$runtime_id" "$initializer_id"; do
   if docker image inspect "$image" >/dev/null 2>&1; then
     echo "The isolated CI receiver still had an exported image." >&2
     exit 1
   fi
 done
-
 node "$tool" preflight "$bundle" "$sha" >/dev/null
 if node "$tool" verify-loaded "$bundle" "$sha" >/dev/null 2>&1; then
   echo "The receiver reported verified images before load." >&2
@@ -65,3 +155,29 @@ node -e '
   });
 ' "$scratch/manifest.json" "$scratch/loaded.json"
 echo "The native CI receiver loaded the verified private image pair from the transfer directory, with no image references or identities present before import."
+receiver_pid=$(sudo -n systemctl show "$unit.service" --property=MainPID --value)
+[[ "$receiver_pid" =~ ^[1-9][0-9]*$ ]]
+host_ns=$(readlink /proc/self/ns/net)
+actual_ns=$(sudo -n readlink "/proc/$receiver_pid/ns/net")
+runtime_pid=$(sudo -n systemctl show "$runtime_unit.service" --property=MainPID --value)
+[[ "$runtime_pid" =~ ^[1-9][0-9]*$ ]]
+test "$(sudo -n readlink "/proc/$runtime_pid/ns/net")" = "$actual_ns"
+expected_inode=$(sudo -n stat --format='%i' "$receiver_ns")
+test "$actual_ns" = "net:[$expected_inode]"
+[[ "$actual_ns" == net:\[*\] && "$actual_ns" != "$host_ns" ]]
+links=$(sudo -n nsenter --net="$receiver_ns" -- ip -j link show)
+node -e '
+  const assert = require("node:assert/strict");
+  assert.deepEqual(JSON.parse(process.argv[1]).map(link => link.ifname), ["lo"]);
+' "$links"
+
+# The Unix socket is usable from either namespace, but the operator and
+# its synthetic HTTPS peers must share the receiver loopback. Run the
+# existing harness as the runner account, not as the namespace-entering root.
+sudo -n nsenter --net="$receiver_ns" -- \
+  setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups \
+  env "PATH=$PATH" "HOME=$HOME" "DOCKER_HOST=$DOCKER_HOST" \
+  bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator
+test -z "$(docker container ls --all --quiet)"
+test -z "$(docker volume ls --quiet)"
+finished=yes
