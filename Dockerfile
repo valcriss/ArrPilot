@@ -77,6 +77,7 @@ COPY --from=build /workspace/packages/database/prisma/migrations ./packages/data
 COPY --from=build /workspace/packages/security/package.json ./packages/security/package.json
 COPY --from=build /workspace/packages/security/src ./packages/security/src
 COPY docker/local-healthcheck.mjs ./docker/local-healthcheck.mjs
+COPY docker/local-readiness-probe.mjs ./docker/local-readiness-probe.mjs
 USER 10001:10001
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 CMD ["node", "/app/docker/local-healthcheck.mjs"]
