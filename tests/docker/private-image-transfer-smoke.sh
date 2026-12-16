@@ -47,6 +47,12 @@ cleanup() {
   fi
   sudo -n rm -rf --one-file-system -- "$scratch" || status=1
   if [[ "$status" == 0 && "$finished" == yes ]]; then
+    # Compare the host link after stopping the receiver, not just during boot.
+    if [[ "$(cat "/sys/class/net/$producer_bridge/ifindex")" != "$producer_ifindex" ]]; then
+      echo "The producer Docker bridge did not survive the receiver rehearsal." >&2
+      exit 1
+    fi
+    echo "The receiver used a separate loopback-only network namespace and left the producer Docker bridge unchanged."
     echo "A distinct empty Docker Engine loaded the pair, ran the extracted private read journey, and retained no test containers or volumes."
   fi
   exit "$status"
@@ -66,10 +72,15 @@ mv "$scratch/producer/images.tar" "$scratch/producer/images.manifest.json" "$scr
 rmdir "$scratch/producer"
 bundle="$scratch/receiver"
 # Use only a private Unix socket, a dedicated image store and the
-# built-in host/none networks; never change the producer's bridge/rules.
+# built-in host/none networks inside an isolated loopback namespace.
+# The same-namespace rehearsal damaged the producer bridge on shutdown.
 producer_root=$(docker info --format '{{.DockerRootDir}}')
+producer_bridge=$(docker network inspect bridge --format '{{index .Options "com.docker.network.bridge.name"}}')
+[[ "$producer_bridge" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]
+producer_ifindex=$(cat "/sys/class/net/$producer_bridge/ifindex")
+[[ "$producer_ifindex" =~ ^[1-9][0-9]*$ ]]
 printf '{"features":{"containerd-snapshotter":false}}\n' > "$scratch/daemon.json"
-sudo -n systemd-run --quiet --unit "$unit" --collect \
+sudo -n systemd-run --quiet --unit "$unit" --collect --property=PrivateNetwork=yes \
   "$(command -v dockerd)" --config-file "$scratch/daemon.json" \
   --host "unix://$scratch/docker.sock" --group "$(id -gn)" \
   --data-root "$scratch/data" --exec-root "$scratch/exec" \
@@ -116,7 +127,25 @@ node -e '
   });
 ' "$scratch/manifest.json" "$scratch/loaded.json"
 echo "The native CI receiver loaded the verified private image pair from the transfer directory, with no image references or identities present before import."
-bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator
+receiver_pid=$(sudo -n systemctl show "$unit.service" --property=MainPID --value)
+[[ "$receiver_pid" =~ ^[1-9][0-9]*$ ]]
+receiver_ns="/proc/$receiver_pid/ns/net"
+host_ns=$(readlink /proc/self/ns/net)
+actual_ns=$(sudo -n readlink "$receiver_ns")
+[[ "$actual_ns" == net:\[*\] && "$actual_ns" != "$host_ns" ]]
+links=$(sudo -n nsenter --net="$receiver_ns" -- ip -j link show)
+node -e '
+  const assert = require("node:assert/strict");
+  assert.deepEqual(JSON.parse(process.argv[1]).map(link => link.ifname), ["lo"]);
+' "$links"
+
+# The Unix socket is usable from either namespace, but the operator and
+# its synthetic HTTPS peers must share the receiver loopback. Run the
+# existing harness as the runner account, not as the namespace-entering root.
+sudo -n nsenter --net="$receiver_ns" -- \
+  setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups \
+  env "PATH=$PATH" "HOME=$HOME" "DOCKER_HOST=$DOCKER_HOST" \
+  bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
 finished=yes
