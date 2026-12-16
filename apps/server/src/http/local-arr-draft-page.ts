@@ -2879,10 +2879,45 @@ function attachPrivateRead(row, item) {
   button.setAttribute("aria-label", "Lire la source approuvée : " + item.name);
   const output = document.createElement("p");
   output.setAttribute("role", "status");
+  const panel = document.createElement("section");
+  panel.hidden = true;
+  panel.setAttribute("aria-label", "Titres lus : " + item.name);
+  const label = document.createElement("label");
+  const filter = document.createElement("input");
+  filter.type = "search";
+  filter.maxLength = 100;
+  filter.autocomplete = "off";
+  label.append("Filtrer les titres lus ", filter);
+  const count = document.createElement("p");
+  count.setAttribute("role", "status");
   const results = document.createElement("ul");
+  panel.append(label, count, results);
+  let entries = [];
+  function fold(value) {
+    return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  }
+  function renderEntries() {
+    const query = fold(filter.value.trim());
+    const matches = entries.filter((entry) => fold(entry.title).includes(query));
+    results.replaceChildren();
+    count.textContent = matches.length === 0
+      ? "Aucun titre correspondant dans cette lecture."
+      : Math.min(matches.length, 20) + " titre(s) affiché(s) sur " + matches.length +
+        " correspondant(s).";
+    for (const entry of matches.slice(0, 20)) {
+      const result = document.createElement("li");
+      result.textContent = entry.title + " (" + entry.year + ")";
+      results.append(result);
+    }
+  }
+  filter.addEventListener("input", renderEntries);
   button.addEventListener("click", async () => {
     if (button.disabled || !csrf) return;
     button.disabled = true;
+    panel.hidden = true;
+    filter.value = "";
+    entries = [];
+    count.textContent = "";
     results.replaceChildren();
     output.textContent = "Vérification de la connexion privée…";
     try {
@@ -2901,14 +2936,14 @@ function attachPrivateRead(row, item) {
         }[proof.state] || "Lecture privée indisponible.";
         return;
       }
-      const entries = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
-      output.textContent = entries.length === 0
+      const titles = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
+      output.textContent = titles.length === 0
         ? "Catalogue consultable, mais vide."
-        : "Catalogue consultable : " + entries.length + " résultat(s).";
-      for (const entry of entries.slice(0, 20)) {
-        const result = document.createElement("li");
-        result.textContent = entry.title + " (" + entry.year + ")";
-        results.append(result);
+        : "Catalogue consultable : " + titles.length + " résultat(s).";
+      if (titles.length > 0) {
+        entries = titles;
+        renderEntries();
+        panel.hidden = false;
       }
     } catch {
       output.textContent = "Lecture privée indisponible.";
@@ -2916,7 +2951,7 @@ function attachPrivateRead(row, item) {
       button.disabled = false;
     }
   });
-  row.append(button, output, results);
+  row.append(button, output, panel);
 }
 async function load() {
   additionBatch?.invalidate();

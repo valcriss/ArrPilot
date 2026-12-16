@@ -143,6 +143,71 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const movieRow = page
       .getByRole("listitem")
       .filter({ hasText: "Radarr de recette" });
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch();
+      const state = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...state, privateReadAvailable: true },
+      });
+    });
+    let calls = 0;
+    await page.route("**/instance-drafts/private-read", async (route) => {
+      calls++;
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      await route.fulfill({
+        json:
+          calls === 1
+            ? {
+                state: "available",
+                kind: "sonarr",
+                library: {
+                  series: [
+                    ...Array.from({ length: 20 }, (_, i) => ({
+                      title: "Série " + i,
+                      year: 2026,
+                    })),
+                    { title: "L’Île perdue", year: 2026 },
+                  ],
+                },
+              }
+            : { state: "unavailable" },
+      });
+    });
+    await page.reload();
+    const readSource = seriesRow.getByRole("button", {
+      name: "Lire la source approuvée : Sonarr de recette",
+    });
+    await expect(readSource).toBeVisible();
+    expect(calls).toBe(0);
+    await readSource.click();
+    const titlesRead = seriesRow.getByRole("region", {
+      name: "Titres lus : Sonarr de recette",
+    });
+    await expect(
+      titlesRead.getByText("20 titre(s) affiché(s) sur 21"),
+    ).toBeVisible();
+    await expect(titlesRead.getByText("L’Île perdue")).toHaveCount(0);
+    const titleFilter = titlesRead.getByRole("searchbox", {
+      name: "Filtrer les titres lus",
+    });
+    await titleFilter.fill("ILE PERDUE");
+    await expect(titlesRead.getByText("L’Île perdue (2026)")).toBeVisible();
+    await expect(movieRow.getByText("L’Île perdue (2026)")).toHaveCount(0);
+    await titleFilter.fill("pas de correspondance");
+    await expect(
+      titlesRead.getByText("Aucun titre correspondant dans cette lecture."),
+    ).toBeVisible();
+    expect(calls).toBe(1);
+    await readSource.click();
+    await expect(titlesRead).toHaveCount(0);
+    await expect(
+      seriesRow.getByText("Aucun ancien catalogue affiché.", { exact: false }),
+    ).toBeVisible();
+    expect(calls).toBe(2);
+    await page.unroute("**/api/v1/demo/instance-drafts");
+    await page.unroute("**/instance-drafts/private-read");
     const secondSonarr = "arr-16109fc1-0dd8-4451-b5af-6a83633d520e";
     const draftApi = "**/api/v1/demo/instance-drafts";
     await page.route(draftApi, async (route) => {
