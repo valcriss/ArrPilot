@@ -1,0 +1,110 @@
+# Première lecture locale privée / First private local read
+
+## Français
+
+Ce parcours développeur part d’un dépôt cloné et d’une base vide. Il n’est
+pas la release Docker : rien n’est publié, et la page d’administration
+écoute seulement la boucle locale. Il n’active ni ajout, ni téléchargement,
+ni serveur MCP. Commence avec des sources de test dont tu contrôles
+l’adresse, le certificat et la clé. Cette procédure vise un compte Linux
+non-root et un répertoire local privé, pas le système de fichiers Windows
+monté ni un volume Compose existant.
+
+Depuis la racine du dépôt, utilise les versions épinglées de Node et pnpm.
+Dans un terminal privé et non enregistré :
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+
+umask 077
+state=$(mktemp -d "$HOME/arrpilot-essai.XXXXXX")
+state=$(cd "$state" && pwd -P)
+export ARRPILOT_DATABASE_FILE="$state/arrpilot.sqlite"
+node packages/database/tools/initialize-local-checkout.mjs
+export ARRPILOT_ENCRYPTION_KEY_FILE="$state/installation.key"
+(set -C; openssl rand -hex 32 > "$ARRPILOT_ENCRYPTION_KEY_FILE")
+```
+
+L’initialisation indique `initialized`. Elle ne crée ni compte ni clé et
+ne remplace jamais une base. `already-initialized` signifie que la base
+indiquée existe et a passé le contrôle ; pour un tout premier essai, crée
+un nouveau répertoire privé si tu ne reconnais pas ce fichier. Conserve
+le chemin et la clé si tu veux retrouver cet essai. Ne régénère pas la
+clé d’une installation déjà configurée.
+
+### Du compte aux deux catalogues
+
+1. Lance les commandes suivantes une par une. Saisis le jeton et le mot
+   de passe dans les invites, jamais dans les arguments ou dans un journal.
+   `totp-terminal` te permet d’inscrire l’authentificateur avec la clé
+   locale. Attends un nouveau code TOTP avant de te connecter au Web.
+
+   ```sh
+   node apps/server/dist/local-admin.js bootstrap-token
+   node apps/server/dist/local-admin.js bootstrap-terminal
+   node apps/server/dist/local-admin.js totp-terminal
+   unset ARRPILOT_PRIVATE_ARR_APPROVAL_FILE
+   node apps/server/dist/local-admin.js source-setup-serve
+   ```
+
+2. Ouvre l’adresse `127.0.0.1` imprimée et connecte-toi. Dans **Configurer
+   une instance**, enregistre un brouillon Sonarr et un brouillon Radarr,
+   chacun avec son URL HTTPS et sa clé. Note les deux identifiants de
+   brouillon, puis arrête la commande avec Ctrl+C. À ce stade, aucune
+   connexion Arr n’est faite, même si les deux brouillons sont enregistrés.
+3. Dans un fichier privé distinct (mode 0600), crée deux entrées
+   d’approbation au [format documenté](local-docker.md#préparer-une-instance-en-privé--private-source-setup).
+   Pour chacune, indique l’identifiant exact, l’URL exacte, l’IP privée
+   vérifiée indépendamment et l’empreinte SHA‑256 de la clé exacte (octets
+   de la clé, sans saut de ligne). Ne mets jamais la clé dans ce fichier.
+   Si le certificat vient d’une autorité de test, fournis son certificat
+   public via `NODE_EXTRA_CA_CERTS` au lancement ; ne désactive pas TLS.
+4. Exporte `ARRPILOT_PRIVATE_ARR_APPROVAL_FILE` avec le chemin absolu de
+   ce fichier, puis relance `source-setup-serve`. Ouvre la **nouvelle**
+   adresse imprimée et reconnecte-toi avec un nouveau code. Dans chaque
+   brouillon, clique sur **Lire la source approuvée**. Un catalogue vide
+   est un résultat valide, distinct d’une source refusée ou indisponible.
+
+N’expose pas cette page via un proxy ou une publication de port. Si la
+lecture échoue, vérifie le certificat, l’URL, l’IP et l’empreinte du
+brouillon exact. N’élargis pas l’approbation et ne poursuis pas avec une
+autre source à la place. Ctrl+C ferme la page et libère la base sans
+supprimer les brouillons.
+
+## English
+
+This developer flow starts with a checkout and a fresh database. It is not
+the Docker release. It exposes no public endpoint and enables no addition,
+download, or MCP server. Use test sources with independently verified
+addresses, certificates and keys, a non-root Linux account, and a private
+local directory, not a mounted Windows filesystem or existing Compose volume.
+
+Use the pinned Node and pnpm versions. From the repository root, run the
+first command block above in a private, unrecorded terminal. The
+initializer reports `initialized`; it creates neither an account nor a key
+and never replaces a database. `already-initialized` refers only to the
+database at the supplied path. Keep the path and key if you plan to return
+to the installation; do not generate a fresh key for it.
+
+1. Run the second command block one line at a time. Enter the bootstrap
+   token and passwords in the prompts, not in command arguments or logs.
+   Enroll your authenticator with `totp-terminal` and wait for a fresh code.
+2. Open the printed loopback address, sign in, and save one Sonarr draft
+   and one Radarr draft, each with its HTTPS URL and API key. Record their
+   draft IDs and stop with Ctrl+C. Saving drafts does not contact Arr.
+3. Make a separate private approval file (mode 0600) with two entries in
+   the [documented format](local-docker.md#préparer-une-instance-en-privé--private-source-setup).
+   Each names the exact draft ID, URL, independently verified private
+   address, and SHA‑256 fingerprint over the key bytes without a newline.
+   Never store the raw key in the approval file. If you use a test CA,
+   set `NODE_EXTRA_CA_CERTS` to its public certificate at launch; do not
+   disable certificate checks.
+4. Set `ARRPILOT_PRIVATE_ARR_APPROVAL_FILE` to the absolute path and restart
+   `source-setup-serve`. Open the new loopback address and sign in with a
+   fresh code. Use **Lire la source approuvée** on each draft. An empty
+   catalogue is distinct from a refused or unavailable source.
+
+Keep the listener on loopback. If a read fails, check the exact draft and
+approval without widening access or substituting another source. Ctrl+C
+stops the private UI and releases SQLite without deleting the drafts.

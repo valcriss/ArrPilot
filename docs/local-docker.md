@@ -688,7 +688,10 @@ La recette se rejoue après le build avec
 `pnpm --filter @arrpilot/server test:arr-tls`.
 
 Le job mixte **Arr compatibility** exerce aussi le mode Web empaqueté avec
-les deux binaires natifs sur deux brouillons préconfigurés pour le test.
+les deux binaires natifs. Il crée les deux brouillons dans le Web privé
+sans approbation, vérifie qu’aucune source n’est contactée, puis relance
+le serveur sur la même base avec le fichier d’approbation. La nouvelle
+session nécessite une nouvelle authentification.
 Seul l'espace réseau jetable de la CI possède l'adresse privée de test,
 sur sa boucle locale. Il n'a aucune interface externe. Le navigateur
 n'est pas nécessaire pour cette vérification HTTP : le test fait une vraie
@@ -698,8 +701,8 @@ s'arrête. Le relais de test ne relaie que les deux GET natifs attendus par
 source. Aucun secret utilisateur, téléchargement ni écriture Arr.
 
 Ce contrôle ne publie pas d'image ni de route MCP, et ne change pas le
-Compose hors ligne. Il ne valide pas encore l'installation locale dédiée
-qui permettra d'ouvrir l'interface et de configurer ses propres sources.
+Compose hors ligne. Le [parcours développeur depuis le dépôt](local-private-read.md)
+reste distinct de l’installation Docker à distribuer.
 
 La même approbation permet de lire les profils et dossiers racines du
 brouillon avant un aperçu d’ajout. Sélectionne un titre fictif par année
