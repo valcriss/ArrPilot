@@ -6,6 +6,44 @@ le serveur et son initialiseur. Il ne demande ni dépôt, ni Node/pnpm, ni
 compilation, ni accès à un registre. Ce n’est pas une release. Docker
 Desktop Windows/macOS et les démons distants ne sont pas validés.
 
+## Recevoir le kit et les images depuis un autre hôte Linux
+
+Si les images sont déjà préchargées et vérifiées, passe à la section
+suivante. Pour un transfert privé, l’émetteur prépare trois fichiers
+de la même révision : `private-read.zip`, `images.manifest.json` et
+`images.tar`. Il communique **séparément**, par un canal de confiance,
+les empreintes SHA-256 du ZIP et du manifeste. Ne prends pas comme
+référence une empreinte trouvée uniquement dans le dossier reçu.
+Ne transfère ni clés, ni fichiers d’approbation, ni volumes.
+
+Sur un Docker Engine Linux local de la même architecture, utilise les
+deux outils de la révision de confiance (Node pour le transfert d’images,
+Python pour le ZIP ; pas de compilation ni de registre côté receveur).
+Exécute ces commandes dans l’ordre et arrête au premier échec :
+
+```sh
+(
+  set -eC
+  node "$outil_images" preflight "$transfert" "$sha_manifeste" > images-verifiees.json
+  revision=$(python3 -c 'import json; print(json.load(open("images-verifiees.json"))["revision"])')
+  python3 "$outil_zip" "$transfert/private-read.zip" --revision "$revision" \
+    --sha256 "$sha_zip" --extract-to "$nouveau_dossier"
+  docker image load --input "$transfert/images.tar"
+  node "$outil_images" verify-loaded "$transfert" "$sha_manifeste"
+)
+```
+
+`outil_images` = `docker/test-kit/offline-images.mjs`,
+`outil_zip` = `docker/build-private-read-kit.py`. Le premier contrôle
+vérifie l’archive, l’architecture et l’absence de conflit sur les noms
+d’images avant import ; le dernier contrôle confirme les identifiants,
+les rôles et la révision après import. Garde le dossier de transfert
+privé et sans écrivain concurrent jusqu’à la fin. Le ZIP vérifié est
+extrait dans un nouveau dossier, sans écrasement. Ouvre ce dossier pour
+la suite, avec les références `server.ref` et `initializer.ref` du
+manifeste vérifié. Les empreintes vérifient le transfert, pas la
+provenance d’une image provenant d’une source inconnue.
+
 ## Démarrer sur un volume neuf
 
 Depuis le dossier extrait, vérifie les fichiers **avant** de les éditer :
@@ -144,6 +182,11 @@ mode sur un hôte partagé. Aucun montage média, socket Docker, ajout de
 film ou d’épisode, ni téléchargement.
 
 ## English summary
+
+For a cross-host transfer, verify the ZIP and image manifest using trusted
+SHA-256 values communicated separately, preflight the local Linux engine,
+then load and verify the image pair before proceeding. See the French
+section above for the exact commands.
 
 Verify the archive checksums before editing it. Set the exact preloaded
 runtime and initializer image references in `.env`; both image revision

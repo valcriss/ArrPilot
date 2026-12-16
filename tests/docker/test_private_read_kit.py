@@ -59,6 +59,41 @@ class PrivateReadKit(unittest.TestCase):
         self.assertNotEqual(self.package(existing.name).returncode, 0)
         self.assertEqual(existing.read_bytes(), b"keep")
 
+    def extract(self, name, target, revision=REVISION, digest=None):
+        if digest is None:
+            digest = hashlib.sha256((self.work / name).read_bytes()).hexdigest()
+        return subprocess.run(
+            [sys.executable, str(BUILDER), name, "--revision", revision,
+             "--sha256", digest, "--extract-to", target],
+            cwd=self.work, capture_output=True, timeout=5,
+        )
+
+    def test_extracts_only_the_verified_pair_revision_into_a_new_directory(self):
+        self.assertEqual(self.package("kit.zip").returncode, 0)
+        self.assertEqual(self.extract("kit.zip", "received").returncode, 0)
+        with ZipFile(self.work / "kit.zip") as zipped:
+            for name in zipped.namelist():
+                self.assertEqual((self.work / "received" / name).read_bytes(), zipped.read(name))
+        self.assertNotEqual(self.extract("kit.zip", "received").returncode, 0)
+        self.assertNotEqual(self.extract("kit.zip", "wrong", "b3" * 20).returncode, 0)
+        self.assertFalse((self.work / "wrong").exists())
+        self.assertNotEqual(self.extract("kit.zip", "bad-sha", digest="b3" * 32).returncode, 0)
+        self.assertFalse((self.work / "bad-sha").exists())
+
+    def test_refuses_unexpected_entries_and_internal_checksum_mismatch(self):
+        self.assertEqual(self.package("kit.zip").returncode, 0)
+        with ZipFile(self.work / "kit.zip") as zipped:
+            original = {name: zipped.read(name) for name in zipped.namelist()}
+        for name, changes in [
+            ("extra", {"not-in-kit.txt": b"unexpected"}),
+            ("edited", {"README.md": b"edited without recomputing checksums"}),
+        ]:
+            with ZipFile(self.work / (name + ".zip"), "w") as archive:
+                for entry, payload in (original | changes).items():
+                    archive.writestr(entry, payload)
+            self.assertNotEqual(self.extract(name + ".zip", name).returncode, 0)
+            self.assertFalse((self.work / name).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

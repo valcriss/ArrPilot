@@ -4,6 +4,14 @@ set -euo pipefail
 runtime=${1:-arrpilot-local:smoke}
 initializer=${2:-arrpilot-local:init}
 mode=${3:-recreation}
+kit_archive=${4:-}
+kit_sha=${5:-}
+if (( $# > 3 )); then
+  test "$#" -eq 5
+  test "$mode" = operator
+  test -n "$kit_archive"
+  [[ "$kit_sha" =~ ^[a-f0-9]{64}$ ]]
+fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
 unset ARRPILOT_INSTALL_SERVER_IMAGE ARRPILOT_INSTALL_INIT_IMAGE ARRPILOT_INSTALL_INTERNAL_PORT
@@ -53,9 +61,15 @@ if [[ "$mode" == operator ]]; then
   for image in "$runtime" "$initializer"; do
     test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$revision"
   done
-  python3 "$root/docker/build-private-read-kit.py" "$scratch/private-read.zip" --revision "$revision"
+  if [[ -z "$kit_archive" ]]; then
+    kit_archive="$scratch/private-read.zip"
+    python3 "$root/docker/build-private-read-kit.py" "$kit_archive" --revision "$revision"
+    kit_sha=$(sha256sum < "$kit_archive")
+    kit_sha=${kit_sha%% *}
+  fi
   source_dir="$scratch/extracted"
-  python3 -m zipfile -e "$scratch/private-read.zip" "$source_dir"
+  python3 "$root/docker/build-private-read-kit.py" "$kit_archive" \
+    --revision "$revision" --sha256 "$kit_sha" --extract-to "$source_dir"
   (cd "$source_dir" && sha256sum --strict -c SHA256SUMS)
   test "$(cat "$source_dir/REVISION")" = "$revision"
   test ! -e "$source_dir/.git"
