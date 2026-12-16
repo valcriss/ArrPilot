@@ -16,6 +16,8 @@ on:
       - "apps/server/src/infrastructure/local-radarr-movies-reader.ts"
       - "packages/core/src/demo-movies.ts"
       - "apps/server/test/sonarr-binary-compat.mjs"
+      - "apps/server/test/packaged-native-read-proof.mjs"
+      - "apps/server/src/cli/local-preview-serve.ts"
       - "apps/server/test/native-release-feed-fixture.mjs"
       - "apps/server/src/application/isolated-arr-release-projection.ts"
       - "apps/server/src/application/isolated-arr-history.ts"
@@ -85,6 +87,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - id: build
         run: pnpm exec turbo run build --filter=@arrpilot/server...
+      - name: Build the packaged Web bundle for the mixed compatibility run
+        if: matrix.kind == 'mixed'
+        run: pnpm exec turbo run build --filter=@arrpilot/web...
       - name: Fetch and verify the pinned official binary
         id: verify_binary
         env:
@@ -125,10 +130,17 @@ jobs:
             test "$(ip -o link show | wc -l)" -eq 1
             run_uid="$1"
             run_gid="$2"
-            shift 2
+            kind="$3"
+            shift 3
+            packaged=0
+            if [[ "$kind" == mixed ]]; then
+              # This address exists on loopback only in the isolated namespace.
+              ip addr add 192.168.249.17/32 dev lo
+              packaged=1
+            fi
             exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs \
-              env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "$@"
-          ' bash "$(id -u)" "$(id -g)" "$(command -v node)" "${args[@]}"
+              env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ARRPILOT_CHECK_PACKAGED_NATIVE="$packaged" "$@"
+          ' bash "$(id -u)" "$(id -g)" "$ARR_KIND" "$(command -v node)" "${args[@]}"
       - name: Summarize pinned Arr compatibility
         if: always()
         shell: bash
