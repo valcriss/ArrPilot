@@ -224,9 +224,17 @@ private_docker_web() (
     exit "$status"
   }
   trap finish_private EXIT
-  python3 "$here/private-https-sources.py" "$fixture" &
+  native_args=()
+  native_mode=0
+  readiness_steps=100
+  if [[ -n "${ARRPILOT_PINNED_NATIVE_ROOT:-}" ]]; then
+    native_args=(--pinned-binaries "$ARRPILOT_PINNED_NATIVE_ROOT")
+    native_mode=1
+    readiness_steps=1500
+  fi
+  python3 "$here/private-https-sources.py" "$fixture" "${native_args[@]}" &
   https_pid=$!
-  for ((step=0; step<100; step++)); do
+  for ((step=0; step<readiness_steps; step++)); do
     [[ ! -s "$fixture/manifest.json" ]] || break
     kill -0 "$https_pid"
     sleep .1
@@ -269,6 +277,7 @@ private_docker_web() (
       --env "ARRPILOT_SMOKE_PRIVATE_ORIGIN=$origin" \
       --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
       --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" \
+      --env "ARRPILOT_SMOKE_PRIVATE_NATIVE=$native_mode" \
       "$local_name" node --input-type=module -e "$(cat "$here/admin-journey.mjs")"
   }
 
@@ -296,6 +305,12 @@ private_docker_web() (
   printf '%s\n' /api/v3/system/status /api/v3/series /api/v3/system/status | diff -u - "$fixture/sonarr-calls"
   printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   stop_private
+  kill "$https_pid"
+  wait "$https_pid"
+  https_pid=""
+  if [[ "$native_mode" == 1 ]]; then
+    echo "The transferred Docker kit read native Sonarr and Radarr metadata; stopped Sonarr did not interrupt Radarr; no transfer history."
+  fi
   echo "Private Docker Web read both explicitly approved HTTPS sources after restart and kept Radarr available during a Sonarr-only outage."
   echo "The extracted private Docker kit bootstrapped and read both sources using only its packaged Compose files and the matching preloaded images."
 

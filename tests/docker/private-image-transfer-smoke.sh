@@ -184,6 +184,7 @@ node -e '
 sudo -n nsenter --net="$receiver_ns" -- \
   setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups \
   env "PATH=$PATH" "HOME=$HOME" "DOCKER_HOST=$DOCKER_HOST" \
+  "ARRPILOT_PINNED_NATIVE_ROOT=${ARRPILOT_PINNED_NATIVE_ROOT:-}" \
   bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator \
     "$bundle/private-read.zip" "$kit_sha"
 echo "The isolated receiver booted from the producer's verified configuration ZIP and image pair."

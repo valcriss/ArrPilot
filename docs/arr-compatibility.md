@@ -280,3 +280,18 @@ lecteurs retirent ses catégories au lieu de présenter la page tronquée
 comme complète. Radarr garde ses propres preuves, y compris après retrait
 du droit Sonarr puis arrêt du binaire. Les tables des indexeurs et
 des clients de téléchargement de ces instances restent vides.
+
+### Transfert Docker privé : preuve native sur Linux AMD64
+
+Le scénario de transfert AMD64 attend les deux binaires officiels épinglés,
+vérifiés par SHA-256 avant de rejoindre le moteur vierge. Ils tournent sans
+privilège dans son réseau isolé, sans route par défaut et avec des bases
+jetables. Le proxy HTTPS de test ne transmet que les GET d’état et de
+catalogue vers ces deux processus locaux. Les données fictives sont préparées
+hors ligne avec les mêmes jeux que le banc de compatibilité.
+
+Le kit extrait du ZIP transmis doit lire une série native et un film natif
+sans fichier. Après arrêt de Sonarr, la lecture Radarr doit encore fonctionner.
+Le banc ne configure ni client de téléchargement ni historique. L’axe ARM64
+conserve le scénario avec deux réponses HTTPS fictives de 21 notices :
+ce n’est pas une preuve native sur ARM64 ni sur Docker Desktop.
