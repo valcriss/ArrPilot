@@ -24,6 +24,10 @@ scratch=$(mktemp -d)
 suffix=$(basename -- "$scratch" | tr -cd 'A-Za-z0-9')
 test -n "$suffix"
 unit="arrpilot-receiver-$suffix"
+runtime_unit="$unit-runtime"
+receiver_ns="/run/netns/$unit"
+namespace_created=no
+runtime_started=no
 started=no
 finished=no
 cleanup() {
@@ -44,6 +48,12 @@ cleanup() {
         *) exit 1 ;;
       esac
     fi
+  fi
+  if [[ "$runtime_started" == yes ]]; then
+    sudo -n systemctl stop "$runtime_unit.service" || exit 1
+  fi
+  if [[ "$namespace_created" == yes ]]; then
+    sudo -n ip netns del "$unit" || exit 1
   fi
   sudo -n rm -rf --one-file-system -- "$scratch" || status=1
   if [[ "$status" == 0 && "$finished" == yes ]]; then
@@ -80,8 +90,26 @@ producer_bridge=$(docker network inspect bridge --format '{{index .Options "com.
 producer_ifindex=$(cat "/sys/class/net/$producer_bridge/ifindex")
 [[ "$producer_ifindex" =~ ^[1-9][0-9]*$ ]]
 printf '{"features":{"containerd-snapshotter":false}}\n' > "$scratch/daemon.json"
-sudo -n systemd-run --quiet --unit "$unit" --collect --property=PrivateNetwork=yes \
+# Join only the network namespace. Systemd PrivateNetwork creates a
+# separate mount namespace as well, which breaks container init on these runners.
+sudo -n ip netns add "$unit"
+namespace_created=yes
+sudo -n nsenter --net="$receiver_ns" -- ip link set dev lo up
+printf 'version = 2\ndisabled_plugins = ["io.containerd.grpc.v1.cri"]\n' > "$scratch/containerd.toml"
+sudo -n systemd-run --quiet --unit "$runtime_unit" --collect \
+  "$(command -v nsenter)" --net="$receiver_ns" -- "$(command -v containerd)" \
+  --config "$scratch/containerd.toml" --address "$scratch/containerd.sock" \
+  --root "$scratch/containerd-root" --state "$scratch/containerd-state"
+runtime_started=yes
+for ((attempt=0; attempt<40; attempt++)); do
+  [[ ! -S "$scratch/containerd.sock" ]] || break
+  sleep 1
+done
+test -S "$scratch/containerd.sock"
+sudo -n systemd-run --quiet --unit "$unit" --collect \
+  "$(command -v nsenter)" --net="$receiver_ns" -- \
   "$(command -v dockerd)" --config-file "$scratch/daemon.json" \
+  --containerd "$scratch/containerd.sock" \
   --host "unix://$scratch/docker.sock" --group "$(id -gn)" \
   --data-root "$scratch/data" --exec-root "$scratch/exec" \
   --pidfile "$scratch/dockerd.pid" --bridge none --iptables=false \
@@ -129,9 +157,13 @@ node -e '
 echo "The native CI receiver loaded the verified private image pair from the transfer directory, with no image references or identities present before import."
 receiver_pid=$(sudo -n systemctl show "$unit.service" --property=MainPID --value)
 [[ "$receiver_pid" =~ ^[1-9][0-9]*$ ]]
-receiver_ns="/proc/$receiver_pid/ns/net"
 host_ns=$(readlink /proc/self/ns/net)
-actual_ns=$(sudo -n readlink "$receiver_ns")
+actual_ns=$(sudo -n readlink "/proc/$receiver_pid/ns/net")
+runtime_pid=$(sudo -n systemctl show "$runtime_unit.service" --property=MainPID --value)
+[[ "$runtime_pid" =~ ^[1-9][0-9]*$ ]]
+test "$(sudo -n readlink "/proc/$runtime_pid/ns/net")" = "$actual_ns"
+expected_inode=$(sudo -n stat --format='%i' "$receiver_ns")
+test "$actual_ns" = "net:[$expected_inode]"
 [[ "$actual_ns" == net:\[*\] && "$actual_ns" != "$host_ns" ]]
 links=$(sudo -n nsenter --net="$receiver_ns" -- ip -j link show)
 node -e '
