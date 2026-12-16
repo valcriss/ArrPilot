@@ -108,3 +108,67 @@ to the installation; do not generate a fresh key for it.
 Keep the listener on loopback. If a read fails, check the exact draft and
 approval without widening access or substituting another source. Ctrl+C
 stops the private UI and releases SQLite without deleting the drafts.
+
+## Essai Docker Linux, sans compiler / Linux Docker rehearsal without a build
+
+Une fois les deux images de **même révision** chargées localement, le
+[Compose d’installation](../docker-compose.yml), son
+[exemple d’environnement](../.env.example) et le
+[fichier complémentaire](../docker/private-read.compose.yaml) suffisent
+pour ce parcours. Aucun clone, build, registre ou nouveau port publié.
+Il ne s’agit pas d’une distribution : les fichiers n’obtiennent pas les
+images pour toi. La validation vise Docker Engine Linux sur la machine
+du navigateur, pas un contexte distant ni Docker Desktop.
+
+Initialise un projet de test neuf et inscris son premier administrateur
+selon le [guide du terminal opérateur](docker-installation-preflight.md).
+Utilise les mêmes fichiers et le même nom de projet ci-dessous. Laisse la
+commande ordinaire arrêtée, pour que le volume soit libre. Le fichier
+contenant la clé locale doit être lisible par l’UID 10001 et privé ; ne
+change pas une clé déjà utilisée pour créer ton compte.
+
+```sh
+docker compose -p arrpilot-essai -f docker-compose.yml -f private-read.compose.yaml \
+  --env-file .env --profile private-web run --rm --no-deps --pull never \
+  --volume /chemin/prive/installation.key:/run/arrpilot-installation.key:ro \
+  --env ARRPILOT_ENCRYPTION_KEY_FILE=/run/arrpilot-installation.key \
+  private-web source-setup-serve
+```
+
+Ouvre l’adresse `127.0.0.1` imprimée, saisis un code TOTP neuf et crée les
+deux brouillons. Ce premier lancement ne peut pas lire les sources. Pour
+préparer une lecture ensuite, arrête-le et relance avec l’approbation
+exacte des deux brouillons décrite plus haut. Ajoute au même appel, avant
+`private-web source-setup-serve`, le montage en lecture seule du fichier
+d’approbation et la variable
+`ARRPILOT_PRIVATE_ARR_APPROVAL_FILE` pointant sur son chemin **dans** le
+conteneur. Pour une autorité de test, monte séparément son certificat
+public en lecture seule et renseigne `NODE_EXTRA_CA_CERTS` sur ce chemin
+dans le conteneur. N’utilise ni montage média ni socket Docker.
+
+**Portée du réseau :** ce complément utilise volontairement
+[le réseau de l’hôte](https://docs.docker.com/engine/network/drivers/host/)
+pendant la session Web. Il n’isole pas les sorties réseau du conteneur
+comme le kit hors ligne. Le **serveur Web lui-même** reste lié à
+`127.0.0.1`, sans écoute sur le LAN, sans port publié, sans proxy et
+sans MCP. Utilise seulement des images de confiance et n’active pas ce
+profil sur un hôte partagé. Ctrl+C ferme la page et libère SQLite.
+
+### English notes
+
+With two matching images already loaded, the three Compose files/settings
+linked above let you use the private UI without a checkout, build or
+registry pull. This is a local Linux Docker Engine rehearsal, not a release
+and not a supported Docker Desktop procedure. Initialize a fresh project
+and enroll its administrator with the operator guide; keep the regular
+server stopped. The same UID-10001-readable private key and same project
+are used in the one-shot command above. Create the two drafts before
+mounting any approval. Stop and restart with the exact approval file
+read-only and its container path in `ARRPILOT_PRIVATE_ARR_APPROVAL_FILE`;
+mount any required trusted test CA separately and point
+`NODE_EXTRA_CA_CERTS` to it. Do not mount media or the Docker socket.
+
+This opt-in session shares the host network, unlike the offline kit.
+The Web listener itself is bound only to loopback; no published port,
+reverse proxy or MCP route is added. Only use trusted images on a private
+host. Ctrl+C stops the session without deleting its data.
