@@ -363,6 +363,7 @@ const disposableTitleCopy = {
     otherDestination: "Préparation sur une autre source",
     reviewDestination: "Vérifier cette destination",
     destinationReady: "Profil et dossier confirmés. Rien n’a été ajouté.",
+    queueDestination: "Ajouter cette destination au lot de test",
     destinationIncomplete:
       "Profil ou dossier absent ou indisponible sur cette destination.",
     destinationChanged:
@@ -485,6 +486,7 @@ const disposableTitleCopy = {
     otherDestination: "Prepare on another source",
     reviewDestination: "Check this destination",
     destinationReady: "Profile and folder confirmed. Nothing was added.",
+    queueDestination: "Add this destination to the test batch",
     destinationIncomplete:
       "Profile or folder missing or unavailable on this destination.",
     destinationChanged:
@@ -1992,15 +1994,21 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
         const review = document.createElement("button");
         review.type = "button";
         review.textContent = cat.reviewDestination;
+        let queueDestination;
+        const clearQueue = () => { queueDestination?.remove(); queueDestination = undefined; };
         const syncReview = () => {
           review.disabled = running || profile.control.value === "" || folder.control.value === "";
+          profile.control.disabled = folder.control.disabled = running;
+          if (queueDestination) queueDestination.disabled = running;
         };
         for (const { control } of [profile, folder]) control.addEventListener("change", () => {
+          clearQueue();
           status.textContent = "";
           syncReview();
         });
         review.addEventListener("click", async () => {
           if (!current() || review.disabled || selection.disabled) return;
+          clearQueue();
           const choice = {
             proof: report.proof,
             profile: profileRows[Number(profile.control.value)],
@@ -2021,6 +2029,43 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
           }
           status.textContent = (result.destination.state === "confirmed" ? cat.destinationReady : cat.destinationChanged) +
             (requestedIntent && result.intent ? " " + intent.describe(result.intent) : "");
+            if (disposableTitleBatch && requestedIntent?.kind === "sonarr" &&
+                requestedIntent.seasons?.mode === "exact" && result.intent?.state === "described" &&
+                result.destination.state === "confirmed") {
+              const queue = document.createElement("button");
+              queue.type = "button";
+              queue.textContent = cat.queueDestination;
+              queueDestination = queue;
+              queue.addEventListener("click", async () => {
+                if (!current() || !queue.isConnected || running || selection.disabled) return;
+                applyBusy(true);
+                syncReview();
+                status.textContent = copy.loading;
+                try {
+                  const response = await request("titleDestination", { ...anchor, choice, prepareBatch: true });
+                  if (!current() || !queue.isConnected) return;
+                  if (!response.ok) throw new Error();
+                  const result = await response.json();
+                  if (!current() || !queue.isConnected) return;
+                  if (result.state !== "batch-choice" || result.selection.source !== draft.id) {
+                    status.textContent = destinationMessage(result);
+                    clearQueue();
+                    return;
+                  }
+                  const item = result.selection;
+                  const label = item.selected.title + " · TVDB " + item.selected.id + " · " +
+                    draft.name + " · " + item.profile.name + " · " + item.folder.path;
+                  status.textContent = disposableTitleBatch.add(item, label);
+                  clearQueue();
+                } catch {
+                  if (current() && queue.isConnected) status.textContent = cat.unavailable;
+                } finally {
+                  applyBusy(false);
+                  syncReview();
+                }
+              });
+              preparation.append(queue);
+            }
           } catch {
             if (current()) status.textContent = cat.unavailable;
           } finally {
@@ -2029,6 +2074,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
           }
         });
         preparation.replaceChildren(heading, profile.label, folder.label, review, status);
+        applyBusy(false);
         syncReview();
       } catch {
         if (current()) preparation.textContent = cat.unavailable;

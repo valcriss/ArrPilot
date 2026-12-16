@@ -202,6 +202,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let rehearsalFilms = [];
     let rehearsedSeries = [];
     let committedSeriesCommand;
+    let destinationAvailable = false;
+    const targetSearchId = "7821512c-38e0-4224-9cb6-9ec248db2334";
     let titleSearchVariant = "normal";
     let singleFilmCommand;
     let singleFilmRows = [];
@@ -218,6 +220,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
       futureSeasons: false,
       monitored: true,
       initialSearch: false,
+    };
+    const targetSeries = {
+      ...intendedSeries,
+      profile: { id: 21, name: "Profil autre instance" },
+      folder: { id: 32, path: "/autre-instance-test" },
     };
     await page.route(draftApi + "/private-addition", async (route) => {
       expect(route.request().method()).toBe("POST");
@@ -269,10 +276,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
       if (body.kind === "seriesBatchRehearsal") {
         expect(
           body.input.items.map(({ selection }) => [
+            selection.source,
+            selection.searchId,
             selection.selected.id,
             selection.intent.seasons,
           ]),
-        ).toEqual([[912, { mode: "exact", numbers: [3, 0] }]]);
+        ).toEqual([
+          [
+            secondSonarr,
+            targetSearchId,
+            912,
+            { mode: "exact", numbers: [3, 0] },
+          ],
+        ]);
         if (body.input.stage === "review") {
           await route.fulfill({
             json: {
@@ -283,7 +299,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                   state: "outcome",
                   report: {
                     state: "series-review",
-                    row: intendedSeries,
+                    row: targetSeries,
                     proof: "9".repeat(64),
                   },
                 },
@@ -310,7 +326,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               {
                 ordinal: 1,
                 state: "outcome",
-                report: { state: "series-recorded", row: intendedSeries },
+                report: { state: "series-recorded", row: targetSeries },
               },
             ],
           },
@@ -371,6 +387,36 @@ test("the private setup saves disabled drafts after two factors and never reveal
           target: secondSonarr,
           mode: "preview-only",
         };
+        if (body.input.prepareBatch === true) {
+          expect(body.input.choice).toEqual({
+            proof: "a".repeat(43),
+            profile,
+            folder,
+          });
+          await route.fulfill({
+            json: destinationAvailable
+              ? {
+                  ...identity,
+                  state: "batch-choice",
+                  selection: {
+                    source: secondSonarr,
+                    kind: "sonarr",
+                    query: body.input.query,
+                    selected: testTitle,
+                    searchId: targetSearchId,
+                    intent: body.input.intent,
+                    profile,
+                    folder,
+                  },
+                }
+              : {
+                  source: body.input.source,
+                  kind: body.input.kind,
+                  state: "target-changed",
+                },
+          });
+          return;
+        }
         if (body.input.choice === undefined) {
           await route.fulfill({
             json: {
@@ -719,7 +765,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
             folder.path,
           ]),
         ).toEqual([
-          ["sonarr", 912, "Profil local", "/test-series"],
+          ["sonarr", 912, "Profil autre instance", "/autre-instance-test"],
           ["radarr", 913, "Profil films", "/test-films"],
         ]);
         await route.fulfill({
@@ -1125,6 +1171,27 @@ test("the private setup saves disabled drafts after two factors and never reveal
         /Profil et dossier confirmés.*Saisons retenues : S00, S03\./u,
       ),
     ).toBeVisible();
+    const queueTarget = preparation.getByRole("button", {
+      name: "Ajouter cette destination au lot de test",
+    });
+    const destinationBatch = page.getByRole("region", {
+      name: "Lot de titres de test",
+    });
+    await queueTarget.click();
+    await expect(
+      preparation.getByText("La destination a changé. Relance la préparation."),
+    ).toBeVisible();
+    await expect(
+      destinationBatch.getByRole("button", { name: "Retirer la ligne 1" }),
+    ).toHaveCount(0);
+    destinationAvailable = true;
+    await checkDestination.click();
+    await queueTarget.click();
+    await expect(
+      destinationBatch.getByText(
+        /TVDB 912 · Autre instance séries.*Profil autre instance/u,
+      ),
+    ).toBeVisible();
     await discovery.getByRole("button", { name: "Page suivante" }).click();
     await expect(discovery.getByText("Page 2/2")).toBeVisible();
     await expect(sheet).toBeEmpty();
@@ -1198,9 +1265,6 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByRole("button", { name: "Relire les séries de recette" })
       .click();
     await expect(seriesCatalogue.getByRole("listitem")).toHaveCount(1);
-    await discovery
-      .getByRole("button", { name: "Ajouter ce titre au lot" })
-      .click();
     await movieRow
       .getByRole("button", { name: "Lire les profils et les dossiers" })
       .click();

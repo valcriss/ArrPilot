@@ -845,7 +845,80 @@ export function createPrivateArrDraftAddition(
               return evidence.state === "available" ? evidence.value : null;
             },
           );
-          return (await targetPermission.stillSignedIn()) ? result : null;
+          if (!(await targetPermission.stillSignedIn())) return null;
+          if (!parsed.data.prepareBatch || result?.state !== "preview")
+            return result;
+          const changed = { source, kind, state: "target-changed" as const };
+          const { choice, intent } = parsed.data;
+          if (
+            !choice ||
+            result.destination.state !== "confirmed" ||
+            intent?.kind !== "sonarr" ||
+            result.intent?.kind !== "sonarr" ||
+            result.intent.state !== "described" ||
+            result.intent.numbers.length === 0
+          )
+            return changed;
+
+          // The source search ID never travels with the destination entry.
+          // Seed a new destination-scoped session only from matching fresh data.
+          const targetQuery = { source: target, kind, ...query };
+          const rev = await targetRevision();
+          if (rev === null) return null;
+          const lookup = await individual.all(
+            actor,
+            targetQuery,
+            targetPermission,
+          );
+          if (!(await targetPermission.stillSignedIn())) return null;
+          if (lookup?.state !== "observed" || (await targetRevision()) !== rev)
+            return changed;
+          const candidate = lookup.candidates.find(
+            (row) =>
+              row.id === selected.id &&
+              JSON.stringify(row) === JSON.stringify(selected),
+          );
+          if (!candidate) return changed;
+          const page = sessions.start(scope, rev, {
+            query: targetQuery,
+            candidates: [candidate],
+            pageSize: 1,
+            conflicting: 0,
+          });
+          if (page?.state !== "observed") return changed;
+          const selection = {
+            source: target,
+            kind,
+            query,
+            selected: candidate,
+            searchId: page.searchId,
+            profile: choice.profile,
+            folder: choice.folder,
+            intent,
+          };
+          const preview = await previewPageSelection(
+            actor,
+            selection,
+            targetPermission,
+            scope,
+          );
+          if (!(await targetPermission.stillSignedIn())) return null;
+          if (
+            preview?.state !== "selected" ||
+            preview.registration.state !== "not-observed" ||
+            preview.destination.state !== "confirmed" ||
+            JSON.stringify(preview.intent) !== JSON.stringify(result.intent) ||
+            (await targetRevision()) !== rev
+          )
+            return changed;
+          return {
+            source,
+            kind,
+            target,
+            mode: "preview-only" as const,
+            state: "batch-choice" as const,
+            selection,
+          };
         },
       );
     },

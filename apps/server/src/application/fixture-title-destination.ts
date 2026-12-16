@@ -19,7 +19,10 @@ import {
   fixtureAdditionIntentChoice,
   fixtureAdditionIntentResult,
 } from "./fixture-addition-intent.js";
-import { fixtureTitleSessionDetailInput } from "./fixture-title-search-sessions.js";
+import {
+  fixtureTitleSessionDetailInput,
+  fixtureTitleSessionPreviewInput,
+} from "./fixture-title-search-sessions.js";
 
 const identity = fixtureTitleSessionDetailInput.pick({
   source: true,
@@ -36,11 +39,20 @@ export const fixtureTitleDestinationInput = fixtureTitleSessionDetailInput
     target,
     choice: choiceSchema.optional(),
     intent: fixtureAdditionIntentChoice.optional(),
+    prepareBatch: z.literal(true).optional(),
   })
   .refine(({ target, source }) => target !== source, "Choose another source")
   .refine(
     ({ intent, kind }) => intent === undefined || intent.kind === kind,
     "Use an intent for the selected service",
+  )
+  .refine(
+    ({ prepareBatch, choice, intent }) =>
+      !prepareBatch ||
+      (choice !== undefined &&
+        intent?.kind === "sonarr" &&
+        intent.seasons?.mode === "exact"),
+    "Choose the destination references and exact series seasons",
   );
 
 const bound = identity.extend({ target, mode: z.literal("preview-only") });
@@ -62,6 +74,10 @@ export const fixtureTitleDestinationResult = z.discriminatedUnion("state", [
     state: z.literal("references"),
     proof,
     references: fixtureSourceReferencesSchema,
+  }),
+  bound.extend({
+    state: z.literal("batch-choice"),
+    selection: fixtureTitleSessionPreviewInput,
   }),
   bound.extend({
     state: z.literal("preview"),
