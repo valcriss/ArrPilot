@@ -232,3 +232,36 @@ HTTPS fictifs sont lisibles sans écrire ni télécharger. Le mode réseau
 hôte de Docker Desktop a ses propres restrictions. Ne pas le confondre
 avec le mode hôte d’un moteur Linux natif. Voir
 [le guide Docker sur le réseau hôte](https://docs.docker.com/engine/network/drivers/host/).
+
+### Recette Windows à exécuter sur un banc dédié
+
+Utiliser une machine Windows cliente jetable avec Docker Desktop et un
+réseau de recette distinct. Le runner PowerShell sous Windows Server ne
+remplace pas ce banc. N’y copier ni base ni identifiants réels. Préparer
+deux sources HTTPS de recette, une Sonarr et une Radarr, avec une clé
+fictive par source et des journaux de requêtes.
+
+Noter l’architecture, la version de Docker Desktop, le mode réseau et
+la révision des images vérifiées. Avant de conclure à la compatibilité,
+vérifier les points suivants sur **le même** essai :
+
+1. Démarrer depuis le kit extrait et un projet/volume neufs. Le diagnostic
+   PowerShell ne remplace ni le démarrage ni l’inscription 2FA.
+2. Ouvrir l’interface via le `127.0.0.1` annoncé avec le navigateur
+   Windows. Vérifier depuis un second hôte du réseau de recette que
+   l’adresse LAN de la machine n’offre pas cette interface. Ne pas
+   publier un port ou assouplir un réglage pour faire passer le test.
+3. Vérifier que les fichiers factices de clé et d’approbation sont lisibles
+   par l’UID conteneur 10001, mais montés en lecture seule. La clé reste
+   hors du kit. Créer deux brouillons et vérifier l’absence de requête
+   aux sources de recette avant l’approbation explicite.
+4. Redémarrer avec les deux approbations, se reconnecter avec un nouveau
+   code 2FA, puis lire Sonarr et Radarr. Filtrer un titre revu dans la
+   liste sans nouvelle requête. Vérifier qu’une panne d’une source ne
+   masque pas l’autre et ne laisse pas un catalogue ancien affiché.
+5. Arrêter la session. Vérifier que le navigateur ne peut plus atteindre
+   l’interface et qu’aucune requête d’écriture ou de téléchargement n’a
+   atteint les sources de recette.
+
+Une condition non exécutée reste **non vérifiée**. Ne pas reporter de clé,
+d’adresse de source privée ou de jeton dans le compte rendu.
