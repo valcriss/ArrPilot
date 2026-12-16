@@ -245,3 +245,95 @@ test("discards condition evidence if an exact position changes during evaluation
   });
   assert.equal(notSonarr.state, "condition-invalid");
 });
+
+test("keeps a single offline receipt after restart and masks a changed or conflicting scenario", async (t) => {
+  const { file: database, write } = await setup(t);
+  const sibling = await mkdtemp(join(tmpdir(), "monitoring-receipts-"));
+  t.after(() => rm(sibling, { recursive: true, force: true }));
+  const journal = join(sibling, "monitoring.sqlite");
+  const { rehearseLocalMonitoringWithReceipt } =
+    await import("../src/local-monitoring-receipts.mjs");
+  const baseline = await readFile(database);
+  const input = {
+    database,
+    journal,
+    requestId: "scenario-01",
+    ruleId: "rule",
+    scenarioAt: "1970-01-01T00:00:01Z",
+    assumedState: "unmonitored",
+  };
+  const receipt = await rehearseLocalMonitoringWithReceipt(input);
+  assert.equal(receipt.status, "recorded");
+  assert.equal(receipt.result.execution, "not-attempted");
+  assert.deepEqual(await rehearseLocalMonitoringWithReceipt(input), {
+    ...receipt,
+    status: "recovered",
+  });
+  assert.deepEqual(
+    await rehearseLocalMonitoringWithReceipt({
+      ...input,
+      assumedState: "monitored",
+    }),
+    {
+      status: "request-conflict",
+      requestId: input.requestId,
+    },
+  );
+  assert.deepEqual(await readFile(database), baseline);
+  write("DELETE FROM arr_instance_grants");
+  assert.deepEqual(await rehearseLocalMonitoringWithReceipt(input), {
+    status: "result-changed",
+    requestId: input.requestId,
+  });
+  const reader = new DatabaseSync(journal, { readOnly: true });
+  try {
+    assert.equal(
+      reader.prepare("SELECT COUNT(*) AS n FROM monitoring_receipt").get().n,
+      1,
+    );
+    assert.equal(
+      reader.prepare("SELECT state FROM monitoring_receipt").get().state,
+      receipt.result.state,
+    );
+  } finally {
+    reader.close();
+  }
+  const { file: copiedDatabase } = await setup(t);
+  await assert.rejects(
+    rehearseLocalMonitoringWithReceipt({ ...input, database: copiedDatabase }),
+    {
+      code: "RECOVERY_MONITORING_RECEIPT_SOURCE",
+    },
+  );
+  await assert.rejects(
+    rehearseLocalMonitoringWithReceipt({
+      ...input,
+      journal: database + ".receipt",
+    }),
+    {
+      code: "RECOVERY_MONITORING_RECEIPT_PATH",
+    },
+  );
+  const { symlink, chmod } = await import("node:fs/promises");
+  const alias = join(sibling, "alias.sqlite");
+  await symlink(database, alias);
+  await assert.rejects(
+    rehearseLocalMonitoringWithReceipt({ ...input, journal: alias }),
+    {
+      code: "RECOVERY_MONITORING_RECEIPT_PATH",
+    },
+  );
+  const unrelated = join(sibling, "unrelated.sqlite");
+  const other = new DatabaseSync(unrelated);
+  other.exec("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)");
+  other.close();
+  await chmod(unrelated, 0o600);
+  const original = await readFile(unrelated);
+  await assert.rejects(
+    rehearseLocalMonitoringWithReceipt({ ...input, journal: unrelated }),
+    {
+      code: "RECOVERY_MONITORING_RECEIPT_FORMAT",
+    },
+  );
+  assert.deepEqual(await readFile(unrelated), original);
+});

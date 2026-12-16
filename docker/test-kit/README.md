@@ -516,6 +516,32 @@ pas que le seuil est atteint. `waiting-for-files` et
 scénario. Aucun profil ni fichier réel n’est consulté. Après restauration,
 le statut suspendu est prioritaire et la condition reste enregistrée.
 
+### Retrouver un résultat de simulation après redémarrage
+
+Utilise un volume **de journal de recette dédié**, différent du volume
+de données. La commande ne s’utilise pas sur un service en cours. Après
+avoir créé le volume vide et sélectionné l’image d’initialisation locale :
+
+```sh
+docker volume create arrpilot-monitoring-receipt-fixture
+docker run --rm --pull never --network none --user 10001:10001 --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --mount "type=volume,source=$FIXTURE_DATA_VOLUME,target=/var/lib/arrpilot,volume-nocopy" \
+  --mount "type=volume,source=arrpilot-monitoring-receipt-fixture,target=/var/lib/arrpilot-monitoring-receipts" \
+  --entrypoint node "$LOCAL_INIT_IMAGE" \
+  /workspace/packages/database/tools/local-recovery-image.mjs \
+  rehearse-monitoring-receipt incident-01 fixture-dated-rule 2026-12-16T00:00:00Z unmonitored
+```
+
+Relancer la même commande sur les mêmes volumes vérifie à nouveau le
+scénario. `recovered` signifie qu’il retrouve la même classification
+sans écrire un second reçu. Un identifiant réutilisé avec des hypothèses
+différentes, une classification qui a changé ou un autre fichier de
+données ne renvoie pas le résultat précédent. Le journal conserve au
+plus 128 reçus, sans purge automatique ; il ne contient ni contenu
+multimédia ni preuve d’exécution. Il ne fait pas partie des sauvegardes
+d’ArrPilot. Une règle suspendue le reste.
+
 ## Arrêter ou supprimer l’essai
 
 `stop` garde le volume. Pour terminer, la commande suivante supprime les

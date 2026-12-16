@@ -199,7 +199,8 @@ wrong_archive_key_volume="$project-wrong-archive-key"
 recovery_volumes=("$archive_volume" "$transferred_volume" "$key_volume" "$archive_key_volume" "$wrong_key_volume" "$wrong_archive_key_volume")
 daily_archive="$project-daily-archive"
 daily_journal="$project-daily-journal"
-recovery_volumes+=("$daily_archive" "$daily_journal")
+monitoring_journal="$project-monitoring-journal"
+recovery_volumes+=("$daily_archive" "$daily_journal" "$monitoring_journal")
 if [[ -n "$previous_image" ]]; then
   historical_data="$project-historical-data"
   historical_archive="$project-historical-archive"
@@ -727,6 +728,55 @@ condition_state condition-matches-at-review 1:4=at-cutoff 1:2=at-cutoff
 condition_state condition-matches-at-review 1:2=at-cutoff 1:4=at-cutoff
 test "$(rehearse_monitoring_rule "$restore_project" fixture-dated-rule "$scenario_at" unmonitored 1:2=at-cutoff 1:4=at-cutoff)" = "$correctly_blocked"
 echo "Offline episode condition matched only persisted positions and never resumed the restored rule."
+rehearse_monitoring_receipt() {
+  local data_volume="${1}_fixture-data"
+  local journal_volume=$2
+  shift 2
+  docker run --rm --pull=never --network none --user 10001:10001 --read-only --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --mount "type=volume,source=$data_volume,target=/var/lib/arrpilot,volume-nocopy" \
+    --mount "type=volume,source=$journal_volume,target=/var/lib/arrpilot-monitoring-receipts" \
+    --entrypoint node "$init_image" /workspace/packages/database/tools/local-recovery-image.mjs \
+    rehearse-monitoring-receipt "$@"
+}
+receipt_check() {
+  local expected=$1
+  shift
+  local outcome
+  outcome=$(rehearse_monitoring_receipt "$restore_project" "$monitoring_journal" incident-01 fixture-dated-rule "$scenario_at" unmonitored "$@")
+  node -e '
+    const assert = require("node:assert/strict");
+    const report = JSON.parse(process.argv[1]);
+    assert.equal(report.status, process.argv[2]);
+    assert.equal(report.requestId, "incident-01");
+    assert.equal(report.result.state, "suspended");
+    assert.equal(report.result.execution, "not-attempted");
+  ' "$outcome" "$expected"
+}
+receipt_check recorded 1:2=at-cutoff 1:4=at-cutoff
+receipt_check recovered 1:4=at-cutoff 1:2=at-cutoff
+receipt_code=0
+receipt_conflict=$(rehearse_monitoring_receipt "$restore_project" "$monitoring_journal" incident-01 fixture-dated-rule "$scenario_at" monitored) || receipt_code=$?
+test "$receipt_code" = 4
+test "$receipt_conflict" = '{"status":"request-conflict","requestId":"incident-01"}'
+expect_rejected RECOVERY_MONITORING_RECEIPT_PATH rehearse_monitoring_receipt "$source_project" "${source_project}_fixture-data" \
+  incident-01 fixture-dated-rule "$scenario_at" unmonitored
+expect_rejected RECOVERY_MONITORING_RECEIPT_SOURCE rehearse_monitoring_receipt "$source_project" "$monitoring_journal" \
+  incident-01 fixture-dated-rule "$scenario_at" unmonitored 1:2=at-cutoff 1:4=at-cutoff
+docker run --rm --pull=never --network none --user 10001:10001 --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount "type=volume,source=$monitoring_journal,target=/var/lib/arrpilot-monitoring-receipts,readonly,volume-nocopy" \
+  --entrypoint node "$init_image" -e '
+    const assert = require("node:assert/strict");
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync("/var/lib/arrpilot-monitoring-receipts/data/monitoring.sqlite", {readOnly: true});
+    const rows = db.prepare("SELECT request_id, state FROM monitoring_receipt").all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].request_id, "incident-01");
+    assert.equal(rows[0].state, "suspended");
+    db.close();
+  '
+echo "Offline monitoring receipt survived a fresh container without duplicate, source substitution or rule activation."
 test "$(source_database_fingerprint "$restore_project")" = "$review_before"
 test "$(source_database_fingerprint)" = "$source_before"
 echo "Offline monitoring rehearsal kept a restored rule suspended and an original future rule unchanged after reopening."
