@@ -122,7 +122,7 @@ docker container rm "$created_container" >/dev/null
 created_container=""
 assert_review 0 no-project-resources-observed none-observed none-observed
 echo "Offline first-start review verified the exact environment and refused both existing resources without starting a container."
-bash "$here/offline-kit-smoke.sh" arrpilot-local:smoke arrpilot-local:init "$scratch/verified-images.env"
+bash "$here/offline-kit-smoke.sh" arrpilot-local:smoke arrpilot-local:init "$scratch/verified-images.env" "$bundle" "$sha"
 printf 'x' >> "$bundle/images.tar"
 if node "$tool" verify "$bundle" "$sha" >/dev/null 2>&1; then
   echo "The verifier accepted a changed image archive." >&2

@@ -18,6 +18,7 @@ import {
   verifyLoadedBundle,
   prepareKitEnvironment,
   reviewFirstStart,
+  reviewRunningKit,
   validAlias,
   verifyBundle,
 } from "../../docker/test-kit/offline-images.mjs";
@@ -481,4 +482,126 @@ test("refuses mixed source revisions or roles, while legacy bundles do not claim
   assert.equal(old.revision, null);
   assert.equal(old.server.id, a);
   assert.equal(old.initializer.id, b);
+});
+
+test("binds a healthy isolated container to the exact verified kit without claiming readiness", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "exported");
+  const env = join(parent, "kit.env");
+  const { run } = fixtureDocker();
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    run,
+  );
+  await prepareKitEnvironment(target, manifestSha256, env, run);
+  const project = "arrpilot-observed-kit";
+  const name = project + "_fixture-data";
+  const id = "e".repeat(64);
+  const exact = {
+    id,
+    image: a,
+    project,
+    service: "server",
+    user: "10001:10001",
+    network: "none",
+    readOnly: true,
+    privileged: false,
+    ports: {},
+    publishAll: false,
+    capAdd: null,
+    capDrop: ["ALL"],
+    security: ["no-new-privileges:true"],
+    mounts: [
+      {
+        Type: "volume",
+        Name: name,
+        Destination: "/var/lib/arrpilot",
+        RW: true,
+      },
+    ],
+    state: "running",
+    health: "healthy",
+  };
+  const expectedVolume = {
+    name,
+    project,
+    volume: "fixture-data",
+    driver: "local",
+    scope: "local",
+    options: null,
+  };
+  let volume = expectedVolume;
+  let listed = id;
+  let result = exact;
+  let reads = 0;
+  let race = false;
+  const inspectOnly = async (args) => {
+    assert.ok(["ls", "inspect", "show", "--format"].includes(args[1]));
+    if (args[0] === "container" && args[1] === "ls") return listed;
+    if (args[0] === "volume" && args[1] === "ls") return name;
+    if (args[0] === "container") {
+      assert.equal(args.at(-1), id);
+      reads++;
+      return JSON.stringify(
+        race && reads % 2 === 0 ? { ...result, state: "exited" } : result,
+      );
+    }
+    if (args[0] === "volume") {
+      assert.equal(args.at(-1), name);
+      return JSON.stringify(volume);
+    }
+    return run(args);
+  };
+  const review = () =>
+    reviewRunningKit(target, manifestSha256, env, project, inspectOnly);
+  assert.deepEqual(await review(), {
+    status: "isolated-kit-running-observed",
+    reason: "exact-runtime-and-volume",
+    platform,
+    revision,
+    images: "verified",
+    environment: "matched",
+    liveness: "docker-healthy",
+    applicationReadiness: "not-checked",
+    exclusive: false,
+    effect: "none",
+  });
+  for (const [altered, reason] of [
+    [{ image: b }, "runtime-identity-mismatch"],
+    [{ service: "operator" }, "runtime-identity-mismatch"],
+    [
+      { mounts: [...exact.mounts, { Type: "bind" }] },
+      "runtime-volume-mismatch",
+    ],
+    [
+      { ports: { "3451/tcp": [{ HostPort: "3451" }] } },
+      "runtime-isolation-mismatch",
+    ],
+    [{ network: "bridge" }, "runtime-isolation-mismatch"],
+    [{ capAdd: ["NET_ADMIN"] }, "runtime-isolation-mismatch"],
+    [{ user: "0" }, "runtime-isolation-mismatch"],
+    [{ state: "exited" }, "container-not-running"],
+    [{ health: "starting" }, "no-healthy-process-observed"],
+  ]) {
+    result = { ...exact, ...altered };
+    const observed = await review();
+    assert.equal(observed.status, "blocked");
+    assert.equal(observed.reason, reason);
+    assert.equal(observed.applicationReadiness, "not-checked");
+  }
+  result = exact;
+  volume = { ...expectedVolume, options: { type: "nfs" } };
+  assert.equal((await review()).reason, "runtime-volume-mismatch");
+  volume = expectedVolume;
+  listed = "";
+  assert.equal((await review()).reason, "no-project-container");
+  listed = id + "\n" + "f".repeat(64);
+  assert.equal((await review()).reason, "unexpected-project-resources");
+  listed = id;
+  race = true;
+  reads = 0;
+  assert.equal((await review()).reason, "runtime-changed-during-review");
 });
