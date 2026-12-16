@@ -200,3 +200,15 @@ sources see no calls before approval and only status and catalogue
 reads afterwards. A Sonarr-only outage leaves Radarr readable. This
 uses no personal servers, media files, or downloads. Official Arr
 binaries are exercised separately in the non-Docker mixed test.
+
+### Transfert des images en CI
+
+Dans chaque job Docker Linux natif, la CI exporte la paire serveur et
+initialiseur, déplace l’archive et son manifeste dans un répertoire
+récepteur et vérifie leur intégrité avant import. Elle retire les deux
+images du Docker Engine du job, vérifie que leurs références et leurs
+identifiants ne sont plus présents, puis importe la paire hors registre
+et contrôle les identifiants, rôles, architecture et révision. Le test
+d’installation qui suit utilise ces images rechargées. Ce test n’efface
+pas le cache de construction, ne simule pas un autre Docker Engine,
+et n’envoie ni kit ni image dans un registre ou comme artefact public.
