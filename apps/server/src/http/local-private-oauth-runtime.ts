@@ -1,0 +1,199 @@
+import { once } from "node:events";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import type { OAuthTokenVerifier } from "@modelcontextprotocol/server";
+import {
+  createLocalPrivateOAuthProviderConfig,
+  createLocalPrivateOAuthTokenReader,
+  localPrivateAuthorizationPath,
+  localPrivateInteractionPath,
+} from "../application/local-private-oauth-provider.js";
+import { createLocalMcpPrivateCatalogueEndpoint } from "./local-mcp-private-catalogue-endpoint.js";
+import { startLocalMcpPrivateCatalogueListener } from "./local-mcp-private-catalogue-listener.js";
+import { createLocalPrivateOAuthInteraction } from "./local-private-oauth-interaction.js";
+
+type Provider = Parameters<
+  typeof createLocalPrivateOAuthInteraction
+>[0]["provider"] & {
+  callback: () => (req: IncomingMessage, res: ServerResponse) => unknown;
+  AccessToken: {
+    find: Parameters<typeof createLocalPrivateOAuthTokenReader>[0]["findToken"];
+  };
+};
+type Configuration = ReturnType<
+  typeof createLocalPrivateOAuthProviderConfig
+>["configuration"];
+type Interaction = Omit<
+  Parameters<typeof createLocalPrivateOAuthInteraction>[0],
+  "provider" | "resource" | "now"
+>;
+type Endpoint = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+
+const host = "127.0.0.1";
+const handlePattern = /^[A-Za-z0-9_-]{1,128}$/u;
+
+function allowsIssuerRequest(request: IncomingMessage, issuer: URL) {
+  if (
+    request.socket.localAddress !== host ||
+    request.socket.remoteAddress !== host ||
+    request.socket.localPort !== Number(issuer.port)
+  )
+    return false;
+  const seen = new Set<string>();
+  for (let i = 0; i < request.rawHeaders.length; i += 2) {
+    const name = request.rawHeaders[i]!.toLowerCase();
+    const value = request.rawHeaders[i + 1]!;
+    if (
+      seen.has(name) ||
+      name === "forwarded" ||
+      name === "via" ||
+      name === "x-real-ip" ||
+      name.startsWith("x-forwarded-") ||
+      (name === "host" && value !== issuer.host) ||
+      (name === "origin" && value !== issuer.origin)
+    )
+      return false;
+    seen.add(name);
+  }
+  return seen.has("host");
+}
+
+export type LocalPrivateOAuthRuntimeOptions = Interaction & {
+  isKnownAccount: (id: string) => Promise<boolean>;
+  invalidResource: () => Error;
+  invalidToken: () => Error;
+  createProvider: (issuer: string, configuration: Configuration) => Provider;
+  readPage: Endpoint["readPage"];
+};
+
+/** Exact loopback issuer and read-only resource; no provider route registered
+ * in the installation's shared server. The caller owns consent and leases. */
+export async function startLocalPrivateOAuthRuntime(
+  options: LocalPrivateOAuthRuntimeOptions,
+) {
+  let dispatch: ReturnType<Provider["callback"]>;
+  let interaction: ReturnType<typeof createLocalPrivateOAuthInteraction>;
+  let issuer: URL | undefined;
+  let resourceListener:
+    | Awaited<ReturnType<typeof startLocalMcpPrivateCatalogueListener>>
+    | undefined;
+  let state:
+    ReturnType<typeof createLocalPrivateOAuthProviderConfig> | undefined;
+  let readToken:
+    ReturnType<typeof createLocalPrivateOAuthTokenReader> | undefined;
+
+  const server = createServer(
+    {
+      requestTimeout: 10_000,
+      headersTimeout: 5_000,
+      connectionsCheckingInterval: 1000,
+    },
+    (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      if (!issuer || !readToken) return res.writeHead(503).end();
+      if (!allowsIssuerRequest(req, issuer)) return res.writeHead(403).end();
+      const url = req.url ?? "";
+      if (
+        req.method === "GET" &&
+        url.startsWith(localPrivateInteractionPath) &&
+        handlePattern.test(url.slice(localPrivateInteractionPath.length))
+      ) {
+        void interaction(req, res).catch(() => {
+          if (!res.headersSent && !res.destroyed) res.writeHead(403).end();
+        });
+        return;
+      }
+      const resumePrefix = localPrivateAuthorizationPath + "/";
+      if (
+        (req.method === "GET" &&
+          (url === "/.well-known/oauth-authorization-server" ||
+            url === "/.well-known/openid-configuration" ||
+            url === "/jwks" ||
+            url.startsWith(localPrivateAuthorizationPath + "?") ||
+            (url.startsWith(resumePrefix) &&
+              handlePattern.test(url.slice(resumePrefix.length))))) ||
+        (req.method === "POST" && url === "/token")
+      ) {
+        void dispatch(req, res);
+        return;
+      }
+      res.writeHead(404).end();
+    },
+  );
+  server.maxConnections = 16;
+  server.setTimeout(8000, (socket) => socket.destroy());
+
+  let closing: Promise<void> | undefined;
+  const close = () =>
+    (closing ??= (async () => {
+      readToken = undefined;
+      options.approvals.close();
+      state?.close();
+      await Promise.all([
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+        resourceListener?.close(),
+      ]);
+    })());
+  try {
+    const listening = once(server, "listening");
+    server.listen(0, host);
+    await listening;
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing local issuer address");
+    issuer = new URL("http://" + host + ":" + String(address.port));
+    const issuerOrigin = issuer.origin;
+    const verifier: OAuthTokenVerifier = {
+      async verifyAccessToken(token) {
+        const auth = await readToken?.(token);
+        if (!auth) throw options.invalidToken();
+        return auth;
+      },
+    };
+    resourceListener = await startLocalMcpPrivateCatalogueListener(
+      (resourceOrigin) =>
+        createLocalMcpPrivateCatalogueEndpoint({
+          resourceOrigin,
+          issuer: issuerOrigin,
+          verifier,
+          readPage: options.readPage,
+        }),
+    );
+    const resource = new URL("/mcp", resourceListener.origin);
+    state = createLocalPrivateOAuthProviderConfig({
+      ...options,
+      issuer: issuerOrigin,
+      resource,
+    });
+    const provider = options.createProvider(issuerOrigin, state.configuration);
+    dispatch = provider.callback();
+    interaction = createLocalPrivateOAuthInteraction({
+      ...options,
+      provider,
+      resource,
+    });
+    readToken = createLocalPrivateOAuthTokenReader({
+      resource,
+      clientId: options.clientId,
+      findToken: (token) => provider.AccessToken.find(token),
+      readConsent: options.approvals.read,
+    });
+    return Object.freeze({
+      issuer: issuerOrigin,
+      resource,
+      close,
+      revalidate: (token: string) =>
+        readToken?.(token) ?? Promise.resolve(null),
+    });
+  } catch {
+    await close();
+    throw new Error("Unable to start private local OAuth services");
+  }
+}

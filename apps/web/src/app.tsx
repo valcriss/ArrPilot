@@ -164,6 +164,7 @@ export function App({
   oauthFixture = false,
   packagedPreview = false,
   privateSourceSetup = false,
+  privateMcpCatalogue = false,
 }: {
   sonarrFixture?: boolean;
   radarrFixture?: boolean;
@@ -180,6 +181,7 @@ export function App({
   oauthFixture?: boolean;
   packagedPreview?: boolean;
   privateSourceSetup?: boolean;
+  privateMcpCatalogue?: boolean;
 }) {
   const [locale, setLocale] = useState(readLocale);
   const t = copyFor(locale);
@@ -188,7 +190,7 @@ export function App({
     saveLocale(locale);
   }, [locale]);
   const [consent] = useState(() =>
-    oauthFixture ? readDemoOAuthConsentHandle() : null,
+    oauthFixture || privateMcpCatalogue ? readDemoOAuthConsentHandle() : null,
   );
   const [page, setPage] = useState<Page>(
     consent ? "mcp" : sonarrFixture ? "series" : "overview",
@@ -507,9 +509,17 @@ export function App({
             ) : (
               instancePanel
             ))}
-          {page === "mcp" && (
-            <McpPanel t={t} oauthFixture={oauthFixture} consent={consent} />
-          )}
+          {page === "mcp" &&
+            (privateMcpCatalogue && consent ? (
+              <DemoOAuthConsentPanel
+                key={consent}
+                handle={consent}
+                t={t}
+                privateCatalogue
+              />
+            ) : (
+              <McpPanel t={t} oauthFixture={oauthFixture} consent={consent} />
+            ))}
           {calendarFixture &&
             page === "calendar" &&
             (agendaObservation === undefined ? (

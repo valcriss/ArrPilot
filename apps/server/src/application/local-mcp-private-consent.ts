@@ -1,0 +1,155 @@
+import { privateCataloguePageInput } from "./local-mcp-private-catalogue-page.js";
+
+type SourceBinding = Readonly<{
+  id: string;
+  revision: string;
+}>;
+type Consent = Readonly<{
+  id: string;
+  accountId: string;
+  clientId: string;
+  sources: readonly string[];
+}>;
+type Activation = Consent &
+  Readonly<{
+    // Closed over the originating Web session. This must not accept another
+    // login for the same account and does not receive an OAuth credential.
+    stillSignedIn: () => Promise<boolean>;
+  }>;
+type Grant = Omit<Consent, "sources"> & {
+  expiresAt: number;
+  stillSignedIn: Activation["stillSignedIn"];
+  sources: Map<string, SourceBinding>;
+};
+const lifetimeMs = 5 * 60_000;
+const maxGrants = 32;
+
+/** An in-memory policy for a local OAuth provider, not an issuer or token
+ * verifier. Only its trusted caller can activate an explicitly approved,
+ * uniquely issued provider grant. */
+export function createLocalMcpPrivateConsent({
+  readBinding,
+  clock = Date.now,
+}: {
+  readBinding: (
+    accountId: string,
+    source: string,
+  ) => Promise<SourceBinding | null>;
+  clock?: () => number;
+}) {
+  const grants = new Map<string, Grant>();
+  const pending = new Set<string>();
+  let highWater = 0;
+  let closed = false;
+  function now() {
+    const time = clock();
+    if (
+      !Number.isSafeInteger(time) ||
+      time < 0 ||
+      !Number.isSafeInteger(time + lifetimeMs)
+    )
+      throw new RangeError("Invalid local consent clock");
+    highWater = Math.max(time, highWater);
+    return highWater;
+  }
+  function sweep(time: number) {
+    for (const [id, grant] of grants)
+      if (grant.expiresAt <= time) grants.delete(id);
+  }
+  const live = (id: string, grant: Grant) =>
+    !closed && grants.get(id) === grant && grant.expiresAt > now();
+
+  async function activate(input: Activation): Promise<boolean> {
+    try {
+      const time = now();
+      sweep(time);
+      if (
+        closed ||
+        grants.size + pending.size >= maxGrants ||
+        pending.has(input.id) ||
+        grants.has(input.id) ||
+        [input.id, input.clientId, input.accountId].some(
+          (id) => !id || id.length > 128,
+        ) ||
+        input.sources.length < 1 ||
+        input.sources.length > 2 ||
+        new Set(input.sources).size !== input.sources.length ||
+        !input.sources.every(
+          (source) => privateCataloguePageInput.safeParse({ source }).success,
+        )
+      )
+        return false;
+      const { id, accountId, clientId, stillSignedIn } = input;
+      const ids = [...input.sources];
+      pending.add(id);
+      try {
+        if (!(await stillSignedIn()) || closed) return false;
+        const sources = new Map<string, SourceBinding>();
+        for (const source of ids) {
+          const binding = await readBinding(accountId, source);
+          if (binding?.id !== source || !binding.revision) return false;
+          sources.set(
+            source,
+            Object.freeze({ id: binding.id, revision: binding.revision }),
+          );
+        }
+        const expiresAt = time + lifetimeMs;
+        if (!(await stillSignedIn()) || closed || expiresAt <= now())
+          return false;
+        grants.set(id, {
+          id,
+          accountId,
+          clientId,
+          stillSignedIn,
+          expiresAt,
+          sources,
+        });
+        return true;
+      } finally {
+        pending.delete(id);
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  async function read(id: string): Promise<Consent | null> {
+    const grant = grants.get(id);
+    try {
+      if (!grant || !live(id, grant) || !(await grant.stillSignedIn()))
+        return null;
+      const observed: string[] = [];
+      for (const [source, snapshot] of grant.sources) {
+        const binding = await readBinding(grant.accountId, source);
+        if (binding?.id === source && binding.revision === snapshot.revision)
+          observed.push(source);
+        // Never restore authorization merely by reverting stale configuration.
+        else grant.sources.delete(source);
+      }
+      if (!(await grant.stillSignedIn()) || !live(id, grant)) return null;
+      const sources = observed.filter((source) => grant.sources.has(source));
+      if (!sources.length) return null;
+      return {
+        id,
+        accountId: grant.accountId,
+        clientId: grant.clientId,
+        sources,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    activate,
+    read,
+    revokeSource(accountId: string, id: string, source: string) {
+      const grant = grants.get(id);
+      return grant?.accountId === accountId && grant.sources.delete(source);
+    },
+    close() {
+      closed = true;
+      grants.clear();
+    },
+  };
+}

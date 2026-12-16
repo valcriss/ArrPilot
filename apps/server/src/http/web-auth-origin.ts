@@ -3,7 +3,7 @@ import { createTrustedProxyPeers } from "../network/trusted-proxy-peers.js";
 
 type Options = Readonly<{
   origin: string;
-  transport: "direct-https" | "loopback-development";
+  transport: "direct-https" | "loopback-development" | "loopback-private-web";
 }>;
 type RequestEnvelope = Readonly<{
   method?: string | undefined;
@@ -16,7 +16,11 @@ type RequestEnvelope = Readonly<{
   }>;
 }>;
 
-function parseOrigin(origin: string, development: boolean): URL {
+function parseOrigin(
+  origin: string,
+  development: boolean,
+  privateWeb = false,
+): URL {
   let url: URL;
   try {
     url = new URL(origin);
@@ -29,7 +33,10 @@ function parseOrigin(origin: string, development: boolean): URL {
     !host ||
     host.endsWith(".") ||
     (development
-      ? url.protocol !== "http:" || (host !== "127.0.0.1" && host !== "[::1]")
+      ? url.protocol !== "http:" ||
+        (privateWeb
+          ? host !== "localhost" || !url.port
+          : host !== "127.0.0.1" && host !== "[::1]")
       : url.protocol !== "https:")
   ) {
     throw new Error("Invalid web authentication origin");
@@ -94,11 +101,12 @@ export function createWebAuthOriginPolicy(
 ): (request: RequestEnvelope) => boolean {
   if (options === undefined) return () => false;
   const { origin, transport } = options;
-  const development = transport === "loopback-development";
+  const privateWeb = transport === "loopback-private-web";
+  const development = privateWeb || transport === "loopback-development";
   if (!development && transport !== "direct-https") {
     throw new Error("Invalid web authentication origin");
   }
-  const url = parseOrigin(origin, development);
+  const url = parseOrigin(origin, development, privateWeb);
   const localAddress = url.hostname === "[::1]" ? "::1" : "127.0.0.1";
   const localPort = Number(url.port || "80");
 

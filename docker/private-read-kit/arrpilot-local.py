@@ -86,12 +86,12 @@ def launch(args, root):
         raise Refused("Choisis un nouveau projet nommé arrpilot-essai- suivi d’un identifiant.")
     revision = verified_revision(root)
     config, runtime, initializer = selected_images(root)
-    if args.step in ("totp", "setup", "read") and not args.key:
+    if args.step in ("totp", "setup", "read", "mcp") and not args.key:
         raise Refused("Indique le fichier privé de la clé avec --key.")
-    if args.step == "read" and not args.approvals:
+    if args.step in ("read", "mcp") and not args.approvals:
         raise Refused("Indique le fichier privé d’approbation avec --approvals.")
-    if (args.key and args.step not in ("totp", "setup", "read")) or (
-        (args.approvals or args.ca) and args.step != "read"
+    if (args.key and args.step not in ("totp", "setup", "read", "mcp")) or (
+        (args.approvals or args.ca) and args.step not in ("read", "mcp")
     ):
         raise Refused("Ces fichiers ne sont pas utilisés par cette étape.")
     mounts = []
@@ -103,6 +103,26 @@ def launch(args, root):
         if source:
             mounts.extend(("--volume", f"{mount_path(source, private)}:{target}:ro",
                            "--env", f"{var}={target}"))
+
+    mcp = (
+        ("ARRPILOT_PRIVATE_MCP_ACCOUNT", getattr(args, "account", None), r"[A-Za-z0-9_-]{1,128}"),
+        ("ARRPILOT_PRIVATE_MCP_CLIENT", getattr(args, "client", None), r"[A-Za-z0-9][A-Za-z0-9_-]{2,59}"),
+        ("ARRPILOT_PRIVATE_MCP_CALLBACK", getattr(args, "callback", None), r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/[A-Za-z0-9_/-]{1,200}"),
+    )
+    drafts = getattr(args, "draft", None)
+    if args.step == "mcp":
+        if any(not value or not re.fullmatch(pattern, value) for _, value, pattern in mcp):
+            raise Refused("Indique le compte, le client et le retour IPv4 local exacts pour le MCP.")
+        if not drafts or len(drafts) not in (1, 2) or len(set(drafts)) != len(drafts) or any(
+            not re.fullmatch(r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", draft)
+            for draft in drafts
+        ):
+            raise Refused("Indique un ou deux brouillons approuvés distincts avec --draft.")
+        for name, value, _ in mcp:
+            mounts.extend(("--env", f"{name}={value}"))
+        mounts.extend(("--env", "ARRPILOT_PRIVATE_MCP_DRAFTS=" + ",".join(drafts)))
+    elif drafts or any(value is not None for _, value, _ in mcp):
+        raise Refused("Les paramètres MCP sont réservés à l’étape mcp.")
 
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("COMPOSE_", "ARRPILOT_")) and k != "DOCKER_DEFAULT_PLATFORM"}
@@ -172,6 +192,7 @@ def launch(args, root):
         "totp": ("operator", ["totp-terminal"]),
         "setup": ("private-web", ["source-setup-serve"]),
         "read": ("private-web", ["source-setup-serve"]),
+        "mcp": ("private-web", ["mcp-trial-serve"]),
     }[args.step]
     run = base + ["run", "--rm", "--no-deps", "--pull", "never"]
     if service == "private-web":
@@ -182,10 +203,14 @@ def launch(args, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--project", required=True)
-    parser.add_argument("step", choices=("check", "init", "token", "admin", "totp", "setup", "read"))
+    parser.add_argument("step", choices=("check", "init", "token", "admin", "totp", "setup", "read", "mcp"))
     parser.add_argument("--key")
     parser.add_argument("--approvals")
     parser.add_argument("--ca")
+    parser.add_argument("--account")
+    parser.add_argument("--client")
+    parser.add_argument("--callback")
+    parser.add_argument("--draft", action="append")
     try:
         launch(parser.parse_args(), Path(__file__).resolve().parent)
     except Refused as error:

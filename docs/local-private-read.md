@@ -109,6 +109,58 @@ Keep the listener on loopback. If a read fails, check the exact draft and
 approval without widening access or substituting another source. Ctrl+C
 stops the private UI and releases SQLite without deleting the drafts.
 
+## Essai MCP local en lecture seule
+
+Le démarrage normal et `source-setup-serve` ne démarrent pas le MCP. Pour
+essayer ce parcours depuis un checkout déjà compilé, termine d’abord la
+préparation et la lecture privée ci-dessus. Arrête les autres processus
+ArrPilot qui utilisent ce volume. Dans le même terminal, conserve le
+fichier d’approbation et, si nécessaire, le certificat public de la CA d’essai.
+
+Choisis l’identifiant exact du compte administrateur de l’installation
+et un ou deux identifiants de brouillons approuvés. Utilise un client
+OAuth **local** qui gère le code d’autorisation avec PKCE S256 et ouvre
+son adresse de retour sur `127.0.0.1` avant la connexion. Le port et le
+chemin de retour doivent correspondre à sa configuration. Si tu ne connais
+pas l’identifiant du compte, tu peux le relire avec SQLite en lecture seule
+(`SELECT id FROM user_accounts WHERE role_key = 'administrator' AND is_active = 1;`).
+
+```bash
+export ARRPILOT_PRIVATE_MCP_ACCOUNT='<identifiant du compte administrateur>'
+export ARRPILOT_PRIVATE_MCP_DRAFTS='<identifiant du brouillon Sonarr>,<identifiant du brouillon Radarr>'
+export ARRPILOT_PRIVATE_MCP_CLIENT='arrpilot-local-test'
+export ARRPILOT_PRIVATE_MCP_CALLBACK='http://127.0.0.1:48900/client-callback'
+node apps/server/dist/local-admin.js mcp-trial-serve
+```
+
+Le terminal affiche l’adresse Web sur `localhost`, l’émetteur OAuth et la
+ressource MCP sur `127.0.0.1`. Utilise les adresses exactes, sans les
+remplacer les unes par les autres et sans proxy. Configure le client
+avec la ressource affichée, l’identifiant choisi et la portée `library:read`.
+Dans la demande OAuth, ouvre la page privée, connecte-toi avec les deux
+facteurs et coche seulement les sources à partager. Reviens ensuite à la
+demande OAuth et recharge sa page pour terminer.
+
+L’unique outil, `read_local_arr_catalogue_page`, lit une page de 20 titres
+d’une source autorisée à la fois. Il ne lance aucune modification ni aucun
+téléchargement. Le jeton est de courte durée, sans renouvellement automatique.
+La révocation de la session Web ou l’arrêt de la commande invalide les autorisations.
+L’essai ne configure ni Claude ni ChatGPT à distance.
+
+Le kit Docker Linux extrait propose la même étape, sans changer l’instance
+ou le volume déjà sélectionnés :
+
+```bash
+python3 arrpilot-local.py --project arrpilot-essai-local mcp \
+  --key /chemin/prive/installation.key --approvals /chemin/prive/approvals.json \
+  --account '<identifiant du compte>' --client 'arrpilot-local-test' \
+  --callback 'http://127.0.0.1:48900/client-callback' \
+  --draft '<identifiant Sonarr>' --draft '<identifiant Radarr>'
+```
+
+Ajoute `--ca /chemin/ca.pem` si l’essai utilise une CA privée. Le kit
+ne publie pas de port ; ses trois écoutes restent sur la boucle locale.
+
 ## Essai Docker Linux, sans compiler / Linux Docker rehearsal without a build
 
 Le kit de configuration autonome se construit avec

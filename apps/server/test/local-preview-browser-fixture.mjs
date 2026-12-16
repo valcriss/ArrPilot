@@ -1,11 +1,16 @@
 import process from "node:process";
+import { createLocalPrivateWebConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
 import {
   localPreviewFixture,
   localPreviewFixtureCode,
 } from "./local-preview-fixture.mjs";
 
-const mode = process.argv[2] === "source-setup" ? "source-setup" : "preview";
+const consentFixture = process.argv[2] === "private-consent";
+const mode =
+  consentFixture || process.argv[2] === "source-setup"
+    ? "source-setup"
+    : "preview";
 const cleanup = [];
 const stopping = new globalThis.AbortController();
 const stop = () => stopping.abort();
@@ -13,6 +18,22 @@ process.on("SIGTERM", stop);
 try {
   const fixture = await localPreviewFixture({
     after: (callback) => cleanup.push(callback),
+  });
+  const sources = [
+    "arr-34bc3a32-b283-40a1-88c4-48b2811c9da1",
+    "arr-34bc3a32-b283-40a1-88c4-48b2811c9da2",
+  ];
+  const pending = consentFixture
+    ? createLocalPrivateWebConsentRequests({
+        readScope: async (accountId) =>
+          accountId === fixture.adminId ? new Set(sources) : null,
+      })
+    : undefined;
+  const handle = pending?.open({
+    providerRequest: "browser-private-consent-fixture",
+    accountId: fixture.adminId,
+    client: "browser-private-client",
+    sources,
   });
   process.exitCode = await runLocalPreviewServe(
     fixture.file,
@@ -25,12 +46,14 @@ try {
             email: fixture.email,
             password: fixture.password,
             code: localPreviewFixtureCode(),
+            ...(handle ? { handle, sources } : {}),
           }) + "\n",
         ),
       stderr: (line) => process.stderr.write(line),
     },
     stopping.signal,
     mode,
+    pending,
   );
 } finally {
   process.off("SIGTERM", stop);

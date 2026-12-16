@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createSqliteFixtureRehearsalCatalogue } from "../infrastructure/fixture-rehearsal-catalogue-sqlite.js";
 import { expect, test, vi } from "vitest";
 import {
+  createLocalMcpAdminConsentCatalogue,
   createLocalMcpPrivateArrAddition,
   createLocalMcpPrivateArrFixtureScope,
   createLocalMcpPrivateArrRead,
@@ -1195,4 +1196,62 @@ test("confirms one exact Radarr film and recovers only its approved command", as
   } finally {
     db.close();
   }
+});
+
+test("the administrator catalogue requires independent consent and the approved draft revision", async () => {
+  const f = fixture();
+  const resource = new URL("http://127.0.0.1:8081/mcp");
+  const auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource,
+    extra: { accountId: "admin", consentId: "local-grant" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+  );
+  expect(() =>
+    createLocalMcpAdminConsentCatalogue(
+      f.options,
+      [draftId, draftId],
+      async () => auth,
+    ),
+  ).toThrow();
+  expect(() =>
+    createLocalMcpAdminConsentCatalogue(
+      f.options,
+      ["not-approved"],
+      async () => auth,
+    ),
+  ).toThrow();
+  let webSessionActive = true;
+  const grant = {
+    id: "local-grant",
+    clientId: "test-client",
+    accountId: "admin",
+    sources: [draftId],
+    stillSignedIn: async () => webSessionActive,
+  };
+  const source = { source: draftId };
+  const signal = f.permission.signal;
+  expect(await catalogue.readPage(auth, source, signal)).toBeNull();
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(await catalogue.consent.activate(grant)).toBe(true);
+  expect(await catalogue.readPage(auth, source, signal)).toMatchObject({
+    state: "observed",
+    kind: "sonarr",
+    totalMatches: 1,
+  });
+  expect(f.paths).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/series",
+  ]);
+  webSessionActive = false;
+  expect(await catalogue.readPage(auth, source, signal)).toBeNull();
+  expect(f.paths).toHaveLength(2);
+  catalogue.consent.close();
 });

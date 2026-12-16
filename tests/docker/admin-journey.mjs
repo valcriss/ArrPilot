@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { URL } from "node:url";
+import { URL, URLSearchParams } from "node:url";
 import {
   acquireStartupDatabase,
   issueOfflineBootstrapToken,
@@ -939,6 +939,221 @@ async function privateDockerWeb(stage) {
   }
 }
 
+async function privateDockerMcp() {
+  const origin = process.env.ARRPILOT_SMOKE_PRIVATE_ORIGIN;
+  const issuer = new URL(process.env.ARRPILOT_SMOKE_PRIVATE_ISSUER ?? "");
+  const resource = new URL(process.env.ARRPILOT_SMOKE_PRIVATE_MCP ?? "");
+  assert.match(origin, /^http:\/\/localhost:[0-9]{1,5}$/u);
+  assert.match(issuer.origin, /^http:\/\/127[.]0[.]0[.]1:[0-9]{1,5}$/u);
+  assert.match(resource.origin, /^http:\/\/127[.]0[.]0[.]1:[0-9]{1,5}$/u);
+  assert.equal(resource.pathname, "/mcp");
+  for (const endpoint of [new URL(origin), issuer, resource])
+    requireLoopback(Number(endpoint.port));
+  const client = "arrpilot-ci-private";
+  const redirect = "http://127.0.0.1:48900/fixture-return";
+  const tool = "read_local_arr_catalogue_page";
+  const password = await secret(passwordFile);
+  const seed = await secret(seedFile);
+  const send = (url, options) =>
+    globalThis.fetch(url, {
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(6000),
+      ...options,
+    });
+  const jar = new Map();
+  function useCookies(headers) {
+    for (const row of headers.getSetCookie()) {
+      const match = /^([^=]+)=([^;]*)/u.exec(row);
+      if (match?.[2]) jar.set(match[1], match[2]);
+      else if (match) jar.delete(match[1]);
+    }
+  }
+  async function freshToken(session, selected, matches) {
+    const input = new URL("/auth", issuer);
+    const verifier = randomBytes(32).toString("base64url");
+    const state = randomBytes(16).toString("base64url");
+    input.search = new URLSearchParams({
+      response_type: "code",
+      client_id: client,
+      redirect_uri: redirect,
+      scope: "library:read",
+      resource: resource.href,
+      state,
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    });
+    let next = input;
+    let handled = false;
+    for (let hop = 0; hop < 8; hop++) {
+      assert.equal(next.origin, issuer.origin);
+      const response = await send(next, {
+        headers: {
+          Cookie: [...jar].map(([key, value]) => key + "=" + value).join("; "),
+        },
+      });
+      useCookies(response.headers);
+      if (response.status === 200) {
+        assert.equal(handled, false);
+        handled = true;
+        const html = await response.text();
+        const href = /href="([^"]+)"/u.exec(html)?.[1];
+        assert.ok(href);
+        const link = new URL(href);
+        assert.equal(link.origin, origin);
+        assert.equal(link.pathname, "/login");
+        const handle = /^#oauth-consent=([a-f0-9]{32})$/u.exec(link.hash)?.[1];
+        assert.ok(handle);
+        const path = "/api/v1/local-mcp/consent/" + handle;
+        await empty(await get(origin, path), 401);
+        const preview = await get(origin, path, session);
+        assert.equal(preview.status, 200);
+        const { csrf, sources } = await preview.json();
+        assert.deepEqual([...sources].sort(), [...matches].sort());
+        const response = await send(origin + path, {
+          method: "POST",
+          headers: {
+            Cookie: session,
+            Origin: origin,
+            "Content-Type": "application/json",
+            "X-ArrPilot-Csrf": csrf,
+          },
+          body: JSON.stringify({ kind: "approve", sources: [selected] }),
+        });
+        await empty(response, 204);
+        continue;
+      }
+      assert.ok([302, 303].includes(response.status));
+      const location = response.headers.get("location");
+      assert.ok(location);
+      await response.body?.cancel();
+      next = new URL(location, issuer);
+      if (next.origin !== issuer.origin) {
+        assert.equal(handled, true);
+        assert.equal(next.origin + next.pathname, redirect);
+        assert.equal(next.searchParams.get("state"), state);
+        const code = next.searchParams.get("code");
+        assert.ok(code);
+        const exchange = await send(new URL("/token", issuer), {
+          method: "POST",
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            client_id: client,
+            redirect_uri: redirect,
+            code,
+            code_verifier: verifier,
+            resource: resource.href,
+          }),
+        });
+        assert.equal(exchange.status, 200);
+        const tokens = await exchange.json();
+        assert.ok(tokens.access_token);
+        assert.equal(tokens.refresh_token, undefined);
+        return tokens.access_token;
+      }
+    }
+    throw new Error("Missing registered local callback");
+  }
+  async function rpc(token, method, params) {
+    const response = await send(resource, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    const json = response.headers
+      .get("content-type")
+      ?.startsWith("text/event-stream")
+      ? body
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    assert.ok(json);
+    return JSON.parse(json).result;
+  }
+  try {
+    assert.equal((await send(resource)).status, 401);
+    const step = readDb(
+      "SELECT last_accepted_step AS step FROM totp_factors",
+    ).step;
+    const code = await freshCode(seed, step);
+    const path = "/api/v1/demo/";
+    const first = await post(origin, path + "login/password", {
+      email,
+      password: password.toString("utf8"),
+    });
+    await empty(first, 204);
+    const challenge = readCookie(first, "arrpilot-dev-challenge=");
+    const signed = await post(origin, path + "login/totp", { code }, challenge);
+    await empty(signed, 204);
+    const session = readCookie(signed, "arrpilot-dev-session=");
+    const { items } = await (
+      await get(origin, path + "instance-drafts", session)
+    ).json();
+    const sonarr = items.find((item) => item.kind === "sonarr")?.id;
+    const radarr = items.find((item) => item.kind === "radarr")?.id;
+    assert.ok(sonarr && radarr);
+    const both = [sonarr, radarr];
+    for (const [source, other, kind] of [
+      [sonarr, radarr, "sonarr"],
+      [radarr, sonarr, "radarr"],
+    ]) {
+      const token = await freshToken(session, source, both);
+      assert.deepEqual(
+        (await rpc(token, "tools/list", {})).tools.map(({ name }) => name),
+        [tool],
+      );
+      assert.equal(
+        (
+          await rpc(token, "tools/call", {
+            name: tool,
+            arguments: { source: other },
+          })
+        ).isError,
+        true,
+      );
+      const result = await rpc(token, "tools/call", {
+        name: tool,
+        arguments: { source, page: 1 },
+      });
+      const {
+        state,
+        kind: observed,
+        rows,
+        page,
+        totalMatches,
+        nextPage,
+      } = result.structuredContent;
+      assert.deepEqual(
+        { state, observed, page, totalMatches, nextPage },
+        {
+          state: "observed",
+          observed: kind,
+          page: 1,
+          totalMatches: 512,
+          nextPage: 2,
+        },
+      );
+      assert.equal(rows.length, 20);
+      assert.ok(
+        rows.every(
+          (row) =>
+            Object.keys(row).sort().join(",") === "files,monitored,title,year",
+        ),
+      );
+    }
+  } finally {
+    password.fill(0);
+    seed.fill(0);
+  }
+}
+
 async function installationLogin() {
   const passwordBytes = await secret(passwordFile);
   const seed = await secret(seedFile);
@@ -1256,6 +1471,17 @@ switch (process.env.ARRPILOT_SMOKE_ADMIN_PHASE) {
   case "login":
     await login();
     break;
+  case "private-docker-mcp":
+    await privateDockerMcp();
+    break;
+  case "private-docker-mcp-account": {
+    const result = readDb(
+      "SELECT id FROM user_accounts WHERE role_key = 'administrator' AND is_active = 1",
+    );
+    assert.match(result.id, /^[A-Za-z0-9_-]{1,128}$/u);
+    process.stdout.write(result.id + "\n");
+    break;
+  }
   case "private-docker-drafts":
     await privateDockerWeb("drafts");
     break;

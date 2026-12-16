@@ -39,6 +39,7 @@ import {
   fixtureAdditionChoiceSchema,
 } from "./fixture-addition-preview.js";
 import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
+import { createLocalMcpPrivateConsent } from "./local-mcp-private-consent.js";
 
 type Store = Pick<
   Extract<
@@ -160,11 +161,21 @@ export function createLocalMcpPrivateArrRead(options: FixtureReadOptions) {
 export function createLocalMcpPrivateCataloguePage(
   options: FixtureReadOptions,
 ) {
+  return createLocalMcpApprovedCataloguePage({
+    ...fixtureReader(options),
+    oauth: options.oauth,
+  });
+}
+
+/** Only an independently verified grant can request the live Web read contract.
+ * The supplied database still checks the current actor, source and key revision. */
+export function createLocalMcpApprovedCataloguePage(
+  options: Parameters<typeof createPrivateArrDraftInspection>[0] & {
+    oauth: FixtureReadOptions["oauth"];
+  },
+) {
   const authorize = withPrivateConsent(options.oauth);
-  const inspect = createPrivateArrDraftInspection(
-    fixtureReader(options),
-    "private-web",
-  );
+  const inspect = createPrivateArrDraftInspection(options, "private-web");
   return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
     const query = privateCataloguePageInput.safeParse(input);
     if (!query.success) return Promise.resolve(null);
@@ -182,6 +193,59 @@ export function createLocalMcpPrivateCataloguePage(
       },
     );
   };
+}
+
+/** Local administrator trial. The terminal specifies the candidate sources,
+ * and a verified browser interaction may authorize a subset. Nothing here
+ * starts a listener or derives permission from the approval file alone. */
+export function createLocalMcpAdminConsentCatalogue(
+  inspection: Parameters<typeof createPrivateArrDraftInspection>[0],
+  draftIds: readonly string[],
+  revalidate: FixtureReadOptions["oauth"]["revalidate"],
+) {
+  const sources = new Set(draftIds);
+  if (
+    sources.size !== draftIds.length ||
+    sources.size < 1 ||
+    sources.size > 2 ||
+    [...sources].some(
+      (id) =>
+        !privateCataloguePageInput.safeParse({ source: id }).success ||
+        inspection.approval.find(id) === null,
+    )
+  )
+    throw new Error("Specify exact approved trial sources");
+  async function readBinding(accountId: string, source: string) {
+    if (!sources.has(source)) return null;
+    const allowed = inspection.approval.find(source);
+    if (allowed === null) return null;
+    const digest = Buffer.from(allowed.keySha256, "hex");
+    try {
+      return await inspection.store.readPrivateArrDraftBinding(
+        accountId,
+        source,
+        allowed.baseUrl,
+        digest,
+        inspection.openEnvelope,
+      );
+    } finally {
+      digest.fill(0);
+    }
+  }
+  async function readScope(accountId: string) {
+    const allowed = new Set<string>();
+    for (const source of sources) {
+      if ((await readBinding(accountId, source))?.id === source)
+        allowed.add(source);
+    }
+    return allowed;
+  }
+  const consent = createLocalMcpPrivateConsent({ readBinding });
+  const readPage = createLocalMcpApprovedCataloguePage({
+    ...inspection,
+    oauth: { readConsent: consent.read, revalidate },
+  });
+  return { consent, readPage, readScope };
 }
 
 export function createLocalMcpPrivateArrAddition(

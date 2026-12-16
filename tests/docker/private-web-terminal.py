@@ -20,7 +20,7 @@ KNOWN_FAILURES = {
 }
 
 
-def run(command):
+def run(command, mcp=False):
     if not command:
         raise RuntimeError("no operator command")
     pid, fd = pty.fork()
@@ -36,6 +36,7 @@ def run(command):
     reaped = False
     failure = None
     pending = b""
+    endpoints = {}
     deadline = time.monotonic() + 30
     try:
         # Docker Compose must see a real, sized terminal throughout the session.
@@ -65,11 +66,27 @@ def run(command):
                     for marker, reason in KNOWN_FAILURES.items():
                         if marker in plain:
                             failure = reason
-                    match = ORIGIN.fullmatch(plain)
-                    if match and int(match[1]) <= 65535:
-                        print(plain.decode("ascii"), flush=True)
-                        ready = True
-                        deadline = time.monotonic() + 120
+                    if mcp:
+                        for label, pattern in (
+                            ("web", rb"http://localhost:([1-9][0-9]{0,4})"),
+                            ("oauth", rb"OAuth issuer: http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})"),
+                            ("mcp", rb"Read-only MCP: http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/mcp"),
+                        ):
+                            match = re.fullmatch(pattern, plain)
+                            if match and int(match[1]) <= 65535:
+                                endpoints[label] = plain.split(b" ")[-1].decode("ascii")
+                        if len(endpoints) == 3:
+                            if len({item.rsplit(":", 1)[1].split("/")[0] for item in endpoints.values()}) != 3:
+                                raise RuntimeError("operator endpoints reused a port")
+                            print(" ".join(endpoints[key] for key in ("web", "oauth", "mcp")), flush=True)
+                            ready = True
+                            deadline = time.monotonic() + 150
+                    else:
+                        match = ORIGIN.fullmatch(plain)
+                        if match and int(match[1]) <= 65535:
+                            print(plain.decode("ascii"), flush=True)
+                            ready = True
+                            deadline = time.monotonic() + 120
         # The PTY may go away just before the process exits.
         while True:
             finished, status = os.waitpid(pid, os.WNOHANG)
@@ -95,7 +112,8 @@ def run(command):
 
 if __name__ == "__main__":
     try:
-        run(sys.argv[1:])
+        mcp = sys.argv[1:2] == ["--mcp"]
+        run(sys.argv[2:] if mcp else sys.argv[1:], mcp)
     except RuntimeError as err:
         print("Private Web smoke: " + str(err) + ".", file=sys.stderr)
         sys.exit(1)

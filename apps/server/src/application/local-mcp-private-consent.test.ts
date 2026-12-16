@@ -1,0 +1,152 @@
+import { expect, test, vi } from "vitest";
+import { createLocalMcpPrivateConsent } from "./local-mcp-private-consent.js";
+
+const series = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+const movies = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
+const grant = {
+  id: "gid",
+  accountId: "owner",
+  clientId: "sdk",
+  sources: [series, movies],
+};
+
+test("the originating Web session and exact revision are still required after explicit consent", async () => {
+  let alive = true;
+  let revision = "first";
+  const readBinding = vi.fn(async (owner: string, id: string) =>
+    owner !== grant.accountId
+      ? null
+      : { id, revision: id === series ? revision : "movies-v1" },
+  );
+  const policy = createLocalMcpPrivateConsent({ readBinding });
+  expect(await policy.read("absent")).toBeNull();
+  expect(
+    await policy.activate({
+      ...grant,
+      accountId: "different",
+      stillSignedIn: async () => alive,
+    }),
+  ).toBe(false);
+  expect(
+    await policy.activate({ ...grant, stillSignedIn: async () => alive }),
+  ).toBe(true);
+  expect(await policy.read(grant.id)).toEqual(grant);
+  expect(policy.revokeSource("different", grant.id, series)).toBe(false);
+  revision = "second";
+  expect((await policy.read(grant.id))?.sources).toEqual([movies]);
+  revision = "first";
+  expect((await policy.read(grant.id))?.sources).toEqual([movies]);
+  expect(policy.revokeSource(grant.accountId, grant.id, movies)).toBe(true);
+  expect(await policy.read(grant.id)).toBeNull();
+  alive = false;
+  expect(
+    await policy.activate({
+      ...grant,
+      id: "again",
+      stillSignedIn: async () => alive,
+    }),
+  ).toBe(false);
+  policy.close();
+  expect(await policy.read(grant.id)).toBeNull();
+  expect(
+    await policy.activate({
+      ...grant,
+      id: "closed",
+      stillSignedIn: async () => true,
+    }),
+  ).toBe(false);
+});
+
+test("consent is short-lived, rejects invalid scope and is never revived by rolling the clock back", async () => {
+  let time = 1024;
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_accountId, id) => ({ id, revision: "v1" }),
+    clock: () => time,
+  });
+  const activation = { ...grant, stillSignedIn: async () => true };
+  for (const invalid of [
+    { ...activation, id: "" },
+    { ...activation, sources: [] },
+    { ...activation, sources: [series, series] },
+    { ...activation, sources: [series, movies, "not-valid"] },
+    { ...activation, sources: ["not-valid"] },
+  ])
+    expect(await policy.activate(invalid)).toBe(false);
+  expect(await policy.activate(activation)).toBe(true);
+  expect(await policy.activate(activation)).toBe(false);
+  time += 300_000;
+  expect(await policy.read(grant.id)).toBeNull();
+  time = 1024;
+  expect(await policy.read(grant.id)).toBeNull();
+  time = Number.NaN;
+  expect(await policy.read(grant.id)).toBeNull();
+  expect(await policy.activate(activation)).toBe(false);
+});
+
+test("revoke during an active check discards the revoked source without masking the other one", async () => {
+  let intercept: (() => void) | undefined;
+  let signedIn = true;
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_account, id) => {
+      if (id === series) intercept?.();
+      return { id, revision: "v1" };
+    },
+  });
+  const activation = { ...grant, stillSignedIn: async () => signedIn };
+  intercept = () => {
+    signedIn = false;
+  };
+  expect(await policy.activate(activation)).toBe(false);
+  intercept = undefined;
+  signedIn = true;
+  expect(await policy.activate(activation)).toBe(true);
+  intercept = () => {
+    policy.revokeSource(grant.accountId, grant.id, series);
+  };
+  expect((await policy.read(grant.id))?.sources).toEqual([movies]);
+  expect(await policy.activate({ ...activation, id: "new" })).toBe(true);
+  intercept = () => {
+    signedIn = false;
+  };
+  expect(await policy.read("new")).toBeNull();
+});
+
+test("only one activation can hold the same provider grant and closure also stops a pending activation", async () => {
+  let resume!: (allowed: boolean) => void;
+  const waiting = new Promise<boolean>((done) => {
+    resume = done;
+  });
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_account, id) => ({ id, revision: "v1" }),
+  });
+  const pending = policy.activate({ ...grant, stillSignedIn: () => waiting });
+  expect(
+    await policy.activate({ ...grant, stillSignedIn: async () => true }),
+  ).toBe(false);
+  policy.close();
+  resume(true);
+  expect(await pending).toBe(false);
+  expect(await policy.read(grant.id)).toBeNull();
+});
+
+test("a failed live source check never discloses a consent or its error", async () => {
+  let failed = false;
+  const policy = createLocalMcpPrivateConsent({
+    readBinding: async (_account, id) => {
+      if (failed) throw new Error("never expose upstream details");
+      return { id, revision: "v1" };
+    },
+  });
+  expect(
+    await policy.activate({ ...grant, stillSignedIn: async () => true }),
+  ).toBe(true);
+  failed = true;
+  expect(await policy.read(grant.id)).toBeNull();
+  expect(
+    await policy.activate({
+      ...grant,
+      id: "another",
+      stillSignedIn: async () => true,
+    }),
+  ).toBe(false);
+});

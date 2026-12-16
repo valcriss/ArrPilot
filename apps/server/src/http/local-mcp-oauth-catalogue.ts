@@ -1,7 +1,4 @@
-import {
-  privateCataloguePageInput,
-  privateCataloguePageOutput,
-} from "../application/local-mcp-private-catalogue-page.js";
+import { registerLocalPrivateCataloguePageTool } from "./local-mcp-private-catalogue-endpoint.js";
 import {
   isolatedNativeHistoryRequest,
   isolatedNativeHistoryResult,
@@ -269,44 +266,12 @@ export function createLocalMcpOAuthCatalogue(options: {
           },
         );
       }
-      const cataloguePage = options.readPrivateCataloguePage;
-      if (cataloguePage) {
-        server.registerTool(
-          "read_local_arr_catalogue_page",
-          {
-            description:
-              "Read a fresh page of up to 20 titles from one explicitly approved source in the local OAuth recipe. Pages do not pin a snapshot. File states come from the source, not a disk check. No activation or writes.",
-            inputSchema: privateCataloguePageInput,
-            outputSchema: privateCataloguePageOutput,
-            annotations: {
-              readOnlyHint: true,
-              destructiveHint: false,
-              openWorldHint: false,
-            },
-          },
-          async (input, ctx) => {
-            const result = authInfo
-              ? await cataloguePage(
-                  authInfo,
-                  input,
-                  AbortSignal.any([
-                    AbortSignal.timeout(6000),
-                    ctx.mcpReq.signal,
-                  ]),
-                )
-              : null;
-            if (result === null)
-              return {
-                isError: true,
-                content: [{ type: "text", text: "Source not visible." }],
-              };
-            return {
-              content: [{ type: "text", text: JSON.stringify(result) }],
-              structuredContent: result,
-            };
-          },
+      if (options.readPrivateCataloguePage)
+        registerLocalPrivateCataloguePageTool(
+          server,
+          authInfo,
+          options.readPrivateCataloguePage,
         );
-      }
       if (readPrivateSource) {
         registerLocalOAuthPrivateSourceTool(server, (source, signal) =>
           authInfo === undefined

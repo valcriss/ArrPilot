@@ -1,0 +1,135 @@
+import { expect, test, vi } from "vitest";
+import {
+  createLocalPrivateOAuthProviderConfig,
+  createLocalPrivateOAuthTokenReader,
+} from "./local-private-oauth-provider.js";
+
+const issuer = "http://127.0.0.1:31001";
+const resource = new URL("http://127.0.0.1:31002/mcp");
+const redirectUri = "http://127.0.0.1:31003/callback";
+const clientId = "desktop-read";
+const accountId = "owner";
+const token = "local-token-for-test";
+const grantId = "grant-id";
+
+test("the local issuer allows one exact native redirect and resource, with no development interaction", async () => {
+  const options = {
+    issuer,
+    resource,
+    redirectUri,
+    clientId,
+    isKnownAccount: async (id: string) => id === accountId,
+    invalidResource: () => new Error("Unapproved resource"),
+  };
+  const valid = createLocalPrivateOAuthProviderConfig(options);
+  try {
+    expect(valid.configuration.clients).toEqual([
+      expect.objectContaining({
+        client_id: clientId,
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code"],
+      }),
+    ]);
+    expect(valid.configuration.pkce.required()).toBe(true);
+    expect(valid.configuration.issueRefreshToken()).toBe(false);
+    expect(valid.configuration.features.devInteractions.enabled).toBe(false);
+    const resolve =
+      valid.configuration.features.resourceIndicators.getResourceServerInfo;
+    expect(await resolve(null, resource.href)).toMatchObject({
+      scope: "library:read",
+      audience: resource.href,
+    });
+    await expect(resolve(null, resource.href + "/other")).rejects.toThrow(
+      "Unapproved resource",
+    );
+    expect(
+      await valid.configuration.findAccount(null, "another"),
+    ).toBeUndefined();
+    expect(
+      (await valid.configuration.findAccount(null, accountId))?.accountId,
+    ).toBe(accountId);
+    expect(
+      valid.configuration.interactions.url(null, { uid: "only-provider" }),
+    ).toBe("/private-interaction/only-provider");
+  } finally {
+    valid.close();
+  }
+  for (const invalid of [
+    { issuer: "https://127.0.0.1:31001" },
+    { issuer: "http://localhost:31001" },
+    { issuer: "http://127.0.0.1" },
+    { issuer: issuer + "/" },
+    { resource: new URL(issuer + "/mcp") },
+    { resource: new URL("http://127.0.0.1:31002/meta") },
+    { redirectUri: issuer + "/callback" },
+    { redirectUri: resource.origin + "/callback" },
+    { redirectUri: redirectUri + "?query=1" },
+    { redirectUri: "http://me@127.0.0.1:31003/callback" },
+    { redirectUri: redirectUri + "#bad" },
+    { redirectUri: "http://127.0.0.1:31003/é" },
+    { clientId: "@unsupported!" },
+  ])
+    expect(() =>
+      createLocalPrivateOAuthProviderConfig({ ...options, ...invalid }),
+    ).toThrow();
+});
+
+test("validation only yields identity for a live exact audience, client, scope and grant", async () => {
+  const good = {
+    isValid: true,
+    clientId,
+    accountId,
+    aud: resource.href,
+    exp: 60,
+    scope: "library:read",
+    grantId,
+  };
+  const findToken = vi.fn(async () => good);
+  const readConsent = vi.fn(async () => ({ id: grantId, accountId, clientId }));
+  let clock = 1_000;
+  const verify = createLocalPrivateOAuthTokenReader({
+    resource,
+    clientId,
+    findToken,
+    readConsent,
+    now: () => clock,
+  });
+  expect(await verify("not valid")).toBeNull();
+  expect(findToken).not.toHaveBeenCalled();
+  expect(await verify(token)).toMatchObject({
+    token,
+    clientId,
+    scopes: ["library:read"],
+    extra: { accountId, consentId: grantId },
+  });
+  for (const invalid of [
+    { isValid: false },
+    { clientId: "other" },
+    { aud: issuer },
+    { scope: "library:read write" },
+    { exp: Number.NaN },
+    { accountId: "" },
+    { grantId: "" },
+    { exp: 1 },
+  ]) {
+    findToken.mockResolvedValueOnce({ ...good, ...invalid });
+    expect(await verify(token)).toBeNull();
+  }
+  for (const invalid of [
+    { id: "other" },
+    { accountId: "other" },
+    { clientId: "other" },
+  ]) {
+    readConsent.mockResolvedValueOnce({
+      id: grantId,
+      accountId,
+      clientId,
+      ...invalid,
+    });
+    expect(await verify(token)).toBeNull();
+  }
+  clock = Number.NaN;
+  expect(await verify(token)).toBeNull();
+  findToken.mockRejectedValueOnce(new Error("internal detail"));
+  expect(await verify(token)).toBeNull();
+});

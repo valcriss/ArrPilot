@@ -297,11 +297,61 @@ private_docker_web() (
   (umask 077; private_client private-docker-drafts < "$fixture/manifest.json" > "$fixture/approvals.json")
   test ! -s "$fixture/sonarr-calls"
   test ! -s "$fixture/radarr-calls"
+  account=$(private_client private-docker-mcp-account </dev/null)
+  [[ "$account" =~ ^[A-Za-z0-9_-]{1,128}$ ]]
+  draft_ids=$(node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    const parsed = JSON.parse(readFileSync(process.argv[1], "utf8"));
+    if (parsed.sources.length !== 2) throw new Error("Missing test drafts");
+    for (const {draftId} of parsed.sources) console.log(draftId);
+  ' "$fixture/approvals.json")
+  mapfile -t draft_list <<< "$draft_ids"
+  test "${#draft_list[@]}" = 2
   stop_private
   echo "Private Docker Web accepted TOTP and saved both drafts without enabling source reads or MCP."
   echo "Private Docker Web used the preloaded runtime and same operator volume, with host loopback only and nothing left listening after stop."
 
   sudo -n chown 10001:10001 "$fixture/approvals.json"
+  if [[ "$native_mode" == 1 ]]; then
+    # The unprivileged, pinned fixture still runs on the disposable alias.
+    # Run the same extracted kit launcher an operator would use.
+    python3 "$here/private-web-terminal.py" --mcp "${launcher[@]}" mcp \
+      --key "$host_key" --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem" \
+      --account "$account" --client arrpilot-ci-private \
+      --callback http://127.0.0.1:48900/fixture-return \
+      --draft "${draft_list[0]}" --draft "${draft_list[1]}" \
+      > "$scratch/private-mcp.out" &
+    terminal=$!
+    for ((step=0; step<350; step++)); do
+      [[ ! -s "$scratch/private-mcp.out" ]] || break
+      if ! kill -0 "$terminal" 2>/dev/null; then
+        wait "$terminal"
+        break
+      fi
+      sleep .1
+    done
+    read -r origin issuer resource < "$scratch/private-mcp.out"
+    [[ "$origin" =~ ^http://localhost:[0-9]{1,5}$ ]]
+    [[ "$issuer" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]]
+    [[ "$resource" =~ ^http://127\.0\.0\.1:[0-9]{1,5}/mcp$ ]]
+    test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.LogConfig.Type}}:{{.HostConfig.ReadonlyRootfs}}:{{.HostConfig.Privileged}}:{{len .HostConfig.PortBindings}}' "$local_name")" = "$runtime_id:host:none:true:false:0"
+    docker exec -i --workdir /app/apps/server \
+      --env "ARRPILOT_SMOKE_PRIVATE_ORIGIN=$origin" \
+      --env "ARRPILOT_SMOKE_PRIVATE_ISSUER=$issuer" \
+      --env "ARRPILOT_SMOKE_PRIVATE_MCP=$resource" \
+      --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
+      --env ARRPILOT_SMOKE_ADMIN_PHASE=private-docker-mcp \
+      "$local_name" node --input-type=module < "$here/admin-journey.mjs"
+    printf '%s\n' /api/v3/system/status /api/v3/series | diff -u - "$fixture/sonarr-calls"
+    printf '%s\n' /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+    mv "$fixture/sonarr-calls" "$fixture/sonarr-mcp-calls"
+    mv "$fixture/radarr-calls" "$fixture/radarr-mcp-calls"
+    stop_private
+    test -z "$(ss -H -ltn "sport = :${issuer##*:}")"
+    mcp_port=${resource%/mcp}
+    test -z "$(ss -H -ltn "sport = :${mcp_port##*:}")"
+    echo "The extracted kit granted separate MCP catalogue reads over TLS to pinned Sonarr and Radarr; no other source was read."
+  fi
   start_private read --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-approvals.json"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-source-ca.pem"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"

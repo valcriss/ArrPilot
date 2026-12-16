@@ -1,0 +1,324 @@
+import { startLocalPrivateOAuthRuntime } from "../dist/http/local-private-oauth-runtime.js";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { readWebSessionDigest } from "@arrpilot/security";
+import { Provider, errors } from "oidc-provider";
+import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
+import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
+import { Buffer } from "node:buffer";
+import { createLocalPrivateWebConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
+import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
+import { createLocalOAuthFixtureProtocol } from "./local-mcp-oauth-fixture-protocol.mjs";
+import {
+  localPreviewFixture,
+  localPreviewFixtureCode,
+} from "./local-preview-fixture.mjs";
+
+const { AbortController, AbortSignal, fetch, URL, URLSearchParams } =
+  globalThis;
+const clientId = "local-read-recipe";
+const redirectUri = "http://127.0.0.1:48900/client-callback";
+const scope = "library:read";
+const sonarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+const radarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
+
+test("verified Web 2FA binds separate source approvals to real PKCE exchanges and SDK reads over pinned TLS", async (t) => {
+  const f = await localPreviewFixture(t);
+  const s = await startArrHttpsDraftFixture("sonarr");
+  t.after(s.close);
+  const r = await startArrHttpsDraftFixture("radarr");
+  t.after(r.close);
+  const fixtures = new Map([
+    [
+      sonarr,
+      { service: s, binding: s.bind(sonarr), kind: "sonarr", revision: "s1" },
+    ],
+    [
+      radarr,
+      { service: r, binding: r.bind(radarr), kind: "radarr", revision: "r1" },
+    ],
+  ]);
+  let runtime;
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    {
+      approval: {
+        find(source) {
+          const fixture = fixtures.get(source);
+          return fixture
+            ? {
+                draftId: source,
+                baseUrl: fixture.binding.expectedBaseUrl,
+                address: "127.0.0.1",
+                keySha256: fixture.binding.digest.toString("hex"),
+              }
+            : null;
+        },
+        admit(source, ...args) {
+          return (
+            fixtures
+              .get(source)
+              ?.binding.fixtureTransport.admit(source, ...args) ?? null
+          );
+        },
+      },
+      store: {
+        async readPrivateArrDraftBinding(owner, id, url, digest) {
+          const row = fixtures.get(id);
+          return owner === f.adminId &&
+            row?.binding.expectedBaseUrl === url &&
+            row.binding.digest.equals(digest)
+            ? { id, kind: row.kind, baseUrl: url, revision: row.revision }
+            : null;
+        },
+        async readApprovedArrDraftKey(owner, id, url, digest, _open, revision) {
+          const match = await this.readPrivateArrDraftBinding(
+            owner,
+            id,
+            url,
+            digest,
+          );
+          return match?.revision === revision
+            ? Buffer.from(fixtures.get(id).service.apiKey, "ascii")
+            : null;
+        },
+      },
+      openEnvelope: () => {
+        throw new Error("No database key payload in this in-memory fixture");
+      },
+      connect(target, signal) {
+        for (const { binding } of fixtures.values()) {
+          const url = new URL(binding.expectedBaseUrl);
+          if (
+            url.hostname === target.identity &&
+            Number(url.port) === target.port
+          )
+            return binding.fixtureTransport.connect(target, signal);
+        }
+        throw new Error("Unexpected test transport target");
+      },
+    },
+    [sonarr, radarr],
+    ({ token }) => runtime?.revalidate(token) ?? Promise.resolve(null),
+  );
+  const pending = createLocalPrivateWebConsentRequests({
+    readScope: (owner) => catalogue.readScope(owner),
+  });
+  const approvals = catalogue.consent;
+  t.after(() => approvals.close());
+  const protocol = createLocalOAuthFixtureProtocol({
+    accounts: new Map(),
+    redirectUri,
+    scope,
+  });
+  const stopping = new AbortController();
+  const address = Promise.withResolvers();
+  const previewTask = runLocalPreviewServe(
+    f.file,
+    f.env,
+    {
+      stdout: (out) => address.resolve(out.trim()),
+      stderr: () => undefined,
+    },
+    stopping.signal,
+    "source-setup",
+    pending,
+  );
+  try {
+    const webOrigin = await Promise.race([
+      address.promise,
+      previewTask.then(() => {
+        throw new Error("Missing packaged Web route");
+      }),
+    ]);
+    runtime = await startLocalPrivateOAuthRuntime({
+      createProvider: (authority, configuration) =>
+        new Provider(authority, configuration),
+      clientId,
+      redirectUri,
+      accountId: f.adminId,
+      sourceIds: [sonarr, radarr],
+      pending,
+      approvals,
+      isKnownAccount: async (accountId) => accountId === f.adminId,
+      invalidResource: () =>
+        new errors.InvalidTarget("Unknown private resource"),
+      invalidToken: () =>
+        new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
+      onPending(handle, res) {
+        res.writeHead(202, {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        });
+        res.end(JSON.stringify({ handle }));
+      },
+      readPage: catalogue.readPage,
+    });
+    t.after(() => runtime.close());
+    const { issuer, resource } = runtime;
+    assert.equal((await fetch(issuer + "/reg")).status, 404);
+    assert.equal((await fetch(issuer + "/me")).status, 404);
+    assert.equal(
+      (
+        await fetch(issuer + "/jwks", {
+          headers: { "X-Forwarded-For": "127.0.0.1" },
+        })
+      ).status,
+      403,
+    );
+    assert.equal((await fetch(issuer + "/jwks")).status, 200);
+    const web = (path, cookie, body, csrf) =>
+      fetch(webOrigin + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(body === undefined
+            ? {}
+            : { Origin: webOrigin, "Content-Type": "application/json" }),
+          ...(csrf ? { "X-ArrPilot-Csrf": csrf } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(6000),
+      });
+    const getCookie = (response, name) =>
+      response.headers
+        .getSetCookie()
+        .find((entry) => entry.startsWith(name + "="))
+        ?.split(";")[0];
+    const challenge = await web("/api/v1/demo/login/password", undefined, {
+      email: f.email,
+      password: f.password,
+    });
+    const pendingCookie = getCookie(challenge, "arrpilot-dev-challenge");
+    assert.ok(pendingCookie);
+    const loggedIn = await web("/api/v1/demo/login/totp", pendingCookie, {
+      code: localPreviewFixtureCode(),
+    });
+    const session = getCookie(loggedIn, "arrpilot-dev-session");
+    assert.ok(session);
+    const browserCookies = protocol.cookieJar();
+    async function authorize(selection) {
+      return protocol.callIssuerForCode(
+        new URL("/auth", issuer),
+        issuer,
+        resource,
+        clientId,
+        async (handle) => {
+          const path = "/api/v1/local-mcp/consent/" + handle;
+          assert.equal((await web(path, pendingCookie)).status, 401);
+          const screen = await web(path, session);
+          assert.equal(screen.status, 200);
+          const { csrf, sources } = await screen.json();
+          assert.deepEqual(sources, [sonarr, radarr]);
+          assert.equal((await web(path, session, selection, csrf)).status, 204);
+        },
+        browserCookies,
+      );
+    }
+    const refused = await authorize({ kind: "deny" });
+    assert.equal(refused.error, "access_denied");
+    assert.equal(refused.code, null);
+    const approved = await authorize({ kind: "approve", sources: [radarr] });
+    assert.ok(approved.code);
+    function exchange(code, verifier) {
+      return fetch(issuer + "/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: clientId,
+          code,
+          code_verifier: verifier,
+          redirect_uri: redirectUri,
+          resource: resource.href,
+        }),
+      });
+    }
+    const issued = await exchange(approved.code, approved.verifier);
+    assert.equal(issued.status, 200);
+    const tokens = await issued.json();
+    assert.ok(tokens.access_token);
+    assert.equal(tokens.refresh_token, undefined);
+    const sdk = new Client({ name: clientId, version: "1.0.0" });
+    t.after(() => sdk.close());
+    await sdk.connect(
+      new StreamableHTTPClientTransport(resource, {
+        authProvider: { token: async () => tokens.access_token },
+      }),
+    );
+    const tool = "read_local_arr_catalogue_page";
+    assert.deepEqual(
+      (await sdk.listTools()).tools.map(({ name }) => name),
+      [tool],
+    );
+    const call = (source) =>
+      sdk.callTool({ name: tool, arguments: { source } });
+    assert.equal((await call(sonarr)).isError, true);
+    assert.equal((await call(radarr)).structuredContent.kind, "radarr");
+    assert.deepEqual(s.countReads(), { received: 0, keyReads: 0 });
+    assert.ok(r.countReads().received > 0);
+    const radarrReads = r.countReads().received;
+    const seriesChoice = await authorize({
+      kind: "approve",
+      sources: [sonarr],
+    });
+    assert.ok(seriesChoice.code);
+    const seriesExchange = await exchange(
+      seriesChoice.code,
+      seriesChoice.verifier,
+    );
+    assert.equal(seriesExchange.status, 200);
+    const seriesTokens = await seriesExchange.json();
+    const seriesSdk = new Client({ name: clientId, version: "1.0.0" });
+    t.after(() => seriesSdk.close());
+    await seriesSdk.connect(
+      new StreamableHTTPClientTransport(resource, {
+        authProvider: { token: async () => seriesTokens.access_token },
+      }),
+    );
+    const callSeries = (source) =>
+      seriesSdk.callTool({ name: tool, arguments: { source } });
+    assert.equal((await callSeries(radarr)).isError, true);
+    assert.equal((await callSeries(sonarr)).structuredContent.kind, "sonarr");
+    assert.equal((await call(sonarr)).isError, true);
+    assert.ok(s.countReads().received > 0);
+    assert.equal(r.countReads().received, radarrReads);
+
+    const refusedAgain = await authorize({ kind: "deny" });
+    assert.equal(refusedAgain.error, "access_denied");
+    assert.equal(refusedAgain.code, null);
+
+    const digest = readWebSessionDigest(
+      session.slice("arrpilot-dev-session=".length),
+    );
+    try {
+      assert.equal(
+        f.withDb(
+          (db) =>
+            db
+              .prepare("DELETE FROM web_sessions WHERE token_digest = ?")
+              .run(digest).changes,
+        ),
+        1,
+      );
+    } finally {
+      digest.fill(0);
+    }
+    await assert.rejects(call(radarr), /401|unauthorized|invalid token/iu);
+    assert.equal(
+      (await exchange(approved.code, approved.verifier)).status,
+      400,
+    );
+    await assert.rejects(
+      callSeries(sonarr),
+      /401|unauthorized|invalid token/iu,
+    );
+    assert.equal(r.countReads().received, radarrReads);
+  } finally {
+    stopping.abort();
+    assert.equal(await previewTask, 0);
+  }
+});

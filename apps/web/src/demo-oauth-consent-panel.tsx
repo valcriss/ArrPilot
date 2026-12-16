@@ -2,7 +2,8 @@ import { demoSourceIdPattern } from "@arrpilot/core";
 import { useEffect, useRef, useState } from "react";
 import type { Copy } from "./i18n";
 
-const prefix = "/api/v1/demo/mcp/oauth-consent/";
+const fixturePrefix = "/api/v1/demo/mcp/oauth-consent/";
+const privatePrefix = "/api/v1/local-mcp/consent/";
 const sameOrigin = {
   credentials: "same-origin",
   cache: "no-store",
@@ -55,10 +56,13 @@ function readPreview(input: unknown): Preview {
 export function DemoOAuthConsentPanel({
   handle,
   t,
+  privateCatalogue = false,
 }: {
   handle: string;
   t: Copy;
+  privateCatalogue?: boolean;
 }) {
+  const prefix = privateCatalogue ? privatePrefix : fixturePrefix;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [renew, setRenew] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -75,6 +79,11 @@ export function DemoOAuthConsentPanel({
         if (!reply.ok) throw new Error("Consent unavailable");
         const data = readPreview(await reply.json());
         if (!controller.signal.aborted) {
+          if (
+            privateCatalogue &&
+            (data.renewalAvailable || data.sources.length > 2)
+          )
+            throw new Error("Invalid private consent preview");
           setPreview(data);
           setState("ready");
         }
@@ -89,7 +98,7 @@ export function DemoOAuthConsentPanel({
       active.current?.abort();
       active.current = null;
     };
-  }, [handle]);
+  }, [handle, prefix, privateCatalogue]);
 
   function decide(kind: "approve" | "deny") {
     if (
@@ -147,7 +156,9 @@ export function DemoOAuthConsentPanel({
       <div className="arr-panel-head">
         <div>
           <h2 id="demo-consent-heading">{t("demoConsentTitle")}</h2>
-          <p>{t("demoConsentNote")}</p>
+          <p>
+            {t(privateCatalogue ? "privateConsentNote" : "demoConsentNote")}
+          </p>
         </div>
       </div>
       {state === "loading" && (
@@ -162,12 +173,14 @@ export function DemoOAuthConsentPanel({
       )}
       {state === "approved" && (
         <p className="notice" role="status">
-          {t("demoConsentApproved")}
+          {t(
+            privateCatalogue ? "privateConsentApproved" : "demoConsentApproved",
+          )}
         </p>
       )}
       {state === "denied" && (
         <p className="notice" role="status">
-          {t("demoConsentDenied")}
+          {t(privateCatalogue ? "privateConsentDenied" : "demoConsentDenied")}
         </p>
       )}
       {preview && (

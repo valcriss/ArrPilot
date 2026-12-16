@@ -212,6 +212,28 @@ class PrivateReadLauncher(unittest.TestCase):
         for flag in ("--service-ports", "--publish", "--privileged"):
             self.assertNotIn(flag, read)
 
+    def test_mcp_trial_is_an_explicit_loopback_only_kit_step(self):
+        draft = "arr-34bc3a32-b283-40a1-88c4-48b2811c9da1"
+        args = dict(key=str(self.key), approvals=str(self.approvals),
+                    account="local-operator", client="private-test", draft=[draft],
+                    callback="http://127.0.0.1:48900/return")
+        self.invoke("mcp", **args)
+        cmd = self.exec.call_args.args[1]
+        self.assertEqual(cmd[-2:], ["private-web", "mcp-trial-serve"])
+        self.assertIn(f"ARRPILOT_PRIVATE_MCP_DRAFTS={draft}", cmd)
+        self.assertIn("ARRPILOT_PRIVATE_MCP_CALLBACK=" + args["callback"], cmd)
+        self.assertNotIn("test-only-never-in-arguments", repr(self.exec.call_args))
+        for flag in ("--service-ports", "--publish", "--privileged"):
+            self.assertNotIn(flag, cmd)
+        self.exec.reset_mock()
+        with self.assertRaisesRegex(self.launcher.Refused, "retour IPv4 local"):
+            self.invoke("mcp", **(args | {"callback": "https://example.invalid/return"}))
+        with self.assertRaisesRegex(self.launcher.Refused, "brouillons approuvés distincts"):
+            self.invoke("mcp", **(args | {"draft": [draft, draft]}))
+        with self.assertRaisesRegex(self.launcher.Refused, "réservés"):
+            self.invoke("read", **args)
+        self.exec.assert_not_called()
+
     def test_refuses_untrusted_inputs_and_wrong_project_before_launch(self):
         for step, options, pattern in (
             ("init", dict(project="production"), "nouveau projet"),

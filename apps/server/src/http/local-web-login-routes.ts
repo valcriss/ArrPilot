@@ -91,7 +91,10 @@ import {
   localArrDiagnosticSnapshot,
 } from "../application/local-arr-source-diagnostics.js";
 import type { checkLocalFixtureMcpConnection } from "../application/local-mcp-connection-check.js";
-import type { createLocalFixtureConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
+import type {
+  createLocalFixtureConsentRequests,
+  createLocalPrivateWebConsentRequests,
+} from "../application/local-mcp-oauth-consent-requests.js";
 import type { createLocalFixtureOAuthGrants } from "../application/local-mcp-oauth-grants.js";
 import {
   fixtureAdditionBatchChoice,
@@ -303,6 +306,7 @@ const confirm = "/api/v1/demo/login/totp";
 const status = "/api/v1/demo/session";
 const mcpConnectionCheckPath = "/api/v1/demo/mcp/connection-check";
 const oauthConsentPath = "/api/v1/demo/mcp/oauth-consent";
+export const localPrivateMcpConsentPath = "/api/v1/local-mcp/consent";
 const consentHandle = /^[a-f0-9]{32}$/u;
 const oauthConsentDecision = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("deny") }),
@@ -564,7 +568,11 @@ function publicDemoDefaults(value: ArrDemoDefaults): ArrDemoDefaults {
   };
 }
 
-function originForRead(request: IncomingMessage, authority: string): boolean {
+function originForRead(
+  request: IncomingMessage,
+  authority: string,
+  privateLoginNavigation = false,
+): boolean {
   if (request.rawHeaders.length % 2 !== 0) return false;
   let found = false;
   for (let i = 0; i < request.rawHeaders.length; i += 2) {
@@ -578,7 +586,10 @@ function originForRead(request: IncomingMessage, authority: string): boolean {
       name === "via" ||
       name === "x-real-ip" ||
       name.startsWith("x-forwarded-") ||
-      (name === "sec-fetch-site" && value !== "same-origin" && value !== "none")
+      (name === "sec-fetch-site" &&
+        value !== "same-origin" &&
+        value !== "none" &&
+        !(privateLoginNavigation && value === "cross-site"))
     )
       return false;
   }
@@ -665,6 +676,14 @@ type FixtureDraftMember = FixtureDraftPreview & {
   ) => Promise<z.infer<typeof fixtureDestinationPreviewSchema> | null>;
 };
 
+function makeConsentSessionGuard(
+  resolveSession: (token: string) => Promise<{ userId: string } | null>,
+  token: string,
+  userId: string,
+) {
+  return async () => (await resolveSession(token))?.userId === userId;
+}
+
 export function createLocalWebLoginRoutes(
   options: Readonly<{
     port: number;
@@ -676,6 +695,10 @@ export function createLocalWebLoginRoutes(
     oauthConsent?: Pick<
       ReturnType<typeof createLocalFixtureConsentRequests>,
       "preview" | "decide"
+    >;
+    privateMcpConsent?: Pick<
+      ReturnType<typeof createLocalPrivateWebConsentRequests>,
+      "preview" | "decideBound"
     >;
     oauthGrants?: Pick<
       ReturnType<typeof createLocalFixtureOAuthGrants>,
@@ -938,6 +961,7 @@ export function createLocalWebLoginRoutes(
     resolveSession,
     oauthGrants,
     oauthConsent,
+    privateMcpConsent,
     checkMcpConnection,
     readInstallationDiagnostics,
     readSeries,
@@ -996,7 +1020,9 @@ export function createLocalWebLoginRoutes(
   } = options;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid demo port");
-  const authority = "127.0.0.1:" + port;
+  // Cookies are scoped by hostname, not port. The Web session must not
+  // follow the browser to the OAuth authority or native client's callback.
+  const authority = (privateMcpConsent ? "localhost:" : "127.0.0.1:") + port;
   const memberPreviews = new Map<string, FixtureDraftPreview>();
   const memberPublications = new Map<string, FixtureDraftPublication>();
   const memberIds = new Set<string>();
@@ -1053,10 +1079,13 @@ export function createLocalWebLoginRoutes(
   }
   const allowsMutation = createWebAuthOriginPolicy({
     origin: "http://" + authority,
-    transport: "loopback-development",
+    transport: privateMcpConsent
+      ? "loopback-private-web"
+      : "loopback-development",
   });
 
-  const oauthConsentCsrfKey = oauthConsent ? randomBytes(32) : null;
+  const oauthConsentCsrfKey =
+    oauthConsent || privateMcpConsent ? randomBytes(32) : null;
   const oauthCsrfKey = oauthGrants ? randomBytes(32) : null;
   const csrfKey = drafts || fixtureHealth ? randomBytes(32) : null;
   const calendarCsrfKey = calendarFeeds ? randomBytes(32) : null;
@@ -1087,7 +1116,16 @@ export function createLocalWebLoginRoutes(
       socket.localAddress !== "127.0.0.1" ||
       socket.remoteAddress !== "127.0.0.1" ||
       socket.localPort !== port ||
-      !originForRead(request, authority)
+      !originForRead(
+        request,
+        authority,
+        !!privateMcpConsent &&
+          request.method === "GET" &&
+          request.url === "/login" &&
+          request.headers["sec-fetch-mode"] === "navigate" &&
+          request.headers["sec-fetch-dest"] === "document" &&
+          request.headers["sec-fetch-user"] === "?1",
+      )
     )
       return reply(response, 403);
 
@@ -1122,12 +1160,20 @@ export function createLocalWebLoginRoutes(
           mcpCheckRunning = false;
         }
       }
-      if (
-        request.url?.startsWith(oauthConsentPath + "/") &&
-        oauthConsent &&
-        oauthConsentCsrfKey
-      ) {
-        const handle = request.url.slice(oauthConsentPath.length + 1);
+      const privateConsent = request.url?.startsWith(
+        localPrivateMcpConsentPath + "/",
+      )
+        ? privateMcpConsent
+        : undefined;
+      const fixtureConsent = request.url?.startsWith(oauthConsentPath + "/")
+        ? oauthConsent
+        : undefined;
+      const selectedConsent = privateConsent ?? fixtureConsent;
+      if (selectedConsent && oauthConsentCsrfKey && request.url) {
+        const path = privateConsent
+          ? localPrivateMcpConsentPath
+          : oauthConsentPath;
+        const handle = request.url.slice(path.length + 1);
         if (
           !consentHandle.test(handle) ||
           (request.method !== "GET" && request.method !== "POST")
@@ -1137,15 +1183,23 @@ export function createLocalWebLoginRoutes(
         if (token === null) return reply(response, 401);
         const session = await resolveSession(token);
         if (session === null) return reply(response, 401);
+        const userId = session.userId;
+        // Kept only in this process. Do not retain response/socket state in
+        // the grant, and never serialize the token or this verifier.
+        const stillSignedIn = makeConsentSessionGuard(
+          resolveSession,
+          token,
+          userId,
+        );
         const stillOwner = async () =>
-          (await resolveSession(token))?.userId === session.userId &&
-          !response.destroyed;
+          (await stillSignedIn()) && !response.destroyed;
         const csrf = createHmac("sha256", oauthConsentCsrfKey)
+          .update(path, "utf8")
           .update(token, "utf8")
           .update(handle, "utf8")
           .digest("base64url");
         if (request.method === "GET") {
-          const preview = await oauthConsent.preview(session.userId, handle);
+          const preview = await selectedConsent.preview(userId, handle);
           if (!(await stillOwner())) return reply(response, 401);
           return preview === null
             ? reply(response, 404)
@@ -1164,17 +1218,21 @@ export function createLocalWebLoginRoutes(
         );
         if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
         if (!(await stillOwner())) return reply(response, 401);
-        return reply(
-          response,
-          (await oauthConsent.decide(
-            session.userId,
-            handle,
-            body.value,
-            stillOwner,
-          ))
-            ? 204
-            : 404,
-        );
+        const decided = privateConsent
+          ? await privateConsent.decideBound(
+              userId,
+              handle,
+              body.value,
+              stillOwner,
+              stillSignedIn,
+            )
+          : await fixtureConsent?.decide(
+              userId,
+              handle,
+              body.value,
+              stillOwner,
+            );
+        return reply(response, decided ? 204 : 404);
       }
       if (request.url === oauthGrantsPath && oauthGrants && oauthCsrfKey) {
         if (request.method !== "GET" && request.method !== "POST")
