@@ -16,6 +16,7 @@ on:
       - "apps/server/src/infrastructure/local-radarr-movies-reader.ts"
       - "packages/core/src/demo-movies.ts"
       - "apps/server/test/sonarr-binary-compat.mjs"
+      - "apps/server/test/pinned-arr-catalogue-seeds.mjs"
       - "apps/server/test/packaged-native-read-proof.mjs"
       - "apps/server/src/cli/local-preview-serve.ts"
       - "apps/server/test/native-release-feed-fixture.mjs"

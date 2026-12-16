@@ -136,7 +136,12 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Fetch two pinned official Arr binaries for the AMD64 transfer
+        if: matrix.arch == 'amd64'
+        run: bash tests/docker/fetch-pinned-native-arr.sh "$RUNNER_TEMP/arrpilot-native-transfer"
       - name: Verify offline delivery and private read on a fresh Docker Engine
+        env:
+          ARRPILOT_PINNED_NATIVE_ROOT: ${{ matrix.arch == 'amd64' && format('{0}/arrpilot-native-transfer', runner.temp) || '' }}
         run: bash tests/docker/private-image-transfer-smoke.sh "linux/${{ matrix.arch }}"
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init

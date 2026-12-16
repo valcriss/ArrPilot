@@ -1,16 +1,21 @@
-"""Two disposable, GET-only Arr responses for native Docker CI."""
+"""Two disposable, GET-only Arr sources for Docker CI."""
 import contextlib
 import hmac
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import secrets
 import signal
+import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
 import threading
+import time
+import tempfile
 
 ADDRESS = "192.168.249.17"
 KINDS = {
@@ -43,11 +48,126 @@ def certificates(folder, identity):
     return tls, (folder / "ca.pem").read_bytes()
 
 
-def launch(root, kind, address):
+def require_isolated():
+    devices = [line.split(":")[0].strip()
+               for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
+    routes = Path("/proc/net/route").read_text().splitlines()[1:]
+    if os.getuid() == 0 or devices != ["lo"] or any(
+        line.split()[1] == "00000000" for line in routes
+    ):
+        raise ValueError("Pinned Arr requires an unprivileged loopback-only process.")
+
+
+class NativeSource:
+    """One exact binary and a fresh disposable catalogue, never a user URL."""
+
+    def __init__(self, kind, binary, key, data):
+        require_isolated()
+        self.process = None
+        self.key = key
+        self.kind = kind
+        self.binary = str(binary.resolve(strict=True))
+        self.data = data
+        self.lock = threading.Lock()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            self.port = listener.getsockname()[1]
+        (data / "config.xml").write_text(f"""<Config>
+        <BindAddress>127.0.0.1</BindAddress><Port>{self.port}</Port>
+        <UrlBase>/compat</UrlBase><EnableSsl>False</EnableSsl>
+        <LaunchBrowser>False</LaunchBrowser><AnalyticsEnabled>False</AnalyticsEnabled>
+        <AuthenticationMethod>Forms</AuthenticationMethod>
+        <AuthenticationRequired>Enabled</AuthenticationRequired><ApiKey>{key}</ApiKey>
+        </Config>""")
+        self.start()
+        self.stop()
+        try:
+            subprocess.run(
+                ["node", str(Path(__file__).with_name("seed-pinned-docker-arr.mjs")),
+                 kind, str(data)],
+                check=True, timeout=10,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.start()
+        except BaseException:
+            self.stop()
+            raise
+
+    def request(self, path):
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=2)
+        try:
+            connection.request("GET", "/compat" + path,
+                               headers={"X-Api-Key": self.key, "Accept": "application/json"})
+            with connection.getresponse() as response:
+                if response.status != 200 or response.headers.get_content_type() != "application/json":
+                    return None
+                payload = response.read(256 * 1024 + 1)
+                return payload if len(payload) <= 256 * 1024 else None
+        finally:
+            connection.close()
+
+    def start(self):
+        self.process = subprocess.Popen(
+            [self.binary, "-nobrowser", "-data=" + str(self.data)],
+            cwd=self.data, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={"HOME": str(self.data), "TMPDIR": str(self.data),
+                 "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while self.process.poll() is None and time.monotonic() < deadline:
+                try:
+                    status = self.request("/api/v3/system/status")
+                except (OSError, HTTPException):
+                    status = None
+                if status is not None:
+                    metadata = json.loads(status)
+                    name, version, *_ = KINDS[self.kind]
+                    if metadata.get("appName") != name or metadata.get("version") != version:
+                        raise ValueError("Unexpected pinned Arr application or version.")
+                    return
+                time.sleep(0.2)
+            raise ValueError("Pinned Arr did not become ready.")
+        except BaseException:
+            self.stop()
+            raise
+
+    def stop(self):
+        with self.lock:
+            if self.process is None or self.process.poll() is not None:
+                return
+            self.process.terminate()
+            try:
+                result = self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
+                raise
+            if result not in (0, -signal.SIGTERM):
+                raise ValueError("Unexpected shutdown of a pinned Arr fixture.")
+
+    def finish(self):
+        self.stop()
+        database = self.data / (self.kind + ".db")
+        with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            if any(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] != 0
+                   for table in ("DownloadClients", "History")):
+                raise ValueError("Unexpected transfer state in the isolated Arr fixture.")
+
+
+def launch(stack, root, kind, address, native_root):
     name, version, endpoint, identifier = KINDS[kind]
     identity = kind + "-docker.fixture.invalid"
     tls, ca = certificates(root / kind, identity)
     key = secrets.token_urlsafe(24)
+    native = None
+    if native_root is not None:
+        data = Path(stack.enter_context(tempfile.TemporaryDirectory(
+            dir=root, prefix="arrpilot-native-" + kind + "-",
+        )))
+        native = NativeSource(kind, native_root / name / name / name, key, data)
+        stack.callback(native.finish)
     calls = root / (kind + "-calls")
     calls.touch(mode=0o600, exist_ok=False)
     payloads = {
@@ -71,10 +191,19 @@ def launch(root, kind, address):
                 return
             with calls.open("a", encoding="ascii") as output:
                 output.write(self.path + "\n")
-            if (root / (kind + "-offline")).exists():
+            unavailable = (root / (kind + "-offline")).exists()
+            if native is None:
+                content = None if unavailable else json.dumps(payloads[self.path]).encode()
+            else:
+                if unavailable:
+                    native.stop()
+                try:
+                    content = native.request(self.path)
+                except (OSError, HTTPException):
+                    content = None
+            if content is None:
                 self.send_error(503)
                 return
-            content = json.dumps(payloads[self.path]).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(content)))
@@ -106,8 +235,15 @@ def launch(root, kind, address):
 
 def main():
     directory = Path(sys.argv[1])
-    address = "127.0.0.1" if sys.argv[2:] == ["--fixture-self-test"] else ADDRESS
-    if sys.argv[2:] not in ([], ["--fixture-self-test"]):
+    flags = sys.argv[2:]
+    address = ADDRESS
+    if flags[:1] == ["--fixture-self-test"]:
+        address = "127.0.0.1"
+        flags = flags[1:]
+    native_root = None
+    if flags[:1] == ["--pinned-binaries"] and len(flags) == 2:
+        native_root = Path(flags[1]).resolve(strict=True)
+    elif flags:
         raise SystemExit(2)
     os.umask(0o077)
     stop = threading.Event()
@@ -115,7 +251,7 @@ def main():
     with contextlib.ExitStack() as stack:
         sources, cas = {}, []
         for kind in KINDS:
-            server, ca, sources[kind] = launch(directory, kind, address)
+            server, ca, sources[kind] = launch(stack, directory, kind, address, native_root)
             stack.callback(server.server_close)
             stack.callback(server.shutdown)
             cas.append(ca)
@@ -131,6 +267,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
         print("Private HTTPS test sources could not start.", file=sys.stderr)
         sys.exit(1)

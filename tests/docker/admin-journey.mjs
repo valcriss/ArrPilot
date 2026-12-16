@@ -888,12 +888,26 @@ async function privateDockerWeb(stage) {
         assert.equal(data.kind, kind);
         const entries =
           kind === "sonarr" ? data.library.series : data.library.movies;
-        assert.equal(entries.length, 21);
-        const titlePrefix =
-          (kind === "sonarr" ? "Sonarr" : "Radarr") + " Docker fixture ";
-        assert.equal(entries[0].title, titlePrefix + "1");
-        assert.equal(entries[20].title, titlePrefix + "21");
-        assert.equal(entries[20].year, 0);
+        if (process.env.ARRPILOT_SMOKE_PRIVATE_NATIVE === "1") {
+          assert.equal(entries.length, 1);
+          assert.equal(
+            data.version,
+            kind === "sonarr" ? "4.0.20.3014" : "7.0.3.10918",
+          );
+          assert.equal(
+            entries[0].title,
+            kind === "sonarr" ? "Le Phare en carton" : "L’Île en papier",
+          );
+          assert.equal(entries[0].year, 2024);
+          if (kind === "radarr") assert.equal(entries[0].hasFile, false);
+        } else {
+          assert.equal(entries.length, 21);
+          const titlePrefix =
+            (kind === "sonarr" ? "Sonarr" : "Radarr") + " Docker fixture ";
+          assert.equal(entries[0].title, titlePrefix + "1");
+          assert.equal(entries[20].title, titlePrefix + "21");
+          assert.equal(entries[20].year, 0);
+        }
       }
     }
     await empty(await get(origin, "/mcp", cookie), 404);
