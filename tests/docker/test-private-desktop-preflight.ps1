@@ -11,10 +11,12 @@ $allowed = @(
 function Assert-Case {
     param([hashtable]$Responses, [string]$Status, [int]$CallCount, [string]$Platform = 'not-checked')
     $calls = New-Object 'System.Collections.Generic.List[string]'
+    # GetNewClosure captures function-local values, not the script's variables.
+    $expectedCalls = @($script:allowed)
     $docker = {
         param([string[]]$Arguments)
         $key = $Arguments -join '|'
-        if ($calls.Count -ge $allowed.Length -or $key -cne $allowed[$calls.Count]) {
+        if ($calls.Count -ge $expectedCalls.Length -or $key -cne $expectedCalls[$calls.Count]) {
             throw "Unexpected Docker call: $key"
         }
         $calls.Add($key)
