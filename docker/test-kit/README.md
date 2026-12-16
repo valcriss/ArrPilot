@@ -690,3 +690,19 @@ montage persistant et un changement observé pendant le contrôle.
 pas l’authentification, la disponibilité fonctionnelle ni l’accès à une
 bibliothèque. Cette commande n’exécute rien dans le conteneur et ne
 réserve ni ne modifie les ressources inspectées.
+
+Pour interroger explicitement la disponibilité **de l’application** dans
+ce même conteneur, sans publier de port :
+
+```sh
+node offline-images.mjs review-kit-readiness "$image_bundle" "$manifest_sha256" images.env "$project"
+```
+
+Cette variante vérifie le même périmètre, lance uniquement la sonde fixe
+embarquée en tant qu’utilisateur non root, puis revérifie le conteneur.
+La sonde fait une lecture bornée sur `127.0.0.1`, sans suivre de
+redirection. Ce kit volontairement fermé peut être `docker-healthy`
+et répondre `not-ready`. Une réponse inconnue ou une sonde absente
+donne `unverified`, jamais « prêt ». Le code de sortie 4 indique que
+la disponibilité applicative n’est pas confirmée ; il n’appelle aucun
+réglage, redémarrage, configuration Arr ou autre service.

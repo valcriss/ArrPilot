@@ -19,6 +19,7 @@ import {
   prepareKitEnvironment,
   reviewFirstStart,
   reviewRunningKit,
+  reviewKitReadiness,
   validAlias,
   verifyBundle,
 } from "../../docker/test-kit/offline-images.mjs";
@@ -523,6 +524,8 @@ test("binds a healthy isolated container to the exact verified kit without claim
       },
     ],
     state: "running",
+    startedAt: "2026-12-16T02:45:00.000000000Z",
+    restarts: 0,
     health: "healthy",
   };
   const expectedVolume = {
@@ -538,7 +541,23 @@ test("binds a healthy isolated container to the exact verified kit without claim
   let result = exact;
   let reads = 0;
   let race = false;
+  let probeOutput = "not-ready";
+  let probes = 0;
   const inspectOnly = async (args) => {
+    if (args[1] === "exec") {
+      assert.deepEqual(args, [
+        "container",
+        "exec",
+        "--user",
+        "10001:10001",
+        id,
+        "node",
+        "/app/docker/local-readiness-probe.mjs",
+      ]);
+      probes++;
+      if (probeOutput === null) throw new Error("local process disappeared");
+      return probeOutput;
+    }
     assert.ok(["ls", "inspect", "show", "--format"].includes(args[1]));
     if (args[0] === "container" && args[1] === "ls") return listed;
     if (args[0] === "volume" && args[1] === "ls") return name;
@@ -546,7 +565,7 @@ test("binds a healthy isolated container to the exact verified kit without claim
       assert.equal(args.at(-1), id);
       reads++;
       return JSON.stringify(
-        race && reads % 2 === 0 ? { ...result, state: "exited" } : result,
+        race && reads % 2 === 0 ? { ...result, restarts: 1 } : result,
       );
     }
     if (args[0] === "volume") {
@@ -604,4 +623,84 @@ test("binds a healthy isolated container to the exact verified kit without claim
   race = true;
   reads = 0;
   assert.equal((await review()).reason, "runtime-changed-during-review");
+  assert.equal(probes, 0);
+  race = false;
+  const readiness = () =>
+    reviewKitReadiness(target, manifestSha256, env, project, inspectOnly);
+  assert.deepEqual(await readiness(), {
+    status: "kit-readiness-observed",
+    reason: "exact-runtime-and-volume",
+    platform,
+    revision,
+    images: "verified",
+    environment: "matched",
+    liveness: "docker-healthy",
+    applicationReadiness: "not-ready",
+    exclusive: false,
+    effect: "none",
+  });
+  for (const unexpected of ["ready", "not-ready\nextra", null]) {
+    probeOutput = unexpected;
+    assert.equal((await readiness()).applicationReadiness, "unverified");
+  }
+  assert.equal(probes, 4);
+  result = { ...exact, state: "exited" };
+  assert.equal((await readiness()).applicationReadiness, "not-checked");
+  result = { ...exact, network: "bridge" };
+  assert.equal((await readiness()).reason, "runtime-isolation-mismatch");
+  assert.equal(probes, 4);
+  result = exact;
+  race = true;
+  reads = 0;
+  assert.equal((await readiness()).reason, "runtime-changed-during-review");
+  assert.equal(probes, 5);
+});
+
+test("the packaged probe recognizes only the exact current loopback readiness contract", async () => {
+  const { observeLocalReadiness } =
+    await import("../../docker/local-readiness-probe.mjs");
+  const calls = [];
+  const json = (body, status = 503) =>
+    new globalThis.Response(body, {
+      status,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
+  const result = await observeLocalReadiness(
+    "127.0.0.1",
+    3451,
+    async (url, options) => {
+      calls.push(url);
+      assert.equal(options.method, "GET");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.headers.Accept, "application/json");
+      assert.ok(options.signal instanceof globalThis.AbortSignal);
+      return json('{"status":"not_ready"}');
+    },
+  );
+  assert.equal(result, "not-ready");
+  assert.deepEqual(calls, ["http://127.0.0.1:3451/health/ready"]);
+  const never = () => assert.fail("invalid inputs should not be requested");
+  assert.equal(
+    await observeLocalReadiness("0.0.0.0", 3451, never),
+    "unverified",
+  );
+  assert.equal(
+    await observeLocalReadiness("127.0.0.1", 65536, never),
+    "unverified",
+  );
+  for (const fake of [
+    () => json('{"status":"not_ready","details":"local-secret"}'),
+    () => json('{"status":"not_ready"}', 200),
+    () => json('{"status":"ready"}', 200),
+    () => json('{"status":"not_ready"}' + " ".repeat(128)),
+    () => json('{"status":', 503),
+    () => new globalThis.Response('{"status":"not_ready"}', { status: 503 }),
+    () => {
+      throw new Error("unexpected local error");
+    },
+  ])
+    assert.equal(
+      await observeLocalReadiness("127.0.0.1", 3451, fake),
+      "unverified",
+    );
 });

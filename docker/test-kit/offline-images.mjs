@@ -456,6 +456,8 @@ const containerShape = `{
   "security":{{json .HostConfig.SecurityOpt}},
   "mounts":{{json .Mounts}},
   "state":{{json .State.Status}},
+  "startedAt":{{json .State.StartedAt}},
+  "restarts":{{json .RestartCount}},
   "health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}
 }`;
 const volumeShape = `{
@@ -474,12 +476,13 @@ const emptyRecord = (value) =>
     Object.keys(value).length === 0);
 const stringLines = (value) => value.split(/\r?\n/u).filter(Boolean);
 
-export async function reviewRunningKit(
+async function reviewKitRuntime(
   directory,
   trustedManifestSha,
   envFile,
   project,
-  run = docker,
+  observeReadiness,
+  run,
 ) {
   const bundle = await verifiedKitContext(
     directory,
@@ -592,6 +595,25 @@ export async function reviewRunningKit(
     return reports("blocked", "runtime-isolation-mismatch");
   if (container.state !== "running")
     return reports("blocked", "container-not-running");
+  if (container.health !== "healthy")
+    return reports("blocked", "no-healthy-process-observed");
+  let readiness = "unverified";
+  if (observeReadiness) {
+    try {
+      const probe = await run([
+        "container",
+        "exec",
+        "--user",
+        "10001:10001",
+        id,
+        "node",
+        "/app/docker/local-readiness-probe.mjs",
+      ]);
+      if (probe === "not-ready") readiness = probe;
+    } catch {
+      // The exact image may predate the probe or the container may have stopped.
+    }
+  }
   const [checked, observed] = await Promise.all([inventory(), readContainer()]);
   if (
     checked.containers.length !== 1 ||
@@ -601,12 +623,53 @@ export async function reviewRunningKit(
     JSON.stringify(observed) !== JSON.stringify(container)
   )
     return reports("blocked", "runtime-changed-during-review");
-  if (container.health !== "healthy")
-    return reports("blocked", "no-healthy-process-observed");
+  if (observeReadiness)
+    return {
+      ...reports(
+        "kit-readiness-observed",
+        "exact-runtime-and-volume",
+        "docker-healthy",
+      ),
+      applicationReadiness: readiness,
+    };
   return reports(
     "isolated-kit-running-observed",
     "exact-runtime-and-volume",
     "docker-healthy",
+  );
+}
+
+export function reviewRunningKit(
+  directory,
+  trustedManifestSha,
+  envFile,
+  project,
+  run = docker,
+) {
+  return reviewKitRuntime(
+    directory,
+    trustedManifestSha,
+    envFile,
+    project,
+    false,
+    run,
+  );
+}
+
+export function reviewKitReadiness(
+  directory,
+  trustedManifestSha,
+  envFile,
+  project,
+  run = docker,
+) {
+  return reviewKitRuntime(
+    directory,
+    trustedManifestSha,
+    envFile,
+    project,
+    true,
+    run,
   );
 }
 
@@ -657,8 +720,14 @@ async function main(args) {
     if (report.status === "blocked") process.exitCode = 4;
     return report;
   }
+  if (mode === "review-kit-readiness" && directory && values.length === 3) {
+    const report = await reviewKitReadiness(directory, ...values);
+    // The closed kit does not advertise an application-ready contract yet.
+    process.exitCode = 4;
+    return report;
+  }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, or review-running-kit <directory> <manifest-sha256> <env-file> <project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 

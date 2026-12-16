@@ -214,10 +214,34 @@ if [[ -n "$verified_bundle" ]]; then
     sleep 1
   done
   assert_runtime_review isolated-kit-running-observed exact-runtime-and-volume 0
+  readiness_code=0
+  readiness=$(kit_review review-kit-readiness) || readiness_code=$?
+  test "$readiness_code" = 4
+  node -e '
+    const assert = require("node:assert/strict");
+    const report = JSON.parse(process.argv[1]);
+    assert.equal(report.status, "kit-readiness-observed");
+    assert.equal(report.liveness, "docker-healthy");
+    assert.equal(report.applicationReadiness, "not-ready");
+    assert.equal(report.effect, "none");
+  ' "$readiness"
+
 fi
 stop "$recreated"
 if [[ -n "$verified_bundle" ]]; then
   assert_runtime_review blocked container-not-running 4
+  readiness_code=0
+  readiness=$(kit_review review-kit-readiness) || readiness_code=$?
+  test "$readiness_code" = 4
+  node -e '
+    const assert = require("node:assert/strict");
+    const report = JSON.parse(process.argv[1]);
+    assert.equal(report.status, "blocked");
+    assert.equal(report.reason, "container-not-running");
+    assert.equal(report.applicationReadiness, "not-checked");
+  ' "$readiness"
+  echo "Offline readiness probe observed a healthy container that was not application-ready and did not probe after shutdown."
+
   echo "Verified offline kit review matched the preflight image, healthy non-root container and exact volume without a published port."
 fi
 test "$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")" = "$init_image"
