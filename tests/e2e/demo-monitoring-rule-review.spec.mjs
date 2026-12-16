@@ -41,6 +41,17 @@ test("private fixture shows the reason, then clears it when the selection change
               source: "disabled",
               access: "read-only-recorded",
               externalState: "not-checked",
+              condition:
+                input.ruleId === "fixture-restored-rule"
+                  ? {
+                      state: "recorded",
+                      mode: "profile-cutoff",
+                      positions: [
+                        { season: 0, episode: 2 },
+                        { season: 1, episode: 7 },
+                      ],
+                    }
+                  : { state: "unavailable" },
             }
           : { state: "not-visible" },
     });
@@ -56,6 +67,9 @@ test("private fixture shows the reason, then clears it when the selection change
   await expect(status).toContainText("Suspendue après restauration.");
   await expect(status).toContainText("La source est désactivée.");
   await expect(status).toContainText("Aucune reprise lancée.");
+  await expect(status).toContainText(
+    "Condition enregistrée : Seuil du profil de qualité (S00E02, S01E07).",
+  );
   await expect(status).toContainText("Échéance prévue");
   await expect(status).toContainText(
     "Suivi enregistré à la création : inactif",
@@ -71,6 +85,8 @@ test("private fixture shows the reason, then clears it when the selection change
   await submit.click();
   await expect(status).toContainText("Date de suspension inconnue.");
   await expect(status.locator("time")).toHaveCount(1);
+  await expect(status).toContainText("Condition enregistrée illisible.");
+  await expect(status).not.toContainText("S00E02");
   await input.fill("fixture-not-visible");
   await expect(status).not.toContainText("Suspendue après restauration.");
   await submit.click();
@@ -147,7 +163,15 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
     expect(route.request().postDataJSON()).toEqual({ ruleId: "rule-b" });
     await route.fulfill({
       json: allowed
-        ? { ...review, reason: "operator" }
+        ? {
+            ...review,
+            reason: "operator",
+            condition: {
+              state: "recorded",
+              mode: "files-present",
+              positions: [{ season: 1, episode: 4 }],
+            },
+          }
         : { state: "not-visible" },
     });
   });
@@ -169,6 +193,8 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
   await expect(reviewPanel.getByRole("status")).toContainText(
     "Date de suspension inconnue.",
   );
+  await expect(reviewPanel).toContainText("Présence des fichiers (S01E04)");
+  await expect(list).not.toContainText("S01E04");
   allowed = false;
   const listRequestsBeforeReview = calls.length;
   await reviewPanel
@@ -190,6 +216,7 @@ test("browses suspended rules then opens a diagnostic without typing the rule ID
     "Règle introuvable ou inaccessible.",
   );
   await expect(reviewPanel).not.toContainText("Échéance prévue");
+  await expect(reviewPanel).not.toContainText("S01E04");
   await expect(source).toHaveValue("fixture-source");
   await expect(source).toBeFocused();
   await list.getByRole("button", { name: "Afficher les règles" }).click();

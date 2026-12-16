@@ -2,9 +2,85 @@ import {
   demoMonitoringRuleReviewPath,
   demoMonitoringRuleListPath,
   demoSourceIdPattern,
+  validDemoPauseEpisodeSelection,
+  type DemoEpisodePosition,
 } from "@arrpilot/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDemoMonitoringPreview } from "./use-demo-monitoring-preview";
+
+type RecordedCondition =
+  | { state: "unavailable" }
+  | {
+      state: "recorded";
+      mode: "files-present" | "profile-cutoff";
+      positions: DemoEpisodePosition[];
+    };
+
+function readCondition(value: unknown): RecordedCondition | null {
+  if (typeof value !== "object" || value === null || !("state" in value))
+    return null;
+  if (value.state === "unavailable") return { state: value.state };
+  if (
+    value.state !== "recorded" ||
+    !("mode" in value) ||
+    (value.mode !== "files-present" && value.mode !== "profile-cutoff") ||
+    !("positions" in value) ||
+    !Array.isArray(value.positions) ||
+    value.positions.length > 20
+  )
+    return null;
+  const positions: DemoEpisodePosition[] = [];
+  for (const candidate of value.positions as unknown[]) {
+    if (
+      typeof candidate !== "object" ||
+      candidate === null ||
+      !("season" in candidate) ||
+      !("episode" in candidate) ||
+      typeof candidate.season !== "number" ||
+      typeof candidate.episode !== "number"
+    )
+      return null;
+    positions.push({ season: candidate.season, episode: candidate.episode });
+  }
+  return validDemoPauseEpisodeSelection(positions)
+    ? { state: value.state, mode: value.mode, positions }
+    : null;
+}
+
+function ConditionSummary({
+  condition,
+  french,
+}: {
+  condition: RecordedCondition;
+  french: boolean;
+}) {
+  if (condition.state === "unavailable")
+    return (
+      <p>
+        {french
+          ? "Condition enregistrée illisible."
+          : "Saved condition unavailable."}
+      </p>
+    );
+  const label =
+    condition.mode === "profile-cutoff"
+      ? french
+        ? "Seuil du profil de qualité"
+        : "Quality profile cutoff"
+      : french
+        ? "Présence des fichiers"
+        : "Files present";
+  const positions = condition.positions.map(
+    ({ season, episode }) =>
+      `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`,
+  );
+  return (
+    <p>
+      {french ? "Condition enregistrée : " : "Saved condition: "}
+      {label} ({positions.join(", ")}).
+    </p>
+  );
+}
 
 type SuspendedReview = {
   state: "suspended";
@@ -15,6 +91,7 @@ type SuspendedReview = {
   desiredMonitored: boolean;
   source: "disabled" | "enabled";
   access: "read-only-recorded" | "write-recorded";
+  condition?: RecordedCondition;
 };
 
 type Review = { state: "not-visible" | "unavailable" } | SuspendedReview;
@@ -50,7 +127,11 @@ function readReview(value: unknown): Review | null {
     value.externalState !== "not-checked"
   )
     return null;
+  const condition =
+    "condition" in value ? readCondition(value.condition) : undefined;
+  if (condition === null) return null;
   return {
+    ...(condition ? { condition } : {}),
     state: value.state,
     reason: value.reason,
     suspensionObservedAt: value.suspensionObservedAt,
@@ -93,6 +174,7 @@ function readList(value: unknown): ListResult | null {
     if (
       typeof row !== "object" ||
       row === null ||
+      "condition" in row ||
       !("ruleId" in row) ||
       !isRuleId(row.ruleId) ||
       seen.has(row.ruleId)
@@ -467,6 +549,12 @@ export function DemoMonitoringRuleReview({ french }: { french: boolean }) {
                     ? "Le droit actuel est limité à la lecture."
                     : "The current grant is read-only."}
                 </p>
+              )}
+              {result.condition && (
+                <ConditionSummary
+                  condition={result.condition}
+                  french={french}
+                />
               )}
               <p>
                 {french

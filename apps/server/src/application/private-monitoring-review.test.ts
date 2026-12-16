@@ -5,6 +5,7 @@ import {
   createPrivateMcpMonitoringReview,
   createPrivateMcpMonitoringList,
   privateMonitoringListInput,
+  privateMonitoringReviewOutput,
   type PrivateMonitoringListReader,
   privateMcpMonitoringReviewInput,
   type PrivateMonitoringReviewReader,
@@ -20,6 +21,15 @@ test("binds a fictional rule to the exact approved source and rechecks consent b
   };
   let sources = ["sonarr-fixture"];
   let invalidateDuringRead = false;
+  const condition = {
+    state: "recorded",
+    mode: "profile-cutoff",
+    positions: [
+      { season: 0, episode: 2 },
+      { season: 1, episode: 7 },
+    ],
+  } as const;
+
   const bind = createLocalMcpOAuthReadBinding({
     revalidate: async () => auth,
     readConsent: async () => ({
@@ -41,6 +51,7 @@ test("binds a fictional rule to the exact approved source and rechecks consent b
       source: "disabled",
       access: "read-only-recorded",
       externalState: "not-checked",
+      condition: { ...condition, positions: [...condition.positions] },
     };
   });
   const review = createPrivateMcpMonitoringReview(bind, reader);
@@ -53,10 +64,27 @@ test("binds a fictional rule to the exact approved source and rechecks consent b
     state: "not-visible",
   });
   expect(reader).not.toHaveBeenCalled();
-  expect(await review(auth, input)).toMatchObject({
+  const exact = await review(auth, input);
+  expect(exact).toMatchObject({
     state: "suspended",
     externalState: "not-checked",
+    condition,
   });
+  expect(privateMonitoringReviewOutput.safeParse(exact).success).toBe(true);
+  for (const positions of [
+    [],
+    [
+      { season: 1, episode: 7 },
+      { season: 1, episode: 7 },
+    ],
+    [{ season: 1, episode: 0 }],
+  ])
+    expect(
+      privateMonitoringReviewOutput.safeParse({
+        ...exact,
+        condition: { ...condition, positions },
+      }).success,
+    ).toBe(false);
   expect(reader).toHaveBeenLastCalledWith(
     "fixture-owner",
     "exact-fixture",

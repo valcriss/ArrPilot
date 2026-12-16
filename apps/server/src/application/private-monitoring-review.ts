@@ -24,10 +24,33 @@ const privateSuspension = z.strictObject({
   access: z.enum(["write-recorded", "read-only-recorded"]),
   externalState: z.literal("not-checked"),
 });
+const recordedPositions = z
+  .array(
+    z.strictObject({
+      season: z.number().int().min(0).max(9999),
+      episode: z.number().int().min(1).max(9999),
+    }),
+  )
+  .min(1)
+  .max(20)
+  .refine(
+    (positions) =>
+      new Set(positions.map(({ season, episode }) => `${season}:${episode}`))
+        .size === positions.length,
+  );
+const storedCondition = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("unavailable") }),
+  z.strictObject({
+    state: z.literal("recorded"),
+    mode: z.enum(["files-present", "profile-cutoff"]),
+    positions: recordedPositions,
+  }),
+]);
+
 export const privateMonitoringReviewOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not-visible") }),
   z.strictObject({ state: z.literal("unavailable") }),
-  privateSuspension,
+  privateSuspension.extend({ condition: storedCondition.optional() }),
 ]);
 
 export type PrivateMonitoringReviewReader = (

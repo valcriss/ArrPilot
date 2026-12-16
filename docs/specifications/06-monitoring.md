@@ -80,3 +80,11 @@ règle, le Web retire la liste et la fiche précédentes. La source choisie
 reste saisie, mais l’affichage nécessite une nouvelle demande explicite.
 Ce refus ne distingue pas une révocation, une règle devenue invisible
 ou une indisponibilité du diagnostic.
+
+Le diagnostic privé d’une règle suspendue peut afficher sa condition
+Sonarr mémorisée : présence des fichiers ou seuil du profil de qualité,
+avec les positions exactes. Seuls le propriétaire et un accès toujours
+autorisé à la source permettent la lecture de la fiche. L’inventaire
+n’expose pas les positions. Une condition enregistrée illisible est
+signalée sans être assimilée à une absence de condition. Ni le Web ni
+le MCP ne vérifient un fichier ou ne réactivent la règle à cette étape.

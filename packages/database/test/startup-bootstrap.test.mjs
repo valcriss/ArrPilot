@@ -354,6 +354,42 @@ test("leases redacted evidence to the exact active owner with a current grant", 
   assert.equal(dated.suspensionObservedAt, "1970-01-01T00:00:10.000Z");
   assert.notEqual(dated.suspensionObservedAt, dated.dueAt);
   assert.deepEqual((await list()).rules[0], { ruleId: "selected", ...dated });
+  fixture.exec(`
+    INSERT INTO monitoring_rule_episode_conditions VALUES ('selected','profile-cutoff');
+    INSERT INTO monitoring_rule_episode_positions VALUES ('selected',1,0,2), ('selected',2,1,7);
+  `);
+  assert.deepEqual(await lease.readPrivateMonitoringRule("owner", "selected"), {
+    ...dated,
+    condition: {
+      state: "recorded",
+      mode: "profile-cutoff",
+      positions: [
+        { season: 0, episode: 2 },
+        { season: 1, episode: 7 },
+      ],
+    },
+  });
+  assert.deepEqual((await list()).rules[0], { ruleId: "selected", ...dated });
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule("outsider", "selected"),
+    unavailable,
+  );
+  assert.deepEqual(
+    await lease.readPrivateMonitoringRule(
+      "owner",
+      "selected",
+      "different-source",
+    ),
+    unavailable,
+  );
+  fixture.exec(
+    "DELETE FROM monitoring_rule_episode_positions WHERE rule_id = 'selected'",
+  );
+  assert.deepEqual(await lease.readPrivateMonitoringRule("owner", "selected"), {
+    ...dated,
+    condition: { state: "unavailable" },
+  });
+
   fixture.exec("UPDATE user_accounts SET is_active = 0 WHERE id = 'owner'");
   assert.deepEqual(await list(), empty);
   assert.deepEqual(
