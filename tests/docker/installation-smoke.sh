@@ -309,7 +309,10 @@ private_docker_web() (
   wait "$https_pid"
   https_pid=""
   if [[ "$native_mode" == 1 ]]; then
+    echo "The transferred Docker kit verified 512 native titles per approved source."
     echo "The transferred Docker kit read native Sonarr and Radarr metadata; stopped Sonarr did not interrupt Radarr; no transfer history."
+  else
+    echo "The transferred Docker kit verified 512 simulated titles per approved source."
   fi
   echo "Private Docker Web read both explicitly approved HTTPS sources after restart and kept Radarr available during a Sonarr-only outage."
   echo "The extracted private Docker kit bootstrapped and read both sources using only its packaged Compose files and the matching preloaded images."

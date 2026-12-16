@@ -1,3 +1,7 @@
+import {
+  maxPrivateCatalogueBytes,
+  maxPrivateCatalogueRows,
+} from "./private-arr-catalogue-limits.js";
 import { projectPrivateCatalogueRows } from "./private-arr-catalogue-selection.js";
 import { projectFixtureTitlePresence } from "./fixture-title-presence.js";
 import { projectFixtureRegistrationRows } from "./fixture-addition-registration.js";
@@ -296,7 +300,8 @@ function readBoundedCatalogue<T extends { id: number }>(
   row: z.ZodType<T>,
   raw: unknown,
 ) {
-  const parsed = z.array(row).max(128).safeParse(raw);
+  if (!Array.isArray(raw) || raw.length > maxPrivateCatalogueRows) return null;
+  const parsed = z.array(row).safeParse(raw);
   if (!parsed.success) return null;
   return new Set(parsed.data.map(({ id }) => id)).size === parsed.data.length
     ? parsed.data
@@ -307,7 +312,8 @@ export function createVerifiedArrFixtureCatalogue(
   options: Options,
   contract: "fixture" | "private-web" = "fixture",
 ) {
-  const maxFixtureCatalogueBytes = 256 * 1024;
+  const maxCatalogueBytes =
+    contract === "private-web" ? maxPrivateCatalogueBytes : 256 * 1024;
   function readRows(bytes: Uint8Array): unknown {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   }
@@ -325,7 +331,7 @@ export function createVerifiedArrFixtureCatalogue(
         library: rows === null ? null : { series: rows },
       };
     },
-    maxFixtureCatalogueBytes,
+    maxCatalogueBytes,
   );
   const movies = createVerifiedRead(
     options,
@@ -344,7 +350,7 @@ export function createVerifiedArrFixtureCatalogue(
         library: rows === null ? null : { movies: rows },
       };
     },
-    maxFixtureCatalogueBytes,
+    maxCatalogueBytes,
   );
   return async (input: Input, permit: ReadAdmission) => {
     if (!permit) return null;

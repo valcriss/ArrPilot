@@ -889,25 +889,35 @@ async function privateDockerWeb(stage) {
         const entries =
           kind === "sonarr" ? data.library.series : data.library.movies;
         if (process.env.ARRPILOT_SMOKE_PRIVATE_NATIVE === "1") {
-          assert.equal(entries.length, 1);
+          assert.equal(entries.length, 512);
           assert.equal(
             data.version,
             kind === "sonarr" ? "4.0.20.3014" : "7.0.3.10918",
           );
-          assert.equal(
-            entries[0].title,
-            kind === "sonarr" ? "Le Phare en carton" : "L’Île en papier",
+          const first = entries.find(
+            ({ title }) =>
+              title ===
+              (kind === "sonarr" ? "Le Phare en carton" : "L’Île en papier"),
           );
-          assert.equal(entries[0].year, 2024);
-          assert.equal(entries[0].monitored, true);
-          if (kind === "radarr") assert.equal(entries[0].hasFile, false);
-          else assert.equal(entries[0].reportedEpisodeFiles, 0);
+          assert.ok(first);
+          assert.equal(first.year, 2024);
+          assert.equal(first.monitored, true);
+          if (kind === "radarr") assert.equal(first.hasFile, false);
+          else assert.equal(first.reportedEpisodeFiles, 0);
+          const last = entries.find(
+            ({ title }) =>
+              title ===
+              (kind === "sonarr" ? "Série fictive 512" : "Film fictif 512"),
+          );
+          assert.ok(last);
+          assert.equal(last.monitored, false);
         } else {
-          assert.equal(entries.length, 21);
+          assert.equal(entries.length, 512);
           const titlePrefix =
             (kind === "sonarr" ? "Sonarr" : "Radarr") + " Docker fixture ";
           assert.equal(entries[0].title, titlePrefix + "1");
           assert.equal(entries[20].title, titlePrefix + "21");
+          assert.equal(entries[511].title, titlePrefix + "512");
           assert.equal(entries[20].year, 0);
           assert.equal(entries[0].monitored, true);
           assert.equal(entries[20].monitored, false);

@@ -1,3 +1,4 @@
+import { maxPrivateCatalogueRows } from "../application/private-arr-catalogue-limits.js";
 import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
 import { fixtureAdditionCandidates } from "../application/fixture-addition-preview.js";
 import { createHash } from "node:crypto";
@@ -3080,7 +3081,7 @@ function attachPrivateRead(row, item, group) {
       if (proof.state !== "available") return { state: proof.state };
       if (proof.kind !== item.kind) return { state: "failed" };
       const titles = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
-      if (!Array.isArray(titles) || titles.length > 128) return { state: "failed" };
+      if (!Array.isArray(titles) || titles.length > ${maxPrivateCatalogueRows}) return { state: "failed" };
       return { state: "available", entries: titles.map((entry) => ({ ...entry, kind: item.kind })) };
     } catch {
       return { state: "failed" };

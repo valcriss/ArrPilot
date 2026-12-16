@@ -101,8 +101,8 @@ class NativeSource:
             with connection.getresponse() as response:
                 if response.status != 200 or response.headers.get_content_type() != "application/json":
                     return None
-                payload = response.read(256 * 1024 + 1)
-                return payload if len(payload) <= 256 * 1024 else None
+                payload = response.read(1024 * 1024 + 1)
+                return payload if len(payload) <= 1024 * 1024 else None
         finally:
             connection.close()
 
@@ -179,7 +179,7 @@ def launch(stack, root, kind, address, native_root):
             **({"hasFile": index == 0} if kind == "radarr" else {}),
             **({"statistics": {"episodeFileCount": 2 if index == 0 else 0}}
                if kind == "sonarr" and index in (0, 20) else {}),
-        } for index in range(21)],
+        } for index in range(512)],
     }
 
     class Source(BaseHTTPRequestHandler):

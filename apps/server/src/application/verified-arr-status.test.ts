@@ -473,10 +473,10 @@ test("fixture registration selects the fixed HTTPS path and the matching externa
 test.each(["Sonarr", "Radarr"] as const)(
   "reads a bounded larger private Web catalogue for %s without extending the MCP recipe",
   async (kind) => {
-    const rows = Array.from({ length: 128 }, (_, i) => ({
+    const rows = Array.from({ length: 512 }, (_, i) => ({
       id: i + 1,
       title: "Private title " + i,
-      year: i === 127 ? 0 : 2026,
+      year: i === 511 ? 0 : 2026,
       monitored: false,
       ...(kind === "Radarr" ? { hasFile: true } : {}),
     }));
@@ -486,7 +486,7 @@ test.each(["Sonarr", "Radarr"] as const)(
     };
     for (const [response, expected] of [
       [rows.map((row) => ({ ...row, path: "/not-for-display" })), rows],
-      [[...rows, { ...rows[0], id: 129 }], null],
+      [[...rows, { ...rows[0], id: 513 }], null],
       [[rows[0], rows[0]], null],
       [[{ ...rows[0], year: -1 }], null],
     ] as const) {
@@ -503,8 +503,20 @@ test.each(["Sonarr", "Radarr"] as const)(
             ? { series: expected }
             : { movies: expected },
       );
-      expect(f.exchange).toHaveBeenCalledOnce();
+      expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ method: "GET" }),
+        1024 * 1024,
+        expect.any(AbortSignal),
+      );
     }
+    const oversized = fixture();
+    oversized.reply.body = Buffer.alloc(1024 * 1024 + 1);
+    expect(
+      await createVerifiedArrFixtureCatalogue(oversized, "private-web")(
+        { ...input, kind },
+        permit,
+      ),
+    ).toBeNull();
     const recipe = fixture();
     recipe.reply.body = Buffer.from(JSON.stringify(rows));
     expect(
