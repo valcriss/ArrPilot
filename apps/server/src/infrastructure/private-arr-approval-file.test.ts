@@ -1,11 +1,24 @@
-import { chmod, link, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  mkdtemp,
+  open,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   parsePrivateArrApproval,
   readPrivateArrApprovalFile,
 } from "./private-arr-approval-file.js";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
 
 const draftId = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
 const entry = {
@@ -95,6 +108,69 @@ test("loads only a bounded private regular file and sanitizes all errors", async
     await expect(readPrivateArrApprovalFile("relative.json")).rejects.toThrow(
       "Private source approval could not be read",
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("classifies approval path, file and content failures without exposing details", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-approval-"));
+  const file = join(dir, "private-fixture.json");
+  const marker = "approval-secret-do-not-report";
+  async function expectReason(path: string, reason: string) {
+    await expect(readPrivateArrApprovalFile(path)).rejects.toMatchObject({
+      reason,
+      message: "Private source approval could not be read",
+    });
+  }
+  try {
+    for (const path of [file + " ", file + "\0", "/" + file]) {
+      await expectReason(path, "invalid-path");
+    }
+    await expectReason(file, "missing");
+    await expectReason(dir, "unreadable");
+    await writeFile(file, "", { mode: 0o600 });
+    await expectReason(file, "invalid");
+    await writeFile(file, Uint8Array.of(0xff));
+    await expectReason(file, "invalid");
+    await writeFile(file, JSON.stringify({ secret: marker }));
+    await expectReason(file, "invalid");
+    await symlink(file, join(dir, "alias"));
+    await expectReason(join(dir, "alias"), "unreadable");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("closes the approval file if it changes size or a read fails", async () => {
+  const actual =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-approval-"));
+  const file = join(dir, "private-fixture.json");
+  try {
+    await writeFile(file, JSON.stringify(doc), { mode: 0o600 });
+    for (const reason of ["invalid", "unreadable"]) {
+      const handle = await actual.open(file, "r");
+      const close = vi.spyOn(handle, "close");
+      const read = vi.spyOn(handle, "read");
+      if (reason === "invalid") {
+        read.mockResolvedValueOnce({ bytesRead: 0, buffer: Buffer.alloc(0) });
+      } else {
+        read.mockRejectedValueOnce(new Error("sensitive read failure"));
+      }
+      vi.mocked(open).mockResolvedValueOnce(handle);
+      try {
+        await expect(readPrivateArrApprovalFile(file)).rejects.toMatchObject({
+          reason,
+          message: "Private source approval could not be read",
+        });
+        expect(close).toHaveBeenCalledOnce();
+      } finally {
+        if (handle.fd !== -1) await handle.close();
+      }
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
