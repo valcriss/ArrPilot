@@ -240,5 +240,76 @@ class PrivateReadLauncher(unittest.TestCase):
             self.invoke("setup", key=str(self.key))
         self.exec.assert_not_called()
 
+
+class PrivateReadBuild(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.work = Path(workspace.name)
+        self.repo = self.work / "repo"
+        self.repo.mkdir()
+        (self.repo / "docker").mkdir()
+        self.script = self.repo / "docker" / "build-private-read-images.sh"
+        self.script.write_bytes((ROOT / "docker/build-private-read-images.sh").read_bytes())
+        dockerfile = self.repo / "Dockerfile"
+        dockerfile.write_text("committed\n")
+        for cmd in (["init", "-q"], ["add", "."],
+                    ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "snapshot"]):
+            subprocess.run(["git", *cmd], cwd=self.repo, check=True, capture_output=True)
+        dockerfile.write_text("not committed\n")
+        (self.repo / ".env").write_text("NOT_FOR_BUILD=1\n")
+        fake = self.work / "docker"
+        fake.write_text("""#!/usr/bin/env python3
+import os, pathlib, sys
+args = sys.argv[1:]
+if args[0] == "info":
+    print("linux/" + os.uname().machine)
+elif args[:2] == ["image", "ls"]:
+    print(os.environ.get("TEST_IMAGE_EXISTS", ""))
+elif args[0] == "build":
+    root = pathlib.Path(args[-1])
+    assert (root / "Dockerfile").read_text().splitlines() == ["committed"]
+    assert not (root / ".env").exists() and not (root / ".git").exists()
+    assert "--push" not in args
+    with open(os.environ["TEST_BUILD_LOG"], "a") as out:
+        print(args[args.index("--target")+1], file=out)
+elif args[:2] == ["image", "inspect"]:
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}[os.uname().machine]
+    role = "server" if args[-1].endswith(":smoke") else "initializer"
+    print("linux/" + arch, os.environ["TEST_REVISION"], role)
+else:
+    raise AssertionError(args)
+""")
+        fake.chmod(0o700)
+        self.log = self.work / "build.log"
+        self.env = os.environ | {
+            "PATH": f"{self.work}:{os.environ['PATH']}",
+            "DOCKER_HOST": "unix:///var/run/docker.sock",
+            "DOCKER_CONTEXT": "",
+            "TEST_REVISION": subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=self.repo, text=True,
+            ).strip(),
+            "TEST_BUILD_LOG": str(self.log),
+        }
+
+    def invoke(self, **overrides):
+        return subprocess.run(
+            ["bash", str(self.script), "arrpilot-local:smoke", "arrpilot-local:init"],
+            cwd=self.work, env=self.env | overrides, capture_output=True, timeout=10,
+        )
+
+    def test_builds_two_roles_from_committed_snapshot_only(self):
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["runtime", "local-init"])
+        self.assertIn(b"Built and verified the private trial pair", result.stdout)
+
+    def test_refuses_remote_engine_or_existing_second_tag_before_build(self):
+        for overrides in ({"DOCKER_HOST": "ssh://example.invalid"},
+                          {"TEST_IMAGE_EXISTS": "arrpilot-local:init"}):
+            result = self.invoke(**overrides)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(self.log.exists())
+
 if __name__ == "__main__":
     unittest.main()
