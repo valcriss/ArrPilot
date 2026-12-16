@@ -172,3 +172,20 @@ This opt-in session shares the host network, unlike the offline kit.
 The Web listener itself is bound only to loopback; no published port,
 reverse proxy or MCP route is added. Only use trusted images on a private
 host. Ctrl+C stops the session without deleting its data.
+
+### Ce que vérifie la recette / What the rehearsal checks
+
+Sur les deux architectures Linux, la CI redémarre le même volume avec
+deux approbations et deux autorités TLS de test, montées en lecture seule.
+Les sources HTTPS jetables ne reçoivent aucun appel avant l’approbation,
+puis seulement les lectures du statut et du catalogue. Une panne Sonarr
+laisse Radarr lisible. Ce test n’utilise ni instances personnelles, ni
+fichiers média, ni téléchargement. Les binaires Arr officiels sont
+vérifiés séparément dans la recette mixte hors Docker.
+
+On both Linux architectures, CI restarts the same volume with two
+approvals and two test CAs mounted read-only. The disposable HTTPS
+sources see no calls before approval and only status and catalogue
+reads afterwards. A Sonarr-only outage leaves Radarr readable. This
+uses no personal servers, media files, or downloads. Official Arr
+binaries are exercised separately in the non-Docker mixed test.

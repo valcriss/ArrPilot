@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -771,7 +771,7 @@ async function freshCode(seed, enrolledStep) {
   throw new Error("Expected a fresh fixture TOTP step");
 }
 
-async function privateDockerWeb() {
+async function privateDockerWeb(stage) {
   const origin = process.env.ARRPILOT_SMOKE_PRIVATE_ORIGIN;
   assert.ok(/^http:\/\/127\.0\.0\.1:\d{1,5}$/u.test(origin ?? ""));
   const path = "/api/v1/demo/";
@@ -798,46 +798,108 @@ async function privateDockerWeb() {
     assert.equal(page.status, 200);
     assert.match(await page.text(), /data-private-source-setup/u);
     const initial = await (await get(origin, draftPath, cookie)).json();
-    assert.deepEqual(initial.items, []);
-    assert.notEqual(initial.privateReadAvailable, true);
-    for (const kind of ["sonarr", "radarr"]) {
-      const key = randomBytes(24).toString("base64url");
-      const response = await globalThis.fetch(origin + draftPath, {
-        method: "POST",
-        headers: {
-          Origin: origin,
-          "Content-Type": "application/json",
-          "X-ArrPilot-Csrf": initial.csrf,
-          Cookie: cookie,
-        },
-        body: JSON.stringify({
-          kind,
-          name: kind + " private rehearsal",
-          baseUrl: "https://" + kind + ".fixture.invalid/",
-          apiKey: key,
-        }),
-        redirect: "error",
-        signal: globalThis.AbortSignal.timeout(6000),
-      });
-      assert.equal(response.status, 201);
-      const body = await response.text();
-      assert.ok(!body.includes(key));
-      assert.equal(JSON.parse(body).state, "draft");
+    if (stage === "drafts") {
+      let input = "";
+      process.stdin.setEncoding("utf8");
+      for await (const chunk of process.stdin) {
+        input += chunk;
+        assert.ok(input.length < 4096, "Invalid source fixture");
+      }
+      const sources = JSON.parse(input);
+      const approvals = [];
+      assert.deepEqual(initial.items, []);
+      assert.notEqual(initial.privateReadAvailable, true);
+      for (const kind of ["sonarr", "radarr"]) {
+        const { baseUrl, address, apiKey } = sources[kind];
+        assert.ok(
+          new RegExp(
+            "^https://" + kind + "-docker[.]fixture[.]invalid:[0-9]{1,5}/$",
+          ).test(baseUrl),
+          "Invalid fixture origin",
+        );
+        assert.equal(address, "192.168.249.17");
+        assert.ok(/^[A-Za-z0-9_-]{32}$/u.test(apiKey), "Invalid fixture key");
+        const response = await globalThis.fetch(origin + draftPath, {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "Content-Type": "application/json",
+            "X-ArrPilot-Csrf": initial.csrf,
+            Cookie: cookie,
+          },
+          body: JSON.stringify({
+            kind,
+            name: kind + " private rehearsal",
+            baseUrl,
+            apiKey,
+          }),
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(6000),
+        });
+        assert.equal(response.status, 201);
+        const body = await response.text();
+        assert.ok(!body.includes(apiKey));
+        const draft = JSON.parse(body);
+        assert.equal(draft.state, "draft");
+        approvals.push({
+          draftId: draft.id,
+          baseUrl,
+          address,
+          keySha256: createHash("sha256").update(apiKey).digest("hex"),
+        });
+      }
+      const saved = await (await get(origin, draftPath, cookie)).json();
+      assert.deepEqual(saved.items.map(({ kind }) => kind).sort(), [
+        "radarr",
+        "sonarr",
+      ]);
+      await empty(await get(origin, draftPath + "/private-read", cookie), 404);
+      process.stdout.write(
+        JSON.stringify({ version: 1, sources: approvals }) + "\n",
+      );
+    } else {
+      assert.equal(initial.privateReadAvailable, true);
+      assert.equal(initial.items.length, 2);
+      for (const kind of ["sonarr", "radarr"]) {
+        const draft = initial.items.find((item) => item.kind === kind);
+        assert.ok(draft?.state === "draft");
+        const response = await globalThis.fetch(
+          origin + draftPath + "/private-read",
+          {
+            method: "POST",
+            headers: {
+              Origin: origin,
+              "Content-Type": "application/json",
+              "X-ArrPilot-Csrf": initial.csrf,
+              Cookie: cookie,
+            },
+            body: JSON.stringify({ draftId: draft.id }),
+            redirect: "error",
+            signal: globalThis.AbortSignal.timeout(6000),
+          },
+        );
+        assert.equal(response.status, 200);
+        const data = await response.json();
+        if (kind === "sonarr" && stage === "degraded") {
+          assert.deepEqual(data, { state: "unavailable" });
+          continue;
+        }
+        assert.equal(data.state, "available");
+        assert.equal(data.kind, kind);
+        const entries =
+          kind === "sonarr" ? data.library.series : data.library.movies;
+        assert.equal(entries.length, 1);
+        assert.equal(
+          entries[0].title,
+          (kind === "sonarr" ? "Sonarr" : "Radarr") + " Docker fixture",
+        );
+      }
     }
-    const saved = await (await get(origin, draftPath, cookie)).json();
-    assert.deepEqual(saved.items.map(({ kind }) => kind).sort(), [
-      "radarr",
-      "sonarr",
-    ]);
     await empty(await get(origin, "/mcp", cookie), 404);
-    await empty(await get(origin, draftPath + "/private-read", cookie), 404);
   } finally {
     password.fill(0);
     seed.fill(0);
   }
-  process.stdout.write(
-    "Private Docker Web accepted TOTP and saved both drafts without enabling source reads or MCP.\n",
-  );
 }
 
 async function installationLogin() {
@@ -1157,8 +1219,14 @@ switch (process.env.ARRPILOT_SMOKE_ADMIN_PHASE) {
   case "login":
     await login();
     break;
-  case "private-docker-web":
-    await privateDockerWeb();
+  case "private-docker-drafts":
+    await privateDockerWeb("drafts");
+    break;
+  case "private-docker-approved":
+    await privateDockerWeb("approved");
+    break;
+  case "private-docker-degraded":
+    await privateDockerWeb("degraded");
     break;
   case "installation-login":
     await installationLogin();
