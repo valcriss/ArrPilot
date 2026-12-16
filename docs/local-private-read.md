@@ -215,3 +215,20 @@ toujours le même ; ce moteur ne perd aucune image. Cette
 recette CI n’est ni un test sur une seconde machine, ni une validation
 Docker Desktop. Aucun kit ni image n’est publié dans ce test. Voir
 [la documentation Docker sur les moteurs séparés](https://docs.docker.com/reference/cli/dockerd/#run-multiple-daemons).
+
+### Windows : contrôle préalable, pas un démarrage validé
+
+Le diagnostic PowerShell `docker/diagnostics/Read-PrivateDesktopPreflight.ps1`
+lit uniquement le contexte et les métadonnées du moteur Docker Desktop
+Linux local. Il ne contacte pas un moteur distant, ne lance pas de
+conteneur et ne modifie aucun réglage. `candidate-only` signifie que
+le moteur et Compose ont répondu, pas que le parcours ArrPilot fonctionne
+sur ce poste. Le diagnostic ne fait pas partie du ZIP Linux.
+
+La recette Windows devra ensuite vérifier sur une machine isolée que
+l’interface privée reste joignable seulement en boucle locale, que les
+deux fichiers privés sont montés en lecture seule et que deux catalogues
+HTTPS fictifs sont lisibles sans écrire ni télécharger. Le mode réseau
+hôte de Docker Desktop a ses propres restrictions. Ne pas le confondre
+avec le mode hôte d’un moteur Linux natif. Voir
+[le guide Docker sur le réseau hôte](https://docs.docker.com/engine/network/drivers/host/).
