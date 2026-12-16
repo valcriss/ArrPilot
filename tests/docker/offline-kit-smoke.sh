@@ -693,6 +693,23 @@ test "$missing_rule" = '{"status":"not-found","mode":"read-only"}'
 expect_rejected RECOVERY_MONITORING_RULE_ID review_monitoring_rule '../fixture-dated-rule'
 test "$(source_database_fingerprint "$restore_project")" = "$review_before"
 echo "Offline review explained the suspended rule without changing the restored database."
+rehearse_monitoring_rule() {
+  docker run --rm --pull=never --network none --user 10001:10001 --read-only --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --mount "type=volume,source=${1}_fixture-data,target=/var/lib/arrpilot" \
+    --entrypoint node "$init_image" /workspace/packages/database/tools/local-recovery-image.mjs \
+    rehearse-monitoring-rule "${@:2}"
+}
+scenario_at=2026-12-16T00:00:00Z
+correctly_blocked=$(rehearse_monitoring_rule "$restore_project" fixture-dated-rule "$scenario_at" unmonitored)
+test "$correctly_blocked" = '{"state":"suspended","mode":"rehearsal","execution":"not-attempted","scenarioAt":"2026-12-16T00:00:00.000Z","assumedState":"unmonitored","externalState":"not-checked"}'
+test "$(rehearse_monitoring_rule "$restore_project" fixture-dated-rule "$scenario_at" unmonitored)" = "$correctly_blocked"
+future=$(rehearse_monitoring_rule "$source_project" fixture-dated-rule 1970-01-01T00:00:01Z unknown)
+test "$future" = '{"state":"not-due","mode":"rehearsal","execution":"not-attempted","scenarioAt":"1970-01-01T00:00:01.000Z","assumedState":"unknown","externalState":"not-checked"}'
+expect_rejected RECOVERY_MONITORING_SCENARIO rehearse_monitoring_rule "$restore_project" fixture-dated-rule "$scenario_at" live
+test "$(source_database_fingerprint "$restore_project")" = "$review_before"
+test "$(source_database_fingerprint)" = "$source_before"
+echo "Offline monitoring rehearsal kept a restored rule suspended and an original future rule unchanged after reopening."
 recovery_source "$restore_project" restored-wrong-key-login "${wrong_key_flags[@]}"
 catalogue_proof=$(recovery_source "$restore_project" restored-fresh-login "${key_flags[@]}")
 test "$catalogue_proof" = "Restored catalogue: fresh 2FA, matching Web/MCP reads, no old access or ungranted source."

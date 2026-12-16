@@ -480,6 +480,25 @@ droit local sont encore présents, sans révéler leurs identifiants. Le code
 4 signifie que la règle exacte n’a pas été trouvée. Aucun état de Sonarr
 ou Radarr n’est lu et le rapport n’autorise ni ne déclenche la reprise.
 
+### Simuler l’éligibilité d’une règle datée
+
+Sur le même type de volume de recette arrêté, remplace l’argument
+`review-monitoring-rule …` par :
+
+```sh
+rehearse-monitoring-rule fixture-dated-rule 2026-12-16T00:00:00Z unmonitored
+```
+
+Le dernier argument est une **hypothèse**, au choix `monitored`,
+`unmonitored` ou `unknown`. La commande ne contacte aucun service et
+ne change pas la règle. Elle distingue une échéance future, un statut
+suspendu ou non planifié, l’absence du compte, du droit d’écriture
+enregistré ou d’une source active, puis un écart avec le drapeau
+initial. `matches-at-review` veut seulement dire que l’hypothèse
+correspond à l’état initial mémorisé et que le drapeau voulu diffère.
+Un résultat ne prouve ni l’état réel du média ni les droits d’exécution ;
+la commande ne reprend pas une règle suspendue, même à date échue.
+
 ## Arrêter ou supprimer l’essai
 
 `stop` garde le volume. Pour terminer, la commande suivante supprime les

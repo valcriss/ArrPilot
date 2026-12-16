@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withDatabaseMaintenance } from "./maintenance-lock.mjs";
+import { rehearseMonitoringRule } from "./monitoring-rule-eligibility.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 
 function fail(code) {
@@ -14,9 +15,7 @@ async function requireRegular(file) {
     fail("RECOVERY_MONITORING_DATABASE_UNAVAILABLE");
 }
 
-/** Maintenance-only local evidence for one explicitly identified rule.
- * No scheduler or write operation is available from this command. */
-export async function reviewLocalMonitoringRule(file, id) {
+async function withVerifiedRuleDatabase(file, id, callback) {
   if (
     typeof id !== "string" ||
     !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/u.test(id) ||
@@ -40,7 +39,14 @@ export async function reviewLocalMonitoringRule(file, id) {
       }
     }
     assertDatabaseSchema(file);
-    const db = new DatabaseSync(file, {
+    return callback(file);
+  });
+}
+
+/** Maintenance-only local evidence for one explicitly identified rule. */
+export async function reviewLocalMonitoringRule(file, id) {
+  return withVerifiedRuleDatabase(file, id, (verified) => {
+    const db = new DatabaseSync(verified, {
       readOnly: true,
       allowExtension: false,
     });
@@ -98,5 +104,44 @@ export async function reviewLocalMonitoringRule(file, id) {
     } finally {
       db.close();
     }
+  });
+}
+
+/** Evaluate a hypothetical flag on an explicitly selected offline test rule. */
+export async function rehearseLocalMonitoringRule(
+  file,
+  id,
+  scenarioAt,
+  assumedState,
+) {
+  const nowMs =
+    typeof scenarioAt === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(scenarioAt)
+      ? Date.parse(scenarioAt)
+      : NaN;
+  if (
+    !Number.isSafeInteger(nowMs) ||
+    nowMs < 1 ||
+    new Date(nowMs).toISOString() !== scenarioAt.replace("Z", ".000Z") ||
+    !["monitored", "unmonitored", "unknown"].includes(assumedState)
+  )
+    fail("RECOVERY_MONITORING_SCENARIO");
+
+  return withVerifiedRuleDatabase(file, id, async (verified) => {
+    const report = await rehearseMonitoringRule(
+      verified,
+      id,
+      nowMs,
+      (target) =>
+        assumedState === "unknown"
+          ? null
+          : { ...target, monitored: assumedState === "monitored" },
+    );
+    return {
+      ...report,
+      scenarioAt: new Date(nowMs).toISOString(),
+      assumedState,
+      externalState: "not-checked",
+    };
   });
 }
