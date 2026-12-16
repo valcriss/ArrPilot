@@ -5,6 +5,7 @@ import {
   createLocalMcpPrivateArrAddition,
   createLocalMcpPrivateArrFixtureScope,
   createLocalMcpPrivateArrRead,
+  createLocalMcpPrivateCataloguePage,
 } from "./local-mcp-private-arr.js";
 import { createPrivateArrDraftAddition } from "./private-arr-draft-addition.js";
 import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
@@ -279,6 +280,12 @@ test("a private OAuth preview needs both its exact read consent and the current 
   const review = createLocalMcpPrivateArrAddition(options);
   const read = createLocalMcpPrivateArrRead(options);
   const signal = f.permission.signal;
+  const page = createLocalMcpPrivateCataloguePage(options);
+  expect(await page(auth, { source: "invalid" }, signal)).toBeNull();
+  expect(
+    await page({ ...auth, scopes: [] }, { source: draftId }, signal),
+  ).toBeNull();
+  expect(f.paths).toEqual([]);
   expect(
     await review.options({ ...auth, scopes: [] }, query, signal),
   ).toBeNull();
@@ -293,6 +300,11 @@ test("a private OAuth preview needs both its exact read consent and the current 
   expect(await read(auth, draftId, signal)).toMatchObject({
     state: "available",
     kind: "sonarr",
+  });
+  expect(await page(auth, { source: draftId }, signal)).toMatchObject({
+    state: "observed",
+    kind: "sonarr",
+    rows: [{ title: "Titre privé de recette", files: "unknown" }],
   });
   expect(await review.options(auth, query, signal)).toMatchObject({
     source: draftId,

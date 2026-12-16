@@ -8,9 +8,21 @@ test("the protected fixture initializes and only reads the shared catalogue whil
   const resource = new URL("/mcp", resourceOrigin);
   const version = "2025-11-25";
   let active = true;
+  let visible = true;
+  const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
   const catalogue = createLocalMcpOAuthCatalogue({
     resourceOrigin,
     issuer: "http://127.0.0.1:30802",
+    readPrivateCataloguePage: async (auth, input, signal) =>
+      visible &&
+      auth.clientId === "fixture" &&
+      !signal.aborted &&
+      typeof input === "object" &&
+      input !== null &&
+      "source" in input &&
+      input.source === source
+        ? { state: "unavailable" }
+        : null,
     verifier: {
       async verifyAccessToken(token) {
         if (token !== "fixture-grant" || !active)
@@ -64,7 +76,12 @@ test("the protected fixture initializes and only reads the shared catalogue whil
       }),
     ).toMatchObject({ result: { protocolVersion: version } });
     expect(await call("tools/list")).toMatchObject({
-      result: { tools: [{ name: "list_library_series" }] },
+      result: {
+        tools: [
+          { name: "read_local_arr_catalogue_page" },
+          { name: "list_library_series" },
+        ],
+      },
     });
     const args = { name: "list_library_series", arguments: {} };
     expect(await call("tools/call", args)).toMatchObject({
@@ -73,6 +90,17 @@ test("the protected fixture initializes and only reads the shared catalogue whil
     expect(
       await call("tools/call", { ...args, name: "add_series" }),
     ).not.toHaveProperty("result.structuredContent");
+    const page = {
+      name: "read_local_arr_catalogue_page",
+      arguments: { source },
+    };
+    expect(await call("tools/call", page)).toMatchObject({
+      result: { structuredContent: { state: "unavailable" } },
+    });
+    visible = false;
+    expect(await call("tools/call", page)).toMatchObject({
+      result: { isError: true, content: [{ text: "Source not visible." }] },
+    });
     active = false;
     expect((await send("tools/call", args)).status).toBe(401);
   } finally {

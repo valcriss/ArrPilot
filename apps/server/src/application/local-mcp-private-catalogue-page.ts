@@ -1,0 +1,94 @@
+import { z } from "zod";
+import { maxPrivateCatalogueRows } from "./private-arr-catalogue-limits.js";
+
+const pageSize = 20;
+export const privateCataloguePageInput = z.strictObject({
+  source: z
+    .string()
+    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+  title: z.string().trim().min(1).max(100).optional(),
+  page: z
+    .int()
+    .min(1)
+    .max(Math.ceil(maxPrivateCatalogueRows / pageSize))
+    .default(1),
+});
+const pageRow = z.strictObject({
+  title: z.string(),
+  year: z.int(),
+  monitored: z.boolean(),
+  files: z.literal(["reported", "none", "unknown"]),
+});
+export const privateCataloguePageOutput = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("unavailable") }),
+  z.strictObject({
+    state: z.literal("observed"),
+    kind: z.literal(["sonarr", "radarr"]),
+    page: z.int().positive(),
+    totalMatches: z.int().min(0).max(maxPrivateCatalogueRows),
+    nextPage: z.int().positive().nullable(),
+    rows: z.array(pageRow).max(pageSize),
+  }),
+]);
+
+type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
+  id: number;
+};
+type SeriesRow = Row & { reportedEpisodeFiles?: number };
+type MovieRow = Row & { hasFile: boolean };
+type Catalogue =
+  | { kind: "sonarr"; library: { series: SeriesRow[] } }
+  | { kind: "radarr"; library: { movies: MovieRow[] } };
+
+function fold(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** One bounded read is projected in memory; no cursor, cache or vendor paths. */
+export function projectPrivateCataloguePage(
+  catalogue: Catalogue,
+  input: z.infer<typeof privateCataloguePageInput>,
+): z.infer<typeof privateCataloguePageOutput> {
+  const title = fold(input.title ?? "");
+  const rows =
+    catalogue.kind === "sonarr"
+      ? catalogue.library.series.map((row) => ({
+          ...row,
+          files:
+            row.reportedEpisodeFiles === undefined
+              ? ("unknown" as const)
+              : row.reportedEpisodeFiles === 0
+                ? ("none" as const)
+                : ("reported" as const),
+        }))
+      : catalogue.library.movies.map((row) => ({
+          ...row,
+          files: row.hasFile ? ("reported" as const) : ("none" as const),
+        }));
+  const matches = rows
+    .map((row) => ({ row, folded: fold(row.title) }))
+    .filter(({ folded }) => folded.includes(title))
+    .sort((a, b) =>
+      a.folded < b.folded
+        ? -1
+        : a.folded > b.folded
+          ? 1
+          : a.row.year - b.row.year || a.row.id - b.row.id,
+    );
+  const offset = (input.page - 1) * pageSize;
+  return {
+    state: "observed",
+    kind: catalogue.kind,
+    page: input.page,
+    totalMatches: matches.length,
+    nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
+    rows: matches
+      .slice(offset, offset + pageSize)
+      .map(({ row: { title, year, monitored, files } }) => ({
+        title,
+        year,
+        monitored,
+        files,
+      })),
+  };
+}

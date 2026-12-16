@@ -267,3 +267,19 @@ vérifier les points suivants sur **le même** essai :
 
 Une condition non exécutée reste **non vérifiée**. Ne pas reporter de clé,
 d’adresse de source privée ou de jeton dans le compte rendu.
+
+## Recette MCP locale (intégration uniquement)
+
+Le harnais OAuth local peut activer explicitement
+`read_local_arr_catalogue_page` pour une source déjà approuvée. Il reçoit son
+identifiant exact, un fragment de titre facultatif (insensible à la casse et
+aux accents) et un numéro de page. Chaque appel revérifie le consentement et
+les droits, puis relit la source HTTPS. La réponse contient jusqu’à 20 titres,
+le nombre de correspondances et la page suivante, sans chemin de fichier ni
+identifiant fournisseur. Elle ne fige pas la bibliothèque entre deux appels.
+
+Une lecture réussie sans correspondance n’est pas une source indisponible.
+Une source qui n’est plus autorisée ne rend aucun titre. Les états de fichiers
+sont des indications de Sonarr ou Radarr, pas une vérification du disque.
+Le kit Docker garde son interface Web privée : cette recette ne monte pas de
+route MCP dans le kit et ne configure ni Claude ni ChatGPT.
