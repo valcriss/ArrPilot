@@ -32,6 +32,9 @@ Le socle écoute sur `127.0.0.1:3000`. La route `/health/live` vérifie que le p
 Le [test Docker local](docs/local-docker.md) vérifie l’image du serveur sans
 droits root, sans publier de port ni connecter d’instance Arr.
 
+Pour une première lecture depuis le dépôt plutôt que la démo simulée,
+consulte le [parcours local privé Sonarr/Radarr](docs/local-private-read.md).
+
 ## Commande locale d’initialisation pour le développement
 
 Sur une base **de développement** locale déjà migrée, avec WAL activé, arrête

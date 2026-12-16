@@ -8,9 +8,7 @@ import { createServer } from "node:https";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { acquireStartupDatabase } from "@arrpilot/database";
 import { runLocalAdmin } from "../dist/cli/local-admin.js";
-import { loadExternalSecretEnvelope } from "../dist/infrastructure/external-encryption-key.js";
 import { makeFixtureCertificate } from "./arr-tls-fixture.mjs";
 import {
   localPreviewFixture,
@@ -105,6 +103,18 @@ function sessionCookie(response, key) {
   return value;
 }
 
+async function stopChild(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const stopped = once(child, "exit");
+  child.kill("SIGTERM");
+  const kill = globalThis.setTimeout(() => child.kill("SIGKILL"), 3000);
+  try {
+    await stopped;
+  } finally {
+    globalThis.clearTimeout(kill);
+  }
+}
+
 export async function assertPackagedNativeRead(sonarr, radarr) {
   const cleanup = [];
   let child;
@@ -115,33 +125,110 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
     });
     const caPath = join(dirname(f.file), "pinned-test-ca.pem");
     const approvalFile = join(dirname(f.file), "pinned-approval.json");
-    const vault = await loadExternalSecretEnvelope(f.env, "installation-v1", {
-      privateFile: true,
-    });
     const sources = {};
-    const lease = await acquireStartupDatabase(f.file);
-    assert.equal(lease.status, "verified");
-    try {
-      for (const kind of Object.keys(apis)) {
-        const native = natives[kind];
-        const expected = await native.populate();
-        const relay = await openRelay(kind, native, cleanup);
-        const saved = await lease.createArrDraft(
-          f.adminId,
-          {
-            kind,
-            name: kind + " local de test",
-            baseUrl: relay.baseUrl,
-            apiKey: native.key,
-          },
-          vault,
-        );
-        assert.equal(saved?.state, "draft");
-        sources[kind] = { ...relay, saved, expected };
-      }
-    } finally {
-      await lease.release();
+    for (const kind of Object.keys(apis)) {
+      const expected = await natives[kind].populate();
+      const relay = await openRelay(kind, natives[kind], cleanup);
+      sources[kind] = { ...relay, expected };
     }
+
+    async function start(approved) {
+      child = spawn(
+        process.execPath,
+        [fileURLToPath(import.meta.url), "--fixture-child"],
+        {
+          env: {
+            ...f.env,
+            ...(approved
+              ? {
+                  NODE_EXTRA_CA_CERTS: caPath,
+                  ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: approvalFile,
+                }
+              : {}),
+            PATH: process.env.PATH,
+          },
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      );
+      const first = await Promise.race([
+        once(child.stdout, "data", {
+          signal: globalThis.AbortSignal.timeout(8000),
+        }),
+        once(child, "exit").then(() => {
+          throw new Error("Packaged source setup did not start");
+        }),
+      ]);
+      const origin = first[0].toString().trim();
+      assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
+      return (path, { cookie, csrf, json } = {}) =>
+        globalThis.fetch(origin + path, {
+          method: json === undefined ? "GET" : "POST",
+          headers: {
+            ...(cookie ? { Cookie: cookie } : {}),
+            ...(csrf ? { "X-ArrPilot-Csrf": csrf } : {}),
+            ...(json
+              ? { Origin: origin, "Content-Type": "application/json" }
+              : {}),
+          },
+          body: json === undefined ? undefined : JSON.stringify(json),
+          signal: globalThis.AbortSignal.timeout(6000),
+          redirect: "manual",
+        });
+    }
+
+    async function login(fetch) {
+      const attempt = await fetch("/api/v1/demo/login/password", {
+        json: { email: f.email, password: f.password },
+      });
+      const challenge = sessionCookie(attempt, "arrpilot-dev-challenge");
+      assert.equal((await fetch(draftPath, { cookie: challenge })).status, 401);
+      const step = Math.floor(Date.now() / 30_000);
+      const result = await fetch("/api/v1/demo/login/totp", {
+        cookie: challenge,
+        json: { code: localPreviewFixtureCode(step) },
+      });
+      return { cookie: sessionCookie(result, "arrpilot-dev-session"), step };
+    }
+
+    const readPath = draftPath + "/private-read";
+    const setup = await start(false);
+    const first = await login(setup);
+    const initial = await (await setup(draftPath, first)).json();
+    assert.deepEqual(initial.items, []);
+    assert.notEqual(initial.privateReadAvailable, true);
+    for (const [kind, source] of Object.entries(sources)) {
+      const response = await setup(draftPath, {
+        cookie: first.cookie,
+        csrf: initial.csrf,
+        json: {
+          kind,
+          name: kind + " local de test",
+          baseUrl: source.baseUrl,
+          apiKey: natives[kind].key,
+        },
+      });
+      assert.equal(response.status, 201);
+      const body = await response.text();
+      assert.ok(!body.includes(natives[kind].key));
+      source.saved = JSON.parse(body);
+      assert.match(source.saved.id, /^arr-/u);
+    }
+    assert.equal(
+      (
+        await setup(readPath, {
+          ...first,
+          csrf: initial.csrf,
+          json: { draftId: sources.sonarr.saved.id },
+        })
+      ).status,
+      404,
+    );
+    assert.deepEqual(
+      Object.values(sources).map(({ hits }) => hits.length),
+      [0, 0],
+    );
+    await stopChild(child);
+    child = undefined;
 
     await writeFile(
       caPath,
@@ -166,64 +253,24 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
       { flag: "wx", mode: 0o600 },
     );
 
-    child = spawn(
-      process.execPath,
-      [fileURLToPath(import.meta.url), "--fixture-child"],
-      {
-        env: {
-          ...f.env,
-          NODE_EXTRA_CA_CERTS: caPath,
-          ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: approvalFile,
-          PATH: process.env.PATH,
-        },
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    );
-    const first = await Promise.race([
-      once(child.stdout, "data", {
-        signal: globalThis.AbortSignal.timeout(8000),
-      }),
-      once(child, "exit").then(() => {
-        throw new Error("Packaged source setup did not start");
-      }),
-    ]);
-    const origin = first[0].toString().trim();
-    assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
-    const fetch = (path, { cookie, csrf, json } = {}) =>
-      globalThis.fetch(origin + path, {
-        method: json === undefined ? "GET" : "POST",
-        headers: {
-          ...(cookie ? { Cookie: cookie } : {}),
-          ...(csrf ? { "X-ArrPilot-Csrf": csrf } : {}),
-          ...(json
-            ? { Origin: origin, "Content-Type": "application/json" }
-            : {}),
-        },
-        body: json === undefined ? undefined : JSON.stringify(json),
-        signal: globalThis.AbortSignal.timeout(6000),
-        redirect: "manual",
-      });
-    const readPath = draftPath + "/private-read";
+    const fetch = await start(true);
+    assert.equal((await fetch(draftPath, first)).status, 401);
     assert.equal(
       (await fetch(readPath, { json: { draftId: sources.sonarr.saved.id } }))
         .status,
       401,
     );
-    const attempt = await fetch("/api/v1/demo/login/password", {
-      json: { email: f.email, password: f.password },
-    });
-    const challenge = sessionCookie(attempt, "arrpilot-dev-challenge");
-    assert.equal((await fetch(draftPath, { cookie: challenge })).status, 401);
-    const login = await fetch("/api/v1/demo/login/totp", {
-      cookie: challenge,
-      json: { code: localPreviewFixtureCode() },
-    });
-    const cookie = sessionCookie(login, "arrpilot-dev-session");
+    // Reuse of the enrollment step or a previously consumed code is forbidden.
+    const wait = (first.step + 1) * 30_000 + 250 - Date.now();
+    if (wait > 0)
+      await new Promise((resolve) => globalThis.setTimeout(resolve, wait));
+    const { cookie } = await login(fetch);
     assert.match(
       await (await fetch("/", { cookie })).text(),
       /data-private-source-setup/u,
     );
     const list = await (await fetch(draftPath, { cookie })).json();
+    assert.equal(list.privateReadAvailable, true);
     assert.deepEqual(
       new Set(list.items.map(({ id }) => id)),
       new Set(Object.values(sources).map(({ saved }) => saved.id)),
@@ -267,19 +314,13 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
     assert.equal((await read("radarr")).state, "available");
     assert.equal((await fetch("/mcp", { cookie })).status, 404);
     process.stdout.write(
+      "Packaged private setup saved both drafts without contacting Arr, then reopened SQLite and verified approving each source enabled its first read.\n",
+    );
+    process.stdout.write(
       "Packaged private Web verified both pinned native catalogues through independent approved HTTPS sources and preserved Radarr reads after Sonarr stopped.\n",
     );
   } finally {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const stopped = once(child, "exit");
-      child.kill("SIGTERM");
-      const kill = globalThis.setTimeout(() => child.kill("SIGKILL"), 3000);
-      try {
-        await stopped;
-      } finally {
-        globalThis.clearTimeout(kill);
-      }
-    }
+    await stopChild(child);
     for (const work of cleanup.reverse()) await work();
   }
 }

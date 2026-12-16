@@ -38,6 +38,9 @@ The [Docker installation rehearsal](docs/docker-installation-preflight.md)
 uses the root Compose file with preloaded images. It does not publish an
 address or configure a production instance.
 
+For a checkout-based first read rather than the simulated demo, see the
+[private local Sonarr/Radarr walkthrough](docs/local-private-read.md).
+
 ## Try the local demo
 
 The [combined Sonarr and Radarr walkthrough in French](docs/local-demo.md#rejouer-le-parcours-sonarr-et-radarr-ensemble)

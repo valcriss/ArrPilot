@@ -10,9 +10,11 @@ import { fixture } from "./bootstrap-fixture.mjs";
 const keyId = "installation-v1";
 const stepMs = 30_000;
 
-export function localPreviewFixtureCode() {
+export function localPreviewFixtureCode(
+  step = Math.floor(Date.now() / stepMs),
+) {
   const block = Buffer.alloc(8);
-  block.writeBigUInt64BE(BigInt(Math.floor(Date.now() / stepMs)));
+  block.writeBigUInt64BE(BigInt(step));
   const seed = Buffer.alloc(20, 42);
   const digest = createHmac("sha1", seed).update(block).digest();
   seed.fill(0);
