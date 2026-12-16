@@ -2912,30 +2912,66 @@ function attachPrivateRead(row, item, group) {
   filter.maxLength = 100;
   filter.autocomplete = "off";
   label.append("Filtrer les titres lus ", filter);
+  const yearLabel = document.createElement("label");
+  const yearFilter = document.createElement("select");
+  yearLabel.append("Année des titres lus ", yearFilter);
   const count = document.createElement("p");
   count.setAttribute("role", "status");
   const results = document.createElement("ul");
-  panel.append(label, count, results);
+  const nav = document.createElement("nav");
+  nav.setAttribute("aria-label", "Pages des titres lus : " + item.name);
+  const previous = document.createElement("button");
+  const next = document.createElement("button");
+  previous.type = next.type = "button";
+  previous.textContent = "Page précédente";
+  next.textContent = "Page suivante";
+  nav.append(previous, next);
+  panel.append(label, yearLabel, count, results, nav);
+  const pageSize = 20;
+  let page = 0;
   let entries = [];
   let busy = false;
   function fold(value) {
     return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
   }
+  function resetYears() {
+    yearFilter.replaceChildren(new Option("Toutes les années", ""));
+    const years = [...new Set(entries.map((entry) => entry.year))].sort((a, b) => b - a);
+    for (const year of years) {
+      yearFilter.add(new Option(year === 0 ? "Année inconnue" : String(year), String(year)));
+    }
+  }
   function renderEntries() {
     const query = fold(filter.value.trim());
-    const matches = entries.filter((entry) => fold(entry.title).includes(query));
+    const year = yearFilter.value;
+    const matches = entries.filter((entry) =>
+      (year === "" || String(entry.year) === year) && fold(entry.title).includes(query)
+    );
+    const pages = Math.ceil(matches.length / pageSize);
+    const start = page * pageSize;
+    const end = Math.min(start + pageSize, matches.length);
     results.replaceChildren();
     count.textContent = matches.length === 0
       ? "Aucun titre correspondant dans cette lecture."
-      : Math.min(matches.length, 20) + " titre(s) affiché(s) sur " + matches.length +
-        " correspondant(s).";
-    for (const entry of matches.slice(0, 20)) {
+      : "Titres " + (start + 1) + " à " + end + " sur " + matches.length +
+        " · Page " + (page + 1) + " sur " + pages + ".";
+    nav.hidden = pages < 2;
+    previous.disabled = page === 0;
+    next.disabled = page + 1 >= pages;
+    for (const entry of matches.slice(start, end)) {
       const result = document.createElement("li");
-      result.textContent = entry.title + " (" + entry.year + ")";
+      result.textContent = entry.year === 0 ? entry.title : entry.title + " (" + entry.year + ")";
       results.append(result);
     }
   }
-  filter.addEventListener("input", renderEntries);
+  function applyFilters() {
+    page = 0;
+    renderEntries();
+  }
+  filter.addEventListener("input", applyFilters);
+  yearFilter.addEventListener("change", applyFilters);
+  previous.addEventListener("click", () => { if (!previous.disabled) { page--; renderEntries(); } });
+  next.addEventListener("click", () => { if (!next.disabled) { page++; renderEntries(); } });
   function sync() {
     button.disabled = busy || (group?.running() ?? false);
   }
@@ -2947,6 +2983,9 @@ function attachPrivateRead(row, item, group) {
     panel.hidden = true;
     filter.value = "";
     entries = [];
+    page = 0;
+    resetYears();
+    nav.hidden = true;
     count.textContent = "";
     results.replaceChildren();
     output.textContent = "Vérification de la connexion privée…";
@@ -2972,6 +3011,7 @@ function attachPrivateRead(row, item, group) {
         : "Catalogue consultable : " + titles.length + " résultat(s).";
       if (titles.length > 0) {
         entries = titles;
+        resetYears();
         renderEntries();
         panel.hidden = false;
       }

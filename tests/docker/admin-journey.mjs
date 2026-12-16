@@ -888,11 +888,12 @@ async function privateDockerWeb(stage) {
         assert.equal(data.kind, kind);
         const entries =
           kind === "sonarr" ? data.library.series : data.library.movies;
-        assert.equal(entries.length, 1);
-        assert.equal(
-          entries[0].title,
-          (kind === "sonarr" ? "Sonarr" : "Radarr") + " Docker fixture",
-        );
+        assert.equal(entries.length, 21);
+        const titlePrefix =
+          (kind === "sonarr" ? "Sonarr" : "Radarr") + " Docker fixture ";
+        assert.equal(entries[0].title, titlePrefix + "1");
+        assert.equal(entries[20].title, titlePrefix + "21");
+        assert.equal(entries[20].year, 0);
       }
     }
     await empty(await get(origin, "/mcp", cookie), 404);

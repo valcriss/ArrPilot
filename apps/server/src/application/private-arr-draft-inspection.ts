@@ -131,7 +131,10 @@ function createPrivateRead({
 }
 
 /** Read-only, live inspection of an exact approved and still-disabled draft. */
-export function createPrivateArrDraftInspection(options: PrivateReadOptions) {
+export function createPrivateArrDraftInspection(
+  options: PrivateReadOptions,
+  contract: "fixture" | "private-web" = "fixture",
+) {
   const withDraft = createPrivateRead(options);
   return async (actor: string, draftId: string, permission: Permission) => {
     const result = await withDraft(
@@ -141,10 +144,10 @@ export function createPrivateArrDraftInspection(options: PrivateReadOptions) {
       async (read, input, permit) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
-        const catalogue = await createVerifiedArrFixtureCatalogue(read)(
-          input,
-          permit,
-        );
+        const catalogue = await createVerifiedArrFixtureCatalogue(
+          read,
+          contract,
+        )(input, permit);
         return catalogue === null
           ? null
           : { version: status.version, ...catalogue };

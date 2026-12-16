@@ -134,11 +134,14 @@ export async function runLocalPreviewServe(
                           store: lease,
                           openEnvelope: vault.open,
                         }),
-                        inspectPrivateDraft: createPrivateArrDraftInspection({
-                          approval,
-                          store: lease,
-                          openEnvelope: vault.open,
-                        }),
+                        inspectPrivateDraft: createPrivateArrDraftInspection(
+                          {
+                            approval,
+                            store: lease,
+                            openEnvelope: vault.open,
+                          },
+                          "private-web",
+                        ),
                       }),
                   drafts: {
                     async list(actor) {

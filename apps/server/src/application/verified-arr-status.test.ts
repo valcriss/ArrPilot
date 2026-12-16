@@ -469,3 +469,49 @@ test("fixture registration selects the fixed HTTPS path and the matching externa
   expect(rejected.readKey).not.toHaveBeenCalled();
   expect(rejected.exchange).not.toHaveBeenCalled();
 });
+
+test.each(["Sonarr", "Radarr"] as const)(
+  "reads a bounded larger private Web catalogue for %s without extending the MCP recipe",
+  async (kind) => {
+    const rows = Array.from({ length: 128 }, (_, i) => ({
+      id: i + 1,
+      title: "Private title " + i,
+      year: i === 127 ? 0 : 2026,
+      monitored: false,
+      ...(kind === "Radarr" ? { hasFile: true } : {}),
+    }));
+    const permit = {
+      signal: AbortSignal.timeout(1000),
+      canContinue: async () => true,
+    };
+    for (const [response, expected] of [
+      [rows.map((row) => ({ ...row, path: "/not-for-display" })), rows],
+      [[...rows, { ...rows[0], id: 129 }], null],
+      [[rows[0], rows[0]], null],
+      [[{ ...rows[0], year: -1 }], null],
+    ] as const) {
+      const f = fixture();
+      f.reply.body = Buffer.from(JSON.stringify(response));
+      const result = await createVerifiedArrFixtureCatalogue(f, "private-web")(
+        { ...input, kind },
+        permit,
+      );
+      expect(result?.library ?? null).toEqual(
+        expected === null
+          ? null
+          : kind === "Sonarr"
+            ? { series: expected }
+            : { movies: expected },
+      );
+      expect(f.exchange).toHaveBeenCalledOnce();
+    }
+    const recipe = fixture();
+    recipe.reply.body = Buffer.from(JSON.stringify(rows));
+    expect(
+      await createVerifiedArrFixtureCatalogue(recipe)(
+        { ...input, kind },
+        permit,
+      ),
+    ).toBeNull();
+  },
+);
