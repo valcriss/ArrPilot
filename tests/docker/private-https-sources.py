@@ -175,7 +175,10 @@ def launch(stack, root, kind, address, native_root):
         "/api/v3/" + endpoint: [{
             "id": identifier + index, "title": f"{name} Docker fixture {index + 1}",
             "year": 0 if index == 20 else 2026,
-            "monitored": False, **({"hasFile": True} if kind == "radarr" else {}),
+            "monitored": index == 0,
+            **({"hasFile": index == 0} if kind == "radarr" else {}),
+            **({"statistics": {"episodeFileCount": 2 if index == 0 else 0}}
+               if kind == "sonarr" and index in (0, 20) else {}),
         } for index in range(21)],
     }
 

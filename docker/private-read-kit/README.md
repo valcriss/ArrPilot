@@ -165,7 +165,11 @@ Ne désactive pas la validation TLS.
 Ouvre la nouvelle adresse et reconnecte-toi avec un nouveau code. Dans
 chaque brouillon, clique sur **Lire la source approuvée**. Filtre les titres
 déjà lus par nom et année, et parcours les pages de 20 titres, sans rappeler
-la source. Ce premier essai accepte jusqu’à 128 notices et 256 Kio par source ;
+la source. Tu peux aussi filtrer selon le suivi et les fichiers signalés.
+Sonarr indique un nombre de fichiers d’épisodes quand il le fournit ;
+Radarr signale si un fichier est associé au film. Une information absente
+reste inconnue. ArrPilot ne vérifie ni les fichiers sur disque ni la
+complétude d’une série. Ce premier essai accepte jusqu’à 128 notices et 256 Kio par source ;
 au-delà, il refuse la lecture plutôt que de montrer un catalogue partiel.
 Pour les lire en une
 fois, sélectionne les deux brouillons et clique sur **Lire les deux
@@ -202,7 +206,9 @@ example, and restart with the approval file read-only. Mount any public
 test CA certificate separately and set `NODE_EXTRA_CA_CERTS` to its
 container path. Sign in with a fresh code and choose **Lire la source
 approuvée** for each source. Browse pages of 20 and filter locally by title
-or year. This first read supports up to 128 rows and 256 KiB per source;
+or year, monitoring and reported files. File information comes from the
+source; it neither checks the disk nor proves a series is complete.
+This first read supports up to 128 rows and 256 KiB per source;
 oversized responses are refused, not displayed as incomplete libraries.
 Ctrl+C stops the UI and retains the data.
 

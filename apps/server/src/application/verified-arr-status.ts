@@ -279,6 +279,19 @@ const privateCatalogueRow = z.object({
   monitored: z.boolean(),
 });
 
+const privateSeriesRow = privateCatalogueRow
+  .extend({
+    statistics: z
+      .object({ episodeFileCount: z.int().min(0).max(2_147_483_647) })
+      .optional()
+      .catch(undefined),
+  })
+  .transform(({ statistics, ...row }) =>
+    statistics === undefined
+      ? row
+      : { ...row, reportedEpisodeFiles: statistics.episodeFileCount },
+  );
+
 function readBoundedCatalogue<T extends { id: number }>(
   row: z.ZodType<T>,
   raw: unknown,
@@ -305,7 +318,7 @@ export function createVerifiedArrFixtureCatalogue(
       const input = readRows(bytes);
       const rows =
         contract === "private-web"
-          ? readBoundedCatalogue(privateCatalogueRow, input)
+          ? readBoundedCatalogue(privateSeriesRow, input)
           : (readDemoSeriesResult({ series: input })?.series ?? null);
       return {
         state: "series" as const,

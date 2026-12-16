@@ -300,9 +300,12 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
       assert.equal(report.state, "available");
       assert.equal(report.kind, kind);
       const catalogue = kind === "sonarr" ? "series" : "movies";
+      const expected = sources[kind].expected[catalogue];
       assert.deepEqual(
         report.library[catalogue],
-        sources[kind].expected[catalogue],
+        kind === "sonarr"
+          ? expected.map((row) => ({ ...row, reportedEpisodeFiles: 0 }))
+          : expected,
       );
       assert.deepEqual(sources[kind].hits, [
         "/api/v3/system/status",

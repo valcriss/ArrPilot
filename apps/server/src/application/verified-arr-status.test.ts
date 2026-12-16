@@ -515,3 +515,45 @@ test.each(["Sonarr", "Radarr"] as const)(
     ).toBeNull();
   },
 );
+
+test("projects only valid reported Sonarr file counts into the private Web catalogue", async () => {
+  const cases = [
+    { episodeFileCount: 0, path: "/not-for-display" },
+    { episodeFileCount: 4, sizeOnDisk: 123 },
+    { episodeFileCount: -1 },
+    { episodeFileCount: "0" },
+    { episodeCount: 14 },
+    null,
+    undefined,
+  ];
+  const rows = cases.map((statistics, i) => ({
+    id: i + 1,
+    title: "Private series " + i,
+    year: 2026,
+    monitored: i === 0,
+    statistics,
+  }));
+  const body = Buffer.from(JSON.stringify(rows));
+  for (const contract of ["private-web", "fixture"] as const) {
+    const f = fixture();
+    f.reply.body = body;
+    const result = await createVerifiedArrFixtureCatalogue(f, contract)(input, {
+      signal: AbortSignal.timeout(1000),
+      canContinue: async () => true,
+    });
+    expect(result).toEqual({
+      kind: "sonarr",
+      library: {
+        series: rows.map(({ id, title, year, monitored }, i) => ({
+          id,
+          title,
+          year,
+          monitored,
+          ...(contract === "private-web" && i < 2
+            ? { reportedEpisodeFiles: i === 0 ? 0 : 4 }
+            : {}),
+        })),
+      },
+    });
+  }
+});
