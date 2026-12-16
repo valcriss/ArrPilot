@@ -4,6 +4,12 @@ set -euo pipefail
 export ARRPILOT_LOCAL_SERVER_IMAGE=${1:-arrpilot-local:smoke}
 export ARRPILOT_LOCAL_INIT_IMAGE=${2:-arrpilot-local:init}
 prepared_env=${3:-}
+verified_bundle=${4:-}
+trusted_manifest=${5:-}
+if [[ -n "$verified_bundle" || -n "$trusted_manifest" ]]; then
+  test -n "$prepared_env" && test -d "$verified_bundle"
+  [[ "$trusted_manifest" =~ ^[a-f0-9]{64}$ ]]
+fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
 if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
@@ -54,11 +60,11 @@ existing=$(resources)
 test -z "$existing"
 
 # Only the standalone kit files cross from the repository to the empty location.
-tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml daily-rehearsal.yaml images.env.example recovery-plan.yaml recovery.yaml target-check.yaml
+tar -C "$root/docker/test-kit" -cf "$scratch/kit.tar" README.md compose.yaml daily-rehearsal.yaml images.env.example offline-images.mjs recovery-plan.yaml recovery.yaml target-check.yaml
 mkdir "$scratch/standalone"
 cd "$scratch/standalone"
 tar -xf "$scratch/kit.tar"
-test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./daily-rehearsal.yaml\n./images.env.example\n./recovery-plan.yaml\n./recovery.yaml\n./target-check.yaml'
+test "$(find . -type f | LC_ALL=C sort)" = $'./README.md\n./compose.yaml\n./daily-rehearsal.yaml\n./images.env.example\n./offline-images.mjs\n./recovery-plan.yaml\n./recovery.yaml\n./target-check.yaml'
 test ! -e .git && test ! -e Dockerfile
 if [[ -n "$prepared_env" ]]; then
   cp -- "$prepared_env" images.env
@@ -140,6 +146,29 @@ isolate() {
   test -z "$(docker port "$id")"
 }
 
+kit_review() {
+  node ./offline-images.mjs "$1" "$verified_bundle" "$trusted_manifest" images.env "$project"
+}
+assert_runtime_review() {
+  local expected=$1 reason=$2 expected_code=$3 code=0 output
+  output=$(kit_review review-running-kit) || code=$?
+  test "$code" = "$expected_code"
+  node -e '
+    const assert = require("node:assert/strict");
+    const [json,status,reason] = process.argv.slice(1);
+    const report = JSON.parse(json);
+    assert.equal(report.status, status);
+    assert.equal(report.reason, reason);
+    assert.equal(report.applicationReadiness, "not-checked");
+    assert.equal(report.effect, "none");
+    assert.equal(report.liveness, status === "blocked" ? "not-checked" : "docker-healthy");
+  ' "$output" "$expected" "$reason"
+}
+if [[ -n "$verified_bundle" ]]; then
+  report=$(kit_review review-first-start)
+  test "$(node -p 'JSON.parse(process.argv[1]).status' "$report")" = no-project-resources-observed
+  assert_runtime_review blocked no-project-container 4
+fi
 start
 first=$(server_id)
 test -n "$first"
@@ -179,7 +208,18 @@ start
 test "$(server_id)" = "$recreated"
 isolate "$recreated"
 probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_KIT_READ=1
+if [[ -n "$verified_bundle" ]]; then
+  for ((attempt=0; attempt<60; attempt++)); do
+    [[ "$(docker inspect --format '{{.State.Health.Status}}' "$recreated")" == healthy ]] && break
+    sleep 1
+  done
+  assert_runtime_review isolated-kit-running-observed exact-runtime-and-volume 0
+fi
 stop "$recreated"
+if [[ -n "$verified_bundle" ]]; then
+  assert_runtime_review blocked container-not-running 4
+  echo "Verified offline kit review matched the preflight image, healthy non-root container and exact volume without a published port."
+fi
 test "$(docker image inspect --format '{{.Id}}' "$ARRPILOT_LOCAL_INIT_IMAGE")" = "$init_image"
 echo "The extracted standalone kit bootstrapped its administrator in a private terminal, preserved 2FA and verified scoped dual Web/MCP reads, Web destination settings, outage and revocation after recreation."
 

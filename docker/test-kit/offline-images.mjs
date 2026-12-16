@@ -357,7 +357,7 @@ function kitEnv(vars) {
   return vars.map(([name, value]) => name + "=" + value + "\n").join("");
 }
 
-export async function reviewFirstStart(
+async function verifiedKitContext(
   directory,
   trustedManifestSha,
   envFile,
@@ -387,7 +387,23 @@ export async function reviewFirstStart(
   const text = await safeFile(envFile, 4096n, (handle) => handle.readFile());
   if (!text.equals(Buffer.from(kitEnv(vars))))
     fail("The kit environment must match the verified images exactly");
+  return bundle;
+}
 
+export async function reviewFirstStart(
+  directory,
+  trustedManifestSha,
+  envFile,
+  project,
+  run = docker,
+) {
+  const bundle = await verifiedKitContext(
+    directory,
+    trustedManifestSha,
+    envFile,
+    project,
+    run,
+  );
   // By name even without a Compose label, since a prior operation could
   // have created the expected data volume outside the shipped Compose file.
   const expected = project + "_fixture-data";
@@ -422,6 +438,176 @@ export async function reviewFirstStart(
     runtimeBoot: "not-checked",
     effect: "none",
   };
+}
+
+const containerShape = `{
+  "id":{{json .Id}},
+  "image":{{json .Image}},
+  "project":{{json (index .Config.Labels "com.docker.compose.project")}},
+  "service":{{json (index .Config.Labels "com.docker.compose.service")}},
+  "user":{{json .Config.User}},
+  "network":{{json .HostConfig.NetworkMode}},
+  "readOnly":{{json .HostConfig.ReadonlyRootfs}},
+  "privileged":{{json .HostConfig.Privileged}},
+  "ports":{{json .HostConfig.PortBindings}},
+  "publishAll":{{json .HostConfig.PublishAllPorts}},
+  "capAdd":{{json .HostConfig.CapAdd}},
+  "capDrop":{{json .HostConfig.CapDrop}},
+  "security":{{json .HostConfig.SecurityOpt}},
+  "mounts":{{json .Mounts}},
+  "state":{{json .State.Status}},
+  "health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}
+}`;
+const volumeShape = `{
+  "name":{{json .Name}},
+  "driver":{{json .Driver}},
+  "scope":{{json .Scope}},
+  "options":{{json .Options}},
+  "project":{{json (index .Labels "com.docker.compose.project")}},
+  "volume":{{json (index .Labels "com.docker.compose.volume")}}
+}`;
+const emptyRecord = (value) =>
+  value === null ||
+  (value !== undefined &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0);
+const stringLines = (value) => value.split(/\r?\n/u).filter(Boolean);
+
+export async function reviewRunningKit(
+  directory,
+  trustedManifestSha,
+  envFile,
+  project,
+  run = docker,
+) {
+  const bundle = await verifiedKitContext(
+    directory,
+    trustedManifestSha,
+    envFile,
+    project,
+    run,
+  );
+  const expected = project + "_fixture-data";
+  const label = "label=com.docker.compose.project=" + project;
+  const reports = (status, reason, liveness = "not-checked") => ({
+    status,
+    reason,
+    platform: bundle.platform,
+    revision: bundle.revision ?? null,
+    images: "verified",
+    environment: "matched",
+    liveness,
+    applicationReadiness: "not-checked",
+    exclusive: false,
+    effect: "none",
+  });
+  const inventory = async () => {
+    const [containers, volumes] = await Promise.all([
+      run([
+        "container",
+        "ls",
+        "--all",
+        "--no-trunc",
+        "--filter",
+        label,
+        "--format",
+        "{{.ID}}",
+      ]),
+      run(["volume", "ls", "--filter", label, "--format", "{{.Name}}"]),
+    ]);
+    return {
+      containers: stringLines(containers),
+      volumes: stringLines(volumes),
+    };
+  };
+  const initial = await inventory();
+  const [id] = initial.containers;
+  if (initial.containers.length === 0)
+    return reports("blocked", "no-project-container");
+  if (
+    initial.containers.length !== 1 ||
+    !digest.test(id) ||
+    initial.volumes.length !== 1 ||
+    initial.volumes[0] !== expected
+  )
+    return reports("blocked", "unexpected-project-resources");
+  const readContainer = async () =>
+    JSON.parse(
+      await run(["container", "inspect", "--format", containerShape, id]),
+    );
+  const [container, volume] = await Promise.all([
+    readContainer(),
+    run(["volume", "inspect", "--format", volumeShape, expected]).then(
+      JSON.parse,
+    ),
+  ]);
+  if (
+    container?.id !== id ||
+    container.image !== bundle.server.id ||
+    container.project !== project ||
+    container.service !== "server"
+  )
+    return reports("blocked", "runtime-identity-mismatch");
+  const mounts = Array.isArray(container.mounts) ? container.mounts : [];
+  const persistent = mounts.filter((mount) => mount?.Type !== "tmpfs");
+  const scratch = mounts.filter((mount) => mount?.Type === "tmpfs");
+  const mount = persistent[0];
+  if (
+    volume?.name !== expected ||
+    volume.project !== project ||
+    volume.volume !== "fixture-data" ||
+    volume.driver !== "local" ||
+    volume.scope !== "local" ||
+    !emptyRecord(volume.options) ||
+    persistent.length !== 1 ||
+    scratch.length > 1 ||
+    scratch.some((m) => m.Destination !== "/tmp") ||
+    mount?.Type !== "volume" ||
+    mount.Name !== expected ||
+    mount.Destination !== "/var/lib/arrpilot" ||
+    mount.RW !== true
+  )
+    return reports("blocked", "runtime-volume-mismatch");
+  if (
+    container.user !== "10001:10001" ||
+    container.network !== "none" ||
+    container.readOnly !== true ||
+    container.privileged !== false ||
+    container.publishAll !== false ||
+    !emptyRecord(container.ports) ||
+    !(
+      container.capAdd === null ||
+      (Array.isArray(container.capAdd) && container.capAdd.length === 0)
+    ) ||
+    !Array.isArray(container.capDrop) ||
+    container.capDrop.length !== 1 ||
+    container.capDrop[0] !== "ALL" ||
+    !Array.isArray(container.security) ||
+    container.security.length !== 1 ||
+    !["no-new-privileges", "no-new-privileges:true"].includes(
+      container.security[0],
+    )
+  )
+    return reports("blocked", "runtime-isolation-mismatch");
+  if (container.state !== "running")
+    return reports("blocked", "container-not-running");
+  const [checked, observed] = await Promise.all([inventory(), readContainer()]);
+  if (
+    checked.containers.length !== 1 ||
+    checked.containers[0] !== id ||
+    checked.volumes.length !== 1 ||
+    checked.volumes[0] !== expected ||
+    JSON.stringify(observed) !== JSON.stringify(container)
+  )
+    return reports("blocked", "runtime-changed-during-review");
+  if (container.health !== "healthy")
+    return reports("blocked", "no-healthy-process-observed");
+  return reports(
+    "isolated-kit-running-observed",
+    "exact-runtime-and-volume",
+    "docker-healthy",
+  );
 }
 
 export async function prepareKitEnvironment(
@@ -466,8 +652,13 @@ async function main(args) {
     if (report.status === "blocked") process.exitCode = 4;
     return report;
   }
+  if (mode === "review-running-kit" && directory && values.length === 3) {
+    const report = await reviewRunningKit(directory, ...values);
+    if (report.status === "blocked") process.exitCode = 4;
+    return report;
+  }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, or review-first-start <directory> <manifest-sha256> <env-file> <new-project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, or review-running-kit <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 

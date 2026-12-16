@@ -672,3 +672,21 @@ et ne vérifie pas le démarrage. Garde le même moteur et les mêmes choix,
 utilise le `compose.yaml` livré (passé explicitement avec `-f compose.yaml`),
 et refais le contrôle si le contexte change. La commande ne crée rien, ne
 monte aucun volume et ne démarre aucun conteneur.
+
+### Vérifier le kit après son démarrage
+
+Une fois le parcours de premier démarrage effectué et le service démarré
+par l’opérateur, réutilise le même manifeste, fichier et nom de projet :
+
+```sh
+node offline-images.mjs review-running-kit "$image_bundle" "$manifest_sha256" images.env "$project"
+```
+
+Le bilan vérifie qu’un seul serveur Compose du projet utilise l’image
+exacte du manifeste et le volume local attendu. Il refuse un conteneur
+arrêté, privilégié, root, un réseau actif ou un port publié, un autre
+montage persistant et un changement observé pendant le contrôle.
+`docker-healthy` atteste seulement l’état de santé observé par Docker,
+pas l’authentification, la disponibilité fonctionnelle ni l’accès à une
+bibliothèque. Cette commande n’exécute rien dans le conteneur et ne
+réserve ni ne modifie les ressources inspectées.
