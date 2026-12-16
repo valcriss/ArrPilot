@@ -333,5 +333,45 @@ else:
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertFalse(self.log.exists())
 
+class CiNodeMirror(unittest.TestCase):
+    def test_only_the_approved_base_reference_changes(self):
+        recipe = (ROOT / "Dockerfile").read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            context = work / "archived snapshot"
+            context.mkdir()
+            source = context / "Dockerfile"
+            wrapper = work / "docker"
+            wrapper.write_text(
+                '#!/bin/sh\nset -eu\n'
+                'test "$1:$2:$3:$4" = build:--platform:linux/arm64:-f\n'
+                'test "$6" = "$SNAPSHOT"\n'
+                'printf "%s\\n" "$5" > "$RESULT.path"\n'
+                'cp "$5" "$RESULT"\n'
+            )
+            wrapper.chmod(0o700)
+            result_file = work / "recipe"
+            cmd = ["bash", str(ROOT / "docker/build-ci-node-mirror.sh"),
+                   str(context), "--platform", "linux/arm64"]
+            env = os.environ | {"PATH": f"{work}:{os.environ['PATH']}",
+                                "SNAPSHOT": str(context), "RESULT": str(result_file)}
+            source.write_text(recipe)
+            result = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(source.read_text(), recipe)
+            self.assertEqual(result_file.read_text(), recipe.replace(
+                "\nFROM node:", "\nFROM public.ecr.aws/docker/library/node:", 1
+            ))
+            self.assertFalse(Path((work / "recipe.path").read_text().strip()).exists())
+            result_file.unlink()
+            for rejected in (recipe.replace("bookworm-slim", "trixie-slim"),
+                             recipe + next(line for line in recipe.splitlines(keepends=True)
+                                           if line.startswith("FROM node:"))):
+                source.write_text(rejected)
+                result = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(result_file.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -119,6 +119,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Build the private trial pair locally from the committed snapshot
+        env:
+          ARRPILOT_CI_NODE_MIRROR: public-ecr
         run: bash docker/build-private-read-images.sh arrpilot-local:smoke arrpilot-local:init
       - name: Check first run, boot, shutdown and private setup
         run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
@@ -149,14 +151,14 @@ jobs:
           old_tree=$(mktemp -d "$RUNNER_TEMP/arrpilot-previous.XXXXXX")
           trap 'rm -rf -- "$old_tree"' EXIT
           git archive "$ARRPILOT_KIT_PREVIOUS_REVISION" | tar -xf - -C "$old_tree"
-          docker build --platform "linux/${{ matrix.arch }}" --target runtime \
+          bash docker/build-ci-node-mirror.sh "$old_tree" --platform "linux/${{ matrix.arch }}" --target runtime \
             --label "org.opencontainers.image.revision=$ARRPILOT_KIT_PREVIOUS_REVISION" \
             --iidfile "$RUNNER_TEMP/arrpilot-previous-image.id" \
-            --tag arrpilot-local:previous-runtime "$old_tree"
-          docker build --platform "linux/${{ matrix.arch }}" --target local-init \
+            --tag arrpilot-local:previous-runtime
+          bash docker/build-ci-node-mirror.sh "$old_tree" --platform "linux/${{ matrix.arch }}" --target local-init \
             --label "org.opencontainers.image.revision=$ARRPILOT_KIT_PREVIOUS_REVISION" \
             --label org.arrpilot.kit.role=initializer \
-            --tag arrpilot-local:previous-init "$old_tree"
+            --tag arrpilot-local:previous-init
           export ARRPILOT_KIT_PREVIOUS_IMAGE_ID
           ARRPILOT_KIT_PREVIOUS_IMAGE_ID=$(cat "$RUNNER_TEMP/arrpilot-previous-image.id")
           test "$(docker image inspect --format '{{.Id}}' arrpilot-local:previous-runtime)" = "$ARRPILOT_KIT_PREVIOUS_IMAGE_ID"
@@ -204,8 +206,8 @@ jobs:
           retention-days: 1
       - name: Build native offline Compose fixture images
         run: |
-          docker build --platform linux/amd64 --target runtime --tag arrpilot-local:compose-cross-host-runtime .
-          docker build --platform linux/amd64 --target local-init --tag arrpilot-local:compose-cross-host-init .
+          bash docker/build-ci-node-mirror.sh . --platform linux/amd64 --target runtime --tag arrpilot-local:compose-cross-host-runtime
+          bash docker/build-ci-node-mirror.sh . --platform linux/amd64 --target local-init --tag arrpilot-local:compose-cross-host-init
       - name: Stop Compose source and produce the sealed fixture artifact
         run: |
           node --test tests/docker/compose-recovery-transit.test.mjs
@@ -292,8 +294,8 @@ jobs:
           digest-mismatch: error
       - name: Build native offline Compose fixture images
         run: |
-          docker build --platform linux/arm64 --target runtime --tag arrpilot-local:compose-cross-host-runtime .
-          docker build --platform linux/arm64 --target local-init --tag arrpilot-local:compose-cross-host-init .
+          bash docker/build-ci-node-mirror.sh . --platform linux/arm64 --target runtime --tag arrpilot-local:compose-cross-host-runtime
+          bash docker/build-ci-node-mirror.sh . --platform linux/arm64 --target local-init --tag arrpilot-local:compose-cross-host-init
       - name: Restore and boot the offline kit on the second host
         run: |
           bash tests/docker/compose-cross-host-recovery.sh receive \
@@ -357,8 +359,8 @@ jobs:
           digest-mismatch: error
       - name: Build native offline Compose fixture images
         run: |
-          docker build --platform linux/amd64 --target runtime --tag arrpilot-local:compose-cross-host-runtime .
-          docker build --platform linux/amd64 --target local-init --tag arrpilot-local:compose-cross-host-init .
+          bash docker/build-ci-node-mirror.sh . --platform linux/amd64 --target runtime --tag arrpilot-local:compose-cross-host-runtime
+          bash docker/build-ci-node-mirror.sh . --platform linux/amd64 --target local-init --tag arrpilot-local:compose-cross-host-init
       - name: Restore and boot the returned Compose fixture on native AMD64
         run: |
           bash tests/docker/compose-cross-host-recovery.sh receive \
