@@ -164,23 +164,30 @@ private_docker_web() (
   ' "$scratch/with-private-web.json" "$scratch/rendered.json" "$runtime"
   test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
   trap 'docker stop --time 5 "$local_name" >/dev/null 2>&1 || true' EXIT
-  printf -v cmd '%q ' "${private[@]}" run --rm --no-deps --pull never \
-    --name "$local_name" "${key_env[@]}" private-web source-setup-serve
-  # An actual terminal is mandatory; the captured output contains no credentials.
-  timeout 150s script -qefc "$cmd" /dev/null < /dev/null > "$scratch/private-web.out" 2>&1 &
+  python3 "$here/private-web-terminal.py" "${private[@]}" run --rm --no-deps --pull never \
+    --name "$local_name" "${key_env[@]}" private-web source-setup-serve > "$scratch/private-web.out" &
   terminal=$!
   origin=""
-  for ((step=0; step<100; step++)); do
-    origin=$(tr -d '\r' < "$scratch/private-web.out" | grep -m1 -E '^http://127\.0\.0\.1:[0-9]{1,5}$' || true)
+  for ((step=0; step<350; step++)); do
+    origin=$(cat "$scratch/private-web.out")
     [[ -z "$origin" ]] || break
-    kill -0 "$terminal"
+    if ! kill -0 "$terminal" 2>/dev/null; then
+      wait "$terminal"
+      break
+    fi
     sleep .1
   done
-  test -n "$origin"
+  if [[ ! "$origin" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]]; then
+    echo "Private Web smoke: no loopback origin from the dedicated operator terminal." >&2
+    exit 1
+  fi
+  echo "Private Web smoke: running operator announced a loopback origin."
   test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.LogConfig.Type}}:{{.HostConfig.ReadonlyRootfs}}:{{.HostConfig.Privileged}}:{{len .HostConfig.PortBindings}}' "$local_name")" = "$runtime_id:host:none:true:false:0"
   test "$(docker inspect --format '{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}}{{end}}' "$local_name")" = "volume:$volume:/var/lib/arrpilot"
+  echo "Private Web smoke: container runtime and mounted volume verified."
   test "$(ss -H -ltn "sport = :${origin##*:}" | awk '{print $4}')" = "${origin#http://}"
   test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 5 "$origin/")" = 303
+  echo "Private Web smoke: host loopback reached the login route."
   docker exec -i --workdir /app/apps/server \
     --env "ARRPILOT_SMOKE_PRIVATE_ORIGIN=$origin" \
     --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
