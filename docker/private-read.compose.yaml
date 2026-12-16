@@ -1,0 +1,29 @@
+# Opt-in local Web rehearsal for an already-initialized installation volume.
+# Use with docker-compose.yml; does not change any existing service.
+services:
+  private-web:
+    image: "${ARRPILOT_INSTALL_SERVER_IMAGE:?Select the preloaded runtime image}"
+    profiles: [private-web]
+    network_mode: host
+    pull_policy: never
+    restart: "no"
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    stop_grace_period: 60s
+    logging:
+      driver: "none"
+    healthcheck:
+      disable: true
+    entrypoint: ["node", "/app/apps/server/dist/local-admin.js"]
+    # No default running mode. The operator must select it explicitly.
+    command: ["--help"]
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+    volumes:
+      - type: volume
+        source: installation-data
+        target: /var/lib/arrpilot

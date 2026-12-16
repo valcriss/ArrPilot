@@ -771,6 +771,75 @@ async function freshCode(seed, enrolledStep) {
   throw new Error("Expected a fresh fixture TOTP step");
 }
 
+async function privateDockerWeb() {
+  const origin = process.env.ARRPILOT_SMOKE_PRIVATE_ORIGIN;
+  assert.ok(/^http:\/\/127\.0\.0\.1:\d{1,5}$/u.test(origin ?? ""));
+  const path = "/api/v1/demo/";
+  const draftPath = path + "instance-drafts";
+  await empty(await get(origin, draftPath), 401);
+  const password = await secret(passwordFile);
+  const seed = await secret(seedFile);
+  const enrolledStep = readDb(
+    "SELECT last_accepted_step AS step FROM totp_factors",
+  ).step;
+  try {
+    const code = await freshCode(seed, enrolledStep);
+    const attempt = await post(origin, path + "login/password", {
+      email,
+      password: password.toString("utf8"),
+    });
+    await empty(attempt, 204);
+    const challenge = readCookie(attempt, "arrpilot-dev-challenge=");
+    await empty(await get(origin, draftPath, challenge), 401);
+    const login = await post(origin, path + "login/totp", { code }, challenge);
+    await empty(login, 204);
+    const cookie = readCookie(login, "arrpilot-dev-session=");
+    const page = await get(origin, "/", cookie);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /data-private-source-setup/u);
+    const initial = await (await get(origin, draftPath, cookie)).json();
+    assert.deepEqual(initial.items, []);
+    assert.notEqual(initial.privateReadAvailable, true);
+    for (const kind of ["sonarr", "radarr"]) {
+      const key = randomBytes(24).toString("base64url");
+      const response = await globalThis.fetch(origin + draftPath, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "Content-Type": "application/json",
+          "X-ArrPilot-Csrf": initial.csrf,
+          Cookie: cookie,
+        },
+        body: JSON.stringify({
+          kind,
+          name: kind + " private rehearsal",
+          baseUrl: "https://" + kind + ".fixture.invalid/",
+          apiKey: key,
+        }),
+        redirect: "error",
+        signal: globalThis.AbortSignal.timeout(6000),
+      });
+      assert.equal(response.status, 201);
+      const body = await response.text();
+      assert.ok(!body.includes(key));
+      assert.equal(JSON.parse(body).state, "draft");
+    }
+    const saved = await (await get(origin, draftPath, cookie)).json();
+    assert.deepEqual(saved.items.map(({ kind }) => kind).sort(), [
+      "radarr",
+      "sonarr",
+    ]);
+    await empty(await get(origin, "/mcp", cookie), 404);
+    await empty(await get(origin, draftPath + "/private-read", cookie), 404);
+  } finally {
+    password.fill(0);
+    seed.fill(0);
+  }
+  process.stdout.write(
+    "Private Docker Web accepted TOTP and saved both drafts without enabling source reads or MCP.\n",
+  );
+}
+
 async function installationLogin() {
   const passwordBytes = await secret(passwordFile);
   const seed = await secret(seedFile);
@@ -1087,6 +1156,9 @@ switch (process.env.ARRPILOT_SMOKE_ADMIN_PHASE) {
     break;
   case "login":
     await login();
+    break;
+  case "private-docker-web":
+    await privateDockerWeb();
     break;
   case "installation-login":
     await installationLogin();

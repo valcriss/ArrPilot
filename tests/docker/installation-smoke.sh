@@ -135,6 +135,72 @@ doctor_status() {
   fi
 }
 key_env=(--env ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture)
+private_docker_web() (
+  set -euo pipefail
+  local_name="${project}-private-web"
+  private=("${compose[@]}" -f "$root/docker/private-read.compose.yaml" --profile private-web)
+  "${private[@]}" --profile preflight --profile maintenance --profile operator config --format json > "$scratch/with-private-web.json"
+  node --input-type=module -e '
+    import assert from "node:assert/strict";
+    import { readFileSync } from "node:fs";
+    const [file, original, image] = process.argv.slice(1);
+    const {services} = JSON.parse(readFileSync(file, "utf8"));
+    const {services: baseline} = JSON.parse(readFileSync(original, "utf8"));
+    const {"private-web": p, ...unchanged} = services;
+    assert.deepEqual(unchanged, baseline);
+    assert.equal(p.image, image);
+    assert.equal(p.network_mode, "host");
+    assert.equal(p.user, "10001:10001");
+    assert.equal(p.pull_policy, "never");
+    assert.equal(p.read_only, true);
+    assert.equal(p.logging.driver, "none");
+    assert.deepEqual(p.cap_drop, ["ALL"]);
+    assert.deepEqual(p.profiles, ["private-web"]);
+    assert.deepEqual(p.command, ["--help"]);
+    assert.equal(p.ports, undefined);
+    assert.equal(p.build, undefined);
+    assert.equal(p.volumes.length, 1);
+    assert.equal(p.volumes[0].source, "installation-data");
+  ' "$scratch/with-private-web.json" "$scratch/rendered.json" "$runtime"
+  test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
+  trap 'docker stop --time 5 "$local_name" >/dev/null 2>&1 || true' EXIT
+  python3 "$here/private-web-terminal.py" "${private[@]}" run --rm --no-deps --pull never \
+    --name "$local_name" "${key_env[@]}" private-web source-setup-serve > "$scratch/private-web.out" &
+  terminal=$!
+  origin=""
+  for ((step=0; step<350; step++)); do
+    origin=$(cat "$scratch/private-web.out")
+    [[ -z "$origin" ]] || break
+    if ! kill -0 "$terminal" 2>/dev/null; then
+      wait "$terminal"
+      break
+    fi
+    sleep .1
+  done
+  if [[ ! "$origin" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]]; then
+    echo "Private Web smoke: no loopback origin from the dedicated operator terminal." >&2
+    exit 1
+  fi
+  echo "Private Web smoke: running operator announced a loopback origin."
+  test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.LogConfig.Type}}:{{.HostConfig.ReadonlyRootfs}}:{{.HostConfig.Privileged}}:{{len .HostConfig.PortBindings}}' "$local_name")" = "$runtime_id:host:none:true:false:0"
+  test "$(docker inspect --format '{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}}{{end}}' "$local_name")" = "volume:$volume:/var/lib/arrpilot"
+  echo "Private Web smoke: container runtime and mounted volume verified."
+  test "$(ss -H -ltn "sport = :${origin##*:}" | awk '{print $4}')" = "${origin#http://}"
+  test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 5 "$origin/")" = 303
+  echo "Private Web smoke: host loopback reached the login route."
+  docker exec -i --workdir /app/apps/server \
+    --env "ARRPILOT_SMOKE_PRIVATE_ORIGIN=$origin" \
+    --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
+    --env ARRPILOT_SMOKE_ADMIN_PHASE=private-docker-web \
+    "$local_name" node --input-type=module < "$here/admin-journey.mjs"
+  docker stop --time 10 "$local_name" >/dev/null
+  wait "$terminal"
+  test -z "$(ss -H -ltn "sport = :${origin##*:}")"
+  test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
+  trap - EXIT
+  echo "Private Docker Web used the preloaded runtime and same operator volume, with host loopback only and nothing left listening after stop."
+)
+
 if [[ "$mode" == operator ]]; then
   test "$(init_db)" = initialized
   "${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
@@ -143,6 +209,9 @@ if [[ "$mode" == operator ]]; then
   doctor_status missing unchecked not-configured
   admin_journey prepare-operator-fixture
   ARRPILOT_FIXTURE_OPERATOR_NAME="${project}-operator-fixture" \
+    ARRPILOT_FIXTURE_LOGIN_WRITER="$here/admin-journey.mjs" \
+    ARRPILOT_FIXTURE_OPERATOR_IMAGE_ID="$runtime_id" \
+    ARRPILOT_FIXTURE_OPERATOR_VOLUME="$volume" \
     python3 "$here/operator-terminal-smoke.py" compose "${compose[@]}"
   doctor_status configured confirmed readable-format "${key_env[@]}"
   start
@@ -152,6 +221,7 @@ if [[ "$mode" == operator ]]; then
   # file until the trap removes the entire fresh test volume.
   probe --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --env ARRPILOT_SMOKE_EXPECT_ENROLLED_ADMIN=1
   stop "$installed"
+  private_docker_web
   exit 0
 fi
 test "$mode" = recreation
