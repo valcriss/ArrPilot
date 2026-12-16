@@ -231,8 +231,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
                           year: 2025,
                           monitored: true,
                         },
-                        ...Array.from({ length: 20 }, (_, i) => ({
-                          title: "ZZ Série du lot " + i,
+                        ...Array.from({ length: 510 }, (_, i) => ({
+                          title:
+                            "ZZ Série du lot " + String(i).padStart(3, "0"),
                           year: 2026,
                           monitored: false,
                         })),
@@ -444,11 +445,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
       groupRegion.getByText("Lecture terminée. Deux sources consultées."),
     ).toBeVisible();
     await expect(
-      combined.getByText("Titres 1 à 20 sur 24 · Page 1 sur 2."),
+      combined.getByText("Titres 1 à 20 sur 514 · Page 1 sur 26."),
     ).toBeVisible();
     await combined.getByRole("button", { name: "Page suivante" }).click();
     await expect(
-      combined.getByText("Titres 21 à 24 sur 24 · Page 2 sur 2."),
+      combined.getByText("Titres 21 à 40 sur 514 · Page 2 sur 26."),
     ).toBeVisible();
     const searchCombined = combined.getByRole("searchbox", {
       name: "Filtrer les titres lus",
@@ -456,6 +457,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const sourceFilter = combined.getByRole("combobox", {
       name: "Source des titres lus",
     });
+    await searchCombined.fill("zz serie du lot 509");
+    await expect(
+      combined.getByText("ZZ Série du lot 509 (2026)"),
+    ).toBeVisible();
+    await expect(combined.getByRole("listitem")).toHaveCount(1);
     await searchCombined.fill("film du lot");
     await expect(combined.getByText("Film du lot (2026)")).toHaveCount(2);
     await sourceFilter.selectOption({

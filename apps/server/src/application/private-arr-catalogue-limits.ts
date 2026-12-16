@@ -1,0 +1,4 @@
+// Private Web inspection only. The MCP and rehearsal readers retain their
+// existing, smaller bounds. Both limits must be satisfied by each source.
+export const maxPrivateCatalogueRows = 512;
+export const maxPrivateCatalogueBytes = 1024 * 1024;
