@@ -77,8 +77,13 @@ runtime_id=$(node -p 'require(process.argv[1]).server.id' "$scratch/manifest.jso
 initializer_id=$(node -p 'require(process.argv[1]).initializer.id' "$scratch/manifest.json")
 test "$runtime_id" != "$initializer_id"
 
+kit_tool="$root/docker/build-private-read-kit.py"
+python3 "$kit_tool" "$scratch/producer/private-read.zip" --revision "$revision"
+kit_sha=$(sha256sum < "$scratch/producer/private-read.zip")
+kit_sha=${kit_sha%% *}
 mkdir "$scratch/receiver"
-mv "$scratch/producer/images.tar" "$scratch/producer/images.manifest.json" "$scratch/receiver/"
+mv "$scratch/producer/images.tar" "$scratch/producer/images.manifest.json" \
+  "$scratch/producer/private-read.zip" "$scratch/receiver/"
 rmdir "$scratch/producer"
 bundle="$scratch/receiver"
 # Use only a private Unix socket, a dedicated image store and the
@@ -137,6 +142,8 @@ for image in "$runtime" "$initializer" "$runtime_id" "$initializer_id"; do
   fi
 done
 node "$tool" preflight "$bundle" "$sha" >/dev/null
+python3 "$kit_tool" "$bundle/private-read.zip" --revision "$revision" \
+  --sha256 "$kit_sha" --extract-to "$scratch/validated-config"
 if node "$tool" verify-loaded "$bundle" "$sha" >/dev/null 2>&1; then
   echo "The receiver reported verified images before load." >&2
   exit 1
@@ -177,7 +184,9 @@ node -e '
 sudo -n nsenter --net="$receiver_ns" -- \
   setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups \
   env "PATH=$PATH" "HOME=$HOME" "DOCKER_HOST=$DOCKER_HOST" \
-  bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator
+  bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator \
+    "$bundle/private-read.zip" "$kit_sha"
+echo "The isolated receiver booted from the producer's verified configuration ZIP and image pair."
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
 finished=yes
