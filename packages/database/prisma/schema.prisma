@@ -149,6 +149,7 @@ model MonitoringRuleIntent {
   instance         ArrInstance? @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
 
   suspensionEvents MonitoringRuleSuspensionEvent[]
+  episodeCondition MonitoringRuleEpisodeCondition?
 
   @@index([creatorId])
   @@index([instanceId])
@@ -164,4 +165,25 @@ model MonitoringRuleSuspensionEvent {
 
   @@index([ruleId, id])
   @@map("monitoring_rule_suspension_events")
+}
+
+model MonitoringRuleEpisodeCondition {
+  ruleId    String                          @id @map("rule_id")
+  mode      String
+  rule      MonitoringRuleIntent            @relation(fields: [ruleId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  positions MonitoringRuleEpisodePosition[]
+
+  @@map("monitoring_rule_episode_conditions")
+}
+
+model MonitoringRuleEpisodePosition {
+  ruleId    String                         @map("rule_id")
+  ordinal   Int
+  season    Int
+  episode   Int
+  condition MonitoringRuleEpisodeCondition @relation(fields: [ruleId], references: [ruleId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([ruleId, ordinal])
+  @@unique([ruleId, season, episode])
+  @@map("monitoring_rule_episode_positions")
 }

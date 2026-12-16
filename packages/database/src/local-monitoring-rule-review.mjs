@@ -107,12 +107,32 @@ export async function reviewLocalMonitoringRule(file, id) {
   });
 }
 
+function parseEpisodeHypotheses(values) {
+  if (!Array.isArray(values) || values.length > 20)
+    fail("RECOVERY_MONITORING_SCENARIO");
+  const seen = new Set();
+  return values.map((value) => {
+    const match =
+      typeof value === "string" &&
+      /^(0|[1-9][0-9]{0,3}):([1-9][0-9]{0,3})=(missing|present|below-cutoff|at-cutoff)$/u.exec(
+        value,
+      );
+    if (!match || match[0] !== value) fail("RECOVERY_MONITORING_SCENARIO");
+    const [, season, episode, state] = match;
+    const key = season + ":" + episode;
+    if (seen.has(key)) fail("RECOVERY_MONITORING_SCENARIO");
+    seen.add(key);
+    return { season: Number(season), episode: Number(episode), state };
+  });
+}
+
 /** Evaluate a hypothetical flag on an explicitly selected offline test rule. */
 export async function rehearseLocalMonitoringRule(
   file,
   id,
   scenarioAt,
   assumedState,
+  assumedEpisodes = [],
 ) {
   const nowMs =
     typeof scenarioAt === "string" &&
@@ -127,6 +147,7 @@ export async function rehearseLocalMonitoringRule(
   )
     fail("RECOVERY_MONITORING_SCENARIO");
 
+  const episodes = parseEpisodeHypotheses(assumedEpisodes);
   return withVerifiedRuleDatabase(file, id, async (verified) => {
     const report = await rehearseMonitoringRule(
       verified,
@@ -135,7 +156,7 @@ export async function rehearseLocalMonitoringRule(
       (target) =>
         assumedState === "unknown"
           ? null
-          : { ...target, monitored: assumedState === "monitored" },
+          : { ...target, monitored: assumedState === "monitored", episodes },
     );
     return {
       ...report,

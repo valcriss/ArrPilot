@@ -499,6 +499,23 @@ correspond à l’état initial mémorisé et que le drapeau voulu diffère.
 Un résultat ne prouve ni l’état réel du média ni les droits d’exécution ;
 la commande ne reprend pas une règle suspendue, même à date échue.
 
+Pour une règle de recette conditionnelle Sonarr, ajoute les hypothèses
+par position exacte, sans inclure les épisodes intermédiaires :
+
+```sh
+rehearse-monitoring-rule fixture-dated-rule 2026-12-16T00:00:00Z unmonitored 1:2=at-cutoff 1:4=below-cutoff
+```
+
+Jusqu’à 20 hypothèses uniques sont acceptées : `missing`, `present`,
+`below-cutoff` et `at-cutoff`. Le jeu doit couvrir exactement les
+positions enregistrées. Une sélection incomplète ou différente répond
+`condition-unverified`. Pour une règle de qualité, `present` ne prouve
+pas que le seuil est atteint. `waiting-for-files` et
+`waiting-for-quality` correspondent à un manque explicitement simulé ;
+`condition-matches-at-review` confirme seulement la cohérence du
+scénario. Aucun profil ni fichier réel n’est consulté. Après restauration,
+le statut suspendu est prioritaire et la condition reste enregistrée.
+
 ## Arrêter ou supprimer l’essai
 
 `stop` garde le volume. Pour terminer, la commande suivante supprime les
