@@ -53,9 +53,10 @@ def launch(root, kind, address):
     payloads = {
         "/api/v3/system/status": {"appName": name, "version": version},
         "/api/v3/" + endpoint: [{
-            "id": identifier, "title": name + " Docker fixture", "year": 2026,
+            "id": identifier + index, "title": f"{name} Docker fixture {index + 1}",
+            "year": 0 if index == 20 else 2026,
             "monitored": False, **({"hasFile": True} if kind == "radarr" else {}),
-        }],
+        } for index in range(21)],
     }
 
     class Source(BaseHTTPRequestHandler):

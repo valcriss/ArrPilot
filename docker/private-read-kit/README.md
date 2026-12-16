@@ -126,7 +126,10 @@ Ne désactive pas la validation TLS.
 
 Ouvre la nouvelle adresse et reconnecte-toi avec un nouveau code. Dans
 chaque brouillon, clique sur **Lire la source approuvée**. Filtre les titres
-déjà lus par leur nom, sans rappeler la source. Pour les lire en une
+déjà lus par nom et année, et parcours les pages de 20 titres, sans rappeler
+la source. Ce premier essai accepte jusqu’à 128 notices et 256 Kio par source ;
+au-delà, il refuse la lecture plutôt que de montrer un catalogue partiel.
+Pour les lire en une
 fois, sélectionne les deux brouillons et clique sur **Lire les deux
 sources sélectionnées**. La sélection seule ne lance rien et chaque
 brouillon garde sa propre approbation et son propre résultat. Un catalogue
@@ -155,7 +158,10 @@ Arr requests. Stop, prepare both exact approvals following the JSON
 example, and restart with the approval file read-only. Mount any public
 test CA certificate separately and set `NODE_EXTRA_CA_CERTS` to its
 container path. Sign in with a fresh code and choose **Lire la source
-approuvée** for each source. Ctrl+C stops the UI and retains the data.
+approuvée** for each source. Browse pages of 20 and filter locally by title
+or year. This first read supports up to 128 rows and 256 KiB per source;
+oversized responses are refused, not displayed as incomplete libraries.
+Ctrl+C stops the UI and retains the data.
 
 This opt-in UI shares the local host network but listens only on
 loopback. There is no public port or MCP server. Use trusted images on a

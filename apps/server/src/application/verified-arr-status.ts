@@ -2,6 +2,7 @@ import { projectPrivateCatalogueRows } from "./private-arr-catalogue-selection.j
 import { projectFixtureTitlePresence } from "./fixture-title-presence.js";
 import { projectFixtureRegistrationRows } from "./fixture-addition-registration.js";
 import { readDemoMoviesResult, readDemoSeriesResult } from "@arrpilot/core";
+import { z } from "zod";
 import {
   readArrProfiles,
   readArrRootFolders,
@@ -271,27 +272,65 @@ export function createVerifiedArrFixtureReferences(options: Options) {
 /** Test catalogue reader. Uses the same admitted, verified channel as status
  * and references, including a fresh peer check for this separate request.
  * No arbitrary path, media mutations or fallback are accepted. */
-export function createVerifiedArrFixtureCatalogue(options: Options) {
+const privateCatalogueRow = z.object({
+  id: z.int().positive(),
+  title: z.string().trim().min(1).max(160),
+  year: z.union([z.literal(0), z.int().min(1800).max(9999)]),
+  monitored: z.boolean(),
+});
+
+function readBoundedCatalogue<T extends { id: number }>(
+  row: z.ZodType<T>,
+  raw: unknown,
+) {
+  const parsed = z.array(row).max(128).safeParse(raw);
+  if (!parsed.success) return null;
+  return new Set(parsed.data.map(({ id }) => id)).size === parsed.data.length
+    ? parsed.data
+    : null;
+}
+
+export function createVerifiedArrFixtureCatalogue(
+  options: Options,
+  contract: "fixture" | "private-web" = "fixture",
+) {
+  const maxFixtureCatalogueBytes = 256 * 1024;
   function readRows(bytes: Uint8Array): unknown {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   }
-  const maxFixtureCatalogueBytes = 256 * 1024;
   const series = createVerifiedRead(
     options,
     "/api/v3/series",
-    (_kind, bytes) => ({
-      state: "series" as const,
-      library: readDemoSeriesResult({ series: readRows(bytes) }),
-    }),
+    (_kind, bytes) => {
+      const input = readRows(bytes);
+      const rows =
+        contract === "private-web"
+          ? readBoundedCatalogue(privateCatalogueRow, input)
+          : (readDemoSeriesResult({ series: input })?.series ?? null);
+      return {
+        state: "series" as const,
+        library: rows === null ? null : { series: rows },
+      };
+    },
     maxFixtureCatalogueBytes,
   );
   const movies = createVerifiedRead(
     options,
     "/api/v3/movie",
-    (_kind, bytes) => ({
-      state: "movies" as const,
-      library: readDemoMoviesResult({ movies: readRows(bytes) }),
-    }),
+    (_kind, bytes) => {
+      const input = readRows(bytes);
+      const rows =
+        contract === "private-web"
+          ? readBoundedCatalogue(
+              privateCatalogueRow.extend({ hasFile: z.boolean() }),
+              input,
+            )
+          : (readDemoMoviesResult({ movies: input })?.movies ?? null);
+      return {
+        state: "movies" as const,
+        library: rows === null ? null : { movies: rows },
+      };
+    },
     maxFixtureCatalogueBytes,
   );
   return async (input: Input, permit: ReadAdmission) => {

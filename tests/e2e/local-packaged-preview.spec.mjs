@@ -212,7 +212,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                       title: "Série " + i,
                       year: 2026,
                     })),
-                    { title: "L’Île perdue", year: 2026 },
+                    { title: "L’Île perdue", year: 2024 },
                   ],
                 },
               }
@@ -230,15 +230,38 @@ test("the private setup saves disabled drafts after two factors and never reveal
       name: "Titres lus : Sonarr de recette",
     });
     await expect(
-      titlesRead.getByText("20 titre(s) affiché(s) sur 21"),
+      titlesRead.getByText("Titres 1 à 20 sur 21 · Page 1 sur 2."),
     ).toBeVisible();
     await expect(titlesRead.getByText("L’Île perdue")).toHaveCount(0);
+    const previousPage = titlesRead.getByRole("button", {
+      name: "Page précédente",
+    });
+    const nextPage = titlesRead.getByRole("button", { name: "Page suivante" });
+    await expect(previousPage).toBeDisabled();
+    await nextPage.click();
+    await expect(
+      titlesRead.getByText("Titres 21 à 21 sur 21 · Page 2 sur 2."),
+    ).toBeVisible();
+    await expect(titlesRead.getByText("L’Île perdue (2024)")).toBeVisible();
+    await expect(nextPage).toBeDisabled();
+    await previousPage.click();
+    await expect(titlesRead.getByText("L’Île perdue")).toHaveCount(0);
+    await nextPage.click();
+    const yearFilter = titlesRead.getByRole("combobox", {
+      name: "Année des titres lus",
+    });
+    await yearFilter.selectOption("2024");
+    await expect(
+      titlesRead.getByText("Titres 1 à 1 sur 1 · Page 1 sur 1."),
+    ).toBeVisible();
+    await expect(nextPage).toBeHidden();
+    await yearFilter.selectOption("");
     const titleFilter = titlesRead.getByRole("searchbox", {
       name: "Filtrer les titres lus",
     });
     await titleFilter.fill("ILE PERDUE");
-    await expect(titlesRead.getByText("L’Île perdue (2026)")).toBeVisible();
-    await expect(movieRow.getByText("L’Île perdue (2026)")).toHaveCount(0);
+    await expect(titlesRead.getByText("L’Île perdue (2024)")).toBeVisible();
+    await expect(movieRow.getByText("L’Île perdue (2024)")).toHaveCount(0);
     await titleFilter.fill("pas de correspondance");
     await expect(
       titlesRead.getByText("Aucun titre correspondant dans cette lecture."),
