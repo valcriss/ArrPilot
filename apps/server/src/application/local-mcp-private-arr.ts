@@ -1,3 +1,7 @@
+import {
+  privateCataloguePageInput,
+  projectPrivateCataloguePage,
+} from "./local-mcp-private-catalogue-page.js";
 import { fixtureSeriesRehearsalRead } from "./fixture-series-rehearsal.js";
 import type { FixtureRehearsalCatalogue } from "./fixture-rehearsal-catalogue.js";
 import { fixtureMovieCollectionInput } from "./fixture-movie-collection.js";
@@ -150,6 +154,34 @@ export function createLocalMcpPrivateArrRead(options: FixtureReadOptions) {
         ? result
         : null;
     });
+}
+
+/** Opt-in local OAuth recipe. Uses the same approved read contract as the private Web page. */
+export function createLocalMcpPrivateCataloguePage(
+  options: FixtureReadOptions,
+) {
+  const authorize = withPrivateConsent(options.oauth);
+  const inspect = createPrivateArrDraftInspection(
+    fixtureReader(options),
+    "private-web",
+  );
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const query = privateCataloguePageInput.safeParse(input);
+    if (!query.success) return Promise.resolve(null);
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        const result = await inspect(actor, query.data.source, permission);
+        if (result.state === "available")
+          return projectPrivateCataloguePage(result, query.data);
+        return result.state === "unavailable"
+          ? { state: "unavailable" as const }
+          : null;
+      },
+    );
+  };
 }
 
 export function createLocalMcpPrivateArrAddition(

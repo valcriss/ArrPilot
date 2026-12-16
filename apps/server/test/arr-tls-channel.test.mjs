@@ -25,6 +25,7 @@ import {
   createLocalMcpPrivateArrAddition,
   createLocalMcpPrivateArrFixtureScope,
   createLocalMcpPrivateArrRead,
+  createLocalMcpPrivateCataloguePage,
 } from "../dist/application/local-mcp-private-arr.js";
 import { createLocalFixtureConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { createLocalFixtureOAuthGrants } from "../dist/application/local-mcp-oauth-grants.js";
@@ -756,6 +757,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
           lease.readPrivateMonitoringRule,
         ),
         readPrivateSource: createLocalMcpPrivateArrRead(readers),
+        readPrivateCataloguePage: createLocalMcpPrivateCataloguePage(readers),
         privateAddition: createLocalMcpPrivateArrAddition(
           readers,
           fixtureLookup,
@@ -925,6 +927,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   };
   const mcp = await connectClient([draft.id]);
   const name = "read_private_arr_fixture_catalogue";
+  const cataloguePageTool = "read_local_arr_catalogue_page";
   const ruleTool = "review_local_suspended_monitoring_rule";
   const ruleListTool = "list_local_suspended_monitoring_rules";
   const optionsTool = "list_private_arr_fixture_addition_options";
@@ -948,6 +951,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     [
       ruleTool,
       ruleListTool,
+      cataloguePageTool,
       name,
       rehearseTitleBatchTool,
       titleBatchTool,
@@ -1167,6 +1171,57 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   });
   vendorUnavailable = false;
   assert.equal(hits.length, 7);
+  const readPage = (args = {}, client = mcp) =>
+    client.callTool({
+      name: cataloguePageTool,
+      arguments: { source: draft.id, ...args },
+    });
+  // Sparse host data is never emitted; vendor fields and keys stay private.
+  rows = Array.from({ length: 512 }, (_, index) => ({
+    ...media[0],
+    id: index + 1,
+    title: "Série fictive " + String(index + 1).padStart(3, "0"),
+    path: "/not-for-display",
+    statistics: { episodeFileCount: index },
+  }));
+  const pageHits = hits.length;
+  assert.equal((await readPage({ source: second.id })).isError, true);
+  assert.equal(hits.length, pageHits);
+  const pageOne = (await readPage()).structuredContent;
+  assert.deepEqual(
+    [
+      pageOne.state,
+      pageOne.kind,
+      pageOne.totalMatches,
+      pageOne.rows.length,
+      pageOne.nextPage,
+    ],
+    ["observed", "sonarr", 512, 20, 2],
+  );
+  assert.equal(pageOne.rows[0].files, "none");
+  const last = (await readPage({ page: 26 })).structuredContent;
+  assert.equal(last.rows.length, 12);
+  assert.equal(last.nextPage, null);
+  const foundPage = (await readPage({ title: "SERIE FICTIVE 512" }))
+    .structuredContent;
+  assert.deepEqual(foundPage.rows, [
+    {
+      title: "Série fictive 512",
+      year: media[0].year,
+      monitored: media[0].monitored,
+      files: "reported",
+    },
+  ]);
+  assert.equal(foundPage.totalMatches, 1);
+  assert.equal(hits.length, pageHits + 6);
+  onCatalogue = () => ungrant(draft.id);
+  assert.equal((await readPage()).isError, true);
+  assert.equal(hits.length, pageHits + 8);
+  onCatalogue = undefined;
+  grant(draft.id);
+  rows = media;
+  // The number assertions below belong to the unchanged legacy recipe.
+  hits.length = pageHits;
 
   onCatalogue = () => ungrant(draft.id);
   assert.equal(
@@ -1673,6 +1728,31 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.equal(prepared.registration.state, "not-observed");
   assert.deepEqual(prepared.intent.numbers, [3]);
   const mixedClient = await connectClient([draft.id, second.id]);
+  const beforePagedMovies = movies;
+  const beforePagedHits = hits.length;
+  movies = Array.from({ length: 25 }, (_, index) => ({
+    ...film,
+    id: index + 1,
+    title: "Film fictif " + String(index + 1).padStart(2, "0"),
+    hasFile: index === 24,
+  }));
+  const radarrPage = (
+    await readPage({ source: second.id, page: 2 }, mixedClient)
+  ).structuredContent;
+  assert.equal(radarrPage.kind, "radarr");
+  assert.equal(radarrPage.totalMatches, 25);
+  assert.equal(radarrPage.rows.length, 5);
+  assert.deepEqual(radarrPage.rows.at(-1), {
+    title: "Film fictif 25",
+    year: film.year,
+    monitored: film.monitored,
+    files: "reported",
+  });
+  assert.equal(radarrPage.nextPage, null);
+  assert.equal(hits.length, beforePagedHits + 2);
+  movies = beforePagedMovies;
+  hits.length = beforePagedHits;
+
   const discoveredMovie = {
     ...privateFilm,
     searchId: foundFilm.searchId,
