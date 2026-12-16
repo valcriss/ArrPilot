@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { test } from "node:test";
-import { chmod } from "node:fs/promises";
+import { chmod, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { runLocalAdmin } from "../dist/cli/local-admin.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
@@ -335,27 +336,39 @@ test("private source setup persists a redacted and disabled draft, with no netwo
   await reopened.release();
 });
 
-test("source setup rejects an invalid approval file before mounting any route", async (t) => {
+test("source setup diagnoses approval file failures before mounting any route", async (t) => {
   const f = await localPreviewFixture(t);
-  const out = [],
-    err = [];
-  const path = "/tmp/fixture-approval-name-do-not-leak.json";
-  const code = await runLocalAdmin(
-    ["source-setup-serve"],
-    {
-      ...f.env,
-      ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: path,
-    },
-    {
-      isTerminal: true,
-      isInputTerminal: true,
-      stdout: (line) => out.push(line),
-      stderr: (line) => err.push(line),
-    },
-  );
-  assert.equal(code, 1);
-  assert.deepEqual(out, []);
-  assert.equal(err.join("").includes(path), false);
+  const marker = "approval-details-must-not-leak";
+  const nonexistent = join(dirname(f.file), marker + "-missing");
+  const unreadable = join(dirname(f.file), marker + "-permissions.json");
+  const invalid = join(dirname(f.file), marker + "-invalid.json");
+  await writeFile(unreadable, "{}", { mode: 0o644 });
+  await writeFile(invalid, JSON.stringify({ secret: marker }), { mode: 0o600 });
+  for (const [file, message] of [
+    [marker, /^Private source approval path is invalid/u],
+    [nonexistent, /^Private source approval file is missing/u],
+    [unreadable, /^Private source approval file is unreadable or not private/u],
+    [invalid, /^Private source approval file is invalid/u],
+  ]) {
+    const out = [];
+    const err = [];
+    const code = await runLocalAdmin(
+      ["source-setup-serve"],
+      { ...f.env, ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: file },
+      {
+        isTerminal: true,
+        isInputTerminal: true,
+        stdout: (line) => out.push(line),
+        stderr: (line) => err.push(line),
+      },
+    );
+    assert.equal(code, 1);
+    assert.deepEqual(out, []);
+    assert.equal(err.length, 1);
+    assert.match(err[0], message);
+    assert.equal(err[0].includes(marker), false);
+    assert.equal(err[0].includes(f.file), false);
+  }
   const lease = await acquireStartupDatabase(f.file);
   assert.equal(lease.status, "verified");
   await lease.release();

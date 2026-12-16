@@ -5,7 +5,10 @@ import { createServer } from "node:http";
 import { acquireStartupDatabase } from "@arrpilot/database";
 import { readWebSessionDigest } from "@arrpilot/security";
 import { createPrivateArrDraftInspection } from "../application/private-arr-draft-inspection.js";
-import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
+import {
+  PrivateArrApprovalFileError,
+  readPrivateArrApprovalFile,
+} from "../infrastructure/private-arr-approval-file.js";
 import { createPrivateWebLogin } from "../application/private-web-login.js";
 import { resolveWebSession } from "../application/resolve-web-session.js";
 import { loadExternalSecretEnvelope } from "../infrastructure/external-encryption-key.js";
@@ -181,7 +184,21 @@ export async function runLocalPreviewServe(
     } finally {
       await lease.release();
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof PrivateArrApprovalFileError) {
+      const message = {
+        "invalid-path":
+          "Private source approval path is invalid. Configure a local absolute path.",
+        missing:
+          "Private source approval file is missing. Verify the read-only mount.",
+        unreadable:
+          "Private source approval file is unreadable or not private. Verify its type, ownership and permissions.",
+        invalid:
+          "Private source approval file is invalid. Verify its format and complete the required fields.",
+      }[error.reason];
+      io.stderr(message + "\n");
+      return 1;
+    }
     io.stderr(
       "Unable to run the private preview. Verify the packaged interface, local database and encryption key.\n",
     );

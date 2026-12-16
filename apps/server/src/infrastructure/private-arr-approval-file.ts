@@ -18,8 +18,16 @@ const document = z.strictObject({
   sources: z.array(entry).min(1).max(16),
 });
 
+type ApprovalFileReason = "invalid-path" | "missing" | "unreadable" | "invalid";
+
+export class PrivateArrApprovalFileError extends Error {
+  constructor(readonly reason: ApprovalFileReason) {
+    super("Private source approval could not be read");
+  }
+}
+
 function invalid() {
-  return new Error("Private source approval could not be read");
+  return new PrivateArrApprovalFileError("invalid");
 }
 
 /** The local operator supplies this file separately from browser draft data.
@@ -52,22 +60,21 @@ export async function readPrivateArrApprovalFile(path: string) {
     path.startsWith("//") ||
     path.startsWith("\\\\")
   )
-    throw invalid();
+    throw new PrivateArrApprovalFileError("invalid-path");
   try {
     const file = await open(
       path,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    ).catch((error: unknown) => {
+      const missing =
+        error instanceof Error && "code" in error && error.code === "ENOENT";
+      throw new PrivateArrApprovalFileError(missing ? "missing" : "unreadable");
+    });
     try {
       const info = await file.stat();
-      if (
-        !info.isFile() ||
-        info.nlink !== 1 ||
-        (info.mode & 0o077) !== 0 ||
-        info.size < 1 ||
-        info.size > maxBytes
-      )
-        throw invalid();
+      if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0)
+        throw new PrivateArrApprovalFileError("unreadable");
+      if (info.size < 1 || info.size > maxBytes) throw invalid();
       const bytes = Buffer.alloc(info.size + 1);
       try {
         let offset = 0;
@@ -82,18 +89,23 @@ export async function readPrivateArrApprovalFile(path: string) {
           offset += bytesRead;
         }
         if (offset !== info.size) throw invalid();
-        const json = new TextDecoder("utf-8", { fatal: true }).decode(
-          bytes.subarray(0, offset),
-        );
-        return parsePrivateArrApproval(JSON.parse(json));
+        try {
+          const json = new TextDecoder("utf-8", { fatal: true }).decode(
+            bytes.subarray(0, offset),
+          );
+          return parsePrivateArrApproval(JSON.parse(json));
+        } catch {
+          throw invalid();
+        }
       } finally {
         bytes.fill(0);
       }
     } finally {
       await file.close();
     }
-  } catch {
+  } catch (error) {
     // Don't expose the operator's path, pins or key fingerprints.
-    throw invalid();
+    if (error instanceof PrivateArrApprovalFileError) throw error;
+    throw new PrivateArrApprovalFileError("unreadable");
   }
 }

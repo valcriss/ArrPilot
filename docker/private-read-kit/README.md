@@ -113,6 +113,12 @@ private_web \
   --env ARRPILOT_PRIVATE_ARR_APPROVAL_FILE=/run/arrpilot-approvals.json
 ```
 
+Si le démarrage refuse le fichier d’approbation, le terminal indique
+s’il manque, si son chemin est invalide, s’il est illisible ou non privé,
+ou si son contenu est invalide. Vérifie le montage, le mode 0600 et les
+champs à compléter selon le message. ArrPilot ne démarre pas la page
+dans ces cas et n’affiche ni le chemin ni le contenu du fichier.
+
 Si tes sources utilisent une autorité de test, ajoute deux options au
 même appel : le montage du certificat **public** de cette autorité en
 lecture seule et `--env NODE_EXTRA_CA_CERTS=/chemin/dans/le/conteneur.pem`.
