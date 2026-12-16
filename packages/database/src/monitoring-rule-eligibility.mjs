@@ -22,21 +22,49 @@ function readIntent(file, ruleId) {
       )
       .get(ruleId);
     if (!row) return null;
-    const condition = db
-      .prepare(
-        "SELECT mode FROM monitoring_rule_episode_conditions WHERE rule_id = ?",
-      )
-      .get(ruleId);
-    if (!condition) return row;
-    const positions = db
-      .prepare(
-        "SELECT season, episode FROM monitoring_rule_episode_positions WHERE rule_id = ? ORDER BY ordinal LIMIT 21",
-      )
-      .all(ruleId);
-    return { ...row, condition: { ...condition, positions } };
+    const condition = readStoredMonitoringCondition(db, ruleId, row.kind);
+    return condition ? { ...row, condition } : row;
   } finally {
     db.close();
   }
+}
+
+/** Reads only the saved shape within the caller's authorized SQLite snapshot. */
+export function readStoredMonitoringCondition(db, ruleId, kind) {
+  const condition = db
+    .prepare(
+      "SELECT mode FROM monitoring_rule_episode_conditions WHERE rule_id = ?",
+    )
+    .get(ruleId);
+  if (!condition) return undefined;
+  if (
+    kind !== "sonarr" ||
+    !["files-present", "profile-cutoff"].includes(condition.mode)
+  )
+    return { state: "unavailable" };
+  const rows = db
+    .prepare(
+      "SELECT season, episode FROM monitoring_rule_episode_positions WHERE rule_id = ? ORDER BY ordinal LIMIT 21",
+    )
+    .all(ruleId);
+  const positions = rows.map(({ season, episode }) => ({ season, episode }));
+  if (
+    positions.length < 1 ||
+    positions.length > 20 ||
+    positions.some(
+      ({ season, episode }) =>
+        !Number.isInteger(season) ||
+        season < 0 ||
+        season > 9999 ||
+        !Number.isInteger(episode) ||
+        episode < 1 ||
+        episode > 9999,
+    ) ||
+    new Set(positions.map(({ season, episode }) => `${season}:${episode}`))
+      .size !== positions.length
+  )
+    return { state: "unavailable" };
+  return { state: "recorded", mode: condition.mode, positions };
 }
 
 function localDecision(row, nowMs) {
@@ -52,14 +80,7 @@ function localDecision(row, nowMs) {
     return "write-access-not-recorded";
   if (row.is_enabled !== 1 || !["sonarr", "radarr"].includes(row.kind))
     return "source-unavailable";
-  if (
-    row.condition &&
-    (row.kind !== "sonarr" ||
-      !["files-present", "profile-cutoff"].includes(row.condition.mode) ||
-      row.condition.positions.length < 1 ||
-      row.condition.positions.length > 20)
-  )
-    return "condition-invalid";
+  if (row.condition?.state === "unavailable") return "condition-invalid";
   return null;
 }
 

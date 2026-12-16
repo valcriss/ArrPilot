@@ -10,6 +10,14 @@ type PrivateMonitoringSuspension = {
   externalState: "not-checked";
 };
 
+type PrivateMonitoringCondition =
+  | { state: "unavailable" }
+  | {
+      state: "recorded";
+      mode: "files-present" | "profile-cutoff";
+      positions: { season: number; episode: number }[];
+    };
+
 import type { Buffer } from "node:buffer";
 import type {
   createSecretEnvelope,
@@ -190,7 +198,9 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         | { state: "not-visible" }
         | { state: "unavailable" }
-        | PrivateMonitoringSuspension
+        | (PrivateMonitoringSuspension & {
+            condition?: PrivateMonitoringCondition;
+          })
       >;
       /** Bounded source-specific inventory using the same redacted snapshot. */
       readonly listPrivateMonitoringRules: (

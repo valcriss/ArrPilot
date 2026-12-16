@@ -213,7 +213,7 @@ export function createLocalMcpOAuthCatalogue(options: {
           "review_local_suspended_monitoring_rule",
           {
             description:
-              "Explain the local suspension of one exact fictional rule for its owner. No external verification, changes, or permission to resume.",
+              "Explain a fictional rule’s suspension and saved condition for its owner. No external verification, changes, or permission to resume.",
             inputSchema: privateMcpMonitoringReviewInput,
             outputSchema: privateMonitoringReviewOutput,
             annotations: {

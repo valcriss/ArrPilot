@@ -1076,6 +1076,29 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.equal(initialPage.state, "listed");
   assert.equal(initialPage.rules.length, 20);
   assert.deepEqual(initialPage.rules[0], { ruleId, ...datedLocalRule });
+  f.withDb((db) => {
+    db.prepare(
+      "INSERT INTO monitoring_rule_episode_conditions VALUES (?, 'files-present')",
+    ).run(ruleId);
+    db.prepare(
+      "INSERT INTO monitoring_rule_episode_positions VALUES (?, 1, 0, 2), (?, 2, 1, 7)",
+    ).run(ruleId, ruleId);
+  });
+  const expectedConditionReview = {
+    ...datedLocalRule,
+    condition: {
+      state: "recorded",
+      mode: "files-present",
+      positions: [
+        { season: 0, episode: 2 },
+        { season: 1, episode: 7 },
+      ],
+    },
+  };
+  assert.deepEqual(await reviewWeb(ruleId), expectedConditionReview);
+  assert.deepEqual(await reviewMcp(ruleId), expectedConditionReview);
+  assert.deepEqual(await listWeb(), initialPage);
+
   assert.equal(
     initialPage.rules.some((row) => row.ruleId === otherRuleId),
     false,
