@@ -213,8 +213,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
       year: 2026,
       profile: { id: 5, name: "Profil local" },
       folder: { id: 8, path: "/test-series" },
-      selection: "all",
-      seasons: [3],
+      selection: "exact",
+      seasons: [0, 3],
       futureSeasons: false,
       monitored: true,
       initialSearch: false,
@@ -268,8 +268,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
       }
       if (body.kind === "seriesBatchRehearsal") {
         expect(
-          body.input.items.map(({ selection }) => selection.selected.id),
-        ).toEqual([912]);
+          body.input.items.map(({ selection }) => [
+            selection.selected.id,
+            selection.intent.seasons,
+          ]),
+        ).toEqual([[912, { mode: "exact", numbers: [3, 0] }]]);
         if (body.input.stage === "review") {
           await route.fulfill({
             json: {
@@ -317,8 +320,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
       if (body.kind === "seriesRehearsal") {
         expect(body.input.selection.selected).toEqual(testTitle);
         expect(body.input.selection.intent.seasons).toEqual({
-          mode: "all",
-          includeSpecials: false,
+          mode: "exact",
+          numbers: [3, 0],
         });
         if (body.input.stage === "review") {
           await route.fulfill({
@@ -714,7 +717,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                   intent: {
                     kind: "sonarr",
                     state: "described",
-                    numbers: [3],
+                    numbers: [0, 3],
                     futureSeasons: false,
                     intent: {
                       mode: "manual-later",
@@ -769,7 +772,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
         expect(body.input.intent).toMatchObject({
           kind: "sonarr",
           mode: "manual-later",
-          seasons: { mode: "all", includeSpecials: false },
+          seasons: { mode: "exact", numbers: [3, 0] },
         });
         await route.fulfill({
           json: {
@@ -780,7 +783,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
             intent: {
               state: "described",
               kind: "sonarr",
-              numbers: [3],
+              numbers: [0, 3],
               futureSeasons: false,
               intent: {
                 mode: "manual-later",
@@ -1113,7 +1116,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .selectOption("manual-later");
     await discovery
       .getByRole("combobox", { name: "Saisons à inclure" })
-      .selectOption("all");
+      .selectOption("exact");
+    await discovery
+      .getByRole("textbox", {
+        name: "Numéros de saisons, séparés par des virgules",
+      })
+      .fill("3, 0");
     await discovery
       .getByRole("button", { name: "Prévisualiser ce titre" })
       .click();
@@ -1132,7 +1140,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByRole("button", { name: "Vérifier l’inscription en recette" })
       .click();
     await expect(
-      discovery.getByText(/Toutes les saisons observées : 3/u),
+      discovery.getByText(/Saisons précises observées : 0, 3/u),
     ).toBeVisible();
     const recordSeries = discovery.getByRole("button", {
       name: "Inscrire la série en recette",
@@ -1155,7 +1163,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(
       seriesCatalogue.getByText(
-        /Les Balises.*Profil local.*\/test-series.*observées : 3/u,
+        /Les Balises.*Profil local.*\/test-series.*observées : 0, 3/u,
       ),
     ).toBeVisible();
     await seriesCatalogue
