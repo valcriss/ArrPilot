@@ -14,6 +14,11 @@ import {
   fixtureDestinationChoiceSchema,
   fixtureDestinationPreviewSchema,
 } from "./fixture-destination-preview.js";
+import {
+  assessFixtureAdditionIntent,
+  fixtureAdditionIntentChoice,
+  fixtureAdditionIntentResult,
+} from "./fixture-addition-intent.js";
 import { fixtureTitleSessionDetailInput } from "./fixture-title-search-sessions.js";
 
 const identity = fixtureTitleSessionDetailInput.pick({
@@ -30,8 +35,13 @@ export const fixtureTitleDestinationInput = fixtureTitleSessionDetailInput
   .extend({
     target,
     choice: choiceSchema.optional(),
+    intent: fixtureAdditionIntentChoice.optional(),
   })
-  .refine(({ target, source }) => target !== source, "Choose another source");
+  .refine(({ target, source }) => target !== source, "Choose another source")
+  .refine(
+    ({ intent, kind }) => intent === undefined || intent.kind === kind,
+    "Use an intent for the selected service",
+  );
 
 const bound = identity.extend({ target, mode: z.literal("preview-only") });
 export const fixtureTitleDestinationResult = z.discriminatedUnion("state", [
@@ -56,6 +66,7 @@ export const fixtureTitleDestinationResult = z.discriminatedUnion("state", [
   bound.extend({
     state: z.literal("preview"),
     destination: fixtureDestinationPreviewSchema,
+    intent: fixtureAdditionIntentResult.optional(),
   }),
 ]);
 
@@ -78,10 +89,11 @@ export function createFixtureTitleDestination() {
     currentRevision: () => Promise<string | null>,
     observe: () => Promise<Evidence | null>,
   ): Promise<Output | null> => {
-    const { source, kind, target, selected, choice, searchId } = data;
+    const { source, kind, target, selected, choice, searchId, intent } = data;
     const origin = { source, kind };
     if (
       source === target ||
+      (intent !== undefined && intent.kind !== kind) ||
       selected.service !== (kind === "sonarr" ? "tvdb" : "tmdb")
     )
       return null;
@@ -97,6 +109,7 @@ export function createFixtureTitleDestination() {
           selected.id,
           target,
           revision,
+          intent ?? null,
         ]),
       )
       .digest("base64url");
@@ -156,6 +169,22 @@ export function createFixtureTitleDestination() {
       folder: choice.folder,
     });
     if (preview === null) return { ...origin, state: "unavailable" };
-    return { ...mode, state: "preview", destination: preview };
+    const scopePreview =
+      intent === undefined
+        ? null
+        : preview.state !== "confirmed"
+          ? { kind, state: "destination-unconfirmed" as const }
+          : assessFixtureAdditionIntent(
+              intent,
+              selected.seasons === null
+                ? { observation: "unavailable", seasons: null }
+                : { observation: "observed", seasons: selected.seasons },
+            );
+    return {
+      ...mode,
+      state: "preview",
+      destination: preview,
+      ...(scopePreview ? { intent: scopePreview } : {}),
+    };
   };
 }

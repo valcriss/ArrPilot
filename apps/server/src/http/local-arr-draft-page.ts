@@ -1938,11 +1938,16 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
     }
     async function prepare(draft) {
       if (!active() || selection.disabled) return;
+      const requestedIntent = intent?.choice();
+      if (requestedIntent === null) {
+        preparation.textContent = intent.invalid;
+        return;
+      }
       const requestVersion = ++version;
       const current = () => active() && version === requestVersion;
       applyBusy(true);
       preparation.textContent = copy.loading;
-      const anchor = { ...input, target: draft.id };
+      const anchor = { ...input, target: draft.id, ...(requestedIntent ? { intent: requestedIntent } : {}) };
       try {
         const response = await request("titleDestination", anchor);
         if (!current()) return;
@@ -2010,9 +2015,12 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
             if (!checked.ok) throw new Error();
             const result = await checked.json();
             if (!current()) return;
-            status.textContent = result.state === "preview"
-              ? result.destination.state === "confirmed" ? cat.destinationReady : cat.destinationChanged
-              : destinationMessage(result);
+            if (result.state !== "preview") {
+            status.textContent = destinationMessage(result);
+            return;
+          }
+          status.textContent = (result.destination.state === "confirmed" ? cat.destinationReady : cat.destinationChanged) +
+            (requestedIntent && result.intent ? " " + intent.describe(result.intent) : "");
           } catch {
             if (current()) status.textContent = cat.unavailable;
           } finally {

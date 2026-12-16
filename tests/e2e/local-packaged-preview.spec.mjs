@@ -356,6 +356,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
         const folder = { id: 32, path: "/autre-instance-test" };
         expect(body.input.target).toBe(secondSonarr);
         expect(body.input.selected).toEqual(testTitle);
+        expect(body.input.intent).toEqual({
+          kind: "sonarr",
+          mode: "manual-later",
+          seasons: { mode: "exact", numbers: [3, 0] },
+          futureSeasons: false,
+        });
         expect(body.input.searchId).toBe(
           "487b5e3a-8747-48aa-9ca4-c90cb1d5edbd",
         );
@@ -389,6 +395,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
             json: {
               ...identity,
               state: "preview",
+              intent: {
+                state: "described",
+                kind: "sonarr",
+                numbers: [0, 3],
+                futureSeasons: false,
+                intent: {
+                  mode: "manual-later",
+                  monitored: true,
+                  initialSearch: false,
+                },
+              },
               destination: {
                 source: secondSonarr,
                 kind: "sonarr",
@@ -1041,6 +1058,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await discovery
       .getByRole("combobox", { name: "Titre de test trouvé" })
       .selectOption({ label: "Les Balises (2026) · TVDB 912" });
+    await discovery
+      .getByRole("combobox", { name: "Mode de surveillance (facultatif)" })
+      .selectOption("manual-later");
+    await discovery
+      .getByRole("combobox", { name: "Saisons à inclure" })
+      .selectOption("exact");
+    await discovery
+      .getByRole("textbox", {
+        name: "Numéros de saisons, séparés par des virgules",
+      })
+      .fill("3, 0");
     await detailAgain.click();
     const sheet = discovery.getByRole("region", { name: "Fiche de test" });
     await expect(sheet.getByText("The Beacons")).toBeVisible();
@@ -1094,7 +1122,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await checkDestination.click();
     await expect(
       preparation.getByText(
-        "Profil et dossier confirmés. Rien n’a été ajouté.",
+        /Profil et dossier confirmés.*Saisons retenues : S00, S03\./u,
       ),
     ).toBeVisible();
     await discovery.getByRole("button", { name: "Page suivante" }).click();

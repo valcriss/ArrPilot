@@ -117,6 +117,47 @@ describe("prepare an explicitly chosen fixture destination", () => {
     });
   });
 
+  it("binds the season intent to the target review and does not resolve an unknown season", async () => {
+    const read = createFixtureTitleDestination();
+    const observe = vi.fn(async () => evidence);
+    const exact: NonNullable<Selection["intent"]> = {
+      kind: "sonarr",
+      mode: "manual-later",
+      seasons: { mode: "exact", numbers: [2, 0] },
+      futureSeasons: false,
+    };
+    expect(
+      fixtureTitleDestinationInput.safeParse({
+        ...input,
+        intent: { kind: "radarr", mode: "manual-later" },
+      }).success,
+    ).toBe(false);
+    const selected = { ...input, intent: exact };
+    const refs = await read("web", selected, revision, observe);
+    if (refs?.state !== "references") throw new Error("Missing observation");
+    const choice = { proof: refs.proof, profile, folder };
+    observe.mockClear();
+    expect(await read("web", { ...input, choice }, revision, observe)).toEqual({
+      ...origin,
+      state: "target-changed",
+    });
+    expect(observe).not.toHaveBeenCalled();
+    const result = await read(
+      "web",
+      { ...selected, choice },
+      revision,
+      observe,
+    );
+    expect(fixtureTitleDestinationResult.safeParse(result).success).toBe(true);
+    expect(result).toMatchObject({
+      state: "preview",
+      intent: { kind: "sonarr", state: "scope-unresolved" },
+    });
+    expect(result && "intent" in result && result.intent).not.toHaveProperty(
+      "numbers",
+    );
+  });
+
   it("rejects replay across target, search, client, identity or revision before reading", async () => {
     const read = createFixtureTitleDestination();
     const observed = vi.fn(async () => evidence);
