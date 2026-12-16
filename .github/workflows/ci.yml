@@ -136,6 +136,8 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Verify offline delivery of the native private image pair
+        run: bash tests/docker/private-image-transfer-smoke.sh "linux/${{ matrix.arch }}"
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
       - name: Verify the root installation Compose in isolation
