@@ -19,6 +19,7 @@ import {
   rehearseLocalMonitoringRule,
   reviewLocalMonitoringRule,
 } from "../src/local-monitoring-rule-review.mjs";
+import { rehearseLocalMonitoringWithReceipt } from "../src/local-monitoring-receipts.mjs";
 import { inspectLocalRecoveryPlan } from "../src/local-recovery-plan.mjs";
 import { inspectLocalRecoveryTarget } from "../src/local-recovery-target.mjs";
 import { inspectLocalRecoveryCoverage } from "../src/local-recovery-coverage.mjs";
@@ -43,6 +44,8 @@ import { deployPinnedPrismaMigrations } from "../src/pinned-prisma-deploy.mjs";
 // A maintenance-only command for local test volumes. No inherited path,
 // configuration value or network location can redirect either side.
 const database = "/var/lib/arrpilot/data/arrpilot.sqlite";
+const monitoringJournal =
+  "/var/lib/arrpilot-monitoring-receipts/data/monitoring.sqlite";
 const archiveDirectory = "/var/lib/arrpilot-archive/data";
 const archive = archiveDirectory + "/recovery.arrpilot";
 const upgradeSnapshot = archiveDirectory + "/pre-upgrade.sqlite";
@@ -87,7 +90,12 @@ const verifyRollback =
   args[0] === "--verify-rollback" &&
   /^\d{14}_[a-z0-9_]{1,80}$/.test(args[1]);
 const acceptsEpisodeHypotheses =
-  mode === "rehearse-monitoring-rule" && args.length >= 3 && args.length <= 23;
+  (mode === "rehearse-monitoring-rule" &&
+    args.length >= 3 &&
+    args.length <= 23) ||
+  (mode === "rehearse-monitoring-receipt" &&
+    args.length >= 4 &&
+    args.length <= 24);
 const arity = new Map([
   ["upgrade-readiness", 0],
   ["review-monitoring-rule", 1],
@@ -150,6 +158,21 @@ async function run() {
         args.slice(3),
       );
       if (report.state === "not-found") process.exitCode = 4;
+      return JSON.stringify(report);
+    }
+
+    case "rehearse-monitoring-receipt": {
+      const report = await rehearseLocalMonitoringWithReceipt({
+        database,
+        journal: monitoringJournal,
+        requestId: args[0],
+        ruleId: args[1],
+        scenarioAt: args[2],
+        assumedState: args[3],
+        assumedEpisodes: args.slice(4),
+      });
+      if (!["recorded", "recovered"].includes(report.status))
+        process.exitCode = 4;
       return JSON.stringify(report);
     }
 
@@ -381,7 +404,7 @@ if (
   !acceptsEpisodeHypotheses
 ) {
   console.error(
-    "Expected review-monitoring-rule <rule ID>, rehearse-monitoring-rule <rule ID> <UTC instant> <monitored|unmonitored|unknown> [<season>:<episode>=<hypothesis> ...], upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, daily-backup-rehearsal <UTC instant> <IANA timezone>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
+    "Expected review-monitoring-rule <rule ID>, rehearse-monitoring-rule <rule ID> <UTC instant> <monitored|unmonitored|unknown> [<season>:<episode>=<hypothesis> ...], rehearse-monitoring-receipt <request ID> <rule ID> <UTC instant> <monitored|unmonitored|unknown> [<season>:<episode>=<hypothesis> ...], upgrade-readiness, plan-upgrade-space, rehearse-upgrade [--verify-rollback <last migration>], verify-upgrade-snapshot, backup, verify, restore, backup-dated, verify-dated <archive ID>, export-dated <archive ID>, preflight-dated <archive ID>, preview-dated <archive ID>, restore-dated <archive ID>, backup-encrypted, export-encrypted <archive ID>, preflight-encrypted <archive ID>, preview-encrypted <archive ID>, doctor-encrypted <archive ID>, backup-coverage <UTC instant> <IANA timezone>, check-recovery-target, plan-recovery <archive ID> <trusted SHA-256>, restore-encrypted <archive ID>, daily-backup-rehearsal <UTC instant> <IANA timezone>, or retention-preview <UTC instant> <IANA timezone> [--verify-encrypted] [--keep daily/weekly/monthly] on local test volumes.",
   );
   process.exitCode = 2;
 } else {
