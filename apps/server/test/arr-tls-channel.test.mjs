@@ -1807,7 +1807,14 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   );
   assert.equal(lookupCount, lookupBeforeRevocation);
   grant(draft.id);
-  fixtureMetadata = [{ title: "Les Balises", tvdbId: 912, year: 2026 }];
+  fixtureMetadata = [
+    {
+      title: "Les Balises",
+      tvdbId: 912,
+      year: 2026,
+      seasons: [{ seasonNumber: 0 }, { seasonNumber: 3 }],
+    },
+  ];
   rows = [{ ...media[0], tvdbId: 912, statistics: { episodeFileCount: 2 } }];
   thirdReply = [];
   movies = [{ ...film, tmdbId: 913, hasFile: false }];
@@ -1910,6 +1917,12 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     selected: presence.selected,
     searchId: presence.searchId,
     target: third.id,
+    intent: {
+      kind: "sonarr",
+      mode: "manual-later",
+      seasons: { mode: "exact", numbers: [0, 3] },
+      futureSeasons: false,
+    },
   };
   const mcpDestination = { ...destination, searchId: mcpTitle.searchId };
   const starting = hits.length;
@@ -1940,6 +1953,8 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     choice: explicit,
   });
   assert.equal(webReady.destination.state, "confirmed");
+  assert.equal(webReady.intent.state, "described");
+  assert.deepEqual(webReady.intent.numbers, [0, 3]);
   assert.deepEqual(
     (
       await call(comparisonClient, destinationTool, {
@@ -1950,6 +1965,17 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
     webReady,
   );
   const noSourceRead = hits.length;
+  const changedIntent = {
+    ...destination,
+    intent: { ...destination.intent, seasons: { mode: "exact", numbers: [3] } },
+  };
+  assert.deepEqual(
+    await readReview("titleDestination", {
+      ...changedIntent,
+      choice: explicit,
+    }),
+    { ...privateSource, state: "target-changed" },
+  );
   assert.deepEqual(
     (
       await call(comparisonClient, destinationTool, {
@@ -1976,6 +2002,10 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   });
   assert.equal(updated.destination.profile.state, "changed");
   assert.equal(updated.destination.folder.state, "confirmed");
+  assert.deepEqual(updated.intent, {
+    kind: "sonarr",
+    state: "destination-unconfirmed",
+  });
   thirdReply = [{ id: 76, tvdbId: 912 }];
   const beforeDuplicate = hits.length;
   const blocked = await readReview("titleDestination", {
