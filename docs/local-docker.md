@@ -687,6 +687,20 @@ d'activation de source ou d'ouverture vers un client distant.
 La recette se rejoue après le build avec
 `pnpm --filter @arrpilot/server test:arr-tls`.
 
+Le job mixte **Arr compatibility** exerce aussi le mode Web empaqueté avec
+les deux binaires natifs sur deux brouillons préconfigurés pour le test.
+Seul l'espace réseau jetable de la CI possède l'adresse privée de test,
+sur sa boucle locale. Il n'a aucune interface externe. Le navigateur
+n'est pas nécessaire pour cette vérification HTTP : le test fait une vraie
+connexion à deux facteurs, demande les deux catalogues sur des clés et
+canaux TLS distincts, puis vérifie que Radarr reste lisible quand Sonarr
+s'arrête. Le relais de test ne relaie que les deux GET natifs attendus par
+source. Aucun secret utilisateur, téléchargement ni écriture Arr.
+
+Ce contrôle ne publie pas d'image ni de route MCP, et ne change pas le
+Compose hors ligne. Il ne valide pas encore l'installation locale dédiée
+qui permettra d'ouvrir l'interface et de configurer ses propres sources.
+
 La même approbation permet de lire les profils et dossiers racines du
 brouillon avant un aperçu d’ajout. Sélectionne un titre fictif par année
 et identifiant, puis le profil, le dossier et, pour une série, les saisons

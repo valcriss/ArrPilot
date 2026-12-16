@@ -16,7 +16,10 @@ import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
 
 const address = "127.0.0.1";
 
-export async function makeFixtureCertificate(identity) {
+export async function makeFixtureCertificate(
+  identity,
+  caName = "ArrPilot fixture CA",
+) {
   const dir = await mkdtemp(join(tmpdir(), "arrpilot-tls-fixture-"));
   try {
     await writeFile(
@@ -45,7 +48,7 @@ export async function makeFixtureCertificate(identity) {
       "-days",
       "1",
       "-subj",
-      "/CN=ArrPilot fixture CA",
+      "/CN=" + caName,
       "-addext",
       "basicConstraints=critical,CA:TRUE",
       "-addext",

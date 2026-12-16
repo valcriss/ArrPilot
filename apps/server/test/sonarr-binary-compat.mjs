@@ -29,6 +29,7 @@ import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { startNativeReleaseFeedFixture } from "./native-release-feed-fixture.mjs";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
+import { assertPackagedNativeRead } from "./packaged-native-read-proof.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 import {
   checkArrReferenceLists,
@@ -941,6 +942,13 @@ if (kind === "mixed") {
   assert.equal(peerVersion, pinned.radarr);
   await runMixed(binary, version, peerBinary, peerVersion);
   await runMixed(binary, version, peerBinary, peerVersion, true);
+  if (process.env.ARRPILOT_CHECK_PACKAGED_NATIVE === "1") {
+    await withVendor("sonarr", binary, version, (sonarr) =>
+      withVendor("radarr", peerBinary, peerVersion, (radarr) =>
+        assertPackagedNativeRead(sonarr, radarr),
+      ),
+    );
+  }
 } else {
   assert.ok(binary && (kind === "sonarr" || kind === "radarr"));
   assert.equal(version, pinned[kind]);
