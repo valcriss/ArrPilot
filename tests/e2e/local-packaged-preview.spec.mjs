@@ -162,12 +162,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       page.getByText("Radarr de recette", { exact: false }),
     ).toBeVisible();
-    const seriesRow = page
-      .getByRole("listitem")
-      .filter({ hasText: "Sonarr de recette" });
-    const movieRow = page
-      .getByRole("listitem")
-      .filter({ hasText: "Radarr de recette" });
+    const draftRows = page.locator("#draft-rows > li");
+    const seriesRow = draftRows.filter({ hasText: "Sonarr de recette" });
+    const movieRow = draftRows.filter({ hasText: "Radarr de recette" });
     await page.route("**/api/v1/demo/instance-drafts", async (route) => {
       const response = await route.fetch();
       const state = await response.json();
@@ -178,6 +175,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     });
     let calls = 0;
     let groupRead = false;
+    let groupMode = "partial";
     const groupDrafts = [];
     let sonarrId;
     await page.route("**/instance-drafts/private-read", async (route) => {
@@ -187,10 +185,60 @@ test("the private setup saves disabled drafts after two factors and never reveal
       const { draftId } = route.request().postDataJSON();
       if (groupRead) {
         groupDrafts.push(draftId);
+        if (groupMode === "session" && draftId === sonarrId) {
+          await route.fulfill({ status: 401 });
+          return;
+        }
+        if (groupMode === "unavailable") {
+          await route.fulfill({ json: { state: "unavailable" } });
+          return;
+        }
+        if (groupMode === "empty") {
+          await route.fulfill({
+            json:
+              draftId === sonarrId
+                ? {
+                    state: "available",
+                    kind: "sonarr",
+                    library: { series: [] },
+                  }
+                : {
+                    state: "available",
+                    kind: "radarr",
+                    library: { movies: [] },
+                  },
+          });
+          return;
+        }
         await route.fulfill({
           json:
             draftId === sonarrId
-              ? { state: "not-approved" }
+              ? groupMode === "partial"
+                ? { state: "not-approved" }
+                : {
+                    state: "available",
+                    kind: "sonarr",
+                    library: {
+                      series: [
+                        {
+                          title: "Film du lot",
+                          year: 2026,
+                          monitored: false,
+                          reportedEpisodeFiles: 3,
+                        },
+                        {
+                          title: "La série du lot",
+                          year: 2025,
+                          monitored: true,
+                        },
+                        ...Array.from({ length: 20 }, (_, i) => ({
+                          title: "ZZ Série du lot " + i,
+                          year: 2026,
+                          monitored: false,
+                        })),
+                      ],
+                    },
+                  }
               : {
                   state: "available",
                   kind: "radarr",
@@ -365,6 +413,97 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(new Set(groupDrafts).size).toBe(2);
     expect(groupDrafts).toContain(sonarrId);
     expect(calls).toBe(4);
+    const combined = groupRegion.getByRole("region", {
+      name: "Bibliothèque des sources sélectionnées",
+    });
+    const breakdown = groupRegion.getByRole("list", {
+      name: "État des deux sources sélectionnées",
+    });
+    await expect(
+      groupRegion.getByText("Résultat partiel", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      breakdown.getByText(/Sonarr de recette.*Aucune approbation/u),
+    ).toBeVisible();
+    await expect(
+      breakdown.getByText(/Radarr de recette.*2 résultat/u),
+    ).toBeVisible();
+    await expect(combined.getByText("Film du lot (2026)")).toBeVisible();
+    await expect(
+      combined.getByText(/Film · .*Radarr de recette/u).first(),
+    ).toBeVisible();
+
+    await movieRow.getByRole("checkbox").uncheck();
+    await expect(combined).toHaveCount(0);
+    await expect(breakdown.getByRole("listitem")).toHaveCount(0);
+    await movieRow.getByRole("checkbox").check();
+    expect(calls).toBe(4);
+    groupMode = "complete";
+    await readBoth.click();
+    await expect(
+      groupRegion.getByText("Lecture terminée. Deux sources consultées."),
+    ).toBeVisible();
+    await expect(
+      combined.getByText("Titres 1 à 20 sur 24 · Page 1 sur 2."),
+    ).toBeVisible();
+    await combined.getByRole("button", { name: "Page suivante" }).click();
+    await expect(
+      combined.getByText("Titres 21 à 24 sur 24 · Page 2 sur 2."),
+    ).toBeVisible();
+    const searchCombined = combined.getByRole("searchbox", {
+      name: "Filtrer les titres lus",
+    });
+    const sourceFilter = combined.getByRole("combobox", {
+      name: "Source des titres lus",
+    });
+    await searchCombined.fill("film du lot");
+    await expect(combined.getByText("Film du lot (2026)")).toHaveCount(2);
+    await sourceFilter.selectOption({
+      label: await sourceFilter
+        .locator("option")
+        .filter({ hasText: "Sonarr de recette" })
+        .textContent(),
+    });
+    await expect(combined.getByText("Film du lot (2026)")).toHaveCount(1);
+    await expect(
+      combined.getByText(
+        "Non suivi · 3 fichiers d’épisodes signalés par Sonarr",
+      ),
+    ).toBeVisible();
+    await expect(
+      combined.getByText(/Série · .*Sonarr de recette/u),
+    ).toBeVisible();
+    expect(calls).toBe(6);
+
+    groupMode = "empty";
+    await readBoth.click();
+    await expect(
+      groupRegion.getByText("Les deux bibliothèques sont vides.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(combined).toHaveCount(0);
+    expect(calls).toBe(8);
+
+    groupMode = "unavailable";
+    await readBoth.click();
+    await expect(
+      groupRegion.getByText("Aucune source n’a pu être lue.", { exact: false }),
+    ).toBeVisible();
+    await expect(combined).toHaveCount(0);
+    expect(calls).toBe(10);
+
+    groupMode = "session";
+    await readBoth.click();
+    await expect(
+      groupRegion.getByText("Session non vérifiée.", { exact: false }),
+    ).toBeVisible();
+    await expect(combined).toHaveCount(0);
+    await expect(movieRow.getByText("Film du lot (2026)")).toHaveCount(0);
+    await expect(breakdown.getByRole("listitem")).toHaveCount(0);
+    await expect(readBoth).toBeDisabled();
+    await expect(readSource).toBeDisabled();
+    expect(calls).toBe(12);
 
     await page.unroute("**/api/v1/demo/instance-drafts");
     await page.unroute("**/instance-drafts/private-read");

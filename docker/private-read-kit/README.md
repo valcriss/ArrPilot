@@ -174,8 +174,13 @@ au-delà, il refuse la lecture plutôt que de montrer un catalogue partiel.
 Pour les lire en une
 fois, sélectionne les deux brouillons et clique sur **Lire les deux
 sources sélectionnées**. La sélection seule ne lance rien et chaque
-brouillon garde sa propre approbation et son propre résultat. Un catalogue
-vide n’est pas un échec. Si une source est refusée ou indisponible,
+brouillon garde sa propre approbation et son propre résultat. La vue
+groupée affiche l’origine de chaque titre et permet de filtrer par source
+sans la rappeler. Deux titres identiques de sources différentes restent
+deux lignes. Si une source échoue, l’autre peut rester consultable et la
+vue indique que le résultat est partiel. Un catalogue vide n’est pas un
+échec. Changer la sélection efface la vue groupée jusqu’à la prochaine
+lecture explicite. Si une source est refusée ou indisponible,
 vérifie son adresse, son certificat et son approbation sans élargir les
 droits. Ctrl+C ferme la page et libère la base sans supprimer les données.
 
