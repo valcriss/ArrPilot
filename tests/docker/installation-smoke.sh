@@ -163,42 +163,101 @@ private_docker_web() (
     assert.equal(p.volumes[0].source, "installation-data");
   ' "$scratch/with-private-web.json" "$scratch/rendered.json" "$runtime"
   test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
-  trap 'docker stop --time 5 "$local_name" >/dev/null 2>&1 || true' EXIT
-  python3 "$here/private-web-terminal.py" "${private[@]}" run --rm --no-deps --pull never \
-    --name "$local_name" "${key_env[@]}" private-web source-setup-serve > "$scratch/private-web.out" &
-  terminal=$!
-  origin=""
-  for ((step=0; step<350; step++)); do
-    origin=$(cat "$scratch/private-web.out")
-    [[ -z "$origin" ]] || break
-    if ! kill -0 "$terminal" 2>/dev/null; then
-      wait "$terminal"
-      break
-    fi
-    sleep .1
-  done
-  if [[ ! "$origin" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]]; then
-    echo "Private Web smoke: no loopback origin from the dedicated operator terminal." >&2
+  fixture="$scratch/private-sources"
+  mkdir -m 700 "$fixture"
+  alias=192.168.249.17/32
+  if ip -o -4 addr show | grep -Fq '192.168.249.17/'; then
+    echo "Private Docker fixture address is already in use." >&2
     exit 1
   fi
-  echo "Private Web smoke: running operator announced a loopback origin."
-  test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.LogConfig.Type}}:{{.HostConfig.ReadonlyRootfs}}:{{.HostConfig.Privileged}}:{{len .HostConfig.PortBindings}}' "$local_name")" = "$runtime_id:host:none:true:false:0"
-  test "$(docker inspect --format '{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}}{{end}}' "$local_name")" = "volume:$volume:/var/lib/arrpilot"
-  echo "Private Web smoke: container runtime and mounted volume verified."
-  test "$(ss -H -ltn "sport = :${origin##*:}" | awk '{print $4}')" = "${origin#http://}"
-  test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 5 "$origin/")" = 303
-  echo "Private Web smoke: host loopback reached the login route."
-  docker exec -i --workdir /app/apps/server \
-    --env "ARRPILOT_SMOKE_PRIVATE_ORIGIN=$origin" \
-    --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
-    --env ARRPILOT_SMOKE_ADMIN_PHASE=private-docker-web \
-    "$local_name" node --input-type=module < "$here/admin-journey.mjs"
-  docker stop --time 10 "$local_name" >/dev/null
-  wait "$terminal"
-  test -z "$(ss -H -ltn "sport = :${origin##*:}")"
-  test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
-  trap - EXIT
+  sudo -n ip addr add "$alias" dev lo
+  https_pid=""
+  finish_private() {
+    local status=$?
+    trap - EXIT
+    docker stop --time 5 "$local_name" >/dev/null 2>&1 || true
+    if [[ -n "$https_pid" ]]; then
+      kill "$https_pid" 2>/dev/null || true
+      wait "$https_pid" || status=1
+    fi
+    sudo -n ip addr del "$alias" dev lo || status=1
+    exit "$status"
+  }
+  trap finish_private EXIT
+  python3 "$here/private-https-sources.py" "$fixture" &
+  https_pid=$!
+  for ((step=0; step<100; step++)); do
+    [[ ! -s "$fixture/manifest.json" ]] || break
+    kill -0 "$https_pid"
+    sleep .1
+  done
+  test -s "$fixture/manifest.json"
+  start_private() {
+    python3 "$here/private-web-terminal.py" "${private[@]}" run --rm --no-deps --pull never \
+      --name "$local_name" "${key_env[@]}" "$@" private-web source-setup-serve > "$scratch/private-web.out" &
+    terminal=$!
+    origin=""
+    for ((step=0; step<350; step++)); do
+      origin=$(cat "$scratch/private-web.out")
+      [[ -z "$origin" ]] || break
+      if ! kill -0 "$terminal" 2>/dev/null; then
+        wait "$terminal"
+        break
+      fi
+      sleep .1
+    done
+    if [[ ! "$origin" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]]; then
+      echo "Private Web smoke: no loopback origin from the dedicated operator terminal." >&2
+      exit 1
+    fi
+    echo "Private Web smoke: running operator announced a loopback origin."
+    test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.LogConfig.Type}}:{{.HostConfig.ReadonlyRootfs}}:{{.HostConfig.Privileged}}:{{len .HostConfig.PortBindings}}' "$local_name")" = "$runtime_id:host:none:true:false:0"
+    test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/arrpilot"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$local_name")" = "volume:$volume"
+    echo "Private Web smoke: container runtime and mounted volume verified."
+    test "$(ss -H -ltn "sport = :${origin##*:}" | awk '{print $4}')" = "${origin#http://}"
+    test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 5 "$origin/")" = 303
+    echo "Private Web smoke: host loopback reached the login route."
+  }
+  stop_private() {
+    docker stop --time 10 "$local_name" >/dev/null
+    wait "$terminal"
+    test -z "$(ss -H -ltn "sport = :${origin##*:}")"
+    test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
+  }
+  private_client() {
+    docker exec -i --workdir /app/apps/server \
+      --env "ARRPILOT_SMOKE_PRIVATE_ORIGIN=$origin" \
+      --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
+      --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" \
+      "$local_name" node --input-type=module -e "$(cat "$here/admin-journey.mjs")"
+  }
+
+  start_private
+  (umask 077; private_client private-docker-drafts < "$fixture/manifest.json" > "$fixture/approvals.json")
+  test ! -s "$fixture/sonarr-calls"
+  test ! -s "$fixture/radarr-calls"
+  stop_private
+  echo "Private Docker Web accepted TOTP and saved both drafts without enabling source reads or MCP."
   echo "Private Docker Web used the preloaded runtime and same operator volume, with host loopback only and nothing left listening after stop."
+
+  sudo -n chown 10001:10001 "$fixture/approvals.json"
+  start_private \
+    --volume "$fixture/approvals.json:/run/arrpilot-approvals.json:ro" \
+    --volume "$fixture/trusted.pem:/run/arrpilot-test-cas.pem:ro" \
+    --env ARRPILOT_PRIVATE_ARR_APPROVAL_FILE=/run/arrpilot-approvals.json \
+    --env NODE_EXTRA_CA_CERTS=/run/arrpilot-test-cas.pem
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-approvals.json"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-test-cas.pem"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
+  private_client private-docker-approved </dev/null
+  printf '%s\n' /api/v3/system/status /api/v3/series | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+  touch "$fixture/sonarr-offline"
+  private_client private-docker-degraded </dev/null
+  printf '%s\n' /api/v3/system/status /api/v3/series /api/v3/system/status | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+  stop_private
+  echo "Private Docker Web read both explicitly approved HTTPS sources after restart and kept Radarr available during a Sonarr-only outage."
+
 )
 
 if [[ "$mode" == operator ]]; then
