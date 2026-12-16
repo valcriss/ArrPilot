@@ -121,9 +121,10 @@ Choisis l’identifiant exact du compte administrateur de l’installation
 et un ou deux identifiants de brouillons approuvés. Utilise un client
 OAuth **local** qui gère le code d’autorisation avec PKCE S256 et ouvre
 son adresse de retour sur `127.0.0.1` avant la connexion. Le port et le
-chemin de retour doivent correspondre à sa configuration. Si tu ne connais
-pas l’identifiant du compte, tu peux le relire avec SQLite en lecture seule
-(`SELECT id FROM user_accounts WHERE role_key = 'administrator' AND is_active = 1;`).
+chemin de retour doivent correspondre à sa configuration. Pour trouver
+l’identifiant du compte sans ouvrir SQLite, connecte-toi à l’interface
+privée de configuration avec les deux facteurs et copie **Identifiant de
+ton compte pour le MCP local** dans **Configurer une instance**.
 
 ```bash
 export ARRPILOT_PRIVATE_MCP_ACCOUNT='<identifiant du compte administrateur>'

@@ -2475,6 +2475,11 @@ export function createLocalWebLoginRoutes(
           if (session === null) return reply(response, 401);
           const data = await drafts.list(session.userId);
           if (data === null) return reply(response, 403);
+          if (
+            privateSourceSetup &&
+            (await resolveSession(token))?.userId !== session.userId
+          )
+            return reply(response, 401);
           return reply(response, 200, undefined, {
             items: data.items.map((row) => ({
               ...publicDraft(row),
@@ -2489,7 +2494,12 @@ export function createLocalWebLoginRoutes(
             canRename: drafts.rename !== undefined,
             canChangeAddress: drafts.changeAddress !== undefined,
             canAddKey: drafts.addKey !== undefined,
-            ...(privateSourceSetup ? { privateSourceSetup: true } : {}),
+            ...(privateSourceSetup
+              ? {
+                  privateSourceSetup: true,
+                  localMcpAccount: session.userId,
+                }
+              : {}),
             ...(privateSourceSetup && privateDraftAddition
               ? {
                   privateAdditionAvailable: true,

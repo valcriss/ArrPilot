@@ -77,10 +77,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(ready.done).toBe(false);
     const demo = JSON.parse(ready.value);
     const key = "fictitious-browser-setup-key";
+    const draftsPath = demo.url + "/api/v1/demo/instance-drafts";
+    expect((await page.request.get(draftsPath)).status()).toBe(401);
     await page.goto(demo.url);
     await page.getByLabel("Adresse e-mail").fill(demo.email);
     await page.getByLabel("Mot de passe").fill(demo.password);
     await page.getByRole("button", { name: "Continuer" }).click();
+    await expect(page.getByLabel("Code de vérification")).toBeVisible();
+    expect((await page.request.get(draftsPath)).status()).toBe(401);
     await page.getByLabel("Code de vérification").fill(demo.code);
     await page.getByRole("button", { name: "Continuer" }).click();
     await expect(
@@ -90,6 +94,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       page.getByRole("heading", { name: "Configurer une instance" }),
     ).toBeVisible();
+    const mcpAccount = page.getByRole("textbox", {
+      name: "Identifiant de ton compte pour le MCP local",
+    });
+    await expect(mcpAccount).toBeVisible();
+    await expect(mcpAccount).not.toBeEditable();
+    await expect(mcpAccount).toHaveValue(demo.adminId);
     await page.getByLabel("Nom", { exact: true }).fill("Sonarr de recette");
     await page
       .getByLabel("Adresse de base (facultative)")

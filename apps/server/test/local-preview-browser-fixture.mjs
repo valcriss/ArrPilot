@@ -46,6 +46,7 @@ try {
             email: fixture.email,
             password: fixture.password,
             code: localPreviewFixtureCode(),
+            adminId: fixture.adminId,
             ...(handle ? { handle, sources } : {}),
           }) + "\n",
         ),
