@@ -143,7 +143,7 @@ async function run() {
       const report = await rehearseLocalMonitoringRule(
         database,
         args[0],
-        parseRecoveryInstant(args[1]),
+        args[1],
         args[2],
       );
       if (report.state === "not-found") process.exitCode = 4;

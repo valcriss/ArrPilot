@@ -128,7 +128,7 @@ test("the maintenance wrapper labels assumptions and refuses an active lease", a
     await import("../src/maintenance-lock.mjs");
   const { file } = await setup(t);
   const review = (flag) =>
-    rehearseLocalMonitoringRule(file, "rule", 1000, flag);
+    rehearseLocalMonitoringRule(file, "rule", "1970-01-01T00:00:01Z", flag);
   assert.deepEqual(await review("unmonitored"), {
     state: "matches-at-review",
     mode: "rehearsal",
@@ -139,6 +139,17 @@ test("the maintenance wrapper labels assumptions and refuses an active lease", a
   });
   assert.equal((await review("monitored")).state, "external-conflict");
   assert.equal((await review("unknown")).state, "observation-unverified");
+  for (const invalid of [
+    "2026-02-29T00:00:00Z",
+    "2026-12-16T00:00:00+00:00",
+    "1969-12-31T23:59:59Z",
+    "1970-01-01T00:00:01Z\n",
+  ]) {
+    await assert.rejects(
+      rehearseLocalMonitoringRule(file, "rule", invalid, "unknown"),
+      { code: "RECOVERY_MONITORING_SCENARIO" },
+    );
+  }
   await assert.rejects(review("live"), {
     code: "RECOVERY_MONITORING_SCENARIO",
   });

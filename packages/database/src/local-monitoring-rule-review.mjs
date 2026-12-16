@@ -111,13 +111,18 @@ export async function reviewLocalMonitoringRule(file, id) {
 export async function rehearseLocalMonitoringRule(
   file,
   id,
-  nowMs,
+  scenarioAt,
   assumedState,
 ) {
+  const nowMs =
+    typeof scenarioAt === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(scenarioAt)
+      ? Date.parse(scenarioAt)
+      : NaN;
   if (
     !Number.isSafeInteger(nowMs) ||
     nowMs < 1 ||
-    nowMs > 8_640_000_000_000_000 ||
+    new Date(nowMs).toISOString() !== scenarioAt.replace("Z", ".000Z") ||
     !["monitored", "unmonitored", "unknown"].includes(assumedState)
   )
     fail("RECOVERY_MONITORING_SCENARIO");
