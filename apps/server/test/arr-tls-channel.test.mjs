@@ -2270,11 +2270,58 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   });
   assert.equal(reviewLatest.state, "series-review");
   assert.deepEqual(reviewLatest.row.seasons, [3, 5]);
+  const exactForRehearsal = {
+    ...selectedForRehearsal,
+    intent: {
+      ...selectedForRehearsal.intent,
+      seasons: { mode: "exact", numbers: [5, 0] },
+    },
+  };
+  const missing = {
+    ...exactForRehearsal,
+    intent: {
+      ...exactForRehearsal.intent,
+      seasons: { mode: "exact", numbers: [0, 2] },
+    },
+  };
+  assert.equal(
+    (
+      await readReview("seriesRehearsal", {
+        stage: "review",
+        selection: missing,
+      })
+    ).state,
+    "series-not-ready",
+    "an unknown season blocks the exact selection instead of recording a subset",
+  );
+  const exactPreview = await readReview("titlePreview", exactForRehearsal);
+  assert.deepEqual(exactPreview.intent.numbers, [0, 5]);
+  const mcpPageForRehearsal = (
+    await call(review, discoveryTool, discoveryInput)
+  ).structuredContent;
+  assert.equal(mcpPageForRehearsal.state, "observed");
+  assert.deepEqual(
+    (
+      await call(review, discoveryPreviewTool, {
+        ...exactForRehearsal,
+        searchId: mcpPageForRehearsal.searchId,
+        selected: mcpPageForRehearsal.candidates[0],
+      })
+    ).structuredContent,
+    exactPreview,
+  );
+  const reviewExact = await readReview("seriesRehearsal", {
+    stage: "review",
+    selection: exactForRehearsal,
+  });
+  assert.equal(reviewExact.state, "series-review");
+  assert.equal(reviewExact.row.selection, "exact");
+  assert.deepEqual(reviewExact.row.seasons, [0, 5]);
   const confirmSeries = {
     stage: "record",
-    selection: latest,
+    selection: exactForRehearsal,
     confirmed: true,
-    proof: reviewLatest.proof,
+    proof: reviewExact.proof,
   };
   assert.equal(
     (
@@ -2324,7 +2371,7 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
   assert.deepEqual(firstBatch.items[1], { ordinal: 2, state: "not-visible" });
   const storedSeries = firstBatch.items[0].report;
   assert.equal(storedSeries.state, "series-recorded");
-  assert.deepEqual(storedSeries.row, reviewLatest.row);
+  assert.deepEqual(storedSeries.row, reviewExact.row);
   assert.deepEqual(
     await readReview("seriesRehearsal", confirmSeries),
     storedSeries,

@@ -100,7 +100,7 @@ requête ; ni règle, ni calendrier, ni recherche ne sont créés.
 
 ## Catalogue privé des séries confirmées (banc de test uniquement)
 
-À partir du résultat TVDb exact d'une recherche de recette, choisir le profil et le dossier de l'exemplaire Sonarr de test, puis « toutes les saisons » ou « saisons récentes ». L'aperçu montre uniquement les numéros observés. S00 ne compte pas dans les N dernières, et n'est incluse que sur demande explicite. Une liste inconnue, vide ou trop courte ne permet pas de confirmer. L'arrivée d'une nouvelle saison ne modifie pas une sélection déjà enregistrée.
+À partir du résultat TVDb exact d'une recherche de recette, choisir le profil et le dossier de l'exemplaire Sonarr de test, puis « toutes les saisons », « saisons récentes » ou des numéros précis. L'aperçu montre uniquement les numéros observés. S00 ne compte pas dans les N dernières, et n'est incluse que sur demande explicite. Une liste inconnue, vide ou trop courte ne permet pas de confirmer. Pour une sélection de numéros précis, chaque saison doit être observée ; saisir explicitement 0 pour S00. Cette sélection est conservée aussi bien pour une série seule que dans un lot et reste lisible par le MCP de recette. L'arrivée d'une nouvelle saison ne modifie pas une sélection déjà enregistrée.
 
 « Vérifier l'inscription en recette », puis la confirmation explicite, enregistrent le choix dans la base SQLite jetable du banc de test, et seulement dans cette base. La confirmation relit la sélection, la source autorisée, la présence native et les références. Un profil, un dossier ou un aperçu qui a changé exige une nouvelle vérification ; une série déjà observée dans Sonarr ou déjà inscrite dans le catalogue n'est pas réinscrite.
 

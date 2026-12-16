@@ -17,7 +17,7 @@ export const fixtureRehearsedSeries = fixtureRehearsedFilm
   .omit({ tmdbId: true, collectionId: true })
   .extend({
     tvdbId: z.int().positive().max(2_147_483_647),
-    selection: z.enum(["all", "latest"]),
+    selection: z.enum(["all", "latest", "exact"]),
     seasons: z
       .array(z.int().min(0).max(9999))
       .min(1)

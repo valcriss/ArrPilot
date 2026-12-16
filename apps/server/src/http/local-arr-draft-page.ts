@@ -135,6 +135,7 @@ const seriesRehearsalCopy = {
       "Impossible de vérifier le périmètre ou la destination. Rien n’a été inscrit.",
     all: "Toutes les saisons observées",
     latest: "Saisons récentes observées",
+    exact: "Saisons précises observées",
     futureYes: "Saisons futures : souhaitées (non appliqué)",
     futureNo: "Saisons futures : exclues",
     searchYes: "Recherche initiale : souhaitée (non lancée)",
@@ -157,6 +158,7 @@ const seriesRehearsalCopy = {
       "The scope or destination could not be verified. Nothing was recorded.",
     all: "All observed seasons",
     latest: "Recent observed seasons",
+    exact: "Exact observed seasons",
     futureYes: "Future seasons: requested (not applied)",
     futureNo: "Future seasons: excluded",
     searchYes: "Initial search: requested (not run)",
@@ -1565,7 +1567,7 @@ function makeFixtureAdditionBatch(disposable = false, seriesEnabled = false) {
       }
       if (seriesEnabled) {
         reviewedSeries = drafts.filter(({ choice }) => choice.kind === "sonarr" &&
-          ["all", "latest"].includes(choice.intent?.seasons?.mode))
+          ["all", "latest", "exact"].includes(choice.intent?.seasons?.mode))
           .map(({ choice, label }) => ({ selection: choice, label }));
         checkSeries.hidden = reviewedSeries.length === 0;
       }
@@ -1714,7 +1716,7 @@ function attachPrivateCatalogueSearch(selection, source, copy, request, getDesti
   function showSeriesReview(input, generation) {
     if (!seriesAvailable || !seriesAction || (singleFilm
           ? input.intent?.kind !== "radarr"
-          : !["all", "latest"].includes(input.intent?.seasons?.mode))) return;
+          : !["all", "latest", "exact"].includes(input.intent?.seasons?.mode))) return;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = seriesCopy.review;

@@ -67,12 +67,7 @@ export function projectSeriesRehearsal(
 ) {
   const parsed = fixtureTitleSelectedReport.safeParse(observation);
   const scope = choice.intent;
-  if (
-    !parsed.success ||
-    scope?.kind !== "sonarr" ||
-    scope.seasons === null ||
-    scope.seasons.mode === "exact"
-  )
+  if (!parsed.success || scope?.kind !== "sonarr" || scope.seasons === null)
     return null;
   const { candidate, registration, destination, intent } = parsed.data;
   if (
