@@ -1,4 +1,4 @@
-"""Build or verify and extract the configuration-only private Linux rehearsal ZIP."""
+"""Build or verify and extract the private Linux rehearsal ZIP."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -14,6 +14,7 @@ FILES = {
     ".env.example": ".env.example",
     "docker-compose.yml": "docker-compose.yml",
     "private-read.compose.yaml": "docker/private-read.compose.yaml",
+    "arrpilot-local.py": "docker/private-read-kit/arrpilot-local.py",
     "README.md": "docker/private-read-kit/README.md",
 }
 

@@ -36,6 +36,9 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 suffix=$(basename -- "$scratch" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
 project="arrpilot-install-$suffix"
+if [[ "$mode" == operator ]]; then
+  project="arrpilot-essai-$suffix"
+fi
 volume="${project}_installation-data"
 containers() {
   docker ps -aq --filter "label=com.docker.compose.project=$project"
@@ -240,9 +243,17 @@ private_docker_web() (
     sleep .1
   done
   test -s "$fixture/manifest.json"
+  # Export only the disposable key to exercise the documented private mount.
+  host_key="$fixture/installation.key"
+  (umask 077; "${compose[@]}" run --rm -T --no-deps --pull never \
+    --entrypoint cat operator /var/lib/arrpilot/data/.admin-journey/key-fixture > "$host_key")
+  test -s "$host_key"
+  sudo -n chown 10001:10001 "$host_key"
+  launcher=(python3 "$source_dir/arrpilot-local.py" --project "$project")
+  "${launcher[@]}" check
   start_private() {
-    python3 "$here/private-web-terminal.py" "${private[@]}" run --rm --no-deps --pull never \
-      --name "$local_name" "${key_env[@]}" "$@" private-web source-setup-serve > "$scratch/private-web.out" &
+    python3 "$here/private-web-terminal.py" "${launcher[@]}" "$@" \
+      --key "$host_key" > "$scratch/private-web.out" &
     terminal=$!
     origin=""
     for ((step=0; step<350; step++)); do
@@ -281,7 +292,8 @@ private_docker_web() (
       "$local_name" node --input-type=module -e "$(cat "$here/admin-journey.mjs")"
   }
 
-  start_private
+  start_private setup
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-key"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   (umask 077; private_client private-docker-drafts < "$fixture/manifest.json" > "$fixture/approvals.json")
   test ! -s "$fixture/sonarr-calls"
   test ! -s "$fixture/radarr-calls"
@@ -290,13 +302,9 @@ private_docker_web() (
   echo "Private Docker Web used the preloaded runtime and same operator volume, with host loopback only and nothing left listening after stop."
 
   sudo -n chown 10001:10001 "$fixture/approvals.json"
-  start_private \
-    --volume "$fixture/approvals.json:/run/arrpilot-approvals.json:ro" \
-    --volume "$fixture/trusted.pem:/run/arrpilot-test-cas.pem:ro" \
-    --env ARRPILOT_PRIVATE_ARR_APPROVAL_FILE=/run/arrpilot-approvals.json \
-    --env NODE_EXTRA_CA_CERTS=/run/arrpilot-test-cas.pem
+  start_private read --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-approvals.json"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
-  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-test-cas.pem"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
+  test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-source-ca.pem"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   private_client private-docker-approved </dev/null
   printf '%s\n' /api/v3/system/status /api/v3/series | diff -u - "$fixture/sonarr-calls"
   printf '%s\n' /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
@@ -314,6 +322,7 @@ private_docker_web() (
   else
     echo "The transferred Docker kit verified 512 simulated titles per approved source."
   fi
+  echo "The extracted kit launcher verified the image pair and ran both Web steps with read-only mounts."
   echo "Private Docker Web read both explicitly approved HTTPS sources after restart and kept Radarr available during a Sonarr-only outage."
   echo "The extracted private Docker kit bootstrapped and read both sources using only its packaged Compose files and the matching preloaded images."
 
