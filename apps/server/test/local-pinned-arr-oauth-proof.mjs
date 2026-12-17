@@ -30,6 +30,7 @@ export function createPinnedArrOAuthProof({
   readLibrary,
   readReleasePage,
   readNativeHistory,
+  readReceiptHistory,
 }) {
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map([
@@ -67,6 +68,20 @@ export function createPinnedArrOAuthProof({
                     const grant = bind(auth);
                     if (!grant) return { status: "unavailable" };
                     return readNativeHistory(grant.accountId, input, {
+                      signal,
+                      stillSignedIn: async () =>
+                        (await grant.readRestriction())?.has(input.source) ===
+                        true,
+                    });
+                  },
+                }
+              : {}),
+            ...(readReceiptHistory
+              ? {
+                  async readIsolatedReceiptHistory(auth, input, signal) {
+                    const grant = bind(auth);
+                    if (!grant) return { status: "unavailable" };
+                    return readReceiptHistory(grant.accountId, input, {
                       signal,
                       stillSignedIn: async () =>
                         (await grant.readRestriction())?.has(input.source) ===

@@ -225,6 +225,36 @@ export async function checkArrReadParity({
           }),
         );
       });
+    const fixtureReceipts = new Map();
+    const readReceiptHistory =
+      dual?.populateHistory &&
+      ((subject, input, context) => {
+        const receipt = fixtureReceipts.get(input.receiptRef);
+        if (
+          !receipt ||
+          receipt.owner !== subject ||
+          receipt.source !== input.source
+        )
+          return Promise.resolve({ status: "unavailable" });
+        const revision = releaseScopeRevisions.get(receipt.source) ?? 0;
+        const allowed = async () =>
+          (await context.stillSignedIn()) &&
+          (await scoped(subject))?.has(receipt.source) === true &&
+          (releaseScopeRevisions.get(receipt.source) ?? 0) === revision &&
+          fixtureReceipts.get(input.receiptRef) === receipt;
+        return admit(
+          subject,
+          receipt.source,
+          context.signal,
+          allowed,
+          (signal) =>
+            dualReaders.readReceiptHistory(receipt.target, receipt.downloadId, {
+              signal,
+              canContinue: async () =>
+                !signal.aborted && (await allowed()) && !signal.aborted,
+            }),
+        );
+      });
     const oauthProof = readDual
       ? createPinnedArrOAuthProof({
           accountId: admin.id,
@@ -233,6 +263,7 @@ export async function checkArrReadParity({
           readLibrary: readDual,
           readReleasePage,
           readNativeHistory,
+          readReceiptHistory,
         })
       : undefined;
 
@@ -393,6 +424,9 @@ export async function checkArrReadParity({
         ? {}
         : {
             ...oauthProof.webOptions,
+            ...(readReceiptHistory
+              ? { readIsolatedReceiptHistory: readReceiptHistory }
+              : {}),
             ...(readNativeHistory
               ? { readIsolatedNativeHistory: readNativeHistory }
               : {}),
@@ -907,6 +941,27 @@ export async function checkArrReadParity({
           });
         }
       }
+      const receiptPath = libraryPath + "/isolated-receipt-history";
+      const receiptTool = "read_isolated_arr_receipt_history";
+      const seedReceipt = (source, target, attempt, owner = admin.id) => {
+        const receiptRef = randomBytes(24).toString("base64url");
+        fixtureReceipts.set(receiptRef, {
+          source,
+          target,
+          owner,
+          downloadId: "arrpilot-fixture-attempt-" + attempt,
+        });
+        return { source, receiptRef };
+      };
+      async function expectReceiptAcrossChannels(input, expected) {
+        const response = await post(receiptPath, input, cookie);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        assert.deepEqual(await response.json(), expected);
+        assert.deepEqual(await sdkTool(receiptTool, input), expected);
+      }
+      const unavailableReceipt = { status: "unavailable" };
+      let episodeReceipt, filmReceipt, filmProof;
       if (dual.populateHistory) {
         const fixtureSetup = {
           signal: new globalThis.AbortController().signal,
@@ -929,12 +984,51 @@ export async function checkArrReadParity({
         await dual.populateHistory(exactFilm, 3);
         await expectHistoryAcrossChannels(episodeHistory, observedHistory);
         await expectHistoryAcrossChannels(filmHistory, observedHistory);
+        episodeReceipt = seedReceipt(sourceId, exactEpisode, "a");
+        filmReceipt = seedReceipt(filmSource, exactFilm, "b");
+        const common = { status: "correlated", fileEvidence: "not-checked" };
+        filmProof = {
+          ...common,
+          grabRecorded: false,
+          importRecorded: true,
+          failureRecorded: false,
+        };
+        assert.equal((await post(receiptPath, episodeReceipt)).status, 401);
+        await expectReceiptAcrossChannels(episodeReceipt, {
+          ...common,
+          grabRecorded: true,
+          importRecorded: false,
+          failureRecorded: true,
+        });
+        await expectReceiptAcrossChannels(filmReceipt, filmProof);
+        await expectReceiptAcrossChannels(
+          { ...episodeReceipt, source: filmSource },
+          unavailableReceipt,
+        );
+        await expectReceiptAcrossChannels(
+          seedReceipt(sourceId, exactEpisode, "a", "fixture-other-owner"),
+          unavailableReceipt,
+        );
+        await expectReceiptAcrossChannels(
+          {
+            ...episodeReceipt,
+            receiptRef: randomBytes(24).toString("base64url"),
+          },
+          unavailableReceipt,
+        );
         await dual.populateHistory(exactEpisode, 26);
         await expectHistoryAcrossChannels(episodeHistory, {
           ...emptyHistory,
           status: "unverified",
         });
         await expectHistoryAcrossChannels(filmHistory, observedHistory);
+        await expectReceiptAcrossChannels(episodeReceipt, {
+          status: "unverified",
+          grabRecorded: false,
+          importRecorded: false,
+          failureRecorded: false,
+          fileEvidence: "not-checked",
+        });
         retainedFilmHistory = observedHistory;
       }
       let revokedRelease;
@@ -1018,6 +1112,10 @@ export async function checkArrReadParity({
       const callsBeforeRevocation = dual.requestCounts?.()[0];
       releaseScopeRevisions.set(sourceId, 1);
       revoke();
+      if (episodeReceipt) {
+        await expectReceiptAcrossChannels(episodeReceipt, unavailableReceipt);
+        await expectReceiptAcrossChannels(filmReceipt, filmProof);
+      }
       if (readNativeHistory) {
         assert.deepEqual(await webHistory(episodeHistory), {
           status: "unavailable",
@@ -1134,7 +1232,7 @@ export async function checkArrReadParity({
         });
         await expectHistoryAcrossChannels(filmHistory, retainedFilmHistory);
         process.stdout.write(
-          "Pinned populated history parity: private Web and OAuth MCP separated recorded events, truncation and refusal without proving a receipt or a file.\n",
+          "Pinned populated history parity: private Web and OAuth MCP separated title history from exact synthetic receipts, refused foreign and revoked receipts, and did not verify any file.\n",
         );
       }
       return;

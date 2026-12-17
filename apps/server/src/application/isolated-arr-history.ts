@@ -120,3 +120,90 @@ export function projectIsolatedArrHistory(
   if (events.size > 0) evidence.push("other-event-recorded");
   return { ...limits, status: "observed", evidence };
 }
+
+// This identity must come from an accepted request, not from a title or a
+// user's free-form search. It must stay on the server and is not projected.
+const nativeDownloadId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+
+type BoundHistory = Readonly<{
+  source: string;
+  payload: unknown;
+}>;
+export type AcceptedNativeRequest = Readonly<{
+  source: string;
+  target: NativeHistoryTarget;
+  downloadId: string;
+}>;
+
+const nativeRequestEvidence = z.strictObject({
+  status: z.enum(["unverified", "not-observed", "correlated"]),
+  grabRecorded: z.boolean(),
+  importRecorded: z.boolean(),
+  failureRecorded: z.boolean(),
+  fileEvidence: z.literal("not-checked"),
+});
+export type NativeRequestHistoryEvidence = z.infer<
+  typeof nativeRequestEvidence
+>;
+export const isolatedReceiptHistoryResult = z.union([
+  nativeRequestEvidence,
+  z.strictObject({ status: z.literal("unavailable") }),
+]);
+export type IsolatedReceiptHistoryResult = z.infer<
+  typeof isolatedReceiptHistoryResult
+>;
+export const isolatedReceiptHistoryRequest = z.strictObject({
+  source: isolatedNativeHistoryRequest.shape.source,
+  receiptRef: z.string().regex(/^[A-Za-z0-9_-]{32,64}$/),
+});
+export type IsolatedReceiptHistoryRequest = z.infer<
+  typeof isolatedReceiptHistoryRequest
+>;
+
+/** Keep event evidence separate from acceptance, transfer and file presence.
+ * The caller supplies the identity of the source actually read. */
+export function correlateNativeRequestHistory(
+  request: AcceptedNativeRequest,
+  observed: BoundHistory,
+): NativeRequestHistoryEvidence {
+  const absent = {
+    grabRecorded: false,
+    importRecorded: false,
+    failureRecorded: false,
+    fileEvidence: "not-checked",
+  } as const;
+  const target = nativeHistoryTarget.safeParse(request.target);
+  if (
+    !target.success ||
+    request.source.length === 0 ||
+    request.source !== observed.source ||
+    !nativeDownloadId.safeParse(request.downloadId).success ||
+    projectIsolatedArrHistory(target.data, observed.payload).status ===
+      "unverified"
+  )
+    return { ...absent, status: "unverified" };
+
+  const rows = page.parse(observed.payload).records;
+  const matching = new Set<string>();
+  const rowIdentity = z.object({
+    eventType: z.string().max(40),
+    downloadId: z.unknown().optional(),
+  });
+  for (const rawRow of rows) {
+    const row = rowIdentity.parse(rawRow);
+    if (row.downloadId === request.downloadId) matching.add(row.eventType);
+  }
+  const grabRecorded = matching.has("grabbed");
+  const importRecorded = matching.has("downloadFolderImported");
+  const failureRecorded = matching.has("downloadFailed");
+  return {
+    ...absent,
+    status:
+      grabRecorded || importRecorded || failureRecorded
+        ? "correlated"
+        : "not-observed",
+    grabRecorded,
+    importRecorded,
+    failureRecorded,
+  };
+}

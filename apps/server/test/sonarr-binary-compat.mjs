@@ -2,6 +2,7 @@ import {
   createLocalArrReadFixture,
   createLocalArrReleaseFixture,
   createLocalArrNativeHistoryFixture,
+  createLocalArrRequestHistoryProof,
   createLocalRadarrMovieFileFixture,
   createLocalArrQueueFixture,
   createLocalSonarrEpisodeFixture,
@@ -279,8 +280,8 @@ async function seedNativeHistory(data, target, total) {
       : [target.seriesId, target.episodeId];
     const insert = database.prepare(
       film
-        ? "INSERT INTO History (MovieId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, '{}', ?, NULL, '[]')"
-        : "INSERT INTO History (SeriesId, EpisodeId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, ?, '{}', ?, NULL, '[]')",
+        ? "INSERT INTO History (MovieId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, '{}', ?, ?, '[]')"
+        : "INSERT INTO History (SeriesId, EpisodeId, SourceTitle, Date, Quality, Data, EventType, DownloadId, Languages) VALUES (?, ?, ?, ?, ?, '{}', ?, ?, '[]')",
     );
     const first = total === 3 ? 0 : 3;
     for (let i = first; i < total; i++)
@@ -291,6 +292,11 @@ async function seedNativeHistory(data, target, total) {
           "2024-01-03T00:00:" + String(i).padStart(2, "0") + "Z",
           JSON.stringify({ quality: 7, revision: { version: 1, real: 0 } }),
           [1, 3, 4][i % 3],
+          i === 1
+            ? "arrpilot-fixture-attempt-b"
+            : i < 3
+              ? "arrpilot-fixture-attempt-a"
+              : null,
         ).changes,
         1,
       );
@@ -617,12 +623,44 @@ async function checkPinnedHistory(kind, binary, version) {
         })(),
         { message: "Local native history unavailable" },
       );
+      const proof = (downloadId, source = kind) =>
+        createLocalArrRequestHistoryProof(
+          { source, target, downloadId },
+          kind,
+          options,
+        )();
+      assert.deepEqual(await proof("arrpilot-fixture-attempt-a"), {
+        status: "correlated",
+        grabRecorded: true,
+        importRecorded: false,
+        failureRecorded: true,
+        fileEvidence: "not-checked",
+      });
+      assert.deepEqual(await proof("arrpilot-fixture-attempt-b"), {
+        status: "correlated",
+        grabRecorded: false,
+        importRecorded: true,
+        failureRecorded: false,
+        fileEvidence: "not-checked",
+      });
+      assert.equal(
+        (await proof("arrpilot-fixture-unseen")).status,
+        "not-observed",
+      );
+      assert.equal(
+        (await proof("arrpilot-fixture-attempt-a", "other-source")).status,
+        "unverified",
+      );
       await populateNativeHistory(target, 26);
       assert.deepEqual(await history(), {
         status: "unverified",
         evidence: [],
         ...limits,
       });
+      assert.equal(
+        (await proof("arrpilot-fixture-attempt-a")).status,
+        "unverified",
+      );
       const queue = await createLocalArrQueueFixture(
         kind === "sonarr" ? "Sonarr" : "Radarr",
         (raw) => projectDemoArrQueue(kind, raw),
@@ -634,7 +672,7 @@ async function checkPinnedHistory(kind, binary, version) {
   process.stdout.write(
     "Pinned " +
       kind +
-      " native history: exact, empty, refused and incomplete reads never prove a receipt or a file.\n",
+      " native history: only exact synthetic request IDs correlate; an import never proves a file.\n",
   );
 }
 

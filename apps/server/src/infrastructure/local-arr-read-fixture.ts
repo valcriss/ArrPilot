@@ -1,6 +1,8 @@
 import {
+  correlateNativeRequestHistory,
   nativeHistoryTarget,
   projectIsolatedArrHistory,
+  type AcceptedNativeRequest,
   type NativeHistoryTarget,
 } from "../application/isolated-arr-history.js";
 import {
@@ -279,14 +281,43 @@ export function createLocalArrNativeHistoryFixture(
   const selected = nativeHistoryTarget.parse(target);
   return createLoopbackReader(
     selected.kind === "episode" ? "Sonarr" : "Radarr",
-    selected.kind === "episode"
-      ? `/api/v3/history?page=1&pageSize=25&seriesIds=${selected.seriesId}&episodeId=${selected.episodeId}`
-      : `/api/v3/history?page=1&pageSize=25&movieIds=${selected.movieId}`,
+    nativeHistoryPath(selected),
     (value) => projectIsolatedArrHistory(selected, value),
     options,
     maxBytes,
     "Local native history unavailable",
   );
+}
+
+/** Proof-only reader: the bound loopback source is independent of the
+ * supplied synthetic request identity. No credentials or raw history escape. */
+export function createLocalArrRequestHistoryProof(
+  request: AcceptedNativeRequest,
+  boundSource: string,
+  options: LocalArrOptions,
+) {
+  const target = nativeHistoryTarget.parse(request.target);
+  if (request.source !== boundSource)
+    return async () =>
+      correlateNativeRequestHistory(request, {
+        source: boundSource,
+        payload: null,
+      });
+  return createLoopbackReader(
+    target.kind === "episode" ? "Sonarr" : "Radarr",
+    nativeHistoryPath(target),
+    (payload) =>
+      correlateNativeRequestHistory(request, { source: boundSource, payload }),
+    options,
+    maxBytes,
+    "Local native history unavailable",
+  );
+}
+
+function nativeHistoryPath(target: NativeHistoryTarget) {
+  return target.kind === "episode"
+    ? (`/api/v3/history?page=1&pageSize=25&seriesIds=${target.seriesId}&episodeId=${target.episodeId}` as const)
+    : (`/api/v3/history?page=1&pageSize=25&movieIds=${target.movieId}` as const);
 }
 
 function createLoopbackReader<T>(

@@ -14,6 +14,7 @@ import {
   createLocalArrReadFixture,
   createLocalArrReleaseFixture,
   createLocalArrNativeHistoryFixture,
+  createLocalArrRequestHistoryProof,
   createLocalSonarrEpisodeFixture,
   type LocalArrOptions,
 } from "./local-arr-read-fixture.js";
@@ -188,6 +189,32 @@ export function createLocalDualArrReaders({
             }
           : { kind: "film", movieId: exact.movieId },
         exact.kind === "episode" ? sonarr : radarr,
+      )(permit.signal);
+      await resolveReleaseTarget(exact, permit);
+      return result;
+    },
+    async readReceiptHistory(
+      target: IsolatedReleaseLookup,
+      downloadId: string,
+      permit: LocalDualArrAdmission,
+    ) {
+      const exact = await resolveReleaseTarget(target, permit);
+      const source = exact.kind === "episode" ? sonarr : radarr;
+      const result = await createLocalArrRequestHistoryProof(
+        {
+          source: source.id,
+          target:
+            exact.kind === "episode"
+              ? {
+                  kind: "episode",
+                  seriesId: exact.seriesId,
+                  episodeId: exact.episodeId,
+                }
+              : { kind: "film", movieId: exact.movieId },
+          downloadId,
+        },
+        source.id,
+        source,
       )(permit.signal);
       await resolveReleaseTarget(exact, permit);
       return result;
