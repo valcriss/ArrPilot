@@ -71,7 +71,7 @@ def session(cmd, prompts=(), result=0, success=None, reject=()):
             require(time.monotonic() < deadline, "Operator did not exit after closing the terminal")
             time.sleep(0.05)
         waited = True
-        action = cmd[-1]
+        action = cmd[-3] if cmd[-2:-1] == ["--key"] else cmd[-1]
         status = os.waitstatus_to_exitcode(status)
         require(status == result, f"Unexpected {action} exit: {status}, expected {result}")
         require(last == len(prompts), "Expected hidden prompts were not reached")
@@ -107,16 +107,20 @@ def authenticator_code(seed):
     return f"{value % 1000000:06d}\n".encode()
 
 
-def exercise(operator, enrollment, inspect=None, record=None):
-    token_capture = session(operator + ["bootstrap-token"])
+def exercise(operator, enrollment, inspect=None, record=None, packaged=False, key_path=None):
+    token_step, admin_step, factor_step = (
+        ("token", "admin", "totp") if packaged
+        else ("bootstrap-token", "bootstrap-terminal", "totp-terminal")
+    )
+    token_capture = session(operator + [token_step])
     token = re.search(rb"(?:^|\r?\n)([A-Za-z0-9_-]{43})\r?\n", token_capture)
     require(token is not None, "Expected private first-run proof")
     token = token.group(1)
     password = secrets.token_urlsafe(24).encode()
     email = b"terminal-first-admin@example.invalid"
     never_echo = (token, password, email)
-    bootstrap = operator + ["bootstrap-terminal"]
-    factor = enrollment + ["totp-terminal"]
+    bootstrap = operator + [admin_step]
+    factor = enrollment + [factor_step] + (["--key", key_path] if packaged else [])
     identity = (b"Administrator email (hidden): ", email + b"\n")
 
     session(bootstrap, [(b"First-run token: ", b"\x03")], result=1, reject=never_echo)
@@ -132,7 +136,7 @@ def exercise(operator, enrollment, inspect=None, record=None):
         reject=never_echo,
     )
     session(bootstrap, result=1, reject=never_echo)
-    session(operator + ["bootstrap-token"], result=1, reject=never_echo)
+    session(operator + [token_step], result=1, reject=never_echo)
 
     emitted = []
     def answer(capture):
@@ -174,8 +178,17 @@ def main(args):
     require(command, "Missing operator command")
     if mode == "local":
         exercise(command, command)
-    elif mode == "compose":
-        name = os.environ["ARRPILOT_FIXTURE_OPERATOR_NAME"]
+    elif mode == "kit-init":
+        session(command + ["init"], success=b"initialized")
+    elif mode in ("compose", "kit"):
+        packaged = mode == "kit"
+        name = os.environ.get("ARRPILOT_FIXTURE_OPERATOR_NAME")
+        kit = None
+        if packaged:
+            kit = [sys.executable, os.environ["ARRPILOT_FIXTURE_KIT_LAUNCHER"],
+                   "--project", os.environ["ARRPILOT_FIXTURE_KIT_PROJECT"]]
+        else:
+            require(bool(name), "Missing operator container name")
         helper = os.environ.get("ARRPILOT_FIXTURE_LOGIN_WRITER")
         image_identity = os.environ.get("ARRPILOT_FIXTURE_OPERATOR_IMAGE_ID")
         volume_name = os.environ.get("ARRPILOT_FIXTURE_OPERATOR_VOLUME")
@@ -188,8 +201,23 @@ def main(args):
             if image_identity:
                 layout += ':{{.Image}}:{{range .Mounts}}{{if eq .Destination "/var/lib/arrpilot"}}{{.Type}}:{{.Name}}{{end}}{{end}}'
                 expected += f":{image_identity}:volume:{volume_name}"
+            container = name
+            if packaged:
+                visible = subprocess.run(
+                    ["docker", "ps", "-q",
+                     "--filter", "label=com.docker.compose.project=" + kit[-1],
+                     "--filter", "label=com.docker.compose.service=operator"],
+                    capture_output=True, timeout=5,
+                )
+                ids = visible.stdout.splitlines()
+                require(visible.returncode == 0 and len(ids) == 1
+                        and re.fullmatch(rb"[0-9a-f]{12,64}", ids[0]),
+                        "Expected exactly one packaged operator container")
+                container = ids[0].decode("ascii")
+                layout += ':{{range .Mounts}}{{if eq .Destination "/run/arrpilot-key"}}{{.Type}}:{{.RW}}{{end}}{{end}}'
+                expected += ":bind:false"
             result = subprocess.run(
-                ["docker", "inspect", "--format", layout, name],
+                ["docker", "inspect", "--format", layout, container],
                 capture_output=True,
                 timeout=5,
             )
@@ -220,17 +248,26 @@ def main(args):
             )
             require(result.returncode == 0, "Could not prepare private post-recreation fixture")
 
-        exercise(
-            base + ["operator"],
-            base + ["--name", name, "--env",
-                    "ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture",
-                    "operator"],
-            inspect,
-            record if helper else None,
-        )
+        if packaged:
+            # The packaged syntax puts the step first, then its mount option;
+            # keep the command construction in the fixture, not the launcher.
+            exercise(
+                kit, kit, inspect, record if helper else None,
+                packaged=True, key_path=os.environ["ARRPILOT_FIXTURE_KIT_KEY"],
+            )
+        else:
+            exercise(
+                base + ["operator"],
+                base + ["--name", name, "--env",
+                        "ARRPILOT_ENCRYPTION_KEY_FILE=/var/lib/arrpilot/data/.admin-journey/key-fixture",
+                        "operator"],
+                inspect,
+                record if helper else None,
+            )
     else:
         raise RuntimeError("Unknown operator test mode")
-    print("Private operator bootstrap and two-factor setup passed.")
+    if mode != "kit-init":
+        print("Private operator bootstrap and two-factor setup passed.")
 
 
 if __name__ == "__main__":

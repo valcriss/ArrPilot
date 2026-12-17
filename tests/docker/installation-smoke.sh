@@ -6,8 +6,10 @@ initializer=${2:-arrpilot-local:init}
 mode=${3:-recreation}
 kit_archive=${4:-}
 kit_sha=${5:-}
+kit_env=${6:-}
 if (( $# > 3 )); then
-  test "$#" -eq 5
+  test "$#" -eq 6
+  test -f "$kit_env"
   test "$mode" = operator
   test -n "$kit_archive"
   [[ "$kit_sha" =~ ^[a-f0-9]{64}$ ]]
@@ -79,11 +81,19 @@ if [[ "$mode" == operator ]]; then
   test ! -e "$source_dir/package.json"
   overlay="$source_dir/private-read.compose.yaml"
   env_file="$source_dir/.env"
-  cp "$source_dir/.env.example" "$env_file"
-  sed -i \
-    -e "s|^ARRPILOT_INSTALL_SERVER_IMAGE=$|ARRPILOT_INSTALL_SERVER_IMAGE=$runtime|" \
-    -e "s|^ARRPILOT_INSTALL_INIT_IMAGE=$|ARRPILOT_INSTALL_INIT_IMAGE=$initializer|" \
-    -e "s|^ARRPILOT_INSTALL_INTERNAL_PORT=8080$|ARRPILOT_INSTALL_INTERNAL_PORT=$port|" "$env_file"
+  if [[ -n "$kit_env" ]]; then
+    # Use the exact environment prepared from the verified transferred pair.
+    port=8080
+    cp "$kit_env" "$env_file"
+    cmp "$kit_env" "$env_file"
+  else
+    cp "$source_dir/.env.example" "$env_file"
+    sed -i \
+      -e "s|^ARRPILOT_INSTALL_SERVER_IMAGE=$|ARRPILOT_INSTALL_SERVER_IMAGE=$runtime|" \
+      -e "s|^ARRPILOT_INSTALL_INIT_IMAGE=$|ARRPILOT_INSTALL_INIT_IMAGE=$initializer|" \
+      -e "s|^ARRPILOT_INSTALL_INTERNAL_PORT=8080$|ARRPILOT_INSTALL_INTERNAL_PORT=$port|" "$env_file"
+  fi
+  launcher=(python3 "$source_dir/arrpilot-local.py" --project "$project")
 fi
 base=(docker compose --project-directory "$source_dir" --project-name "$project" -f "$source_dir/docker-compose.yml")
 compose=("${base[@]}" --env-file "$env_file")
@@ -253,14 +263,6 @@ private_docker_web() (
     sleep .1
   done
   test -s "$fixture/manifest.json"
-  # Export only the disposable key to exercise the documented private mount.
-  host_key="$fixture/installation.key"
-  (umask 077; "${compose[@]}" run --rm -T --no-deps --pull never \
-    --entrypoint cat operator /var/lib/arrpilot/data/.admin-journey/key-fixture > "$host_key")
-  test -s "$host_key"
-  python3 "$source_dir/arrpilot-local.py" check-files --key "$host_key"
-  sudo -n chown 10001:10001 "$host_key"
-  launcher=(python3 "$source_dir/arrpilot-local.py" --project "$project")
   # Exercise the shipped diagnostic with the real local Docker CLI. Use
   # a separate kit copy and project so the working trial remains untouched.
   diagnostic_dir="$scratch/private-diagnostic"
@@ -497,17 +499,27 @@ private_docker_web() (
 )
 
 if [[ "$mode" == operator ]]; then
-  test "$(init_db)" = initialized
+  "${launcher[@]}" check
+  python3 "$here/operator-terminal-smoke.py" kit-init "${launcher[@]}"
+  test "$(volumes)" = "$volume"
   "${compose[@]}" --profile preflight run --rm -T --no-deps --pull never \
     --env "ARRPILOT_SMOKE_EXPECT_PORT=$port" --env ARRPILOT_SMOKE_SET_PREFERENCE=1 \
     --workdir /app/apps/server --entrypoint node server --input-type=module < "$here/probe.mjs"
   doctor_status missing unchecked not-configured
   admin_journey prepare-operator-fixture
-  ARRPILOT_FIXTURE_OPERATOR_NAME="${project}-operator-fixture" \
+  # The fixture key is disposable; only its path reaches the launcher args.
+  host_key="$scratch/installation.key"
+  (umask 077; "${compose[@]}" run --rm -T --no-deps --pull never \
+    --entrypoint cat operator /var/lib/arrpilot/data/.admin-journey/key-fixture > "$host_key")
+  python3 "$source_dir/arrpilot-local.py" check-files --key "$host_key"
+  sudo -n chown 10001:10001 "$host_key"
+  ARRPILOT_FIXTURE_KIT_LAUNCHER="$source_dir/arrpilot-local.py" \
+    ARRPILOT_FIXTURE_KIT_PROJECT="$project" ARRPILOT_FIXTURE_KIT_KEY="$host_key" \
     ARRPILOT_FIXTURE_LOGIN_WRITER="$here/admin-journey.mjs" \
     ARRPILOT_FIXTURE_OPERATOR_IMAGE_ID="$runtime_id" \
     ARRPILOT_FIXTURE_OPERATOR_VOLUME="$volume" \
-    python3 "$here/operator-terminal-smoke.py" compose "${compose[@]}"
+    python3 "$here/operator-terminal-smoke.py" kit "${compose[@]}"
+  echo "The documented packaged launcher initialized a fresh volume and enrolled the first administrator from a private terminal."
   doctor_status configured confirmed readable-format "${key_env[@]}"
   start
   installed=$(server_id)
