@@ -1218,6 +1218,8 @@ async function privateDockerMcp() {
     const radarr = items.find((item) => item.kind === "radarr")?.id;
     assert.ok(sonarr && radarr);
     const both = [sonarr, radarr];
+    const episodeTool = "list_local_sonarr_episodes";
+    let sonarrRef;
     for (const [source, other, kind] of [
       [sonarr, radarr, "sonarr"],
       [radarr, sonarr, "radarr"],
@@ -1225,7 +1227,7 @@ async function privateDockerMcp() {
       const token = await freshToken(session, source, both);
       assert.deepEqual(
         (await rpc(token, "tools/list", {})).tools.map(({ name }) => name),
-        [tool],
+        [tool, episodeTool],
       );
       assert.equal(
         (
@@ -1238,7 +1240,11 @@ async function privateDockerMcp() {
       );
       const result = await rpc(token, "tools/call", {
         name: tool,
-        arguments: { source, page: 1 },
+        arguments: {
+          source,
+          page: 1,
+          ...(kind === "sonarr" ? { includeEpisodeRefs: true } : {}),
+        },
       });
       const {
         state,
@@ -1259,12 +1265,44 @@ async function privateDockerMcp() {
         },
       );
       assert.equal(rows.length, 20);
+      const expectedKeys =
+        kind === "sonarr"
+          ? "episodeRef,files,monitored,title,year"
+          : "files,monitored,title,year";
       assert.ok(
-        rows.every(
-          (row) =>
-            Object.keys(row).sort().join(",") === "files,monitored,title,year",
-        ),
+        rows.every((row) => Object.keys(row).sort().join(",") === expectedKeys),
       );
+      if (kind === "sonarr") {
+        sonarrRef = rows.find(
+          ({ title }) => title === "Le Phare en carton",
+        )?.episodeRef;
+        assert.match(sonarrRef, /^eps_[A-Za-z0-9_-]{43}$/u);
+        const episodeResult = await rpc(token, "tools/call", {
+          name: episodeTool,
+          arguments: { source: sonarr, episodeRef: sonarrRef, season: 1 },
+        });
+        const page = episodeResult.structuredContent;
+        assert.equal(page.state, "observed");
+        assert.deepEqual(page.seasons, [1]);
+        assert.equal(page.totalMatches, 1);
+        assert.equal(page.rows[0].title, "La lumière de papier");
+        assert.equal(page.rows[0].hasFile, false);
+        assert.equal("id" in page.rows[0], false);
+        assert.equal("path" in page.rows[0], false);
+        process.stderr.write(
+          "The packaged MCP read episodes of the selected native Sonarr series.\n",
+        );
+      } else {
+        const denied = await rpc(token, "tools/call", {
+          name: episodeTool,
+          arguments: { source: sonarr, episodeRef: sonarrRef },
+        });
+        assert.equal(denied.isError, true);
+        assert.equal(denied.structuredContent, undefined);
+        process.stderr.write(
+          "The packaged MCP refused a Sonarr reference from another OAuth authorization.\n",
+        );
+      }
     }
     const lines = createInterface({ input: process.stdin });
     const commands = lines[Symbol.asyncIterator]();

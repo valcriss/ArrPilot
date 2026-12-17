@@ -67,6 +67,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   invalidToken: () => Error;
   createProvider: (issuer: string, configuration: Configuration) => Provider;
   readPage: Endpoint["readPage"];
+  readEpisodes?: NonNullable<Endpoint["readEpisodes"]>;
 };
 
 /** Exact loopback issuer and read-only resource; no provider route registered
@@ -164,6 +165,9 @@ export async function startLocalPrivateOAuthRuntime(
           issuer: issuerOrigin,
           verifier,
           readPage: options.readPage,
+          ...(options.readEpisodes
+            ? { readEpisodes: options.readEpisodes }
+            : {}),
         }),
     );
     const resource = new URL("/mcp", resourceListener.origin);

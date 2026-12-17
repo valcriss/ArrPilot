@@ -1,4 +1,7 @@
-import { registerLocalPrivateCataloguePageTool } from "./local-mcp-private-catalogue-endpoint.js";
+import {
+  registerLocalPrivateCataloguePageTool,
+  type ReadPage,
+} from "./local-mcp-private-catalogue-endpoint.js";
 import {
   isolatedNativeHistoryRequest,
   isolatedNativeHistoryResult,
@@ -87,7 +90,6 @@ import {
 import type {
   createLocalMcpPrivateArrAddition,
   createLocalMcpPrivateArrRead,
-  createLocalMcpPrivateCataloguePage,
 } from "../application/local-mcp-private-arr.js";
 import type { createLocalMcpOAuthAccountView } from "../application/local-mcp-oauth-account-library.js";
 import { createLocalMcpLibraryBrowse } from "../application/local-mcp-library-browse.js";
@@ -133,9 +135,7 @@ export function createLocalMcpOAuthCatalogue(options: {
   >;
   privateAddition?: ReturnType<typeof createLocalMcpPrivateArrAddition>;
   readPrivateSource?: ReturnType<typeof createLocalMcpPrivateArrRead>;
-  readPrivateCataloguePage?: ReturnType<
-    typeof createLocalMcpPrivateCataloguePage
-  >;
+  readPrivateCataloguePage?: ReadPage;
   readAccountView?: ReturnType<typeof createLocalMcpOAuthAccountView>;
   previewAdditionBatch?: ReturnType<typeof createLocalMcpOAuthAdditionPreview>;
   readAdditionOptions?: ReturnType<typeof createLocalMcpOAuthAdditionOptions>;

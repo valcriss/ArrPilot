@@ -8,10 +8,18 @@ import {
   privateCataloguePageInput,
   privateCataloguePageOutput,
 } from "../application/local-mcp-private-catalogue-page.js";
+import {
+  privateEpisodePageInput,
+  privateEpisodePageOutput,
+} from "../application/local-mcp-private-episode-page.js";
 import type { createLocalMcpPrivateCataloguePage } from "../application/local-mcp-private-arr.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
 
-type ReadPage = ReturnType<typeof createLocalMcpPrivateCataloguePage>;
+type PrivateCatalogue = ReturnType<typeof createLocalMcpPrivateCataloguePage>;
+export type ReadPage = (
+  ...args: Parameters<PrivateCatalogue>
+) => ReturnType<PrivateCatalogue>;
+type ReadEpisodes = PrivateCatalogue["readEpisodes"];
 
 export function registerLocalPrivateCataloguePageTool(
   server: McpServer,
@@ -57,6 +65,52 @@ export function registerLocalPrivateCataloguePageTool(
   );
 }
 
+function registerLocalPrivateEpisodePageTool(
+  server: McpServer,
+  auth: AuthInfo | undefined,
+  readEpisodes: ReadEpisodes,
+) {
+  server.registerTool(
+    "list_local_sonarr_episodes",
+    {
+      description:
+        "Read up to 20 episodes of one Sonarr series. Request includeEpisodeRefs in read_local_arr_catalogue_page, then use an episodeRef from that approved source with the same OAuth token. Optionally select season 0 for specials. No disk check or writes; pages do not pin a snapshot.",
+      inputSchema: privateEpisodePageInput,
+      outputSchema: privateEpisodePageOutput,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (input, ctx) => {
+      const signal = AbortSignal.any([
+        AbortSignal.timeout(6000),
+        ctx.mcpReq.signal,
+      ]);
+      let result: Awaited<ReturnType<ReadEpisodes>> = null;
+      try {
+        if (auth && !signal.aborted)
+          result = await readEpisodes(auth, input, signal);
+      } catch {
+        // Keep authorization failures and internal details off the wire.
+      }
+      const output = privateEpisodePageOutput.safeParse(result);
+      if (!output.success || signal.aborted)
+        return {
+          isError: true,
+          content: [
+            { type: "text", text: "Series not visible or reference expired." },
+          ],
+        };
+      return {
+        content: [{ type: "text", text: JSON.stringify(output.data) }],
+        structuredContent: output.data,
+      };
+    },
+  );
+}
+
 /** No listener and no fixture registrations. The caller must supply a live
  * verifier, a reader that revalidates source consent, and local admission. */
 export function createLocalMcpPrivateCatalogueEndpoint(options: {
@@ -64,6 +118,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   issuer: string;
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
+  readEpisodes?: ReadEpisodes;
 }) {
   const transport = createMcpHandler(
     ({ authInfo }) => {
@@ -72,6 +127,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         version: "0.0.0",
       });
       registerLocalPrivateCataloguePageTool(server, authInfo, options.readPage);
+      if (options.readEpisodes)
+        registerLocalPrivateEpisodePageTool(
+          server,
+          authInfo,
+          options.readEpisodes,
+        );
       return server;
     },
     { maxRequestBodySize: 16 * 1024 },

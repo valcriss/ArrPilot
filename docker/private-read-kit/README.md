@@ -408,7 +408,11 @@ For a Sonarr copy, expand its title and choose **Lire les saisons et
 épisodes** to read that exact series. Episodes are shown by season, with
 specials separate and reported file state distinguished from unknown data.
 This button requires a fresh catalogue read in the same Web session. It
-does not check the disk, modify Sonarr, or add an MCP operation.
+does not check the disk or modify Sonarr. A compatible local MCP client can
+also ask the Sonarr catalogue tool for `includeEpisodeRefs: true`, then use
+`list_local_sonarr_episodes` with that source and reference under the same
+OAuth authorization. The bundled Python client still reads catalogue pages
+only.
 
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`

@@ -1,0 +1,66 @@
+import { z } from "zod";
+import {
+  maxPrivateSonarrEpisodes,
+  type projectPrivateSonarrEpisodes,
+} from "./private-sonarr-episodes.js";
+
+const pageSize = 20;
+export const privateEpisodeRef = z.string().regex(/^eps_[A-Za-z0-9_-]{43}$/u);
+export const privateEpisodePageInput = z.strictObject({
+  source: z
+    .string()
+    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+  episodeRef: privateEpisodeRef,
+  season: z.int().min(0).max(2147483647).optional(),
+  page: z
+    .int()
+    .min(1)
+    .max(Math.ceil(maxPrivateSonarrEpisodes / pageSize))
+    .default(1),
+});
+const episodeRow = z.strictObject({
+  seasonNumber: z.int().min(0),
+  episodeNumber: z.int().min(0),
+  title: z.string().max(160).nullable(),
+  monitored: z.boolean().nullable(),
+  hasFile: z.boolean().nullable(),
+  airDateUtc: z.iso.datetime({ offset: true }).nullable(),
+  airDate: z.iso.date().nullable(),
+});
+export const privateEpisodePageOutput = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("unavailable") }),
+  z.strictObject({
+    state: z.literal("observed"),
+    season: z.int().min(0).nullable(),
+    seasons: z.array(z.int().min(0)).max(maxPrivateSonarrEpisodes),
+    page: z.int().positive(),
+    totalMatches: z.int().min(0).max(maxPrivateSonarrEpisodes),
+    nextPage: z.int().positive().nullable(),
+    rows: z.array(episodeRow).max(pageSize),
+  }),
+]);
+
+export function projectPrivateEpisodePage(
+  episodes: NonNullable<ReturnType<typeof projectPrivateSonarrEpisodes>>,
+  input: z.infer<typeof privateEpisodePageInput>,
+): z.infer<typeof privateEpisodePageOutput> {
+  const seasons = [
+    ...new Set(episodes.map(({ seasonNumber }) => seasonNumber)),
+  ];
+  const matches =
+    input.season === undefined
+      ? episodes
+      : episodes.filter(({ seasonNumber }) => seasonNumber === input.season);
+  const offset = (input.page - 1) * pageSize;
+  return {
+    state: "observed",
+    season: input.season ?? null,
+    seasons,
+    page: input.page,
+    totalMatches: matches.length,
+    nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
+    rows: matches
+      .slice(offset, offset + pageSize)
+      .map((row) => episodeRow.parse(row)),
+  };
+}

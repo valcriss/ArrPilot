@@ -1,3 +1,8 @@
+import { createHash, randomBytes } from "node:crypto";
+import {
+  privateEpisodePageInput,
+  projectPrivateEpisodePage,
+} from "./local-mcp-private-episode-page.js";
 import {
   privateCataloguePageInput,
   projectPrivateCataloguePage,
@@ -172,27 +177,136 @@ export function createLocalMcpPrivateCataloguePage(
 export function createLocalMcpApprovedCataloguePage(
   options: Parameters<typeof createPrivateArrDraftInspection>[0] & {
     oauth: FixtureReadOptions["oauth"];
+    enableEpisodePages?: boolean;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
   const inspect = createPrivateArrDraftInspection(options, "private-web");
-  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+  const refs = new Map<
+    string,
+    {
+      scope: string;
+      source: string;
+      seriesId: number;
+      selection: string;
+      expiresAt: number;
+    }
+  >();
+  const activeScopes = new Set<string>();
+  const clock = () => performance.now();
+  function scopeFor(auth: AuthInfo) {
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          "mcp-episode-page-v1",
+          auth.token,
+          auth.clientId,
+          auth.resource?.href,
+          auth.extra?.["accountId"],
+          auth.extra?.["consentId"],
+        ]),
+      )
+      .digest("base64url");
+  }
+  function issue(
+    scope: string,
+    source: string,
+    seriesId: number,
+    selection: string,
+  ) {
+    if (refs.size >= 1024) refs.delete(refs.keys().next().value!);
+    const ref = "eps_" + randomBytes(32).toString("base64url");
+    refs.set(ref, {
+      scope,
+      source,
+      seriesId,
+      selection,
+      expiresAt: clock() + 5 * 60_000,
+    });
+    return ref;
+  }
+  const readPage = (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
     const query = privateCataloguePageInput.safeParse(input);
     if (!query.success) return Promise.resolve(null);
+    const scope =
+      options.enableEpisodePages && query.data.includeEpisodeRefs
+        ? scopeFor(auth)
+        : undefined;
     return authorize(
       auth,
       query.data.source,
       signal,
       async (actor, permission) => {
-        const result = await inspect(actor, query.data.source, permission);
+        const result = await inspect(actor, query.data.source, {
+          ...permission,
+          ...(scope ? { selectionScope: scope } : {}),
+        });
         if (result.state === "available")
-          return projectPrivateCataloguePage(result, query.data);
+          return projectPrivateCataloguePage(result, query.data, (id) => {
+            const selection = result.episodeSelections?.[id];
+            return scope && selection
+              ? issue(scope, query.data.source, id, selection)
+              : undefined;
+          });
         return result.state === "unavailable"
           ? { state: "unavailable" as const }
           : null;
       },
     );
   };
+  async function readEpisodes(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    if (!options.enableEpisodePages) return null;
+    const query = privateEpisodePageInput.safeParse(input);
+    if (!query.success) return null;
+    const scope = scopeFor(auth);
+    const ref = refs.get(query.data.episodeRef);
+    if (
+      !ref ||
+      ref.scope !== scope ||
+      ref.source !== query.data.source ||
+      ref.expiresAt <= clock()
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (
+          activeScopes.size >= 2 ||
+          activeScopes.has(actor) ||
+          ref.expiresAt <= clock()
+        )
+          return null;
+        activeScopes.add(actor);
+        try {
+          const result = await inspect.inspectSonarrEpisodes(
+            actor,
+            ref.source,
+            ref.seriesId,
+            ref.selection,
+            {
+              ...permission,
+              selectionScope: scope,
+            },
+          );
+          if (ref.expiresAt <= clock()) return null;
+          if (result.state === "available")
+            return projectPrivateEpisodePage(result.episodes, query.data);
+          return result.state === "unavailable"
+            ? { state: "unavailable" as const }
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  return Object.assign(readPage, { readEpisodes });
 }
 
 /** Local administrator trial. The terminal specifies the candidate sources,
@@ -244,6 +358,7 @@ export function createLocalMcpAdminConsentCatalogue(
   const readPage = createLocalMcpApprovedCataloguePage({
     ...inspection,
     oauth: { readConsent: consent.read, revalidate },
+    enableEpisodePages: true,
   });
   return { consent, readPage, readScope };
 }
