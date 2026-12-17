@@ -105,8 +105,8 @@ def launch(args, root):
         raise Refused("Indique le fichier privé de la clé avec --key.")
     if args.step in ("read", "mcp") and not args.approvals:
         raise Refused("Indique le fichier privé d’approbation avec --approvals.")
-    if (args.key and args.step not in ("totp", "setup", "read", "mcp")) or (
-        (args.approvals or args.ca) and args.step not in ("read", "mcp")
+    if (args.key and args.step not in ("totp", "setup", "read", "mcp", "status")) or (
+        (args.approvals or args.ca) and args.step not in ("read", "mcp", "status")
     ):
         raise Refused("Ces fichiers ne sont pas utilisés par cette étape.")
     mounts = []
@@ -115,7 +115,7 @@ def launch(args, root):
         (args.approvals, "/run/arrpilot-approvals.json", "ARRPILOT_PRIVATE_ARR_APPROVAL_FILE", True),
         (args.ca, "/run/arrpilot-source-ca.pem", "NODE_EXTRA_CA_CERTS", False),
     ):
-        if source:
+        if source and args.step != "status":
             mounts.extend(("--volume", f"{mount_path(source, private)}:{target}:ro",
                            "--env", f"{var}={target}"))
 
@@ -191,11 +191,11 @@ def launch(args, root):
     containers = inspect(state_hint, "ps", "-aq" if args.step == "init" else "-q",
                          "--filter", f"label=com.docker.compose.project={project}")
     found = inspect(state_hint, "volume", "ls", "--filter", f"name=^{volume}$", "--format", "{{.Name}}")
-    if containers:
+    if containers and args.step != "status":
         raise Refused("Arrête les conteneurs du projet avant de poursuivre.")
     if args.step == "init" and found:
         raise Refused("Ce volume existe déjà : choisis un nouveau nom pour l’initialisation.")
-    if found or args.step not in ("check", "init"):
+    if found or containers or args.step not in ("check", "init", "status"):
         if found != volume or inspect(
             state_hint, "volume", "inspect", "--format",
             '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}} {{json .Options}}',
@@ -206,10 +206,24 @@ def launch(args, root):
     base = ["docker", "compose", "--project-directory", str(root), "--project-name", project,
             "--env-file", str(config), "-f", str(root / "docker-compose.yml"),
             "-f", str(root / "private-read.compose.yaml")]
-    if args.step == "check":
+    if args.step in ("check", "status"):
         inspect("Configuration Compose refusée : vérifie les fichiers du kit et les valeurs de .env.",
                 *base[1:], "--profile", "maintenance", "--profile", "operator",
                 "--profile", "private-web", "config", "--quiet")
+        if args.step == "status":
+            print("Kit, images Linux locales et configuration Compose : vérifiés.")
+            print("Volume d’essai : reconnu." if found else "Volume d’essai : absent.")
+            print("Projet : conteneur en cours d’exécution." if containers
+                  else "Projet : aucun conteneur en cours d’exécution.")
+            report_local_files(args, include_missing=True)
+            print("Non vérifiés : montage effectif, compte, second facteur, approbation active et lecture des sources.")
+            if containers:
+                print("Suite : utilise la session privée déjà ouverte. Ne lance pas un second conteneur.")
+            elif not found:
+                print("Suite : lance init uniquement pour un nouveau projet d’essai.")
+            else:
+                print("Suite : reprends l’étape du guide où tu t’es arrêté. Ne relance pas init.")
+            return
         print("Kit et images locales vérifiés. Aucun service lancé.")
         if found:
             print("Volume d’essai existant reconnu : ne relance pas init pour ce projet.")
@@ -409,12 +423,19 @@ def check_files(args, root):
     verified_revision(root)
     if not (args.key or args.approvals or args.ca):
         raise Refused("Indique au moins un fichier avec --key, --approvals ou --ca.")
+    report_local_files(args)
+    print("Contrôle local uniquement : aucun démarrage, montage ni accès aux sources.")
+
+
+def report_local_files(args, include_missing=False):
     for role, value, limit, private in (
         ("Clé d’installation", args.key, 66, True),
         ("Approbations", args.approvals, 16384, True),
         ("Certificats CA", args.ca, 262144, False),
     ):
         if value is None:
+            if include_missing:
+                print(f"{role} : fichier non fourni au contrôle.")
             continue
         data = bounded_local_file(value, role, limit, private)
         try:
@@ -436,7 +457,6 @@ def check_files(args, root):
                 print("Certificats CA : format PEM vérifié.")
         finally:
             data[:] = b"\0" * len(data)
-    print("Contrôle local uniquement : aucun démarrage, montage ni accès aux sources.")
 
 
 def main():
@@ -453,7 +473,7 @@ def main():
         parser.add_argument("--count", type=int, choices=range(1, 5), default=2)
     else:
         parser.add_argument("--project", required=True)
-        parser.add_argument("step", choices=("check", "init", "token", "admin", "totp", "setup", "read", "mcp"))
+        parser.add_argument("step", choices=("check", "status", "init", "token", "admin", "totp", "setup", "read", "mcp"))
         parser.add_argument("--key")
         parser.add_argument("--approvals")
         parser.add_argument("--ca")
