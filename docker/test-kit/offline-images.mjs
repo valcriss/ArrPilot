@@ -698,6 +698,52 @@ export async function prepareKitEnvironment(
   return { status: "kit-ready", platform: bundle.platform };
 }
 
+// Operator rehearsal, not the separate closed Compose test kit.
+export async function preparePrivateKitEnvironment(
+  directory,
+  trustedManifestSha,
+  destination,
+  run = docker,
+) {
+  const bundle = await inspectReceiver(
+    directory,
+    trustedManifestSha,
+    run,
+    true,
+  );
+  if (bundle.format !== bundleV2)
+    fail("A revision-bound private image bundle is required");
+  if (!(await lstat(destination)).isDirectory())
+    fail("The destination must be the previously extracted kit directory");
+  const kitRevision = await safeFile(
+    join(destination, "REVISION"),
+    41n,
+    (handle) => handle.readFile(),
+  );
+  if (!kitRevision.equals(Buffer.from(bundle.revision + "\n")))
+    fail("The extracted kit revision does not match the loaded image pair");
+  const env = kitEnv([
+    ["ARRPILOT_INSTALL_SERVER_IMAGE", bundle.server.ref],
+    ["ARRPILOT_INSTALL_INIT_IMAGE", bundle.initializer.ref],
+    ["ARRPILOT_INSTALL_INTERNAL_PORT", "8080"],
+  ]);
+  try {
+    await writeFile(join(destination, ".env"), env, {
+      mode: 0o600,
+      flag: "wx",
+    });
+  } catch (error) {
+    if (error?.code === "EEXIST")
+      fail("The private kit .env already exists; it was not changed");
+    throw error;
+  }
+  return {
+    status: "private-kit-environment-prepared",
+    platform: bundle.platform,
+    revision: bundle.revision,
+  };
+}
+
 async function main(args) {
   const [mode, directory, ...values] = args;
   if (mode === "export" && directory && values.length === 3)
@@ -710,6 +756,8 @@ async function main(args) {
     return verifyLoadedBundle(directory, values[0]);
   if (mode === "ready-kit" && directory && values.length === 2)
     return prepareKitEnvironment(directory, values[0], values[1]);
+  if (mode === "ready-private-kit" && directory && values.length === 2)
+    return preparePrivateKitEnvironment(directory, values[0], values[1]);
   if (mode === "review-first-start" && directory && values.length === 3) {
     const report = await reviewFirstStart(directory, ...values);
     if (report.status === "blocked") process.exitCode = 4;
@@ -727,7 +775,7 @@ async function main(args) {
     return report;
   }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 

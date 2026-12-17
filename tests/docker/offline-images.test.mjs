@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -17,6 +19,7 @@ import {
   preflightBundle,
   verifyLoadedBundle,
   prepareKitEnvironment,
+  preparePrivateKitEnvironment,
   reviewFirstStart,
   reviewRunningKit,
   reviewKitReadiness,
@@ -703,4 +706,65 @@ test("the packaged probe recognizes only the exact current loopback readiness co
       await observeLocalReadiness("127.0.0.1", 3451, fake),
       "unverified",
     );
+});
+
+test("prepares exact private trial image references after matching revision and identity checks", async (t) => {
+  const root = await setup(t);
+  const target = join(root, "transfer");
+  const extracted = join(root, "extracted");
+  const env = join(extracted, ".env");
+  const { run } = fixtureDocker();
+  const { manifestSha256 } = await exportBundle(
+    target,
+    platform,
+    server,
+    initializer,
+    run,
+  );
+  await mkdir(extracted);
+  await writeFile(join(extracted, "REVISION"), "b".repeat(40) + "\n");
+  await assert.rejects(
+    preparePrivateKitEnvironment(target, manifestSha256, extracted, run),
+    /revision does not match/u,
+  );
+  await assert.rejects(stat(env), { code: "ENOENT" });
+  await writeFile(join(extracted, "REVISION"), revision + "\n");
+  for (const bad of [
+    fixtureDocker({ ids: new Map([[server, a]]) }),
+    fixtureDocker({ imageRevision: "b".repeat(40) }),
+    fixtureDocker({ endpoint: "ssh://example.invalid" }),
+  ]) {
+    await assert.rejects(
+      preparePrivateKitEnvironment(target, manifestSha256, extracted, bad.run),
+    );
+    assert.ok(
+      bad.calls.every(([noun, verb]) => noun !== "image" || verb === "inspect"),
+    );
+    await assert.rejects(stat(env), { code: "ENOENT" });
+  }
+  const symlinked = join(root, "linked");
+  await symlink(extracted, symlinked);
+  await assert.rejects(
+    preparePrivateKitEnvironment(target, manifestSha256, symlinked, run),
+    /extracted kit directory/u,
+  );
+  assert.deepEqual(
+    await preparePrivateKitEnvironment(target, manifestSha256, extracted, run),
+    {
+      status: "private-kit-environment-prepared",
+      platform,
+      revision,
+    },
+  );
+  assert.equal((await stat(env)).mode & 0o777, 0o600);
+  assert.equal(
+    await readFile(env, "utf8"),
+    `ARRPILOT_INSTALL_SERVER_IMAGE=${server}\nARRPILOT_INSTALL_INIT_IMAGE=${initializer}\nARRPILOT_INSTALL_INTERNAL_PORT=8080\n`,
+  );
+  await writeFile(env, "keep user settings\n");
+  await assert.rejects(
+    preparePrivateKitEnvironment(target, manifestSha256, extracted, run),
+    /already exists/u,
+  );
+  assert.equal(await readFile(env, "utf8"), "keep user settings\n");
 });

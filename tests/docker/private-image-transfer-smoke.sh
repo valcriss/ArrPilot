@@ -148,6 +148,11 @@ if node "$tool" verify-loaded "$bundle" "$sha" >/dev/null 2>&1; then
   echo "The receiver reported verified images before load." >&2
   exit 1
 fi
+if node "$tool" ready-private-kit "$bundle" "$sha" "$scratch/validated-config" >/dev/null 2>&1; then
+  echo "The receiver prepared a kit environment before loading the verified images." >&2
+  exit 1
+fi
+test ! -e "$scratch/validated-config/.env"
 docker image load --input "$bundle/images.tar"
 node "$tool" verify-loaded "$bundle" "$sha" > "$scratch/loaded.json"
 node -e '
@@ -162,6 +167,12 @@ node -e '
   });
 ' "$scratch/manifest.json" "$scratch/loaded.json"
 echo "The native CI receiver loaded the verified private image pair from the transfer directory, with no image references or identities present before import."
+node "$tool" ready-private-kit "$bundle" "$sha" "$scratch/validated-config" > "$scratch/ready-private.json"
+test "$(stat -c '%a' "$scratch/validated-config/.env")" = 600
+python3 "$scratch/validated-config/arrpilot-local.py" --project arrpilot-essai-transfer-check check
+test -z "$(docker container ls --all --quiet)"
+test -z "$(docker volume ls --quiet)"
+echo "The isolated receiver prepared the transferred kit environment without copying image tags or starting Docker resources."
 receiver_pid=$(sudo -n systemctl show "$unit.service" --property=MainPID --value)
 [[ "$receiver_pid" =~ ^[1-9][0-9]*$ ]]
 host_ns=$(readlink /proc/self/ns/net)
