@@ -356,6 +356,39 @@ class PrivateReadLauncher(unittest.TestCase):
         self.process.assert_not_called()
         self.exec.assert_not_called()
 
+    def test_status_distinguishes_fresh_stopped_and_running_without_actions(self):
+        for found, running, volume, project in (
+            ("", "", "Volume d’essai : absent.", "lance init uniquement"),
+            (self.volume, "", "Volume d’essai : reconnu.", "Ne relance pas init."),
+            (self.volume, "container-not-for-output", "Volume d’essai : reconnu.",
+             "Ne lance pas un second conteneur."),
+        ):
+            with self.subTest(found=found, running=running):
+                self.found, self.running = found, running
+                self.key.write_text("a3" * 32)
+                with patch.object(self.launcher.sys.stdin, "isatty", return_value=False):
+                    with contextlib.redirect_stdout(io.StringIO()) as output:
+                        self.invoke("status", key=str(self.key))
+                result = output.getvalue()
+                for expected in (volume, project, "Clé d’installation : format vérifié.",
+                                 "Approbations : fichier non fourni", "lecture des sources"):
+                    self.assertIn(expected, result)
+                for secret in ("container-not-for-output", str(self.key), "a3" * 32):
+                    self.assertNotIn(secret, result)
+        self.exec.assert_not_called()
+
+    def test_status_refuses_unrecognized_trial_and_invalid_input(self):
+        self.running, self.found = "unexpected-container", ""
+        with self.assertRaisesRegex(self.launcher.Refused, "volume d’essai"):
+            self.invoke("status")
+        self.running, self.found = "", self.volume
+        self.approvals.write_text("{}")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(self.launcher.Refused, "Approbations : format invalide"):
+                self.invoke("status", approvals=str(self.approvals))
+        self.assertNotIn("Suite :", output.getvalue())
+        self.exec.assert_not_called()
+
     def test_steps_keep_explicit_mounts_and_no_pull_or_forwarded_flags(self):
         self.found = ""
         self.invoke("init")

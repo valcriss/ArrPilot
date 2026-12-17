@@ -283,6 +283,9 @@ private_docker_web() (
   cp "$source_dir/.env" "$diagnostic_dir/.env"
   "${diagnostic[@]}" check > "$scratch/diagnostic.out"
   grep -Fq 'Aucun volume d’essai' "$scratch/diagnostic.out"
+  "${diagnostic[@]}" status > "$scratch/diagnostic.out"
+  grep -Fq 'Volume d’essai : absent.' "$scratch/diagnostic.out"
+  grep -Fq 'Projet : aucun conteneur en cours d’exécution.' "$scratch/diagnostic.out"
   test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$diagnostic_project")"
   test -z "$(docker volume ls -q --filter "name=^${diagnostic_project}_installation-data$")"
   echo "The packaged check diagnosed a missing image, then passed without creating a container or volume."
@@ -354,6 +357,11 @@ private_docker_web() (
   echo "The packaged approval preparer matched the two reviewed drafts without echoing or persisting fixture keys."
   python3 "$source_dir/arrpilot-local.py" check-files \
     --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem"
+  "${launcher[@]}" status --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem" \
+    > "$scratch/private-status.out"
+  grep -Fq 'Volume d’essai : reconnu.' "$scratch/private-status.out"
+  grep -Fq 'Approbations : format vérifié (2 source(s)).' "$scratch/private-status.out"
+  grep -Fq 'Certificats CA : format PEM vérifié.' "$scratch/private-status.out"
   (umask 077; printf '%s\n' '{"sources":[]}' > "$fixture/invalid-approvals.json")
   if python3 "$source_dir/arrpilot-local.py" check-files --approvals "$fixture/invalid-approvals.json"; then
     echo "The packaged check unexpectedly accepted an invalid approval file." >&2
@@ -478,6 +486,12 @@ private_docker_web() (
     echo "The extracted kit granted separate MCP catalogue reads over TLS to pinned Sonarr and Radarr; no other source was read."
   fi
   start_private read --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem"
+  "${launcher[@]}" status > "$scratch/private-status.out"
+  grep -Fq 'Projet : conteneur en cours d’exécution.' "$scratch/private-status.out"
+  grep -Fq 'Non vérifiés : montage effectif' "$scratch/private-status.out"
+  test ! -s "$fixture/sonarr-calls"
+  test ! -s "$fixture/radarr-calls"
+  echo "The packaged status located the running private trial without contacting either source."
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-approvals.json"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-source-ca.pem"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   private_client private-docker-approved </dev/null

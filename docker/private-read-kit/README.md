@@ -144,6 +144,26 @@ seul avant de poursuivre :
 
 L’initialisation refuse un projet qui a déjà un volume ou un conteneur.
 
+Pour reprendre l’essai ou situer un blocage, exécute `arr status`, même
+pendant qu’un conteneur du projet tourne. Il distingue un volume absent
+d’un volume d’essai reconnu et signale si un conteneur est en cours
+d’exécution. Tu peux aussi lui demander de vérifier le format des
+fichiers que tu comptes utiliser :
+
+```sh
+arr status --key /chemin/prive/installation.key \
+  --approvals /chemin/prive/approvals.json
+```
+
+N’ajoute `--ca /chemin/ca.pem` que si tu utilises un certificat
+personnalisé. Omet les fichiers qui ne sont pas encore prêts : le contrôle
+les indiquera comme non fournis. Il ne révèle aucun chemin ni secret,
+ne démarre rien, ne monte rien et ne contacte ni Sonarr ni Radarr.
+Un fichier valide n’atteste ni son montage dans le conteneur ni une
+approbation active : seule la connexion à l’interface privée puis la
+lecture de chaque source le confirment. Si un fichier n’est pas lisible
+par ton compte hôte, ne change pas ses permissions pour ce diagnostic.
+
 Utilise un terminal privé, sans redirection ni enregistrement. Saisis
 le jeton, l’adresse et le mot de passe aux invites. Prépare ensuite
 `/chemin/prive/installation.key`, hors de ce dossier : 32 octets aléatoires
