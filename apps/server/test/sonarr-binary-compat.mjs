@@ -27,6 +27,8 @@ import { projectDemoArrQueue } from "../dist/application/demo-arr-queue.js";
 import { projectDemoSonarrEpisodes } from "../dist/application/demo-sonarr-episodes.js";
 import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection.js";
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
+import { projectFixtureTitleCandidates } from "../dist/application/fixture-title-discovery.js";
+import { createDisposableArrLookupContract } from "../dist/application/disposable-arr-lookup-contract.js";
 import { startNativeReleaseFeedFixture } from "./native-release-feed-fixture.mjs";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import {
@@ -606,6 +608,81 @@ async function checkPinnedHistory(kind, binary, version) {
   );
 }
 
+// Vendor lookup is not the release/indexer search. Both vendors query an
+// upstream metadata provider for ordinary title terms. Keep this proof
+// deterministic and offline: probe rejection and invalid identifiers on
+// each binary, plus Sonarr's local-existing TVDB shortcut on the seeded row.
+async function checkNativeTitleLookup(kind, catalogue, { port, key }) {
+  await requireIsolation();
+  const provider = kind === "sonarr" ? "tvdb" : "tmdb";
+  const path = kind === "sonarr" ? "series" : "movie";
+  const open = async (term, apiKey) => {
+    const url = new URL(
+      "/compat/api/v3/" + path + "/lookup",
+      "http://127.0.0.1:" + port,
+    );
+    url.searchParams.set("term", term);
+    return globalThis.fetch(url, {
+      method: "GET",
+      headers: apiKey ? { "X-Api-Key": apiKey } : {},
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(3000),
+    });
+  };
+  const invalid = provider + ":invalid identifier";
+  for (const apiKey of [null, "invalid-fixture-key"]) {
+    const rejected = await open(invalid, apiKey);
+    await rejected.body?.cancel();
+    assert.ok(
+      [302, 401, 403].includes(rejected.status),
+      "Lookup must reject missing or wrong credentials",
+    );
+  }
+  const empty = await open(invalid, key);
+  assert.equal(empty.status, 200);
+  assert.match(
+    empty.headers.get("content-type") ?? "",
+    /^application\/json(?:;|$)/u,
+  );
+  assert.deepEqual(await empty.json(), []);
+  process.stdout.write(
+    "Pinned " +
+      kind +
+      " native title lookup rejected bad credentials and returned an empty JSON array for an invalid explicit identifier.\n",
+  );
+  if (kind !== "sonarr") return;
+
+  // This ID is seeded solely in the disposable SQLite fixture. The pinned
+  // SkyHook implementation finds a matching local series before network I/O.
+  const title = "tvdb:2000000001";
+  const lookup = createDisposableArrLookupContract(async (request) => {
+    assert.equal(request.method, "GET");
+    assert.equal(request.path, "/api/v3/series/lookup");
+    assert.equal(request.source, "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1");
+    assert.equal(request.query, "term=tvdb%3A2000000001");
+    const found = await open(title, key);
+    assert.equal(found.status, 200);
+    return {
+      status: found.status,
+      contentType: found.headers.get("content-type"),
+      body: new Uint8Array(await found.arrayBuffer()),
+    };
+  });
+  const result = await lookup(
+    { kind, title, source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1" },
+    new globalThis.AbortController().signal,
+  );
+  const projected = projectFixtureTitleCandidates({ kind, title }, result);
+  assert.equal(projected?.state, "observed");
+  assert.equal(projected.candidates.length, 1);
+  assert.equal(projected.candidates[0].service, "tvdb");
+  assert.equal(projected.candidates[0].id, 2000000001);
+  assert.equal(projected.candidates[0].title, catalogue.series[0].title);
+  process.stdout.write(
+    "Pinned Sonarr native title lookup projected one existing fictional series by exact TVDB ID without a metadata provider.\n",
+  );
+}
+
 async function runSingle(kind, binary, version) {
   await requireIsolation();
   await using feed = await startNativeReleaseFeedFixture(kind);
@@ -658,6 +735,7 @@ async function runSingle(kind, binary, version) {
             )(),
           populate: async () => {
             const catalogue = await populate(feed);
+            await checkNativeTitleLookup(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             return catalogue;
           },
@@ -720,6 +798,7 @@ async function runSingle(kind, binary, version) {
           },
           populate: async () => {
             const catalogue = await populate(feed);
+            await checkNativeTitleLookup(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             const [movie] = catalogue.movies;
             assert.ok(movie && movie.hasFile === false);

@@ -316,7 +316,10 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
       ]);
     }
     await sonarr.stop();
-    assert.deepEqual(await read("sonarr"), { state: "unavailable" });
+    assert.deepEqual(await read("sonarr"), {
+      state: "unavailable",
+      reason: "connection-unverified",
+    });
     assert.equal((await read("radarr")).state, "available");
     assert.equal((await fetch("/mcp", { cookie })).status, 404);
     process.stdout.write(
