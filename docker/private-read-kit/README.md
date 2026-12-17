@@ -218,6 +218,12 @@ En cas de refus, vérifie l’adresse, le certificat et l’approbation de cette
 source sans élargir les droits. Ctrl+C ferme la page et libère la base sans
 supprimer les données.
 
+L’heure affichée par source est celle de réception dans ton navigateur.
+Le bouton **Relancer les sources en échec** ne contacte que celles qui
+n’ont pas répondu ; une source refusée doit être corrigée. Au bout de cinq
+minutes, la lecture groupée est effacée, même après une relance. Une nouvelle
+lecture se déclenche uniquement par un clic.
+
 La session Web utilise le réseau de l’hôte, contrairement au kit hors
 ligne. Le serveur écoute uniquement sur `127.0.0.1`, sans port publié
 ni MCP. Utilise seulement des images de confiance et n’utilise pas ce
