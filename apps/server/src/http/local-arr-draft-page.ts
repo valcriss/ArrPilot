@@ -3199,6 +3199,10 @@ function makePrivateReadGroup() {
   };
 }
 async function load() {
+  const accountSection = document.querySelector("#private-mcp-account");
+  const accountInput = accountSection.querySelector("input");
+  accountSection.hidden = true;
+  accountInput.value = "";
   additionBatch?.invalidate();
   disposableTitleBatch?.invalidate();
   additionBatch = undefined;
@@ -3213,6 +3217,11 @@ async function load() {
   document.querySelector("#probe-section").hidden = !payload.probeAvailable;
   canSave = payload.canSaveDemoDefaults;
   localDrafts = payload.items;
+  if (payload.privateSourceSetup === true && typeof payload.localMcpAccount === "string" &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(payload.localMcpAccount)) {
+    accountInput.value = payload.localMcpAccount;
+    accountSection.hidden = false;
+  }
   if (payload.disposableTitleDiscoveryAvailable) disposableTitleBatch = makeFixtureAdditionBatch(true, payload.seriesBatchRehearsalAvailable === true);
   else if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
   updateTargets();
@@ -3477,6 +3486,12 @@ export const localArrDraftPage = `<!doctype html>
 </div>
 <p id="defaults-status" role="status" aria-live="polite"></p>
 </div>
+</section>
+<section id="private-mcp-account" hidden>
+<h2>Préparer l’essai MCP local</h2>
+<label for="private-mcp-account-id">Identifiant de ton compte pour le MCP local</label>
+<input id="private-mcp-account-id" type="text" readonly autocomplete="off">
+<p>Copie cet identifiant dans l’option <code>--account</code> du kit. Il ne donne aucun accès sans la connexion à deux facteurs et l’accord par source.</p>
 </section>
 <h2>Brouillons enregistrés</h2>
 <p>L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.</p>

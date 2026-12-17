@@ -220,6 +220,52 @@ ni MCP. Utilise seulement des images de confiance et n’utilise pas ce
 mode sur un hôte partagé. Aucun montage média, socket Docker, ajout de
 film ou d’épisode, ni téléchargement.
 
+## Essayer la lecture MCP locale
+
+Cette étape facultative concerne le moteur Docker natif sous Linux,
+sur un hôte privé. L’essai de bout en bout avec deux binaires Arr isolés
+a été vérifié sur Linux AMD64. Il ne valide ni Docker Desktop, ni un
+accès distant depuis Claude ou ChatGPT.
+
+1. Avant de commencer, vérifie que les deux brouillons répondent avec
+   `arr read` et garde le même projet, la même clé et les mêmes approbations.
+   Dans **Configurer une instance**, copie **Identifiant de ton compte pour le MCP local**
+   et les identifiants des brouillons approuvés. Cet écran est accessible
+   après la connexion à deux facteurs, sans ouvrir SQLite.
+   Arrête la session Web avec Ctrl+C.
+2. Prépare un client MCP local avec OAuth, code d’autorisation et PKCE
+   S256. Réserve son adresse de retour exacte sur `127.0.0.1` et fais
+   écouter le client sur cette adresse avant l’autorisation. Le port et
+   le chemin de l’exemple ci-dessous ne sont pas imposés.
+3. Démarre MCP explicitement. Les options `--draft` correspondent à un
+   ou deux brouillons distincts, qui doivent déjà être approuvés :
+
+```sh
+arr mcp --key /chemin/prive/installation.key \
+  --approvals /chemin/prive/arr-approvals.json \
+  --account '<identifiant du compte administrateur>' \
+  --client 'arrpilot-local-test' \
+  --callback 'http://127.0.0.1:48900/client-callback' \
+  --draft '<identifiant Sonarr>' --draft '<identifiant Radarr>'
+```
+
+Si tu avais utilisé une autorité de test avec `arr read`, ajoute aussi
+`--ca /chemin/ca-publique.pem`. Le terminal indique l’adresse Web sur
+`localhost`, l’émetteur OAuth et la ressource MCP sur `127.0.0.1`.
+Configure le client avec les adresses exactes, le même identifiant client
+et la portée `library:read`. Ne remplace pas `localhost` par `127.0.0.1`
+pour la page Web et n’ajoute ni proxy ni publication de port.
+
+Ouvre le lien de la demande d’autorisation, connecte-toi avec les deux
+facteurs et coche seulement les sources à partager. Reviens à la demande
+initiale et recharge-la pour terminer. Dans le client, utilise
+`read_local_arr_catalogue_page` avec le brouillon autorisé et la page 1.
+Le résultat contient jusqu’à 20 titres par page ; une source non autorisée
+doit être refusée. L’essai ne modifie aucun média et ne lance aucun
+téléchargement. Le jeton expire sans renouvellement automatique.
+Déconnecte le Web pour révoquer la session, ou arrête la commande avec
+Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
+
 ## English summary
 
 For a cross-host transfer, verify the ZIP and image manifest using trusted
@@ -248,6 +294,8 @@ shown as a truncated or empty library.
 Ctrl+C stops the UI and retains the data.
 
 This opt-in UI shares the local host network but listens only on
-loopback. There is no public port or MCP server. Use trusted images on a
+loopback. The Web-only steps start no MCP server. The separate `arr mcp`
+step above requires a local OAuth/PKCE client and source-specific consent;
+it has no published port and is read-only. Use trusted images on a
 private machine. The archive contains configuration, instructions and the local launcher,
 not images or secrets; Docker Desktop is not validated.
