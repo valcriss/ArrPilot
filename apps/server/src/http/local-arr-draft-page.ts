@@ -3191,6 +3191,10 @@ function attachPrivateRead(row, item, group) {
     output.textContent = privateReadMessage(result);
     catalogue.show(result.entries || []);
   }
+  function prepare() {
+    catalogue.clear();
+    output.textContent = "En attente de lecture…";
+  }
   async function read() {
     if (!row.isConnected || busy || !csrf) return { state: "failed" };
     busy = true;
@@ -3227,24 +3231,26 @@ function attachPrivateRead(row, item, group) {
     if (result.state === "session-unavailable") group?.sessionUnavailable();
     display(result);
   });
-  group?.add(row, item, { read, display, sync, busy: () => busy });
+  group?.add(row, item, { read, prepare, display, sync, busy: () => busy });
   row.append(button, output, catalogue.panel);
 }
 function makePrivateReadGroup() {
   const section = document.createElement("section");
-  section.setAttribute("aria-label", "Lecture groupée de deux sources");
+  section.setAttribute("aria-label", "Lecture groupée des sources privées");
   const hint = document.createElement("p");
-  hint.textContent = "Sélectionne deux brouillons. Leur approbation est vérifiée séparément.";
+  const minSources = 2, maxSources = 4, concurrency = 2;
+  hint.textContent = "Sélectionne de deux à quatre brouillons. Chaque approbation est vérifiée séparément.";
+  const selectedCount = document.createElement("p");
   const go = document.createElement("button");
   go.type = "button";
-  go.textContent = "Lire les deux sources sélectionnées";
+  go.textContent = "Lire les sources sélectionnées";
   go.disabled = true;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   const reports = document.createElement("ul");
-  reports.setAttribute("aria-label", "État des deux sources sélectionnées");
+  reports.setAttribute("aria-label", "État des sources sélectionnées");
   const catalogue = makePrivateCataloguePanel("Bibliothèque des sources sélectionnées", "Pages de la bibliothèque groupée", true);
-  section.append(hint, go, status, reports, catalogue.panel);
+  section.append(hint, selectedCount, go, status, reports, catalogue.panel);
   function invalidate() {
     status.textContent = "";
     reports.replaceChildren();
@@ -3265,26 +3271,34 @@ function makePrivateReadGroup() {
   }
   function sync() {
     const current = selected();
-    go.disabled = blocked || running || current.length !== 2 || current.some(({ control }) => control.busy());
+    selectedCount.textContent = current.length + " / " + Math.min(maxSources, items.length) + " sources sélectionnées.";
+    go.disabled = blocked || running || current.length < minSources || current.length > maxSources || items.some(({ control }) => control.busy());
     for (const { check, control } of items) {
-      check.disabled = blocked || running || (!check.checked && current.length >= 2);
+      check.disabled = blocked || running || (!check.checked && current.length >= maxSources);
       control.sync();
     }
   }
   go.addEventListener("click", async () => {
     if (go.disabled || !section.isConnected) return;
     const current = selected();
-    if (current.length !== 2) return;
+    if (current.length < minSources || current.length > maxSources) return;
     invalidate();
     running = true;
     sync();
-    status.textContent = "Lecture des deux sources en cours…";
+    for (const { control } of current) control.prepare();
+    status.textContent = "Lecture de " + current.length + " sources en cours…";
     try {
-      const results = await Promise.all(current.map(({ control }) => control.read()));
-      if (!section.isConnected) return;
-      if (results.some(({ state }) => state === "session-unavailable")) {
-        sessionUnavailable();
-        return;
+      const results = [];
+      // Keep at most two existing, independently authorized requests in
+      // flight. If a batch loses the Web session, never start another.
+      for (let offset = 0; offset < current.length; offset += concurrency) {
+        const batch = await Promise.all(current.slice(offset, offset + concurrency).map(({ control }) => control.read()));
+        if (!section.isConnected || blocked) return;
+        if (batch.some(({ state }) => state === "session-unavailable")) {
+          sessionUnavailable();
+          return;
+        }
+        results.push(...batch);
       }
       const entries = [];
       const sources = [];
@@ -3302,11 +3316,12 @@ function makePrivateReadGroup() {
       });
       const order = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
       entries.sort((a, b) => order.compare(a.title, b.title) || order.compare(a.source, b.source));
-      status.textContent = sources.length === 2
-        ? (entries.length ? "Lecture terminée. Deux sources consultées." : "Lecture terminée. Les deux bibliothèques sont vides.")
-        : sources.length === 1
-          ? "Lecture terminée. Résultat partiel : une seule source a été lue."
-          : "Lecture terminée. Aucune source n’a pu être lue.";
+      const coverage = sources.length + " / " + current.length + " sources lues.";
+      status.textContent = sources.length === 0
+        ? "Lecture terminée. Aucune source n’a pu être lue."
+        : sources.length < current.length
+          ? "Lecture terminée. Résultat partiel : " + coverage
+          : "Lecture terminée. " + coverage + (entries.length ? "" : " Tous les catalogues lus sont vides.");
       catalogue.show(entries, sources);
     } finally {
       running = false;
