@@ -400,7 +400,8 @@ be partial without hiding the sources that responded. Rows merge only
 on confirmed TVDB or TMDB identities and retain each copy. The filtered
 summary counts all matching pages, separates identified works from unresolved
 identities and matching copies, and marks incomplete source coverage. An
-unknown file status is not a missing file. Ctrl+C stops the UI and retains
+unknown file status is not a missing file. Expand a title’s details to see its
+confirmed ID, matching copies, and local receipt times without new requests. Ctrl+C stops the UI and retains
 the data.
 
 This opt-in UI shares the local host network but listens only on

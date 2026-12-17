@@ -350,6 +350,13 @@ et les identités non confirmées. Il se base sur les lectures disponibles,
 avant les autres filtres : retrouver un seul exemplaire dans une source ne
 change pas le nombre d’exemplaires observés dans la lecture groupée.
 
+Déplie « Fiche du titre » ou « exemplaires » pour voir l’identifiant confirmé
+et l’heure de réception locale de chaque exemplaire affiché. La fiche précise
+combien d’exemplaires lus correspondent aux filtres, sans montrer les autres.
+Une identité contradictoire reste non confirmée, une taille non fournie reste
+inconnue, et une lecture partielle est signalée. Ouvrir la fiche ne déclenche
+aucun appel supplémentaire vers Sonarr ou Radarr.
+
 Le bilan de la lecture filtrée couvre toutes les pages. Il distingue les titres
 uniques identifiés, les identités non confirmées et les exemplaires correspondant
 aux filtres. Les états « avec fichier signalé », « aucun fichier signalé » et
