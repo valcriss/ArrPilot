@@ -201,18 +201,22 @@ complétude d’une série. La lecture est limitée à 512 titres et 1 Mio de r�
 Les deux limites s’appliquent : une bibliothèque plus petite peut aussi
 dépasser le volume maximal. Dans ce cas, ArrPilot n’affiche pas de
 catalogue tronqué et n’en déduit pas qu’il est vide.
-Pour les lire en une
-fois, sélectionne les deux brouillons et clique sur **Lire les deux
-sources sélectionnées**. La sélection seule ne lance rien et chaque
-brouillon garde sa propre approbation et son propre résultat. La vue
-groupée affiche l’origine de chaque titre et permet de filtrer par source
-sans la rappeler. Deux titres identiques de sources différentes restent
-deux lignes. Si une source échoue, l’autre peut rester consultable et la
-vue indique que le résultat est partiel. Un catalogue vide n’est pas un
-échec. Changer la sélection efface la vue groupée jusqu’à la prochaine
-lecture explicite. Si une source est refusée ou indisponible,
-vérifie son adresse, son certificat et son approbation sans élargir les
-droits. Ctrl+C ferme la page et libère la base sans supprimer les données.
+Pour les lire ensemble, sélectionne de deux à quatre brouillons, chacun avec
+son approbation, et clique sur **Lire les sources sélectionnées**. La
+sélection seule ne lance rien ; deux lectures au plus sont faites en
+parallèle. La vue regroupe les copies dont l’identité TVDB (série) ou TMDB
+(film) est confirmée, garde leur provenance et leurs états, et ne fusionne
+pas les homonymes. Si Radarr fournit le fichier correspondant, elle affiche
+sa résolution et sa taille déclarées, sans vérifier le disque.
+
+La vue indique combien de sources ont répondu. Une panne n’efface pas les
+catalogues des autres sources. Un catalogue vide n’est pas un échec.
+Changer la sélection efface la vue groupée jusqu’à la prochaine lecture
+explicite. Si la session n’est plus valide, la vue et les résultats des
+brouillons sont vidés et les sources restantes ne sont pas contactées.
+En cas de refus, vérifie l’adresse, le certificat et l’approbation de cette
+source sans élargir les droits. Ctrl+C ferme la page et libère la base sans
+supprimer les données.
 
 La session Web utilise le réseau de l’hôte, contrairement au kit hors
 ligne. Le serveur écoute uniquement sur `127.0.0.1`, sans port publié
@@ -301,7 +305,11 @@ source; it neither checks the disk nor proves a series is complete.
 Each source is limited to 512 titles and a 1 MiB JSON response. A smaller
 catalogue may still exceed the byte limit. An oversized response is never
 shown as a truncated or empty library.
-Ctrl+C stops the UI and retains the data.
+To group two to four approved drafts, select them and click **Lire les
+sources sélectionnées**. Up to two readings run at once. The result can
+be partial without hiding the sources that responded. Rows merge only
+on confirmed TVDB or TMDB identities and retain each copy. Ctrl+C stops
+the UI and retains the data.
 
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`

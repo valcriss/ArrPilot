@@ -323,7 +323,7 @@ d’adresse de source privée ou de jeton dans le compte rendu.
 
 ## Titres communs dans la lecture groupée
 
-Dans la bibliothèque des deux sources sélectionnées, les copies qui partagent
+Dans la bibliothèque des deux à quatre sources sélectionnées, les copies qui partagent
 un identifiant TVDB pour une série, ou TMDB pour un film, forment une seule
 ligne. Déplie « exemplaires » pour voir, pour chaque copie, le nom de la source,
 le suivi et les fichiers qu’elle déclare. Deux homonymes ne sont pas regroupés
@@ -332,7 +332,7 @@ sur le titre. Une identité absente ou contradictoire laisse les copies séparé
 Dans la vue groupée, tu peux combiner le type de titre avec les filtres
 d’année, de source, de suivi et de fichiers. Le filtre « Exemplaires observés »
 distingue les doublons confirmés, les titres avec un seul exemplaire identifié
-et les identités non confirmées. Il se base sur les deux lectures disponibles,
+et les identités non confirmées. Il se base sur les lectures disponibles,
 avant les autres filtres : retrouver un seul exemplaire dans une source ne
 change pas le nombre d’exemplaires observés dans la lecture groupée.
 
@@ -347,7 +347,10 @@ déclaré. Aucun appel de détail n’est ajouté.
 Les filtres portent sur les copies effectivement lues, puis la pagination
 compte les lignes résultantes. Une source indisponible ne fournit ni copie ni
 preuve d’absence ; son état reste visible. Aucun filtre ne relance de requête
-et aucune lecture ne modifie les sources.
+et aucune lecture ne modifie les sources. La vue affiche combien de sources ont
+répondu par rapport à la sélection. Elle en lit au plus deux en même temps ;
+si la session n’est plus valide, les résultats sont effacés et les sources
+restantes ne sont pas contactées.
 
 ## Recette MCP locale (intégration uniquement)
 

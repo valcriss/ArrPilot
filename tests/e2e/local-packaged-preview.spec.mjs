@@ -393,10 +393,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
 
     groupRead = true;
     const groupRegion = page.getByRole("region", {
-      name: "Lecture groupée de deux sources",
+      name: "Lecture groupée des sources privées",
     });
     const readBoth = groupRegion.getByRole("button", {
-      name: "Lire les deux sources sélectionnées",
+      name: "Lire les sources sélectionnées",
     });
     await expect(readBoth).toBeDisabled();
     await seriesRow.getByRole("checkbox").check();
@@ -431,7 +431,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       name: "Bibliothèque des sources sélectionnées",
     });
     const breakdown = groupRegion.getByRole("list", {
-      name: "État des deux sources sélectionnées",
+      name: "État des sources sélectionnées",
     });
     await expect(
       groupRegion.getByText("Résultat partiel", { exact: false }),
@@ -455,7 +455,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     groupMode = "complete";
     await readBoth.click();
     await expect(
-      groupRegion.getByText("Lecture terminée. Deux sources consultées."),
+      groupRegion.getByText("Lecture terminée. 2 / 2 sources lues."),
     ).toBeVisible();
     await expect(
       combined.getByText("Titres 1 à 20 sur 514 · Page 1 sur 26."),
@@ -507,7 +507,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     groupMode = "empty";
     await readBoth.click();
     await expect(
-      groupRegion.getByText("Les deux bibliothèques sont vides.", {
+      groupRegion.getByText("Tous les catalogues lus sont vides.", {
         exact: false,
       }),
     ).toBeVisible();
@@ -538,6 +538,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await page.unroute("**/instance-drafts/private-read");
     const secondSonarr = "arr-16109fc1-0dd8-4451-b5af-6a83633d520e";
     const secondRadarr = "arr-e480fb2b-6ccc-4e42-9a9d-b46e5500da7c";
+    const unselectedDraft = "arr-f480fb2b-6ccc-4e42-9a9d-b46e5500da7c";
+    let showGroupLimit = true;
     const draftApi = "**/api/v1/demo/instance-drafts";
     await page.route(draftApi, async (route) => {
       const current = await route.fetch();
@@ -562,6 +564,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
               hasApiKey: true,
               baseUrl: "https://second-film.example.invalid/",
             },
+            ...(showGroupLimit
+              ? [
+                  {
+                    id: unselectedDraft,
+                    name: "Source hors sélection",
+                    kind: "radarr",
+                    hasApiKey: true,
+                    baseUrl: "https://unselected.example.invalid/",
+                  },
+                ]
+              : []),
           ],
           privateReadAvailable: true,
           privateAdditionAvailable: true,
@@ -1383,9 +1396,21 @@ test("the private setup saves disabled drafts after two factors and never reveal
       hasText: "Autre instance séries",
     });
     const combinedDraftReads = [];
+    let batchMode = "normal";
+    let heldReads;
     await page.route("**/instance-drafts/private-read", async (route) => {
       const { draftId } = route.request().postDataJSON();
+      expect(draftId).not.toBe(unselectedDraft);
       combinedDraftReads.push(draftId);
+      if (heldReads) await heldReads;
+      if (batchMode === "partial" && draftId === secondSonarr) {
+        await route.fulfill({ json: { state: "unavailable" } });
+        return;
+      }
+      if (batchMode === "expired") {
+        await route.fulfill({ status: 401 });
+        return;
+      }
       if (draftId !== sonarrId && draftId !== secondSonarr) {
         const is4k = draftId === secondRadarr;
         await route.fulfill({
@@ -1588,9 +1613,80 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(combined.getByText("L’Atelier (2026)")).toHaveCount(0);
     expect(combinedDraftReads).toHaveLength(4);
-    await otherMovieSelection.uncheck();
-    await mainMovieSelection.uncheck();
+    const mainSeriesSelection = seriesRow.getByRole("checkbox", {
+      name: "Sélectionner pour la lecture groupée : Sonarr de recette",
+    });
+    const otherSeriesSelection = otherSeriesRow.getByRole("checkbox", {
+      name: "Sélectionner pour la lecture groupée : Autre instance séries",
+    });
+    const excluded = draftRows
+      .filter({ hasText: "Source hors sélection" })
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Source hors sélection",
+      });
+    await mainSeriesSelection.check();
+    await expect(
+      groupRegion.getByText("3 / 4 sources sélectionnées."),
+    ).toBeVisible();
+    await readBoth.click();
+    await expect(
+      groupRegion.getByText("Lecture terminée. 3 / 3 sources lues."),
+    ).toBeVisible();
+    await expect(combined.getByText("L’Atelier (2026)")).toBeVisible();
+    await expect(combined.getByText("Balises (2026)")).toBeVisible();
+    expect(combinedDraftReads.slice(4)).toHaveLength(3);
+
+    await otherSeriesSelection.check();
+    await expect(
+      groupRegion.getByText("4 / 4 sources sélectionnées."),
+    ).toBeVisible();
+    await expect(excluded).toBeDisabled();
+    batchMode = "partial";
+    let releaseReads;
+    heldReads = new Promise((resolve) => {
+      releaseReads = resolve;
+    });
+    await readBoth.click();
+    try {
+      await expect.poll(() => combinedDraftReads.length).toBe(9);
+      await expect(combined).toHaveCount(0);
+      await expect(mainSeriesSelection).toBeDisabled();
+      await expect(
+        groupRegion.getByText("Lecture de 4 sources en cours…"),
+      ).toBeVisible();
+      expect(combinedDraftReads).toHaveLength(9);
+    } finally {
+      heldReads = undefined;
+      releaseReads();
+    }
+    await expect(
+      groupRegion.getByText(
+        "Lecture terminée. Résultat partiel : 3 / 4 sources lues.",
+      ),
+    ).toBeVisible();
+    await expect(breakdown.getByRole("listitem")).toHaveCount(4);
+    await expect(
+      breakdown.getByText(/Autre instance séries.*indisponible/u),
+    ).toBeVisible();
+    await expect(
+      otherSeriesRow.getByText("Balises, autre nom (2026)"),
+    ).toHaveCount(0);
+    await expect(combined.getByText("L’Atelier (2026)")).toBeVisible();
+    await expect(combined.getByText("Balises (2026)")).toBeVisible();
+    expect(new Set(combinedDraftReads.slice(7)).size).toBe(4);
+    expect(combinedDraftReads).toHaveLength(11);
+    batchMode = "expired";
+    await readBoth.click();
+    await expect(
+      groupRegion.getByText("Session non vérifiée.", { exact: false }),
+    ).toBeVisible();
+    await expect(combined).toHaveCount(0);
+    await expect(breakdown.getByRole("listitem")).toHaveCount(0);
+    await expect(readBoth).toBeDisabled();
+    expect(combinedDraftReads).toHaveLength(13);
     await page.unroute("**/instance-drafts/private-read");
+    showGroupLimit = false;
+    await page.reload();
     await seriesRow
       .getByRole("button", { name: "Lire les profils et les dossiers" })
       .click();
