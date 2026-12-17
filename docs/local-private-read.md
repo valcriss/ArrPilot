@@ -350,6 +350,13 @@ et les identités non confirmées. Il se base sur les lectures disponibles,
 avant les autres filtres : retrouver un seul exemplaire dans une source ne
 change pas le nombre d’exemplaires observés dans la lecture groupée.
 
+Le bilan de la lecture filtrée couvre toutes les pages. Il distingue les titres
+uniques identifiés, les identités non confirmées et les exemplaires correspondant
+aux filtres. Les états « avec fichier signalé », « aucun fichier signalé » et
+« information non fournie » comptent les exemplaires, pas les œuvres. Si une
+source n’a pas pu être lue, son absence est signalée dans le bilan, sans déduire
+qu’elle ne contient rien. Aucun total de stockage n’est calculé.
+
 Si Radarr joint au film le fichier correspondant, la fiche affiche sa
 résolution et sa taille déclarées et permet de filtrer par résolution. Un
 fichier uniquement signalé reste visible, avec une résolution inconnue.

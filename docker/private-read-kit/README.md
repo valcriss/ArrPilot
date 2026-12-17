@@ -397,8 +397,11 @@ shown as a truncated or empty library.
 To group two to four approved drafts, select them and click **Lire les
 sources sélectionnées**. Up to two readings run at once. The result can
 be partial without hiding the sources that responded. Rows merge only
-on confirmed TVDB or TMDB identities and retain each copy. Ctrl+C stops
-the UI and retains the data.
+on confirmed TVDB or TMDB identities and retain each copy. The filtered
+summary counts all matching pages, separates identified works from unresolved
+identities and matching copies, and marks incomplete source coverage. An
+unknown file status is not a missing file. Ctrl+C stops the UI and retains
+the data.
 
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`

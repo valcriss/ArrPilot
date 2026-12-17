@@ -2976,6 +2976,14 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   copiesFilter.add(new Option("Un seul exemplaire identifié", "single"));
   copiesFilter.add(new Option("Identité non confirmée", "unresolved"));
   copiesLabel.append("Exemplaires observés ", copiesFilter);
+  const overview = document.createElement("section");
+  overview.setAttribute("aria-label", "Bilan de la lecture filtrée");
+  const overviewTitle = document.createElement("h3");
+  overviewTitle.textContent = "Bilan de la lecture filtrée";
+  const overviewCoverage = document.createElement("p");
+  const overviewCounts = document.createElement("p");
+  const overviewFiles = document.createElement("p");
+  overview.append(overviewTitle, overviewCoverage, overviewCounts, overviewFiles);
   const count = document.createElement("p");
   count.setAttribute("role", "status");
   const results = document.createElement("ul");
@@ -2989,7 +2997,9 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   nav.append(previous, next);
   panel.append(label, yearLabel, monitoringLabel, filesLabel);
   if (grouped) panel.append(sourceLabel, kindLabel, copiesLabel);
-  panel.append(resolutionLabel, note, count, results, nav);
+  panel.append(resolutionLabel, note);
+  if (grouped) panel.append(overview);
+  panel.append(count, results, nav);
   const exportCsv = document.createElement("button");
   const exportJson = document.createElement("button");
   const exportFeedback = document.createElement("p");
@@ -3082,9 +3092,36 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     exportCsv.disabled = exportJson.disabled =
       !exportState || size === 0 || exportBusy;
   }
+  function renderOverview(rows, matchingCopies) {
+    overview.hidden = !grouped || !exportState;
+    if (overview.hidden) {
+      overviewCoverage.textContent = overviewCounts.textContent = overviewFiles.textContent = "";
+      return;
+    }
+    const selected = exportState.sources.length;
+    const available = exportState.sources.filter(({ receivedAt }) => receivedAt !== null).length;
+    overviewCoverage.textContent = available + " / " + selected + " sources lues" +
+      (available === selected ? "." : " · Bilan partiel, sources non lues exclues.");
+    let confirmed = 0, films = 0;
+    const fileStates = { reported: 0, none: 0, unknown: 0 };
+    for (const copies of rows) {
+      const first = copies[0];
+      if (workKeys.has(first)) confirmed++;
+      if (first.kind === "radarr") films++;
+      for (const copy of copies) fileStates[reportedFiles(copy)]++;
+    }
+    overviewCounts.textContent = "Titres uniques identifiés : " + confirmed +
+      " · Identités non confirmées : " + (rows.length - confirmed) +
+      " · Films : " + films + " · Séries : " + (rows.length - films) +
+      " · Exemplaires correspondants : " + matchingCopies + ".";
+    overviewFiles.textContent = "Exemplaires avec fichier signalé : " + fileStates.reported +
+      " · Aucun fichier signalé : " + fileStates.none +
+      " · Information non fournie : " + fileStates.unknown + ".";
+  }
   function renderEntries() {
     const { rows, matchingCopies } = matchingRows();
     exportControls(rows.length);
+    if (grouped) renderOverview(rows, matchingCopies);
     const pages = Math.ceil(rows.length / pageSize);
     const start = page * pageSize;
     const end = Math.min(start + pageSize, rows.length);
@@ -3271,7 +3308,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     sourceFilter.replaceChildren(new Option("Toutes les sources lues", ""));
     for (const { source, label } of sources) sourceFilter.add(new Option(label, source));
     resetYears();
-    panel.hidden = entries.length === 0;
+    panel.hidden = entries.length === 0 && !(grouped && sources.length > 0);
     renderEntries();
   }
   return { panel, show, clear: () => show([]) };

@@ -450,6 +450,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const combined = groupRegion.getByRole("region", {
       name: "Bibliothèque des sources sélectionnées",
     });
+    const overview = combined.getByRole("region", {
+      name: "Bilan de la lecture filtrée",
+    });
+    await expect(
+      overview.getByText(
+        "1 / 2 sources lues · Bilan partiel, sources non lues exclues.",
+      ),
+    ).toBeVisible();
     const breakdown = groupRegion.getByRole("list", {
       name: "État des sources sélectionnées",
     });
@@ -513,6 +521,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText("Titres 21 à 40 sur 514 · Page 2 sur 26."),
     ).toBeVisible();
+    await expect(
+      overview.getByText(/Exemplaires correspondants : 514\./u),
+    ).toBeVisible();
+    await expect(overview.getByText("2 / 2 sources lues.")).toBeVisible();
     const wholeCsv = await getExport("Exporter les résultats filtrés en CSV");
     expect(wholeCsv.split("\r\n")).toHaveLength(516);
     expect(wholeCsv).toContain("'\t=" + '""ZZ Série du lot 509""');
@@ -530,6 +542,15 @@ test("the private setup saves disabled drafts after two factors and never reveal
       combined.getByText("ZZ Série du lot 509", { exact: false }),
     ).toBeVisible();
     await expect(combined.getByRole("listitem")).toHaveCount(1);
+    await expect(
+      overview.getByText(/Exemplaires correspondants : 1\./u),
+    ).toBeVisible();
+    await searchCombined.fill("aucun titre ne correspond à ceci");
+    await expect(
+      overview.getByText(
+        /Titres uniques identifiés : 0.*Exemplaires correspondants : 0\./u,
+      ),
+    ).toBeVisible();
     await searchCombined.fill("film du lot");
     await expect(combined.getByText("Film du lot (2026)")).toHaveCount(2);
     const typeFilter = combined.getByRole("combobox", {
@@ -600,7 +621,18 @@ test("the private setup saves disabled drafts after two factors and never reveal
         exact: false,
       }),
     ).toBeVisible();
-    await expect(combined).toHaveCount(0);
+    await expect(overview.getByText("2 / 2 sources lues.")).toBeVisible();
+    await expect(
+      overview.getByText(
+        /Titres uniques identifiés : 0.*Exemplaires correspondants : 0\./u,
+      ),
+    ).toBeVisible();
+    await expect(combined.getByRole("listitem")).toHaveCount(0);
+    await expect(
+      combined.getByRole("button", {
+        name: "Exporter les résultats filtrés en CSV",
+      }),
+    ).toBeDisabled();
     expect(calls).toBe(8);
 
     groupMode = "unavailable";
@@ -1577,7 +1609,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 imdbId: alternate ? "tt2345678" : "tt3456789",
                 title: "Identités contradictoires",
               },
-              { ...exemplar, id: 11, title: "Identité absente" },
+              {
+                ...exemplar,
+                id: 11,
+                title: "Identité absente",
+                reportedEpisodeFiles: alternate ? 0 : undefined,
+              },
             ],
           },
         },
@@ -1597,6 +1634,16 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText(
         "Titres 1 à 7 sur 7 · Page 1 sur 1. 8 exemplaires correspondants.",
+      ),
+    ).toBeVisible();
+    await expect(
+      overview.getByText(
+        "Titres uniques identifiés : 3 · Identités non confirmées : 4 · Films : 0 · Séries : 7 · Exemplaires correspondants : 8.",
+      ),
+    ).toBeVisible();
+    await expect(
+      overview.getByText(
+        "Exemplaires avec fichier signalé : 3 · Aucun fichier signalé : 4 · Information non fournie : 1.",
       ),
     ).toBeVisible();
     await expect(
@@ -1752,6 +1799,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       groupRegion.getByText(
         "Lecture terminée. Résultat partiel : 3 / 4 sources lues.",
+      ),
+    ).toBeVisible();
+    await expect(
+      overview.getByText(
+        "3 / 4 sources lues · Bilan partiel, sources non lues exclues.",
       ),
     ).toBeVisible();
     await expect(breakdown.getByRole("listitem")).toHaveCount(4);
