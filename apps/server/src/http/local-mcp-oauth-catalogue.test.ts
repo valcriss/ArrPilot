@@ -13,6 +13,19 @@ test("the protected fixture initializes and only reads the shared catalogue whil
   const catalogue = createLocalMcpOAuthCatalogue({
     resourceOrigin,
     issuer: "http://127.0.0.1:30802",
+    readIsolatedReceiptHistory: async (auth, input) =>
+      visible &&
+      auth.clientId === "fixture" &&
+      input.source === "radarr-main" &&
+      input.receiptRef === "a".repeat(32)
+        ? {
+            status: "correlated",
+            grabRecorded: false,
+            importRecorded: true,
+            failureRecorded: false,
+            fileEvidence: "not-checked",
+          }
+        : { status: "unavailable" },
     readPrivateCataloguePage: async (auth, input, signal) =>
       visible &&
       auth.clientId === "fixture" &&
@@ -78,6 +91,7 @@ test("the protected fixture initializes and only reads the shared catalogue whil
     expect(await call("tools/list")).toMatchObject({
       result: {
         tools: [
+          { name: "read_isolated_arr_receipt_history" },
           { name: "read_local_arr_catalogue_page" },
           { name: "list_library_series" },
         ],
@@ -97,9 +111,31 @@ test("the protected fixture initializes and only reads the shared catalogue whil
     expect(await call("tools/call", page)).toMatchObject({
       result: { structuredContent: { state: "unavailable" } },
     });
+    const receipt = {
+      name: "read_isolated_arr_receipt_history",
+      arguments: { source: "radarr-main", receiptRef: "a".repeat(32) },
+    };
+    expect(await call("tools/call", receipt)).toMatchObject({
+      result: {
+        structuredContent: {
+          status: "correlated",
+          importRecorded: true,
+          fileEvidence: "not-checked",
+        },
+      },
+    });
+    expect(
+      await call("tools/call", {
+        ...receipt,
+        arguments: { ...receipt.arguments, downloadId: "caller-supplied" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     visible = false;
     expect(await call("tools/call", page)).toMatchObject({
       result: { isError: true, content: [{ text: "Source not visible." }] },
+    });
+    expect(await call("tools/call", receipt)).toMatchObject({
+      result: { structuredContent: { status: "unavailable" } },
     });
     active = false;
     expect((await send("tools/call", args)).status).toBe(401);

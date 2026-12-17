@@ -3,6 +3,10 @@ import {
   type ReadPage,
 } from "./local-mcp-private-catalogue-endpoint.js";
 import {
+  isolatedReceiptHistoryRequest,
+  isolatedReceiptHistoryResult,
+  type IsolatedReceiptHistoryRequest,
+  type IsolatedReceiptHistoryResult,
   isolatedNativeHistoryRequest,
   isolatedNativeHistoryResult,
   type IsolatedNativeHistoryRequest,
@@ -122,6 +126,11 @@ export function createLocalMcpOAuthCatalogue(options: {
     input: IsolatedNativeHistoryRequest,
     signal?: AbortSignal,
   ) => Promise<DemoAdmitted<IsolatedNativeHistoryResult>>;
+  readIsolatedReceiptHistory?: (
+    auth: AuthInfo,
+    input: IsolatedReceiptHistoryRequest,
+    signal?: AbortSignal,
+  ) => Promise<DemoAdmitted<IsolatedReceiptHistoryResult>>;
   readIsolatedReleasePage?: (
     auth: AuthInfo,
     input: IsolatedReleasePageRequest,
@@ -175,6 +184,35 @@ export function createLocalMcpOAuthCatalogue(options: {
           async (input, ctx) => {
             const result = authInfo
               ? await nativeHistory(authInfo, input, ctx.mcpReq.signal)
+              : { status: "unavailable" as const };
+            return {
+              content: [{ type: "text", text: JSON.stringify(result) }],
+              structuredContent: result,
+            };
+          },
+        );
+      }
+      const receiptHistory = options.readIsolatedReceiptHistory;
+      if (receiptHistory) {
+        server.registerTool(
+          "read_isolated_arr_receipt_history",
+          {
+            description:
+              "Consult history for an existing synthetic receipt in an isolated fixture. It does not check file presence or start a transfer.",
+            inputSchema: isolatedReceiptHistoryRequest,
+            outputSchema: z.union([
+              isolatedReceiptHistoryResult,
+              demoReadInterruptionSchema,
+            ]),
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const result = authInfo
+              ? await receiptHistory(authInfo, input, ctx.mcpReq.signal)
               : { status: "unavailable" as const };
             return {
               content: [{ type: "text", text: JSON.stringify(result) }],

@@ -8,6 +8,9 @@ import {
   privateSonarrSeasonChoice,
 } from "../application/private-sonarr-season-preview.js";
 import {
+  isolatedReceiptHistoryRequest,
+  type IsolatedReceiptHistoryRequest,
+  type IsolatedReceiptHistoryResult,
   isolatedNativeHistoryRequest,
   type IsolatedNativeHistoryResult,
   type IsolatedNativeHistoryRequest,
@@ -889,6 +892,11 @@ export function createLocalWebLoginRoutes(
       input: IsolatedNativeHistoryRequest,
       context: DemoReadContext,
     ) => Promise<DemoAdmitted<IsolatedNativeHistoryResult>>;
+    readIsolatedReceiptHistory?: (
+      userId: string,
+      input: IsolatedReceiptHistoryRequest,
+      context: DemoReadContext,
+    ) => Promise<DemoAdmitted<IsolatedReceiptHistoryResult>>;
     readIsolatedReleasePage?: (
       userId: string,
       input: IsolatedReleasePageRequest,
@@ -1008,6 +1016,7 @@ export function createLocalWebLoginRoutes(
     readIsolatedReleaseComparison,
     readIsolatedReleasePage,
     readIsolatedNativeHistory,
+    readIsolatedReceiptHistory,
     readEpisodeReleasePage,
     reviewEpisodeRelease,
     reviewEpisodeReleaseBatch,
@@ -1681,6 +1690,31 @@ export function createLocalWebLoginRoutes(
           async () => (await resolveSession(token))?.userId === session.userId,
           (context) =>
             readIsolatedNativeHistory(session.userId, body.value, context),
+        );
+      }
+      if (
+        readIsolatedReceiptHistory &&
+        request.url === "/api/v1/demo/library/isolated-receipt-history"
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        if (!allowsMutation(request)) return reply(response, 403);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        const body = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          maxBody,
+          isolatedReceiptHistoryRequest,
+        );
+        if (body.kind !== "ok") return reply(response, bodyStatus(body.kind));
+        if (response.destroyed) return;
+        return await replyDemoRead(
+          response,
+          async () => (await resolveSession(token))?.userId === session.userId,
+          (context) =>
+            readIsolatedReceiptHistory(session.userId, body.value, context),
         );
       }
       if (

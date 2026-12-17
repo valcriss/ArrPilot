@@ -1667,91 +1667,121 @@ test("individual film and episode consultation transport observes disconnects an
   }
 });
 
-test("native fixture history is opt-in and never returns evidence after losing the session", async () => {
-  let active = true;
-  let revoke = false;
-  const observed = {
-    status: "observed" as const,
-    evidence: ["import-recorded" as const],
-    receiptCorrelation: "not-established" as const,
-    fileEvidence: "not-checked" as const,
-  };
-  const read = vi.fn(async () => {
-    if (revoke) active = false;
-    return observed;
-  });
-  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
-  const server = createServer(
-    (request, response) => void routes(request, response),
-  );
-  const listening = once(server, "listening");
-  server.listen(0, "127.0.0.1");
-  try {
-    await listening;
-    const where = server.address();
-    if (where === null || typeof where === "string")
-      throw Error("No local socket");
-    const origin = "http://127.0.0.1:" + where.port;
-    const route = origin + "/api/v1/demo/library/isolated-native-history";
-    const opts = {
-      port: where.port,
-      login: {
-        beginBrowser: async () => null,
-        completeBrowser: async () => null,
-        cancelBrowser: async () => undefined,
-      },
-      resolveSession: async (token: string) =>
-        active && token === session ? { userId: "owner" } : null,
+test.each(["native", "receipt"] as const)(
+  "%s fixture history is opt-in and never returns evidence after losing the session",
+  async (mode) => {
+    let active = true;
+    let revoke = false;
+    const nativeObserved = {
+      status: "observed" as const,
+      evidence: ["import-recorded" as const],
+      receiptCorrelation: "not-established" as const,
+      fileEvidence: "not-checked" as const,
     };
-    const exact = {
-      source: "radarr-main",
-      target: { kind: "film", movieId: 21 },
+    const receiptObserved = {
+      status: "correlated" as const,
+      grabRecorded: false,
+      importRecorded: true,
+      failureRecorded: false,
+      fileEvidence: "not-checked" as const,
     };
-    const post = (body: unknown, headers: HeadersInit = {}) =>
-      fetch(route, {
-        method: "POST",
-        headers: {
-          origin,
-          cookie: "arrpilot-dev-session=" + session,
-          "content-type": "application/json",
-          ...headers,
-        },
-        body: JSON.stringify(body),
-      });
-    routes = createLocalWebLoginRoutes(opts);
-    expect((await post(exact)).status).toBe(404);
-    routes = createLocalWebLoginRoutes({
-      ...opts,
-      readIsolatedNativeHistory: read,
+    const read = vi.fn(async (...args: unknown[]) => {
+      expect(args).toHaveLength(3);
+      if (revoke) active = false;
+      return mode === "native" ? nativeObserved : receiptObserved;
     });
-    expect((await fetch(route)).status).toBe(404);
-    expect((await post(exact, { origin: "http://example.test" })).status).toBe(
-      403,
+    let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+    const server = createServer(
+      (request, response) => void routes(request, response),
     );
-    expect((await post(exact, { cookie: "" })).status).toBe(401);
-    expect(
-      (await post({ ...exact, receiptId: "not-a-history-target" })).status,
-    ).toBe(400);
-    expect(read).not.toHaveBeenCalled();
-    const response = await post(exact);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual(observed);
-    expect(read).toHaveBeenLastCalledWith(
-      "owner",
-      exact,
-      expect.objectContaining({ signal: expect.anything() }),
-    );
-    revoke = true;
-    const revoked = await post(exact);
-    expect(revoked.status).toBe(401);
-    expect(await revoked.text()).not.toContain("import-recorded");
-  } finally {
-    await new Promise<void>((done, reject) =>
-      server.close((error) => (error ? reject(error) : done())),
-    );
-  }
-});
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    try {
+      await listening;
+      const where = server.address();
+      if (where === null || typeof where === "string")
+        throw Error("No local socket");
+      const origin = "http://127.0.0.1:" + where.port;
+      const route =
+        origin + "/api/v1/demo/library/isolated-" + mode + "-history";
+      const opts = {
+        port: where.port,
+        login: {
+          beginBrowser: async () => null,
+          completeBrowser: async () => null,
+          cancelBrowser: async () => undefined,
+        },
+        resolveSession: async (token: string) =>
+          active && token === session ? { userId: "owner" } : null,
+      };
+      const exact = {
+        source: "radarr-main",
+        ...(mode === "native"
+          ? { target: { kind: "film", movieId: 21 } }
+          : { receiptRef: "a".repeat(32) }),
+      };
+      const post = (body: unknown, headers: HeadersInit = {}) =>
+        fetch(route, {
+          method: "POST",
+          headers: {
+            origin,
+            cookie: "arrpilot-dev-session=" + session,
+            "content-type": "application/json",
+            ...headers,
+          },
+          body: JSON.stringify(body),
+        });
+      routes = createLocalWebLoginRoutes(opts);
+      expect((await post(exact)).status).toBe(404);
+      routes = createLocalWebLoginRoutes({
+        ...opts,
+        ...(mode === "native"
+          ? {
+              readIsolatedNativeHistory: async (...args) => {
+                await read(...args);
+                return nativeObserved;
+              },
+            }
+          : {
+              readIsolatedReceiptHistory: async (...args) => {
+                await read(...args);
+                return receiptObserved;
+              },
+            }),
+      });
+      expect((await fetch(route)).status).toBe(404);
+      expect(
+        (await post(exact, { origin: "http://example.test" })).status,
+      ).toBe(403);
+      expect((await post(exact, { cookie: "" })).status).toBe(401);
+      expect(
+        (await post({ ...exact, receiptId: "not-a-history-target" })).status,
+      ).toBe(400);
+      expect(read).not.toHaveBeenCalled();
+      const response = await post(exact);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual(
+        mode === "native" ? nativeObserved : receiptObserved,
+      );
+      expect(read).toHaveBeenLastCalledWith(
+        "owner",
+        exact,
+        expect.objectContaining({ signal: expect.anything() }),
+      );
+      revoke = true;
+      const revoked = await post(exact);
+      expect(revoked.status).toBe(401);
+      expect(await revoked.text()).not.toMatch(
+        /import-recorded|importRecorded/,
+      );
+    } finally {
+      await new Promise<void>((done, reject) =>
+        server.close((error) => (error ? reject(error) : done())),
+      );
+    }
+  },
+);
 
 test("local MCP consent rejects CSRF reuse across session or fixture", async () => {
   const sources = ["arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"];
