@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import ssl
 import stat
 import subprocess
 import sys
@@ -292,6 +293,8 @@ def read_hidden_key(prompt):
 
 
 def prepare_approvals(args, root, ask=input, ask_key=read_hidden_key):
+    if sys.platform != "linux":
+        raise Refused("Ce contrôle local est prévu pour Linux.")
     verified_revision(root)
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise Refused("Lance cette étape dans un terminal privé interactif, sans redirection.")
@@ -338,11 +341,114 @@ def prepare_approvals(args, root, ask=input, ask_key=read_hidden_key):
     print("Fichier privé préparé. Aucune source contactée ; aucune clé enregistrée.")
 
 
+def bounded_local_file(value, role, limit, private=True):
+    path = Path(value)
+    if not path.is_absolute() or ":" in value or any(ord(ch) < 32 for ch in value):
+        raise Refused(f"{role} : indique un chemin absolu utilisable.")
+    try:
+        # Validate the opened descriptor; never follow the final symlink or
+        # wait on a FIFO. This host-side check does not pin a later mount.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            before = os.fstat(handle.fileno())
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or (private and before.st_mode & 0o077)):
+                raise Refused(f"{role} : utilise un fichier régulier sans lien"
+                              + (", en mode privé." if private else "."))
+            if not 1 <= before.st_size <= limit:
+                raise Refused(f"{role} : fichier vide ou trop volumineux.")
+            data = bytearray(limit + 1)
+            count = handle.readinto(data)
+            after = os.fstat(handle.fileno())
+            if count != before.st_size or (
+                before.st_size, before.st_mtime_ns, before.st_ctime_ns
+            ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                data[:] = b"\0" * len(data)
+                raise Refused(f"{role} : le fichier a changé pendant le contrôle.")
+            del data[count:]
+            return data
+    except FileNotFoundError:
+        raise Refused(f"{role} : fichier introuvable.") from None
+    except OSError:
+        raise Refused(f"{role} : fichier illisible par le compte hôte ou lien refusé.") from None
+
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def check_approval_document(data):
+    try:
+        document = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_object)
+        if (type(document) is not dict or set(document) != {"version", "sources"}
+            or type(document["version"]) is not int or document["version"] != 1
+            or type(document["sources"]) is not list or not 1 <= len(document["sources"]) <= 16):
+            raise ValueError("invalid format")
+        ids = set()
+        for row in document["sources"]:
+            if (type(row) is not dict or set(row) != {"draftId", "baseUrl", "address", "keySha256"}
+                or any(type(value) is not str for value in row.values())
+                or not re.fullmatch(DRAFT_ID, row["draftId"]) or row["draftId"] in ids
+                or not re.fullmatch(r"[a-f0-9]{64}", row["keySha256"])):
+                raise ValueError("invalid source")
+            approval_url(row["baseUrl"], approval_address(row["address"]))
+            ids.add(row["draftId"])
+        return len(ids)
+    except (ValueError, Refused, RecursionError):
+        raise Refused("Approbations : format invalide. Vérifie les brouillons, les IP privées et les empreintes.") from None
+
+
+def check_files(args, root):
+    if sys.platform != "linux":
+        raise Refused("Ce contrôle local est prévu pour Linux.")
+    verified_revision(root)
+    if not (args.key or args.approvals or args.ca):
+        raise Refused("Indique au moins un fichier avec --key, --approvals ou --ca.")
+    for role, value, limit, private in (
+        ("Clé d’installation", args.key, 66, True),
+        ("Approbations", args.approvals, 16384, True),
+        ("Certificats CA", args.ca, 262144, False),
+    ):
+        if value is None:
+            continue
+        data = bounded_local_file(value, role, limit, private)
+        try:
+            if role == "Clé d’installation":
+                if not re.fullmatch(rb"[a-f0-9]{64}(?:\r?\n)?", data):
+                    raise Refused("Clé d’installation : format invalide (64 chiffres hexadécimaux minuscules attendus).")
+                print("Clé d’installation : format vérifié.")
+            elif role == "Approbations":
+                print(f"Approbations : format vérifié ({check_approval_document(data)} source(s)).")
+            else:
+                try:
+                    pem = data.decode("ascii")
+                    cert = r"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----"
+                    if not re.fullmatch(fr"\s*(?:{cert}\s*)+", pem):
+                        raise ValueError("not a certificate bundle")
+                    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=pem)
+                except (ValueError, ssl.SSLError):
+                    raise Refused("Certificats CA : utilise un fichier PEM de certificats publics uniquement.") from None
+                print("Certificats CA : format PEM vérifié.")
+        finally:
+            data[:] = b"\0" * len(data)
+    print("Contrôle local uniquement : aucun démarrage, montage ni accès aux sources.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     root = Path(__file__).resolve().parent
     prepare = sys.argv[1:2] == ["prepare-approvals"]
-    if prepare:
+    checking = sys.argv[1:2] == ["check-files"]
+    if checking:
+        parser.add_argument("--key")
+        parser.add_argument("--approvals")
+        parser.add_argument("--ca")
+    elif prepare:
         parser.add_argument("--output", required=True)
         parser.add_argument("--count", type=int, choices=range(1, 5), default=2)
     else:
@@ -356,7 +462,9 @@ def main():
         parser.add_argument("--callback")
         parser.add_argument("--draft", action="append")
     try:
-        if prepare:
+        if checking:
+            check_files(parser.parse_args(sys.argv[2:]), root)
+        elif prepare:
             prepare_approvals(parser.parse_args(sys.argv[2:]), root)
         else:
             launch(parser.parse_args(), root)

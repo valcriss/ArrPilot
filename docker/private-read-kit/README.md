@@ -199,7 +199,21 @@ aux octets exacts de la clé, sans retour à la ligne. Exemple fictif :
 }
 ```
 
-Relance en montant les approbations en lecture seule :
+Avant de relancer, vérifie les fichiers depuis ton compte Linux, tant
+qu’il peut encore les lire. Tu peux vérifier un seul fichier à la fois :
+
+```sh
+python3 arrpilot-local.py check-files \
+  --key /chemin/prive/installation.key \
+  --approvals /chemin/prive/arr-approvals.json
+```
+
+Ajoute `--ca /chemin/ca-publique.pem` si tu utilises un certificat
+d’autorité local. Ce contrôle vérifie les formats sans afficher les
+chemins ou les données. Il ne valide pas le montage pour l’UID 10001, la
+clé de la base, ni la connexion TLS aux sources. Il ne lance pas Docker.
+
+Relance ensuite en montant les approbations en lecture seule :
 
 ```sh
 arr read --key /chemin/prive/installation.key \
