@@ -43,6 +43,17 @@ test("the dedicated local resource never registers demo, write, or download tool
       ],
     };
   });
+  const target = {
+    source,
+    kind: "sonarr",
+    candidate: { service: "tvdb", id: 401 },
+  } as const;
+  const readDestination = vi.fn(async () => ({
+    ...target,
+    mode: "read-only" as const,
+    state: "blocked" as const,
+    registration: { state: "existing" as const, nativeId: 31 },
+  }));
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -63,6 +74,7 @@ test("the dedicated local resource never registers demo, write, or download tool
       },
     },
     readPage,
+    readDestination,
   });
   const post = (
     method: string,
@@ -136,6 +148,14 @@ test("the dedicated local resource never registers demo, write, or download tool
             name: choice.name,
             annotations: { readOnlyHint: true, destructiveHint: false },
           },
+          {
+            name: "preview_local_arr_destination",
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
         ],
       },
     });
@@ -162,7 +182,29 @@ test("the dedicated local resource never registers demo, write, or download tool
         result: { isError: true, content: [{ text: "Source not visible." }] },
       });
     }
+    const preview = {
+      name: "preview_local_arr_destination",
+      arguments: target,
+    };
+    expect(await result("tools/call", preview)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "blocked",
+          registration: { state: "existing" },
+        },
+      },
+    });
+    readDestination.mockRejectedValueOnce(
+      new Error("synthetic private detail"),
+    );
+    const hidden = await result("tools/call", preview);
+    expect(hidden).toMatchObject({
+      result: { isError: true, content: [{ text: "Source not visible." }] },
+    });
+    expect(JSON.stringify(hidden)).not.toContain("synthetic private detail");
     revoked = true;
+    expect((await post("tools/call", preview)).status).toBe(401);
+    expect(readDestination).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", choice)).status).toBe(401);
     expect(readPage).toHaveBeenCalledTimes(4);
   } finally {
