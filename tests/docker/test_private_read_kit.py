@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -179,6 +180,72 @@ class PrivateReadLauncher(unittest.TestCase):
     def invoke(self, step, **kwargs):
         options = dict(step=step, project=self.project, key=None, approvals=None, ca=None)
         return self.launcher.launch(argparse.Namespace(**(options | kwargs)), self.kit)
+
+    def prepare(self, answers, *, keys=(), count=2):
+        destination = self.work / "new-approvals.json"
+        prompts = iter(answers)
+        secrets = iter(keys)
+        with patch.object(self.launcher.sys.stderr, "isatty", return_value=True):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.launcher.prepare_approvals(
+                    argparse.Namespace(count=count, output=str(destination)),
+                    self.kit, ask=lambda _: next(prompts),
+                    ask_key=lambda _: next(secrets),
+                )
+        return destination, output.getvalue()
+
+    def test_prepare_approvals_writes_exact_hashes_and_never_uses_docker(self):
+        sonarr = "arr-34bc3a32-b283-40a1-88c4-48b2811c9da1"
+        radarr = "arr-44bc3a32-b283-40a1-88c4-48b2811c9da1"
+        secret_one = "secret-sonarr-test-key"
+        secret_two = "secret-radarr-test-key"
+        path, out = self.prepare([
+            sonarr, "https://sonarr.fixture.invalid:9876/my_path/", "192.168.10.11", "OUI",
+            radarr, "https://[fd12::2]/", "fd12:0:0:0::2", "OUI",
+        ], keys=[secret_one, secret_two])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.stat().st_nlink, 1)
+        self.assertNotIn(secret_one, out + path.read_text())
+        self.assertNotIn(secret_two, out + path.read_text())
+        self.assertEqual(json.loads(path.read_text()), {"version": 1, "sources": [
+            {"draftId": sonarr, "baseUrl": "https://sonarr.fixture.invalid:9876/my_path/",
+             "address": "192.168.10.11", "keySha256": hashlib.sha256(secret_one.encode()).hexdigest()},
+            {"draftId": radarr, "baseUrl": "https://[fd12::2]/",
+             "address": "fd12::2", "keySha256": hashlib.sha256(secret_two.encode()).hexdigest()},
+        ]})
+        with self.assertRaisesRegex(self.launcher.Refused, "existe déjà"):
+            self.prepare([])
+        self.process.assert_not_called()
+        self.exec.assert_not_called()
+
+    def test_prepare_approvals_fails_closed_before_writing(self):
+        draft = "arr-34bc3a32-b283-40a1-88c4-48b2811c9da1"
+        valid = [draft, "https://sonarr.fixture.invalid/", "192.168.10.11", "OUI"]
+        for answers, keys, count in (
+            (valid[:3] + ["NON"], [], 1),
+            (valid + [draft], ["first-key"], 2),
+            (valid, ["not a safe key"], 1),
+            ([draft, "https://192.168.10.20/", "192.168.10.11"], [], 1),
+            ([draft, "https://sonarr.fixture.invalid/", "8.8.8.8"], [], 1),
+            ([draft, "https://[fd00:ec2::ff]/", "fd00:ec2::ff"], [], 1),
+            ([draft, "https://192.168.10.11:0443/", "192.168.10.11"], [], 1),
+            ([draft, "https://sonarr.fixture.invalid/../", "192.168.10.11"], [], 1),
+        ):
+            with self.subTest(answers=answers):
+                with self.assertRaises(self.launcher.Refused):
+                    self.prepare(answers, keys=keys, count=count)
+                self.assertFalse((self.work / "new-approvals.json").exists())
+        self.process.assert_not_called()
+        self.exec.assert_not_called()
+
+    def test_hidden_key_refuses_echo_fallback(self):
+        import warnings
+        def failing(prompt):
+            warnings.warn("would otherwise echo", self.launcher.getpass.GetPassWarning)
+            self.fail("echo fallback continued")
+        with patch.object(self.launcher.getpass, "getpass", side_effect=failing):
+            with self.assertRaisesRegex(self.launcher.Refused, "masquer"):
+                self.launcher.read_hidden_key("test")
 
     def test_check_is_read_only_and_refuses_changed_kit_or_remote_engine(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:

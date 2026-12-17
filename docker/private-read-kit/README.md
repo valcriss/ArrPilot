@@ -160,17 +160,30 @@ Ouvre l’adresse `127.0.0.1` imprimée et connecte-toi avec un nouveau code
 TOTP. Dans **Configurer une instance**, enregistre un brouillon Sonarr
 et un brouillon Radarr (URL HTTPS et clé de chacun). Aucun appel n’est
 fait aux sources à ce stade. Pour chaque brouillon complet, ouvre
-**Préparer l’approbation locale** et copie l’objet proposé dans la liste
-`sources` du fichier privé. L’identifiant et l’URL y figurent déjà ;
-l’adresse privée et l’empreinte de clé restent à vérifier et à remplir.
-Le modèle incomplet ne donne aucun droit et ne lance aucune lecture.
+**Préparer l’approbation locale** pour relever l’identifiant du brouillon
+et son URL exacte. Le modèle incomplet ne donne aucun droit et ne lance
+aucune lecture.
 Arrête ensuite la session avec Ctrl+C.
 
-Dans un nouveau fichier privé 0600, lisible par l’UID 10001, mets une
-entrée par brouillon. Pour chacune, vérifie indépendamment l’adresse
-privée de la source, son URL exacte et l’empreinte SHA‑256 de la clé
-exacte (octets de la clé, sans saut de ligne). Ne mets jamais la clé
-elle-même dans ce fichier. Exemple fictif d’une entrée :
+Dans un terminal privé non enregistré, prépare le fichier de deux
+sources sans éditer le JSON ni calculer les empreintes à la main :
+
+```sh
+python3 arrpilot-local.py prepare-approvals --count 2 \
+  --output /chemin/prive/arr-approvals.json
+```
+
+Le dossier doit t’appartenir et être privé (0700). Pour chaque source,
+recopie l’identifiant et l’URL exacte du brouillon, confirme l’IP privée
+que tu as vérifiée indépendamment, puis saisis la clé API dans l’invite
+masquée. L’outil ne résout pas le nom, ne contacte aucune source, ne
+stocke que les empreintes et ne remplace jamais un fichier existant. Il
+ne lance pas Docker. Assure-toi que le fichier 0600 reste lisible par
+l’UID 10001 avec ton mappage de volumes.
+
+Tu peux aussi préparer le fichier manuellement : une entrée par
+brouillon, sans jamais y mettre la clé. L’empreinte SHA‑256 correspond
+aux octets exacts de la clé, sans retour à la ligne. Exemple fictif :
 
 ```json
 {
@@ -326,7 +339,11 @@ private key file readable by container UID 10001. Use a private terminal.
 With the normal server stopped, run `arr setup --key /absolute/key`, open the printed
 loopback address and save one Sonarr and one Radarr draft. This makes no
 Arr requests. Stop, prepare both exact approvals following the JSON
-example, and run `arr read --key /absolute/key --approvals /absolute/approvals.json`.
+example, or run `python3 arrpilot-local.py prepare-approvals --count 2
+--output /absolute/approvals.json` in a private, unrecorded terminal.
+Confirm the independently verified private IP for each draft and enter
+its key at the hidden prompt. Only key fingerprints are written. Then
+run `arr read --key /absolute/key --approvals /absolute/approvals.json`.
 The launcher mounts the key and approvals read-only. Use `--ca` for a public test CA. Sign in with a fresh code and choose **Lire la source
 approuvée** for each source. Browse pages of 20 and filter locally by title
 or year, monitoring and reported files. File information comes from the
