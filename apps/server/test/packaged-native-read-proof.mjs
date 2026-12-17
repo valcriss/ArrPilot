@@ -301,11 +301,14 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
       assert.equal(report.kind, kind);
       const catalogue = kind === "sonarr" ? "series" : "movies";
       const expected = sources[kind].expected[catalogue];
+      const sonarrCatalogue = kind === "sonarr";
       assert.deepEqual(
         report.library[catalogue],
-        kind === "sonarr"
-          ? expected.map((row) => ({ ...row, reportedEpisodeFiles: 0 }))
-          : expected,
+        expected.map((row) => ({
+          ...row,
+          canonicalId: sonarrCatalogue ? 2_000_000_001 : 2_000_000_003,
+          ...(sonarrCatalogue ? { reportedEpisodeFiles: 0 } : {}),
+        })),
       );
       assert.deepEqual(sources[kind].hits, [
         "/api/v3/system/status",
@@ -320,7 +323,7 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
       "Packaged private setup saved both drafts without contacting Arr, then reopened SQLite and verified approving each source enabled its first read.\n",
     );
     process.stdout.write(
-      "Packaged private Web verified both pinned native catalogues through independent approved HTTPS sources and preserved Radarr reads after Sonarr stopped.\n",
+      "Packaged private Web verified both pinned native catalogues and their external identities through independent approved HTTPS sources and preserved Radarr reads after Sonarr stopped.\n",
     );
   } finally {
     await stopChild(child);
