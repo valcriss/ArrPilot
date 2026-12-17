@@ -2955,6 +2955,25 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   const sourceLabel = document.createElement("label");
   const sourceFilter = document.createElement("select");
   sourceLabel.append("Source des titres lus ", sourceFilter);
+  const kindLabel = document.createElement("label");
+  const kindFilter = document.createElement("select");
+  kindFilter.add(new Option("Films et séries", ""));
+  kindFilter.add(new Option("Films", "radarr"));
+  kindFilter.add(new Option("Séries", "sonarr"));
+  kindLabel.append("Type de titre ", kindFilter);
+  const resolutionLabel = document.createElement("label");
+  const resolutionFilter = document.createElement("select");
+  for (const value of ["", "480", "576", "720", "1080", "2160", "unknown"]) {
+    resolutionFilter.add(new Option(value === "" ? "Toutes" : value === "unknown" ? "Fichier signalé, résolution inconnue" : value + "p", value));
+  }
+  resolutionLabel.append("Résolution du fichier Radarr ", resolutionFilter);
+  const copiesLabel = document.createElement("label");
+  const copiesFilter = document.createElement("select");
+  copiesFilter.add(new Option("Tous les titres", ""));
+  copiesFilter.add(new Option("Plusieurs exemplaires lus", "multiple"));
+  copiesFilter.add(new Option("Un seul exemplaire identifié", "single"));
+  copiesFilter.add(new Option("Identité non confirmée", "unresolved"));
+  copiesLabel.append("Exemplaires observés ", copiesFilter);
   const count = document.createElement("p");
   count.setAttribute("role", "status");
   const results = document.createElement("ul");
@@ -2967,12 +2986,13 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   next.textContent = "Page suivante";
   nav.append(previous, next);
   panel.append(label, yearLabel, monitoringLabel, filesLabel);
-  if (grouped) panel.append(sourceLabel);
-  panel.append(note, count, results, nav);
+  if (grouped) panel.append(sourceLabel, kindLabel, copiesLabel);
+  panel.append(resolutionLabel, note, count, results, nav);
   const pageSize = 20;
   let page = 0;
   let entries = [];
   let workKeys = new Map();
+  let workSizes = new Map();
   function fold(value) {
     return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
   }
@@ -2999,17 +3019,40 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
     const count = entry.reportedEpisodeFiles;
     return count + (count === 1 ? " fichier d’épisode signalé" : " fichiers d’épisodes signalés") + " par Sonarr";
   }
+  function resolutionOf(entry) {
+    return entry.kind === "radarr" && reportedFiles(entry) === "reported" &&
+      [480, 576, 720, 1080, 2160].includes(entry.reportedResolution)
+      ? entry.reportedResolution : null;
+  }
+  function matchesResolution(entry) {
+    const filter = resolutionFilter.value;
+    if (filter === "") return true;
+    if (entry.kind !== "radarr" || reportedFiles(entry) !== "reported") return false;
+    const resolution = resolutionOf(entry);
+    return filter === "unknown" ? resolution === null : String(resolution) === filter;
+  }
   function renderEntries() {
     const query = fold(filter.value.trim());
     const year = yearFilter.value;
     const monitoring = monitoringFilter.value;
     const files = filesFilter.value;
     const source = sourceFilter.value;
+    const kind = kindFilter.value;
+    const copiesFilterValue = copiesFilter.value;
+    function matchesObservedCopies(entry) {
+      if (copiesFilterValue === "") return true;
+      const key = workKeys.get(entry);
+      if (key === undefined) return copiesFilterValue === "unresolved";
+      const size = workSizes.get(key);
+      return copiesFilterValue === (size > 1 ? "multiple" : "single");
+    }
     const matches = entries.filter((entry) =>
       (year === "" || String(entry.year) === year) &&
       (monitoring === "" || reportedMonitoring(entry) === monitoring) &&
       (files === "" || reportedFiles(entry) === files) &&
       (source === "" || entry.source === source) &&
+      (kind === "" || entry.kind === kind) &&
+      matchesObservedCopies(entry) && matchesResolution(entry) &&
       fold(entry.title).includes(query)
     );
     const works = new Map();
@@ -3041,6 +3084,19 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
       const labels = { monitored: "Suivi", unmonitored: "Non suivi", unknown: "Suivi non renseigné" };
       detail.textContent = labels[reportedMonitoring(entry)] + " · " + fileText(entry);
       result.append(detail);
+      if (entry.kind === "radarr" && reportedFiles(entry) === "reported") {
+        const resolution = resolutionOf(entry);
+        const size = entry.reportedFileBytes;
+        const metrics = document.createElement("small");
+        const values = [resolution === null ? "Résolution non renseignée" : resolution + "p déclaré"];
+        if (Number.isSafeInteger(size) && size > 0) {
+          const formatted = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
+          const units = size >= 1073741824 ? [1073741824, " Gio"] : size >= 1048576 ? [1048576, " Mio"] : size >= 1024 ? [1024, " Kio"] : [1, " octets"];
+          values.push(formatted.format(size / units[0]) + units[1] + " déclaré(s)");
+        }
+        metrics.textContent = values.join(" · ");
+        result.append(document.createElement("br"), metrics);
+      }
       if (grouped) {
         const origin = document.createElement("small");
         origin.textContent = (entry.kind === "sonarr" ? "Série" : "Film") + " · " + entry.sourceLabel;
@@ -3085,11 +3141,18 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   monitoringFilter.addEventListener("change", applyFilters);
   filesFilter.addEventListener("change", applyFilters);
   sourceFilter.addEventListener("change", applyFilters);
+  kindFilter.addEventListener("change", applyFilters);
+  copiesFilter.addEventListener("change", applyFilters);
+  resolutionFilter.addEventListener("change", applyFilters);
   previous.addEventListener("click", () => { if (!previous.disabled) { page--; renderEntries(); } });
   next.addEventListener("click", () => { if (!next.disabled) { page++; renderEntries(); } });
   function show(nextEntries, sources = []) {
     entries = nextEntries;
     workKeys = grouped ? privateWorkKeys(entries) : new Map();
+    workSizes = new Map();
+    for (const key of workKeys.values()) workSizes.set(key, (workSizes.get(key) || 0) + 1);
+    kindFilter.value = copiesFilter.value = resolutionFilter.value = "";
+    resolutionLabel.hidden = !entries.some((entry) => entry.kind === "radarr");
     page = 0;
     filter.value = monitoringFilter.value = filesFilter.value = "";
     sourceFilter.replaceChildren(new Option("Toutes les sources lues", ""));

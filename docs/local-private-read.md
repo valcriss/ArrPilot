@@ -329,6 +329,21 @@ ligne. Déplie « exemplaires » pour voir, pour chaque copie, le nom de la sour
 le suivi et les fichiers qu’elle déclare. Deux homonymes ne sont pas regroupés
 sur le titre. Une identité absente ou contradictoire laisse les copies séparées.
 
+Dans la vue groupée, tu peux combiner le type de titre avec les filtres
+d’année, de source, de suivi et de fichiers. Le filtre « Exemplaires observés »
+distingue les doublons confirmés, les titres avec un seul exemplaire identifié
+et les identités non confirmées. Il se base sur les deux lectures disponibles,
+avant les autres filtres : retrouver un seul exemplaire dans une source ne
+change pas le nombre d’exemplaires observés dans la lecture groupée.
+
+Si Radarr joint au film le fichier correspondant, la fiche affiche sa
+résolution et sa taille déclarées et permet de filtrer par résolution. Un
+fichier uniquement signalé reste visible, avec une résolution inconnue.
+Le profil cible, l’espace occupé par le dossier et les chemins ne sont pas
+substitués aux informations du fichier. Sonarr ne donne pas une résolution
+unique pour une série : la vue conserve le nombre de fichiers d’épisodes
+déclaré. Aucun appel de détail n’est ajouté.
+
 Les filtres portent sur les copies effectivement lues, puis la pagination
 compte les lignes résultantes. Une source indisponible ne fournit ni copie ni
 preuve d’absence ; son état reste visible. Aucun filtre ne relance de requête

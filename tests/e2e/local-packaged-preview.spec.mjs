@@ -477,6 +477,16 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(combined.getByRole("listitem")).toHaveCount(1);
     await searchCombined.fill("film du lot");
     await expect(combined.getByText("Film du lot (2026)")).toHaveCount(2);
+    const typeFilter = combined.getByRole("combobox", {
+      name: "Type de titre",
+    });
+    await typeFilter.selectOption("radarr");
+    await expect(combined.getByText("Film du lot (2026)")).toHaveCount(1);
+    await expect(
+      combined.getByText(/Film · .*Radarr de recette/u),
+    ).toBeVisible();
+    await typeFilter.selectOption("");
+
     await sourceFilter.selectOption({
       label: await sourceFilter
         .locator("option")
@@ -527,6 +537,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await page.unroute("**/api/v1/demo/instance-drafts");
     await page.unroute("**/instance-drafts/private-read");
     const secondSonarr = "arr-16109fc1-0dd8-4451-b5af-6a83633d520e";
+    const secondRadarr = "arr-e480fb2b-6ccc-4e42-9a9d-b46e5500da7c";
     const draftApi = "**/api/v1/demo/instance-drafts";
     await page.route(draftApi, async (route) => {
       const current = await route.fetch();
@@ -543,6 +554,13 @@ test("the private setup saves disabled drafts after two factors and never reveal
               kind: "sonarr",
               hasApiKey: true,
               baseUrl: "https://second.example.invalid/",
+            },
+            {
+              id: secondRadarr,
+              name: "Autre instance films",
+              kind: "radarr",
+              hasApiKey: true,
+              baseUrl: "https://second-film.example.invalid/",
             },
           ],
           privateReadAvailable: true,
@@ -1368,6 +1386,51 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await page.route("**/instance-drafts/private-read", async (route) => {
       const { draftId } = route.request().postDataJSON();
       combinedDraftReads.push(draftId);
+      if (draftId !== sonarrId && draftId !== secondSonarr) {
+        const is4k = draftId === secondRadarr;
+        await route.fulfill({
+          json: {
+            state: "available",
+            kind: "radarr",
+            library: {
+              movies: [
+                {
+                  id: 8,
+                  canonicalId: 99,
+                  title: "L’Atelier",
+                  year: 2026,
+                  hasFile: true,
+                  monitored: true,
+                  reportedResolution: is4k ? 2160 : 1080,
+                  reportedFileBytes: is4k ? 5 * 1073741824 : 2 * 1073741824,
+                },
+                ...(is4k
+                  ? []
+                  : [
+                      {
+                        id: 9,
+                        canonicalId: 100,
+                        title: "Fichier sans résolution",
+                        year: 2026,
+                        hasFile: true,
+                        monitored: true,
+                      },
+                      {
+                        id: 10,
+                        canonicalId: 101,
+                        title: "Film attendu",
+                        year: 2026,
+                        hasFile: false,
+                        monitored: false,
+                        reportedResolution: 2160,
+                      },
+                    ]),
+              ],
+            },
+          },
+        });
+        return;
+      }
       const alternate = draftId === secondSonarr;
       const exemplar = {
         year: 2026,
@@ -1451,6 +1514,33 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText("2 exemplaires", { exact: true }),
     ).toHaveCount(0);
+    const observedCopies = combined.getByRole("combobox", {
+      name: "Exemplaires observés",
+    });
+    await observedCopies.selectOption("multiple");
+    // Filtering for the copy without files does not turn a known duplicate
+    // into an identity with just one observed exemplar.
+    await expect(
+      combined.getByText("Titres 1 à 1 sur 1 · Page 1 sur 1."),
+    ).toBeVisible();
+    await expect(combined.getByText("Balises, autre nom (2026)")).toBeVisible();
+    await observedCopies.selectOption("unresolved");
+    await expect(
+      combined.getByText("Identité absente (2026)", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      combined.getByText("Identités contradictoires (2026)", { exact: true }),
+    ).toBeVisible();
+    await expect(combined.getByText("Balises, autre nom (2026)")).toHaveCount(
+      0,
+    );
+    await observedCopies.selectOption("single");
+    await expect(
+      combined.getByText("Homonyme (2026)", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      combined.getByText("Identité absente (2026)", { exact: true }),
+    ).toHaveCount(0);
     expect(combinedDraftReads).toHaveLength(2);
     expect(new Set(combinedDraftReads)).toEqual(
       new Set([sonarrId, secondSonarr]),
@@ -1466,6 +1556,40 @@ test("the private setup saves disabled drafts after two factors and never reveal
         name: "Sélectionner pour la lecture groupée : Sonarr de recette",
       })
       .uncheck();
+    const otherMovieSelection = draftRows
+      .filter({ hasText: "Autre instance films" })
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Autre instance films",
+      });
+    const mainMovieSelection = movieRow.getByRole("checkbox", {
+      name: "Sélectionner pour la lecture groupée : Radarr de recette",
+    });
+    await mainMovieSelection.check();
+    await otherMovieSelection.check();
+    await readBoth.click();
+    await combined.getByText("2 exemplaires", { exact: true }).click();
+    const comparedFilms = combined.locator("details[open]");
+    await expect(
+      comparedFilms.getByText(/1080p déclaré · 2 Gio/),
+    ).toBeVisible();
+    await expect(
+      comparedFilms.getByText(/2160p déclaré · 5 Gio/),
+    ).toBeVisible();
+    const resolution = combined.getByRole("combobox", {
+      name: "Résolution du fichier Radarr",
+    });
+    await resolution.selectOption("2160");
+    await expect(combined.getByText(/2160p déclaré · 5 Gio/)).toBeVisible();
+    await expect(combined.getByText(/1080p déclaré/)).toHaveCount(0);
+    await expect(combined.getByText("Film attendu (2026)")).toHaveCount(0);
+    await resolution.selectOption("unknown");
+    await expect(
+      combined.getByText("Fichier sans résolution (2026)"),
+    ).toBeVisible();
+    await expect(combined.getByText("L’Atelier (2026)")).toHaveCount(0);
+    expect(combinedDraftReads).toHaveLength(4);
+    await otherMovieSelection.uncheck();
+    await mainMovieSelection.uncheck();
     await page.unroute("**/instance-drafts/private-read");
     await seriesRow
       .getByRole("button", { name: "Lire les profils et les dossiers" })

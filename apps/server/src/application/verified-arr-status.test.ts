@@ -610,3 +610,63 @@ test.each(["Sonarr", "Radarr"] as const)(
     expect(f.exchange).toHaveBeenCalledTimes(1);
   },
 );
+
+test("projects only observed file metrics from the matching embedded Radarr file", async () => {
+  const film = {
+    id: 11,
+    title: "Film fictif",
+    year: 2026,
+    monitored: false,
+    hasFile: true,
+    movieFileId: 7,
+  };
+  const quality = { quality: { resolution: 2160, name: "Do not forward" } };
+  const file = {
+    id: 7,
+    movieId: 11,
+    size: 12800,
+    quality,
+    path: "/private",
+    edition: "not for display",
+  };
+  const radarr = { ...input, kind: "Radarr" } as const;
+  const permit = {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  };
+  for (const [extra, expected] of [
+    [
+      { movieFile: file },
+      { reportedResolution: 2160, reportedFileBytes: 12800 },
+    ],
+    [{ movieFile: { ...file, size: -1 } }, { reportedResolution: 2160 }],
+    [
+      { movieFile: { ...file, quality: { quality: { resolution: "2160" } } } },
+      { reportedFileBytes: 12800 },
+    ],
+    [{ movieFile: { ...file, id: 8 } }, {}],
+    [{ movieFile: { ...file, movieId: 12 } }, {}],
+    [{ hasFile: false, movieFile: file }, {}],
+    [{ qualityProfileId: 2160, sizeOnDisk: 12800 }, {}],
+  ] as const) {
+    const f = fixture();
+    f.reply.body = Buffer.from(JSON.stringify([{ ...film, ...extra }]));
+    const result = await createVerifiedArrFixtureCatalogue(f, "private-web")(
+      radarr,
+      permit,
+    );
+    expect(result?.library).toEqual({
+      movies: [
+        {
+          id: 11,
+          title: "Film fictif",
+          year: 2026,
+          monitored: false,
+          hasFile: "hasFile" in extra ? extra.hasFile : true,
+          ...expected,
+        },
+      ],
+    });
+    expect(f.exchange).toHaveBeenCalledTimes(1);
+  }
+});
