@@ -3546,10 +3546,24 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   }
   return { panel, show, clear: () => show([]) };
 }
-function privateReadMessage({ state, entries }) {
+function privateReadMessage({ state, entries, reason }) {
   if (state === "available") return entries.length === 0
     ? "Catalogue consultable, mais vide."
     : "Catalogue consultable : " + entries.length + " résultat(s).";
+  if (state === "unavailable") {
+    switch (reason) {
+      case "credentials":
+        return "Lecture refusée. Vérifie la clé API du brouillon et son approbation locale.";
+      case "unexpected-service":
+        return "Service non reconnu. Vérifie que le brouillon vise le bon Sonarr ou Radarr et son chemin de base.";
+      case "timeout":
+        return "La source n’a pas répondu dans le délai. Vérifie qu’elle est joignable depuis ArrPilot, puis réessaie.";
+      case "connection-unverified":
+        return "Connexion à la source non confirmée. Vérifie que le service tourne, qu’il est joignable depuis ArrPilot et que son certificat est approuvé.";
+      case "catalogue-unreadable":
+        return "Le service a répondu, mais le catalogue n’a pas pu être lu. Vérifie les droits, la version de la source et les limites de lecture.";
+    }
+  }
   return {
     "not-approved": "Aucune approbation locale ne correspond à ce brouillon.",
     "draft-changed": "L’adresse, la clé ou le droit a changé. Vérifie le brouillon et son approbation.",
@@ -3616,7 +3630,7 @@ function attachPrivateRead(row, item, group) {
       if (response.status === 401 || response.status === 403) return { state: "session-unavailable" };
       if (!response.ok) return { state: "failed" };
       const proof = await response.json();
-      if (proof.state !== "available") return { state: proof.state };
+      if (proof.state !== "available") return { state: proof.state, reason: proof.reason };
       if (proof.kind !== item.kind) return { state: "failed" };
       const titles = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
       if (!Array.isArray(titles) || titles.length > ${maxPrivateCatalogueRows}) return { state: "failed" };

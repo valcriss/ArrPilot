@@ -181,6 +181,26 @@ export function createPrivateArrDraftInspection(
       .digest();
   }
 
+  // Only public, fixed categories; never reflect peer, credentials, URL,
+  // upstream response body, or an exception through a diagnostic.
+  function statusFailure(state: string) {
+    switch (state) {
+      case "auth-rejected":
+      case "key-unavailable":
+        return "credentials" as const;
+      case "unexpected-service":
+        return "unexpected-service" as const;
+      case "timeout":
+        return "timeout" as const;
+      case "peer-denied":
+      case "target-denied":
+      case "unavailable":
+        return "connection-unverified" as const;
+      default:
+        return null;
+    }
+  }
+
   async function inspect(
     actor: string,
     draftId: string,
@@ -193,12 +213,20 @@ export function createPrivateArrDraftInspection(
       permission,
       async (read, input, permit, revision) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
-        if (status.state !== "reachable") return null;
+        if (status.state !== "reachable") {
+          const reason = statusFailure(status.state);
+          return contract === "private-web" && reason !== null
+            ? { reason }
+            : null;
+        }
         const catalogue = await createVerifiedArrFixtureCatalogue(
           read,
           contract,
         )(input, permit);
-        if (catalogue === null) return null;
+        if (catalogue === null)
+          return contract === "private-web"
+            ? { reason: "catalogue-unreadable" as const }
+            : null;
         const issued = Date.now();
         return {
           version: status.version,
@@ -235,9 +263,10 @@ export function createPrivateArrDraftInspection(
         };
       },
     );
-    return result.state === "available"
-      ? { state: result.state, ...result.value }
-      : result;
+    if (result.state !== "available") return result;
+    return result.value.reason !== undefined
+      ? { state: "unavailable" as const, reason: result.value.reason }
+      : { state: result.state, ...result.value };
   }
 
   // This checks the exact stored draft revision again without dialing Arr

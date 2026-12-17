@@ -285,7 +285,15 @@ test("the private setup saves disabled drafts after two factors and never reveal
           return;
         }
         if (groupMode === "unavailable") {
-          await route.fulfill({ json: { state: "unavailable" } });
+          await route.fulfill({
+            json: {
+              state: "unavailable",
+              reason:
+                draftId === sonarrId
+                  ? "credentials"
+                  : "private-upstream-secret",
+            },
+          });
           return;
         }
         if (groupMode === "empty") {
@@ -391,7 +399,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                   ],
                 },
               }
-            : { state: "unavailable" },
+            : { state: "unavailable", reason: "catalogue-unreadable" },
       });
     });
     await page.reload();
@@ -496,7 +504,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await readSource.click();
     await expect(titlesRead).toHaveCount(0);
     await expect(
-      seriesRow.getByText("Aucun ancien catalogue affiché.", { exact: false }),
+      seriesRow.getByText(
+        "Le service a répondu, mais le catalogue n’a pas pu être lu.",
+        { exact: false },
+      ),
     ).toBeVisible();
     expect(calls).toBe(2);
 
@@ -806,6 +817,18 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(combined).toHaveCount(0);
     expect(calls).toBe(10);
+    await expect(
+      breakdown.getByText(
+        "Lecture refusée. Vérifie la clé API du brouillon et son approbation locale.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(
+      breakdown.getByText("Aucun ancien catalogue affiché.", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      breakdown.getByText("private-upstream-secret", { exact: false }),
+    ).toHaveCount(0);
 
     groupMode = "session";
     await readBoth.click();
