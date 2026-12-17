@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -20,6 +22,7 @@ import {
   verifyLoadedBundle,
   prepareKitEnvironment,
   preparePrivateKitEnvironment,
+  receivePrivateKit,
   reviewFirstStart,
   reviewRunningKit,
   reviewKitReadiness,
@@ -42,6 +45,7 @@ function fixtureDocker({
     [initializer, b],
   ]),
   arch = "amd64",
+  savePlatform = platform,
   daemon = "linux/x86_64",
   endpoint = "unix:///var/run/docker.sock",
   imageRevision = revision,
@@ -62,7 +66,7 @@ function fixtureDocker({
         "image",
         "save",
         "--platform",
-        platform,
+        savePlatform,
         "--output",
       ]);
       assert.deepEqual(args.slice(6), [server, initializer]);
@@ -767,4 +771,158 @@ test("prepares exact private trial image references after matching revision and 
     /already exists/u,
   );
   assert.equal(await readFile(env, "utf8"), "keep user settings\n");
+});
+
+const nativeArch = process.arch === "arm64" ? "arm64" : "amd64";
+const nativePlatform = "linux/" + nativeArch;
+function nativeFixtureDocker(options = {}) {
+  return fixtureDocker({
+    arch: nativeArch,
+    daemon: nativePlatform,
+    savePlatform: nativePlatform,
+    ...options,
+  });
+}
+
+test("receives only a separately verified private kit, then admits the exact loaded pair", async (t) => {
+  const root = await setup(t);
+  const target = join(root, "transfer");
+  const destination = join(root, "received");
+  const env = join(destination, ".env");
+  const { manifestSha256 } = await exportBundle(
+    target,
+    nativePlatform,
+    server,
+    initializer,
+    nativeFixtureDocker().run,
+  );
+  const kitSha = "c".repeat(64);
+  const ids = new Map();
+  const local = nativeFixtureDocker({ ids });
+  const steps = [];
+  const deps = {
+    run: local.run,
+    async unpack(dir, dest, imageRevision, trustedKitSha) {
+      assert.deepEqual(
+        [dir, dest, imageRevision, trustedKitSha],
+        [target, destination, revision, kitSha],
+      );
+      steps.push("extract");
+      await mkdir(dest);
+      await writeFile(join(dest, "REVISION"), revision + "\n");
+    },
+    async load(handle) {
+      assert.deepEqual(steps, ["extract"]);
+      await assert.rejects(stat(env), { code: "ENOENT" });
+      const first = Buffer.alloc(7);
+      assert.equal((await handle.read(first)).bytesRead, 7);
+      assert.equal(first.toString(), "fixture");
+      ids.set(server, a);
+      ids.set(initializer, b);
+      steps.push("load");
+    },
+  };
+  assert.deepEqual(
+    await receivePrivateKit(target, manifestSha256, kitSha, destination, deps),
+    { status: "private-kit-received", platform: nativePlatform, revision },
+  );
+  assert.deepEqual(steps, ["extract", "load"]);
+  assert.equal((await stat(env)).mode & 0o777, 0o600);
+  assert.match(
+    await readFile(env, "utf8"),
+    /SERVER_IMAGE=arrpilot-local:smoke/u,
+  );
+  assert.ok(
+    local.calls.every(([noun, verb]) => noun !== "image" || verb === "inspect"),
+  );
+});
+
+test("refuses conflicting, substituted, or unverified inputs without starting Docker import", async (t) => {
+  const root = await setup(t);
+  const target = join(root, "transfer");
+  const destination = join(root, "received");
+  const { manifestSha256 } = await exportBundle(
+    target,
+    nativePlatform,
+    server,
+    initializer,
+    nativeFixtureDocker().run,
+  );
+  const kitSha = "c".repeat(64);
+  const load = () => assert.fail("must not import");
+  const unpack = () => assert.fail("must not extract");
+  await assert.rejects(
+    receivePrivateKit(target, manifestSha256, "missing", destination, {
+      run: () => assert.fail("must not use Docker"),
+      unpack,
+      load,
+    }),
+    /kit SHA-256/u,
+  );
+  for (const local of [
+    nativeFixtureDocker({ ids: new Map([[server, b]]) }),
+    nativeFixtureDocker({ endpoint: "npipe:////./pipe/docker_engine" }),
+  ]) {
+    await assert.rejects(
+      receivePrivateKit(target, manifestSha256, kitSha, destination, {
+        run: local.run,
+        unpack,
+        load,
+      }),
+      /local alias|local Docker daemon/u,
+    );
+  }
+  const local = nativeFixtureDocker({ ids: new Map() });
+  await assert.rejects(
+    receivePrivateKit(target, manifestSha256, kitSha, destination, {
+      run: local.run,
+      unpack: async () => {
+        throw new Error("invalid ZIP");
+      },
+      load,
+    }),
+    /invalid ZIP/u,
+  );
+  await assert.rejects(
+    receivePrivateKit(target, manifestSha256, kitSha, destination, {
+      run: local.run,
+      async unpack() {
+        await rename(join(target, archive), join(target, "original.tar"));
+        await writeFile(join(target, archive), "fixture image bytes\n");
+      },
+      load,
+    }),
+    /changed during verification/u,
+  );
+  await assert.rejects(stat(join(destination, ".env")), { code: "ENOENT" });
+});
+
+test("does not write the private environment when loaded metadata fails verification", async (t) => {
+  const root = await setup(t);
+  const target = join(root, "transfer");
+  const destination = join(root, "received");
+  const { manifestSha256 } = await exportBundle(
+    target,
+    nativePlatform,
+    server,
+    initializer,
+    nativeFixtureDocker().run,
+  );
+  const ids = new Map();
+  const local = nativeFixtureDocker({ ids, initializerRole: "server" });
+  await assert.rejects(
+    receivePrivateKit(target, manifestSha256, "c".repeat(64), destination, {
+      run: local.run,
+      async unpack() {
+        await mkdir(destination);
+        await writeFile(join(destination, "REVISION"), revision + "\n");
+      },
+      async load() {
+        ids.set(server, a);
+        ids.set(initializer, b);
+      },
+    }),
+    /roles or source revision/u,
+  );
+  await assert.rejects(stat(join(destination, ".env")), { code: "ENOENT" });
 });
