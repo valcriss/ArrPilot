@@ -894,7 +894,9 @@ async function privateDockerWeb(stage) {
         assert.equal(response.status, 200);
         const data = await response.json();
         if (kind === "sonarr" && stage === "degraded") {
-          assert.deepEqual(data, { state: "unavailable" });
+          assert.equal(data.state, "unavailable");
+          assert.ok(["connection-unverified", "timeout"].includes(data.reason));
+          assert.deepEqual(Object.keys(data).sort(), ["reason", "state"]);
           continue;
         }
         assert.equal(data.state, "available");

@@ -35,6 +35,11 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
   });
   const paths: string[] = [];
   const onRead = { callback: () => undefined as void };
+  const failure = {
+    statusCode: 0,
+    wrongProduct: false,
+    malformedCatalogue: false,
+  };
   const connect = vi.fn(async () => ({
     peer: () => ({
       address,
@@ -52,9 +57,14 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
       paths.push(input.path);
       onRead.callback();
       const path = input.path;
-      const body = path.endsWith("/status")
+      const statusRead = path.endsWith("/status");
+      const body = statusRead
         ? {
-            appName: kind === "sonarr" ? "Sonarr" : "Radarr",
+            appName: failure.wrongProduct
+              ? "Unexpected private upstream fixture"
+              : kind === "sonarr"
+                ? "Sonarr"
+                : "Radarr",
             version: "7.0.3.10918",
           }
         : path.endsWith("/qualityprofile")
@@ -84,9 +94,12 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
                   ]
               : [];
       return {
-        status: 200,
+        status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
-        body: Buffer.from(JSON.stringify(body)),
+        body:
+          !statusRead && failure.malformedCatalogue
+            ? Buffer.from("private upstream content")
+            : Buffer.from(JSON.stringify(body)),
       };
     },
   }));
@@ -119,6 +132,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
       externalTitle = "À ne pas servir";
     },
     onRead,
+    failure,
   };
 }
 
@@ -149,6 +163,46 @@ test("reads only the approved disabled draft on the verified peer", async () => 
   expect(radarr.paths.at(-1)).toBe("/private/api/v3/movie");
 });
 
+test("approved Web reads return only fixed diagnostic codes; no extra requests", async () => {
+  for (const [failure, reason, calls] of [
+    [{ statusCode: 401 }, "credentials", 1],
+    [{ statusCode: 503 }, "connection-unverified", 1],
+    [{ wrongProduct: true }, "unexpected-service", 1],
+    [{ malformedCatalogue: true }, "catalogue-unreadable", 2],
+  ] as const) {
+    const f = fixture();
+    Object.assign(f.failure, failure);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    expect(await inspect("admin", draftId, f.permission)).toEqual({
+      state: "unavailable",
+      reason,
+    });
+    expect(f.paths).toEqual(
+      ["/private/api/v3/system/status", "/private/api/v3/series"].slice(
+        0,
+        calls,
+      ),
+    );
+    expect(f.issued.every((copy) => copy.every((byte) => byte === 0))).toBe(
+      true,
+    );
+  }
+  const f = fixture();
+  f.failure.statusCode = 401;
+  expect(await f.inspect("admin", draftId, f.permission)).toEqual({
+    state: "unavailable",
+  });
+  const denied = fixture();
+  denied.failure.statusCode = 401;
+  denied.onRead.callback = denied.mutate;
+  expect(
+    await createPrivateArrDraftInspection(denied.options, "private-web")(
+      "admin",
+      draftId,
+      denied.permission,
+    ),
+  ).toEqual({ state: "draft-changed" });
+});
 test("checks local approval without dialing or fetching a source credential", async () => {
   const f = fixture();
   const inspect = createPrivateArrDraftInspection(f.options, "private-web");

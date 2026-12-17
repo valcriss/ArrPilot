@@ -250,7 +250,10 @@ Ouvre la nouvelle adresse et reconnecte-toi avec un nouveau code. Dans
 chaque brouillon, **Vérifier l’approbation locale** vérifie que le brouillon
 correspond toujours au fichier monté, sans contacter la source. Une
 approbation valide ne prouve pas que le catalogue est accessible. Pour
-le savoir, clique ensuite sur **Lire la source approuvée**. Filtre les titres
+le savoir, clique ensuite sur **Lire la source approuvée**. En cas d’échec,
+le Web indique quoi vérifier : clé et approbation, service et chemin de base,
+accès réseau et certificat, ou lecture du catalogue. Ce diagnostic ne
+révèle ni réponse brute ni clé, et ne déclenche pas de lecture supplémentaire. Filtre les titres
 déjà lus par nom et année, et parcours les pages de 20 titres, sans rappeler
 la source. Tu peux aussi filtrer selon le suivi et les fichiers signalés.
 Sonarr indique un nombre de fichiers d’épisodes quand il le fournit ;
