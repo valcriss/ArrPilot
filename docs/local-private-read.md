@@ -352,6 +352,15 @@ répondu par rapport à la sélection. Elle en lit au plus deux en même temps ;
 si la session n’est plus valide, les résultats sont effacés et les sources
 restantes ne sont pas contactées.
 
+Chaque source qui répond affiche l’heure de réception de la lecture dans
+le navigateur, pas l’heure de dernière modification chez Sonarr ou Radarr.
+Pendant cinq minutes à compter du lancement de la lecture groupée, tu peux
+relancer les sources indisponibles sans rappeler celles qui ont répondu.
+Un refus d’approbation ou un brouillon modifié demande une vérification
+plutôt qu’une relance. La nouvelle tentative ne prolonge pas l’observation
+initiale ; au bout de cinq minutes la lecture groupée et ses résultats sont
+effacés jusqu’à une nouvelle lecture explicite.
+
 ## Recette MCP locale (intégration uniquement)
 
 Le harnais OAuth local peut activer explicitement

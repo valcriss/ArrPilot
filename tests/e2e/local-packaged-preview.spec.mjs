@@ -433,6 +433,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const breakdown = groupRegion.getByRole("list", {
       name: "État des sources sélectionnées",
     });
+    const retrySources = groupRegion.getByRole("button", {
+      name: "Relancer les sources en échec",
+    });
+    await expect(retrySources).toBeHidden();
     await expect(
       groupRegion.getByText("Résultat partiel", { exact: false }),
     ).toBeVisible();
@@ -1641,6 +1645,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       groupRegion.getByText("4 / 4 sources sélectionnées."),
     ).toBeVisible();
     await expect(excluded).toBeDisabled();
+    await page.clock.install();
     batchMode = "partial";
     let releaseReads;
     heldReads = new Promise((resolve) => {
@@ -1675,15 +1680,60 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(combined.getByText("Balises (2026)")).toBeVisible();
     expect(new Set(combinedDraftReads.slice(7)).size).toBe(4);
     expect(combinedDraftReads).toHaveLength(11);
-    batchMode = "expired";
+    await expect(breakdown.locator("time")).toHaveCount(3);
+    const previousFilmTime = breakdown
+      .getByRole("listitem")
+      .filter({
+        hasText: /Radarr de recette/u,
+      })
+      .locator("time");
+    const filmTime = await previousFilmTime.getAttribute("datetime");
+    expect(filmTime).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    batchMode = "normal";
+    await retrySources.click();
+    await expect(
+      groupRegion.getByText("Lecture terminée. 4 / 4 sources lues."),
+    ).toBeVisible();
+    await expect(breakdown.locator("time")).toHaveCount(4);
+    await expect(previousFilmTime).toHaveAttribute("datetime", filmTime);
+    await expect(combined.getByText("L’Atelier (2026)")).toBeVisible();
+    await expect(
+      combined.getByText("2 exemplaires", { exact: true }),
+    ).toHaveCount(2);
+    expect(combinedDraftReads.slice(11)).toEqual([secondSonarr]);
+    await expect(retrySources).toBeHidden();
+
+    // Retry must not extend the lifetime of the earlier observations.
+    await page.clock.fastForward(301_000);
+    await expect(
+      groupRegion.getByText(/La lecture groupée a expiré/u),
+    ).toBeVisible();
+    await expect(combined).toHaveCount(0);
+    await expect(breakdown.locator("time")).toHaveCount(0);
+    await expect(
+      otherSeriesRow.getByText("Balises, autre nom (2026)"),
+    ).toHaveCount(0);
+    await expect(retrySources).toBeHidden();
+    expect(combinedDraftReads).toHaveLength(12);
+
+    batchMode = "partial";
     await readBoth.click();
+    await expect(
+      groupRegion.getByText(
+        "Lecture terminée. Résultat partiel : 3 / 4 sources lues.",
+      ),
+    ).toBeVisible();
+    await expect(retrySources).toBeVisible();
+    batchMode = "expired";
+    await retrySources.click();
     await expect(
       groupRegion.getByText("Session non vérifiée.", { exact: false }),
     ).toBeVisible();
     await expect(combined).toHaveCount(0);
     await expect(breakdown.getByRole("listitem")).toHaveCount(0);
     await expect(readBoth).toBeDisabled();
-    expect(combinedDraftReads).toHaveLength(13);
+    expect(combinedDraftReads.slice(16)).toEqual([secondSonarr]);
+    expect(combinedDraftReads).toHaveLength(17);
     await page.unroute("**/instance-drafts/private-read");
     showGroupLimit = false;
     await page.reload();

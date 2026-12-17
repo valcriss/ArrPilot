@@ -3174,6 +3174,15 @@ function privateReadMessage({ state, entries }) {
     "session-unavailable": "Session non vérifiée. Reconnecte-toi pour relire les sources.",
   }[state] || "Lecture privée indisponible.";
 }
+function appendPrivateReadTime(target, result) {
+  if (result.state !== "available") return;
+  const time = document.createElement("time");
+  time.dateTime = result.receivedAt.toISOString();
+  time.textContent = new Intl.DateTimeFormat("fr-FR", {
+    dateStyle: "short", timeStyle: "medium",
+  }).format(result.receivedAt);
+  target.append(" · Reçu le ", time);
+}
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -3189,11 +3198,12 @@ function attachPrivateRead(row, item, group) {
   function display(result) {
     if (!row.isConnected || (group?.blocked() && result.state !== "session-unavailable")) return;
     output.textContent = privateReadMessage(result);
+    appendPrivateReadTime(output, result);
     catalogue.show(result.entries || []);
   }
-  function prepare() {
+  function prepare(expired = false) {
     catalogue.clear();
-    output.textContent = "En attente de lecture…";
+    output.textContent = expired ? "Dernière lecture expirée." : "En attente de lecture…";
   }
   async function read() {
     if (!row.isConnected || busy || !csrf) return { state: "failed" };
@@ -3215,7 +3225,7 @@ function attachPrivateRead(row, item, group) {
       if (proof.kind !== item.kind) return { state: "failed" };
       const titles = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
       if (!Array.isArray(titles) || titles.length > ${maxPrivateCatalogueRows}) return { state: "failed" };
-      return { state: "available", entries: titles.map((entry) => ({ ...entry, kind: item.kind })) };
+      return { state: "available", receivedAt: new Date(), entries: titles.map((entry) => ({ ...entry, kind: item.kind })) };
     } catch {
       return { state: "failed" };
     } finally {
@@ -3238,27 +3248,49 @@ function makePrivateReadGroup() {
   const section = document.createElement("section");
   section.setAttribute("aria-label", "Lecture groupée des sources privées");
   const hint = document.createElement("p");
-  const minSources = 2, maxSources = 4, concurrency = 2;
+  const minSources = 2, maxSources = 4, concurrency = 2, observationMs = 5 * 60_000;
   hint.textContent = "Sélectionne de deux à quatre brouillons. Chaque approbation est vérifiée séparément.";
   const selectedCount = document.createElement("p");
   const go = document.createElement("button");
   go.type = "button";
   go.textContent = "Lire les sources sélectionnées";
   go.disabled = true;
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Relancer les sources en échec";
+  retry.hidden = true;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   const reports = document.createElement("ul");
   reports.setAttribute("aria-label", "État des sources sélectionnées");
   const catalogue = makePrivateCataloguePanel("Bibliothèque des sources sélectionnées", "Pages de la bibliothèque groupée", true);
-  section.append(hint, selectedCount, go, status, reports, catalogue.panel);
+  section.append(hint, selectedCount, go, retry, status, reports, catalogue.panel);
+  const items = [];
+  let running = false;
+  let blocked = false;
+  let observation = null;
+  let expiration;
   function invalidate() {
+    clearTimeout(expiration);
+    observation = null;
+    retry.hidden = true;
     status.textContent = "";
     reports.replaceChildren();
     catalogue.clear();
   }
-  const items = [];
-  let running = false;
-  let blocked = false;
+  function isFresh(run) {
+    return observation === run && performance.now() < run.deadline;
+  }
+  function expire(run) {
+    if (observation !== run) return;
+    invalidate();
+    for (const { control } of run.items) control.prepare(true);
+    status.textContent = "La lecture groupée a expiré. Relis les sources pour afficher des résultats à jour.";
+    sync();
+  }
+  function canRetry(result) {
+    return result?.state === "unavailable" || result?.state === "failed";
+  }
   function selected() {
     return items.filter(({ check }) => check.checked);
   }
@@ -3272,10 +3304,76 @@ function makePrivateReadGroup() {
   function sync() {
     const current = selected();
     selectedCount.textContent = current.length + " / " + Math.min(maxSources, items.length) + " sources sélectionnées.";
-    go.disabled = blocked || running || current.length < minSources || current.length > maxSources || items.some(({ control }) => control.busy());
+    const busy = items.some(({ control }) => control.busy());
+    go.disabled = blocked || running || current.length < minSources || current.length > maxSources || busy;
+    retry.hidden = blocked || observation === null || !isFresh(observation) ||
+      !observation.items.some((entry) => canRetry(observation.results.get(entry)));
+    retry.disabled = running || busy;
     for (const { check, control } of items) {
       check.disabled = blocked || running || (!check.checked && current.length >= maxSources);
       control.sync();
+    }
+  }
+  function render(run) {
+    const entries = [];
+    const sources = [];
+    reports.replaceChildren();
+    run.items.forEach((entry, index) => {
+      const result = run.results.get(entry);
+      const source = String(index + 1);
+      const { item } = entry;
+      const label = source + ". " + item.name + " (" + (item.kind === "sonarr" ? "Sonarr" : "Radarr") + ")";
+      const line = document.createElement("li");
+      line.textContent = label + " : " + privateReadMessage(result);
+      appendPrivateReadTime(line, result);
+      reports.append(line);
+      if (result.state !== "available") return;
+      sources.push({ source, label });
+      entries.push(...result.entries.map((entry) => ({ ...entry, source, sourceLabel: label })));
+    });
+    const order = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
+    entries.sort((a, b) => order.compare(a.title, b.title) || order.compare(a.source, b.source));
+    const coverage = sources.length + " / " + run.items.length + " sources lues.";
+    status.textContent = sources.length === 0
+      ? "Lecture terminée. Aucune source n’a pu être lue."
+      : sources.length < run.items.length
+        ? "Lecture terminée. Résultat partiel : " + coverage
+        : "Lecture terminée. " + coverage + (entries.length ? "" : " Tous les catalogues lus sont vides.");
+    catalogue.show(entries, sources);
+  }
+  async function readBatch(run, targets, isRetry = false) {
+    running = true;
+    sync();
+    for (const { control } of targets) control.prepare();
+    status.textContent = isRetry
+      ? "Nouvelle tentative : " + targets.length + (targets.length === 1 ? " source…" : " sources…")
+      : "Lecture de " + targets.length + " sources en cours…";
+    try {
+      // Keep at most two existing, independently authorized requests in
+      // flight. If a batch loses the Web session, never start another.
+      const updates = new Map();
+      for (let offset = 0; offset < targets.length; offset += concurrency) {
+        const batch = targets.slice(offset, offset + concurrency);
+        const results = await Promise.all(batch.map(({ control }) => control.read()));
+        if (!section.isConnected || blocked) return;
+        if (results.some(({ state }) => state === "session-unavailable")) {
+          sessionUnavailable();
+          return;
+        }
+        if (!isFresh(run)) {
+          expire(run);
+          return;
+        }
+        batch.forEach((entry, index) => updates.set(entry, results[index]));
+      }
+      for (const [entry, result] of updates) {
+        run.results.set(entry, result);
+        entry.control.display(result);
+      }
+      render(run);
+    } finally {
+      running = false;
+      sync();
     }
   }
   go.addEventListener("click", async () => {
@@ -3283,50 +3381,20 @@ function makePrivateReadGroup() {
     const current = selected();
     if (current.length < minSources || current.length > maxSources) return;
     invalidate();
-    running = true;
-    sync();
-    for (const { control } of current) control.prepare();
-    status.textContent = "Lecture de " + current.length + " sources en cours…";
-    try {
-      const results = [];
-      // Keep at most two existing, independently authorized requests in
-      // flight. If a batch loses the Web session, never start another.
-      for (let offset = 0; offset < current.length; offset += concurrency) {
-        const batch = await Promise.all(current.slice(offset, offset + concurrency).map(({ control }) => control.read()));
-        if (!section.isConnected || blocked) return;
-        if (batch.some(({ state }) => state === "session-unavailable")) {
-          sessionUnavailable();
-          return;
-        }
-        results.push(...batch);
-      }
-      const entries = [];
-      const sources = [];
-      current.forEach(({ control, item }, index) => {
-        const result = results[index];
-        const source = String(index + 1);
-        const label = source + ". " + item.name + " (" + (item.kind === "sonarr" ? "Sonarr" : "Radarr") + ")";
-        const line = document.createElement("li");
-        line.textContent = label + " : " + privateReadMessage(result);
-        reports.append(line);
-        control.display(result);
-        if (result.state !== "available") return;
-        sources.push({ source, label });
-        entries.push(...result.entries.map((entry) => ({ ...entry, source, sourceLabel: label })));
-      });
-      const order = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
-      entries.sort((a, b) => order.compare(a.title, b.title) || order.compare(a.source, b.source));
-      const coverage = sources.length + " / " + current.length + " sources lues.";
-      status.textContent = sources.length === 0
-        ? "Lecture terminée. Aucune source n’a pu être lue."
-        : sources.length < current.length
-          ? "Lecture terminée. Résultat partiel : " + coverage
-          : "Lecture terminée. " + coverage + (entries.length ? "" : " Tous les catalogues lus sont vides.");
-      catalogue.show(entries, sources);
-    } finally {
-      running = false;
-      sync();
+    const run = { items: current, results: new Map(), deadline: performance.now() + observationMs };
+    observation = run;
+    expiration = setTimeout(() => expire(run), observationMs);
+    await readBatch(run, current);
+  });
+  retry.addEventListener("click", async () => {
+    if (retry.hidden || retry.disabled || !section.isConnected || observation === null) return;
+    const run = observation;
+    if (!isFresh(run)) {
+      expire(run);
+      return;
     }
+    const targets = run.items.filter((entry) => canRetry(run.results.get(entry)));
+    if (targets.length > 0) await readBatch(run, targets, true);
   });
   return {
     section, sync, invalidate, sessionUnavailable, running: () => running, blocked: () => blocked,
