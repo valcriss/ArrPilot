@@ -404,6 +404,12 @@ unknown file status is not a missing file. Expand a title’s details to see its
 confirmed ID, matching copies, and local receipt times without new requests. Ctrl+C stops the UI and retains
 the data.
 
+For a Sonarr copy, expand its title and choose **Lire les saisons et
+épisodes** to read that exact series. Episodes are shown by season, with
+specials separate and reported file state distinguished from unknown data.
+This button requires a fresh catalogue read in the same Web session. It
+does not check the disk, modify Sonarr, or add an MCP operation.
+
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`
 step above includes an optional Python OAuth/PKCE client and still requires

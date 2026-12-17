@@ -182,6 +182,25 @@ def launch(stack, root, kind, address, native_root):
         } for index in range(512)],
     }
 
+    if kind == "sonarr":
+        series_id = identifier
+        if native is not None:
+            with contextlib.closing(sqlite3.connect((data / "sonarr.db").as_uri() + "?mode=ro", uri=True)) as db:
+                series_id = db.execute(
+                    "SELECT Id FROM Series WHERE TvdbId = ?", (2_000_000_001,)
+                ).fetchone()[0]
+        if not isinstance(series_id, int) or series_id < 1:
+            raise ValueError("Invalid fixture series identity.")
+        episode_path = "/api/v3/episode?seriesId=" + str(series_id)
+        (root / "sonarr-episode-path").write_text(episode_path + "\n", encoding="ascii")
+        payloads[episode_path] = [{
+            "id": 900, "seriesId": series_id, "seasonNumber": 1,
+            "episodeNumber": 1, "title": "La lumière de papier",
+            "airDate": "2024-01-02", "airDateUtc": "2024-01-02T20:00:00Z",
+            "monitored": True, "hasFile": False,
+            "episodeFile": {"path": "/synthetic/untrusted-path"},
+        }]
+
     class Source(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass

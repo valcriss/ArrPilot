@@ -952,6 +952,64 @@ async function privateDockerWeb(stage) {
             assert.equal(entries[20].reportedEpisodeFiles, 0);
           }
         }
+        if (kind === "sonarr") {
+          const series = entries.find(
+            ({ title }) =>
+              title ===
+              (process.env.ARRPILOT_SMOKE_PRIVATE_NATIVE === "1"
+                ? "Le Phare en carton"
+                : "Sonarr Docker fixture 1"),
+          );
+          assert.ok(series);
+          const selection = data.episodeSelections?.[series.id];
+          assert.match(selection, /^\d{13}[.][a-f0-9]{64}$/u);
+          const episodes = (seriesId) =>
+            globalThis.fetch(origin + draftPath + "/private-episodes", {
+              method: "POST",
+              headers: {
+                Origin: origin,
+                "Content-Type": "application/json",
+                "X-ArrPilot-Csrf": initial.csrf,
+                Cookie: cookie,
+              },
+              body: JSON.stringify({ draftId: draft.id, seriesId, selection }),
+              redirect: "error",
+              signal: globalThis.AbortSignal.timeout(6000),
+            });
+          const wrong = await episodes(series.id + 1);
+          assert.equal(wrong.status, 200);
+          assert.deepEqual(await wrong.json(), { state: "selection-invalid" });
+          const response = await episodes(series.id);
+          assert.equal(response.status, 200);
+          const result = await response.json();
+          assert.equal(result.state, "available");
+          assert.equal(result.episodes.length, 1);
+          const [first] = result.episodes;
+          assert.equal(first.title, "La lumière de papier");
+          assert.equal(first.seasonNumber, 1);
+          assert.equal(first.episodeNumber, 1);
+          assert.equal(first.hasFile, false);
+          assert.equal(first.monitored, true);
+          assert.equal(first.airDate, "2024-01-02");
+          assert.equal(
+            new Date(first.airDateUtc).toISOString(),
+            "2024-01-02T20:00:00.000Z",
+          );
+          assert.deepEqual(Object.keys(first).sort(), [
+            "airDate",
+            "airDateUtc",
+            "episodeNumber",
+            "hasFile",
+            "monitored",
+            "seasonNumber",
+            "title",
+          ]);
+          process.stdout.write(
+            "The packaged private Web read one selected Sonarr series episode list without exposing raw episode data.\n",
+          );
+        } else {
+          assert.equal(data.episodeSelections, undefined);
+        }
       }
       const checkExport = (sources) =>
         globalThis.fetch(origin + draftPath + "/private-export-check", {

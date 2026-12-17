@@ -7,6 +7,7 @@ import {
   createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
+  createVerifiedPrivateSonarrEpisodeReader,
 } from "./verified-arr-status.js";
 
 const address = "10.8.4.2";
@@ -91,6 +92,33 @@ test("obtains the key only after a validated channel and sends one fixed read", 
       },
     },
     32 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(f.key.every((octet) => octet === 0)).toBe(true);
+});
+
+test("episode transport uses only the bounded Sonarr GET after admission", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from("[]");
+  const read = createVerifiedPrivateSonarrEpisodeReader(f);
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  expect(await read({ ...input, kind: "Radarr" }, permission, 7)).toBeNull();
+  expect(await read(input, permission, 7.1)).toBeNull();
+  expect(
+    await read(input, { ...permission, canContinue: async () => false }, 7),
+  ).toBeNull();
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.readKey).not.toHaveBeenCalled();
+  expect(await read(input, permission, 7)).toEqual([]);
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      method: "GET",
+      path: "/arr/api/v3/episode?seriesId=7",
+    }),
+    1024 * 1024,
     expect.any(AbortSignal),
   );
   expect(f.key.every((octet) => octet === 0)).toBe(true);

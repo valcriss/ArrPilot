@@ -476,11 +476,13 @@ private_docker_web() (
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-approvals.json"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-source-ca.pem"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   private_client private-docker-approved </dev/null
-  printf '%s\n' /api/v3/system/status /api/v3/series | diff -u - "$fixture/sonarr-calls"
+  IFS= read -r episode_path < "$fixture/sonarr-episode-path"
+  [[ "$episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
+  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" | diff -u - "$fixture/sonarr-calls"
   printf '%s\n' /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   touch "$fixture/sonarr-offline"
   private_client private-docker-degraded </dev/null
-  printf '%s\n' /api/v3/system/status /api/v3/series /api/v3/system/status | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" /api/v3/system/status | diff -u - "$fixture/sonarr-calls"
   printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   stop_private
   kill "$https_pid"

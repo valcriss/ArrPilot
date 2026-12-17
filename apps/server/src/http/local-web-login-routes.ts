@@ -291,6 +291,7 @@ import {
   localArrDraftPagePolicy,
   privateSourceSetupPage,
   privateArrDraftReadPath,
+  privateArrDraftEpisodesPath,
   privateArrDraftExportCheckPath,
   privateArrDraftAdditionPath,
 } from "./local-arr-draft-page.js";
@@ -1027,6 +1028,7 @@ export function createLocalWebLoginRoutes(
   const memberPreviews = new Map<string, FixtureDraftPreview>();
   const memberPublications = new Map<string, FixtureDraftPublication>();
   const memberIds = new Set<string>();
+  const activeEpisodeReaders = new Set<string>();
   const memberReferences = new Map<
     string,
     NonNullable<FixtureDraftMember["readReferences"]>
@@ -2452,9 +2454,11 @@ export function createLocalWebLoginRoutes(
         privateSourceSetup &&
         drafts !== undefined &&
         inspectPrivateDraft &&
-        request.url === privateArrDraftReadPath
+        (request.url === privateArrDraftReadPath ||
+          request.url === privateArrDraftEpisodesPath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
+        const readingEpisodes = request.url === privateArrDraftEpisodesPath;
         const token = cookies.read("session", request.rawHeaders);
         if (token === null) return reply(response, 401);
         const csrf = csrfFor(token);
@@ -2468,35 +2472,64 @@ export function createLocalWebLoginRoutes(
           request.rawHeaders,
           request,
           256,
-          z.strictObject({ draftId: demoDraftId }),
+          z.strictObject({ draftId: demoDraftId }).or(
+            z.strictObject({
+              draftId: demoDraftId,
+              seriesId: z.int().positive().max(2147483647),
+              selection: z.string().regex(/^\d{13}[.][a-f0-9]{64}$/u),
+            }),
+          ),
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        const selection = "seriesId" in input.value ? input.value : null;
+        if (readingEpisodes !== (selection !== null))
+          return reply(response, 400);
         if (response.destroyed) return;
         const session = await resolveSession(token);
         if (session === null) return reply(response, 401);
         if ((await drafts.list(session.userId)) === null)
           return reply(response, 403);
         if (response.destroyed) return;
+        if (readingEpisodes) {
+          if (
+            activeEpisodeReaders.size >= 2 ||
+            activeEpisodeReaders.has(session.userId)
+          )
+            return reply(response, 429);
+          activeEpisodeReaders.add(session.userId);
+        }
         const stop = new AbortController();
         const abort = () => stop.abort();
         response.once("close", abort);
         try {
           const stillSignedIn = async () =>
             (await resolveSession(token))?.userId === session.userId;
-          const result = await inspectPrivateDraft(
-            session.userId,
-            input.value.draftId,
-            {
-              signal: stop.signal,
-              stillSignedIn,
-            },
-          );
+          const permission = {
+            signal: stop.signal,
+            stillSignedIn,
+            selectionScope: csrf,
+          };
+          const result =
+            selection === null
+              ? await inspectPrivateDraft(
+                  session.userId,
+                  input.value.draftId,
+                  permission,
+                )
+              : await inspectPrivateDraft.inspectSonarrEpisodes(
+                  session.userId,
+                  selection.draftId,
+                  selection.seriesId,
+                  selection.selection,
+                  permission,
+                );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);
           if ((await drafts.list(session.userId)) === null)
             return reply(response, 403);
           return reply(response, 200, undefined, result);
         } finally {
+          if (readingEpisodes) activeEpisodeReaders.delete(session.userId);
           response.off("close", abort);
         }
       }

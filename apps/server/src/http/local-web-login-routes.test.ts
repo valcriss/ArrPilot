@@ -1212,6 +1212,13 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
   let stillActive = true;
   let stillAdmin = true;
   let revokeOnRead = false;
+  let unblockEpisodes: (() => void) | undefined;
+  const episodes = vi.fn(async () => {
+    await new Promise<void>((resolve) => {
+      unblockEpisodes = resolve;
+    });
+    return { state: "available" as const, episodes: [] };
+  });
   const review = vi.fn(async () => true);
   const inspect = vi.fn(async () => {
     if (revokeOnRead) stillActive = false;
@@ -1252,6 +1259,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       privateSourceSetup: true,
       inspectPrivateDraft: Object.assign(inspect, {
         reviewObservations: review,
+        inspectSonarrEpisodes: episodes,
       }),
     });
     const drafts = "/api/v1/demo/instance-drafts";
@@ -1314,6 +1322,54 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     review.mockResolvedValueOnce(false);
     expect((await exportCheck(selection, authorized)).status).toBe(409);
     expect(inspect).toHaveBeenCalledTimes(1);
+
+    const episodeInput = {
+      draftId,
+      seriesId: 1,
+      selection: "1797339815012." + "b".repeat(64),
+    };
+    const episodeRead = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-episodes", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await episodeRead(episodeInput, {})).status).toBe(401);
+    expect((await episodeRead(episodeInput, { cookie })).status).toBe(403);
+    expect(
+      (await episodeRead({ ...episodeInput, path: "/unexpected" }, authorized))
+        .status,
+    ).toBe(400);
+    expect((await episodeRead({ draftId }, authorized)).status).toBe(400);
+    expect((await send(episodeInput, authorized)).status).toBe(400);
+    stillAdmin = false;
+    expect((await episodeRead(episodeInput, authorized)).status).toBe(403);
+    stillAdmin = true;
+    expect(episodes).not.toHaveBeenCalled();
+    const inFlight = episodeRead(episodeInput, authorized);
+    await vi.waitFor(() => expect(episodes).toHaveBeenCalledOnce());
+    expect(episodes).toHaveBeenLastCalledWith(
+      "admin",
+      draftId,
+      1,
+      episodeInput.selection,
+      expect.objectContaining({
+        selectionScope: data.csrf,
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect((await episodeRead(episodeInput, authorized)).status).toBe(429);
+    unblockEpisodes?.();
+    expect(await (await inFlight).json()).toEqual({
+      state: "available",
+      episodes: [],
+    });
+    const revoking = episodeRead(episodeInput, authorized);
+    await vi.waitFor(() => expect(episodes).toHaveBeenCalledTimes(2));
+    stillActive = false;
+    unblockEpisodes?.();
+    expect((await revoking).status).toBe(401);
+    stillActive = true;
 
     revokeOnRead = true;
     expect((await send({ draftId }, authorized)).status).toBe(401);

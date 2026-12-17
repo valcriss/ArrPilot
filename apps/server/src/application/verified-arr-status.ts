@@ -2,6 +2,11 @@ import {
   maxPrivateCatalogueBytes,
   maxPrivateCatalogueRows,
 } from "./private-arr-catalogue-limits.js";
+import {
+  isPrivateSonarrSeriesId,
+  maxPrivateSonarrEpisodeBytes,
+  projectPrivateSonarrEpisodes,
+} from "./private-sonarr-episodes.js";
 import { projectPrivateCatalogueRows } from "./private-arr-catalogue-selection.js";
 import { projectFixtureTitlePresence } from "./fixture-title-presence.js";
 import { projectFixtureRegistrationRows } from "./fixture-addition-registration.js";
@@ -100,7 +105,8 @@ type ArrReadPath =
   | "/api/v3/qualityprofile"
   | "/api/v3/rootfolder"
   | "/api/v3/series"
-  | "/api/v3/movie";
+  | "/api/v3/movie"
+  | `/api/v3/episode?seriesId=${number}`;
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
@@ -192,6 +198,32 @@ function createVerifiedRead<T>(
 /** Internal read-operations. Fixed paths selected by the trusted caller. */
 export function createVerifiedArrStatus(options: Options) {
   return createVerifiedRead(options, "/api/v3/system/status", projectArrStatus);
+}
+
+/** One exact numeric series observed through the approved Sonarr source. */
+export function createVerifiedPrivateSonarrEpisodeReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, seriesId: number) => {
+    if (
+      !permit ||
+      input.kind !== "Sonarr" ||
+      !isPrivateSonarrSeriesId(seriesId)
+    )
+      return null;
+    const read = createVerifiedRead(
+      options,
+      `/api/v3/episode?seriesId=${seriesId}`,
+      (_kind, bytes) => ({
+        state: "episodes" as const,
+        episodes: projectPrivateSonarrEpisodes(
+          seriesId,
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+        ),
+      }),
+      maxPrivateSonarrEpisodeBytes,
+    );
+    const result = await read(input, permit);
+    return result.state === "episodes" ? result.episodes : null;
+  };
 }
 
 function verifiedReferenceReaders(options: Options) {

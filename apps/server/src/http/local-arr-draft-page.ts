@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 
 export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
+export const privateArrDraftEpisodesPath =
+  "/api/v1/demo/instance-drafts/private-episodes";
 export const privateArrDraftExportCheckPath =
   "/api/v1/demo/instance-drafts/private-export-check";
 export const privateArrDraftAdditionPath =
@@ -2926,7 +2928,146 @@ function privateWorkKeys(entries) {
   }
   return keys;
 }
-function makePrivateCataloguePanel(panelName, pagesName, grouped = false, beforeExport) {
+function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
+  if (!entry.episodeRead) return;
+  const { draftId, selection, deadline } = entry.episodeRead;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Lire les saisons et épisodes";
+  button.setAttribute("aria-label", button.textContent + " : " + entry.title +
+    (entry.sourceLabel ? " · " + entry.sourceLabel : ""));
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const content = document.createElement("div");
+  let operation = null, expiry;
+  function clear() {
+    clearTimeout(expiry);
+    operation?.abort();
+    operation = null;
+    content.replaceChildren();
+    button.disabled = false;
+    status.textContent = "";
+  }
+  clearers.add(clear);
+  const disclosure = host.closest("details");
+  disclosure?.addEventListener("toggle", () => { if (!disclosure.open) clear(); });
+  function expire() {
+    clear();
+    button.disabled = true;
+    status.textContent = "Lecture expirée. Relis la source pour consulter les épisodes.";
+  }
+  function show(episodes) {
+    if (!episodes.length) {
+      status.textContent = "Sonarr ne signale aucun épisode pour cette série.";
+      return;
+    }
+    const seasons = new Map();
+    for (const episode of episodes) {
+      const current = seasons.get(episode.seasonNumber);
+      if (current) current.push(episode);
+      else seasons.set(episode.seasonNumber, [episode]);
+    }
+    const label = document.createElement("label");
+    const selector = document.createElement("select");
+    label.append("Saison à consulter ", selector);
+    for (const season of seasons.keys()) {
+      selector.add(new Option(season === 0 ? "Épisodes spéciaux" : "Saison " + season, String(season)));
+    }
+    const list = document.createElement("ul");
+    const overview = document.createElement("p");
+    const nav = document.createElement("nav");
+    nav.setAttribute("aria-label", "Pages des épisodes");
+    const previous = document.createElement("button");
+    const next = document.createElement("button");
+    previous.type = next.type = "button";
+    previous.textContent = "Épisodes précédents";
+    next.textContent = "Épisodes suivants";
+    nav.append(previous, next);
+    const pageSize = 20;
+    const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" });
+    let page = 0;
+    function render() {
+      const rows = seasons.get(Number(selector.value)) || [];
+      const start = page * pageSize;
+      const end = Math.min(rows.length, start + pageSize);
+      const reported = rows.filter(({ hasFile }) => hasFile === true).length;
+      const unknown = rows.filter(({ hasFile }) => hasFile === null).length;
+      overview.textContent = "Épisodes " + (start + 1) + " à " + end + " sur " + rows.length +
+        " · Fichier signalé : " + reported + " · Aucun fichier signalé : " + (rows.length - reported - unknown) +
+        " · Information fichier inconnue : " + unknown + ".";
+      list.replaceChildren();
+      for (const episode of rows.slice(start, end)) {
+        const item = document.createElement("li");
+        const title = document.createElement("strong");
+        title.textContent = "Épisode " + episode.episodeNumber + " : " + (episode.title || "titre inconnu");
+        const detail = document.createElement("small");
+        const airAt = Date.parse(episode.airDateUtc || "");
+        const airing = Number.isFinite(airAt)
+          ? (airAt > Date.now() ? "Diffusion prévue le " : "Diffusion indiquée le ") + dateFormat.format(airAt) + " (UTC)"
+          : episode.airDate ? "Date annoncée : " + episode.airDate + " · Heure inconnue" : "Date de diffusion inconnue";
+        detail.textContent = [
+          airing,
+          episode.monitored === true ? "Suivi" : episode.monitored === false ? "Non suivi" : "Suivi inconnu",
+          episode.hasFile === true ? "Fichier signalé" : episode.hasFile === false ? "Aucun fichier signalé" : "Information fichier inconnue",
+        ].join(" · ");
+        item.append(title, document.createElement("br"), detail);
+        list.append(item);
+      }
+      nav.hidden = rows.length <= pageSize;
+      previous.disabled = page === 0;
+      next.disabled = end >= rows.length;
+    }
+    selector.addEventListener("change", () => { page = 0; render(); });
+    previous.addEventListener("click", () => { if (!previous.disabled) { page--; render(); } });
+    next.addEventListener("click", () => { if (!next.disabled) { page++; render(); } });
+    status.textContent = "Épisodes lus sur cette source, sans vérification des fichiers sur disque.";
+    content.replaceChildren(label, overview, list, nav);
+    render();
+  }
+  button.addEventListener("click", async () => {
+    if (!button.isConnected || button.disabled || !csrf) return;
+    if (deadline <= performance.now()) return expire();
+    const request = new AbortController();
+    operation = request;
+    button.disabled = true;
+    expiry = setTimeout(expire, Math.max(0, deadline - performance.now()));
+    status.textContent = "Lecture privée des épisodes…";
+    const current = () => operation === request && button.isConnected && performance.now() < deadline;
+    try {
+      const response = await fetch("${privateArrDraftEpisodesPath}", {
+        method: "POST", cache: "no-store", signal: request.signal,
+        headers: { "content-type": "application/json", "x-arrpilot-csrf": csrf },
+        body: JSON.stringify({ draftId, seriesId: entry.id, selection }),
+      });
+      if (!current()) return;
+      if (response.status === 401 || response.status === 403) {
+        clear();
+        onSessionUnavailable?.();
+        return;
+      }
+      const result = response.ok ? await response.json() : null;
+      if (!current()) return;
+      if (result?.state === "available" && Array.isArray(result.episodes) &&
+          result.episodes.length <= 1500) {
+        show(result.episodes);
+        return;
+      }
+      if (result?.state === "selection-invalid" || result?.state === "draft-changed" || result?.state === "not-approved") return expire();
+      status.textContent = response.status === 429
+        ? "Une lecture est déjà en cours. Réessaie dans un instant."
+        : "Épisodes indisponibles pour cette source.";
+      button.disabled = false;
+    } catch {
+      if (!current()) return;
+      status.textContent = "Épisodes indisponibles pour cette source.";
+      button.disabled = false;
+    } finally {
+      if (operation === request && !button.disabled) clearTimeout(expiry);
+    }
+  });
+  host.append(document.createElement("br"), button, status, content);
+}
+function makePrivateCataloguePanel(panelName, pagesName, grouped = false, beforeExport, onSessionUnavailable) {
   const panel = document.createElement("section");
   panel.hidden = true;
   panel.setAttribute("aria-label", panelName);
@@ -3009,6 +3150,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   exportFeedback.setAttribute("role", "status");
   if (beforeExport) panel.append(exportCsv, exportJson, exportFeedback);
   const pageSize = 20;
+  const episodeClearers = new Set();
   let exportBusy = false;
   let exportState = null;
   let viewVersion = 0;
@@ -3125,6 +3267,8 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     const pages = Math.ceil(rows.length / pageSize);
     const start = page * pageSize;
     const end = Math.min(start + pageSize, rows.length);
+    for (const clear of episodeClearers) clear();
+    episodeClearers.clear();
     results.replaceChildren();
     count.textContent = rows.length === 0
       ? "Aucun titre correspondant dans cette lecture."
@@ -3191,7 +3335,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       title.textContent = caption(entry);
       result.append(title, document.createElement("br"));
       if (copies.length === 1) appendCopy(result, entry);
-      if (grouped || copies.length > 1) {
+      if (grouped || copies.length > 1 || entry.episodeRead) {
         const versions = document.createElement("details");
         const summary = document.createElement("summary");
         summary.textContent = copies.length === 1 ? "Fiche du titre" : copies.length + " exemplaires";
@@ -3203,16 +3347,19 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
         identity.textContent = key === undefined
           ? "Identité non confirmée : cet exemplaire n’est pas regroupé."
           : provider + " " + entry.canonicalId + " · " + copies.length + " sur " + n + " exemplaire(s) de la lecture dans les filtres.";
-        versions.append(summary, identity);
+        versions.append(summary);
+        if (grouped) versions.append(identity);
         if ([...observedBySource.values()].some((value) => value === null)) {
           const partial = document.createElement("p");
           partial.textContent = "Lecture partielle : les sources non lues ne sont pas représentées dans cette fiche.";
           versions.append(partial);
         }
         if (copies.length === 1) {
-          appendObservation(versions, entry);
+          if (grouped) appendObservation(versions, entry);
+          makePrivateEpisodeLookup(versions, entry, episodeClearers, onSessionUnavailable);
         } else {
           const list = document.createElement("ul");
+          versions.append(list);
           for (const copy of copies) {
             const item = document.createElement("li");
             if (caption(copy) !== caption(entry)) {
@@ -3223,8 +3370,8 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
             appendCopy(item, copy);
             appendObservation(item, copy);
             list.append(item);
+            makePrivateEpisodeLookup(item, copy, episodeClearers, onSessionUnavailable);
           }
-          versions.append(list);
         }
         result.append(versions);
       }
@@ -3381,7 +3528,10 @@ function attachPrivateRead(row, item, group) {
   button.setAttribute("aria-label", "Lire la source approuvée : " + item.name);
   const output = document.createElement("p");
   output.setAttribute("role", "status");
-  const catalogue = makePrivateCataloguePanel("Titres lus : " + item.name, "Pages des titres lus : " + item.name);
+  const catalogue = makePrivateCataloguePanel("Titres lus : " + item.name, "Pages des titres lus : " + item.name, false, undefined, () => {
+    if (group) group.sessionUnavailable();
+    else display({ state: "session-unavailable" });
+  });
   let busy = false;
   function sync() {
     button.disabled = busy || (group?.running() ?? false) || (group?.blocked() ?? false);
@@ -3403,6 +3553,7 @@ function attachPrivateRead(row, item, group) {
     group?.sync();
     catalogue.clear();
     output.textContent = "Vérification de la connexion privée…";
+    const deadline = performance.now() + 5 * 60_000;
     try {
       const response = await fetch("${privateArrDraftReadPath}", {
         method: "POST",
@@ -3417,7 +3568,13 @@ function attachPrivateRead(row, item, group) {
       const titles = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
       if (!Array.isArray(titles) || titles.length > ${maxPrivateCatalogueRows}) return { state: "failed" };
       return { state: "available", receivedAt: new Date(), observation: proof.observation,
-        entries: titles.map((entry) => ({ ...entry, kind: item.kind })) };
+        entries: titles.map((entry) => {
+          const selection = item.kind === "sonarr" && Number.isSafeInteger(entry.id)
+            ? proof.episodeSelections?.[entry.id] : undefined;
+          return { ...entry, kind: item.kind,
+            ...(typeof selection === "string" && /^[0-9]{13}[.][a-f0-9]{64}$/.test(selection)
+              ? { episodeRead: { draftId: item.id, selection, deadline } } : {}) };
+        }) };
     } catch {
       return { state: "failed" };
     } finally {
@@ -3481,7 +3638,7 @@ function makePrivateReadGroup() {
       return false;
     }
     return true;
-  });
+  }, sessionUnavailable);
   section.append(hint, selectedCount, go, retry, status, reports, catalogue.panel);
   const items = [];
   let running = false;
@@ -3554,6 +3711,7 @@ function makePrivateReadGroup() {
       entries.push(...result.entries.map((entry) => ({ ...entry, source, sourceLabel: label })));
     });
     const order = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
+    for (const entry of entries) if (entry.episodeRead) entry.episodeRead = { ...entry.episodeRead, deadline: run.deadline };
     entries.sort((a, b) => order.compare(a.title, b.title) || order.compare(a.source, b.source));
     const coverage = sources.length + " / " + run.items.length + " sources lues.";
     status.textContent = sources.length === 0
