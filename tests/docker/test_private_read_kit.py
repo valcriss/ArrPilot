@@ -158,6 +158,8 @@ class PrivateReadLauncher(unittest.TestCase):
         tail = argv[1:]
         if tail[0] == "info":
             result = "linux/x86_64"
+        elif tail == ["compose", "version", "--short"]:
+            result = "2.32.0"
         elif tail[:2] == ["image", "inspect"]:
             result = (f"sha256:{'a' * 64} linux amd64 {self.runtime_rev} server"
                       if tail[-1] == "arrpilot-local:smoke"
@@ -192,6 +194,50 @@ class PrivateReadLauncher(unittest.TestCase):
         with self.assertRaisesRegex(self.launcher.Refused, "manifeste"):
             self.invoke("check")
         self.process.assert_not_called()
+
+    def test_check_diagnoses_prerequisites_without_disclosing_docker_output(self):
+        for command, failure, expected in (
+            (["context", "show"], subprocess.TimeoutExpired("docker", 15), "Contexte Docker illisible"),
+            (["info"], FileNotFoundError("test-only-secret"), "Commande docker introuvable"),
+            (["info"], subprocess.CalledProcessError(1, "docker", stderr="test-only-secret"), "Moteur Docker inaccessible"),
+            (["compose", "version"], subprocess.CalledProcessError(1, "docker"), "Plugin Docker Compose indisponible"),
+            (["image", "inspect"], subprocess.CalledProcessError(1, "docker"), "Image locale (serveur) inaccessible"),
+            (["volume", "ls"], subprocess.TimeoutExpired("docker", 15), "État du projet Docker illisible"),
+        ):
+            with self.subTest(command=command, failure=type(failure).__name__):
+                calls = []
+
+                def fail_stage(argv, **kwargs):
+                    calls.append(argv[1:])
+                    if argv[1:1 + len(command)] == command:
+                        raise failure
+                    return self.docker(argv, **kwargs)
+
+                self.process.side_effect = fail_stage
+                with patch.dict(os.environ, {"DOCKER_HOST": "" if command[0] == "context" else "unix:///var/run/docker.sock"}):
+                    with self.assertRaises(self.launcher.Refused) as refused:
+                        self.invoke("check")
+                self.assertIn(expected, str(refused.exception))
+                self.assertNotIn("test-only-secret", str(refused.exception))
+                self.assertEqual(calls[-1][:len(command)], command)
+        self.exec.assert_not_called()
+
+    def test_check_distinguishes_new_trusted_and_foreign_volume(self):
+        for found, expected in ((self.volume, "Volume d’essai existant"), ("", "Aucun volume d’essai")):
+            self.found = found
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.invoke("check")
+            self.assertIn(expected, output.getvalue())
+        self.found = self.volume
+        self.approved_volume = "foreign volume metadata"
+        with self.assertRaisesRegex(self.launcher.Refused, "volume d’essai"):
+            self.invoke("check")
+        (self.kit / ".env").unlink()
+        self.process.reset_mock()
+        with self.assertRaisesRegex(self.launcher.Refused, "Configuration .env absente"):
+            self.invoke("check")
+        self.process.assert_not_called()
+        self.exec.assert_not_called()
 
     def test_steps_keep_explicit_mounts_and_no_pull_or_forwarded_flags(self):
         self.found = ""

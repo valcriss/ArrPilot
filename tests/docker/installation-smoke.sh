@@ -260,6 +260,29 @@ private_docker_web() (
   test -s "$host_key"
   sudo -n chown 10001:10001 "$host_key"
   launcher=(python3 "$source_dir/arrpilot-local.py" --project "$project")
+  # Exercise the shipped diagnostic with the real local Docker CLI. Use
+  # a separate kit copy and project so the working trial remains untouched.
+  diagnostic_dir="$scratch/private-diagnostic"
+  diagnostic_project="arrpilot-essai-smoke-diagnostic"
+  cp -R "$source_dir" "$diagnostic_dir"
+  missing_ref="arrpilot-private-diagnostic:must-not-exist"
+  if docker image inspect "$missing_ref" >/dev/null 2>&1; then
+    echo "Diagnostic fixture unexpectedly has the missing image." >&2
+    exit 1
+  fi
+  sed -i "s|^ARRPILOT_INSTALL_SERVER_IMAGE=.*|ARRPILOT_INSTALL_SERVER_IMAGE=$missing_ref|" "$diagnostic_dir/.env"
+  diagnostic=(python3 "$diagnostic_dir/arrpilot-local.py" --project "$diagnostic_project")
+  diagnostic_status=0
+  "${diagnostic[@]}" check > "$scratch/diagnostic.out" 2> "$scratch/diagnostic.err" || diagnostic_status=$?
+  test "$diagnostic_status" = 2
+  grep -Fq 'Image locale (serveur) inaccessible' "$scratch/diagnostic.err"
+  test ! -s "$scratch/diagnostic.out"
+  cp "$source_dir/.env" "$diagnostic_dir/.env"
+  "${diagnostic[@]}" check > "$scratch/diagnostic.out"
+  grep -Fq 'Aucun volume d’essai' "$scratch/diagnostic.out"
+  test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$diagnostic_project")"
+  test -z "$(docker volume ls -q --filter "name=^${diagnostic_project}_installation-data$")"
+  echo "The packaged check diagnosed a missing image, then passed without creating a container or volume."
   "${launcher[@]}" check
   start_private() {
     python3 "$here/private-web-terminal.py" "${launcher[@]}" "$@" \
