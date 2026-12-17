@@ -3684,6 +3684,124 @@ function appendPrivateReadTime(target, result) {
   }).format(result.receivedAt);
   target.append(" · Reçu le ", time);
 }
+function makePrivateDestinationPanel(item, group) {
+  const panel = document.createElement("details");
+  const heading = document.createElement("summary");
+  heading.textContent = "Prévisualiser une destination par identifiant";
+  const provider = item.kind === "sonarr" ? "tvdb" : "tmdb";
+  const note = document.createElement("p");
+  note.textContent = "L’identifiant est fourni par toi, pas vérifié chez le fournisseur. Aucun titre ne sera ajouté.";
+  const id = document.createElement("input");
+  id.type = "number";
+  id.min = "1";
+  id.max = "2147483647";
+  id.step = "1";
+  id.required = true;
+  const label = document.createElement("label");
+  label.append("Identifiant " + provider.toUpperCase() + " ", id);
+  const check = document.createElement("button");
+  check.type = "button";
+  check.textContent = "Vérifier sur cette source";
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const options = document.createElement("div");
+  let active;
+  function reset() {
+    active?.abort();
+    active = undefined;
+    check.disabled = false;
+    options.replaceChildren();
+    status.textContent = "";
+  }
+  async function read(candidate, choice) {
+    if (active || !panel.isConnected || group?.blocked() || !csrf) return;
+    const controller = new AbortController();
+    active = controller;
+    check.disabled = true;
+    options.replaceChildren();
+    status.textContent = "Vérification en cours…";
+    const current = () => active === controller && panel.isConnected;
+    try {
+      const response = await fetch("${privateArrDraftDestinationPath}", {
+        method: "POST", cache: "no-store", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({source: item.id, kind: item.kind, candidate, ...(choice ? { choice } : {})}),
+      });
+      if (!current()) return;
+      if (response.status === 401 || response.status === 403) {
+        group?.sessionUnavailable();
+        status.textContent = "Session privée indisponible.";
+        return;
+      }
+      const result = response.ok ? await response.json() : null;
+      if (!current() || group?.blocked()) return;
+      if (result?.source !== item.id || result?.kind !== item.kind ||
+          result?.candidate?.id !== candidate.id || result?.candidate?.service !== provider) {
+        status.textContent = "Aperçu indisponible pour cette source.";
+      } else if (result.state === "blocked") {
+        status.textContent = result.registration?.state === "existing"
+          ? "Ce titre existe déjà sur cette source."
+          : "Impossible de confirmer que ce titre est absent sur cette source.";
+      } else if (result.state === "selection-changed") {
+        status.textContent = "La sélection ou la source a changé. Relance la vérification.";
+      } else if (result.state === "preview") {
+        const d = result.destination;
+        status.textContent = d?.state === "confirmed"
+          ? "Destination confirmée : " + d.profile.value.name + " · " + d.folder.value.path + ". Aucun ajout effectué."
+          : "Le profil ou le dossier n’est plus confirmé. Relance la vérification.";
+      } else if (result.state === "references" && typeof result.proof === "string") {
+        const profiles = result.references?.profiles?.rows;
+        const folders = result.references?.folders?.rows;
+        if (!Array.isArray(profiles) || !profiles.length || !Array.isArray(folders) || !folders.length) {
+          status.textContent = "Aucun profil ou dossier utilisable n’a été observé.";
+          return;
+        }
+        const profile = document.createElement("select"), folder = document.createElement("select");
+        profile.add(new Option("Choisir un profil", ""));
+        folder.add(new Option("Choisir un dossier", ""));
+        profiles.forEach((value, i) => profile.add(new Option(value.name, String(i))));
+        folders.forEach((value, i) => folder.add(new Option(value.path, String(i))));
+        const profileLabel = document.createElement("label"), folderLabel = document.createElement("label");
+        profileLabel.append("Profil ", profile);
+        folderLabel.append("Dossier ", folder);
+        const confirm = document.createElement("button");
+        confirm.type = "button";
+        confirm.textContent = "Voir la destination";
+        function sync() { confirm.disabled = !profile.value || !folder.value; }
+        profile.addEventListener("change", sync);
+        folder.addEventListener("change", sync);
+        sync();
+        confirm.addEventListener("click", () => {
+          if (!confirm.disabled) void read(candidate, {
+            proof: result.proof,
+            profile: profiles[Number(profile.value)],
+            folder: folders[Number(folder.value)],
+          });
+        });
+        status.textContent = "Aucun exemplaire de cet identifiant observé sur cette source.";
+        options.append(profileLabel, " ", folderLabel, " ", confirm);
+      } else status.textContent = "Aperçu indisponible.";
+    } catch {
+      if (current()) status.textContent = "Aperçu indisponible.";
+    } finally {
+      if (active === controller) {
+        active = undefined;
+        check.disabled = false;
+      }
+    }
+  }
+  id.addEventListener("input", reset);
+  panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
+  check.addEventListener("click", () => {
+    if (!id.checkValidity()) {
+      status.textContent = "Saisis un identifiant entier valide.";
+      return;
+    }
+    void read({ service: provider, id: id.valueAsNumber });
+  });
+  panel.append(heading, note, label, " ", check, status, options);
+  return panel;
+}
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -3801,7 +3919,7 @@ function attachPrivateRead(row, item, group) {
     display(result);
   });
   group?.add(row, item, { read, prepare, display, sync, busy: () => busy });
-  row.append(check, " ", button, approvalStatus, output, catalogue.panel);
+  row.append(check, " ", button, approvalStatus, output, catalogue.panel, makePrivateDestinationPanel(item, group));
 }
 function makePrivateReadGroup() {
   const section = document.createElement("section");

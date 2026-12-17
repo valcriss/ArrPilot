@@ -416,6 +416,106 @@ test("the private setup saves disabled drafts after two factors and never reveal
     });
     await expect(readSource).toBeVisible();
     expect(calls).toBe(0);
+    const destinationCalls = [];
+    const profile = { id: 11, name: "Profil de test" };
+    const folder = { id: 21, path: "/dossier-test" };
+    const proof = "x".repeat(43);
+    await page.route(
+      "**/instance-drafts/private-destination",
+      async (route) => {
+        const input = route.request().postDataJSON();
+        destinationCalls.push(input);
+        const { source, kind, candidate, choice } = input;
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+        const base = { source, kind, candidate, mode: "read-only" };
+        await route.fulfill({
+          json:
+            candidate.id === 401
+              ? {
+                  ...base,
+                  state: "blocked",
+                  registration: { state: "existing", nativeId: 31 },
+                }
+              : choice
+                ? {
+                    ...base,
+                    state: "preview",
+                    destination: {
+                      state: "confirmed",
+                      profile: { state: "confirmed", value: profile },
+                      folder: { state: "confirmed", value: folder },
+                    },
+                  }
+                : {
+                    ...base,
+                    state: "references",
+                    proof,
+                    references: {
+                      profiles: { state: "available", rows: [profile] },
+                      folders: { state: "available", rows: [folder] },
+                    },
+                  },
+        });
+      },
+    );
+    const destination = seriesRow
+      .locator("details")
+      .filter({ hasText: "Prévisualiser une destination par identifiant" });
+    await destination
+      .getByText("Prévisualiser une destination par identifiant", {
+        exact: true,
+      })
+      .click();
+    const idField = destination.getByRole("spinbutton", {
+      name: "Identifiant TVDB",
+    });
+    const inspectDestination = destination.getByRole("button", {
+      name: "Vérifier sur cette source",
+    });
+    await idField.fill("401");
+    await inspectDestination.click();
+    await expect(
+      destination.getByText("Ce titre existe déjà sur cette source."),
+    ).toBeVisible();
+    await expect(destination.getByRole("combobox")).toHaveCount(0);
+    await idField.fill("402");
+    await inspectDestination.click();
+    const see = destination.getByRole("button", {
+      name: "Voir la destination",
+    });
+    await expect(see).toBeDisabled();
+    await destination
+      .getByRole("combobox", { name: "Profil", exact: true })
+      .selectOption({ label: profile.name });
+    await destination
+      .getByRole("combobox", { name: "Dossier", exact: true })
+      .selectOption({ label: folder.path });
+    await see.click();
+    await expect(
+      destination.getByText(
+        "Destination confirmée : Profil de test · /dossier-test. Aucun ajout effectué.",
+      ),
+    ).toBeVisible();
+    expect(
+      destinationCalls.map(({ candidate, choice }) => [candidate, choice]),
+    ).toEqual([
+      [{ service: "tvdb", id: 401 }, undefined],
+      [{ service: "tvdb", id: 402 }, undefined],
+      [
+        { service: "tvdb", id: 402 },
+        { proof, profile, folder },
+      ],
+    ]);
+    await idField.fill("403");
+    await expect(destination.getByText(/Destination confirmée/u)).toHaveCount(
+      0,
+    );
+    await destination
+      .getByText("Prévisualiser une destination par identifiant", {
+        exact: true,
+      })
+      .click();
     const check = seriesRow.getByRole("button", {
       name: "Vérifier l’approbation locale : Sonarr de recette",
     });
