@@ -7,6 +7,21 @@ compilation, ni accès à un registre. Le lanceur utilise Python 3 et le
 plugin Docker Compose sur l’hôte. Ce n’est pas une release. Docker
 Desktop Windows/macOS et les démons distants ne sont pas validés.
 
+## Périmètre du premier essai
+
+- **Linux Docker Engine AMD64/ARM64** : le scénario CI du kit transféré
+  vérifie les images, utilise le `.env` produit par `ready-private-kit`,
+  puis rejoue `check`, `init`, `token`, `admin`, `totp`, et la lecture
+  Web après approbation des deux sources. Il est exécuté sur un moteur
+  isolé initialement vide. Les catalogues sont fictifs, servis par
+  Sonarr/Radarr isolés sur AMD64 et simulés sur ARM64.
+- **MCP** : la CI AMD64 vérifie le client Python fourni et un refus hors
+  consentement. Elle ne valide ni ChatGPT ni Claude, ni une configuration
+  distante.
+- **Windows/macOS** : l’installation et la lecture avec Docker Desktop
+  ne sont pas validées. Une réussite Linux ne vaut pas validation du
+  réseau hôte, des montages ou de l’UID conteneur sur Desktop.
+
 ## Construire les images d’essai sur Linux
 
 Si tu disposes du dépôt sur un hôte Linux AMD64 ou ARM64, place-toi
