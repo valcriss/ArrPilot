@@ -296,7 +296,11 @@ export function createLocalMcpApprovedCataloguePage(
           );
           if (ref.expiresAt <= clock()) return null;
           if (result.state === "available")
-            return projectPrivateEpisodePage(result.episodes, query.data);
+            return projectPrivateEpisodePage(
+              result.episodes,
+              query.data,
+              result.seasonCoverage,
+            );
           return result.state === "unavailable"
             ? { state: "unavailable" as const }
             : null;

@@ -407,6 +407,8 @@ the data.
 For a Sonarr copy, expand its title and choose **Lire les saisons et
 épisodes** to read that exact series. Episodes are shown by season, with
 specials separate and reported file state distinguished from unknown data.
+The season overview separates reported files, no file after the announced
+airing time, no file before that time, missing timing, and unknown file state.
 This button requires a fresh catalogue read in the same Web session. It
 does not check the disk or modify Sonarr. A compatible local MCP client can
 also ask the Sonarr catalogue tool for `includeEpisodeRefs: true`, then use

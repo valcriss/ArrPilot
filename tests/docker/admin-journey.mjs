@@ -983,6 +983,18 @@ async function privateDockerWeb(stage) {
           assert.equal(response.status, 200);
           const result = await response.json();
           assert.equal(result.state, "available");
+          const observedCoverage = [
+            {
+              seasonNumber: 1,
+              total: 1,
+              reported: 0,
+              noFileAired: 1,
+              noFileFuture: 0,
+              noFileDateUnknown: 0,
+              unknown: 0,
+            },
+          ];
+          assert.deepEqual(result.seasonCoverage, observedCoverage);
           assert.equal(result.episodes.length, 1);
           const [first] = result.episodes;
           assert.equal(first.title, "La lumière de papier");
@@ -1284,6 +1296,17 @@ async function privateDockerMcp() {
         const page = episodeResult.structuredContent;
         assert.equal(page.state, "observed");
         assert.deepEqual(page.seasons, [1]);
+        assert.deepEqual(page.seasonCoverage, [
+          {
+            seasonNumber: 1,
+            total: 1,
+            reported: 0,
+            noFileAired: 1,
+            noFileFuture: 0,
+            noFileDateUnknown: 0,
+            unknown: 0,
+          },
+        ]);
         assert.equal(page.totalMatches, 1);
         assert.equal(page.rows[0].title, "La lumière de papier");
         assert.equal(page.rows[0].hasFile, false);
