@@ -380,6 +380,15 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     assert.match(deniedByUser, /autorisation n.a pas été accordée/u);
     assert.equal(r.countReads().received, initialRadarrReads);
 
+    const packagedMovie = await bundledClient(radarr, {
+      kind: "approve",
+      sources: [radarr],
+    });
+    assert.equal(packagedMovie.page, 1);
+    assert.ok(packagedMovie.rows.length > 0);
+    const finalRadarrReads = r.countReads().received;
+    assert.ok(finalRadarrReads > initialRadarrReads);
+
     const refusedAgain = await authorize({ kind: "deny" });
     assert.equal(refusedAgain.error, "access_denied");
     assert.equal(refusedAgain.code, null);
@@ -409,7 +418,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       callSeries(sonarr),
       /401|unauthorized|invalid token/iu,
     );
-    assert.equal(r.countReads().received, radarrReads);
+    assert.equal(r.countReads().received, finalRadarrReads);
   } finally {
     stopping.abort();
     assert.equal(await previewTask, 0);

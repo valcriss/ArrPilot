@@ -7,6 +7,7 @@ import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL, URLSearchParams } from "node:url";
@@ -1162,11 +1163,22 @@ async function privateDockerMcp() {
         ),
       );
     }
-    const browser = process.env.ARRPILOT_SMOKE_PACKAGED_BROWSER;
-    const source = process.env.ARRPILOT_SMOKE_PACKAGED_SOURCE;
-    assert.ok(browser);
-    assert.equal(source, sonarr);
-    assert.equal(await freshToken(session, source, both, browser), null);
+    const lines = createInterface({ input: process.stdin });
+    const commands = lines[Symbol.asyncIterator]();
+    try {
+      process.stdout.write("ready\n");
+      for (const source of [sonarr, radarr, sonarr]) {
+        const { done, value } = await commands.next();
+        assert.equal(done, false);
+        assert.ok(value.length <= 2048);
+        assert.ok(value.startsWith(issuer.origin + "/auth?"));
+        assert.equal(await freshToken(session, source, both, value), null);
+        process.stdout.write("authorized\n");
+      }
+    } finally {
+      lines.close();
+      process.stdin.destroy();
+    }
   } finally {
     password.fill(0);
     seed.fill(0);
