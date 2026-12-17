@@ -38,7 +38,7 @@ jobs:
       - run: pnpm --filter @arrpilot/server test:startup
       - run: pnpm --filter @arrpilot/server test:arr-tls
       - name: Verify the private Docker kit packaging contract
-        run: python3 -m unittest discover -s tests/docker -p test_private_read_kit.py
+        run: python3 -m unittest discover -s tests/docker -p 'test_private_*.py'
       - name: Smoke-test offline OpenAPI export
         run: |
           pnpm --filter @arrpilot/server exec node dist/print-openapi.js > "$RUNNER_TEMP/arrpilot-openapi.json"

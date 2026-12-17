@@ -15,6 +15,7 @@ FILES = {
     "docker-compose.yml": "docker-compose.yml",
     "private-read.compose.yaml": "docker/private-read.compose.yaml",
     "arrpilot-local.py": "docker/private-read-kit/arrpilot-local.py",
+    "arrpilot-mcp-check.py": "docker/private-read-kit/arrpilot-mcp-check.py",
     "README.md": "docker/private-read-kit/README.md",
 }
 

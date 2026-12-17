@@ -233,10 +233,10 @@ accès distant depuis Claude ou ChatGPT.
    et les identifiants des brouillons approuvés. Cet écran est accessible
    après la connexion à deux facteurs, sans ouvrir SQLite.
    Arrête la session Web avec Ctrl+C.
-2. Prépare un client MCP local avec OAuth, code d’autorisation et PKCE
-   S256. Réserve son adresse de retour exacte sur `127.0.0.1` et fais
-   écouter le client sur cette adresse avant l’autorisation. Le port et
-   le chemin de l’exemple ci-dessous ne sont pas imposés.
+2. Pour utiliser le client d’essai inclus (Python 3, aucune dépendance
+   à installer), garde l’identifiant client et le chemin de retour de
+   l’exemple. Si le port 48900 est pris, change-le à la fois dans la
+   commande serveur et dans l’option `--callback-port` du client.
 3. Démarre MCP explicitement. Les options `--draft` correspondent à un
    ou deux brouillons distincts, qui doivent déjà être approuvés :
 
@@ -256,10 +256,20 @@ Configure le client avec les adresses exactes, le même identifiant client
 et la portée `library:read`. Ne remplace pas `localhost` par `127.0.0.1`
 pour la page Web et n’ajoute ni proxy ni publication de port.
 
-Ouvre le lien de la demande d’autorisation, connecte-toi avec les deux
-facteurs et coche seulement les sources à partager. Reviens à la demande
-initiale et recharge-la pour terminer. Dans le client, utilise
-`read_local_arr_catalogue_page` avec le brouillon autorisé et la page 1.
+Dans un deuxième terminal, depuis le dossier vérifié du kit, reporte
+les adresses imprimées. Les ports suivants sont fictifs :
+
+```sh
+python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
+  --resource 'http://127.0.0.1:49102/mcp' --source '<identifiant Sonarr>'
+```
+
+Ouvre le lien imprimé par le client, puis le lien de la page
+d’autorisation. Connecte-toi avec les deux facteurs et coche seulement
+la source à partager. Reviens à la demande initiale et recharge-la.
+Le client affiche la page 1 dans le terminal (ou la page demandée avec
+`--page`) et s’arrête. Pour lire l’autre source, relance une demande en
+indiquant son identifiant ; aucun jeton n’est enregistré.
 Le résultat contient jusqu’à 20 titres par page ; une source non autorisée
 doit être refusée. L’essai ne modifie aucun média et ne lance aucun
 téléchargement. Le jeton expire sans renouvellement automatique.
@@ -295,7 +305,8 @@ Ctrl+C stops the UI and retains the data.
 
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`
-step above requires a local OAuth/PKCE client and source-specific consent;
+step above includes an optional Python OAuth/PKCE client and still requires
+source-specific consent;
 it has no published port and is read-only. Use trusted images on a
 private machine. The archive contains configuration, instructions and the local launcher,
 not images or secrets; Docker Desktop is not validated.

@@ -949,8 +949,8 @@ async function privateDockerMcp() {
   assert.equal(resource.pathname, "/mcp");
   for (const endpoint of [new URL(origin), issuer, resource])
     requireLoopback(Number(endpoint.port));
-  const client = "arrpilot-ci-private";
-  const redirect = "http://127.0.0.1:48900/fixture-return";
+  const client = "arrpilot-local-test";
+  const redirect = "http://127.0.0.1:48900/client-callback";
   const tool = "read_local_arr_catalogue_page";
   const password = await secret(passwordFile);
   const seed = await secret(seedFile);
@@ -968,20 +968,28 @@ async function privateDockerMcp() {
       else if (match) jar.delete(match[1]);
     }
   }
-  async function freshToken(session, selected, matches) {
-    const input = new URL("/auth", issuer);
+  async function freshToken(session, selected, matches, browserUrl) {
+    const input = new URL(browserUrl ?? "/auth", issuer);
+    assert.equal(input.origin, issuer.origin);
+    assert.equal(input.pathname, "/auth");
     const verifier = randomBytes(32).toString("base64url");
-    const state = randomBytes(16).toString("base64url");
-    input.search = new URLSearchParams({
-      response_type: "code",
-      client_id: client,
-      redirect_uri: redirect,
-      scope: "library:read",
-      resource: resource.href,
-      state,
-      code_challenge_method: "S256",
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-    });
+    const state = browserUrl
+      ? input.searchParams.get("state")
+      : randomBytes(16).toString("base64url");
+    assert.ok(state);
+    if (!browserUrl)
+      input.search = new URLSearchParams({
+        response_type: "code",
+        client_id: client,
+        redirect_uri: redirect,
+        scope: "library:read",
+        resource: resource.href,
+        state,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256")
+          .update(verifier)
+          .digest("base64url"),
+      });
     let next = input;
     let handled = false;
     for (let hop = 0; hop < 8; hop++) {
@@ -1033,6 +1041,12 @@ async function privateDockerMcp() {
         assert.equal(next.searchParams.get("state"), state);
         const code = next.searchParams.get("code");
         assert.ok(code);
+        if (browserUrl) {
+          const callback = await send(next);
+          assert.equal(callback.status, 200);
+          await callback.arrayBuffer();
+          return null;
+        }
         const exchange = await send(new URL("/token", issuer), {
           method: "POST",
           body: new URLSearchParams({
@@ -1148,6 +1162,11 @@ async function privateDockerMcp() {
         ),
       );
     }
+    const browser = process.env.ARRPILOT_SMOKE_PACKAGED_BROWSER;
+    const source = process.env.ARRPILOT_SMOKE_PACKAGED_SOURCE;
+    assert.ok(browser);
+    assert.equal(source, sonarr);
+    assert.equal(await freshToken(session, source, both, browser), null);
   } finally {
     password.fill(0);
     seed.fill(0);

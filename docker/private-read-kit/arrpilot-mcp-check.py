@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Read one catalogue page through the local ArrPilot MCP trial."""
+import argparse
+from base64 import urlsafe_b64encode
+from hashlib import sha256
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import re
+from secrets import compare_digest, token_urlsafe
+import sys
+from time import monotonic
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+CLIENT = "arrpilot-local-test"
+CALLBACK_PATH = "/client-callback"
+VERSION = "2025-11-25"
+TOOL = "read_local_arr_catalogue_page"
+MAX_BODY = 128 * 1024
+
+
+class Refused(Exception):
+    pass
+
+
+def loopback_port(value, suffix):
+    match = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})" + suffix, value)
+    if not match or int(match[1]) > 65535:
+        raise Refused("Utilise l’adresse IPv4 locale exacte affichée par le kit.")
+    return int(match[1])
+
+
+class Callback(HTTPServer):
+    code = None
+    denied = False
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        sock.settimeout(max(0.01, min(2, self.deadline - monotonic())))
+        return sock, addr
+
+    def handle_error(self, request, client_address):
+        # Do not place OAuth parameters or browser requests in terminal logs.
+        pass
+
+
+class BrowserReturn(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, status, message):
+        content = message.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def do_GET(self):
+        server = self.server
+        if (
+            self.headers.get_all("Host") != [f"127.0.0.1:{server.server_port}"]
+            or not self.path.startswith(CALLBACK_PATH + "?")
+            or len(self.path) > 4096
+            or monotonic() >= server.deadline
+        ):
+            return self.reply(400, "Retour OAuth non reconnu.")
+        try:
+            values = parse_qs(urlsplit(self.path).query, strict_parsing=True,
+                              keep_blank_values=True, max_num_fields=8)
+        except ValueError:
+            return self.reply(400, "Retour OAuth non reconnu.")
+        state = values.get("state", [])
+        if (
+            len(state) != 1
+            or not state[0].isascii()
+            or not compare_digest(state[0], server.state)
+            or ("iss" in values and values["iss"] != [server.issuer])
+        ):
+            return self.reply(400, "Retour OAuth non reconnu.")
+        if "error" in values and "code" not in values:
+            server.denied = True
+            return self.reply(200, "Autorisation non accordée. Ferme cette page.")
+        codes = values.get("code", [])
+        if len(codes) != 1 or not re.fullmatch(r"[A-Za-z0-9._~-]{1,2048}", codes[0]):
+            return self.reply(400, "Retour OAuth non reconnu.")
+        server.code = codes[0]
+        return self.reply(200, "Retour reçu. Consulte le résultat dans le terminal.")
+
+
+def authorize(issuer, resource, callback_port, verifier, *, timeout=180, output=print):
+    state = token_urlsafe(24)
+    redirect = f"http://127.0.0.1:{callback_port}{CALLBACK_PATH}"
+    challenge = urlsafe_b64encode(sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    parameters = urlencode({
+        "response_type": "code", "client_id": CLIENT, "redirect_uri": redirect,
+        "scope": "library:read", "resource": resource, "state": state,
+        "code_challenge_method": "S256", "code_challenge": challenge,
+    })
+    with Callback(("127.0.0.1", callback_port), BrowserReturn) as server:
+        server.state, server.issuer, server.deadline = state, issuer, monotonic() + timeout
+        output("Ouvre ce lien dans ton navigateur, puis autorise la source choisie :", file=sys.stderr)
+        output(f"{issuer}/auth?{parameters}", file=sys.stderr, flush=True)
+        while not server.code and not server.denied and monotonic() < server.deadline:
+            server.timeout = max(0, server.deadline - monotonic())
+            server.handle_request()
+        if server.denied:
+            raise Refused("L’autorisation n’a pas été accordée.")
+        if not server.code:
+            raise Refused("Aucun retour du navigateur dans le délai. Relance le client.")
+        return server.code, redirect
+
+
+def post(port, path, body, headers, *, expected=200):
+    # Literal IP, no ambient proxy, no redirect, no cookie jar.
+    connection = HTTPConnection("127.0.0.1", port, timeout=9)
+    try:
+        connection.request("POST", path, body, headers)
+        response = connection.getresponse()
+        if response.status != expected:
+            raise Refused(f"Le serveur local a refusé la demande (HTTP {response.status}).")
+        data = response.read(MAX_BODY + 1)
+        if len(data) > MAX_BODY:
+            raise Refused("La réponse du serveur local dépasse la limite.")
+        return response.headers.get_content_type(), data
+    finally:
+        connection.close()
+
+
+def exchange(port, resource, code, redirect, verifier):
+    content_type, payload = post(port, "/token", urlencode({
+        "grant_type": "authorization_code", "client_id": CLIENT,
+        "code": code, "redirect_uri": redirect, "code_verifier": verifier,
+        "resource": resource,
+    }), {"Content-Type": "application/x-www-form-urlencoded"})
+    if content_type != "application/json":
+        raise Refused("Réponse OAuth non reconnue.")
+    result = json.loads(payload)
+    token = result.get("access_token") if isinstance(result, dict) else None
+    if (
+        not isinstance(token, str)
+        or not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,4096}=*", token)
+        or str(result.get("token_type", "")).lower() != "bearer"
+        or "refresh_token" in result
+    ):
+        raise Refused("Réponse OAuth non reconnue.")
+    return token
+
+
+def rpc(port, token, method, params, *, message_id=None):
+    request = {"jsonrpc": "2.0", "method": method, "params": params}
+    if message_id is not None:
+        request["id"] = message_id
+    content_type, data = post(port, "/mcp", json.dumps(request), {
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer " + token, "MCP-Protocol-Version": VERSION,
+    }, expected=202 if message_id is None else 200)
+    if message_id is None:
+        return None
+    if content_type == "text/event-stream":
+        frames = data.replace(b"\r\n", b"\n").split(b"\n\n")
+        objects = (b"\n".join(line[5:].lstrip(b" ") for line in frame.split(b"\n")
+                            if line.startswith(b"data:")) for frame in frames)
+        replies = [json.loads(payload) for payload in objects if payload]
+    elif content_type == "application/json":
+        replies = [json.loads(data)]
+    else:
+        raise Refused("Réponse MCP non reconnue.")
+    matches = [r for r in replies if isinstance(r, dict) and r.get("id") == message_id]
+    if len(matches) != 1 or matches[0].get("jsonrpc") != "2.0":
+        raise Refused("Réponse MCP non reconnue.")
+    result = matches[0].get("result")
+    if not isinstance(result, dict) or result.get("isError"):
+        raise Refused("Le catalogue n’est pas accessible à cette autorisation.")
+    return result
+
+
+def read_page(port, token, source, page):
+    initial = rpc(port, token, "initialize", {
+        "protocolVersion": VERSION, "capabilities": {},
+        "clientInfo": {"name": CLIENT, "version": "1.0.0"},
+    }, message_id=1)
+    if initial.get("protocolVersion") != VERSION:
+        raise Refused("Version MCP non reconnue pour ce kit.")
+    rpc(port, token, "notifications/initialized", {})
+    result = rpc(port, token, "tools/call", {
+        "name": TOOL, "arguments": {"source": source, "page": page},
+    }, message_id=2).get("structuredContent")
+    if isinstance(result, dict) and result.get("state") == "unavailable":
+        raise Refused("Source indisponible. Vérifie son accès dans ArrPilot.")
+    if not isinstance(result, dict) or result.get("state") != "observed":
+        raise Refused("Réponse du catalogue non reconnue.")
+    rows = result.get("rows")
+    if not isinstance(rows, list) or len(rows) > 20 or result.get("page") != page:
+        raise Refused("Page du catalogue non reconnue.")
+    safe_rows = []
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("title"), str)
+                or type(row.get("year")) is not int or type(row.get("monitored")) is not bool
+                or row.get("files") not in ("reported", "none", "unknown")):
+            raise Refused("Page du catalogue non reconnue.")
+        safe_rows.append({k: row[k] for k in ("title", "year", "monitored", "files")})
+    next_page = result.get("nextPage")
+    if next_page is not None and (type(next_page) is not int or next_page != page + 1):
+        raise Refused("Page du catalogue non reconnue.")
+    return {"page": page, "nextPage": next_page, "rows": safe_rows}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--issuer", required=True)
+    parser.add_argument("--resource", required=True)
+    parser.add_argument("--callback-port", type=int, default=48900)
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--page", type=int, default=1)
+    args = parser.parse_args()
+    try:
+        issuer_port = loopback_port(args.issuer, "")
+        resource_port = loopback_port(args.resource, "/mcp")
+        if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
+            raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
+        if not re.fullmatch(r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", args.source):
+            raise Refused("Copie l’identifiant exact du brouillon à lire.")
+        if not 1 <= args.page <= 26:
+            raise Refused("La page doit être comprise entre 1 et 26.")
+        verifier = token_urlsafe(32)
+        code, redirect = authorize(args.issuer, args.resource, args.callback_port, verifier)
+        token = exchange(issuer_port, args.resource, code, redirect, verifier)
+        result = read_page(resource_port, token, args.source, args.page)
+        print(json.dumps(result, indent=2, ensure_ascii=True))
+        return 0
+    except Refused as exc:
+        print(str(exc), file=sys.stderr)
+    except (OSError, HTTPException, ValueError):
+        print("Échange local non confirmé. Vérifie les ports, la session et le consentement.", file=sys.stderr)
+    except KeyboardInterrupt:
+        print("Essai annulé.", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
