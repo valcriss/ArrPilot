@@ -447,3 +447,18 @@ externes dans les versions épinglées ([Sonarr](https://github.com/Sonarr/Sonar
 [Radarr](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs)).
 Le test n’utilise aucun de ces services, ne modifie aucun catalogue et n’active
 pas la recherche par titre sur une installation utilisateur.
+
+### Aperçu des saisons Sonarr
+
+Dans la fiche d'un exemplaire Sonarr du catalogue privé, lis ses saisons et
+épisodes, puis ouvre « Prévisualiser les saisons ». Choisis toutes les saisons
+observées, les dernières saisons régulières ou une liste exacte. Les spéciaux
+(saison 0) ne sont inclus que sur demande. Si une saison choisie a disparu de la
+nouvelle lecture, l'aperçu le signale sans valider le reste de la sélection.
+
+Dans le MCP local, passe `seasonChoice` à `list_local_sonarr_episodes` avec la
+référence d'épisodes du même compte, jeton et exemplaire. Modes :
+`all-observed`, `latest` (avec `count`) ou `exact` (avec `seasons`). L'aperçu
+porte sur l'observation complète qui alimente la page, pas sur les 20 lignes
+paginées. La réponse ne garantit ni la complétude d'une saison ni la présence
+d'un fichier sur disque ; elle n'ajoute, ne modifie et ne télécharge rien.

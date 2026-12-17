@@ -446,6 +446,20 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       /private-name|episodeFileId/u,
     );
     assert.equal(s.countReads().received, beforeEpisodeRead + 2);
+    const preview = await seriesSdk.callTool({
+      name: episodeTool,
+      arguments: {
+        ...episodeArgs,
+        seasonChoice: { mode: "latest", count: 1 },
+      },
+    });
+    assert.equal(preview.isError ?? false, false);
+    assert.deepEqual(preview.structuredContent.seasonPreview, {
+      state: "observed",
+      rows: [episodes.structuredContent.seasonCoverage[1]],
+    });
+    assert.equal(preview.structuredContent.rows[0].seasonNumber, 0);
+    assert.equal(s.countReads().received, beforeEpisodeRead + 3);
 
     assert.equal((await call(sonarr)).isError, true);
     assert.equal(r.countReads().received, radarrReads);
