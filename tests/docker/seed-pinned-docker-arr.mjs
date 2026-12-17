@@ -68,7 +68,14 @@ try {
       }),
       Size: 345678901,
       DateAdded: "2024-01-03T00:00:00Z",
-      MediaInfo: JSON.stringify({ width: 1920, height: 1080 }),
+      // Sonarr's v4 resource mapper enumerates both collections even
+      // when the declared file has no listed languages or subtitles.
+      MediaInfo: JSON.stringify({
+        width: 1920,
+        height: 1080,
+        audioLanguages: [],
+        subtitles: [],
+      }),
       Languages: "[]",
       IndexerFlags: 0,
     };

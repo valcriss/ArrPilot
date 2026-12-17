@@ -1342,7 +1342,17 @@ async function privateDockerMcp() {
             includeFileDetails: true,
           },
         });
-        assert.deepEqual(enriched.structuredContent?.rows[1]?.declaredFile, {
+        assert.equal(
+          enriched.isError ?? false,
+          false,
+          "Packaged MCP file details failed",
+        );
+        assert.equal(
+          enriched.structuredContent?.state,
+          "observed",
+          "Packaged MCP file details unavailable",
+        );
+        assert.deepEqual(enriched.structuredContent?.rows?.[1]?.declaredFile, {
           sizeBytes: 345678901,
           resolution: "1920x1080",
         });

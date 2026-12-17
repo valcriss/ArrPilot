@@ -192,6 +192,19 @@ def launch(stack, root, kind, address, native_root):
         if not isinstance(series_id, int) or series_id < 1:
             raise ValueError("Invalid fixture series identity.")
         episode_path = "/api/v3/episode?seriesId=" + str(series_id)
+        if native is not None:
+            # Verify the disposable data itself before handing it to the
+            # Web/MCP journeys; never print the raw upstream response.
+            probe = native.request(episode_path + "&includeEpisodeFile=true")
+            if probe is None:
+                raise ValueError("Pinned Sonarr could not return fixture episode-file metadata.")
+            rows = json.loads(probe)
+            selected = next((row for row in rows if row.get("episodeNumber") == 2), {})
+            file = selected.get("episodeFile") or {}
+            media = file.get("mediaInfo") or {}
+            if (selected.get("hasFile") is not True or file.get("size") != 345678901
+                    or media.get("resolution") != "1920x1080"):
+                raise ValueError("Pinned Sonarr returned unexpected fixture episode-file metadata.")
         (root / "sonarr-episode-path").write_text(episode_path + "\n", encoding="ascii")
         payloads[episode_path] = [{
             "id": 900, "seriesId": series_id, "seasonNumber": 1,
