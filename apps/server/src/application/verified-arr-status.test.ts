@@ -475,7 +475,7 @@ test("test references distinguish observed empty roots from a refused profile re
   expect(f.exchange).toHaveBeenNthCalledWith(
     1,
     expect.objectContaining({ path: "/arr/api/v3/qualityprofile" }),
-    32 * 1024,
+    256 * 1024,
     expect.any(AbortSignal),
   );
   expect(f.exchange).toHaveBeenNthCalledWith(
@@ -486,6 +486,36 @@ test("test references distinguish observed empty roots from a refused profile re
   );
 });
 
+test("quality profiles accept fuller native-shaped bodies but keep the fixed cap and narrow projection", async () => {
+  const f = fixture();
+  f.readKey.mockImplementation(async () => Buffer.from("fresh-test-key"));
+  const body = (size: number) =>
+    Buffer.from(
+      JSON.stringify([
+        {
+          id: 11,
+          name: "Test",
+          items: [{ name: "private-fixture-" + "x".repeat(size) }],
+        },
+      ]),
+    );
+  const read = createVerifiedArrFixtureReferences(f);
+  const allow = {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  };
+  for (const [size, profile] of [
+    [40 * 1024, { state: "available", rows: [{ id: 11, name: "Test" }] }],
+    [256 * 1024, { state: "unavailable" }],
+  ] as const) {
+    f.exchange.mockResolvedValueOnce({ ...f.reply, body: body(size) });
+    f.exchange.mockResolvedValueOnce({ ...f.reply, body: Buffer.from("[]") });
+    expect(await read(input, allow)).toStrictEqual({
+      profiles: profile,
+      folders: { state: "available", rows: [] },
+    });
+  }
+});
 test("test references conceal already read data if the permit changes", async () => {
   const f = fixture();
   f.reply.body = Buffer.from('[{"id":11,"name":"Test","private":"omitted"}]');

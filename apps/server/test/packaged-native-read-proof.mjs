@@ -64,6 +64,25 @@ async function openRelay(kind, native, cleanup, seriesId) {
           agent: false,
         },
         (reply) => {
+          if (path === "/api/v3/qualityprofile") {
+            let bytes = 0;
+            reply.on("data", (chunk) => {
+              bytes += chunk.length;
+            });
+            reply.once("close", () => {
+              process.stdout.write(
+                "Isolated " +
+                  kind +
+                  " native profile response: HTTP " +
+                  (reply.statusCode ?? 0) +
+                  ", relay bytes " +
+                  bytes +
+                  ", complete " +
+                  reply.complete +
+                  ".\n",
+              );
+            });
+          }
           response.writeHead(reply.statusCode ?? 502, {
             "Content-Type":
               reply.headers["content-type"] ?? "application/octet-stream",
@@ -433,7 +452,11 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
       assert.equal(refs.state, "references");
       assert.equal(refs.mode, "read-only");
       assert.match(refs.proof, /^[A-Za-z0-9_-]{43}$/u);
-      assert.equal(refs.references.profiles.state, "available");
+      assert.equal(
+        refs.references.profiles.state,
+        "available",
+        kind + " profile collection",
+      );
       assert.ok(refs.references.profiles.rows.length > 0);
       assert.deepEqual(refs.references.folders, {
         state: "available",

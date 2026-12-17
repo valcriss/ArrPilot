@@ -41,8 +41,12 @@ function unique<T extends { id: number }>(rows: readonly T[]): boolean {
   return new Set(rows.map(({ id }) => id)).size === rows.length;
 }
 
-function read(bytes: Uint8Array): unknown {
-  if (bytes.length > maxArrStatusBytes) return null;
+// Native quality profiles include nested quality groups and format rules,
+// even though ArrPilot only publishes the ID and name.
+export const maxArrProfileBytes = 256 * 1024;
+
+function read(bytes: Uint8Array, maxBytes: number): unknown {
+  if (bytes.length > maxBytes) return null;
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
@@ -51,12 +55,16 @@ function read(bytes: Uint8Array): unknown {
 }
 
 export function readArrProfiles(bytes: Uint8Array) {
-  const rows = referencesSchema.shape.profiles.safeParse(read(bytes));
+  const rows = referencesSchema.shape.profiles.safeParse(
+    read(bytes, maxArrProfileBytes),
+  );
   return rows.success && unique(rows.data) ? rows.data : null;
 }
 
 export function readArrRootFolders(bytes: Uint8Array) {
-  const rows = referencesSchema.shape.folders.safeParse(read(bytes));
+  const rows = referencesSchema.shape.folders.safeParse(
+    read(bytes, maxArrStatusBytes),
+  );
   return rows.success && unique(rows.data) ? rows.data : null;
 }
 
