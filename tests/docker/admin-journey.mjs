@@ -912,7 +912,7 @@ async function privateDockerWeb(stage) {
           );
           assert.equal("path" in first, false);
           if (kind === "radarr") assert.equal(first.hasFile, false);
-          else assert.equal(first.reportedEpisodeFiles, 0);
+          else assert.equal(first.reportedEpisodeFiles, 1);
           if (kind === "radarr") {
             const present = entries.find(
               ({ title }) => title === "Film fictif 2",
@@ -947,7 +947,7 @@ async function privateDockerWeb(stage) {
             assert.equal(entries[0].hasFile, true);
             assert.equal(entries[20].hasFile, false);
           } else {
-            assert.equal(entries[0].reportedEpisodeFiles, 2);
+            assert.equal(entries[0].reportedEpisodeFiles, 1);
             assert.equal(entries[1].reportedEpisodeFiles, undefined);
             assert.equal(entries[20].reportedEpisodeFiles, 0);
           }
@@ -963,7 +963,7 @@ async function privateDockerWeb(stage) {
           assert.ok(series);
           const selection = data.episodeSelections?.[series.id];
           assert.match(selection, /^\d{13}[.][a-f0-9]{64}$/u);
-          const episodes = (seriesId) =>
+          const episodes = (seriesId, includeFileDetails = false) =>
             globalThis.fetch(origin + draftPath + "/private-episodes", {
               method: "POST",
               headers: {
@@ -972,11 +972,16 @@ async function privateDockerWeb(stage) {
                 "X-ArrPilot-Csrf": initial.csrf,
                 Cookie: cookie,
               },
-              body: JSON.stringify({ draftId: draft.id, seriesId, selection }),
+              body: JSON.stringify({
+                draftId: draft.id,
+                seriesId,
+                selection,
+                includeFileDetails,
+              }),
               redirect: "error",
               signal: globalThis.AbortSignal.timeout(6000),
             });
-          const wrong = await episodes(series.id + 1);
+          const wrong = await episodes(series.id + 1, true);
           assert.equal(wrong.status, 200);
           assert.deepEqual(await wrong.json(), { state: "selection-invalid" });
           const response = await episodes(series.id);
@@ -986,8 +991,8 @@ async function privateDockerWeb(stage) {
           const observedCoverage = [
             {
               seasonNumber: 1,
-              total: 1,
-              reported: 0,
+              total: 2,
+              reported: 1,
               noFileAired: 1,
               noFileFuture: 0,
               noFileDateUnknown: 0,
@@ -995,7 +1000,22 @@ async function privateDockerWeb(stage) {
             },
           ];
           assert.deepEqual(result.seasonCoverage, observedCoverage);
-          assert.equal(result.episodes.length, 1);
+          assert.equal(result.episodes.length, 2);
+          assert.equal(result.episodes[1].declaredFile, undefined);
+          const enriched = await episodes(series.id, true);
+          assert.equal(enriched.status, 200);
+          const detail = await enriched.json();
+          assert.equal(detail.state, "available");
+          assert.deepEqual(detail.seasonCoverage, observedCoverage);
+          assert.equal(detail.episodes[0].declaredFile, undefined);
+          assert.deepEqual(detail.episodes[1].declaredFile, {
+            sizeBytes: 345678901,
+            resolution: "1920x1080",
+          });
+          assert.doesNotMatch(
+            JSON.stringify(detail),
+            /fictional-sonarr-copy|synthetic\/untrusted|episodeFileId/u,
+          );
           const [first] = result.episodes;
           assert.equal(first.title, "La lumière de papier");
           assert.equal(first.seasonNumber, 1);
@@ -1299,26 +1319,48 @@ async function privateDockerMcp() {
         assert.deepEqual(page.seasonCoverage, [
           {
             seasonNumber: 1,
-            total: 1,
-            reported: 0,
+            total: 2,
+            reported: 1,
             noFileAired: 1,
             noFileFuture: 0,
             noFileDateUnknown: 0,
             unknown: 0,
           },
         ]);
-        assert.equal(page.totalMatches, 1);
+        assert.equal(page.totalMatches, 2);
         assert.equal(page.rows[0].title, "La lumière de papier");
         assert.equal(page.rows[0].hasFile, false);
         assert.equal("id" in page.rows[0], false);
         assert.equal("path" in page.rows[0], false);
+        assert.equal(page.rows[1].declaredFile, undefined);
+        const enriched = await rpc(token, "tools/call", {
+          name: episodeTool,
+          arguments: {
+            source: sonarr,
+            episodeRef: sonarrRef,
+            season: 1,
+            includeFileDetails: true,
+          },
+        });
+        assert.deepEqual(enriched.structuredContent?.rows[1]?.declaredFile, {
+          sizeBytes: 345678901,
+          resolution: "1920x1080",
+        });
+        assert.doesNotMatch(
+          JSON.stringify(enriched),
+          /fictional-sonarr-copy|episodeFileId/u,
+        );
         process.stderr.write(
           "The packaged MCP read episodes of the selected native Sonarr series.\n",
         );
       } else {
         const denied = await rpc(token, "tools/call", {
           name: episodeTool,
-          arguments: { source: sonarr, episodeRef: sonarrRef },
+          arguments: {
+            source: sonarr,
+            episodeRef: sonarrRef,
+            includeFileDetails: true,
+          },
         });
         assert.equal(denied.isError, true);
         assert.equal(denied.structuredContent, undefined);

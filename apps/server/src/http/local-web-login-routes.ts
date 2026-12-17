@@ -2476,6 +2476,7 @@ export function createLocalWebLoginRoutes(
             z.strictObject({
               draftId: demoDraftId,
               seriesId: z.int().positive().max(2147483647),
+              includeFileDetails: z.boolean().optional(),
               selection: z.string().regex(/^\d{13}[.][a-f0-9]{64}$/u),
             }),
           ),
@@ -2522,6 +2523,9 @@ export function createLocalWebLoginRoutes(
                   selection.seriesId,
                   selection.selection,
                   permission,
+                  ...(selection.includeFileDetails === true
+                    ? ([true] as const)
+                    : ([] as const)),
                 );
           if (response.destroyed) return;
           if (!(await stillSignedIn())) return reply(response, 401);

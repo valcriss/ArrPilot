@@ -293,6 +293,7 @@ export function createLocalMcpApprovedCataloguePage(
               ...permission,
               selectionScope: scope,
             },
+            query.data.includeFileDetails,
           );
           if (ref.expiresAt <= clock()) return null;
           if (result.state === "available")

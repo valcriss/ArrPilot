@@ -119,6 +119,28 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
             },
           ];
           break;
+        case basePath + "/api/v3/episode?seriesId=21&includeEpisodeFile=true":
+          if (kind !== "sonarr") return res.writeHead(404, headers).end();
+          payload = [
+            {
+              id: 33,
+              seriesId: 21,
+              seasonNumber: 0,
+              episodeNumber: 1,
+              title: "Bonus fictif",
+              monitored: false,
+              hasFile: true,
+              episodeFileId: 8,
+              episodeFile: {
+                id: 8,
+                seriesId: 21,
+                size: 345_678_901,
+                mediaInfo: { resolution: "1920x1080" },
+                path: "/fixture/private-name",
+              },
+            },
+          ];
+          break;
         case basePath + "/api/v3/qualityprofile":
           if (referenceScenario === "profiles-refused")
             return res.writeHead(403, headers).end();

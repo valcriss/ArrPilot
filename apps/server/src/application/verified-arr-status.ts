@@ -106,7 +106,8 @@ type ArrReadPath =
   | "/api/v3/rootfolder"
   | "/api/v3/series"
   | "/api/v3/movie"
-  | `/api/v3/episode?seriesId=${number}`;
+  | `/api/v3/episode?seriesId=${number}`
+  | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`;
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
@@ -202,7 +203,12 @@ export function createVerifiedArrStatus(options: Options) {
 
 /** One exact numeric series observed through the approved Sonarr source. */
 export function createVerifiedPrivateSonarrEpisodeReader(options: Options) {
-  return async (input: Input, permit: ReadAdmission, seriesId: number) => {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    seriesId: number,
+    includeFileDetails = false,
+  ) => {
     if (
       !permit ||
       input.kind !== "Sonarr" ||
@@ -211,12 +217,15 @@ export function createVerifiedPrivateSonarrEpisodeReader(options: Options) {
       return null;
     const read = createVerifiedRead(
       options,
-      `/api/v3/episode?seriesId=${seriesId}`,
+      includeFileDetails
+        ? `/api/v3/episode?seriesId=${seriesId}&includeEpisodeFile=true`
+        : `/api/v3/episode?seriesId=${seriesId}`,
       (_kind, bytes) => ({
         state: "episodes" as const,
         episodes: projectPrivateSonarrEpisodes(
           seriesId,
           JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+          includeFileDetails,
         ),
       }),
       maxPrivateSonarrEpisodeBytes,

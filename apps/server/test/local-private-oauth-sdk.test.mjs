@@ -426,6 +426,27 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       ],
     });
     assert.equal(s.countReads().received, beforeEpisodeRead + 1);
+    const withFiles = { ...episodeArgs, includeFileDetails: true };
+    assert.equal(
+      (await sdk.callTool({ name: episodeTool, arguments: withFiles })).isError,
+      true,
+    );
+    assert.equal(s.countReads().received, beforeEpisodeRead + 1);
+    const fileDetails = await seriesSdk.callTool({
+      name: episodeTool,
+      arguments: withFiles,
+    });
+    assert.equal(fileDetails.isError ?? false, false);
+    assert.deepEqual(fileDetails.structuredContent.rows[0].declaredFile, {
+      sizeBytes: 345_678_901,
+      resolution: "1920x1080",
+    });
+    assert.doesNotMatch(
+      JSON.stringify(fileDetails),
+      /private-name|episodeFileId/u,
+    );
+    assert.equal(s.countReads().received, beforeEpisodeRead + 2);
+
     assert.equal((await call(sonarr)).isError, true);
     assert.equal(r.countReads().received, radarrReads);
 

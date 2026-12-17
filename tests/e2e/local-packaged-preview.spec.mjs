@@ -205,6 +205,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const episodeCalls = [];
     await page.route("**/instance-drafts/private-episodes", async (route) => {
       episodeCalls.push(route.request().postDataJSON());
+      const withDetails = episodeCalls.at(-1).includeFileDetails === true;
       await route.fulfill({
         json: {
           state: "available",
@@ -244,6 +245,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
               title: "Épisode de recette " + (i + 1),
               monitored: true,
               hasFile: i === 0,
+              ...(withDetails && i === 0
+                ? {
+                    declaredFile: {
+                      sizeBytes: 345678901,
+                      resolution: "1920x1080",
+                    },
+                  }
+                : {}),
               airDate: "2026-01-02",
               airDateUtc: null,
             })),
@@ -654,6 +663,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     expect(episodeCalls).toHaveLength(1);
     expect(await episodeSheet.innerHTML()).not.toContain(episodeSelection);
+    const detailsToggle = episodeSheet.getByRole("checkbox", {
+      name: "Inclure la taille et la résolution déclarées",
+    });
+    await detailsToggle.check();
+    expect(episodeCalls).toHaveLength(1);
+    await episodeButton.click();
+    await episodeSheet
+      .getByRole("combobox", { name: "Saison à consulter" })
+      .selectOption("1");
+    await expect(
+      episodeSheet.getByText(/1920 × 1080.*345\s678\s901 octets/u),
+    ).toBeVisible();
+    expect(episodeCalls).toEqual([
+      { draftId: sonarrId, seriesId: 31, selection: episodeSelection },
+      {
+        draftId: sonarrId,
+        seriesId: 31,
+        selection: episodeSelection,
+        includeFileDetails: true,
+      },
+    ]);
+
     await episodeSheet.locator(":scope > summary").click();
     await expect(
       episodeSheet.getByText("Épisode 21 : Épisode de recette 21"),

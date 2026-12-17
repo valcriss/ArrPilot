@@ -15,6 +15,7 @@ export const privateEpisodePageInput = z.strictObject({
     .string()
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
   episodeRef: privateEpisodeRef,
+  includeFileDetails: z.boolean().optional(),
   season: z.int().min(0).max(2147483647).optional(),
   page: z
     .int()
@@ -28,6 +29,15 @@ const episodeRow = z.strictObject({
   title: z.string().max(160).nullable(),
   monitored: z.boolean().nullable(),
   hasFile: z.boolean().nullable(),
+  declaredFile: z
+    .strictObject({
+      sizeBytes: z.int().positive().nullable(),
+      resolution: z
+        .string()
+        .regex(/^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$/u)
+        .nullable(),
+    })
+    .optional(),
   airDateUtc: z.iso.datetime({ offset: true }).nullable(),
   airDate: z.iso.date().nullable(),
 });

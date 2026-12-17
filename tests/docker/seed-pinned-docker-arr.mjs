@@ -50,6 +50,62 @@ try {
         s.MonitorNewItems, s.TmdbId
       FROM Series s CROSS JOIN n
     `);
+    const episode = database
+      .prepare(
+        "SELECT SeriesId AS seriesId FROM Episodes WHERE TvdbId = 2000000002",
+      )
+      .get();
+    assert.ok(episode?.seriesId > 0);
+    // Declared metadata only; this deliberately creates no file on disk.
+    const fields = {
+      SeriesId: episode.seriesId,
+      SeasonNumber: 1,
+      RelativePath: "fictional-sonarr-copy.mkv",
+      Path: join(path, "fictional-sonarr-copy.mkv"),
+      Quality: JSON.stringify({
+        quality: 3,
+        revision: { version: 1, real: 0 },
+      }),
+      Size: 345678901,
+      DateAdded: "2024-01-03T00:00:00Z",
+      MediaInfo: JSON.stringify({ width: 1920, height: 1080 }),
+      Languages: "[]",
+      IndexerFlags: 0,
+    };
+    const columns = new Set(
+      database
+        .prepare("PRAGMA table_info(EpisodeFiles)")
+        .all()
+        .map(({ name }) => name),
+    );
+    for (const required of [
+      "SeriesId",
+      "RelativePath",
+      "Quality",
+      "Size",
+      "DateAdded",
+      "MediaInfo",
+    ])
+      assert.ok(columns.has(required), "Missing fixture column " + required);
+    const names = Object.keys(fields).filter((name) => columns.has(name));
+    const file = database
+      .prepare(
+        "INSERT INTO EpisodeFiles (" +
+          names.join(", ") +
+          ") VALUES (" +
+          names.map(() => "?").join(", ") +
+          ")",
+      )
+      .run(...names.map((name) => fields[name]));
+    assert.equal(file.changes, 1);
+    assert.equal(
+      database
+        .prepare(
+          "INSERT INTO Episodes (SeriesId, SeasonNumber, EpisodeNumber, Title, Overview, EpisodeFileId, Monitored, AirDate, AirDateUtc, TvdbId, Runtime, UnverifiedSceneNumbering) VALUES (?, 1, 2, 'Le fichier fictif', '', ?, 1, '2024-01-09', '2024-01-09T20:00:00Z', 2000000003, 42, 0)",
+        )
+        .run(episode.seriesId, Number(file.lastInsertRowid)).changes,
+      1,
+    );
   } else {
     database.exec(`
       WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i < 512)

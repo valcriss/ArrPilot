@@ -448,7 +448,7 @@ private_docker_web() (
       for ((step=0; step<repeats; step++)); do
         printf '%s\n' /api/v3/system/status "$endpoint"
         if [[ "$endpoint" == /api/v3/series && "$step" == 0 ]]; then
-          printf '%s\n' "$mcp_episode_path"
+          printf '%s\n' "$mcp_episode_path" "$mcp_episode_path&includeEpisodeFile=true"
         fi
       done | diff -u - "$file"
     }
@@ -483,11 +483,11 @@ private_docker_web() (
   private_client private-docker-approved </dev/null
   IFS= read -r episode_path < "$fixture/sonarr-episode-path"
   [[ "$episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
-  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" | diff -u - "$fixture/sonarr-calls"
   printf '%s\n' /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   touch "$fixture/sonarr-offline"
   private_client private-docker-degraded </dev/null
-  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" /api/v3/system/status | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" /api/v3/system/status | diff -u - "$fixture/sonarr-calls"
   printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   stop_private
   kill "$https_pid"
