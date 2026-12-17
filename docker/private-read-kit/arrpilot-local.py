@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 KIT_FILES = ("docker-compose.yml", "private-read.compose.yaml", ".env.example",
-             "README.md", "REVISION", "arrpilot-local.py")
+             "README.md", "REVISION", "arrpilot-local.py", "arrpilot-mcp-check.py")
 ENV_KEYS = {"ARRPILOT_INSTALL_SERVER_IMAGE", "ARRPILOT_INSTALL_INIT_IMAGE",
             "ARRPILOT_INSTALL_INTERNAL_PORT"}
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}

@@ -1,6 +1,10 @@
 import { startLocalPrivateOAuthRuntime } from "../dist/http/local-private-oauth-runtime.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -21,7 +25,7 @@ import {
 
 const { AbortController, AbortSignal, fetch, URL, URLSearchParams } =
   globalThis;
-const clientId = "local-read-recipe";
+const clientId = "arrpilot-local-test";
 const redirectUri = "http://127.0.0.1:48900/client-callback";
 const scope = "library:read";
 const sonarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
@@ -201,23 +205,92 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     const session = getCookie(loggedIn, "arrpilot-dev-session");
     assert.ok(session);
     const browserCookies = protocol.cookieJar();
-    async function authorize(selection) {
+    async function consent(handle, selection) {
+      const path = "/api/v1/local-mcp/consent/" + handle;
+      assert.equal((await web(path, pendingCookie)).status, 401);
+      const screen = await web(path, session);
+      assert.equal(screen.status, 200);
+      const { csrf, sources } = await screen.json();
+      assert.deepEqual(sources, [sonarr, radarr]);
+      assert.equal((await web(path, session, selection, csrf)).status, 204);
+    }
+    function authorize(selection) {
       return protocol.callIssuerForCode(
         new URL("/auth", issuer),
         issuer,
         resource,
         clientId,
-        async (handle) => {
-          const path = "/api/v1/local-mcp/consent/" + handle;
-          assert.equal((await web(path, pendingCookie)).status, 401);
-          const screen = await web(path, session);
-          assert.equal(screen.status, 200);
-          const { csrf, sources } = await screen.json();
-          assert.deepEqual(sources, [sonarr, radarr]);
-          assert.equal((await web(path, session, selection, csrf)).status, 204);
-        },
+        (handle) => consent(handle, selection),
         browserCookies,
       );
+    }
+    async function bundledClient(requested, selected) {
+      const script = fileURLToPath(
+        new URL(
+          "../../../docker/private-read-kit/arrpilot-mcp-check.py",
+          import.meta.url,
+        ),
+      );
+      const child = spawn(
+        "python3",
+        [
+          script,
+          "--issuer",
+          issuer,
+          "--resource",
+          resource.href,
+          "--source",
+          requested,
+        ],
+        {
+          stdio: ["ignore", "pipe", "pipe"],
+          signal: AbortSignal.timeout(20000),
+        },
+      );
+      const completed = once(child, "close");
+      // Attach a handler immediately; a spawn failure must not become unhandled.
+      void completed.catch(() => undefined);
+      let stdout = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk) => {
+        stdout += chunk;
+      });
+      const lines = createInterface({ input: child.stderr });
+      const lineIterator = lines[Symbol.asyncIterator]();
+      try {
+        const prompt = await lineIterator.next();
+        assert.match(prompt.value ?? "", /Ouvre ce lien/u);
+        const link = await lineIterator.next();
+        const auth = new URL(link.value);
+        assert.equal(auth.origin, issuer);
+        assert.equal(auth.pathname, "/auth");
+        assert.equal(auth.searchParams.get("redirect_uri"), redirectUri);
+        assert.equal(auth.searchParams.get("code_challenge_method"), "S256");
+        const state = auth.searchParams.get("state");
+        assert.ok(state);
+        const callback = await protocol.followConsent(
+          auth,
+          issuer,
+          state,
+          (handle) => consent(handle, selected),
+          protocol.cookieJar(),
+        );
+        const response = await fetch(redirectUri + "?" + callback.toString(), {
+          redirect: "manual",
+          signal: AbortSignal.timeout(5000),
+        });
+        assert.equal(response.status, 200);
+        await response.arrayBuffer();
+        const [exit] = await completed;
+        if (exit === 0) return JSON.parse(stdout);
+        assert.equal(exit, 2);
+        assert.equal(stdout, "");
+        const errorLine = await lineIterator.next();
+        return errorLine.value;
+      } finally {
+        lines.close();
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await completed.catch(() => undefined);
+      }
     }
     const refused = await authorize({ kind: "deny" });
     assert.equal(refused.error, "access_denied");
@@ -286,6 +359,26 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     assert.equal((await call(sonarr)).isError, true);
     assert.ok(s.countReads().received > 0);
     assert.equal(r.countReads().received, radarrReads);
+
+    const initialSonarrReads = s.countReads().received;
+    const initialRadarrReads = r.countReads().received;
+    const packaged = await bundledClient(sonarr, {
+      kind: "approve",
+      sources: [sonarr],
+    });
+    assert.equal(packaged.page, 1);
+    assert.ok(packaged.rows.length > 0);
+    assert.ok(s.countReads().received > initialSonarrReads);
+    assert.equal(r.countReads().received, initialRadarrReads);
+    const refusedByClient = await bundledClient(radarr, {
+      kind: "approve",
+      sources: [sonarr],
+    });
+    assert.match(refusedByClient, /catalogue n.est pas accessible/u);
+    assert.equal(r.countReads().received, initialRadarrReads);
+    const deniedByUser = await bundledClient(radarr, { kind: "deny" });
+    assert.match(deniedByUser, /autorisation n.a pas été accordée/u);
+    assert.equal(r.countReads().received, initialRadarrReads);
 
     const refusedAgain = await authorize({ kind: "deny" });
     assert.equal(refusedAgain.error, "access_denied");

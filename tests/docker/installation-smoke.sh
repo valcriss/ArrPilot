@@ -215,9 +215,14 @@ private_docker_web() (
   fi
   sudo -n ip addr add "$alias" dev lo
   https_pid=""
+  packaged_pid=""
   finish_private() {
     local status=$?
     trap - EXIT
+    if [[ -n "$packaged_pid" ]]; then
+      kill "$packaged_pid" 2>/dev/null || true
+      wait "$packaged_pid" 2>/dev/null || true
+    fi
     docker stop --time 5 "$local_name" >/dev/null 2>&1 || true
     if [[ -n "$https_pid" ]]; then
       kill "$https_pid" 2>/dev/null || true
@@ -317,8 +322,8 @@ private_docker_web() (
     # Run the same extracted kit launcher an operator would use.
     python3 "$here/private-web-terminal.py" --mcp "${launcher[@]}" mcp \
       --key "$host_key" --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem" \
-      --account "$account" --client arrpilot-ci-private \
-      --callback http://127.0.0.1:48900/fixture-return \
+      --account "$account" --client arrpilot-local-test \
+      --callback http://127.0.0.1:48900/client-callback \
       --draft "${draft_list[0]}" --draft "${draft_list[1]}" \
       > "$scratch/private-mcp.out" &
     terminal=$!
@@ -335,15 +340,48 @@ private_docker_web() (
     [[ "$issuer" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]]
     [[ "$resource" =~ ^http://127\.0\.0\.1:[0-9]{1,5}/mcp$ ]]
     test "$(docker inspect --format '{{.Image}}:{{.HostConfig.NetworkMode}}:{{.HostConfig.LogConfig.Type}}:{{.HostConfig.ReadonlyRootfs}}:{{.HostConfig.Privileged}}:{{len .HostConfig.PortBindings}}' "$local_name")" = "$runtime_id:host:none:true:false:0"
+    # The supported operator client runs from the verified ZIP on the host.
+    # The container test only supplies browser consent; Python owns PKCE and MCP.
+    (umask 077; : > "$scratch/packaged-browser.txt")
+    (umask 077; exec python3 "$source_dir/arrpilot-mcp-check.py" \
+      --issuer "$issuer" --resource "$resource" --source "${draft_list[0]}" \
+      > "$scratch/packaged-result.json" 2> "$scratch/packaged-browser.txt") &
+    packaged_pid=$!
+    browser_url=""
+    for ((step=0; step<100; step++)); do
+      browser_url=$(sed -n '2p' "$scratch/packaged-browser.txt")
+      [[ -z "$browser_url" ]] || break
+      kill -0 "$packaged_pid"
+      sleep .1
+    done
+    [[ "$browser_url" == "$issuer/auth?"* ]]
     docker exec -i --workdir /app/apps/server \
       --env "ARRPILOT_SMOKE_PRIVATE_ORIGIN=$origin" \
       --env "ARRPILOT_SMOKE_PRIVATE_ISSUER=$issuer" \
       --env "ARRPILOT_SMOKE_PRIVATE_MCP=$resource" \
+      --env "ARRPILOT_SMOKE_PACKAGED_BROWSER=$browser_url" \
+      --env "ARRPILOT_SMOKE_PACKAGED_SOURCE=${draft_list[0]}" \
       --env ARRPILOT_SMOKE_TERMINAL_OPERATOR=1 \
       --env ARRPILOT_SMOKE_ADMIN_PHASE=private-docker-mcp \
       "$local_name" node --input-type=module < "$here/admin-journey.mjs"
-    printf '%s\n' /api/v3/system/status /api/v3/series | diff -u - "$fixture/sonarr-calls"
+    wait "$packaged_pid"
+    packaged_pid=""
+    test -z "$(ss -H -ltn 'sport = :48900')"
+    node --input-type=module -e '
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
+      assert.deepEqual(Object.keys(result).sort(), ["nextPage", "page", "rows"]);
+      assert.equal(result.page, 1);
+      assert.equal(result.nextPage, 2);
+      assert.equal(result.rows.length, 20);
+      for (const row of result.rows)
+        assert.deepEqual(Object.keys(row).sort(), ["files", "monitored", "title", "year"]);
+    ' "$scratch/packaged-result.json"
+    # The consent fixture emits drafts in the Sonarr, Radarr order.
+    printf '%s\n' /api/v3/system/status /api/v3/series /api/v3/system/status /api/v3/series | diff -u - "$fixture/sonarr-calls"
     printf '%s\n' /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+    echo "The packaged Python client completed the local consent and read one page from the approved native source."
     mv "$fixture/sonarr-calls" "$fixture/sonarr-mcp-calls"
     mv "$fixture/radarr-calls" "$fixture/radarr-mcp-calls"
     stop_private
