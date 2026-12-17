@@ -56,7 +56,10 @@ def verified_revision(root):
 
 def selected_images(root):
     values = {}
-    config = regular_file(root / ".env")
+    try:
+        config = regular_file(root / ".env")
+    except FileNotFoundError:
+        raise Refused("Configuration .env absente : copie .env.example et renseigne les deux images locales.") from None
     for line in config.read_text(encoding="ascii").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -127,25 +130,37 @@ def launch(args, root):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("COMPOSE_", "ARRPILOT_")) and k != "DOCKER_DEFAULT_PLATFORM"}
 
-    def inspect(*cmd):
-        return subprocess.run(
-            ["docker", *cmd], check=True, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, env=env, text=True, timeout=15,
-        ).stdout.strip()
+    def inspect(hint, *cmd):
+        try:
+            return subprocess.run(
+                ["docker", *cmd], check=True, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, env=env, text=True, timeout=15,
+            ).stdout.strip()
+        except FileNotFoundError:
+            raise Refused("Commande docker introuvable : installe le client Docker sur cet hôte Linux.") from None
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            # The daemon may include credentials, paths or endpoint names in its
+            # output. Use only a fixed remedy from the failed stage.
+            raise Refused(hint) from None
 
     endpoint = env.get("DOCKER_HOST")
     context = env.get("DOCKER_CONTEXT")
     if context or not endpoint:
-        endpoint = inspect("context", "inspect", context or inspect("context", "show"),
+        hint = "Contexte Docker illisible : sélectionne un contexte Linux local et vérifie DOCKER_HOST/DOCKER_CONTEXT."
+        endpoint = inspect(hint, "context", "inspect", context or inspect(hint, "context", "show"),
                            "--format", "{{.Endpoints.docker.Host}}")
     if not endpoint.startswith("unix:///"):
         raise Refused("Le contexte Docker doit pointer vers un socket Unix local.")
-    engine = inspect("info", "--format", "{{.OSType}}/{{.Architecture}}")
+    engine = inspect("Moteur Docker inaccessible : vérifie que le moteur local tourne et que ce compte peut utiliser son socket.",
+                     "info", "--format", "{{.OSType}}/{{.Architecture}}")
     if engine not in (f"linux/{platform.machine()}", f"linux/{architecture}"):
         raise Refused("Le moteur Docker ne correspond pas à l’architecture Linux hôte.")
+    inspect("Plugin Docker Compose indisponible : vérifie que docker compose version fonctionne sur cet hôte.",
+            "compose", "version", "--short")
     ids = []
-    for image, role in ((runtime, "server"), (initializer, "initializer")):
+    for image, role, label in ((runtime, "server", "serveur"), (initializer, "initializer", "initialisation")):
         metadata = inspect(
+            f"Image locale ({label}) inaccessible : vérifie la référence dans .env et charge la paire vérifiée du kit.",
             "image", "inspect", "--format",
             '{{.Id}} {{.Os}} {{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.arrpilot.kit.role"}}',
             image,
@@ -153,23 +168,24 @@ def launch(args, root):
         if len(metadata) != 5 or not re.fullmatch(r"sha256:[a-f0-9]{64}", metadata[0]) or (
             metadata[1:] != ["linux", architecture, revision, role]
         ):
-            raise Refused("Les images locales doivent correspondre à la révision, à l’architecture et aux rôles du kit.")
+            raise Refused(f"Image locale ({label}) incompatible : vérifie la révision, l’architecture et le rôle du kit.")
         ids.append(metadata[0])
     if ids[0] == ids[1]:
         raise Refused("Les deux images locales doivent être distinctes.")
 
     project = args.project
     volume = project + "_installation-data"
-    containers = inspect("ps", "-aq" if args.step == "init" else "-q",
+    state_hint = "État du projet Docker illisible : vérifie l’accès aux conteneurs et volumes du moteur local."
+    containers = inspect(state_hint, "ps", "-aq" if args.step == "init" else "-q",
                          "--filter", f"label=com.docker.compose.project={project}")
-    found = inspect("volume", "ls", "--filter", f"name=^{volume}$", "--format", "{{.Name}}")
+    found = inspect(state_hint, "volume", "ls", "--filter", f"name=^{volume}$", "--format", "{{.Name}}")
     if containers:
         raise Refused("Arrête les conteneurs du projet avant de poursuivre.")
     if args.step == "init" and found:
         raise Refused("Ce volume existe déjà : choisis un nouveau nom pour l’initialisation.")
-    if args.step not in ("check", "init"):
+    if found or args.step not in ("check", "init"):
         if found != volume or inspect(
-            "volume", "inspect", "--format",
+            state_hint, "volume", "inspect", "--format",
             '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}} {{json .Options}}',
             volume,
         ) not in (f"local {project} installation-data null", f"local {project} installation-data {{}}"):
@@ -179,9 +195,14 @@ def launch(args, root):
             "--env-file", str(config), "-f", str(root / "docker-compose.yml"),
             "-f", str(root / "private-read.compose.yaml")]
     if args.step == "check":
-        inspect(*base[1:], "--profile", "maintenance", "--profile", "operator",
+        inspect("Configuration Compose refusée : vérifie les fichiers du kit et les valeurs de .env.",
+                *base[1:], "--profile", "maintenance", "--profile", "operator",
                 "--profile", "private-web", "config", "--quiet")
         print("Kit et images locales vérifiés. Aucun service lancé.")
+        if found:
+            print("Volume d’essai existant reconnu : ne relance pas init pour ce projet.")
+        else:
+            print("Aucun volume d’essai : lance init seulement si tu veux créer un nouveau projet.")
         return
     if not sys.stdin.isatty():
         raise Refused("Lance cette étape dans un terminal privé interactif.")

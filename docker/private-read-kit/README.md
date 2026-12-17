@@ -110,10 +110,23 @@ arr token
 arr admin
 ```
 
-Le contrôle vérifie les fichiers du kit, le moteur Linux et les deux
-images déjà chargées, sans démarrer de service. Il ne valide pas les
-sources. L’initialisation refuse un projet qui a déjà un volume ou un
-conteneur.
+Le contrôle vérifie les fichiers du kit, le moteur Linux, le plugin
+Compose et les deux images déjà chargées. Il ne démarre aucun service, ne
+crée aucun volume et ne contacte pas les sources. Exécute `arr check`
+seul avant de poursuivre :
+
+- **Moteur inaccessible** : vérifie que le moteur local tourne et que ton
+  compte peut accéder à son socket Unix. Ne bascule pas sur un démon
+  distant pour contourner ce refus.
+- **Compose indisponible** : vérifie `docker compose version` sur l’hôte.
+- **Image inaccessible ou incompatible** : vérifie dans `.env` le rôle
+  indiqué (serveur ou initialisation) et recharge la paire vérifiée de la
+  même révision et architecture. Le kit ne télécharge rien pour toi.
+- **Volume d’essai existant reconnu** : reprends uniquement ton projet
+  d’essai connu, sans relancer `init`. Si le volume n’est pas reconnu,
+  choisis un autre nom sans supprimer ni adopter le volume existant.
+
+L’initialisation refuse un projet qui a déjà un volume ou un conteneur.
 
 Utilise un terminal privé, sans redirection ni enregistrement. Saisis
 le jeton, l’adresse et le mot de passe aux invites. Prépare ensuite
@@ -292,6 +305,15 @@ For a cross-host transfer, verify the ZIP and image manifest using trusted
 SHA-256 values communicated separately, preflight the local Linux engine,
 then load and verify the image pair before proceeding. See the French
 section above for the exact commands.
+
+Run `arr check` before initialization. It checks the local Unix Docker
+engine, Compose plugin, both verified local image references and the
+project volume without creating a container or volume or contacting
+sources. If it reports a missing image, check the indicated role in
+`.env` and load the verified pair for this revision and architecture.
+If it recognizes an existing trial volume, do not run `init` again; if
+it does not recognize a volume, choose a fresh project name instead of
+deleting or adopting it.
 
 Verify the archive checksums before editing it. Set the exact preloaded
 runtime and initializer image references in `.env`; both image revision
