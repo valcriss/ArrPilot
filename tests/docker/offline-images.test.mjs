@@ -926,3 +926,48 @@ test("does not write the private environment when loaded metadata fails verifica
   );
   await assert.rejects(stat(join(destination, ".env")), { code: "ENOENT" });
 });
+
+test("rechecks an existing private kit before and after resuming a partial load", async (t) => {
+  const root = await setup(t);
+  const target = join(root, "transfer");
+  const destination = join(root, "extracted");
+  const env = join(destination, ".env");
+  const { manifestSha256 } = await exportBundle(
+    target,
+    nativePlatform,
+    server,
+    initializer,
+    nativeFixtureDocker().run,
+  );
+  await mkdir(destination, { mode: 0o700 });
+  await writeFile(join(destination, "REVISION"), revision + "\n");
+  const ids = new Map([[server, a]]);
+  const steps = [];
+  const deps = {
+    resume: true,
+    run: nativeFixtureDocker({ ids }).run,
+    async unpack(_dir, _dest, _revision, _sha, resume) {
+      assert.equal(resume, true);
+      steps.push("verify");
+      await assert.rejects(stat(env), { code: "ENOENT" });
+      if (steps.length === 3) throw new Error("local file changed during load");
+    },
+    async load() {
+      assert.equal(ids.has(initializer), false);
+      steps.push("load");
+      ids.set(initializer, b);
+    },
+  };
+  await assert.rejects(
+    receivePrivateKit(
+      target,
+      manifestSha256,
+      "c".repeat(64),
+      destination,
+      deps,
+    ),
+    /local file changed/u,
+  );
+  assert.deepEqual(steps, ["verify", "load", "verify"]);
+  await assert.rejects(stat(env), { code: "ENOENT" });
+});

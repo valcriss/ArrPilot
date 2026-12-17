@@ -84,6 +84,19 @@ destination existant. Si le chargement échoue, elle ne crée pas le
 `.env` ; le dossier extrait ou des images partielles peuvent rester.
 Ne supprime ou ne remplace rien sans avoir identifié ce qui a été chargé.
 
+Si le ZIP a bien été extrait avant l’interruption, tu peux reprendre
+dans le même dossier avec les mêmes empreintes :
+
+```sh
+node "$outil_images" resume-private-kit "$transfert" \
+  "$sha_manifeste" "$sha_zip" "$dossier_extrait"
+```
+
+La reprise refuse un dossier modifié, un fichier ajouté (y compris un
+`.env`) ou une référence Docker qui pointe vers une autre image. Elle
+ne supprime ni n’écrase les fichiers. Après `private-kit-resumed`,
+le dossier est prêt pour les mêmes étapes que lors d’une réception neuve.
+
 Garde les dossiers de transfert et d’extraction privés ; n’utilise pas
 le même moteur Docker pour un autre import pendant l’opération. Les
 empreintes vérifient le transfert, pas la provenance d’une image

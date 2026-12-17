@@ -177,6 +177,29 @@ python3 "$scratch/received-kit/arrpilot-local.py" --project arrpilot-essai-trans
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
 echo "The isolated receiver prepared the transferred kit environment without copying image tags or starting Docker resources."
+# Model an interrupted load on this disposable receiver only: the
+# exact server image is already present, and the initializer is absent.
+docker image rm "$initializer" >/dev/null
+test "$(docker image inspect --format '{{.Id}}' "$runtime")" = "$runtime_id"
+if docker image inspect "$initializer" >/dev/null 2>&1; then
+  echo "The interrupted-load fixture retained the initializer." >&2
+  exit 1
+fi
+if node "$tool" resume-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/received-kit" >/dev/null 2>&1; then
+  echo "The receiver resumed into a configured directory." >&2
+  exit 1
+fi
+if docker image inspect "$initializer" >/dev/null 2>&1; then
+  echo "A refused resume unexpectedly loaded the missing image." >&2
+  exit 1
+fi
+node "$tool" resume-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/validated-config" > "$scratch/resumed-private.json"
+test "$(node -p 'require(process.argv[1]).status' "$scratch/resumed-private.json")" = private-kit-resumed
+test "$(docker image inspect --format '{{.Id}}' "$initializer")" = "$initializer_id"
+cmp "$scratch/received-kit/.env" "$scratch/validated-config/.env"
+test -z "$(docker container ls --all --quiet)"
+test -z "$(docker volume ls --quiet)"
+echo "The isolated receiver resumed a partial image import without replacing a configured kit."
 receiver_pid=$(sudo -n systemctl show "$unit.service" --property=MainPID --value)
 [[ "$receiver_pid" =~ ^[1-9][0-9]*$ ]]
 host_ns=$(readlink /proc/self/ns/net)
@@ -201,7 +224,7 @@ sudo -n nsenter --net="$receiver_ns" -- \
   env "PATH=$PATH" "HOME=$HOME" "DOCKER_HOST=$DOCKER_HOST" \
   "ARRPILOT_PINNED_NATIVE_ROOT=${ARRPILOT_PINNED_NATIVE_ROOT:-}" \
   bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator \
-    "$bundle/private-read.zip" "$kit_sha" "$scratch/received-kit/.env"
+    "$bundle/private-read.zip" "$kit_sha" "$scratch/validated-config/.env"
 echo "The isolated receiver booted from the producer's verified configuration ZIP and image pair."
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"

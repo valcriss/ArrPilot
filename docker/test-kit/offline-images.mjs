@@ -781,7 +781,13 @@ const kitExtractor = fileURLToPath(
   new URL("../build-private-read-kit.py", import.meta.url),
 );
 
-async function extractPrivateKit(directory, destination, revision, kitSha) {
+async function extractPrivateKit(
+  directory,
+  destination,
+  revision,
+  kitSha,
+  resume = false,
+) {
   try {
     await spawn(
       "python3",
@@ -792,14 +798,16 @@ async function extractPrivateKit(directory, destination, revision, kitSha) {
         revision,
         "--sha256",
         kitSha,
-        "--extract-to",
+        resume ? "--verify-existing" : "--extract-to",
         destination,
       ],
       { timeout: 15_000, maxBuffer: 16_384 },
     );
   } catch {
     fail(
-      "The private ZIP could not be verified and extracted into a new directory",
+      resume
+        ? "The resume directory does not match the verified private ZIP or already contains .env"
+        : "The private ZIP could not be verified and extracted into a new directory",
     );
   }
 }
@@ -828,7 +836,12 @@ export async function receivePrivateKit(
   trustedManifestSha,
   trustedKitSha,
   destination,
-  { run = docker, load = loadVerifiedArchive, unpack = extractPrivateKit } = {},
+  {
+    run = docker,
+    load = loadVerifiedArchive,
+    unpack = extractPrivateKit,
+    resume = false,
+  } = {},
 ) {
   if (typeof trustedKitSha !== "string" || !digest.test(trustedKitSha))
     fail("An independently recorded kit SHA-256 is required");
@@ -847,14 +860,22 @@ export async function receivePrivateKit(
   destination = resolve(destination);
   await withVerifiedArchive(directory, bundle, async (handle, unchanged) => {
     await inspectReceiverImages(bundle, run, false, true);
-    await unpack(directory, destination, bundle.revision, trustedKitSha);
+    await unpack(
+      directory,
+      destination,
+      bundle.revision,
+      trustedKitSha,
+      resume,
+    );
     await unchanged();
     await load(handle);
   });
   await inspectReceiverImages(bundle, run, true, true);
+  if (resume)
+    await unpack(directory, destination, bundle.revision, trustedKitSha, true);
   await writePrivateKitEnvironment(bundle, destination);
   return {
-    status: "private-kit-received",
+    status: resume ? "private-kit-resumed" : "private-kit-received",
     platform: bundle.platform,
     revision: bundle.revision,
   };
@@ -876,6 +897,8 @@ async function main(args) {
     return preparePrivateKitEnvironment(directory, values[0], values[1]);
   if (mode === "receive-private-kit" && directory && values.length === 3)
     return receivePrivateKit(directory, ...values);
+  if (mode === "resume-private-kit" && directory && values.length === 3)
+    return receivePrivateKit(directory, ...values, { resume: true });
   if (mode === "review-first-start" && directory && values.length === 3) {
     const report = await reviewFirstStart(directory, ...values);
     if (report.status === "blocked") process.exitCode = 4;
@@ -893,7 +916,7 @@ async function main(args) {
     return report;
   }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, resume-private-kit <directory> <manifest-sha256> <kit-sha256> <existing-kit>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 
