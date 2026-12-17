@@ -3161,30 +3161,71 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
         result.append(document.createElement("br"), origin);
       }
     }
+    const observedBySource = new Map((exportState?.sources || []).map(({ source, receivedAt }) => [source, receivedAt]));
+    const receivedTime = grouped ? new Intl.DateTimeFormat("fr-FR", {
+      dateStyle: "short", timeStyle: "medium",
+    }) : null;
+    function appendObservation(target, copy) {
+      const row = document.createElement("small");
+      const receivedAt = observedBySource.get(copy.source);
+      if (receivedAt instanceof Date && receivedTime) {
+        const time = document.createElement("time");
+        time.dateTime = receivedAt.toISOString();
+        time.textContent = receivedTime.format(receivedAt);
+        row.append("Lecture reçue le ", time);
+      } else {
+        row.textContent = "Heure de réception non renseignée";
+      }
+      target.append(document.createElement("br"), row);
+      if (copy.kind === "radarr" && reportedFiles(copy) === "reported" &&
+          !(Number.isSafeInteger(copy.reportedFileBytes) && copy.reportedFileBytes > 0)) {
+        const size = document.createElement("small");
+        size.textContent = "Taille non renseignée";
+        target.append(document.createElement("br"), size);
+      }
+    }
     for (const copies of rows.slice(start, end)) {
       const [entry] = copies;
       const result = document.createElement("li");
       const title = document.createElement("span");
       title.textContent = caption(entry);
       result.append(title, document.createElement("br"));
-      if (copies.length === 1) {
-        appendCopy(result, entry);
-      } else {
+      if (copies.length === 1) appendCopy(result, entry);
+      if (grouped || copies.length > 1) {
         const versions = document.createElement("details");
         const summary = document.createElement("summary");
-        summary.textContent = copies.length + " exemplaires";
-        const list = document.createElement("ul");
-        for (const copy of copies) {
-          const item = document.createElement("li");
-          if (caption(copy) !== caption(entry)) {
-            const alias = document.createElement("span");
-            alias.textContent = caption(copy);
-            item.append(alias, document.createElement("br"));
-          }
-          appendCopy(item, copy);
-          list.append(item);
+        summary.textContent = copies.length === 1 ? "Fiche du titre" : copies.length + " exemplaires";
+        summary.setAttribute("aria-label", "Fiche de " + caption(entry) + " · " + summary.textContent);
+        const identity = document.createElement("p");
+        const key = workKeys.get(entry);
+        const n = key === undefined ? 1 : workSizes.get(key);
+        const provider = entry.kind === "sonarr" ? "TVDB" : "TMDB";
+        identity.textContent = key === undefined
+          ? "Identité non confirmée : cet exemplaire n’est pas regroupé."
+          : provider + " " + entry.canonicalId + " · " + copies.length + " sur " + n + " exemplaire(s) de la lecture dans les filtres.";
+        versions.append(summary, identity);
+        if ([...observedBySource.values()].some((value) => value === null)) {
+          const partial = document.createElement("p");
+          partial.textContent = "Lecture partielle : les sources non lues ne sont pas représentées dans cette fiche.";
+          versions.append(partial);
         }
-        versions.append(summary, list);
+        if (copies.length === 1) {
+          appendObservation(versions, entry);
+        } else {
+          const list = document.createElement("ul");
+          for (const copy of copies) {
+            const item = document.createElement("li");
+            if (caption(copy) !== caption(entry)) {
+              const alias = document.createElement("span");
+              alias.textContent = caption(copy);
+              item.append(alias, document.createElement("br"));
+            }
+            appendCopy(item, copy);
+            appendObservation(item, copy);
+            list.append(item);
+          }
+          versions.append(list);
+        }
         result.append(versions);
       }
       results.append(result);

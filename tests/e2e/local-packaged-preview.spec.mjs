@@ -1655,8 +1655,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText("Identités contradictoires (2026)", { exact: true }),
     ).toHaveCount(2);
-    await combined.getByText("2 exemplaires", { exact: true }).click();
+    const seriesSheet = combined.locator(
+      'summary[aria-label^="Fiche de Balises (2026)"]',
+    );
+    await seriesSheet.focus();
+    await seriesSheet.press("Enter");
     const versions = combined.locator("details[open]");
+    await expect(versions.getByText(/TVDB 91 · 2 sur 2/u)).toBeVisible();
+    await expect(versions.locator("time[datetime]")).toHaveCount(2);
     await expect(versions.getByText("Balises, autre nom (2026)")).toBeVisible();
     await expect(versions.getByText(/Sonarr de recette/u)).toBeVisible();
     await expect(versions.getByText(/Autre instance séries/u)).toBeVisible();
@@ -1685,6 +1691,13 @@ test("the private setup saves disabled drafts after two factors and never reveal
       combined.getByText("Titres 1 à 1 sur 1 · Page 1 sur 1."),
     ).toBeVisible();
     await expect(combined.getByText("Balises, autre nom (2026)")).toBeVisible();
+    await combined
+      .locator('summary[aria-label^="Fiche de Balises, autre nom"]')
+      .click();
+    await expect(
+      combined.locator("details[open]").getByText(/TVDB 91 · 1 sur 2/u),
+    ).toBeVisible();
+    await expect(combined.locator("details[open] time")).toHaveCount(1);
     await observedCopies.selectOption("unresolved");
     await expect(
       combined.getByText("Identité absente (2026)", { exact: true }),
@@ -1695,6 +1708,16 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(combined.getByText("Balises, autre nom (2026)")).toHaveCount(
       0,
     );
+    await combined
+      .locator('summary[aria-label^="Fiche de Identités contradictoires"]')
+      .first()
+      .click();
+    await expect(
+      combined.locator("details[open]").getByText(/Identité non confirmée/u),
+    ).toBeVisible();
+    await expect(
+      combined.locator("details[open]").getByText(/TVDB 94/u),
+    ).toHaveCount(0);
     await observedCopies.selectOption("single");
     await expect(
       combined.getByText("Homonyme (2026)", { exact: true }),
@@ -1736,6 +1759,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       comparedFilms.getByText(/2160p déclaré · 5 Gio/),
     ).toBeVisible();
+    await expect(comparedFilms.getByText(/TMDB 99 · 2 sur 2/u)).toBeVisible();
+    await expect(comparedFilms.locator("time[datetime]")).toHaveCount(2);
     const resolution = combined.getByRole("combobox", {
       name: "Résolution du fichier Radarr",
     });
@@ -1818,6 +1843,13 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(new Set(combinedDraftReads.slice(7)).size).toBe(4);
     expect(combinedDraftReads).toHaveLength(11);
     await expect(breakdown.locator("time")).toHaveCount(3);
+    await combined
+      .locator('summary[aria-label^="Fiche de Balises (2026)"]')
+      .click();
+    await expect(
+      combined.locator("details[open]").getByText(/Lecture partielle/u),
+    ).toBeVisible();
+    await expect(combined.locator("details[open] time")).toHaveCount(1);
     const previousFilmTime = breakdown
       .getByRole("listitem")
       .filter({
