@@ -74,7 +74,7 @@ function registerLocalPrivateEpisodePageTool(
     "list_local_sonarr_episodes",
     {
       description:
-        "Read up to 20 episodes of one Sonarr series. Request includeEpisodeRefs in read_local_arr_catalogue_page, then use an episodeRef from that approved source with the same OAuth token. Optionally select season 0 for specials. No disk check or writes; pages do not pin a snapshot.",
+        "Read up to 20 episodes of one Sonarr series. Request includeEpisodeRefs in read_local_arr_catalogue_page, then use an episodeRef from that approved source with the same OAuth token. Optionally select season 0 for specials. Opt into includeFileDetails for the declared size and resolution, with no file paths. No disk check or writes; pages do not pin a snapshot.",
       inputSchema: privateEpisodePageInput,
       outputSchema: privateEpisodePageOutput,
       annotations: {

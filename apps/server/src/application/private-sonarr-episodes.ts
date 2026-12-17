@@ -7,6 +7,25 @@ export const maxPrivateSonarrEpisodeBytes = 1024 * 1024;
 const id = z.int().positive().max(2_147_483_647);
 const number = z.int().min(0).max(2_147_483_647);
 const optionalBoolean = z.boolean().nullable().catch(null);
+const fileMetadata = z
+  .object({
+    id,
+    seriesId: id,
+    size: z.int().positive().nullable().catch(null),
+    mediaInfo: z
+      .object({
+        resolution: z
+          .string()
+          .regex(/^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$/)
+          .nullable()
+          .catch(null),
+      })
+      .nullable()
+      .catch(null),
+  })
+  .nullable()
+  .catch(null);
+
 const episode = z.object({
   id,
   seriesId: id,
@@ -15,6 +34,8 @@ const episode = z.object({
   title: z.string().trim().min(1).max(160).nullable().catch(null),
   monitored: optionalBoolean,
   hasFile: optionalBoolean,
+  episodeFileId: id.nullable().catch(null),
+  episodeFile: fileMetadata,
   airDateUtc: z.iso.datetime({ offset: true }).nullable().catch(null),
   airDate: z.iso.date().nullable().catch(null),
 });
@@ -23,7 +44,11 @@ export function isPrivateSonarrSeriesId(value: unknown): value is number {
   return id.safeParse(value).success;
 }
 
-export function projectPrivateSonarrEpisodes(seriesId: number, raw: unknown) {
+export function projectPrivateSonarrEpisodes(
+  seriesId: number,
+  raw: unknown,
+  includeFileDetails = false,
+) {
   if (
     !isPrivateSonarrSeriesId(seriesId) ||
     !Array.isArray(raw) ||
@@ -53,6 +78,8 @@ export function projectPrivateSonarrEpisodes(seriesId: number, raw: unknown) {
         title,
         monitored,
         hasFile,
+        episodeFileId,
+        episodeFile,
         airDateUtc,
         airDate,
       }) => ({
@@ -63,6 +90,19 @@ export function projectPrivateSonarrEpisodes(seriesId: number, raw: unknown) {
         hasFile,
         airDateUtc,
         airDate,
+        ...(includeFileDetails &&
+        hasFile === true &&
+        episodeFile &&
+        episodeFile.id === episodeFileId &&
+        episodeFile.seriesId === seriesId &&
+        (episodeFile.size !== null || episodeFile.mediaInfo?.resolution != null)
+          ? {
+              declaredFile: {
+                sizeBytes: episodeFile.size,
+                resolution: episodeFile.mediaInfo?.resolution ?? null,
+              },
+            }
+          : {}),
       }),
     );
 }

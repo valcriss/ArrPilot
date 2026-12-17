@@ -83,3 +83,45 @@ test("rejects foreign series, contradictory positions, unbounded and invalid res
     expect(projectPrivateSonarrEpisodes(7, payload)).toBeNull();
   expect(projectPrivateSonarrEpisodes(2_147_483_648, [example])).toBeNull();
 });
+
+test("projects only verified nested file size and dimensions", () => {
+  const file = {
+    id: 501,
+    seriesId: 7,
+    size: 345_678_901,
+    path: "/private/path",
+    relativePath: "real title.mkv",
+    sceneName: "do not return",
+    mediaInfo: { resolution: "1920x1080", subtitles: "do not return" },
+  };
+  const entry = { ...example, episodeFileId: 501, episodeFile: file };
+  expect(projectPrivateSonarrEpisodes(7, [entry])?.[0]).not.toHaveProperty(
+    "declaredFile",
+  );
+  const result = projectPrivateSonarrEpisodes(7, [entry], true)?.[0];
+  expect(result?.declaredFile).toEqual({
+    sizeBytes: 345_678_901,
+    resolution: "1920x1080",
+  });
+  expect(JSON.stringify(result)).not.toMatch(/501|private|mkv|do not return/);
+  for (const bad of [
+    { ...entry, hasFile: false },
+    { ...entry, hasFile: null },
+    { ...entry, episodeFileId: 502 },
+    { ...entry, episodeFile: { ...file, seriesId: 8 } },
+    {
+      ...entry,
+      episodeFile: { ...file, size: 0, mediaInfo: { resolution: "0x0" } },
+    },
+  ])
+    expect(
+      projectPrivateSonarrEpisodes(7, [bad], true)?.[0],
+    ).not.toHaveProperty("declaredFile");
+  expect(
+    projectPrivateSonarrEpisodes(
+      7,
+      [{ ...entry, episodeFile: { ...file, size: -1 } }],
+      true,
+    )?.[0]?.declaredFile,
+  ).toEqual({ sizeBytes: null, resolution: "1920x1080" });
+});

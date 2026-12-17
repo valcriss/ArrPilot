@@ -2934,6 +2934,10 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Lire les saisons et épisodes";
+  const files = document.createElement("input");
+  files.type = "checkbox";
+  const fileLabel = document.createElement("label");
+  fileLabel.append(files, " Inclure la taille et la résolution déclarées");
   button.setAttribute("aria-label", button.textContent + " : " + entry.title +
     (entry.sourceLabel ? " · " + entry.sourceLabel : ""));
   const status = document.createElement("p");
@@ -2949,6 +2953,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     status.textContent = "";
   }
   clearers.add(clear);
+  files.addEventListener("change", clear);
   const disclosure = host.closest("details");
   disclosure?.addEventListener("toggle", () => { if (!disclosure.open) clear(); });
   function expire() {
@@ -3040,6 +3045,16 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
           episode.monitored === true ? "Suivi" : episode.monitored === false ? "Non suivi" : "Suivi inconnu",
           episode.hasFile === true ? "Fichier signalé" : episode.hasFile === false ? "Aucun fichier signalé" : "Information fichier inconnue",
         ].join(" · ");
+        const declared = episode.declaredFile;
+        if (episode.hasFile === true && declared) {
+          const metadata = [
+            typeof declared.resolution === "string" && /^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$/.test(declared.resolution)
+              ? declared.resolution.replace("x", " × ") : "",
+            Number.isSafeInteger(declared.sizeBytes) && declared.sizeBytes > 0
+              ? new Intl.NumberFormat("fr-FR").format(declared.sizeBytes) + " octets" : "",
+          ].filter(Boolean);
+          if (metadata.length) detail.textContent += " · Fichier déclaré : " + metadata.join(", ");
+        }
         item.append(title, document.createElement("br"), detail);
         list.append(item);
       }
@@ -3067,7 +3082,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
       const response = await fetch("${privateArrDraftEpisodesPath}", {
         method: "POST", cache: "no-store", signal: request.signal,
         headers: { "content-type": "application/json", "x-arrpilot-csrf": csrf },
-        body: JSON.stringify({ draftId, seriesId: entry.id, selection }),
+        body: JSON.stringify({ draftId, seriesId: entry.id, selection, ...(files.checked ? { includeFileDetails: true } : {}) }),
       });
       if (!current()) return;
       if (response.status === 401 || response.status === 403) {
@@ -3095,7 +3110,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
       if (operation === request && !button.disabled) clearTimeout(expiry);
     }
   });
-  host.append(document.createElement("br"), button, status, content);
+  host.append(document.createElement("br"), fileLabel, " ", button, status, content);
 }
 function makePrivateCataloguePanel(panelName, pagesName, grouped = false, beforeExport, onSessionUnavailable) {
   const panel = document.createElement("section");

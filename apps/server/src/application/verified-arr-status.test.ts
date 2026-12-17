@@ -124,6 +124,57 @@ test("episode transport uses only the bounded Sonarr GET after admission", async
   expect(f.key.every((octet) => octet === 0)).toBe(true);
 });
 
+test("file details require opt-in and use one exact bounded request", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify([
+      {
+        id: 21,
+        seriesId: 7,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        hasFile: true,
+        episodeFileId: 5,
+        episodeFile: {
+          id: 5,
+          seriesId: 7,
+          size: 345_678_901,
+          mediaInfo: { resolution: "1920x1080" },
+          path: "/fixture/private-video.mkv",
+        },
+      },
+    ]),
+  );
+  const read = createVerifiedPrivateSonarrEpisodeReader(f);
+  const permission = {
+    signal: new AbortController().signal,
+    canContinue: async () => true,
+  };
+  expect(
+    await read(
+      input,
+      { ...permission, canContinue: async () => false },
+      7,
+      true,
+    ),
+  ).toBeNull();
+  expect(f.exchange).not.toHaveBeenCalled();
+  const result = await read(input, permission, 7, true);
+  expect(result?.[0]?.declaredFile).toEqual({
+    sizeBytes: 345_678_901,
+    resolution: "1920x1080",
+  });
+  expect(JSON.stringify(result)).not.toContain("private-video");
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      method: "GET",
+      path: "/arr/api/v3/episode?seriesId=7&includeEpisodeFile=true",
+    }),
+    1024 * 1024,
+    expect.any(AbortSignal),
+  );
+});
+
 test("denied targets do not dial, read credentials or write", async () => {
   const f = fixture();
   const status = createVerifiedArrStatus(f);

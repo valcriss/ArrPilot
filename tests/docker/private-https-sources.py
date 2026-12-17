@@ -177,7 +177,7 @@ def launch(stack, root, kind, address, native_root):
             "year": 0 if index == 20 else 2026,
             "monitored": index == 0,
             **({"hasFile": index == 0} if kind == "radarr" else {}),
-            **({"statistics": {"episodeFileCount": 2 if index == 0 else 0}}
+            **({"statistics": {"episodeFileCount": 1 if index == 0 else 0}}
                if kind == "sonarr" and index in (0, 20) else {}),
         } for index in range(512)],
     }
@@ -192,6 +192,19 @@ def launch(stack, root, kind, address, native_root):
         if not isinstance(series_id, int) or series_id < 1:
             raise ValueError("Invalid fixture series identity.")
         episode_path = "/api/v3/episode?seriesId=" + str(series_id)
+        if native is not None:
+            # Verify the disposable data itself before handing it to the
+            # Web/MCP journeys; never print the raw upstream response.
+            probe = native.request(episode_path + "&includeEpisodeFile=true")
+            if probe is None:
+                raise ValueError("Pinned Sonarr could not return fixture episode-file metadata.")
+            rows = json.loads(probe)
+            selected = next((row for row in rows if row.get("episodeNumber") == 2), {})
+            file = selected.get("episodeFile") or {}
+            media = file.get("mediaInfo") or {}
+            if (selected.get("hasFile") is not True or file.get("size") != 345678901
+                    or media.get("resolution") != "1920x1080"):
+                raise ValueError("Pinned Sonarr returned unexpected fixture episode-file metadata.")
         (root / "sonarr-episode-path").write_text(episode_path + "\n", encoding="ascii")
         payloads[episode_path] = [{
             "id": 900, "seriesId": series_id, "seasonNumber": 1,
@@ -200,6 +213,21 @@ def launch(stack, root, kind, address, native_root):
             "monitored": True, "hasFile": False,
             "episodeFile": {"path": "/synthetic/untrusted-path"},
         }]
+
+        payloads[episode_path].append({
+            "id": 901, "seriesId": series_id, "seasonNumber": 1,
+            "episodeNumber": 2, "title": "Le fichier fictif",
+            "airDate": "2024-01-09", "airDateUtc": "2024-01-09T20:00:00Z",
+            "monitored": True, "hasFile": True, "episodeFileId": 502,
+        })
+        payloads[episode_path + "&includeEpisodeFile=true"] = [
+            payloads[episode_path][0],
+            {**payloads[episode_path][1], "episodeFile": {
+                "id": 502, "seriesId": series_id, "size": 345678901,
+                "path": "/synthetic/fictional-sonarr-copy.mkv",
+                "mediaInfo": {"resolution": "1920x1080"},
+            }},
+        ]
 
     class Source(BaseHTTPRequestHandler):
         def log_message(self, *_):

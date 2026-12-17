@@ -280,6 +280,7 @@ export function createPrivateArrDraftInspection(
     seriesId: number,
     selection: string,
     permission: Permission,
+    includeFileDetails = false,
   ) {
     const scope = permission.selectionScope;
     const match = /^(\d{13})[.]([a-f0-9]{64})$/u.exec(selection);
@@ -326,6 +327,7 @@ export function createPrivateArrDraftInspection(
               fresh() && (await permit.canContinue()) && fresh(),
           },
           seriesId,
+          includeFileDetails,
         );
         if (!fresh()) return { state: "selection-invalid" } as const;
         return episodes === null
