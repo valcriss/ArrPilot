@@ -68,10 +68,8 @@ function createPrivateRead({
   ) => {
     const selected = approval.find(draftId);
     if (selected === null) return { state: "not-approved" } as const;
-    const signal = AbortSignal.any([
-      permission.signal,
-      AbortSignal.timeout(6000),
-    ]);
+    const deadline = AbortSignal.timeout(6000);
+    const signal = AbortSignal.any([permission.signal, deadline]);
     const digest = Buffer.from(selected.keySha256, "hex");
     try {
       const binding = () =>
@@ -84,19 +82,22 @@ function createPrivateRead({
         );
       const snapshot = await binding();
       if (snapshot === null) return { state: "draft-changed" } as const;
+      const stillAuthorized = async () =>
+        !permission.signal.aborted &&
+        (await permission.stillSignedIn()) &&
+        (await binding())?.revision === snapshot.revision &&
+        !permission.signal.aborted;
       const permit = {
         signal,
         async canContinue() {
           return (
-            !signal.aborted &&
-            (await permission.stillSignedIn()) &&
-            (await binding())?.revision === snapshot.revision &&
-            !signal.aborted
+            !signal.aborted && (await stillAuthorized()) && !signal.aborted
           );
         },
       };
-      if (!(await permit.canContinue()))
+      if (!(await stillAuthorized()))
         return { state: "draft-changed" } as const;
+      if (deadline.aborted) return { state: "unavailable" } as const;
       const options = {
         admit: approval.admit,
         connect,
@@ -122,8 +123,11 @@ function createPrivateRead({
         addresses: [selected.address],
       };
       const value = await observe(options, input, permit, snapshot.revision);
-      if (!(await permit.canContinue()))
+      if (!(await stillAuthorized()))
         return { state: "draft-changed" } as const;
+      // A transport budget expiring on an unchanged, authorized draft is
+      // an unavailable read, not a stale approval. Never return late data.
+      if (deadline.aborted) return { state: "unavailable" } as const;
       return value === null
         ? ({ state: "unavailable" } as const)
         : ({ state: "available", value } as const);
@@ -345,7 +349,28 @@ export function createPrivateArrDraftInspection(
     return result.state === "available" ? result.value : result;
   }
 
-  return Object.assign(inspect, { reviewObservations, inspectSonarrEpisodes });
+  async function checkApproval(
+    actor: string,
+    draftId: string,
+    permission: Permission,
+  ) {
+    if (contract !== "private-web") return { state: "not-approved" } as const;
+    const result = await withDraft(
+      actor,
+      draftId,
+      permission,
+      async () => true,
+    );
+    return result.state === "available"
+      ? ({ state: "approval-matched" } as const)
+      : result;
+  }
+
+  return Object.assign(inspect, {
+    checkApproval,
+    reviewObservations,
+    inspectSonarrEpisodes,
+  });
 }
 
 /** Preview-only observations: the same authority, key revision and current

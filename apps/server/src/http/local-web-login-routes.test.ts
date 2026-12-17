@@ -1219,6 +1219,9 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     });
     return { state: "available" as const, episodes: [], seasonCoverage: [] };
   });
+  const approvalCheck = vi.fn(async () => ({
+    state: "approval-matched" as const,
+  }));
   const review = vi.fn(async () => true);
   const inspect = vi.fn(async () => {
     if (revokeOnRead) stillActive = false;
@@ -1258,6 +1261,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       },
       privateSourceSetup: true,
       inspectPrivateDraft: Object.assign(inspect, {
+        checkApproval: approvalCheck,
         reviewObservations: review,
         inspectSonarrEpisodes: episodes,
       }),
@@ -1321,6 +1325,23 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     );
     review.mockResolvedValueOnce(false);
     expect((await exportCheck(selection, authorized)).status).toBe(409);
+    expect(inspect).toHaveBeenCalledTimes(1);
+
+    const checkInput = { draftId, checkApproval: true };
+    expect((await send(checkInput, {})).status).toBe(401);
+    expect((await send(checkInput, { cookie })).status).toBe(403);
+    expect(
+      (await send({ ...checkInput, checkApproval: false }, authorized)).status,
+    ).toBe(400);
+    expect(approvalCheck).not.toHaveBeenCalled();
+    expect(await (await send(checkInput, authorized)).json()).toEqual({
+      state: "approval-matched",
+    });
+    expect(approvalCheck).toHaveBeenCalledExactlyOnceWith(
+      "admin",
+      draftId,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(inspect).toHaveBeenCalledTimes(1);
 
     const episodeInput = {

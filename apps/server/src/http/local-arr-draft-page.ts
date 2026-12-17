@@ -3571,6 +3571,13 @@ function attachPrivateRead(row, item, group) {
   button.type = "button";
   button.textContent = "Lire la source approuvée";
   button.setAttribute("aria-label", "Lire la source approuvée : " + item.name);
+  const check = document.createElement("button");
+  check.type = "button";
+  check.textContent = "Vérifier l’approbation locale";
+  check.setAttribute("aria-label", check.textContent + " : " + item.name);
+  const approvalStatus = document.createElement("p");
+  approvalStatus.setAttribute("role", "status");
+  approvalStatus.textContent = "Approbation non vérifiée. Aucune lecture lancée.";
   const output = document.createElement("p");
   output.setAttribute("role", "status");
   const catalogue = makePrivateCataloguePanel("Titres lus : " + item.name, "Pages des titres lus : " + item.name, false, undefined, () => {
@@ -3579,10 +3586,11 @@ function attachPrivateRead(row, item, group) {
   });
   let busy = false;
   function sync() {
-    button.disabled = busy || (group?.running() ?? false) || (group?.blocked() ?? false);
+    check.disabled = button.disabled = busy || (group?.running() ?? false) || (group?.blocked() ?? false);
   }
   function display(result) {
     if (!row.isConnected || (group?.blocked() && result.state !== "session-unavailable")) return;
+    approvalStatus.textContent = "";
     output.textContent = privateReadMessage(result);
     appendPrivateReadTime(output, result);
     catalogue.show(result.entries || []);
@@ -3628,6 +3636,45 @@ function attachPrivateRead(row, item, group) {
       group?.sync();
     }
   }
+  check.addEventListener("click", async () => {
+    if (check.disabled || !row.isConnected || !csrf) return;
+    busy = true;
+    sync();
+    group?.sync();
+    approvalStatus.textContent = "Vérification locale de l’approbation…";
+    try {
+      const response = await fetch("${privateArrDraftReadPath}", {
+        method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({ draftId: item.id, checkApproval: true }),
+      });
+      if (!row.isConnected || group?.blocked()) return;
+      if (response.status === 401 || response.status === 403) {
+        group?.sessionUnavailable();
+        display({ state: "session-unavailable" });
+        return;
+      }
+      const result = response.ok ? await response.json() : null;
+      if (!row.isConnected || group?.blocked()) return;
+      if (result?.state === "not-approved" || result?.state === "draft-changed") {
+        group?.invalidate();
+        catalogue.clear();
+        output.textContent = "";
+        approvalStatus.textContent = privateReadMessage(result);
+        return;
+      }
+      approvalStatus.textContent = result?.state === "approval-matched"
+        ? "Approbation locale vérifiée. Cette vérification ne contacte pas la source."
+        : "Approbation locale non vérifiée. Réessaie.";
+    } catch {
+      if (row.isConnected && !group?.blocked())
+        approvalStatus.textContent = "Approbation locale non vérifiée. Réessaie.";
+    } finally {
+      busy = false;
+      sync();
+      group?.sync();
+    }
+  });
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     group?.invalidate();
@@ -3636,7 +3683,7 @@ function attachPrivateRead(row, item, group) {
     display(result);
   });
   group?.add(row, item, { read, prepare, display, sync, busy: () => busy });
-  row.append(button, output, catalogue.panel);
+  row.append(check, " ", button, approvalStatus, output, catalogue.panel);
 }
 function makePrivateReadGroup() {
   const section = document.createElement("section");

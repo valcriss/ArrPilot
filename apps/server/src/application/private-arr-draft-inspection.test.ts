@@ -149,6 +149,23 @@ test("reads only the approved disabled draft on the verified peer", async () => 
   expect(radarr.paths.at(-1)).toBe("/private/api/v3/movie");
 });
 
+test("checks local approval without dialing or fetching a source credential", async () => {
+  const f = fixture();
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  expect(
+    await inspect.checkApproval("admin", "unlisted", f.permission),
+  ).toEqual({ state: "not-approved" });
+  expect(f.binding).not.toHaveBeenCalled();
+  expect(await inspect.checkApproval("admin", draftId, f.permission)).toEqual({
+    state: "approval-matched",
+  });
+  f.binding.mockImplementationOnce(async () => null as never);
+  expect(await inspect.checkApproval("admin", draftId, f.permission)).toEqual({
+    state: "draft-changed",
+  });
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.readKey).not.toHaveBeenCalled();
+});
 test("reviews only a fresh matching Web observation without reconnecting to Arr", async () => {
   const f = fixture();
   const inspect = createPrivateArrDraftInspection(f.options, "private-web");
@@ -312,6 +329,41 @@ test("wrong approval, revoked session or changed draft never exposes a catalogue
   });
   expect(f.paths).toEqual(["/private/api/v3/system/status"]);
   expect(f.issued[0]?.every((byte) => byte === 0)).toBe(true);
+});
+
+test("an authorized transport deadline never reports a changed approval or returns late data", async () => {
+  const actualTimeout = AbortSignal.timeout.bind(AbortSignal);
+  for (const change of ["none", "revision", "session", "request"] as const) {
+    const f = fixture();
+    const localDeadline = new AbortController();
+    const request = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) =>
+        ms === 6000 ? localDeadline.signal : actualTimeout(ms),
+      );
+    try {
+      f.onRead.callback = () => {
+        localDeadline.abort();
+        if (change === "revision") f.mutate();
+        if (change === "session")
+          f.permission.stillSignedIn.mockResolvedValue(false);
+        if (change === "request") request.abort();
+      };
+      expect(
+        await f.inspect("admin", draftId, {
+          ...f.permission,
+          signal: request.signal,
+        }),
+      ).toEqual({
+        state: change === "none" ? "unavailable" : "draft-changed",
+      });
+      expect(f.paths).toEqual(["/private/api/v3/system/status"]);
+      expect(f.issued[0]?.every((byte) => byte === 0)).toBe(true);
+    } finally {
+      timeout.mockRestore();
+    }
+  }
 });
 
 const query = { source: draftId, kind: "sonarr" as const };
