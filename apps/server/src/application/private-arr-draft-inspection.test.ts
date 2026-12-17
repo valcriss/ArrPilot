@@ -62,15 +62,26 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
           : path.endsWith("/rootfolder")
             ? [{ id: 6, path: "/test" }]
             : kind === "sonarr"
-              ? [
-                  {
-                    id: 8,
-                    title: externalTitle,
-                    year: 2026,
-                    monitored: true,
-                    tvdbId: 401,
-                  },
-                ]
+              ? path.endsWith("/episode?seriesId=8")
+                ? [
+                    {
+                      id: 91,
+                      seriesId: 8,
+                      seasonNumber: 1,
+                      episodeNumber: 1,
+                      hasFile: true,
+                      path: "/not-for-display",
+                    },
+                  ]
+                : [
+                    {
+                      id: 8,
+                      title: externalTitle,
+                      year: 2026,
+                      monitored: true,
+                      tvdbId: 401,
+                    },
+                  ]
               : [];
       return {
         status: 200,
@@ -176,6 +187,101 @@ test("reviews only a fresh matching Web observation without reconnecting to Arr"
   );
   expect(f.connect).not.toHaveBeenCalled();
   expect(f.readKey).not.toHaveBeenCalled();
+});
+
+test("binds a private episode lookup to the observed Sonarr series, actor, draft revision and lifetime", async () => {
+  const f = fixture();
+  const permission = { ...f.permission, selectionScope: "test-session" };
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  const read = await inspect("admin", draftId, permission);
+  if (read.state !== "available" || !read.episodeSelections)
+    throw Error("missing selection");
+  const selection = read.episodeSelections[8]!;
+  expect(selection).toMatch(/^\d{13}\.[a-f0-9]{64}$/u);
+  f.connect.mockClear();
+  expect(
+    await inspect.inspectSonarrEpisodes(
+      "admin",
+      draftId,
+      9,
+      selection,
+      permission,
+    ),
+  ).toEqual({ state: "selection-invalid" });
+  expect(
+    await inspect.inspectSonarrEpisodes(
+      "other",
+      draftId,
+      8,
+      selection,
+      permission,
+    ),
+  ).toEqual({ state: "selection-invalid" });
+  expect(
+    await inspect.inspectSonarrEpisodes(
+      "admin",
+      draftId,
+      8,
+      read.observation!,
+      permission,
+    ),
+  ).toEqual({ state: "selection-invalid" });
+  expect(
+    await inspect.inspectSonarrEpisodes("admin", draftId, 8, selection, {
+      ...permission,
+      selectionScope: "another-session",
+    }),
+  ).toEqual({ state: "selection-invalid" });
+  const old = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000);
+  try {
+    expect(
+      await inspect.inspectSonarrEpisodes(
+        "admin",
+        draftId,
+        8,
+        selection,
+        permission,
+      ),
+    ).toEqual({ state: "selection-invalid" });
+  } finally {
+    old.mockRestore();
+  }
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(
+    await inspect.inspectSonarrEpisodes(
+      "admin",
+      draftId,
+      8,
+      selection,
+      permission,
+    ),
+  ).toEqual({
+    state: "available",
+    episodes: [
+      {
+        seasonNumber: 1,
+        episodeNumber: 1,
+        title: null,
+        monitored: null,
+        hasFile: true,
+        airDate: null,
+        airDateUtc: null,
+      },
+    ],
+  });
+  expect(f.paths.at(-1)).toBe("/private/api/v3/episode?seriesId=8");
+  expect(f.connect).toHaveBeenCalledTimes(1);
+  f.mutate();
+  expect(
+    await inspect.inspectSonarrEpisodes(
+      "admin",
+      draftId,
+      8,
+      selection,
+      permission,
+    ),
+  ).toEqual({ state: "selection-invalid" });
+  expect(f.connect).toHaveBeenCalledTimes(1);
 });
 
 test("wrong approval, revoked session or changed draft never exposes a catalogue", async () => {

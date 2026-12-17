@@ -8,6 +8,7 @@ import {
 import type { fixtureTitleSearchInput } from "./fixture-title-discovery-preview.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
+import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
   createVerifiedArrFixtureCatalogue,
@@ -16,6 +17,7 @@ import {
   createVerifiedArrFixturePresence,
   createVerifiedArrStatus,
   createVerifiedPrivateCatalogueRows,
+  createVerifiedPrivateSonarrEpisodeReader,
 } from "./verified-arr-status.js";
 
 type Store = Pick<
@@ -28,6 +30,7 @@ type Store = Pick<
 
 type Permission = Readonly<{
   signal: AbortSignal;
+  selectionScope?: string;
   stillSignedIn: () => Promise<boolean>;
 }>;
 
@@ -150,11 +153,35 @@ export function createPrivateArrDraftInspection(
       .digest();
   }
 
+  function signEpisodeSelection(
+    actor: string,
+    draftId: string,
+    revision: string,
+    seriesId: number,
+    scope: string,
+    issued: number,
+  ) {
+    return createHmac("sha256", proofKey)
+      .update(
+        JSON.stringify([
+          "sonarr-episodes-v1",
+          actor,
+          draftId,
+          revision,
+          seriesId,
+          scope,
+          issued,
+        ]),
+      )
+      .digest();
+  }
+
   async function inspect(
     actor: string,
     draftId: string,
     permission: Permission,
   ) {
+    const scope = permission.selectionScope;
     const result = await withDraft(
       actor,
       draftId,
@@ -171,6 +198,27 @@ export function createPrivateArrDraftInspection(
         return {
           version: status.version,
           ...catalogue,
+          ...(contract === "private-web" && catalogue.kind === "sonarr" && scope
+            ? {
+                episodeSelections: Object.fromEntries(
+                  catalogue.library.series
+                    .filter(({ id }) => isPrivateSonarrSeriesId(id))
+                    .map(({ id }) => [
+                      id,
+                      issued +
+                        "." +
+                        signEpisodeSelection(
+                          actor,
+                          draftId,
+                          revision,
+                          id,
+                          scope,
+                          issued,
+                        ).toString("hex"),
+                    ]),
+                ),
+              }
+            : {}),
           ...(contract === "private-web"
             ? {
                 observation:
@@ -225,7 +273,69 @@ export function createPrivateArrDraftInspection(
     }
     return !permission.signal.aborted && (await permission.stillSignedIn());
   }
-  return Object.assign(inspect, { reviewObservations });
+  async function inspectSonarrEpisodes(
+    actor: string,
+    draftId: string,
+    seriesId: number,
+    selection: string,
+    permission: Permission,
+  ) {
+    const scope = permission.selectionScope;
+    const match = /^(\d{13})[.]([a-f0-9]{64})$/u.exec(selection);
+    if (
+      contract !== "private-web" ||
+      !scope ||
+      !isPrivateSonarrSeriesId(seriesId) ||
+      !match
+    )
+      return { state: "selection-invalid" } as const;
+    const issued = Number(match[1]);
+    const fresh = () => {
+      const age = Date.now() - issued;
+      return age >= 0 && age < proofLifetimeMs;
+    };
+    if (!fresh()) return { state: "selection-invalid" } as const;
+    const supplied = Buffer.from(match[2]!, "hex");
+    const result = await withDraft(
+      actor,
+      draftId,
+      permission,
+      async (read, input, permit, revision) => {
+        if (
+          input.kind !== "Sonarr" ||
+          !fresh() ||
+          !timingSafeEqual(
+            supplied,
+            signEpisodeSelection(
+              actor,
+              draftId,
+              revision,
+              seriesId,
+              scope,
+              issued,
+            ),
+          )
+        )
+          return { state: "selection-invalid" } as const;
+        const episodes = await createVerifiedPrivateSonarrEpisodeReader(read)(
+          input,
+          {
+            signal: permit.signal,
+            canContinue: async () =>
+              fresh() && (await permit.canContinue()) && fresh(),
+          },
+          seriesId,
+        );
+        if (!fresh()) return { state: "selection-invalid" } as const;
+        return episodes === null
+          ? null
+          : ({ state: "available", episodes } as const);
+      },
+    );
+    return result.state === "available" ? result.value : result;
+  }
+
+  return Object.assign(inspect, { reviewObservations, inspectSonarrEpisodes });
 }
 
 /** Preview-only observations: the same authority, key revision and current

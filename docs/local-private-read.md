@@ -357,6 +357,14 @@ Une identité contradictoire reste non confirmée, une taille non fournie reste
 inconnue, et une lecture partielle est signalée. Ouvrir la fiche ne déclenche
 aucun appel supplémentaire vers Sonarr ou Radarr.
 
+Sur un exemplaire Sonarr, « Lire les saisons et épisodes » consulte uniquement
+la série choisie. L’ouverture de la fiche ne lance pas cette lecture. La liste
+distingue les épisodes spéciaux, les saisons et les états de fichier signalés,
+avec 20 épisodes par page. Les dates absentes restent inconnues. Le bouton
+repose sur une lecture de catalogue encore valide dans cette session. Une
+source refusée ou indisponible ne donne pas une liste vide. Ce parcours ne
+change ni le suivi ni les fichiers, et n’est pas disponible via MCP.
+
 Le bilan de la lecture filtrée couvre toutes les pages. Il distingue les titres
 uniques identifiés, les identités non confirmées et les exemplaires correspondant
 aux filtres. Les états « avec fichier signalé », « aucun fichier signalé » et

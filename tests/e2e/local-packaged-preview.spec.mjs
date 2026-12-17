@@ -201,6 +201,36 @@ test("the private setup saves disabled drafts after two factors and never reveal
       },
     );
     let groupRead = false;
+    const episodeSelection = "1797339815012." + "b".repeat(64);
+    const episodeCalls = [];
+    await page.route("**/instance-drafts/private-episodes", async (route) => {
+      episodeCalls.push(route.request().postDataJSON());
+      await route.fulfill({
+        json: {
+          state: "available",
+          episodes: [
+            {
+              seasonNumber: 0,
+              episodeNumber: 1,
+              title: "Bonus de recette",
+              monitored: false,
+              hasFile: null,
+              airDate: null,
+              airDateUtc: null,
+            },
+            ...Array.from({ length: 21 }, (_, i) => ({
+              seasonNumber: 1,
+              episodeNumber: i + 1,
+              title: "Épisode de recette " + (i + 1),
+              monitored: true,
+              hasFile: i === 0,
+              airDate: "2026-01-02",
+              airDateUtc: null,
+            })),
+          ],
+        },
+      });
+    });
     let groupMode = "partial";
     const groupDrafts = [];
     let sonarrId;
@@ -246,9 +276,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
                     state: "available",
                     kind: "sonarr",
                     observation: mockObservation,
+                    episodeSelections: { 31: episodeSelection },
                     library: {
                       series: [
                         {
+                          id: 31,
                           title: "Film du lot",
                           canonicalId: 31,
                           year: 2026,
@@ -553,6 +585,42 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await searchCombined.fill("film du lot");
     await expect(combined.getByText("Film du lot (2026)")).toHaveCount(2);
+    const episodeButton = combined.locator(
+      'button[aria-label^="Lire les saisons et épisodes : Film du lot"]',
+    );
+    const episodeSheet = episodeButton.locator("xpath=ancestor::details[1]");
+    await episodeSheet.locator("summary").click();
+    expect(episodeCalls).toHaveLength(0);
+    await episodeButton.click();
+    await expect(
+      episodeSheet.getByText("Épisode 1 : Bonus de recette"),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /Date de diffusion inconnue · Non suivi · Information fichier inconnue/u,
+      ),
+    ).toBeVisible();
+    expect(episodeCalls).toEqual([
+      { draftId: sonarrId, seriesId: 31, selection: episodeSelection },
+    ]);
+    await episodeSheet
+      .getByRole("combobox", { name: "Saison à consulter" })
+      .selectOption("1");
+    await expect(
+      episodeSheet.getByText(/Épisodes 1 à 20 sur 21/u),
+    ).toBeVisible();
+    await episodeSheet
+      .getByRole("button", { name: "Épisodes suivants" })
+      .click();
+    await expect(
+      episodeSheet.getByText("Épisode 21 : Épisode de recette 21"),
+    ).toBeVisible();
+    expect(episodeCalls).toHaveLength(1);
+    expect(await episodeSheet.innerHTML()).not.toContain(episodeSelection);
+    await episodeSheet.locator("summary").click();
+    await expect(
+      episodeSheet.getByText("Épisode 21 : Épisode de recette 21"),
+    ).toHaveCount(0);
     const typeFilter = combined.getByRole("combobox", {
       name: "Type de titre",
     });
