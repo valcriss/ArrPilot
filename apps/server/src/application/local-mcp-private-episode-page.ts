@@ -1,3 +1,8 @@
+import {
+  previewPrivateSonarrSeasons,
+  privateSonarrSeasonChoice,
+  privateSonarrSeasonPreview,
+} from "./private-sonarr-season-preview.js";
 import { z } from "zod";
 import {
   privateSonarrSeasonCoverage,
@@ -16,6 +21,7 @@ export const privateEpisodePageInput = z.strictObject({
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
   episodeRef: privateEpisodeRef,
   includeFileDetails: z.boolean().optional(),
+  seasonChoice: privateSonarrSeasonChoice.optional(),
   season: z.int().min(0).max(2147483647).optional(),
   page: z
     .int()
@@ -50,6 +56,7 @@ export const privateEpisodePageOutput = z.discriminatedUnion("state", [
     seasonCoverage: z
       .array(privateSonarrSeasonCoverage)
       .max(maxPrivateSonarrEpisodes),
+    seasonPreview: privateSonarrSeasonPreview.optional(),
     page: z.int().positive(),
     totalMatches: z.int().min(0).max(maxPrivateSonarrEpisodes),
     nextPage: z.int().positive().nullable(),
@@ -75,6 +82,14 @@ export function projectPrivateEpisodePage(
     season: input.season ?? null,
     seasons,
     seasonCoverage: [...seasonCoverage],
+    ...(input.seasonChoice === undefined
+      ? {}
+      : {
+          seasonPreview: previewPrivateSonarrSeasons(
+            seasonCoverage,
+            input.seasonChoice,
+          ),
+        }),
     page: input.page,
     totalMatches: matches.length,
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,

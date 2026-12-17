@@ -209,6 +209,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
       await route.fulfill({
         json: {
           state: "available",
+          ...(episodeCalls.at(-1).seasonChoice
+            ? {
+                seasonPreview: {
+                  state: "observed",
+                  rows: [{ seasonNumber: 1, total: 21, reported: 1 }],
+                },
+              }
+            : {}),
           seasonCoverage: [
             {
               seasonNumber: 0,
@@ -723,6 +731,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
         includeFileDetails: true,
       },
     ]);
+
+    await episodeSheet
+      .getByText("Prévisualiser les saisons", { exact: true })
+      .click();
+    await episodeSheet
+      .getByRole("combobox", { name: "Périmètre" })
+      .selectOption("latest");
+    await episodeSheet
+      .getByRole("spinbutton", { name: "Nombre de saisons" })
+      .fill("1");
+    await episodeSheet.getByRole("button", { name: "Voir l’aperçu" }).click();
+    await expect(
+      episodeSheet.getByText("Saison 1 : 1/21 avec fichier signalé", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(episodeCalls.at(-1)).toEqual({
+      draftId: sonarrId,
+      seriesId: 31,
+      selection: episodeSelection,
+      seasonChoice: { mode: "latest", count: 1, includeSpecials: false },
+    });
 
     await episodeSheet.locator(":scope > summary").click();
     await expect(

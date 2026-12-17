@@ -3008,6 +3008,82 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     }
     coverage.hidden = !coverageList.childElementCount;
     coverage.append(coverageSummary, coverageNote, coverageList);
+    const preview = document.createElement("details");
+    const previewTitle = document.createElement("summary");
+    previewTitle.textContent = "Prévisualiser les saisons";
+    const mode = document.createElement("select");
+    mode.add(new Option("Toutes les saisons observées", "all-observed"));
+    mode.add(new Option("Dernières saisons observées", "latest"));
+    mode.add(new Option("Choisir les saisons", "exact"));
+    const modeLabel = document.createElement("label");
+    modeLabel.append("Périmètre ", mode);
+    const count = document.createElement("input");
+    count.type = "number";
+    count.min = "1";
+    count.max = "20";
+    count.step = "1";
+    count.value = "2";
+    const countLabel = document.createElement("label");
+    countLabel.append(" Nombre de saisons ", count);
+    const specials = document.createElement("input");
+    specials.type = "checkbox";
+    const specialsLabel = document.createElement("label");
+    specialsLabel.append(specials, " Inclure les épisodes spéciaux");
+    const exact = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = "Saisons à retenir";
+    exact.append(legend);
+    const choices = [];
+    for (const season of seasons.keys()) {
+      const field = document.createElement("input");
+      field.type = "checkbox";
+      field.value = String(season);
+      const item = document.createElement("label");
+      item.append(field, season === 0 ? " Épisodes spéciaux" : " Saison " + season);
+      choices.push(field);
+      exact.append(item, " ");
+    }
+    const previewButton = document.createElement("button");
+    previewButton.type = "button";
+    previewButton.textContent = "Voir l’aperçu";
+    const previewOutput = document.createElement("p");
+    previewOutput.setAttribute("role", "status");
+    function resetPreview() {
+      countLabel.hidden = mode.value !== "latest";
+      specialsLabel.hidden = mode.value === "exact" || !seasons.has(0);
+      exact.hidden = mode.value !== "exact";
+      previewOutput.textContent = "";
+    }
+    preview.addEventListener("change", resetPreview);
+    resetPreview();
+    previewButton.addEventListener("click", async () => {
+      if (previewButton.disabled || operation === null) return;
+      const selectedSeasons = choices.filter((field) => field.checked).map((field) => Number(field.value));
+      if (mode.value === "exact" && (selectedSeasons.length < 1 || selectedSeasons.length > 20)) {
+        previewOutput.textContent = "Choisis entre 1 et 20 saisons.";
+        return;
+      }
+      if (mode.value === "latest" && (!count.value || !count.checkValidity())) {
+        previewOutput.textContent = "Indique un nombre entier de 1 à 20.";
+        return;
+      }
+      const choice = mode.value === "exact"
+        ? { mode: "exact", seasons: selectedSeasons }
+        : mode.value === "latest"
+          ? { mode: "latest", count: count.valueAsNumber, includeSpecials: specials.checked }
+          : { mode: "all-observed", includeSpecials: specials.checked };
+      const controls = [mode, count, specials, previewButton, ...choices];
+      for (const control of controls) control.disabled = true;
+      previewOutput.textContent = "Prévisualisation en cours…";
+      try {
+        await read(choice, previewOutput);
+      } finally {
+        for (const control of controls) control.disabled = false;
+      }
+    });
+    const previewNote = document.createElement("p");
+    previewNote.textContent = "Aucun changement dans Sonarr. L’aperçu repose sur les épisodes signalés par cette source.";
+    preview.append(previewTitle, previewNote, modeLabel, countLabel, specialsLabel, exact, previewButton, previewOutput);
     const list = document.createElement("ul");
     const overview = document.createElement("p");
     const nav = document.createElement("nav");
@@ -3066,23 +3142,24 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     previous.addEventListener("click", () => { if (!previous.disabled) { page--; render(); } });
     next.addEventListener("click", () => { if (!next.disabled) { page++; render(); } });
     status.textContent = "Épisodes lus sur cette source, sans vérification des fichiers sur disque.";
-    content.replaceChildren(coverage, label, overview, list, nav);
+    content.replaceChildren(coverage, preview, label, overview, list, nav);
     render();
   }
-  button.addEventListener("click", async () => {
-    if (!button.isConnected || button.disabled || !csrf) return;
+  async function read(choice, previewOutput) {
+    if (!button.isConnected || (!choice && button.disabled) || !csrf) return;
     if (deadline <= performance.now()) return expire();
     const request = new AbortController();
     operation = request;
     button.disabled = true;
+    clearTimeout(expiry);
     expiry = setTimeout(expire, Math.max(0, deadline - performance.now()));
-    status.textContent = "Lecture privée des épisodes…";
+    if (!choice) status.textContent = "Lecture privée des épisodes…";
     const current = () => operation === request && button.isConnected && performance.now() < deadline;
     try {
       const response = await fetch("${privateArrDraftEpisodesPath}", {
         method: "POST", cache: "no-store", signal: request.signal,
         headers: { "content-type": "application/json", "x-arrpilot-csrf": csrf },
-        body: JSON.stringify({ draftId, seriesId: entry.id, selection, ...(files.checked ? { includeFileDetails: true } : {}) }),
+        body: JSON.stringify({ draftId, seriesId: entry.id, selection, ...(!choice && files.checked ? { includeFileDetails: true } : {}), ...(choice ? { seasonChoice: choice } : {}) }),
       });
       if (!current()) return;
       if (response.status === 401 || response.status === 403) {
@@ -3092,24 +3169,49 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
       }
       const result = response.ok ? await response.json() : null;
       if (!current()) return;
+      if (choice && result?.state === "available") {
+        const plan = result.seasonPreview;
+        const seasonName = (number) => number === 0 ? "Épisodes spéciaux" : "Saison " + number;
+        if (plan?.state === "observed" && Array.isArray(plan.rows)) {
+          previewOutput.textContent = plan.rows.length
+            ? plan.rows.map((row) => seasonName(row.seasonNumber) + " : " + row.reported + "/" + row.total + " avec fichier signalé").join(" · ")
+            : "Aucune saison observée dans cette sélection.";
+        } else if (plan?.state === "not-observed" && Array.isArray(plan.seasons)) {
+          previewOutput.textContent = "Sélection non confirmée. Non observées : " + plan.seasons.map(seasonName).join(", ") + ".";
+        } else {
+          previewOutput.textContent = "Aperçu indisponible.";
+        }
+        return;
+      }
       if (result?.state === "available" && Array.isArray(result.episodes) &&
           result.episodes.length <= 1500) {
         show(result.episodes, result.seasonCoverage);
         return;
       }
       if (result?.state === "selection-invalid" || result?.state === "draft-changed" || result?.state === "not-approved") return expire();
+      if (choice) {
+        previewOutput.textContent = response.status === 429
+          ? "Une lecture est déjà en cours. Réessaie dans un instant."
+          : "Aperçu indisponible.";
+        return;
+      }
       status.textContent = response.status === 429
         ? "Une lecture est déjà en cours. Réessaie dans un instant."
         : "Épisodes indisponibles pour cette source.";
       button.disabled = false;
     } catch {
       if (!current()) return;
+      if (choice) {
+        previewOutput.textContent = "Aperçu indisponible.";
+        return;
+      }
       status.textContent = "Épisodes indisponibles pour cette source.";
       button.disabled = false;
     } finally {
       if (operation === request && !button.disabled) clearTimeout(expiry);
     }
-  });
+  }
+  button.addEventListener("click", () => { void read(); });
   host.append(document.createElement("br"), fileLabel, " ", button, status, content);
 }
 function makePrivateCataloguePanel(panelName, pagesName, grouped = false, beforeExport, onSessionUnavailable) {

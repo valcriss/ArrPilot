@@ -1,4 +1,8 @@
 import {
+  previewPrivateSonarrSeasons,
+  privateSonarrSeasonChoice,
+} from "../application/private-sonarr-season-preview.js";
+import {
   isolatedNativeHistoryRequest,
   type IsolatedNativeHistoryResult,
   type IsolatedNativeHistoryRequest,
@@ -2471,7 +2475,7 @@ export function createLocalWebLoginRoutes(
         const input = await readBoundedLocalJson(
           request.rawHeaders,
           request,
-          256,
+          readingEpisodes ? 512 : 256,
           z
             .strictObject({
               draftId: demoDraftId,
@@ -2482,6 +2486,7 @@ export function createLocalWebLoginRoutes(
                 draftId: demoDraftId,
                 seriesId: z.int().positive().max(2147483647),
                 includeFileDetails: z.boolean().optional(),
+                seasonChoice: privateSonarrSeasonChoice.optional(),
                 selection: z.string().regex(/^\d{13}[.][a-f0-9]{64}$/u),
               }),
             ),
@@ -2543,7 +2548,19 @@ export function createLocalWebLoginRoutes(
           if (!(await stillSignedIn())) return reply(response, 401);
           if ((await drafts.list(session.userId)) === null)
             return reply(response, 403);
-          return reply(response, 200, undefined, result);
+          const projected =
+            selection?.seasonChoice !== undefined &&
+            result.state === "available" &&
+            "seasonCoverage" in result
+              ? {
+                  ...result,
+                  seasonPreview: previewPrivateSonarrSeasons(
+                    result.seasonCoverage,
+                    selection.seasonChoice,
+                  ),
+                }
+              : result;
+          return reply(response, 200, undefined, projected);
         } finally {
           if (readingEpisodes) activeEpisodeReaders.delete(session.userId);
           response.off("close", abort);

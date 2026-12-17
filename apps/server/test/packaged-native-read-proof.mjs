@@ -19,7 +19,7 @@ const draftPath = "/api/v1/demo/instance-drafts";
 const apis = { sonarr: "series", radarr: "movie" };
 const fixtureAddress = "192.168.249.17";
 
-async function openRelay(kind, native, cleanup) {
+async function openRelay(kind, native, cleanup, seriesId) {
   const identity = kind + "-native.fixture.invalid";
   const { key, cert, ca } = await makeFixtureCertificate(
     identity,
@@ -27,6 +27,10 @@ async function openRelay(kind, native, cleanup) {
   );
   const hits = [];
   const allowed = new Set(["/api/v3/system/status", "/api/v3/" + apis[kind]]);
+  if (kind === "sonarr") {
+    assert.ok(Number.isSafeInteger(seriesId) && seriesId > 0);
+    allowed.add("/api/v3/episode?seriesId=" + seriesId);
+  }
   const relay = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (incoming, response) => {
@@ -128,7 +132,12 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
     const sources = {};
     for (const kind of Object.keys(apis)) {
       const expected = await natives[kind].populate();
-      const relay = await openRelay(kind, natives[kind], cleanup);
+      const relay = await openRelay(
+        kind,
+        natives[kind],
+        cleanup,
+        expected.series?.[0]?.id,
+      );
       sources[kind] = { ...relay, expected };
     }
 
@@ -314,6 +323,44 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
         "/api/v3/system/status",
         "/api/v3/" + apis[kind],
       ]);
+      if (kind === "sonarr") {
+        const seriesId = expected[0].id;
+        const selection = report.episodeSelections[seriesId];
+        assert.match(selection, /^\d{13}[.][a-f0-9]{64}$/u);
+        const preview = await fetch(draftPath + "/private-episodes", {
+          cookie,
+          csrf: list.csrf,
+          json: {
+            draftId: sources.sonarr.saved.id,
+            seriesId,
+            selection,
+            seasonChoice: { mode: "latest", count: 1 },
+          },
+        });
+        assert.equal(preview.status, 200);
+        const body = await preview.json();
+        assert.equal(body.state, "available");
+        assert.deepEqual(body.seasonPreview, {
+          state: "observed",
+          rows: [
+            {
+              seasonNumber: 1,
+              total: 1,
+              reported: 0,
+              noFileAired: 1,
+              noFileFuture: 0,
+              noFileDateUnknown: 0,
+              unknown: 0,
+            },
+          ],
+        });
+        assert.deepEqual(sources.sonarr.hits.slice(2), [
+          "/api/v3/episode?seriesId=" + seriesId,
+        ]);
+        process.stdout.write(
+          "Packaged private Web previewed the observed season of an isolated native Sonarr series with one read-only episode request.\n",
+        );
+      }
     }
     await sonarr.stop();
     assert.deepEqual(await read("sonarr"), {
