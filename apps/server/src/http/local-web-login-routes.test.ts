@@ -1212,6 +1212,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
   let stillActive = true;
   let stillAdmin = true;
   let revokeOnRead = false;
+  const review = vi.fn(async () => true);
   const inspect = vi.fn(async () => {
     if (revokeOnRead) stillActive = false;
     return {
@@ -1249,7 +1250,9 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         create: async () => null,
       },
       privateSourceSetup: true,
-      inspectPrivateDraft: inspect,
+      inspectPrivateDraft: Object.assign(inspect, {
+        reviewObservations: review,
+      }),
     });
     const drafts = "/api/v1/demo/instance-drafts";
     const path = drafts + "/private-read";
@@ -1287,6 +1290,31 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       draftId,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+    const exportCheck = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-export-check", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    const selection = {
+      sources: [{ draftId, observation: "1797339815012." + "a".repeat(64) }],
+    };
+    expect((await exportCheck(selection, {})).status).toBe(401);
+    expect((await exportCheck(selection, { cookie })).status).toBe(403);
+    expect(
+      (await exportCheck({ ...selection, extra: true }, authorized)).status,
+    ).toBe(400);
+    expect(review).not.toHaveBeenCalled();
+    expect((await exportCheck(selection, authorized)).status).toBe(204);
+    expect(review).toHaveBeenLastCalledWith(
+      "admin",
+      selection.sources,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    review.mockResolvedValueOnce(false);
+    expect((await exportCheck(selection, authorized)).status).toBe(409);
+    expect(inspect).toHaveBeenCalledTimes(1);
+
     revokeOnRead = true;
     expect((await send({ draftId }, authorized)).status).toBe(401);
   } finally {

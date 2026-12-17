@@ -291,6 +291,7 @@ import {
   localArrDraftPagePolicy,
   privateSourceSetupPage,
   privateArrDraftReadPath,
+  privateArrDraftExportCheckPath,
   privateArrDraftAdditionPath,
 } from "./local-arr-draft-page.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
@@ -2385,6 +2386,64 @@ export function createLocalWebLoginRoutes(
           return result === null
             ? reply(response, 404)
             : reply(response, 200, undefined, result);
+        } finally {
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
+        drafts !== undefined &&
+        inspectPrivateDraft &&
+        request.url === privateArrDraftExportCheckPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          768,
+          z.strictObject({
+            sources: z
+              .array(
+                z.strictObject({
+                  draftId: demoDraftId,
+                  observation: z.string().regex(/^\d{13}[.][a-f0-9]{64}$/u),
+                }),
+              )
+              .min(1)
+              .max(4),
+          }),
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            (await resolveSession(token))?.userId === session.userId;
+          const valid = await inspectPrivateDraft.reviewObservations(
+            session.userId,
+            input.value.sources,
+            { signal: stop.signal, stillSignedIn },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          if ((await drafts.list(session.userId)) === null)
+            return reply(response, 403);
+          return valid ? reply(response, 204) : reply(response, 409);
         } finally {
           response.off("close", abort);
         }

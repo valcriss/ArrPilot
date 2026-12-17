@@ -861,6 +861,7 @@ async function privateDockerWeb(stage) {
     } else {
       assert.equal(initial.privateReadAvailable, true);
       assert.equal(initial.items.length, 2);
+      const observed = [];
       for (const kind of ["sonarr", "radarr"]) {
         const draft = initial.items.find((item) => item.kind === kind);
         assert.ok(draft?.state === "draft");
@@ -887,6 +888,8 @@ async function privateDockerWeb(stage) {
         }
         assert.equal(data.state, "available");
         assert.equal(data.kind, kind);
+        assert.match(data.observation, /^\d{13}[.][a-f0-9]{64}$/u);
+        observed.push({ draftId: draft.id, observation: data.observation });
         const entries =
           kind === "sonarr" ? data.library.series : data.library.movies;
         if (process.env.ARRPILOT_SMOKE_PRIVATE_NATIVE === "1") {
@@ -950,6 +953,30 @@ async function privateDockerWeb(stage) {
           }
         }
       }
+      const checkExport = (sources) =>
+        globalThis.fetch(origin + draftPath + "/private-export-check", {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "Content-Type": "application/json",
+            "X-ArrPilot-Csrf": initial.csrf,
+            Cookie: cookie,
+          },
+          body: JSON.stringify({ sources }),
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(6000),
+        });
+      const invalid = observed.map((entry) => ({
+        ...entry,
+        observation:
+          entry.observation.slice(0, -1) +
+          (entry.observation.endsWith("a") ? "b" : "a"),
+      }));
+      await empty(await checkExport(observed), 204);
+      await empty(await checkExport(invalid), 409);
+      process.stdout.write(
+        "The packaged export check revalidated the observed catalogue and rejected an altered proof without reading Arr again.\n",
+      );
     }
     await empty(await get(origin, "/mcp", cookie), 404);
   } finally {

@@ -138,6 +138,46 @@ test("reads only the approved disabled draft on the verified peer", async () => 
   expect(radarr.paths.at(-1)).toBe("/private/api/v3/movie");
 });
 
+test("reviews only a fresh matching Web observation without reconnecting to Arr", async () => {
+  const f = fixture();
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  const read = await inspect("admin", draftId, f.permission);
+  expect(read.state).toBe("available");
+  if (read.state !== "available" || !read.observation)
+    throw Error("missing proof");
+  const rows = [{ draftId, observation: read.observation }];
+  f.connect.mockClear();
+  f.readKey.mockClear();
+  expect(await inspect.reviewObservations("admin", rows, f.permission)).toBe(
+    true,
+  );
+  expect(await inspect.reviewObservations("other", rows, f.permission)).toBe(
+    false,
+  );
+  expect(
+    await inspect.reviewObservations("admin", [...rows, ...rows], f.permission),
+  ).toBe(false);
+  f.permission.stillSignedIn.mockResolvedValue(false);
+  expect(await inspect.reviewObservations("admin", rows, f.permission)).toBe(
+    false,
+  );
+  f.permission.stillSignedIn.mockResolvedValue(true);
+  const old = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000);
+  try {
+    expect(await inspect.reviewObservations("admin", rows, f.permission)).toBe(
+      false,
+    );
+  } finally {
+    old.mockRestore();
+  }
+  f.mutate();
+  expect(await inspect.reviewObservations("admin", rows, f.permission)).toBe(
+    false,
+  );
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.readKey).not.toHaveBeenCalled();
+});
+
 test("wrong approval, revoked session or changed draft never exposes a catalogue", async () => {
   const f = fixture();
   expect(await f.inspect("admin", "not-configured", f.permission)).toEqual({
