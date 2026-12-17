@@ -258,6 +258,7 @@ private_docker_web() (
   (umask 077; "${compose[@]}" run --rm -T --no-deps --pull never \
     --entrypoint cat operator /var/lib/arrpilot/data/.admin-journey/key-fixture > "$host_key")
   test -s "$host_key"
+  python3 "$source_dir/arrpilot-local.py" check-files --key "$host_key"
   sudo -n chown 10001:10001 "$host_key"
   launcher=(python3 "$source_dir/arrpilot-local.py" --project "$project")
   # Exercise the shipped diagnostic with the real local Docker CLI. Use
@@ -349,6 +350,17 @@ private_docker_web() (
   test ! -s "$fixture/sonarr-calls"
   test ! -s "$fixture/radarr-calls"
   echo "The packaged approval preparer matched the two reviewed drafts without echoing or persisting fixture keys."
+  python3 "$source_dir/arrpilot-local.py" check-files \
+    --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem"
+  (umask 077; printf '%s\n' '{"sources":[]}' > "$fixture/invalid-approvals.json")
+  if python3 "$source_dir/arrpilot-local.py" check-files --approvals "$fixture/invalid-approvals.json"; then
+    echo "The packaged check unexpectedly accepted an invalid approval file." >&2
+    exit 1
+  fi
+  test ! -s "$fixture/sonarr-calls"
+  test ! -s "$fixture/radarr-calls"
+  test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
+  echo "The packaged file check accepted the local inputs and rejected malformed approvals before any source contact."
   sudo -n chown 10001:10001 "$fixture/approvals.json"
   if [[ "$native_mode" == 1 ]]; then
     # The unprivileged, pinned fixture still runs on the disposable alias.

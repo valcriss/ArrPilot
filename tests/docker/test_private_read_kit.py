@@ -247,6 +247,56 @@ class PrivateReadLauncher(unittest.TestCase):
             with self.assertRaisesRegex(self.launcher.Refused, "masquer"):
                 self.launcher.read_hidden_key("test")
 
+    def test_check_files_validates_without_printing_secrets_or_using_docker(self):
+        key = "a3" * 32
+        self.key.write_bytes((key + "\r\n").encode())
+        addr = "192.168.10.11"
+        approval = dict(version=1, sources=[dict(
+            draftId="arr-34bc3a32-b283-40a1-88c4-48b2811c9da1",
+            baseUrl="https://sonarr.fixture.invalid:9876/my_path/",
+            address=addr, keySha256="b4" * 32,
+        )])
+        self.approvals.write_text(json.dumps(approval))
+        args = argparse.Namespace(key=str(self.key), approvals=str(self.approvals), ca=None)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.launcher.check_files(args, self.kit)
+        for hidden in (key, addr, "b4" * 32, str(self.key), "sonarr.fixture.invalid"):
+            self.assertNotIn(hidden, output.getvalue())
+        self.assertIn("1 source(s)", output.getvalue())
+        self.process.assert_not_called()
+        self.exec.assert_not_called()
+
+    def test_check_files_rejects_bad_shapes_and_untrusted_file_types(self):
+        args = argparse.Namespace(key=str(self.key), approvals=None, ca=None)
+        self.key.write_text("A" * 64)
+        with self.assertRaisesRegex(self.launcher.Refused, "Clé d’installation : format"):
+            self.launcher.check_files(args, self.kit)
+        self.key.chmod(0o644)
+        with self.assertRaisesRegex(self.launcher.Refused, "mode privé"):
+            self.launcher.check_files(args, self.kit)
+        link = self.work / "unsafe-approval-file"
+        link.symlink_to(self.approvals)
+        with self.assertRaisesRegex(self.launcher.Refused, "lien refusé"):
+            self.launcher.check_files(argparse.Namespace(key=None, approvals=str(link), ca=None), self.kit)
+        link.unlink()
+        os.mkfifo(link)
+        with self.assertRaisesRegex(self.launcher.Refused, "fichier régulier"):
+            self.launcher.check_files(argparse.Namespace(key=None, approvals=str(link), ca=None), self.kit)
+        for bad in (
+            '{"version": 1, "version": 1, "sources": []}',
+            '{"version": true, "sources": []}',
+            '{"version": 1, "sources": [{"draftId": "arr-34bc3a32-b283-40a1-88c4-48b2811c9da1", '
+            '"baseUrl": "https://sonarr.fixture.invalid/", "address": "8.8.8.8", "keySha256": "' + "a" * 64 + '"}]}',
+        ):
+            self.approvals.write_text(bad)
+            with self.assertRaisesRegex(self.launcher.Refused, "Approbations : format"):
+                self.launcher.check_files(argparse.Namespace(key=None, approvals=str(self.approvals), ca=None), self.kit)
+        self.ca.write_text("-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----\n")
+        with self.assertRaisesRegex(self.launcher.Refused, "certificats publics uniquement"):
+            self.launcher.check_files(argparse.Namespace(key=None, approvals=None, ca=str(self.ca)), self.kit)
+        self.process.assert_not_called()
+        self.exec.assert_not_called()
+
     def test_check_is_read_only_and_refuses_changed_kit_or_remote_engine(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.invoke("check")
