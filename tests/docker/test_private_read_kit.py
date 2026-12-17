@@ -89,6 +89,35 @@ class PrivateReadKit(unittest.TestCase):
         self.assertNotEqual(self.extract("kit.zip", "bad-sha", digest="b3" * 32).returncode, 0)
         self.assertFalse((self.work / "bad-sha").exists())
 
+    def test_resume_verifies_exact_private_extract_without_writing(self):
+        self.assertEqual(self.package("kit.zip").returncode, 0)
+        self.assertEqual(self.extract("kit.zip", "received").returncode, 0)
+        destination = self.work / "received"
+        digest = hashlib.sha256((self.work / "kit.zip").read_bytes()).hexdigest()
+        def verify(path):
+            return subprocess.run(
+                [sys.executable, str(BUILDER), "kit.zip", "--revision", REVISION,
+                 "--sha256", digest, "--verify-existing", path],
+                cwd=self.work, capture_output=True, timeout=5,
+            )
+        self.assertEqual(verify("received").returncode, 0)
+        self.assertFalse((destination / ".env").exists())
+        (destination / ".env").write_text("keep")
+        self.assertNotEqual(verify("received").returncode, 0)
+        self.assertEqual((destination / ".env").read_text(), "keep")
+        (destination / ".env").unlink()
+        (self.work / "symlink").symlink_to(destination)
+        self.assertNotEqual(verify("symlink").returncode, 0)
+        readme = destination / "README.md"
+        original = readme.read_bytes()
+        readme.write_bytes(b"X" + original[1:])
+        self.assertNotEqual(verify("received").returncode, 0)
+        self.assertEqual(readme.read_bytes(), b"X" + original[1:])
+        readme.unlink()
+        (self.work / "same-readme").write_bytes(original)
+        readme.symlink_to(self.work / "same-readme")
+        self.assertNotEqual(verify("received").returncode, 0)
+
     def test_refuses_unexpected_entries_and_internal_checksum_mismatch(self):
         self.assertEqual(self.package("kit.zip").returncode, 0)
         with ZipFile(self.work / "kit.zip") as zipped:

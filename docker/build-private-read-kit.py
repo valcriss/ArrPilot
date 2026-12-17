@@ -50,7 +50,7 @@ def build(revision):
     return buffer.getvalue()
 
 
-def unpack_verified(archive_path, destination, revision, expected_sha):
+def unpack_verified(archive_path, destination, revision, expected_sha, verify_existing=False):
     if re.fullmatch(r"[a-f0-9]{40}", revision) is None:
         raise ValueError("A trusted full image revision is required.")
     if re.fullmatch(r"[a-f0-9]{64}", expected_sha) is None:
@@ -82,6 +82,22 @@ def unpack_verified(archive_path, destination, revision, expected_sha):
     ).encode("ascii")
     if files["SHA256SUMS"] != checksums:
         raise ValueError("The kit contents do not match their checksums.")
+    if verify_existing:
+        directory = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(directory).st_mode & 0o077 or set(os.listdir(directory)) != names:
+                raise ValueError("Resume requires an unchanged private kit without .env.")
+            for name, expected in files.items():
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                with os.fdopen(fd, "rb") as source:
+                    meta = os.fstat(source.fileno())
+                    if (not S_ISREG(meta.st_mode) or meta.st_nlink != 1
+                        or meta.st_size != len(expected)
+                        or source.read(len(expected) + 1) != expected):
+                        raise ValueError("An existing kit file differs from the verified ZIP.")
+        finally:
+            os.close(directory)
+        return
     # Write only the fixed filenames and the exact bytes that were verified.
     destination.mkdir(mode=0o700)
     for name in sorted(files):
@@ -92,14 +108,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--revision", required=True)
-    parser.add_argument("--extract-to", type=Path)
+    dest = parser.add_mutually_exclusive_group()
+    dest.add_argument("--extract-to", type=Path)
+    dest.add_argument("--verify-existing", type=Path)
     parser.add_argument("--sha256")
     args = parser.parse_args()
-    if (args.extract_to is None) != (args.sha256 is None):
-        parser.error("--extract-to and --sha256 must be used together.")
+    destination = args.extract_to or args.verify_existing
+    if (destination is None) != (args.sha256 is None):
+        parser.error("Provide --sha256 with --extract-to or --verify-existing.")
     try:
-        if args.extract_to is not None:
-            unpack_verified(args.archive, args.extract_to, args.revision, args.sha256)
+        if destination is not None:
+            unpack_verified(args.archive, destination, args.revision, args.sha256,
+                            verify_existing=args.verify_existing is not None)
             return 0
         payload = build(args.revision)
         with args.archive.open("xb") as file:
@@ -107,7 +127,7 @@ def main():
     except ValueError as error:
         parser.error(str(error))
     except (OSError, BadZipFile, RuntimeError):
-        print("Kit unavailable or invalid; the destination must not already exist.", file=sys.stderr)
+        print("Kit unavailable or invalid for the selected operation.", file=sys.stderr)
         return 1
     return 0
 
