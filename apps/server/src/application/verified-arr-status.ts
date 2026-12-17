@@ -283,18 +283,48 @@ const privateCatalogueRow = z.object({
   monitored: z.boolean(),
 });
 
+// Invalid or absent identity evidence must not hide an otherwise readable copy.
+const privateCanonicalId = z
+  .int()
+  .positive()
+  .max(2_147_483_647)
+  .optional()
+  .catch(undefined);
+const privateImdbId = z
+  .string()
+  .regex(/^tt[0-9]{7,12}$/u)
+  .optional()
+  .catch(undefined);
+
 const privateSeriesRow = privateCatalogueRow
   .extend({
+    tvdbId: privateCanonicalId,
+    imdbId: privateImdbId,
     statistics: z
       .object({ episodeFileCount: z.int().min(0).max(2_147_483_647) })
       .optional()
       .catch(undefined),
   })
-  .transform(({ statistics, ...row }) =>
-    statistics === undefined
-      ? row
-      : { ...row, reportedEpisodeFiles: statistics.episodeFileCount },
-  );
+  .transform(({ statistics, tvdbId, imdbId, ...row }) => ({
+    ...row,
+    ...(tvdbId === undefined ? {} : { canonicalId: tvdbId }),
+    ...(imdbId === undefined ? {} : { imdbId }),
+    ...(statistics === undefined
+      ? {}
+      : { reportedEpisodeFiles: statistics.episodeFileCount }),
+  }));
+
+const privateMovieRow = privateCatalogueRow
+  .extend({
+    hasFile: z.boolean(),
+    tmdbId: privateCanonicalId,
+    imdbId: privateImdbId,
+  })
+  .transform(({ tmdbId, imdbId, ...row }) => ({
+    ...row,
+    ...(tmdbId === undefined ? {} : { canonicalId: tmdbId }),
+    ...(imdbId === undefined ? {} : { imdbId }),
+  }));
 
 function readBoundedCatalogue<T extends { id: number }>(
   row: z.ZodType<T>,
@@ -340,10 +370,7 @@ export function createVerifiedArrFixtureCatalogue(
       const input = readRows(bytes);
       const rows =
         contract === "private-web"
-          ? readBoundedCatalogue(
-              privateCatalogueRow.extend({ hasFile: z.boolean() }),
-              input,
-            )
+          ? readBoundedCatalogue(privateMovieRow, input)
           : (readDemoMoviesResult({ movies: input })?.movies ?? null);
       return {
         state: "movies" as const,

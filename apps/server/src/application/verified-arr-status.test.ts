@@ -569,3 +569,44 @@ test("projects only valid reported Sonarr file counts into the private Web catal
     });
   }
 });
+
+test.each(["Sonarr", "Radarr"] as const)(
+  "retains only service-specific identity evidence for a private %s observation",
+  async (kind) => {
+    const field = kind === "Sonarr" ? "tvdbId" : "tmdbId";
+    const other = kind === "Sonarr" ? "tmdbId" : "tvdbId";
+    const rows = [
+      { [field]: 31, imdbId: "tt1234567" },
+      { [field]: 0, imdbId: "not-an-id" },
+      { [field]: "31", imdbId: null },
+      { [field]: 2_147_483_648 },
+      { [other]: 31 },
+    ].map((evidence, index) => ({
+      id: index + 1,
+      title: "Same title",
+      year: 2026,
+      monitored: false,
+      ...(kind === "Radarr" ? { hasFile: true } : {}),
+      ...evidence,
+      path: "/not-for-display",
+    }));
+    const f = fixture();
+    f.reply.body = Buffer.from(JSON.stringify(rows));
+    const result = await createVerifiedArrFixtureCatalogue(f, "private-web")(
+      { ...input, kind },
+      { signal: AbortSignal.timeout(1000), canContinue: async () => true },
+    );
+    const expected = rows.map(({ id, title, year, monitored }, index) => ({
+      id,
+      title,
+      year,
+      monitored,
+      ...(kind === "Radarr" ? { hasFile: true } : {}),
+      ...(index === 0 ? { canonicalId: 31, imdbId: "tt1234567" } : {}),
+    }));
+    expect(result?.library).toEqual(
+      kind === "Sonarr" ? { series: expected } : { movies: expected },
+    );
+    expect(f.exchange).toHaveBeenCalledTimes(1);
+  },
+);

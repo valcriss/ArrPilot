@@ -233,6 +233,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                       series: [
                         {
                           title: "Film du lot",
+                          canonicalId: 31,
                           year: 2026,
                           monitored: false,
                           reportedEpisodeFiles: 3,
@@ -258,6 +259,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                     movies: [
                       {
                         title: "Film du lot",
+                        canonicalId: 31,
                         year: 2026,
                         hasFile: false,
                         monitored: true,
@@ -543,6 +545,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               baseUrl: "https://second.example.invalid/",
             },
           ],
+          privateReadAvailable: true,
           privateAdditionAvailable: true,
           disposableTitleDiscoveryAvailable: true,
           seriesBatchRehearsalAvailable: true,
@@ -1358,6 +1361,112 @@ test("the private setup saves disabled drafts after two factors and never reveal
       }
     });
     await page.reload();
+    const otherSeriesRow = draftRows.filter({
+      hasText: "Autre instance séries",
+    });
+    const combinedDraftReads = [];
+    await page.route("**/instance-drafts/private-read", async (route) => {
+      const { draftId } = route.request().postDataJSON();
+      combinedDraftReads.push(draftId);
+      const alternate = draftId === secondSonarr;
+      const exemplar = {
+        year: 2026,
+        monitored: !alternate,
+        reportedEpisodeFiles: alternate ? 0 : 3,
+      };
+      await route.fulfill({
+        json: {
+          state: "available",
+          kind: "sonarr",
+          library: {
+            series: [
+              {
+                ...exemplar,
+                id: 8,
+                canonicalId: 91,
+                imdbId: "tt1234567",
+                title: alternate ? "Balises, autre nom" : "Balises",
+              },
+              {
+                ...exemplar,
+                id: 9,
+                canonicalId: alternate ? 93 : 92,
+                title: "Homonyme",
+              },
+              {
+                ...exemplar,
+                id: 10,
+                canonicalId: 94,
+                imdbId: alternate ? "tt2345678" : "tt3456789",
+                title: "Identités contradictoires",
+              },
+              { ...exemplar, id: 11, title: "Identité absente" },
+            ],
+          },
+        },
+      });
+    });
+    await seriesRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Sonarr de recette",
+      })
+      .check();
+    await otherSeriesRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Autre instance séries",
+      })
+      .check();
+    await readBoth.click();
+    await expect(
+      combined.getByText(
+        "Titres 1 à 7 sur 7 · Page 1 sur 1. 8 exemplaires correspondants.",
+      ),
+    ).toBeVisible();
+    await expect(
+      combined.getByText("Homonyme (2026)", { exact: true }),
+    ).toHaveCount(2);
+    await expect(
+      combined.getByText("Identité absente (2026)", { exact: true }),
+    ).toHaveCount(2);
+    await expect(
+      combined.getByText("Identités contradictoires (2026)", { exact: true }),
+    ).toHaveCount(2);
+    await combined.getByText("2 exemplaires", { exact: true }).click();
+    const versions = combined.locator("details[open]");
+    await expect(versions.getByText("Balises, autre nom (2026)")).toBeVisible();
+    await expect(versions.getByText(/Sonarr de recette/u)).toBeVisible();
+    await expect(versions.getByText(/Autre instance séries/u)).toBeVisible();
+    await expect(
+      versions.getByText("Suivi · 3 fichiers d’épisodes signalés par Sonarr"),
+    ).toBeVisible();
+    await expect(
+      versions.getByText(
+        "Non suivi · Aucun fichier d’épisode signalé par Sonarr",
+      ),
+    ).toBeVisible();
+    await combined
+      .getByRole("combobox", { name: "Fichiers des titres lus" })
+      .selectOption("none");
+    await expect(combined.getByText("Balises, autre nom (2026)")).toBeVisible();
+    await expect(
+      combined.getByText("2 exemplaires", { exact: true }),
+    ).toHaveCount(0);
+    expect(combinedDraftReads).toHaveLength(2);
+    expect(new Set(combinedDraftReads)).toEqual(
+      new Set([sonarrId, secondSonarr]),
+    );
+    await otherSeriesRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Autre instance séries",
+      })
+      .uncheck();
+    await expect(combined).toHaveCount(0);
+    await seriesRow
+      .getByRole("checkbox", {
+        name: "Sélectionner pour la lecture groupée : Sonarr de recette",
+      })
+      .uncheck();
+    await page.unroute("**/instance-drafts/private-read");
     await seriesRow
       .getByRole("button", { name: "Lire les profils et les dossiers" })
       .click();

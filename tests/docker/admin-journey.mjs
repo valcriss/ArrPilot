@@ -903,6 +903,11 @@ async function privateDockerWeb(stage) {
           assert.ok(first);
           assert.equal(first.year, 2024);
           assert.equal(first.monitored, true);
+          assert.equal(
+            first.canonicalId,
+            kind === "sonarr" ? 2_000_000_001 : 2_000_000_003,
+          );
+          assert.equal("path" in first, false);
           if (kind === "radarr") assert.equal(first.hasFile, false);
           else assert.equal(first.reportedEpisodeFiles, 0);
           const last = entries.find(

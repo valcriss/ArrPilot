@@ -321,6 +321,19 @@ vérifier les points suivants sur **le même** essai :
 Une condition non exécutée reste **non vérifiée**. Ne pas reporter de clé,
 d’adresse de source privée ou de jeton dans le compte rendu.
 
+## Titres communs dans la lecture groupée
+
+Dans la bibliothèque des deux sources sélectionnées, les copies qui partagent
+un identifiant TVDB pour une série, ou TMDB pour un film, forment une seule
+ligne. Déplie « exemplaires » pour voir, pour chaque copie, le nom de la source,
+le suivi et les fichiers qu’elle déclare. Deux homonymes ne sont pas regroupés
+sur le titre. Une identité absente ou contradictoire laisse les copies séparées.
+
+Les filtres portent sur les copies effectivement lues, puis la pagination
+compte les lignes résultantes. Une source indisponible ne fournit ni copie ni
+preuve d’absence ; son état reste visible. Aucun filtre ne relance de requête
+et aucune lecture ne modifie les sources.
+
 ## Recette MCP locale (intégration uniquement)
 
 Le harnais OAuth local peut activer explicitement

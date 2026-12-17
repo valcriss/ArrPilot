@@ -2897,6 +2897,33 @@ function attachApprovalStarter(row, item) {
   section.append(summary, hint, label);
   row.append(section);
 }
+// Keep work identity independent of filters. A hidden copy must not make
+// contradictory evidence suddenly look conclusive.
+function privateWorkKeys(entries) {
+  const imdbByWork = new Map(), worksByImdb = new Map(), conflicts = new Set();
+  const keys = new Map();
+  for (const entry of entries) {
+    if (!Number.isSafeInteger(entry.canonicalId) || entry.canonicalId < 1 ||
+        entry.canonicalId > 2147483647) continue;
+    const key = entry.kind + ":" + entry.canonicalId;
+    keys.set(entry, key);
+    if (typeof entry.imdbId !== "string" || !/^tt[0-9]{7,12}$/.test(entry.imdbId)) continue;
+    const previous = imdbByWork.get(key);
+    if (previous !== undefined && previous !== entry.imdbId) conflicts.add(key);
+    imdbByWork.set(key, entry.imdbId);
+    const reference = entry.kind + ":" + entry.imdbId;
+    const works = worksByImdb.get(reference) || new Set();
+    works.add(key);
+    worksByImdb.set(reference, works);
+  }
+  for (const works of worksByImdb.values()) {
+    if (works.size > 1) for (const key of works) conflicts.add(key);
+  }
+  for (const [entry, key] of keys) {
+    if (conflicts.has(key)) keys.delete(entry);
+  }
+  return keys;
+}
 function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   const panel = document.createElement("section");
   panel.hidden = true;
@@ -2945,6 +2972,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   const pageSize = 20;
   let page = 0;
   let entries = [];
+  let workKeys = new Map();
   function fold(value) {
     return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
   }
@@ -2984,29 +3012,66 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
       (source === "" || entry.source === source) &&
       fold(entry.title).includes(query)
     );
-    const pages = Math.ceil(matches.length / pageSize);
+    const works = new Map();
+    for (const entry of matches) {
+      // Unidentified or contradictory entries stay separate, even when titles match.
+      const key = workKeys.get(entry) || entry;
+      const copies = works.get(key);
+      if (copies === undefined) works.set(key, [entry]);
+      else copies.push(entry);
+    }
+    const rows = [...works.values()];
+    const pages = Math.ceil(rows.length / pageSize);
     const start = page * pageSize;
-    const end = Math.min(start + pageSize, matches.length);
+    const end = Math.min(start + pageSize, rows.length);
     results.replaceChildren();
-    count.textContent = matches.length === 0
+    count.textContent = rows.length === 0
       ? "Aucun titre correspondant dans cette lecture."
-      : "Titres " + (start + 1) + " à " + end + " sur " + matches.length +
-        " · Page " + (page + 1) + " sur " + pages + ".";
+      : "Titres " + (start + 1) + " à " + end + " sur " + rows.length +
+        " · Page " + (page + 1) + " sur " + pages + "." +
+        (rows.length === matches.length ? "" : " " + matches.length + " exemplaires correspondants.");
     nav.hidden = pages < 2;
     previous.disabled = page === 0;
     next.disabled = page + 1 >= pages;
-    for (const entry of matches.slice(start, end)) {
-      const result = document.createElement("li");
-      const title = document.createElement("span");
-      title.textContent = entry.year === 0 ? entry.title : entry.title + " (" + entry.year + ")";
+    function caption(entry) {
+      return entry.year === 0 ? entry.title : entry.title + " (" + entry.year + ")";
+    }
+    function appendCopy(result, entry) {
       const detail = document.createElement("small");
-      const monitoring = { monitored: "Suivi", unmonitored: "Non suivi", unknown: "Suivi non renseigné" };
-      detail.textContent = monitoring[reportedMonitoring(entry)] + " · " + fileText(entry);
-      result.append(title, document.createElement("br"), detail);
+      const labels = { monitored: "Suivi", unmonitored: "Non suivi", unknown: "Suivi non renseigné" };
+      detail.textContent = labels[reportedMonitoring(entry)] + " · " + fileText(entry);
+      result.append(detail);
       if (grouped) {
         const origin = document.createElement("small");
         origin.textContent = (entry.kind === "sonarr" ? "Série" : "Film") + " · " + entry.sourceLabel;
         result.append(document.createElement("br"), origin);
+      }
+    }
+    for (const copies of rows.slice(start, end)) {
+      const [entry] = copies;
+      const result = document.createElement("li");
+      const title = document.createElement("span");
+      title.textContent = caption(entry);
+      result.append(title, document.createElement("br"));
+      if (copies.length === 1) {
+        appendCopy(result, entry);
+      } else {
+        const versions = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = copies.length + " exemplaires";
+        const list = document.createElement("ul");
+        for (const copy of copies) {
+          const item = document.createElement("li");
+          if (caption(copy) !== caption(entry)) {
+            const alias = document.createElement("span");
+            alias.textContent = caption(copy);
+            item.append(alias, document.createElement("br"));
+          }
+          appendCopy(item, copy);
+          list.append(item);
+        }
+        versions.append(summary, list);
+        result.append(versions);
       }
       results.append(result);
     }
@@ -3024,6 +3089,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   next.addEventListener("click", () => { if (!next.disabled) { page++; renderEntries(); } });
   function show(nextEntries, sources = []) {
     entries = nextEntries;
+    workKeys = grouped ? privateWorkKeys(entries) : new Map();
     page = 0;
     filter.value = monitoringFilter.value = filesFilter.value = "";
     sourceFilter.replaceChildren(new Option("Toutes les sources lues", ""));

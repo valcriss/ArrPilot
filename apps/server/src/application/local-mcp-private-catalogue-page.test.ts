@@ -5,13 +5,15 @@ import {
 } from "./local-mcp-private-catalogue-page.js";
 
 const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
-test("sorts and filters one bounded catalogue without exposing native identifiers or paths", () => {
+test("sorts and filters one bounded catalogue without exposing native or canonical identifiers or paths", () => {
   const film = {
     title: "L’Île",
     year: 2026,
     monitored: true,
     hasFile: true,
     path: "/private",
+    canonicalId: 31,
+    imdbId: "tt1234567",
   };
   const catalogue = {
     kind: "radarr" as const,
