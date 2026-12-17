@@ -64,7 +64,7 @@ Exécute ces commandes dans l’ordre et arrête au premier échec :
   python3 "$outil_zip" "$transfert/private-read.zip" --revision "$revision" \
     --sha256 "$sha_zip" --extract-to "$nouveau_dossier"
   docker image load --input "$transfert/images.tar"
-  node "$outil_images" verify-loaded "$transfert" "$sha_manifeste"
+  node "$outil_images" ready-private-kit "$transfert" "$sha_manifeste" "$nouveau_dossier"
 )
 ```
 
@@ -72,12 +72,13 @@ Exécute ces commandes dans l’ordre et arrête au premier échec :
 `outil_zip` = `docker/build-private-read-kit.py`. Le premier contrôle
 vérifie l’archive, l’architecture et l’absence de conflit sur les noms
 d’images avant import ; le dernier contrôle confirme les identifiants,
-les rôles et la révision après import. Garde le dossier de transfert
-privé et sans écrivain concurrent jusqu’à la fin. Le ZIP vérifié est
-extrait dans un nouveau dossier, sans écrasement. Ouvre ce dossier pour
-la suite, avec les références `server.ref` et `initializer.ref` du
-manifeste vérifié. Les empreintes vérifient le transfert, pas la
-provenance d’une image provenant d’une source inconnue.
+les rôles et la révision après import. Il compare aussi cette révision
+à celle du dossier extrait et y crée le `.env` privé, sans écraser un
+fichier existant ni démarrer de conteneur. Garde les dossiers de transfert
+et d’extraction privés et sans écrivain concurrent jusqu’à la fin. Les
+empreintes vérifient le transfert, pas la provenance d’une image inconnue.
+Ouvre le dossier extrait pour la suite : les références sont déjà dans
+`.env`, inutile de les recopier.
 
 ## Démarrer sur un volume neuf
 
@@ -89,8 +90,8 @@ cat REVISION
 cp -n .env.example .env
 ```
 
-Dans `.env`, indique les références exactes des deux images locales, sans
-secret. Vérifie que le label `org.opencontainers.image.revision` de chacune
+Si tu n’as pas utilisé `ready-private-kit`, indique dans `.env` les
+références exactes des deux images locales, sans secret. Vérifie que le label `org.opencontainers.image.revision` de chacune
 correspond à `REVISION`. Un label n’est pas une signature d’image : utilise
 uniquement une paire d’images provenant d’une source de confiance.
 
