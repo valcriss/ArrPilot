@@ -164,7 +164,6 @@ approbation active : seule la connexion à l’interface privée puis la
 lecture de chaque source le confirment. Si un fichier n’est pas lisible
 par ton compte hôte, ne change pas ses permissions pour ce diagnostic.
 
-
 Utilise un terminal privé, sans redirection ni enregistrement. Saisis
 le jeton, l’adresse et le mot de passe aux invites. Prépare ensuite
 `/chemin/prive/installation.key`, hors de ce dossier : 32 octets aléatoires
