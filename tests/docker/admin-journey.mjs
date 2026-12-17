@@ -910,6 +910,19 @@ async function privateDockerWeb(stage) {
           assert.equal("path" in first, false);
           if (kind === "radarr") assert.equal(first.hasFile, false);
           else assert.equal(first.reportedEpisodeFiles, 0);
+          if (kind === "radarr") {
+            const present = entries.find(
+              ({ title }) => title === "Film fictif 2",
+            );
+            assert.ok(present?.hasFile);
+            assert.equal(present.reportedResolution, 2160);
+            assert.equal(present.reportedFileBytes, 5368709120);
+            assert.equal("movieFile" in present, false);
+            assert.equal("path" in present, false);
+            process.stdout.write(
+              "The packaged private Web kept declared native Radarr 2160p and size, without the file path.\n",
+            );
+          }
           const last = entries.find(
             ({ title }) =>
               title ===

@@ -314,17 +314,47 @@ const privateSeriesRow = privateCatalogueRow
       : { reportedEpisodeFiles: statistics.episodeFileCount }),
   }));
 
+const privateFileSize = z.int().positive().optional().catch(undefined);
+const privateFileQuality = z
+  .object({
+    quality: z.object({ resolution: z.literal([480, 576, 720, 1080, 2160]) }),
+  })
+  .optional()
+  .catch(undefined);
+const privateMovieFile = z
+  .object({
+    id: z.int().positive(),
+    movieId: z.int().positive(),
+    size: privateFileSize,
+    quality: privateFileQuality,
+  })
+  .optional()
+  .catch(undefined);
+
 const privateMovieRow = privateCatalogueRow
   .extend({
     hasFile: z.boolean(),
     tmdbId: privateCanonicalId,
     imdbId: privateImdbId,
+    movieFileId: privateCanonicalId,
+    movieFile: privateMovieFile,
   })
-  .transform(({ tmdbId, imdbId, ...row }) => ({
-    ...row,
-    ...(tmdbId === undefined ? {} : { canonicalId: tmdbId }),
-    ...(imdbId === undefined ? {} : { imdbId }),
-  }));
+  .transform(({ tmdbId, imdbId, movieFileId, movieFile, ...row }) => {
+    const file =
+      row.hasFile &&
+      movieFile?.id === movieFileId &&
+      movieFile?.movieId === row.id
+        ? movieFile
+        : undefined;
+    const resolution = file?.quality?.quality.resolution;
+    return {
+      ...row,
+      ...(tmdbId === undefined ? {} : { canonicalId: tmdbId }),
+      ...(imdbId === undefined ? {} : { imdbId }),
+      ...(resolution === undefined ? {} : { reportedResolution: resolution }),
+      ...(file?.size === undefined ? {} : { reportedFileBytes: file.size }),
+    };
+  });
 
 function readBoundedCatalogue<T extends { id: number }>(
   row: z.ZodType<T>,

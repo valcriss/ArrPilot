@@ -73,6 +73,60 @@ try {
       FROM Movies m CROSS JOIN MovieMetadata e
       WHERE e.TmdbId >= 2000002002
     `);
+    // Make one disposable Radarr row report a real native MovieFile model.
+    // No video file is created; this validates declared metadata only.
+    const film = database
+      .prepare(
+        "SELECT Movies.Id AS id FROM Movies JOIN MovieMetadata ON MovieMetadata.Id = Movies.MovieMetadataId WHERE TmdbId = 2000002002",
+      )
+      .get();
+    assert.ok(film?.id > 0);
+    const allowed = {
+      MovieId: film.id,
+      Path: join(path, "fictional-copy.mkv"),
+      RelativePath: "fictional-copy.mkv",
+      Quality: JSON.stringify({
+        quality: 19,
+        revision: { version: 1, real: 0 },
+      }),
+      Size: 5368709120,
+      DateAdded: "2024-01-03T00:00:00Z",
+      Languages: "[]",
+      IndexerFlags: 0,
+    };
+    const columns = new Set(
+      database
+        .prepare("PRAGMA table_info(MovieFiles)")
+        .all()
+        .map(({ name }) => name),
+    );
+    for (const required of [
+      "MovieId",
+      "RelativePath",
+      "Quality",
+      "Size",
+      "DateAdded",
+    ])
+      assert.ok(columns.has(required));
+    const names = Object.keys(allowed).filter((name) => columns.has(name));
+    const file = database
+      .prepare(
+        "INSERT INTO MovieFiles (" +
+          names.join(", ") +
+          ") VALUES (" +
+          names.map(() => "?").join(", ") +
+          ")",
+      )
+      .run(...names.map((name) => allowed[name]));
+    assert.equal(file.changes, 1);
+    assert.equal(
+      database
+        .prepare(
+          "UPDATE Movies SET MovieFileId = ? WHERE Id = ? AND MovieFileId = 0",
+        )
+        .run(Number(file.lastInsertRowid), film.id).changes,
+      1,
+    );
   }
   database.exec("COMMIT");
 } finally {
