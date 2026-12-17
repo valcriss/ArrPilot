@@ -2472,14 +2472,19 @@ export function createLocalWebLoginRoutes(
           request.rawHeaders,
           request,
           256,
-          z.strictObject({ draftId: demoDraftId }).or(
-            z.strictObject({
+          z
+            .strictObject({
               draftId: demoDraftId,
-              seriesId: z.int().positive().max(2147483647),
-              includeFileDetails: z.boolean().optional(),
-              selection: z.string().regex(/^\d{13}[.][a-f0-9]{64}$/u),
-            }),
-          ),
+              checkApproval: z.literal(true).optional(),
+            })
+            .or(
+              z.strictObject({
+                draftId: demoDraftId,
+                seriesId: z.int().positive().max(2147483647),
+                includeFileDetails: z.boolean().optional(),
+                selection: z.string().regex(/^\d{13}[.][a-f0-9]{64}$/u),
+              }),
+            ),
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         const selection = "seriesId" in input.value ? input.value : null;
@@ -2512,11 +2517,18 @@ export function createLocalWebLoginRoutes(
           };
           const result =
             selection === null
-              ? await inspectPrivateDraft(
-                  session.userId,
-                  input.value.draftId,
-                  permission,
-                )
+              ? "checkApproval" in input.value &&
+                input.value.checkApproval === true
+                ? await inspectPrivateDraft.checkApproval(
+                    session.userId,
+                    input.value.draftId,
+                    permission,
+                  )
+                : await inspectPrivateDraft(
+                    session.userId,
+                    input.value.draftId,
+                    permission,
+                  )
               : await inspectPrivateDraft.inspectSonarrEpisodes(
                   session.userId,
                   selection.draftId,

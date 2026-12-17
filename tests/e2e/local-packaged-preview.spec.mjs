@@ -263,11 +263,21 @@ test("the private setup saves disabled drafts after two factors and never reveal
     let groupMode = "partial";
     const groupDrafts = [];
     let sonarrId;
+    const checks = [];
     await page.route("**/instance-drafts/private-read", async (route) => {
-      calls++;
       expect(route.request().method()).toBe("POST");
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
-      const { draftId } = route.request().postDataJSON();
+      const { draftId, checkApproval } = route.request().postDataJSON();
+      if (checkApproval === true) {
+        checks.push(draftId);
+        await route.fulfill({
+          json: {
+            state: checks.length === 1 ? "not-approved" : "approval-matched",
+          },
+        });
+        return;
+      }
+      calls++;
       if (groupRead) {
         groupDrafts.push(draftId);
         if (groupMode === "session" && draftId === sonarrId) {
@@ -389,6 +399,24 @@ test("the private setup saves disabled drafts after two factors and never reveal
       name: "Lire la source approuvée : Sonarr de recette",
     });
     await expect(readSource).toBeVisible();
+    expect(calls).toBe(0);
+    const check = seriesRow.getByRole("button", {
+      name: "Vérifier l’approbation locale : Sonarr de recette",
+    });
+    await check.click();
+    await expect(
+      seriesRow.getByText(
+        "Aucune approbation locale ne correspond à ce brouillon.",
+      ),
+    ).toBeVisible();
+    await check.click();
+    await expect(
+      seriesRow.getByText(
+        "Approbation locale vérifiée. Cette vérification ne contacte pas la source.",
+      ),
+    ).toBeVisible();
+    expect(checks).toHaveLength(2);
+    expect(checks[0]).toBe(checks[1]);
     expect(calls).toBe(0);
     await readSource.click();
     const titlesRead = seriesRow.getByRole("region", {

@@ -862,24 +862,35 @@ async function privateDockerWeb(stage) {
       assert.equal(initial.privateReadAvailable, true);
       assert.equal(initial.items.length, 2);
       const observed = [];
+      const readDraft = (body) =>
+        globalThis.fetch(origin + draftPath + "/private-read", {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "Content-Type": "application/json",
+            "X-ArrPilot-Csrf": initial.csrf,
+            Cookie: cookie,
+          },
+          body: JSON.stringify(body),
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(6000),
+        });
+      const missing = await readDraft({
+        draftId: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+        checkApproval: true,
+      });
+      assert.equal(missing.status, 200);
+      assert.deepEqual(await missing.json(), { state: "not-approved" });
       for (const kind of ["sonarr", "radarr"]) {
         const draft = initial.items.find((item) => item.kind === kind);
         assert.ok(draft?.state === "draft");
-        const response = await globalThis.fetch(
-          origin + draftPath + "/private-read",
-          {
-            method: "POST",
-            headers: {
-              Origin: origin,
-              "Content-Type": "application/json",
-              "X-ArrPilot-Csrf": initial.csrf,
-              Cookie: cookie,
-            },
-            body: JSON.stringify({ draftId: draft.id }),
-            redirect: "error",
-            signal: globalThis.AbortSignal.timeout(6000),
-          },
-        );
+        const checked = await readDraft({
+          draftId: draft.id,
+          checkApproval: true,
+        });
+        assert.equal(checked.status, 200);
+        assert.deepEqual(await checked.json(), { state: "approval-matched" });
+        const response = await readDraft({ draftId: draft.id });
         assert.equal(response.status, 200);
         const data = await response.json();
         if (kind === "sonarr" && stage === "degraded") {
