@@ -153,23 +153,27 @@ if node "$tool" ready-private-kit "$bundle" "$sha" "$scratch/validated-config" >
   exit 1
 fi
 test ! -e "$scratch/validated-config/.env"
-docker image load --input "$bundle/images.tar"
-node "$tool" verify-loaded "$bundle" "$sha" > "$scratch/loaded.json"
+wrong_prefix=0
+[[ "${kit_sha:0:1}" != 0 ]] || wrong_prefix=1
+if node "$tool" receive-private-kit "$bundle" "$sha" "$wrong_prefix${kit_sha:1}" "$scratch/wrong-digest-kit" >/dev/null 2>&1; then
+  echo "The combined receiver imported an archive despite a mismatched ZIP digest." >&2
+  exit 1
+fi
+test ! -e "$scratch/wrong-digest-kit"
+test -z "$(docker image ls --all --quiet)"
+node "$tool" receive-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/received-kit" > "$scratch/ready-private.json"
 node -e '
   const assert = require("node:assert/strict");
-  const [manifest, loaded] = process.argv.slice(1).map(path => require(path));
-  assert.deepEqual(loaded, {
-    status: "loaded-images-verified",
+  const [manifest, received] = process.argv.slice(1).map(path => require(path));
+  assert.deepEqual(received, {
+    status: "private-kit-received",
     platform: manifest.platform,
     revision: manifest.revision,
-    server: manifest.server,
-    initializer: manifest.initializer,
   });
-' "$scratch/manifest.json" "$scratch/loaded.json"
+' "$scratch/manifest.json" "$scratch/ready-private.json"
 echo "The native CI receiver loaded the verified private image pair from the transfer directory, with no image references or identities present before import."
-node "$tool" ready-private-kit "$bundle" "$sha" "$scratch/validated-config" > "$scratch/ready-private.json"
-test "$(stat -c '%a' "$scratch/validated-config/.env")" = 600
-python3 "$scratch/validated-config/arrpilot-local.py" --project arrpilot-essai-transfer-check check
+test "$(stat -c '%a' "$scratch/received-kit/.env")" = 600
+python3 "$scratch/received-kit/arrpilot-local.py" --project arrpilot-essai-transfer-check check
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
 echo "The isolated receiver prepared the transferred kit environment without copying image tags or starting Docker resources."
@@ -197,7 +201,7 @@ sudo -n nsenter --net="$receiver_ns" -- \
   env "PATH=$PATH" "HOME=$HOME" "DOCKER_HOST=$DOCKER_HOST" \
   "ARRPILOT_PINNED_NATIVE_ROOT=${ARRPILOT_PINNED_NATIVE_ROOT:-}" \
   bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator \
-    "$bundle/private-read.zip" "$kit_sha" "$scratch/validated-config/.env"
+    "$bundle/private-read.zip" "$kit_sha" "$scratch/received-kit/.env"
 echo "The isolated receiver booted from the producer's verified configuration ZIP and image pair."
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"

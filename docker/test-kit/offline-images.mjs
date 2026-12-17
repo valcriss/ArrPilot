@@ -1,11 +1,11 @@
 import { Buffer } from "node:buffer";
-import { execFile } from "node:child_process";
+import { execFile, spawn as startProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const archiveName = "images.tar";
@@ -63,22 +63,23 @@ async function safeFile(file, max, read) {
       !sameFile(listed, before)
     )
       fail("Invalid or oversized bundle file");
-    const result = await read(handle, before.size);
-    if (
-      !sameFile(before, await handle.stat({ bigint: true })) ||
-      !sameFile(before, await lstat(file, { bigint: true }))
-    )
-      fail("Bundle file changed during verification");
+    const unchanged = async () => {
+      if (
+        !sameFile(before, await handle.stat({ bigint: true })) ||
+        !sameFile(before, await lstat(file, { bigint: true }))
+      )
+        fail("Bundle file changed during verification");
+    };
+    const result = await read(handle, before.size, unchanged);
+    await unchanged();
     return result;
   } finally {
     await handle?.close();
   }
 }
 
-async function fingerprint(file, expectedBytes) {
+async function fingerprint(file) {
   return safeFile(file, limit, async (handle, size) => {
-    if (expectedBytes && size.toString() !== expectedBytes)
-      fail("Image archive integrity check failed");
     const hash = createHash("sha256");
     for await (const chunk of handle.createReadStream({ autoClose: false }))
       hash.update(chunk);
@@ -111,7 +112,7 @@ function validManifest(m) {
   );
 }
 
-export async function verifyBundle(directory, trustedManifestSha) {
+async function readVerifiedManifest(directory, trustedManifestSha) {
   if (
     typeof trustedManifestSha !== "string" ||
     !digest.test(trustedManifestSha)
@@ -131,16 +132,35 @@ export async function verifyBundle(directory, trustedManifestSha) {
     fail("Malformed manifest");
   }
   if (!validManifest(manifest)) fail("Unsupported or invalid manifest");
-  const actual = await fingerprint(
-    join(directory, archiveName),
-    manifest.archive.bytes,
-  );
-  if (
-    actual.bytes !== manifest.archive.bytes ||
-    actual.sha256 !== manifest.archive.sha256
-  )
-    fail("Image archive integrity check failed");
   return manifest;
+}
+
+async function withVerifiedArchive(directory, manifest, operation = () => {}) {
+  return safeFile(
+    join(directory, archiveName),
+    limit,
+    async (handle, size, unchanged) => {
+      if (size.toString() !== manifest.archive.bytes)
+        fail("Image archive integrity check failed");
+      const hash = createHash("sha256");
+      // Positioned reads keep the descriptor at byte zero for Docker's stdin.
+      for await (const chunk of handle.createReadStream({
+        start: 0,
+        autoClose: false,
+      }))
+        hash.update(chunk);
+      if (hash.digest("hex") !== manifest.archive.sha256)
+        fail("Image archive integrity check failed");
+      await unchanged();
+      return operation(handle, unchanged);
+    },
+  );
+}
+
+export async function verifyBundle(directory, trustedManifestSha) {
+  const bundle = await readVerifiedManifest(directory, trustedManifestSha);
+  await withVerifiedArchive(directory, bundle);
+  return bundle;
 }
 
 async function docker(args) {
@@ -149,7 +169,7 @@ async function docker(args) {
   ).stdout.trim();
 }
 
-async function requireLocalDocker(run) {
+async function requireLocalDocker(run, linuxOnly = false) {
   let context = process.env.DOCKER_CONTEXT;
   if (!context && !process.env.DOCKER_HOST)
     context = await run(["context", "show"]);
@@ -165,8 +185,8 @@ async function requireLocalDocker(run) {
       context,
     ]);
   }
-  if (!/^(?:unix:\/\/\/|npipe:\/\/\/)/u.test(host ?? ""))
-    fail("A local Docker daemon is required");
+  const local = linuxOnly ? /^unix:\/\/\//u : /^(?:unix:\/\/\/|npipe:\/\/\/)/u;
+  if (!local.test(host ?? "")) fail("A local Docker daemon is required");
 }
 
 async function inspectImage(run, ref, optional = false) {
@@ -286,7 +306,16 @@ async function inspectReceiver(
   requireLoaded,
 ) {
   const bundle = await verifyBundle(directory, trustedManifestSha);
-  await requireLocalDocker(run);
+  return inspectReceiverImages(bundle, run, requireLoaded);
+}
+
+async function inspectReceiverImages(
+  bundle,
+  run,
+  requireLoaded,
+  linuxOnly = false,
+) {
+  await requireLocalDocker(run, linuxOnly);
   const daemon = await run([
     "info",
     "--format",
@@ -711,6 +740,10 @@ export async function preparePrivateKitEnvironment(
     run,
     true,
   );
+  return writePrivateKitEnvironment(bundle, destination);
+}
+
+async function writePrivateKitEnvironment(bundle, destination) {
   if (bundle.format !== bundleV2)
     fail("A revision-bound private image bundle is required");
   if (!(await lstat(destination)).isDirectory())
@@ -744,6 +777,89 @@ export async function preparePrivateKitEnvironment(
   };
 }
 
+const kitExtractor = fileURLToPath(
+  new URL("../build-private-read-kit.py", import.meta.url),
+);
+
+async function extractPrivateKit(directory, destination, revision, kitSha) {
+  try {
+    await spawn(
+      "python3",
+      [
+        kitExtractor,
+        join(directory, "private-read.zip"),
+        "--revision",
+        revision,
+        "--sha256",
+        kitSha,
+        "--extract-to",
+        destination,
+      ],
+      { timeout: 15_000, maxBuffer: 16_384 },
+    );
+  } catch {
+    fail(
+      "The private ZIP could not be verified and extracted into a new directory",
+    );
+  }
+}
+
+function loadVerifiedArchive(handle) {
+  return new Promise((resolveLoad, rejectLoad) => {
+    const child = startProcess("docker", ["image", "load", "--quiet"], {
+      stdio: [handle.fd, "ignore", "ignore"],
+      timeout: 240_000,
+      killSignal: "SIGKILL",
+    });
+    const refused = () =>
+      rejectLoad(
+        new BundleError(
+          "Docker could not load the verified archive; local image state may have changed",
+        ),
+      );
+    child.once("error", refused);
+    child.once("close", (code) => (code === 0 ? resolveLoad() : refused()));
+  });
+}
+
+/** Explicit local import only. Never starts a service or publishes an image. */
+export async function receivePrivateKit(
+  directory,
+  trustedManifestSha,
+  trustedKitSha,
+  destination,
+  { run = docker, load = loadVerifiedArchive, unpack = extractPrivateKit } = {},
+) {
+  if (typeof trustedKitSha !== "string" || !digest.test(trustedKitSha))
+    fail("An independently recorded kit SHA-256 is required");
+  const bundle = await readVerifiedManifest(directory, trustedManifestSha);
+  const nativePlatform = new Map([
+    ["x64", "linux/amd64"],
+    ["arm64", "linux/arm64"],
+  ]).get(process.arch);
+  if (process.platform !== "linux" || nativePlatform !== bundle.platform)
+    fail("Use a native Linux host matching the private image bundle");
+  if (bundle.format !== bundleV2)
+    fail("A revision-bound private image bundle is required");
+  // Resolve CLI paths before passing them to the extractor. Its mkdir
+  // refuses an existing target; neither the target nor tags are deleted.
+  directory = resolve(directory);
+  destination = resolve(destination);
+  await withVerifiedArchive(directory, bundle, async (handle, unchanged) => {
+    await inspectReceiverImages(bundle, run, false, true);
+    await unpack(directory, destination, bundle.revision, trustedKitSha);
+    await unchanged();
+    await load(handle);
+  });
+  await inspectReceiverImages(bundle, run, true, true);
+  await writePrivateKitEnvironment(bundle, destination);
+  return {
+    status: "private-kit-received",
+    platform: bundle.platform,
+    revision: bundle.revision,
+  };
+}
+
 async function main(args) {
   const [mode, directory, ...values] = args;
   if (mode === "export" && directory && values.length === 3)
@@ -758,6 +874,8 @@ async function main(args) {
     return prepareKitEnvironment(directory, values[0], values[1]);
   if (mode === "ready-private-kit" && directory && values.length === 2)
     return preparePrivateKitEnvironment(directory, values[0], values[1]);
+  if (mode === "receive-private-kit" && directory && values.length === 3)
+    return receivePrivateKit(directory, ...values);
   if (mode === "review-first-start" && directory && values.length === 3) {
     const report = await reviewFirstStart(directory, ...values);
     if (report.status === "blocked") process.exitCode = 4;
@@ -775,7 +893,7 @@ async function main(args) {
     return report;
   }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 

@@ -66,34 +66,29 @@ les empreintes SHA-256 du ZIP et du manifeste. Ne prends pas comme
 référence une empreinte trouvée uniquement dans le dossier reçu.
 Ne transfère ni clés, ni fichiers d’approbation, ni volumes.
 
-Sur un Docker Engine Linux local de la même architecture, utilise les
-deux outils de la révision de confiance (Node pour le transfert d’images,
-Python pour le ZIP ; pas de compilation ni de registre côté receveur).
-Exécute ces commandes dans l’ordre et arrête au premier échec :
+Sur un Docker Engine Linux local de la même architecture, utilise
+`docker/test-kit/offline-images.mjs` depuis une révision de confiance.
+Node et Python sont nécessaires ; le receveur ne compile rien et
+n’accède à aucun registre :
 
 ```sh
-(
-  set -eC
-  node "$outil_images" preflight "$transfert" "$sha_manifeste" > images-verifiees.json
-  revision=$(python3 -c 'import json; print(json.load(open("images-verifiees.json"))["revision"])')
-  python3 "$outil_zip" "$transfert/private-read.zip" --revision "$revision" \
-    --sha256 "$sha_zip" --extract-to "$nouveau_dossier"
-  docker image load --input "$transfert/images.tar"
-  node "$outil_images" ready-private-kit "$transfert" "$sha_manifeste" "$nouveau_dossier"
-)
+node "$outil_images" receive-private-kit "$transfert" \
+  "$sha_manifeste" "$sha_zip" "$nouveau_dossier"
 ```
 
-`outil_images` = `docker/test-kit/offline-images.mjs`,
-`outil_zip` = `docker/build-private-read-kit.py`. Le premier contrôle
-vérifie l’archive, l’architecture et l’absence de conflit sur les noms
-d’images avant import ; le dernier contrôle confirme les identifiants,
-les rôles et la révision après import. Il compare aussi cette révision
-à celle du dossier extrait et y crée le `.env` privé, sans écraser un
-fichier existant ni démarrer de conteneur. Garde les dossiers de transfert
-et d’extraction privés et sans écrivain concurrent jusqu’à la fin. Les
-empreintes vérifient le transfert, pas la provenance d’une image inconnue.
-Ouvre le dossier extrait pour la suite : les références sont déjà dans
-`.env`, inutile de les recopier.
+La commande vérifie l’archive des images, les références locales et le
+ZIP avant de charger les images. Elle contrôle ensuite les identifiants,
+les rôles et la révision des deux images chargées avant de créer le
+`.env` privé. Elle ne démarre aucun conteneur et refuse un dossier de
+destination existant. Si le chargement échoue, elle ne crée pas le
+`.env` ; le dossier extrait ou des images partielles peuvent rester.
+Ne supprime ou ne remplace rien sans avoir identifié ce qui a été chargé.
+
+Garde les dossiers de transfert et d’extraction privés ; n’utilise pas
+le même moteur Docker pour un autre import pendant l’opération. Les
+empreintes vérifient le transfert, pas la provenance d’une image
+inconnue. Après le résultat `private-kit-received`, ouvre le dossier
+extrait pour la suite : les références sont déjà dans `.env`.
 
 ## Démarrer sur un volume neuf
 
