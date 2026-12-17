@@ -342,6 +342,20 @@ téléchargement. Le jeton expire sans renouvellement automatique.
 Déconnecte le Web pour révoquer la session, ou arrête la commande avec
 Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
 
+### Exporter les titres filtrés
+
+Après une lecture groupée, **Exporter les résultats filtrés** produit
+un CSV (une ligne par exemplaire) ou un JSON (œuvres et exemplaires).
+L’export couvre toutes les pages du filtre courant, avec des numéros
+de source locaux à cette lecture et l’heure de réception disponible.
+Une lecture partielle est signalée. Ni nom de brouillon, ni identifiant
+interne de source, URL, chemin de fichier ou clé ne sont exportés.
+Le navigateur revérifie la session et les versions exactes des
+brouillons auprès d’ArrPilot, sans faire de nouvelle lecture Arr.
+Si la vérification échoue ou si la lecture a expiré, relis les sources.
+Le fichier enregistré sur ton appareil reste privé et n’est pas effacé
+automatiquement par ArrPilot.
+
 ## English summary
 
 For a cross-host transfer, verify the ZIP and image manifest using trusted

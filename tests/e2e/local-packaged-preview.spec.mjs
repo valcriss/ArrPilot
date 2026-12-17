@@ -1,6 +1,7 @@
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { URL } from "node:url";
 import { createInterface } from "node:readline";
 import { expect, test } from "@playwright/test";
@@ -185,6 +186,20 @@ test("the private setup saves disabled drafts after two factors and never reveal
       });
     });
     let calls = 0;
+    let exportReviews = 0;
+    const mockObservation = "1797339815012." + "a".repeat(64);
+    await page.route(
+      "**/instance-drafts/private-export-check",
+      async (route) => {
+        exportReviews++;
+        const sources = route.request().postDataJSON().sources;
+        expect(sources).toHaveLength(exportReviews === 1 ? 1 : 2);
+        expect(
+          sources.every(({ observation }) => observation === mockObservation),
+        ).toBe(true);
+        await route.fulfill({ status: exportReviews < 4 ? 204 : 409 });
+      },
+    );
     let groupRead = false;
     let groupMode = "partial";
     const groupDrafts = [];
@@ -211,6 +226,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 ? {
                     state: "available",
                     kind: "sonarr",
+                    observation: mockObservation,
                     library: { series: [] },
                   }
                 : {
@@ -229,6 +245,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 : {
                     state: "available",
                     kind: "sonarr",
+                    observation: mockObservation,
                     library: {
                       series: [
                         {
@@ -245,7 +262,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
                         },
                         ...Array.from({ length: 510 }, (_, i) => ({
                           title:
-                            "ZZ Série du lot " + String(i).padStart(3, "0"),
+                            i === 509
+                              ? '	="ZZ Série du lot 509"'
+                              : "ZZ Série du lot " + String(i).padStart(3, "0"),
                           year: 2026,
                           monitored: false,
                         })),
@@ -255,6 +274,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               : {
                   state: "available",
                   kind: "radarr",
+                  observation: mockObservation,
                   library: {
                     movies: [
                       {
@@ -451,6 +471,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
       combined.getByText(/Film · .*Radarr de recette/u).first(),
     ).toBeVisible();
 
+    const getExport = async (label) => {
+      const completed = page.waitForEvent("download");
+      await combined.getByRole("button", { name: label }).click();
+      const file = await completed;
+      const path = await file.path();
+      if (!path) throw new Error("Missing export file");
+      return readFile(path, "utf8");
+    };
+    const partialFile = JSON.parse(
+      await getExport("Exporter les résultats filtrés en JSON"),
+    );
+    expect(partialFile.partial).toBe(true);
+    expect(partialFile.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "series", receivedAt: null }),
+        expect.objectContaining({
+          kind: "movie",
+          receivedAt: expect.any(String),
+        }),
+      ]),
+    );
+    expect(partialFile.works).toHaveLength(2);
+    expect(JSON.stringify(partialFile)).not.toContain(mockObservation);
+    expect(calls).toBe(4);
+
     await movieRow.getByRole("checkbox").uncheck();
     await expect(combined).toHaveCount(0);
     await expect(breakdown.getByRole("listitem")).toHaveCount(0);
@@ -468,6 +513,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText("Titres 21 à 40 sur 514 · Page 2 sur 26."),
     ).toBeVisible();
+    const wholeCsv = await getExport("Exporter les résultats filtrés en CSV");
+    expect(wholeCsv.split("\r\n")).toHaveLength(516);
+    expect(wholeCsv).toContain("'\t=" + '""ZZ Série du lot 509""');
+    expect(wholeCsv).not.toContain("film.example.invalid");
+    expect(wholeCsv).not.toContain(mockObservation);
+    expect(calls).toBe(6);
     const searchCombined = combined.getByRole("searchbox", {
       name: "Filtrer les titres lus",
     });
@@ -476,7 +527,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     });
     await searchCombined.fill("zz serie du lot 509");
     await expect(
-      combined.getByText("ZZ Série du lot 509 (2026)"),
+      combined.getByText("ZZ Série du lot 509", { exact: false }),
     ).toBeVisible();
     await expect(combined.getByRole("listitem")).toHaveCount(1);
     await searchCombined.fill("film du lot");
@@ -506,6 +557,40 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText(/Série · .*Sonarr de recette/u),
     ).toBeVisible();
+    expect(calls).toBe(6);
+    const filtered = JSON.parse(
+      await getExport("Exporter les résultats filtrés en JSON"),
+    );
+    expect(filtered.works).toMatchObject([
+      {
+        kind: "series",
+        title: "Film du lot",
+        copies: [{ sourceSlot: expect.any(Number), episodeFiles: 3 }],
+      },
+    ]);
+    expect(filtered.works).toHaveLength(1);
+    expect(exportReviews).toBe(3);
+    await expect(
+      combined.getByRole("button", {
+        name: "Exporter les résultats filtrés en JSON",
+      }),
+    ).toBeEnabled();
+
+    let deniedDownloads = 0;
+    const countDownload = () => deniedDownloads++;
+    page.on("download", countDownload);
+    await combined
+      .getByRole("button", { name: "Exporter les résultats filtrés en JSON" })
+      .click();
+    await expect(
+      groupRegion.getByText(
+        "La lecture n’a pas pu être vérifiée pour l’export.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(combined).toHaveCount(0);
+    page.off("download", countDownload);
+    expect(deniedDownloads).toBe(0);
     expect(calls).toBe(6);
 
     groupMode = "empty";

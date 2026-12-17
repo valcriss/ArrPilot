@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { z } from "zod";
 import {
@@ -136,27 +137,95 @@ export function createPrivateArrDraftInspection(
   contract: "fixture" | "private-web" = "fixture",
 ) {
   const withDraft = createPrivateRead(options);
-  return async (actor: string, draftId: string, permission: Permission) => {
+  const proofKey = randomBytes(32);
+  const proofLifetimeMs = 5 * 60_000;
+  function sign(
+    actor: string,
+    draftId: string,
+    revision: string,
+    issued: number,
+  ) {
+    return createHmac("sha256", proofKey)
+      .update(JSON.stringify([actor, draftId, revision, issued]))
+      .digest();
+  }
+
+  async function inspect(
+    actor: string,
+    draftId: string,
+    permission: Permission,
+  ) {
     const result = await withDraft(
       actor,
       draftId,
       permission,
-      async (read, input, permit) => {
+      async (read, input, permit, revision) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
         const catalogue = await createVerifiedArrFixtureCatalogue(
           read,
           contract,
         )(input, permit);
-        return catalogue === null
-          ? null
-          : { version: status.version, ...catalogue };
+        if (catalogue === null) return null;
+        const issued = Date.now();
+        return {
+          version: status.version,
+          ...catalogue,
+          ...(contract === "private-web"
+            ? {
+                observation:
+                  issued +
+                  "." +
+                  sign(actor, draftId, revision, issued).toString("hex"),
+              }
+            : {}),
+        };
       },
     );
     return result.state === "available"
       ? { state: result.state, ...result.value }
       : result;
-  };
+  }
+
+  // This checks the exact stored draft revision again without dialing Arr
+  // or reading the catalogue. The proof never goes in the exported file.
+  async function reviewObservations(
+    actor: string,
+    entries: readonly { draftId: string; observation: string }[],
+    permission: Permission,
+  ) {
+    if (
+      contract !== "private-web" ||
+      entries.length < 1 ||
+      entries.length > 4 ||
+      new Set(entries.map(({ draftId }) => draftId)).size !== entries.length
+    )
+      return false;
+    for (const { draftId, observation } of entries) {
+      const match = /^(\d{13})[.]([a-f0-9]{64})$/u.exec(observation);
+      if (match === null) return false;
+      const issued = Number(match[1]);
+      const age = Date.now() - issued;
+      if (age < 0 || age >= proofLifetimeMs) return false;
+      const supplied = Buffer.from(match[2]!, "hex");
+      const checked = await withDraft(
+        actor,
+        draftId,
+        permission,
+        async (_read, _input, _permit, revision) =>
+          timingSafeEqual(supplied, sign(actor, draftId, revision, issued))
+            ? true
+            : null,
+      );
+      if (
+        checked.state !== "available" ||
+        Date.now() - issued >= proofLifetimeMs
+      )
+        return false;
+    }
+    return !permission.signal.aborted && (await permission.stillSignedIn());
+  }
+  return Object.assign(inspect, { reviewObservations });
 }
 
 /** Preview-only observations: the same authority, key revision and current

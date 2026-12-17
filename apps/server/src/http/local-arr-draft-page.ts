@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 
 export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
+export const privateArrDraftExportCheckPath =
+  "/api/v1/demo/instance-drafts/private-export-check";
 export const privateArrDraftAdditionPath =
   "/api/v1/demo/instance-drafts/private-addition";
 export const localArrDraftPagePath = "/configuration/instances";
@@ -2924,7 +2926,7 @@ function privateWorkKeys(entries) {
   }
   return keys;
 }
-function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
+function makePrivateCataloguePanel(panelName, pagesName, grouped = false, beforeExport) {
   const panel = document.createElement("section");
   panel.hidden = true;
   panel.setAttribute("aria-label", panelName);
@@ -2988,7 +2990,18 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   panel.append(label, yearLabel, monitoringLabel, filesLabel);
   if (grouped) panel.append(sourceLabel, kindLabel, copiesLabel);
   panel.append(resolutionLabel, note, count, results, nav);
+  const exportCsv = document.createElement("button");
+  const exportJson = document.createElement("button");
+  const exportFeedback = document.createElement("p");
+  exportCsv.type = exportJson.type = "button";
+  exportCsv.textContent = "Exporter les résultats filtrés en CSV";
+  exportJson.textContent = "Exporter les résultats filtrés en JSON";
+  exportFeedback.setAttribute("role", "status");
+  if (beforeExport) panel.append(exportCsv, exportJson, exportFeedback);
   const pageSize = 20;
+  let exportBusy = false;
+  let exportState = null;
+  let viewVersion = 0;
   let page = 0;
   let entries = [];
   let workKeys = new Map();
@@ -3031,7 +3044,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
     const resolution = resolutionOf(entry);
     return filter === "unknown" ? resolution === null : String(resolution) === filter;
   }
-  function renderEntries() {
+  function matchingRows() {
     const query = fold(filter.value.trim());
     const year = yearFilter.value;
     const monitoring = monitoringFilter.value;
@@ -3063,7 +3076,15 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
       if (copies === undefined) works.set(key, [entry]);
       else copies.push(entry);
     }
-    const rows = [...works.values()];
+    return { rows: [...works.values()], matchingCopies: matches.length };
+  }
+  function exportControls(size) {
+    exportCsv.disabled = exportJson.disabled =
+      !exportState || size === 0 || exportBusy;
+  }
+  function renderEntries() {
+    const { rows, matchingCopies } = matchingRows();
+    exportControls(rows.length);
     const pages = Math.ceil(rows.length / pageSize);
     const start = page * pageSize;
     const end = Math.min(start + pageSize, rows.length);
@@ -3072,7 +3093,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
       ? "Aucun titre correspondant dans cette lecture."
       : "Titres " + (start + 1) + " à " + end + " sur " + rows.length +
         " · Page " + (page + 1) + " sur " + pages + "." +
-        (rows.length === matches.length ? "" : " " + matches.length + " exemplaires correspondants.");
+        (rows.length === matchingCopies ? "" : " " + matchingCopies + " exemplaires correspondants.");
     nav.hidden = pages < 2;
     previous.disabled = page === 0;
     next.disabled = page + 1 >= pages;
@@ -3132,8 +3153,97 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
       results.append(result);
     }
   }
+  function exportDocument(rows, observation) {
+    const numberOrNull = (number) => Number.isSafeInteger(number) && number > 0 ? number : null;
+    const sourceSlots = observation.sources.map(({ source, kind, receivedAt }) => ({
+      slot: Number(source), kind: kind === "sonarr" ? "series" : "movie",
+      receivedAt: receivedAt instanceof Date ? receivedAt.toISOString() : null,
+    }));
+    return {
+      format: "arrpilot-private-library-v1",
+      partial: sourceSlots.some(({ receivedAt }) => receivedAt === null),
+      sources: sourceSlots,
+      works: rows.map((copies) => {
+        const first = copies[0];
+        const kind = first.kind === "sonarr" ? "series" : "movie";
+        return {
+          kind, title: first.title, year: numberOrNull(first.year),
+          canonicalId: workKeys.has(first) ? numberOrNull(first.canonicalId) : null,
+          copies: copies.map((entry) => ({
+            sourceSlot: Number(entry.source),
+            title: entry.title,
+            year: numberOrNull(entry.year),
+            monitoring: reportedMonitoring(entry),
+            files: reportedFiles(entry),
+            episodeFiles: entry.kind === "sonarr" && reportedFiles(entry) !== "unknown" ? entry.reportedEpisodeFiles : null,
+            resolution: resolutionOf(entry),
+            bytes: entry.kind === "radarr" && reportedFiles(entry) === "reported" ? numberOrNull(entry.reportedFileBytes) : null,
+          })),
+        };
+      }),
+    };
+  }
+  function encodeCsv(document) {
+    function cell(value) {
+      let text = value === null ? "" : String(value);
+      // Spreadsheet importers may ignore spaces or control characters
+      // before a formula. Quote every cell and force these cells to text.
+      if (/^[\\p{White_Space}\\p{Cc}\\p{Cf}]*[=+@-]/u.test(text) ||
+          /^[\\t\\r\\n]/u.test(text)) text = "'" + text;
+      return '"' + text.replaceAll('"', '""') + '"';
+    }
+    const rows = [["type", "work_title", "work_year", "canonical_id", "copy_title",
+      "copy_year", "source_slot", "source_received_at", "partial", "monitoring",
+      "files", "episode_files", "radarr_resolution", "radarr_bytes"]];
+    const times = new Map(document.sources.map(({ slot, receivedAt }) => [slot, receivedAt]));
+    for (const work of document.works) for (const copy of work.copies) {
+      rows.push([work.kind, work.title, work.year, work.canonicalId, copy.title, copy.year,
+        copy.sourceSlot, times.get(copy.sourceSlot) ?? null, document.partial,
+        copy.monitoring, copy.files, copy.episodeFiles, copy.resolution, copy.bytes]);
+    }
+    return "\\uFEFF" + rows.map((row) => row.map(cell).join(",")).join("\\r\\n") + "\\r\\n";
+  }
+  async function saveExport(format) {
+    const observation = exportState;
+    const version = viewVersion;
+    const { rows } = matchingRows();
+    if (!observation || exportBusy || rows.length === 0) return;
+    exportBusy = true;
+    exportControls(rows.length);
+    exportFeedback.textContent = "Vérification de la lecture avant export…";
+    try {
+      const current = await beforeExport(observation);
+      if (!panel.isConnected || version !== viewVersion || observation !== exportState) return;
+      if (!current) {
+        exportFeedback.textContent = "Export indisponible pour cette lecture.";
+        return;
+      }
+      const data = exportDocument(rows, observation);
+      const csv = format === "csv";
+      const file = new Blob([csv ? encodeCsv(data) : JSON.stringify(data, null, 2) + "\\n"], {
+        type: csv ? "text/csv;charset=utf-8" : "application/json;charset=utf-8",
+      });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "arrpilot-mediatheque." + format;
+      document.body.append(link);
+      try { link.click(); }
+      finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      exportFeedback.textContent = data.works.length + " titre(s) exporté(s).";
+    } catch {
+      if (version === viewVersion) exportFeedback.textContent = "Export indisponible.";
+    } finally {
+      exportBusy = false;
+      exportControls(matchingRows().rows.length);
+    }
+  }
+  exportCsv.addEventListener("click", () => void saveExport("csv"));
+  exportJson.addEventListener("click", () => void saveExport("json"));
   function applyFilters() {
     page = 0;
+    viewVersion++;
+    exportFeedback.textContent = "";
     renderEntries();
   }
   filter.addEventListener("input", applyFilters);
@@ -3146,7 +3256,10 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false) {
   resolutionFilter.addEventListener("change", applyFilters);
   previous.addEventListener("click", () => { if (!previous.disabled) { page--; renderEntries(); } });
   next.addEventListener("click", () => { if (!next.disabled) { page++; renderEntries(); } });
-  function show(nextEntries, sources = []) {
+  function show(nextEntries, sources = [], observed = null) {
+    viewVersion++;
+    exportState = observed;
+    exportFeedback.textContent = "";
     entries = nextEntries;
     workKeys = grouped ? privateWorkKeys(entries) : new Map();
     workSizes = new Map();
@@ -3225,7 +3338,8 @@ function attachPrivateRead(row, item, group) {
       if (proof.kind !== item.kind) return { state: "failed" };
       const titles = proof.kind === "sonarr" ? proof.library.series : proof.library.movies;
       if (!Array.isArray(titles) || titles.length > ${maxPrivateCatalogueRows}) return { state: "failed" };
-      return { state: "available", receivedAt: new Date(), entries: titles.map((entry) => ({ ...entry, kind: item.kind })) };
+      return { state: "available", receivedAt: new Date(), observation: proof.observation,
+        entries: titles.map((entry) => ({ ...entry, kind: item.kind })) };
     } catch {
       return { state: "failed" };
     } finally {
@@ -3263,7 +3377,33 @@ function makePrivateReadGroup() {
   status.setAttribute("role", "status");
   const reports = document.createElement("ul");
   reports.setAttribute("aria-label", "État des sources sélectionnées");
-  const catalogue = makePrivateCataloguePanel("Bibliothèque des sources sélectionnées", "Pages de la bibliothèque groupée", true);
+  const catalogue = makePrivateCataloguePanel("Bibliothèque des sources sélectionnées", "Pages de la bibliothèque groupée", true, async ({ run, sources }) => {
+    if (!isFresh(run) || running || blocked) return false;
+    const observed = sources.filter(({ receivedAt }) => receivedAt !== null);
+    if (!observed.length || observed.some(({ observation }) => typeof observation !== "string")) {
+      invalidate();
+      status.textContent = "Relis les sources pour préparer un export.";
+      sync();
+      return false;
+    }
+    const response = await fetch("${privateArrDraftExportCheckPath}", {
+      method: "POST", cache: "no-store",
+      headers: { "content-type": "application/json", "x-arrpilot-csrf": csrf },
+      body: JSON.stringify({ sources: observed.map(({ draftId, observation }) => ({ draftId, observation })) }),
+    });
+    if (!isFresh(run) || !section.isConnected || running || blocked) return false;
+    if (response.status === 401 || response.status === 403) {
+      sessionUnavailable();
+      return false;
+    }
+    if (response.status !== 204) {
+      invalidate();
+      status.textContent = "La lecture n’a pas pu être vérifiée pour l’export. Relis les sources.";
+      sync();
+      return false;
+    }
+    return true;
+  });
   section.append(hint, selectedCount, go, retry, status, reports, catalogue.panel);
   const items = [];
   let running = false;
@@ -3317,6 +3457,7 @@ function makePrivateReadGroup() {
   function render(run) {
     const entries = [];
     const sources = [];
+    const snapshots = [];
     reports.replaceChildren();
     run.items.forEach((entry, index) => {
       const result = run.results.get(entry);
@@ -3327,6 +3468,9 @@ function makePrivateReadGroup() {
       line.textContent = label + " : " + privateReadMessage(result);
       appendPrivateReadTime(line, result);
       reports.append(line);
+      snapshots.push({ source, kind: item.kind, draftId: item.id,
+        receivedAt: result.state === "available" ? result.receivedAt : null,
+        observation: result.observation });
       if (result.state !== "available") return;
       sources.push({ source, label });
       entries.push(...result.entries.map((entry) => ({ ...entry, source, sourceLabel: label })));
@@ -3339,7 +3483,7 @@ function makePrivateReadGroup() {
       : sources.length < run.items.length
         ? "Lecture terminée. Résultat partiel : " + coverage
         : "Lecture terminée. " + coverage + (entries.length ? "" : " Tous les catalogues lus sont vides.");
-    catalogue.show(entries, sources);
+    catalogue.show(entries, sources, { run, sources: snapshots });
   }
   async function readBatch(run, targets, isRetry = false) {
     running = true;
