@@ -1,6 +1,9 @@
 """Start one explicit step of a verified private ArrPilot trial on Linux."""
 import argparse
+import getpass
 from hashlib import sha256
+import ipaddress
+import json
 import os
 from pathlib import Path
 import platform
@@ -8,12 +11,20 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
+from urllib.parse import urlsplit
+import warnings
 
 KIT_FILES = ("docker-compose.yml", "private-read.compose.yaml", ".env.example",
              "README.md", "REVISION", "arrpilot-local.py", "arrpilot-mcp-check.py")
 ENV_KEYS = {"ARRPILOT_INSTALL_SERVER_IMAGE", "ARRPILOT_INSTALL_INIT_IMAGE",
             "ARRPILOT_INSTALL_INTERNAL_PORT"}
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
+DRAFT_ID = r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+PRIVATE_NETWORKS = tuple(ipaddress.ip_network(block) for block in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fd00::/8",
+))
+RESERVED_IPV6 = ipaddress.ip_network("fd00:ec2::/32")
 
 
 class Refused(Exception):
@@ -117,7 +128,7 @@ def launch(args, root):
         if any(not value or not re.fullmatch(pattern, value) for _, value, pattern in mcp):
             raise Refused("Indique le compte, le client et le retour IPv4 local exacts pour le MCP.")
         if not drafts or len(drafts) not in (1, 2) or len(set(drafts)) != len(drafts) or any(
-            not re.fullmatch(r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", draft)
+            not re.fullmatch(DRAFT_ID, draft)
             for draft in drafts
         ):
             raise Refused("Indique un ou deux brouillons approuvés distincts avec --draft.")
@@ -221,19 +232,137 @@ def launch(args, root):
     os.execvpe("docker", run + mounts + [service] + command, env)
 
 
+def approval_address(value):
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        raise Refused("Indique une adresse IP privée vérifiée, sans nom DNS.") from None
+    if isinstance(addr, ipaddress.IPv6Address) and (
+        addr.scope_id is not None or addr in RESERVED_IPV6
+    ):
+        raise Refused("Cette adresse IPv6 ne peut pas être utilisée.")
+    if not any(addr in block for block in PRIVATE_NETWORKS):
+        raise Refused("Indique une adresse IP privée autorisée, vérifiée indépendamment.")
+    return addr
+
+
+def approval_url(value, addr):
+    # Accept a conservative subset of the server's canonical HTTPS URLs. Do
+    # not rewrite the URL from the draft, resolve DNS or infer the private pin.
+    if len(value) > 2048 or not re.fullmatch(r"https://[a-z0-9.:\[\]-]+/[a-zA-Z0-9_/-]*", value):
+        raise Refused("Recopie l’URL HTTPS exacte de la fiche du brouillon.")
+    try:
+        url = urlsplit(value)
+        port = url.port
+        hostname = url.hostname or ""
+    except ValueError:
+        raise Refused("L’URL HTTPS du brouillon n’est pas utilisable.") from None
+    if len(url.path) > 256 or not re.fullmatch(r"(?:/[a-zA-Z0-9_-]+)*/?", url.path):
+        raise Refused("Le chemin de l’URL HTTPS n’est pas utilisable.")
+    try:
+        literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if literal != addr:
+            raise Refused("L’adresse IP de l’URL et l’adresse vérifiée doivent correspondre.")
+        authority = f"[{literal}]" if literal.version == 6 else str(literal)
+    else:
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if len(hostname) > 253 or not re.fullmatch(fr"{label}(?:[.]{label})*", hostname):
+            raise Refused("Le nom d’hôte HTTPS du brouillon n’est pas utilisable.")
+        if re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", hostname.rsplit(".", 1)[-1]):
+            raise Refused("L’hôte numérique doit être une adresse IP canonique.")
+        authority = hostname
+    if port not in (None, 443):
+        authority += f":{port}"
+    if port == 0 or url.netloc != authority:
+        raise Refused("Recopie l’adresse HTTPS canonique indiquée dans le brouillon.")
+
+
+def read_hidden_key(prompt):
+    # getpass normally falls back to echoing input if it cannot disable echo.
+    # Convert that warning into an exception before fallback asks for the key.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except getpass.GetPassWarning:
+            raise Refused("Impossible de masquer la saisie dans ce terminal.") from None
+
+
+def prepare_approvals(args, root, ask=input, ask_key=read_hidden_key):
+    verified_revision(root)
+    if not sys.stdin.isatty() or not sys.stderr.isatty():
+        raise Refused("Lance cette étape dans un terminal privé interactif, sans redirection.")
+    path = Path(args.output)
+    if not path.is_absolute() or ":" in args.output or any(ord(ch) < 32 for ch in args.output):
+        raise Refused("Indique un chemin absolu utilisable pour le nouveau fichier.")
+    parent = path.parent
+    info = parent.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Refused("Utilise un répertoire privé (0700) qui t’appartient.")
+    if path.exists() or path.is_symlink():
+        raise Refused("Le fichier existe déjà et ne sera pas remplacé.")
+    rows = []
+    for index in range(args.count):
+        print(f"Source {index + 1}/{args.count} :")
+        draft = ask("Identifiant exact du brouillon : ")
+        if not re.fullmatch(DRAFT_ID, draft) or any(row["draftId"] == draft for row in rows):
+            raise Refused("Indique un identifiant de brouillon exact et distinct.")
+        url = ask("URL HTTPS exacte du brouillon : ")
+        addr = approval_address(ask("IP privée vérifiée indépendamment : "))
+        approval_url(url, addr)
+        if ask("Confirmer cette source et cette adresse (OUI) : ") != "OUI":
+            raise Refused("Préparation annulée ; aucun fichier créé.")
+        key = ask_key("Clé API exacte (saisie masquée) : ")
+        try:
+            if not re.fullmatch(r"[!-~]{1,512}", key):
+                raise Refused("La clé doit être saisie telle quelle, sans espaces ni retour à la ligne.")
+            fingerprint = sha256(key.encode("ascii")).hexdigest()
+        finally:
+            del key
+        rows.append(dict(draftId=draft, baseUrl=url, address=str(addr), keySha256=fingerprint))
+    data = json.dumps(dict(version=1, sources=rows), indent=2) + "\n"
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=parent, delete=False) as handle:
+            temp = handle.name
+            handle.write(data)
+        os.link(temp, path)
+    except FileExistsError:
+        raise Refused("Le fichier existe déjà et ne sera pas remplacé.") from None
+    finally:
+        if temp is not None:
+            os.unlink(temp)
+    print("Fichier privé préparé. Aucune source contactée ; aucune clé enregistrée.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--project", required=True)
-    parser.add_argument("step", choices=("check", "init", "token", "admin", "totp", "setup", "read", "mcp"))
-    parser.add_argument("--key")
-    parser.add_argument("--approvals")
-    parser.add_argument("--ca")
-    parser.add_argument("--account")
-    parser.add_argument("--client")
-    parser.add_argument("--callback")
-    parser.add_argument("--draft", action="append")
+    root = Path(__file__).resolve().parent
+    prepare = sys.argv[1:2] == ["prepare-approvals"]
+    if prepare:
+        parser.add_argument("--output", required=True)
+        parser.add_argument("--count", type=int, choices=range(1, 5), default=2)
+    else:
+        parser.add_argument("--project", required=True)
+        parser.add_argument("step", choices=("check", "init", "token", "admin", "totp", "setup", "read", "mcp"))
+        parser.add_argument("--key")
+        parser.add_argument("--approvals")
+        parser.add_argument("--ca")
+        parser.add_argument("--account")
+        parser.add_argument("--client")
+        parser.add_argument("--callback")
+        parser.add_argument("--draft", action="append")
     try:
-        launch(parser.parse_args(), Path(__file__).resolve().parent)
+        if prepare:
+            prepare_approvals(parser.parse_args(sys.argv[2:]), root)
+        else:
+            launch(parser.parse_args(), root)
+    except (EOFError, KeyboardInterrupt):
+        print("Opération interrompue.", file=sys.stderr)
+        return 2
     except Refused as error:
         print(error, file=sys.stderr)
         return 2

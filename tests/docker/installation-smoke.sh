@@ -327,7 +327,7 @@ private_docker_web() (
 
   start_private setup
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-key"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
-  (umask 077; private_client private-docker-drafts < "$fixture/manifest.json" > "$fixture/approvals.json")
+  (umask 077; private_client private-docker-drafts < "$fixture/manifest.json" > "$fixture/expected-approvals.json")
   test ! -s "$fixture/sonarr-calls"
   test ! -s "$fixture/radarr-calls"
   account=$(private_client private-docker-mcp-account </dev/null)
@@ -337,13 +337,18 @@ private_docker_web() (
     const parsed = JSON.parse(readFileSync(process.argv[1], "utf8"));
     if (parsed.sources.length !== 2) throw new Error("Missing test drafts");
     for (const {draftId} of parsed.sources) console.log(draftId);
-  ' "$fixture/approvals.json")
+  ' "$fixture/expected-approvals.json")
   mapfile -t draft_list <<< "$draft_ids"
   test "${#draft_list[@]}" = 2
   stop_private
   echo "Private Docker Web accepted TOTP and saved both drafts without enabling source reads or MCP."
   echo "Private Docker Web used the preloaded runtime and same operator volume, with host loopback only and nothing left listening after stop."
 
+  python3 "$here/private-approval-terminal.py" "$source_dir/arrpilot-local.py" \
+    "$fixture/manifest.json" "$fixture/expected-approvals.json" "$fixture/approvals.json"
+  test ! -s "$fixture/sonarr-calls"
+  test ! -s "$fixture/radarr-calls"
+  echo "The packaged approval preparer matched the two reviewed drafts without echoing or persisting fixture keys."
   sudo -n chown 10001:10001 "$fixture/approvals.json"
   if [[ "$native_mode" == 1 ]]; then
     # The unprivileged, pinned fixture still runs on the disposable alias.
