@@ -161,6 +161,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
         res.end(JSON.stringify({ handle }));
       },
       readPage: catalogue.readPage,
+      readEpisodes: catalogue.readPage.readEpisodes,
     });
     t.after(() => runtime.close());
     const { issuer, resource } = runtime;
@@ -325,7 +326,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     const tool = "read_local_arr_catalogue_page";
     assert.deepEqual(
       (await sdk.listTools()).tools.map(({ name }) => name),
-      [tool],
+      [tool, "list_local_sonarr_episodes"],
     );
     const call = (source) =>
       sdk.callTool({ name: tool, arguments: { source } });
@@ -355,9 +356,57 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     const callSeries = (source) =>
       seriesSdk.callTool({ name: tool, arguments: { source } });
     assert.equal((await callSeries(radarr)).isError, true);
-    assert.equal((await callSeries(sonarr)).structuredContent.kind, "sonarr");
+    const episodeTool = "list_local_sonarr_episodes";
+    const choices = await seriesSdk.callTool({
+      name: tool,
+      arguments: { source: sonarr, includeEpisodeRefs: true },
+    });
+    assert.equal(choices.structuredContent.kind, "sonarr");
+    const ref = choices.structuredContent.rows[0].episodeRef;
+    assert.match(ref, /^eps_[A-Za-z0-9_-]{43}$/u);
+    const beforeEpisodeRead = s.countReads().received;
+    const episodeArgs = { source: sonarr, episodeRef: ref, season: 0 };
+    assert.equal(
+      (await sdk.callTool({ name: episodeTool, arguments: episodeArgs }))
+        .isError,
+      true,
+    );
+    assert.equal(
+      (
+        await seriesSdk.callTool({
+          name: episodeTool,
+          arguments: { ...episodeArgs, source: radarr },
+        })
+      ).isError,
+      true,
+    );
+    assert.equal(s.countReads().received, beforeEpisodeRead);
+    const episodes = await seriesSdk.callTool({
+      name: episodeTool,
+      arguments: episodeArgs,
+    });
+    assert.equal(episodes.isError ?? false, false);
+    assert.deepEqual(episodes.structuredContent, {
+      state: "observed",
+      season: 0,
+      seasons: [0, 1],
+      page: 1,
+      totalMatches: 1,
+      nextPage: null,
+      rows: [
+        {
+          seasonNumber: 0,
+          episodeNumber: 1,
+          title: "Bonus fictif",
+          monitored: false,
+          hasFile: null,
+          airDate: null,
+          airDateUtc: null,
+        },
+      ],
+    });
+    assert.equal(s.countReads().received, beforeEpisodeRead + 1);
     assert.equal((await call(sonarr)).isError, true);
-    assert.ok(s.countReads().received > 0);
     assert.equal(r.countReads().received, radarrReads);
 
     const initialSonarrReads = s.countReads().received;

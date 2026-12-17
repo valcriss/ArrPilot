@@ -441,10 +441,15 @@ private_docker_web() (
           assert.deepEqual(Object.keys(row).sort(), ["files", "monitored", "title", "year"]);
       ' "$scratch/packaged-result.json"
     }
+    IFS= read -r mcp_episode_path < "$fixture/sonarr-episode-path"
+    [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
     check_native_reads() {
       local repeats=$1 file=$2 endpoint=$3 step
       for ((step=0; step<repeats; step++)); do
         printf '%s\n' /api/v3/system/status "$endpoint"
+        if [[ "$endpoint" == /api/v3/series && "$step" == 0 ]]; then
+          printf '%s\n' "$mcp_episode_path"
+        fi
       done | diff -u - "$file"
     }
     # The browser grants Sonarr, Radarr, then Sonarr again. The last client

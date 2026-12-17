@@ -1396,8 +1396,47 @@ test("the administrator catalogue requires independent consent and the approved 
     "/private/api/v3/system/status",
     "/private/api/v3/series",
   ]);
+  const choices = await catalogue.readPage(
+    auth,
+    { source: draftId, includeEpisodeRefs: true },
+    signal,
+  );
+  if (choices?.state !== "observed" || !choices.rows[0]?.episodeRef)
+    throw Error("Episode choice was not offered");
+  const episodeQuery = {
+    source: draftId,
+    episodeRef: choices.rows[0].episodeRef,
+    season: 1,
+  };
+  expect(
+    await catalogue.readPage.readEpisodes(
+      { ...auth, token: "different" },
+      episodeQuery,
+      signal,
+    ),
+  ).toBeNull();
+  expect(
+    await catalogue.readPage.readEpisodes(
+      auth,
+      { ...episodeQuery, seriesId: 8 },
+      signal,
+    ),
+  ).toBeNull();
+  expect(f.paths).toHaveLength(4);
+  expect(
+    await catalogue.readPage.readEpisodes(auth, episodeQuery, signal),
+  ).toMatchObject({
+    state: "observed",
+    seasons: [1],
+    totalMatches: 1,
+    rows: [{ seasonNumber: 1, episodeNumber: 1, hasFile: true }],
+  });
+  expect(f.paths.at(-1)).toBe("/private/api/v3/episode?seriesId=8");
   webSessionActive = false;
   expect(await catalogue.readPage(auth, source, signal)).toBeNull();
-  expect(f.paths).toHaveLength(2);
+  expect(
+    await catalogue.readPage.readEpisodes(auth, episodeQuery, signal),
+  ).toBeNull();
+  expect(f.paths).toHaveLength(5);
   catalogue.consent.close();
 });

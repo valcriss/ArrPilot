@@ -363,7 +363,16 @@ distingue les épisodes spéciaux, les saisons et les états de fichier signalé
 avec 20 épisodes par page. Les dates absentes restent inconnues. Le bouton
 repose sur une lecture de catalogue encore valide dans cette session. Une
 source refusée ou indisponible ne donne pas une liste vide. Ce parcours ne
-change ni le suivi ni les fichiers, et n’est pas disponible via MCP.
+change ni le suivi ni les fichiers.
+
+Dans l’essai OAuth local, un client MCP peut aussi demander
+`includeEpisodeRefs: true` à `read_local_arr_catalogue_page` sur une source
+Sonarr consentie. Il peut ensuite appeler `list_local_sonarr_episodes` avec
+la même source, l’`episodeRef` choisie et, si utile, `season` (0 pour les
+spéciaux) et `page`. La référence est opaque, temporaire, propre au jeton
+et ne remplace jamais le consentement par source. Les pages sont des lectures
+fraîches et non un historique. Radarr n’émet pas de référence d’épisodes ; le
+client Python fourni continue de lire le catalogue seulement.
 
 Le bilan de la lecture filtrée couvre toutes les pages. Il distingue les titres
 uniques identifiés, les identités non confirmées et les exemplaires correspondant

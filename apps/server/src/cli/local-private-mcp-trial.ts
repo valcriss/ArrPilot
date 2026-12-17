@@ -87,6 +87,7 @@ export async function startLocalPrivateMcpTrial(
       invalidToken: () =>
         new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
       readPage: catalogue.readPage,
+      readEpisodes: catalogue.readPage.readEpisodes,
       onPending(handle, response) {
         showConsentLink(webOrigin, handle, response);
       },

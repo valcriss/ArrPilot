@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { privateEpisodeRef } from "./local-mcp-private-episode-page.js";
 import { maxPrivateCatalogueRows } from "./private-arr-catalogue-limits.js";
 
 const pageSize = 20;
@@ -7,6 +8,7 @@ export const privateCataloguePageInput = z.strictObject({
     .string()
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
   title: z.string().trim().min(1).max(100).optional(),
+  includeEpisodeRefs: z.boolean().optional(),
   page: z
     .int()
     .min(1)
@@ -18,6 +20,7 @@ const pageRow = z.strictObject({
   year: z.int(),
   monitored: z.boolean(),
   files: z.literal(["reported", "none", "unknown"]),
+  episodeRef: privateEpisodeRef.optional(),
 });
 export const privateCataloguePageOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable") }),
@@ -48,6 +51,7 @@ function fold(value: string) {
 export function projectPrivateCataloguePage(
   catalogue: Catalogue,
   input: z.infer<typeof privateCataloguePageInput>,
+  issueEpisodeRef?: (seriesId: number) => string | undefined,
 ): z.infer<typeof privateCataloguePageOutput> {
   const title = fold(input.title ?? "");
   const rows =
@@ -84,11 +88,18 @@ export function projectPrivateCataloguePage(
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
     rows: matches
       .slice(offset, offset + pageSize)
-      .map(({ row: { title, year, monitored, files } }) => ({
-        title,
-        year,
-        monitored,
-        files,
-      })),
+      .map(({ row: { id, title, year, monitored, files } }) => {
+        const episodeRef =
+          input.includeEpisodeRefs && catalogue.kind === "sonarr"
+            ? issueEpisodeRef?.(id)
+            : undefined;
+        return {
+          title,
+          year,
+          monitored,
+          files,
+          ...(episodeRef === undefined ? {} : { episodeRef }),
+        };
+      }),
   };
 }
