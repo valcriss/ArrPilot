@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  privateSonarrSeasonCoverage,
+  type PrivateSonarrSeasonCoverage,
+} from "./private-sonarr-season-coverage.js";
+import {
   maxPrivateSonarrEpisodes,
   type projectPrivateSonarrEpisodes,
 } from "./private-sonarr-episodes.js";
@@ -33,6 +37,9 @@ export const privateEpisodePageOutput = z.discriminatedUnion("state", [
     state: z.literal("observed"),
     season: z.int().min(0).nullable(),
     seasons: z.array(z.int().min(0)).max(maxPrivateSonarrEpisodes),
+    seasonCoverage: z
+      .array(privateSonarrSeasonCoverage)
+      .max(maxPrivateSonarrEpisodes),
     page: z.int().positive(),
     totalMatches: z.int().min(0).max(maxPrivateSonarrEpisodes),
     nextPage: z.int().positive().nullable(),
@@ -43,6 +50,7 @@ export const privateEpisodePageOutput = z.discriminatedUnion("state", [
 export function projectPrivateEpisodePage(
   episodes: NonNullable<ReturnType<typeof projectPrivateSonarrEpisodes>>,
   input: z.infer<typeof privateEpisodePageInput>,
+  seasonCoverage: readonly PrivateSonarrSeasonCoverage[],
 ): z.infer<typeof privateEpisodePageOutput> {
   const seasons = [
     ...new Set(episodes.map(({ seasonNumber }) => seasonNumber)),
@@ -56,6 +64,7 @@ export function projectPrivateEpisodePage(
     state: "observed",
     season: input.season ?? null,
     seasons,
+    seasonCoverage: [...seasonCoverage],
     page: input.page,
     totalMatches: matches.length,
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,

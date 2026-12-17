@@ -365,13 +365,22 @@ repose sur une lecture de catalogue encore valide dans cette session. Une
 source refusée ou indisponible ne donne pas une liste vide. Ce parcours ne
 change ni le suivi ni les fichiers.
 
+« Disponibilité par saison » résume les épisodes effectivement lus, avant
+pagination. Une absence déclarée est classée par rapport à l’heure de diffusion
+UTC fournie : passée, à venir ou inconnue (y compris une date sans heure).
+Un état de fichier non renseigné est compté séparément. Le bilan ne prouve ni
+la diffusion effective ni la présence physique sur disque, et ne présume pas
+que Sonarr connaît tous les épisodes à venir.
+
 Dans l’essai OAuth local, un client MCP peut aussi demander
 `includeEpisodeRefs: true` à `read_local_arr_catalogue_page` sur une source
 Sonarr consentie. Il peut ensuite appeler `list_local_sonarr_episodes` avec
 la même source, l’`episodeRef` choisie et, si utile, `season` (0 pour les
 spéciaux) et `page`. La référence est opaque, temporaire, propre au jeton
 et ne remplace jamais le consentement par source. Les pages sont des lectures
-fraîches et non un historique. Radarr n’émet pas de référence d’épisodes ; le
+fraîches et non un historique. La réponse contient aussi `seasonCoverage`,
+le même bilan pour les saisons observées, indépendamment de la page ou de la
+saison affichée. Radarr n’émet pas de référence d’épisodes ; le
 client Python fourni continue de lire le catalogue seulement.
 
 Le bilan de la lecture filtrée couvre toutes les pages. Il distingue les titres

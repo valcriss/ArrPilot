@@ -257,6 +257,17 @@ test("binds a private episode lookup to the observed Sonarr series, actor, draft
     ),
   ).toEqual({
     state: "available",
+    seasonCoverage: [
+      {
+        seasonNumber: 1,
+        total: 1,
+        reported: 1,
+        noFileAired: 0,
+        noFileFuture: 0,
+        noFileDateUnknown: 0,
+        unknown: 0,
+      },
+    ],
     episodes: [
       {
         seasonNumber: 1,

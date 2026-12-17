@@ -2956,7 +2956,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     button.disabled = true;
     status.textContent = "Lecture expirée. Relis la source pour consulter les épisodes.";
   }
-  function show(episodes) {
+  function show(episodes, seasonCoverage) {
     if (!episodes.length) {
       status.textContent = "Sonarr ne signale aucun épisode pour cette série.";
       return;
@@ -2973,6 +2973,36 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     for (const season of seasons.keys()) {
       selector.add(new Option(season === 0 ? "Épisodes spéciaux" : "Saison " + season, String(season)));
     }
+    const coverage = document.createElement("details");
+    const coverageSummary = document.createElement("summary");
+    coverageSummary.textContent = "Disponibilité par saison";
+    const coverageNote = document.createElement("p");
+    coverageNote.textContent = "Selon les épisodes lus sur cette source, pas selon les fichiers du disque. Les épisodes à venir ne sont pas comptés comme manquants.";
+    const coverageList = document.createElement("ul");
+    if (Array.isArray(seasonCoverage)) {
+      for (const row of seasonCoverage) {
+        const season = document.createElement("li");
+        const choose = document.createElement("button");
+        choose.type = "button";
+        choose.textContent = row.seasonNumber === 0 ? "Épisodes spéciaux" : "Saison " + row.seasonNumber;
+        choose.addEventListener("click", () => {
+          selector.value = String(row.seasonNumber);
+          page = 0;
+          render();
+          selector.focus();
+        });
+        const summary = document.createElement("small");
+        summary.textContent = row.reported + "/" + row.total + " avec fichier signalé" +
+          " · Date passée sans fichier : " + row.noFileAired +
+          " · À venir sans fichier : " + row.noFileFuture +
+          " · Sans fichier, diffusion inconnue : " + row.noFileDateUnknown +
+          " · État fichier inconnu : " + row.unknown + ".";
+        season.append(choose, document.createElement("br"), summary);
+        coverageList.append(season);
+      }
+    }
+    coverage.hidden = !coverageList.childElementCount;
+    coverage.append(coverageSummary, coverageNote, coverageList);
     const list = document.createElement("ul");
     const overview = document.createElement("p");
     const nav = document.createElement("nav");
@@ -3021,7 +3051,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     previous.addEventListener("click", () => { if (!previous.disabled) { page--; render(); } });
     next.addEventListener("click", () => { if (!next.disabled) { page++; render(); } });
     status.textContent = "Épisodes lus sur cette source, sans vérification des fichiers sur disque.";
-    content.replaceChildren(label, overview, list, nav);
+    content.replaceChildren(coverage, label, overview, list, nav);
     render();
   }
   button.addEventListener("click", async () => {
@@ -3049,7 +3079,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
       if (!current()) return;
       if (result?.state === "available" && Array.isArray(result.episodes) &&
           result.episodes.length <= 1500) {
-        show(result.episodes);
+        show(result.episodes, result.seasonCoverage);
         return;
       }
       if (result?.state === "selection-invalid" || result?.state === "draft-changed" || result?.state === "not-approved") return expire();

@@ -208,6 +208,26 @@ test("the private setup saves disabled drafts after two factors and never reveal
       await route.fulfill({
         json: {
           state: "available",
+          seasonCoverage: [
+            {
+              seasonNumber: 0,
+              total: 1,
+              reported: 0,
+              noFileAired: 0,
+              noFileFuture: 0,
+              noFileDateUnknown: 0,
+              unknown: 1,
+            },
+            {
+              seasonNumber: 1,
+              total: 21,
+              reported: 1,
+              noFileAired: 0,
+              noFileFuture: 0,
+              noFileDateUnknown: 20,
+              unknown: 0,
+            },
+          ],
           episodes: [
             {
               seasonNumber: 0,
@@ -589,7 +609,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       'button[aria-label^="Lire les saisons et épisodes : Film du lot"]',
     );
     const episodeSheet = episodeButton.locator("xpath=ancestor::details[1]");
-    await episodeSheet.locator("summary").click();
+    await episodeSheet.locator(":scope > summary").click();
     expect(episodeCalls).toHaveLength(0);
     await episodeButton.click();
     await expect(
@@ -604,8 +624,25 @@ test("the private setup saves disabled drafts after two factors and never reveal
       { draftId: sonarrId, seriesId: 31, selection: episodeSelection },
     ]);
     await episodeSheet
-      .getByRole("combobox", { name: "Saison à consulter" })
-      .selectOption("1");
+      .locator("summary")
+      .getByText("Disponibilité par saison")
+      .click();
+    await expect(
+      episodeSheet.getByText(
+        /0\/1 avec fichier signalé.*État fichier inconnu : 1/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText(
+        /1\/21 avec fichier signalé.*Sans fichier, diffusion inconnue : 20/u,
+      ),
+    ).toBeVisible();
+    await episodeSheet
+      .getByRole("button", { name: "Saison 1", exact: true })
+      .click();
+    await expect(
+      episodeSheet.getByRole("combobox", { name: "Saison à consulter" }),
+    ).toHaveValue("1");
     await expect(
       episodeSheet.getByText(/Épisodes 1 à 20 sur 21/u),
     ).toBeVisible();
@@ -617,7 +654,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     expect(episodeCalls).toHaveLength(1);
     expect(await episodeSheet.innerHTML()).not.toContain(episodeSelection);
-    await episodeSheet.locator("summary").click();
+    await episodeSheet.locator(":scope > summary").click();
     await expect(
       episodeSheet.getByText("Épisode 21 : Épisode de recette 21"),
     ).toHaveCount(0);

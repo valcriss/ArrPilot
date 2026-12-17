@@ -8,6 +8,7 @@ import {
 import type { fixtureTitleSearchInput } from "./fixture-title-discovery-preview.js";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
+import { summarizePrivateSonarrSeasons } from "./private-sonarr-season-coverage.js";
 import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
@@ -329,7 +330,14 @@ export function createPrivateArrDraftInspection(
         if (!fresh()) return { state: "selection-invalid" } as const;
         return episodes === null
           ? null
-          : ({ state: "available", episodes } as const);
+          : ({
+              state: "available",
+              episodes,
+              seasonCoverage: summarizePrivateSonarrSeasons(
+                episodes,
+                Date.now(),
+              ),
+            } as const);
       },
     );
     return result.state === "available" ? result.value : result;
