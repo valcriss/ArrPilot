@@ -1,4 +1,9 @@
 import {
+  type createApprovedPrivateArrDestinationPreview,
+  privateArrDestinationInput,
+  privateArrDestinationOutput,
+} from "../application/private-arr-destination-preview.js";
+import {
   previewPrivateSonarrSeasons,
   privateSonarrSeasonChoice,
 } from "../application/private-sonarr-season-preview.js";
@@ -296,6 +301,7 @@ import {
   privateSourceSetupPage,
   privateArrDraftReadPath,
   privateArrDraftEpisodesPath,
+  privateArrDraftDestinationPath,
   privateArrDraftExportCheckPath,
   privateArrDraftAdditionPath,
 } from "./local-arr-draft-page.js";
@@ -738,6 +744,9 @@ export function createLocalWebLoginRoutes(
     ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     privateSourceSetup?: boolean;
     privateDraftAddition?: ReturnType<typeof createPrivateArrDraftAddition>;
+    previewPrivateDestination?: ReturnType<
+      typeof createApprovedPrivateArrDestinationPreview
+    >;
     inspectPrivateDraft?: ReturnType<typeof createPrivateArrDraftInspection>;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
@@ -1018,6 +1027,7 @@ export function createLocalWebLoginRoutes(
     fixtureHealth,
     readFixtureDestinationReferences,
     privateSourceSetup,
+    previewPrivateDestination,
     inspectPrivateDraft,
     privateDraftAddition,
     readFixtureMovieRegistration,
@@ -2451,6 +2461,69 @@ export function createLocalWebLoginRoutes(
             return reply(response, 403);
           return valid ? reply(response, 204) : reply(response, 409);
         } finally {
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
+        drafts !== undefined &&
+        previewPrivateDestination &&
+        request.url === privateArrDraftDestinationPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const parsed = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          1536,
+          privateArrDestinationInput,
+        );
+        if (parsed.kind !== "ok")
+          return reply(response, bodyStatus(parsed.kind));
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            (await resolveSession(token))?.userId === session.userId;
+          const result = await previewPrivateDestination(
+            session.userId,
+            csrf,
+            parsed.value,
+            {
+              signal: AbortSignal.any([stop.signal, AbortSignal.timeout(6000)]),
+              stillSignedIn,
+            },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          if ((await drafts.list(session.userId)) === null)
+            return reply(response, 403);
+          const output = privateArrDestinationOutput.safeParse(result);
+          return output.success
+            ? reply(response, 200, undefined, output.data)
+            : reply(response, 404);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
           response.off("close", abort);
         }
       }

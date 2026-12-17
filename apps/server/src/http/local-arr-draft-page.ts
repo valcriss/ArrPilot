@@ -9,6 +9,8 @@ export const privateArrDraftEpisodesPath =
   "/api/v1/demo/instance-drafts/private-episodes";
 export const privateArrDraftExportCheckPath =
   "/api/v1/demo/instance-drafts/private-export-check";
+export const privateArrDraftDestinationPath =
+  "/api/v1/demo/instance-drafts/private-destination";
 export const privateArrDraftAdditionPath =
   "/api/v1/demo/instance-drafts/private-addition";
 export const localArrDraftPagePath = "/configuration/instances";

@@ -68,6 +68,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   createProvider: (issuer: string, configuration: Configuration) => Provider;
   readPage: Endpoint["readPage"];
   readEpisodes?: NonNullable<Endpoint["readEpisodes"]>;
+  readDestination?: NonNullable<Endpoint["readDestination"]>;
 };
 
 /** Exact loopback issuer and read-only resource; no provider route registered
@@ -167,6 +168,9 @@ export async function startLocalPrivateOAuthRuntime(
           readPage: options.readPage,
           ...(options.readEpisodes
             ? { readEpisodes: options.readEpisodes }
+            : {}),
+          ...(options.readDestination
+            ? { readDestination: options.readDestination }
             : {}),
         }),
     );
