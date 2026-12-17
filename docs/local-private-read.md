@@ -430,3 +430,20 @@ Une source qui n’est plus autorisée ne rend aucun titre. Les états de fichie
 sont des indications de Sonarr ou Radarr, pas une vérification du disque.
 Le kit Docker garde son interface Web privée : cette recette ne monte pas de
 route MCP dans le kit et ne configure ni Claude ni ChatGPT.
+
+## Recherche de titres et limites du test isolé
+
+La recherche de nouveaux titres (`series/lookup` et `movie/lookup`) ne
+désigne ni une recherche de releases, ni la sélection d’un téléchargement.
+La campagne de compatibilité appelle ces deux routes GET avec une clé absente
+ou invalide, puis un identifiant explicitement mal formé avec une clé valable.
+Elle vérifie aussi le cas où Sonarr retrouve directement une série fictive
+déjà présente, par son identifiant TVDB exact, et où ArrPilot peut projeter
+cette réponse dans son contrat de recette.
+
+La campagne ne vérifie pas la recherche par nom auprès des fournisseurs de
+métadonnées ni un résultat positif Radarr. Ces chemins utilisent des services
+externes dans les versions épinglées ([Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs),
+[Radarr](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs)).
+Le test n’utilise aucun de ces services, ne modifie aucun catalogue et n’active
+pas la recherche par titre sur une installation utilisateur.
