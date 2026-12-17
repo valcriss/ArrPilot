@@ -26,7 +26,12 @@ async function openRelay(kind, native, cleanup, seriesId) {
     "ArrPilot fixture CA " + kind,
   );
   const hits = [];
-  const allowed = new Set(["/api/v3/system/status", "/api/v3/" + apis[kind]]);
+  const allowed = new Set([
+    "/api/v3/system/status",
+    "/api/v3/" + apis[kind],
+    "/api/v3/qualityprofile",
+    "/api/v3/rootfolder",
+  ]);
   if (kind === "sonarr") {
     assert.ok(Number.isSafeInteger(seriesId) && seriesId > 0);
     allowed.add("/api/v3/episode?seriesId=" + seriesId);
@@ -59,6 +64,25 @@ async function openRelay(kind, native, cleanup, seriesId) {
           agent: false,
         },
         (reply) => {
+          if (path === "/api/v3/qualityprofile") {
+            let bytes = 0;
+            reply.on("data", (chunk) => {
+              bytes += chunk.length;
+            });
+            reply.once("close", () => {
+              process.stdout.write(
+                "Isolated " +
+                  kind +
+                  " native profile response: HTTP " +
+                  (reply.statusCode ?? 0) +
+                  ", relay bytes " +
+                  bytes +
+                  ", complete " +
+                  reply.complete +
+                  ".\n",
+              );
+            });
+          }
           response.writeHead(reply.statusCode ?? 502, {
             "Content-Type":
               reply.headers["content-type"] ?? "application/octet-stream",
@@ -131,7 +155,9 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
     const approvalFile = join(dirname(f.file), "pinned-approval.json");
     const sources = {};
     for (const kind of Object.keys(apis)) {
-      const expected = await natives[kind].populate();
+      const expected = await natives[kind].populate(undefined, {
+        destination: true,
+      });
       const relay = await openRelay(
         kind,
         natives[kind],
@@ -391,11 +417,103 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
     process.stdout.write(
       "Packaged private destination rejected existing Sonarr and Radarr IDs with a catalogue read only.\n",
     );
+    async function destination(kind, id, choice) {
+      const service = kind === "sonarr" ? "tvdb" : "tmdb";
+      const response = await fetch(draftPath + "/private-destination", {
+        cookie,
+        csrf: list.csrf,
+        json: {
+          source: sources[kind].saved.id,
+          kind,
+          candidate: { service, id },
+          ...(choice ? { choice } : {}),
+        },
+      });
+      assert.equal(response.status, 200);
+      const raw = await response.text();
+      assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
+      return JSON.parse(raw);
+    }
+    const absentId = 2_000_000_009;
+    const expectNativeReferenceCalls = (kind, from) => {
+      assert.deepEqual(
+        sources[kind].hits.slice(from).sort(),
+        [
+          "/api/v3/" + apis[kind],
+          "/api/v3/qualityprofile",
+          "/api/v3/rootfolder",
+        ].sort(),
+      );
+    };
+    for (const kind of Object.keys(apis)) {
+      const { hits, expected } = sources[kind];
+      let before = hits.length;
+      const refs = await destination(kind, absentId);
+      assert.equal(refs.state, "references");
+      assert.equal(refs.mode, "read-only");
+      assert.match(refs.proof, /^[A-Za-z0-9_-]{43}$/u);
+      assert.equal(
+        refs.references.profiles.state,
+        "available",
+        kind + " profile collection",
+      );
+      assert.ok(refs.references.profiles.rows.length > 0);
+      assert.deepEqual(refs.references.folders, {
+        state: "available",
+        rows: [expected.rootFolder],
+      });
+      expectNativeReferenceCalls(kind, before);
+      const profile = refs.references.profiles.rows[0];
+      const choice = {
+        proof: refs.proof,
+        profile,
+        folder: expected.rootFolder,
+      };
+      before = hits.length;
+      const result = await destination(kind, absentId, choice);
+      assert.equal(result.state, "preview");
+      assert.equal(result.mode, "read-only");
+      assert.deepEqual(result.registration, { state: "not-observed" });
+      assert.deepEqual(result.destination, {
+        source: sources[kind].saved.id,
+        kind,
+        state: "confirmed",
+        profile: { state: "confirmed", value: profile },
+        folder: { state: "confirmed", value: expected.rootFolder },
+      });
+      expectNativeReferenceCalls(kind, before);
+      before = hits.length;
+      const stale = await destination(kind, absentId, {
+        ...choice,
+        profile: { ...profile, name: "Ancien libellé de test" },
+      });
+      assert.equal(stale.state, "preview");
+      assert.equal(stale.destination.state, "needs-review");
+      assert.deepEqual(stale.destination.profile, { state: "changed" });
+      expectNativeReferenceCalls(kind, before);
+      before = hits.length;
+      assert.equal(
+        (await destination(kind, absentId + 1, choice)).state,
+        "selection-changed",
+      );
+      assert.equal(hits.length, before);
+    }
+    process.stdout.write(
+      "Packaged private destination confirmed current native Sonarr and Radarr profiles and folders, refused a stale label, and never forwarded writes.\n",
+    );
     await sonarr.stop();
     assert.deepEqual(await read("sonarr"), {
       state: "unavailable",
       reason: "connection-unverified",
     });
+    const beforeUnavailable = sources.sonarr.hits.length;
+    const unavailable = await destination("sonarr", absentId);
+    assert.equal(unavailable.state, "blocked");
+    assert.deepEqual(unavailable.registration, { state: "unavailable" });
+    assert.deepEqual(sources.sonarr.hits.slice(beforeUnavailable), [
+      "/api/v3/series",
+    ]);
+    assert.equal((await destination("radarr", absentId)).state, "references");
     assert.equal((await read("radarr")).state, "available");
     assert.equal((await fetch("/mcp", { cookie })).status, 404);
     process.stdout.write(

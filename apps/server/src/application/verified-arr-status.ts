@@ -13,6 +13,7 @@ import { projectFixtureRegistrationRows } from "./fixture-addition-registration.
 import { readDemoMoviesResult, readDemoSeriesResult } from "@arrpilot/core";
 import { z } from "zod";
 import {
+  maxArrProfileBytes,
   readArrProfiles,
   readArrRootFolders,
 } from "./arr-default-references.js";
@@ -243,6 +244,7 @@ function verifiedReferenceReaders(options: Options) {
       state: "references" as const,
       rows: readArrProfiles(bytes),
     }),
+    maxArrProfileBytes,
   );
   const folders = createVerifiedRead(
     options,

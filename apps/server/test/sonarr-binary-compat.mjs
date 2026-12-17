@@ -10,7 +10,14 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -489,11 +496,34 @@ async function withVendor(kind, binary, version, run) {
       port,
       key,
       stop: () => stopChild(child),
-      populate: async (feed) => {
+      populate: async (feed, { destination = false } = {}) => {
         await stopForSeeding();
         const expected = await (kind === "sonarr"
           ? seedSyntheticSeries(data)
           : seedSyntheticMovie(data));
+        if (destination) {
+          const folder = join(data, "empty-fictional-root");
+          await mkdir(folder, { mode: 0o700 });
+          const file = join(data, kind + ".db");
+          const info = await lstat(file);
+          assert.ok(
+            info.isFile() && info.nlink === 1 && info.uid === process.getuid(),
+          );
+          using database = new DatabaseSync(file);
+          assert.equal(
+            database.prepare("SELECT COUNT(*) AS count FROM RootFolders").get()
+              .count,
+            0,
+          );
+          const inserted = database
+            .prepare("INSERT INTO RootFolders (Path) VALUES (?)")
+            .run(folder);
+          assert.equal(inserted.changes, 1);
+          expected.rootFolder = {
+            id: Number(inserted.lastInsertRowid),
+            path: folder,
+          };
+        }
         if (feed) {
           await seedNativeReleaseFeed(data, kind, feed);
           releaseFeed = feed;
