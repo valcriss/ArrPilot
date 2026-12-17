@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -44,6 +45,7 @@ function fixtureDocker({
     [initializer, b],
   ]),
   arch = "amd64",
+  savePlatform = platform,
   daemon = "linux/x86_64",
   endpoint = "unix:///var/run/docker.sock",
   imageRevision = revision,
@@ -64,7 +66,7 @@ function fixtureDocker({
         "image",
         "save",
         "--platform",
-        platform,
+        savePlatform,
         "--output",
       ]);
       assert.deepEqual(args.slice(6), [server, initializer]);
@@ -771,6 +773,17 @@ test("prepares exact private trial image references after matching revision and 
   assert.equal(await readFile(env, "utf8"), "keep user settings\n");
 });
 
+const nativeArch = process.arch === "arm64" ? "arm64" : "amd64";
+const nativePlatform = "linux/" + nativeArch;
+function nativeFixtureDocker(options = {}) {
+  return fixtureDocker({
+    arch: nativeArch,
+    daemon: nativePlatform,
+    savePlatform: nativePlatform,
+    ...options,
+  });
+}
+
 test("receives only a separately verified private kit, then admits the exact loaded pair", async (t) => {
   const root = await setup(t);
   const target = join(root, "transfer");
@@ -778,14 +791,14 @@ test("receives only a separately verified private kit, then admits the exact loa
   const env = join(destination, ".env");
   const { manifestSha256 } = await exportBundle(
     target,
-    platform,
+    nativePlatform,
     server,
     initializer,
-    fixtureDocker().run,
+    nativeFixtureDocker().run,
   );
   const kitSha = "c".repeat(64);
   const ids = new Map();
-  const local = fixtureDocker({ ids });
+  const local = nativeFixtureDocker({ ids });
   const steps = [];
   const deps = {
     run: local.run,
@@ -811,7 +824,7 @@ test("receives only a separately verified private kit, then admits the exact loa
   };
   assert.deepEqual(
     await receivePrivateKit(target, manifestSha256, kitSha, destination, deps),
-    { status: "private-kit-received", platform, revision },
+    { status: "private-kit-received", platform: nativePlatform, revision },
   );
   assert.deepEqual(steps, ["extract", "load"]);
   assert.equal((await stat(env)).mode & 0o777, 0o600);
@@ -830,10 +843,10 @@ test("refuses conflicting, substituted, or unverified inputs without starting Do
   const destination = join(root, "received");
   const { manifestSha256 } = await exportBundle(
     target,
-    platform,
+    nativePlatform,
     server,
     initializer,
-    fixtureDocker().run,
+    nativeFixtureDocker().run,
   );
   const kitSha = "c".repeat(64);
   const load = () => assert.fail("must not import");
@@ -847,8 +860,8 @@ test("refuses conflicting, substituted, or unverified inputs without starting Do
     /kit SHA-256/u,
   );
   for (const local of [
-    fixtureDocker({ ids: new Map([[server, b]]) }),
-    fixtureDocker({ endpoint: "npipe:////./pipe/docker_engine" }),
+    nativeFixtureDocker({ ids: new Map([[server, b]]) }),
+    nativeFixtureDocker({ endpoint: "npipe:////./pipe/docker_engine" }),
   ]) {
     await assert.rejects(
       receivePrivateKit(target, manifestSha256, kitSha, destination, {
@@ -859,7 +872,7 @@ test("refuses conflicting, substituted, or unverified inputs without starting Do
       /local alias|local Docker daemon/u,
     );
   }
-  const local = fixtureDocker({ ids: new Map() });
+  const local = nativeFixtureDocker({ ids: new Map() });
   await assert.rejects(
     receivePrivateKit(target, manifestSha256, kitSha, destination, {
       run: local.run,
@@ -890,13 +903,13 @@ test("does not write the private environment when loaded metadata fails verifica
   const destination = join(root, "received");
   const { manifestSha256 } = await exportBundle(
     target,
-    platform,
+    nativePlatform,
     server,
     initializer,
-    fixtureDocker().run,
+    nativeFixtureDocker().run,
   );
   const ids = new Map();
-  const local = fixtureDocker({ ids, initializerRole: "server" });
+  const local = nativeFixtureDocker({ ids, initializerRole: "server" });
   await assert.rejects(
     receivePrivateKit(target, manifestSha256, "c".repeat(64), destination, {
       run: local.run,
