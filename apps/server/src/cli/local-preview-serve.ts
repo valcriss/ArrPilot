@@ -1,3 +1,4 @@
+import { createApprovedPrivateArrDestinationPreview } from "../application/private-arr-destination-preview.js";
 import { createPrivateArrDraftAddition } from "../application/private-arr-draft-addition.js";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
@@ -178,6 +179,12 @@ export async function runLocalPreviewServe(
                           store: lease,
                           openEnvelope: vault.open,
                         }),
+                        previewPrivateDestination:
+                          createApprovedPrivateArrDestinationPreview({
+                            approval,
+                            store: lease,
+                            openEnvelope: vault.open,
+                          }),
                         inspectPrivateDraft: createPrivateArrDraftInspection(
                           {
                             approval,

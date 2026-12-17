@@ -1264,6 +1264,7 @@ async function privateDockerMcp() {
     assert.ok(sonarr && radarr);
     const both = [sonarr, radarr];
     const episodeTool = "list_local_sonarr_episodes";
+    const destinationTool = "preview_local_arr_destination";
     let sonarrRef;
     for (const [source, other, kind] of [
       [sonarr, radarr, "sonarr"],
@@ -1272,8 +1273,17 @@ async function privateDockerMcp() {
       const token = await freshToken(session, source, both);
       assert.deepEqual(
         (await rpc(token, "tools/list", {})).tools.map(({ name }) => name),
-        [tool, episodeTool],
+        [tool, episodeTool, destinationTool],
       );
+      const crossedDestination = await rpc(token, "tools/call", {
+        name: destinationTool,
+        arguments: {
+          source: other,
+          kind: kind === "sonarr" ? "radarr" : "sonarr",
+          candidate: { service: kind === "sonarr" ? "tmdb" : "tvdb", id: 401 },
+        },
+      });
+      assert.equal(crossedDestination.isError, true);
       assert.equal(
         (
           await rpc(token, "tools/call", {

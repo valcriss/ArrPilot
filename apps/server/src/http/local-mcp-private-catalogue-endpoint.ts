@@ -1,4 +1,8 @@
 import {
+  privateArrDestinationInput,
+  privateArrDestinationOutput,
+} from "../application/private-arr-destination-preview.js";
+import {
   createMcpHandler,
   McpServer,
   type AuthInfo,
@@ -20,6 +24,7 @@ export type ReadPage = (
   ...args: Parameters<PrivateCatalogue>
 ) => ReturnType<PrivateCatalogue>;
 type ReadEpisodes = PrivateCatalogue["readEpisodes"];
+type ReadDestination = PrivateCatalogue["readDestination"];
 
 export function registerLocalPrivateCataloguePageTool(
   server: McpServer,
@@ -119,6 +124,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
   readEpisodes?: ReadEpisodes;
+  readDestination?: ReadDestination;
 }) {
   const transport = createMcpHandler(
     ({ authInfo }) => {
@@ -132,6 +138,45 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.readEpisodes,
+        );
+      const readDestination = options.readDestination;
+      if (readDestination)
+        server.registerTool(
+          "preview_local_arr_destination",
+          {
+            description:
+              "Preview a profile and root folder for an explicitly supplied TVDB series ID or TMDB film ID on one approved source. First omit choice to check for existing copies and see the available references. Then use the returned proof with explicit choices, using the same session and candidate. Does not verify the ID at an external provider, add the title, or download anything.",
+            inputSchema: privateArrDestinationInput,
+            outputSchema: privateArrDestinationOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadDestination>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readDestination(authInfo, input, signal);
+            } catch {
+              // No upstream data or errors are relayed through failures.
+            }
+            const output = privateArrDestinationOutput.safeParse(result);
+            if (!output.success || signal.aborted)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
         );
       return server;
     },

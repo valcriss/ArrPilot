@@ -162,6 +162,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       },
       readPage: catalogue.readPage,
       readEpisodes: catalogue.readPage.readEpisodes,
+      readDestination: catalogue.readPage.readDestination,
     });
     t.after(() => runtime.close());
     const { issuer, resource } = runtime;
@@ -326,7 +327,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     const tool = "read_local_arr_catalogue_page";
     assert.deepEqual(
       (await sdk.listTools()).tools.map(({ name }) => name),
-      [tool, "list_local_sonarr_episodes"],
+      [tool, "list_local_sonarr_episodes", "preview_local_arr_destination"],
     );
     const call = (source) =>
       sdk.callTool({ name: tool, arguments: { source } });
@@ -463,6 +464,45 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
 
     assert.equal((await call(sonarr)).isError, true);
     assert.equal(r.countReads().received, radarrReads);
+
+    const previewTool = "preview_local_arr_destination";
+    const film = {
+      source: radarr,
+      kind: "radarr",
+      candidate: { service: "tmdb", id: 402 },
+    };
+    const plan = (client, args) =>
+      client.callTool({ name: previewTool, arguments: args });
+    const beforeDestination = r.countReads().received;
+    assert.equal((await plan(seriesSdk, film)).isError, true);
+    assert.equal(r.countReads().received, beforeDestination);
+    const duplicate = await plan(sdk, {
+      ...film,
+      candidate: { service: "tmdb", id: 401 },
+    });
+    assert.equal(duplicate.structuredContent.state, "blocked");
+    assert.equal(duplicate.structuredContent.registration.state, "existing");
+    assert.equal(r.countReads().received, beforeDestination + 1);
+    const selection = await plan(sdk, film);
+    assert.equal(selection.structuredContent.state, "references");
+    const references = selection.structuredContent.references;
+    const choice = {
+      proof: selection.structuredContent.proof,
+      profile: references.profiles.rows[0],
+      folder: references.folders.rows[0],
+    };
+    const previewed = await plan(sdk, { ...film, choice });
+    assert.equal(previewed.structuredContent.state, "preview");
+    assert.equal(previewed.structuredContent.destination.state, "confirmed");
+    assert.equal(previewed.structuredContent.mode, "read-only");
+    const beforeWrongProof = r.countReads().received;
+    const wrongProof = await plan(sdk, {
+      ...film,
+      candidate: { service: "tmdb", id: 403 },
+      choice,
+    });
+    assert.equal(wrongProof.structuredContent.state, "selection-changed");
+    assert.equal(r.countReads().received, beforeWrongProof);
 
     const initialSonarrReads = s.countReads().received;
     const initialRadarrReads = r.countReads().received;

@@ -1212,6 +1212,18 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
   let stillActive = true;
   let stillAdmin = true;
   let revokeOnRead = false;
+  const target = {
+    source: draftId,
+    kind: "sonarr",
+    candidate: { service: "tvdb", id: 401 },
+  } as const;
+  const destination = vi.fn(async () => ({
+    ...target,
+    mode: "read-only" as const,
+    state: "blocked" as const,
+    registration: { state: "existing" as const, nativeId: 1 },
+  }));
+
   let unblockEpisodes: (() => void) | undefined;
   const episodes = vi.fn(async () => {
     await new Promise<void>((resolve) => {
@@ -1260,6 +1272,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         create: async () => null,
       },
       privateSourceSetup: true,
+      previewPrivateDestination: destination,
       inspectPrivateDraft: Object.assign(inspect, {
         checkApproval: approvalCheck,
         reviewObservations: review,
@@ -1343,6 +1356,42 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(inspect).toHaveBeenCalledTimes(1);
+
+    const previewDestination = (
+      body: unknown,
+      headers: Record<string, string>,
+    ) =>
+      fetch(origin + drafts + "/private-destination", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await previewDestination(target, {})).status).toBe(401);
+    expect((await previewDestination(target, { cookie })).status).toBe(403);
+    expect(
+      (
+        await previewDestination(
+          { ...target, candidate: { service: "tmdb", id: 401 } },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
+    stillAdmin = false;
+    expect((await previewDestination(target, authorized)).status).toBe(403);
+    stillAdmin = true;
+    expect(destination).not.toHaveBeenCalled();
+    const duplicate = await previewDestination(target, authorized);
+    expect(duplicate.status).toBe(200);
+    expect(await duplicate.json()).toMatchObject({
+      state: "blocked",
+      registration: { state: "existing", nativeId: 1 },
+    });
+    expect(destination).toHaveBeenCalledExactlyOnceWith(
+      "admin",
+      data.csrf,
+      target,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
 
     const episodeInput = {
       draftId,

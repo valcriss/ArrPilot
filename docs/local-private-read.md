@@ -462,3 +462,17 @@ référence d'épisodes du même compte, jeton et exemplaire. Modes :
 porte sur l'observation complète qui alimente la page, pas sur les 20 lignes
 paginées. La réponse ne garantit ni la complétude d'une saison ni la présence
 d'un fichier sur disque ; elle n'ajoute, ne modifie et ne télécharge rien.
+
+### Prévisualiser le profil et le dossier par identifiant
+
+Dans la configuration de la source privée, fournis un identifiant TVDB
+(Sonarr) ou TMDB (Radarr) et vérifie-le sur cette source. Si un exemplaire
+existe déjà, ou si le catalogue ne permet pas de confirmer son absence, la
+prévisualisation ne propose aucun profil ou dossier. Sinon, choisis les deux
+références affichées. ArrPilot les relit avant d'afficher l'aperçu.
+
+Le MCP local expose le même parcours avec `preview_local_arr_destination`.
+Une première requête sans `choice` renvoie les références et une preuve.
+La seconde reprend la source, le type et l'identifiant avec `choice`
+(`proof`, `profile`, `folder`) dans la même session. Cet aperçu ne vérifie
+pas l'identifiant chez le fournisseur et n'effectue ni ajout ni téléchargement.

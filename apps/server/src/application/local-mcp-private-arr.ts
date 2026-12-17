@@ -1,3 +1,7 @@
+import {
+  createApprovedPrivateArrDestinationPreview,
+  privateArrDestinationInput,
+} from "./private-arr-destination-preview.js";
 import { createHash, randomBytes } from "node:crypto";
 import {
   privateEpisodePageInput,
@@ -311,7 +315,36 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
-  return Object.assign(readPage, { readEpisodes });
+  const previewDestination =
+    createApprovedPrivateArrDestinationPreview(options);
+  async function readDestination(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateArrDestinationInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await previewDestination(
+            actor,
+            scopeFor(auth),
+            query.data,
+            permission,
+          );
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  return Object.assign(readPage, { readEpisodes, readDestination });
 }
 
 /** Local administrator trial. The terminal specifies the candidate sources,

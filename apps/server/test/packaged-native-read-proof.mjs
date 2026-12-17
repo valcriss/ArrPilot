@@ -362,6 +362,35 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
         );
       }
     }
+    for (const [kind, service, id] of [
+      ["sonarr", "tvdb", 2_000_000_001],
+      ["radarr", "tmdb", 2_000_000_003],
+    ]) {
+      const source = sources[kind];
+      const before = source.hits.length;
+      const response = await fetch(draftPath + "/private-destination", {
+        cookie,
+        csrf: list.csrf,
+        json: { source: source.saved.id, kind, candidate: { service, id } },
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        source: source.saved.id,
+        kind,
+        candidate: { service, id },
+        mode: "read-only",
+        state: "blocked",
+        registration: {
+          state: "existing",
+          nativeId:
+            source.expected[kind === "sonarr" ? "series" : "movies"][0].id,
+        },
+      });
+      assert.deepEqual(source.hits.slice(before), ["/api/v3/" + apis[kind]]);
+    }
+    process.stdout.write(
+      "Packaged private destination rejected existing Sonarr and Radarr IDs with a catalogue read only.\n",
+    );
     await sonarr.stop();
     assert.deepEqual(await read("sonarr"), {
       state: "unavailable",
