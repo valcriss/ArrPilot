@@ -297,6 +297,43 @@ class PrivateReadLauncher(unittest.TestCase):
         self.process.assert_not_called()
         self.exec.assert_not_called()
 
+    def test_approval_check_binds_to_exact_explicit_draft_set_offline(self):
+        sonarr = "arr-34bc3a32-b283-40a1-88c4-48b2811c9da1"
+        radarr = "arr-34bc3a32-b283-40a1-88c4-48b2811c9da2"
+        other = "arr-34bc3a32-b283-40a1-88c4-48b2811c9da3"
+        self.approvals.write_text(json.dumps(dict(version=1, sources=[
+            dict(draftId=sonarr, baseUrl="https://sonarr.fixture.invalid/",
+                 address="192.168.10.11", keySha256="a3" * 32),
+            dict(draftId=radarr, baseUrl="https://radarr.fixture.invalid/",
+                 address="192.168.10.12", keySha256="b4" * 32),
+        ])))
+        args = argparse.Namespace(key=None, approvals=str(self.approvals), ca=None)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.launcher.check_files(argparse.Namespace(
+                **vars(args), expect_draft=[radarr, sonarr],
+            ), self.kit)
+        self.assertIn("sélection exacte", output.getvalue())
+        for hidden in (sonarr, radarr, "a3" * 32, "192.168.10.11", str(self.approvals)):
+            self.assertNotIn(hidden, output.getvalue())
+        for requested in ([sonarr], [sonarr, other], [sonarr, radarr, other]):
+            with self.assertRaisesRegex(self.launcher.Refused, "ne correspond pas exactement") as error:
+                self.launcher.check_files(argparse.Namespace(
+                    **vars(args), expect_draft=requested,
+                ), self.kit)
+            self.assertNotIn(other, str(error.exception))
+        for requested in ([sonarr, sonarr], [sonarr, "secret-invalid"]):
+            with self.assertRaisesRegex(self.launcher.Refused, "valides et distincts") as error:
+                self.launcher.check_files(argparse.Namespace(
+                    **vars(args), expect_draft=requested,
+                ), self.kit)
+            self.assertNotIn("secret-invalid", str(error.exception))
+        with self.assertRaisesRegex(self.launcher.Refused, "indique le fichier"):
+            self.launcher.check_files(argparse.Namespace(
+                key=str(self.key), approvals=None, ca=None, expect_draft=[sonarr],
+            ), self.kit)
+        self.process.assert_not_called()
+        self.exec.assert_not_called()
+
     def test_check_files_rejects_bad_shapes_and_untrusted_file_types(self):
         args = argparse.Namespace(key=str(self.key), approvals=None, ca=None)
         self.key.write_text("A" * 64)

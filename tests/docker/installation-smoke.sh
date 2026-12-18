@@ -356,7 +356,24 @@ private_docker_web() (
   test ! -s "$fixture/radarr-calls"
   echo "The packaged approval preparer matched the two reviewed drafts without echoing or persisting fixture keys."
   python3 "$source_dir/arrpilot-local.py" check-files \
-    --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem"
+    --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem" \
+    --expect-draft "${draft_list[1]}" --expect-draft "${draft_list[0]}" \
+    > "$scratch/approval-selection.out"
+  grep -Fq 'Approbations : sélection exacte des brouillons vérifiée.' "$scratch/approval-selection.out"
+  if python3 "$source_dir/arrpilot-local.py" check-files \
+    --approvals "$fixture/approvals.json" --expect-draft "${draft_list[0]}" \
+    > "$scratch/unexpected-approval.out" 2>&1; then
+    echo "The packaged check unexpectedly accepted an extra approval." >&2
+    exit 1
+  fi
+  grep -Fq 'la sélection ne correspond pas exactement' "$scratch/unexpected-approval.out"
+  for draft in "${draft_list[@]}"; do
+    if grep -Fq -- "$draft" "$scratch/approval-selection.out" "$scratch/unexpected-approval.out"; then
+      echo "The offline check disclosed a draft identifier." >&2
+      exit 1
+    fi
+  done
+  echo "The packaged offline check matched exactly the two reviewed drafts, refused an extra approval, and printed no draft identifier."
   "${launcher[@]}" status --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem" \
     > "$scratch/private-status.out"
   grep -Fq 'Volume d’essai : reconnu.' "$scratch/private-status.out"

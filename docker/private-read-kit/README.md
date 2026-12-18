@@ -278,13 +278,18 @@ qu’il peut encore les lire. Tu peux vérifier un seul fichier à la fois :
 ```sh
 python3 arrpilot-local.py check-files \
   --key /chemin/prive/installation.key \
-  --approvals /chemin/prive/arr-approvals.json
+  --approvals /chemin/prive/arr-approvals.json \
+  --expect-draft "$ID_SONARR" --expect-draft "$ID_RADARR"
 ```
 
-Ajoute `--ca /chemin/ca-publique.pem` si tu utilises un certificat
-d’autorité local. Ce contrôle vérifie les formats sans afficher les
-chemins ou les données. Il ne valide pas le montage pour l’UID 10001, la
-clé de la base, ni la connexion TLS aux sources. Il ne lance pas Docker.
+Remplace les deux variables par les identifiants relevés dans l’interface
+privée, sans les copier dans un journal partagé. Avec `--expect-draft`,
+tout brouillon manquant, différent ou en trop fait échouer le contrôle ;
+l’ordre n’a pas d’importance. Omet ces options pour le seul contrôle de
+format. Ajoute `--ca /chemin/ca-publique.pem` si tu utilises un certificat
+d’autorité local. Ce contrôle ne révèle aucun identifiant, chemin ou
+secret et ne lance pas Docker. Il ne valide pas le montage pour l’UID
+10001, la correspondance avec la base, ni la connexion TLS aux sources.
 
 Relance ensuite en montant les approbations en lecture seule :
 
