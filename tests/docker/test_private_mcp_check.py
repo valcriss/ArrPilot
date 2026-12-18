@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 from pathlib import Path
 from time import monotonic
 import unittest
@@ -67,7 +68,6 @@ class PrivateMcpCheck(unittest.TestCase):
                 "page": 1, "nextPage": 2, "rows": [
                     {"title": "Test", "year": 2024, "monitored": True, "files": "unknown"}],
             })
-            import json
             sent = [json.loads(c.args[2]) for c in post.call_args_list]
             self.assertEqual([x["method"] for x in sent],
                              ["initialize", "notifications/initialized", "tools/call"])
@@ -81,6 +81,76 @@ class PrivateMcpCheck(unittest.TestCase):
                 b'{"jsonrpc":"2.0","id":2,"result":{"isError":true,"content":[{"text":"private"}]}}')):
             with self.assertRaisesRegex(CLIENT.Refused, "catalogue n.est pas accessible"):
                 CLIENT.rpc(48900, "token", "tools/call", {}, message_id=2)
+
+
+    def test_agenda_dates_are_exact_and_bounded(self):
+        self.assertEqual(CLIENT.agenda_window("2026-12-15", "2027-01-14"),
+                         {"from": "2026-12-15", "to": "2027-01-14"})
+        for start, end in [(None, "2024-01-02"), ("2024-1-01", "2024-01-02"),
+                           ("2025-02-29", "2025-03-01"), ("2024-01-01", "2024-02-01"),
+                           ("2024-01-02", "2024-01-01")]:
+            with self.subTest(start=start, end=end), self.assertRaises(CLIENT.Refused):
+                CLIENT.agenda_window(start, end)
+
+    def test_agenda_command_does_not_authorize_invalid_arguments(self):
+        base = ["check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp"]
+        source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
+        for options in (["--source", source, "--from", "2024-01-02"],
+                        ["--agenda", "--sonarr-source", source, "--radarr-source", source],
+                        ["--agenda", "--sonarr-source", source,
+                         "--radarr-source", source[:-1] + "2", "--from", "bad"]):
+            with (self.subTest(options=options), patch.object(CLIENT.sys, "argv", base + options),
+                  patch.object(CLIENT, "authorize") as authorize, patch("sys.stderr", new=io.StringIO())):
+                self.assertEqual(CLIENT.main(), 2)
+                authorize.assert_not_called()
+
+    def test_agenda_reports_partial_without_exposing_other_metadata(self):
+        movie = {"kind": "movie-release", "title": "Film fictif", "year": 2024,
+                 "day": "2024-01-02", "releaseKind": "theatricalOn",
+                 "monitored": True, "hasFile": False}
+        page = {"state": "partial", "sources": {"sonarr": "unavailable", "radarr": "observed"},
+                "page": 1, "nextPage": None, "totalMatches": 1,
+                "rows": [dict(movie, path="/internal", airDateUtc="private")],
+                "token": "private"}
+        window = {"from": "2024-01-02", "to": "2024-01-09"}
+        with patch.object(CLIENT, "rpc", side_effect=[
+                {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": page}]) as rpc:
+            answer = CLIENT.read_agenda(48901, "token", "sonarr", "radarr", window, 1)
+        self.assertEqual(answer, {key: value for key, value in dict(page, rows=[movie]).items()
+                                  if key != "token"})
+        self.assertEqual(rpc.call_args.args[3], {
+            "name": "read_local_arr_agenda",
+            "arguments": {"sonarrSource": "sonarr", "radarrSource": "radarr",
+                          "window": window, "page": 1}})
+
+    def test_agenda_keeps_unavailable_and_empty_distinct_and_rejects_bad_rows(self):
+        window = {"from": "2024-01-02", "to": "2024-01-09"}
+        empty = {"state": "observed", "sources": {"sonarr": "observed", "radarr": "observed"},
+                 "page": 1, "nextPage": None, "totalMatches": 0, "rows": []}
+        offline = dict(empty, state="unavailable",
+                       sources={"sonarr": "unavailable", "radarr": "unavailable"})
+        episode = {"kind": "episode", "seriesTitle": "Série fictive", "episodeTitle": None,
+                   "seasonNumber": 1, "episodeNumber": 2, "day": "2024-01-02",
+                   "airDateUtc": "2024-01-02T20:00:00.000Z", "monitored": True, "hasFile": None}
+        legitimate = dict(empty, rows=[episode], totalMatches=1)
+
+        def read(page):
+            with patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": page}]):
+                return CLIENT.read_agenda(48901, "token", "sonarr", "radarr", window, 1)
+
+        for result in (empty, offline, legitimate):
+            self.assertEqual(read(result), result)
+        for malformed in (dict(offline, rows=[episode], totalMatches=1),
+                          dict(empty, nextPage=True), dict(empty, page=True),
+                          dict(legitimate, rows=[dict(episode, airDateUtc="2024-01-09T20:00:00Z")]),
+                          dict(legitimate, rows=[dict(episode, day="2024-01-01")]),
+                          dict(legitimate, rows=[dict(episode, monitored=1)]),
+                          dict(legitimate, state="partial",
+                               sources={"sonarr": "unavailable", "radarr": "observed"})):
+            with self.subTest(malformed=malformed), self.assertRaises(CLIENT.Refused):
+                read(malformed)
 
 
 if __name__ == "__main__":

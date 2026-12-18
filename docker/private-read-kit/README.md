@@ -447,6 +447,29 @@ téléchargement. Le jeton expire sans renouvellement automatique.
 Déconnecte le Web pour révoquer la session, ou arrête la commande avec
 Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
 
+### Lire une page de l’agenda via le client MCP
+
+Avec les deux brouillons et les mêmes ports locaux, lance le client en
+mode agenda. Les dates, inclusives, sont exprimées en UTC. Choisis une
+fenêtre de 31 jours maximum :
+
+```sh
+python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
+  --resource 'http://127.0.0.1:49102/mcp' --agenda \
+  --sonarr-source '<identifiant Sonarr>' --radarr-source '<identifiant Radarr>' \
+  --from 2027-01-02 --to 2027-01-09
+```
+
+Indiquer les deux brouillons ne donne aucun droit supplémentaire. Si tu
+n’autorises qu’une source, le résultat `partial` montre ses événements et
+marque l’autre source `unavailable`. Relance une demande distincte pour
+essayer l’autre source. Un agenda vide dont la lecture a réussi est
+distinct d’une source indisponible. `--page` effectue une nouvelle lecture
+de 20 lignes maximum ; ce n’est ni un export ni un instantané conservé.
+Les sorties de films restent des dates sans heure. Aucune écriture, aucun
+téléchargement ni notification n’est déclenché. Pour voir les deux sources
+ensemble lors de ce premier essai, utilise la vue Web de l’agenda mixte.
+
 ### Exporter les titres filtrés
 
 Après une lecture groupée, **Exporter les résultats filtrés** produit
@@ -518,8 +541,8 @@ This button requires a fresh catalogue read in the same Web session. It
 does not check the disk or modify Sonarr. A compatible local MCP client can
 also ask the Sonarr catalogue tool for `includeEpisodeRefs: true`, then use
 `list_local_sonarr_episodes` with that source and reference under the same
-OAuth authorization. The bundled Python client still reads catalogue pages
-only.
+OAuth authorization. The bundled Python client does not read an
+individual series’ episodes.
 
 On a configured Sonarr draft, expand **Agenda Sonarr**, choose an inclusive
 UTC period of up to 31 days, then select **Lire l’agenda**. This reads the
@@ -540,8 +563,10 @@ the unavailable source type without treating an unread source as empty.
 The local MCP tool `read_local_arr_agenda` accepts `sonarrSource`,
 `radarrSource`, the same `window`, and optional `page`. Each source
 needs its own active approval; MCP also needs its own OAuth consent. Paging
-is a fresh read, not a cursor or a snapshot. No notifications or source
-changes are made.
+is a fresh read, not a cursor or a snapshot. The bundled Python client
+can request this view with `--agenda`, both source IDs, and `--from`/`--to`.
+A grant for only one source produces a partial result. For a combined
+first look, use the Web agenda. No notifications or source changes are made.
 
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`
