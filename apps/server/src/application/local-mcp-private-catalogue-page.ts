@@ -1,3 +1,7 @@
+import {
+  privateMovieReleaseDates,
+  type PrivateMovieReleaseDates,
+} from "./private-movie-release-dates.js";
 import { z } from "zod";
 import { privateEpisodeRef } from "./local-mcp-private-episode-page.js";
 import { maxPrivateCatalogueRows } from "./private-arr-catalogue-limits.js";
@@ -16,6 +20,7 @@ export const privateCataloguePageInput = z.strictObject({
     .refine((value) => parsePrivateCatalogueIdentity(value).type !== "invalid")
     .optional(),
   includeEpisodeRefs: z.boolean().optional(),
+  includeReleaseDates: z.boolean().optional(),
   page: z
     .int()
     .min(1)
@@ -28,6 +33,7 @@ const pageRow = z.strictObject({
   monitored: z.boolean(),
   files: z.literal(["reported", "none", "unknown"]),
   episodeRef: privateEpisodeRef.optional(),
+  releaseDates: privateMovieReleaseDates.optional(),
 });
 export const privateCataloguePageOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable") }),
@@ -46,7 +52,10 @@ type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
   canonicalId?: number;
 };
 type SeriesRow = Row & { reportedEpisodeFiles?: number };
-type MovieRow = Row & { hasFile: boolean };
+type MovieRow = Row & {
+  hasFile: boolean;
+  releaseDates?: PrivateMovieReleaseDates;
+};
 type Catalogue =
   | { kind: "sonarr"; library: { series: SeriesRow[] } }
   | { kind: "radarr"; library: { movies: MovieRow[] } };
@@ -69,6 +78,7 @@ export function projectPrivateCataloguePage(
     catalogue.kind === "sonarr"
       ? catalogue.library.series.map((row) => ({
           ...row,
+          releaseDates: undefined,
           files:
             row.reportedEpisodeFiles === undefined
               ? ("unknown" as const)
@@ -103,20 +113,26 @@ export function projectPrivateCataloguePage(
     page: input.page,
     totalMatches: matches.length,
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
-    rows: matches
-      .slice(offset, offset + pageSize)
-      .map(({ row: { id, title, year, monitored, files } }) => {
-        const episodeRef =
-          input.includeEpisodeRefs && catalogue.kind === "sonarr"
-            ? issueEpisodeRef?.(id)
-            : undefined;
-        return {
-          title,
-          year,
-          monitored,
-          files,
-          ...(episodeRef === undefined ? {} : { episodeRef }),
-        };
-      }),
+    rows: matches.slice(offset, offset + pageSize).map(({ row }) => {
+      const { id, title, year, monitored, files } = row;
+      const releaseDates =
+        input.includeReleaseDates &&
+        catalogue.kind === "radarr" &&
+        "releaseDates" in row
+          ? row.releaseDates
+          : undefined;
+      const episodeRef =
+        input.includeEpisodeRefs && catalogue.kind === "sonarr"
+          ? issueEpisodeRef?.(id)
+          : undefined;
+      return {
+        title,
+        year,
+        monitored,
+        files,
+        ...(episodeRef === undefined ? {} : { episodeRef }),
+        ...(releaseDates === undefined ? {} : { releaseDates }),
+      };
+    }),
   };
 }

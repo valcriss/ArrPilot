@@ -110,7 +110,7 @@ export async function seedSyntheticMovie(data) {
           PhysicalRelease, DigitalRelease
         ) VALUES (2000000003, ?, 'lileenpapier', 'ile en papier', ?,
                   'lileenpapier', 2, 3, 92, ?, '[]', '[]', '[]',
-                  '2024-01-02', '2024-01-02')
+                  '2024-02-02', '2024-01-02')
       `,
       )
       .run(title, title, year);

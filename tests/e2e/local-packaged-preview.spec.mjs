@@ -1920,6 +1920,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
                   monitored: true,
                   reportedResolution: is4k ? 2160 : 1080,
                   reportedFileBytes: is4k ? 5 * 1073741824 : 2 * 1073741824,
+                  releaseDates: is4k
+                    ? { digitalOn: "2026-03-08" }
+                    : { theatricalOn: "2026-01-10", physicalOn: "2026-02-10" },
                 },
                 ...(is4k
                   ? []
@@ -2131,7 +2134,23 @@ test("the private setup saves disabled drafts after two factors and never reveal
       comparedFilms.getByText(/2160p déclaré · 5 Gio/),
     ).toBeVisible();
     await expect(comparedFilms.getByText(/TMDB 99 · 2 sur 2/u)).toBeVisible();
-    await expect(comparedFilms.locator("time[datetime]")).toHaveCount(2);
+    await expect(
+      comparedFilms.getByText(
+        "Dates de sortie déclarées : Cinéma 10/01/2026 · Disque 10/02/2026",
+      ),
+    ).toBeVisible();
+    await expect(
+      comparedFilms.getByText(
+        "Dates de sortie déclarées : Numérique 08/03/2026",
+      ),
+    ).toBeVisible();
+    await expect(
+      comparedFilms.locator('time[datetime="2026-03-08"]'),
+    ).toHaveText("08/03/2026");
+    await expect(comparedFilms.locator("time[datetime]")).toHaveCount(5);
+    await expect(
+      combined.getByText("Dates de sortie non renseignées").first(),
+    ).toBeVisible();
     const resolution = combined.getByRole("combobox", {
       name: "Résolution du fichier Radarr",
     });

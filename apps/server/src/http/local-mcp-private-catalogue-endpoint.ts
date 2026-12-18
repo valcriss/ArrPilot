@@ -35,7 +35,7 @@ export function registerLocalPrivateCataloguePageTool(
     "read_local_arr_catalogue_page",
     {
       description:
-        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Pages do not pin a snapshot. File states come from the source, not a disk check. No activation or writes.",
+        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Pages do not pin a snapshot. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. No activation or writes.",
       inputSchema: privateCataloguePageInput,
       outputSchema: privateCataloguePageOutput,
       annotations: {

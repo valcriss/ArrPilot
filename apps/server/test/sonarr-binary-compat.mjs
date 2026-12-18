@@ -917,6 +917,7 @@ async function runSingle(kind, binary, version) {
                 basePath: "/compat",
               },
             )(),
+          expectedFilmDateSources: ["digital"],
           readFilmWorks: (source) =>
             createLocalArrReadFixture(
               "Radarr",
