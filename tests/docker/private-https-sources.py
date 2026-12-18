@@ -237,6 +237,27 @@ def launch(stack, root, kind, address, native_root):
             **payloads[episode_path][1],
             "series": {"id": series_id, "title": "Sonarr Docker fixture 1", "monitored": True},
         }]
+        # The mixed agenda requests a different, fixed window in this
+        # fixture to include both the Radarr release and the Sonarr episode.
+        # Keep the proxy allowlist exact; do not admit arbitrary queries.
+        mixed_calendar_path = (
+            "/api/v3/calendar?start=2024-01-02T00%3A00%3A00.000Z"
+            "&end=2024-01-09T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false"
+        )
+        if native is not None:
+            probe = native.request(mixed_calendar_path)
+            if probe is None:
+                raise ValueError("Pinned Sonarr could not return the mixed fixture window.")
+            entries = json.loads(probe)
+            if (len(entries) != 2 or {row.get("episodeNumber") for row in entries} != {1, 2}
+                    or any(row.get("seriesId") != series_id or
+                           (row.get("series") or {}).get("monitored") is not True
+                           for row in entries)):
+                raise ValueError("Pinned Sonarr did not match the two monitored mixed-window episodes.")
+        payloads[mixed_calendar_path] = [
+            {**episode, "series": {"id": series_id, "title": "Sonarr Docker fixture 1", "monitored": True}}
+            for episode in payloads[episode_path]
+        ]
         payloads[episode_path + "&includeEpisodeFile=true"] = [
             payloads[episode_path][0],
             {**payloads[episode_path][1], "episodeFile": {

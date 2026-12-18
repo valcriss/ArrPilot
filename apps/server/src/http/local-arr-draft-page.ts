@@ -4234,6 +4234,7 @@ function makePrivateMixedAgenda(items) {
   };
   const select = (kind, label) => {
     const node = make("select");
+    node.setAttribute("aria-label", label);
     const placeholder = make("option", copy.pick);
     placeholder.value = "";
     node.append(placeholder);
