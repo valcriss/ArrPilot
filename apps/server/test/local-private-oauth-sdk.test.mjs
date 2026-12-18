@@ -162,6 +162,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       },
       readPage: catalogue.readPage,
       readEpisodes: catalogue.readPage.readEpisodes,
+      readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
       readDestination: catalogue.readPage.readDestination,
     });
     t.after(() => runtime.close());
@@ -327,7 +328,12 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     const tool = "read_local_arr_catalogue_page";
     assert.deepEqual(
       (await sdk.listTools()).tools.map(({ name }) => name),
-      [tool, "list_local_sonarr_episodes", "preview_local_arr_destination"],
+      [
+        tool,
+        "list_local_sonarr_episodes",
+        "read_local_sonarr_calendar",
+        "preview_local_arr_destination",
+      ],
     );
     const call = (source) =>
       sdk.callTool({ name: tool, arguments: { source } });

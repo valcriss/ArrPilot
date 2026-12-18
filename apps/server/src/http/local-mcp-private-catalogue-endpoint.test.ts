@@ -54,6 +54,14 @@ test("the dedicated local resource never registers demo, write, or download tool
     state: "blocked" as const,
     registration: { state: "existing" as const, nativeId: 31 },
   }));
+  const readSonarrCalendar = vi.fn(async () => ({
+    state: "observed" as const,
+    observedAt: "2027-01-02T18:00:00.000Z",
+    page: 1,
+    totalMatches: 0,
+    nextPage: null,
+    rows: [],
+  }));
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -75,6 +83,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     },
     readPage,
     readDestination,
+    readSonarrCalendar,
   });
   const post = (
     method: string,
@@ -149,6 +158,14 @@ test("the dedicated local resource never registers demo, write, or download tool
             annotations: { readOnlyHint: true, destructiveHint: false },
           },
           {
+            name: "read_local_sonarr_calendar",
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          {
             name: "preview_local_arr_destination",
             annotations: {
               readOnlyHint: true,
@@ -202,7 +219,36 @@ test("the dedicated local resource never registers demo, write, or download tool
       result: { isError: true, content: [{ text: "Source not visible." }] },
     });
     expect(JSON.stringify(hidden)).not.toContain("synthetic private detail");
+    const calendar = {
+      name: "read_local_sonarr_calendar",
+      arguments: { source, window: { from: "2027-01-02", to: "2027-01-02" } },
+    };
+    expect(
+      await result("tools/call", {
+        ...calendar,
+        arguments: {
+          ...calendar.arguments,
+          window: { from: "2027-01-02", to: "2027-02-02" },
+        },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readSonarrCalendar).not.toHaveBeenCalled();
+    expect(await result("tools/call", calendar)).toMatchObject({
+      result: {
+        structuredContent: { state: "observed", totalMatches: 0, rows: [] },
+      },
+    });
+    readSonarrCalendar.mockRejectedValueOnce(
+      new Error("private synthetic detail"),
+    );
+    const hiddenCalendar = await result("tools/call", calendar);
+    expect(hiddenCalendar).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(hiddenCalendar)).not.toContain(
+      "private synthetic detail",
+    );
     revoked = true;
+    expect((await post("tools/call", calendar)).status).toBe(401);
+    expect(readSonarrCalendar).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", preview)).status).toBe(401);
     expect(readDestination).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", choice)).status).toBe(401);

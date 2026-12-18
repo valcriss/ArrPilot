@@ -484,6 +484,17 @@ also ask the Sonarr catalogue tool for `includeEpisodeRefs: true`, then use
 OAuth authorization. The bundled Python client still reads catalogue pages
 only.
 
+On a configured Sonarr draft, expand **Agenda Sonarr**, choose an inclusive
+UTC period of up to 31 days, then select **Lire l’agenda**. This reads the
+approved source only and defaults to monitored episodes of monitored
+series. Empty results and an unavailable source are shown separately.
+A local MCP client can call `read_local_sonarr_calendar` with that approved
+`source`, a `window` containing ISO days `from` and `to`, optional
+`window.includeUnmonitored`, and an optional `page`. Each page is a new
+observation of up to 20 results, not a saved snapshot. These are dates
+reported by Sonarr, not confirmed broadcasts, downloads, or disk checks.
+No agenda or notification is written to either source.
+
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`
 step above includes an optional Python OAuth/PKCE client and still requires

@@ -1,4 +1,8 @@
 import {
+  privateSonarrCalendarInput,
+  privateSonarrCalendarOutput,
+} from "../application/local-mcp-private-sonarr-calendar.js";
+import {
   privateArrDestinationInput,
   privateArrDestinationOutput,
 } from "../application/private-arr-destination-preview.js";
@@ -24,6 +28,7 @@ export type ReadPage = (
   ...args: Parameters<PrivateCatalogue>
 ) => ReturnType<PrivateCatalogue>;
 type ReadEpisodes = PrivateCatalogue["readEpisodes"];
+type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
 export function registerLocalPrivateCataloguePageTool(
@@ -124,6 +129,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
   readEpisodes?: ReadEpisodes;
+  readSonarrCalendar?: ReadSonarrCalendar;
   readDestination?: ReadDestination;
 }) {
   const transport = createMcpHandler(
@@ -138,6 +144,45 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.readEpisodes,
+        );
+      const readSonarrCalendar = options.readSonarrCalendar;
+      if (readSonarrCalendar)
+        server.registerTool(
+          "read_local_sonarr_calendar",
+          {
+            description:
+              "Read a fresh page of up to 20 scheduled episodes from one approved Sonarr source. Supply an inclusive UTC date window of at most 31 days. By default only monitored episodes of monitored series are included. Dates and file states are reported by the source, not a confirmed broadcast or disk check. No activation or writes. Pages do not pin a snapshot.",
+            inputSchema: privateSonarrCalendarInput,
+            outputSchema: privateSonarrCalendarOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadSonarrCalendar>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readSonarrCalendar(authInfo, input, signal);
+            } catch {
+              // No upstream data or errors are relayed through failures.
+            }
+            const output = privateSonarrCalendarOutput.safeParse(result);
+            if (!output.success || signal.aborted)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Sonarr source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
         );
       const readDestination = options.readDestination;
       if (readDestination)

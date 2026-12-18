@@ -1251,6 +1251,11 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       },
     };
   });
+  const calendar = vi.fn(async () => ({
+    state: "available" as const,
+    rows: [],
+    observedAt: 1797339815012,
+  }));
   let handle: ReturnType<typeof createLocalWebLoginRoutes>;
   const server = createServer(
     (request, response) => void handle(request, response),
@@ -1282,6 +1287,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         checkApproval: approvalCheck,
         reviewObservations: review,
         inspectSonarrEpisodes: episodes,
+        inspectSonarrCalendar: calendar,
       }),
     });
     const drafts = "/api/v1/demo/instance-drafts";
@@ -1395,6 +1401,43 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       "admin",
       data.csrf,
       target,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    const calendarInput = {
+      draftId,
+      window: { from: "2027-01-02", to: "2027-01-03" },
+    };
+    const calendarRead = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-sonarr-calendar", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await calendarRead(calendarInput, {})).status).toBe(401);
+    expect((await calendarRead(calendarInput, { cookie })).status).toBe(403);
+    expect(
+      (
+        await calendarRead(
+          { ...calendarInput, path: "/unexpected" },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
+    stillAdmin = false;
+    expect((await calendarRead(calendarInput, authorized)).status).toBe(403);
+    expect(calendar).not.toHaveBeenCalled();
+    stillAdmin = true;
+    const observed = await calendarRead(calendarInput, authorized);
+    expect(observed.status).toBe(200);
+    expect(await observed.json()).toMatchObject({
+      state: "available",
+      rows: [],
+    });
+    expect(calendar).toHaveBeenCalledExactlyOnceWith(
+      "admin",
+      draftId,
+      { ...calendarInput.window, includeUnmonitored: false },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 

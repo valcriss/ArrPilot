@@ -1,3 +1,4 @@
+import { privateSonarrCalendarWindow } from "../application/private-sonarr-calendar.js";
 import { classifyPrivateEpisodeAvailability } from "../application/private-sonarr-season-coverage.js";
 import {
   type createApprovedPrivateArrDestinationPreview,
@@ -305,6 +306,7 @@ import {
   privateSourceSetupPage,
   privateArrDraftReadPath,
   privateArrDraftEpisodesPath,
+  privateArrDraftSonarrCalendarPath,
   privateArrDraftDestinationPath,
   privateArrDraftExportCheckPath,
   privateArrDraftAdditionPath,
@@ -2557,6 +2559,66 @@ export function createLocalWebLoginRoutes(
           return output.success
             ? reply(response, 200, undefined, output.data)
             : reply(response, 404);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
+        drafts !== undefined &&
+        inspectPrivateDraft &&
+        request.url === privateArrDraftSonarrCalendarPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          256,
+          z.strictObject({
+            draftId: demoDraftId,
+            window: privateSonarrCalendarWindow,
+          }),
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            (await resolveSession(token))?.userId === session.userId;
+          const result = await inspectPrivateDraft.inspectSonarrCalendar(
+            session.userId,
+            input.value.draftId,
+            input.value.window,
+            { signal: stop.signal, stillSignedIn },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          if ((await drafts.list(session.userId)) === null)
+            return reply(response, 403);
+          return reply(response, 200, undefined, result);
         } finally {
           activeEpisodeReaders.delete(session.userId);
           response.off("close", abort);

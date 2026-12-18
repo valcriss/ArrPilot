@@ -1,4 +1,8 @@
 import {
+  maxPrivateSonarrCalendarDays,
+  maxPrivateSonarrCalendarRows,
+} from "../application/private-sonarr-calendar.js";
+import {
   maxPrivateReleaseWindowDays,
   privateMovieReleaseKinds,
 } from "../application/private-movie-release-dates.js";
@@ -14,6 +18,8 @@ import {
 
 export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
+export const privateArrDraftSonarrCalendarPath =
+  "/api/v1/demo/instance-drafts/private-sonarr-calendar";
 export const privateArrDraftEpisodesPath =
   "/api/v1/demo/instance-drafts/private-episodes";
 export const privateArrDraftExportCheckPath =
@@ -36,6 +42,37 @@ export const localArrDraftAddressPath = "/api/v1/demo/instance-drafts/address";
 export const localArrDraftRenamePath = "/api/v1/demo/instance-drafts/rename";
 
 export const localDemoObserverAccessPath = "/api/v1/demo/observer-access";
+
+const sonarrCalendarCopy = {
+  fr: {
+    title: "Agenda Sonarr",
+    from: "Début (UTC)",
+    to: "Fin (UTC)",
+    unmonitored: "Inclure les épisodes ou séries non surveillés",
+    read: "Lire l’agenda",
+    note: "Période inclusive, 31 jours maximum. Dates signalées par Sonarr, sans confirmation de diffusion.",
+    invalid: "Choisis une période chronologique de 1 à 31 jours.",
+    reading: "Lecture de l’agenda…",
+    count: "Épisodes signalés : ",
+    empty: "Aucun épisode signalé sur cette période.",
+    unavailable: "Agenda indisponible sur cette source.",
+    denied: "L’approbation ou la session n’est plus disponible.",
+  },
+  en: {
+    title: "Sonarr calendar",
+    from: "Start (UTC)",
+    to: "End (UTC)",
+    unmonitored: "Include unmonitored episodes or series",
+    read: "Read calendar",
+    note: "Inclusive period, up to 31 days. Dates reported by Sonarr are not confirmed broadcasts.",
+    invalid: "Choose an ordered period of 1 to 31 days.",
+    reading: "Reading calendar…",
+    count: "Reported episodes: ",
+    empty: "No episodes reported in this period.",
+    unavailable: "Calendar unavailable on this source.",
+    denied: "Approval or session is no longer available.",
+  },
+};
 
 const publicationCopy = {
   fr: {
@@ -3926,6 +3963,113 @@ function makePrivateDestinationPanel(item, group) {
   panel.append(heading, note, label, " ", check, status, options);
   return panel;
 }
+function attachPrivateSonarrCalendar(row, item) {
+  const locale = fixtureLocale();
+  const copy = ${JSON.stringify(sonarrCalendarCopy)}[locale];
+  const section = document.createElement("details");
+  section.setAttribute("aria-label", copy.title + " : " + item.name);
+  const title = document.createElement("summary");
+  title.textContent = copy.title;
+  const note = document.createElement("p");
+  note.textContent = copy.note;
+  const form = document.createElement("form");
+  const field = (name, type) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = type;
+    if (type === "date") input.required = true;
+    label.append(input, " " + name);
+    form.append(label, " ");
+    return input;
+  };
+  const from = field(copy.from, "date");
+  const to = field(copy.to, "date");
+  const include = field(copy.unmonitored, "checkbox");
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.textContent = copy.read;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const results = document.createElement("ul");
+  form.append(submit);
+  section.append(title, note, form, status, results);
+  row.append(section);
+  let current = null;
+  let expiration;
+  function clear() {
+    current?.abort();
+    current = null;
+    clearTimeout(expiration);
+    submit.disabled = false;
+    status.textContent = "";
+    results.replaceChildren();
+  }
+  form.addEventListener("input", clear);
+  section.addEventListener("toggle", () => { if (!section.open) clear(); });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!csrf || !row.isConnected || submit.disabled) return;
+    clear();
+    const window = { from: from.value, to: to.value, includeUnmonitored: include.checked };
+    const start = Date.parse(window.from), end = Date.parse(window.to);
+    if (!/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/.test(window.from) ||
+        !/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/.test(window.to) ||
+        !Number.isFinite(start) || !Number.isFinite(end) || end < start ||
+        end - start >= ${maxPrivateSonarrCalendarDays} * 86_400_000) {
+      status.textContent = copy.invalid;
+      return;
+    }
+    const stop = new AbortController();
+    current = stop;
+    submit.disabled = true;
+    status.textContent = copy.reading;
+    const valid = () => current === stop && row.isConnected && section.open;
+    try {
+      const response = await fetch("${privateArrDraftSonarrCalendarPath}", {
+        method: "POST", cache: "no-store", signal: stop.signal,
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({ draftId: item.id, window }),
+      });
+      if (!valid()) return;
+      if (response.status === 401 || response.status === 403) {
+        status.textContent = copy.denied;
+        return;
+      }
+      if (!response.ok) throw new Error("unavailable");
+      const data = await response.json();
+      if (!valid()) return;
+      if (data.state === "not-approved" || data.state === "draft-changed") {
+        status.textContent = copy.denied;
+        return;
+      }
+      if (data.state !== "available" || !Array.isArray(data.rows) ||
+          data.rows.length > ${maxPrivateSonarrCalendarRows}) throw new Error("unavailable");
+      const lines = document.createDocumentFragment();
+      const formatter = new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
+      });
+      for (const episode of data.rows) {
+        const entry = document.createElement("li");
+        const time = document.createElement("time");
+        time.dateTime = episode.airDateUtc;
+        time.textContent = formatter.format(new Date(episode.airDateUtc)) + " UTC";
+        entry.append(time, " · " + episode.seriesTitle + " · S" + episode.seasonNumber +
+          " E" + episode.episodeNumber + (episode.episodeTitle ? " · " + episode.episodeTitle : ""));
+        lines.append(entry);
+      }
+      results.replaceChildren(lines);
+      status.textContent = data.rows.length ? copy.count + data.rows.length : copy.empty;
+      expiration = setTimeout(clear, 5 * 60_000);
+    } catch {
+      if (valid()) status.textContent = copy.unavailable;
+    } finally {
+      if (current === stop) {
+        submit.disabled = false;
+        current = null;
+      }
+    }
+  });
+}
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -4328,7 +4472,10 @@ async function load() {
       guide.addEventListener("click", () => selectGuide(item.id));
       row.append(guide);
     }
-    if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) attachPrivateRead(row, item, privateReadGroup);
+    if (payload.privateReadAvailable && item.baseUrl && item.hasApiKey) {
+      attachPrivateRead(row, item, privateReadGroup);
+      if (item.kind === "sonarr") attachPrivateSonarrCalendar(row, item);
+    }
     if (payload.privateAdditionAvailable && item.baseUrl && item.hasApiKey)
       attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item, payload.disposableTitleDiscoveryAvailable, payload.filmRehearsalAvailable === true);
     if (payload.canRename) attachDraftEdit(row, item);
