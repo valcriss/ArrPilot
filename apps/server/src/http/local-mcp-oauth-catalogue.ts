@@ -616,7 +616,7 @@ export function createLocalMcpOAuthCatalogue(options: {
             "search_private_arr_fixture_catalogue",
             {
               description:
-                "Search the existing approved local fixture catalogue by title and optional year; returns no external lookup, release, or download results.",
+                "Search the existing approved local fixture catalogue by title or exact ID (tvdb:123 for Sonarr, tmdb:123 for Radarr), with an optional year. No external lookup, releases, or downloads.",
               inputSchema: privateCatalogueSearchInput,
               outputSchema: privateCatalogueSearchResult,
               annotations,

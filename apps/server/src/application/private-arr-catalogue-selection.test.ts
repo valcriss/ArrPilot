@@ -86,6 +86,68 @@ test("local search ranks exact copies, distinguishes missing IDs, and makes no l
   ).toBeNull();
 });
 
+test("exact identities do not match title text, local row IDs, or a foreign namespace", async () => {
+  const film = { ...source, kind: "radarr" as const };
+  const seriesRows = projectPrivateCatalogueRows("sonarr", [
+    ...vendor,
+    { id: 13, tvdbId: 99, title: "TVDB:13" },
+  ]);
+  const filmRows = projectPrivateCatalogueRows("radarr", [
+    { id: 101, tmdbId: 13, title: "L’Épreuve", year: 2024 },
+  ]);
+  const read = vi.fn(async (_actor: string, _source: string, kind: string) => ({
+    state: "available" as const,
+    value: {
+      rows: (kind === "sonarr" ? seriesRows : filmRows) ?? [],
+      references: null,
+    },
+  }));
+  const { search } = createPrivateCatalogueSelection(read);
+
+  for (const [target, title] of [
+    [source, "tmdb:13"],
+    [film, "tvdb:13"],
+    [source, "tvdb:0"],
+    [source, "tvdb:0013"],
+    [source, "tvdb:13 series"],
+    [source, "tvdb:2147483648"],
+    [source, "tvdb:١٣"],
+  ] as const)
+    expect(await search("admin", { ...target, title }, permission)).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+
+  expect(
+    await search("admin", { ...source, title: " TVDB:13 " }, permission),
+  ).toMatchObject({
+    state: "observed",
+    rows: [{ provider: "tvdb", canonicalId: 13, nativeId: 21 }],
+    unidentified: 0,
+    truncated: false,
+  });
+  expect(
+    await search("admin", { ...film, title: "tmdb:13" }, permission),
+  ).toMatchObject({
+    state: "observed",
+    rows: [{ provider: "tmdb", canonicalId: 13, nativeId: 101 }],
+  });
+  expect(
+    await search(
+      "admin",
+      { ...source, title: "tvdb:13", year: 2025 },
+      permission,
+    ),
+  ).toMatchObject({
+    state: "observed",
+    rows: [],
+  });
+  expect(
+    await search("admin", { ...source, title: "tvdb:21" }, permission),
+  ).toMatchObject({
+    state: "observed",
+    rows: [],
+  });
+});
+
 test("only an unchanged exact library copy and current references form a preview", async () => {
   const rows = projectPrivateCatalogueRows("sonarr", vendor) ?? [];
   const selected = rows[0]!;

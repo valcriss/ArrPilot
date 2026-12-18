@@ -1476,6 +1476,26 @@ test("the Web and MCP read an encrypted disabled draft through separate live per
       [83, 401, 2024],
     ],
   );
+  for (const [client, input, expected] of [
+    [review, { ...titleQuery, title: "tvdb:401" }, lookupWeb.rows[1]],
+    [secondMcp, { ...filmQuery, title: "tmdb:71" }, filmWebResult.rows[0]],
+  ]) {
+    const exactWeb = await readReview("catalogueSearch", input);
+    assert.deepEqual(exactWeb.rows, [expected]);
+    assert.deepEqual(
+      (await call(client, lookupTool, input)).structuredContent,
+      exactWeb,
+    );
+  }
+  const exactFilm = { ...filmQuery, title: "tmdb:71" };
+  const beforeDeniedIdentity = hits.length;
+  assert.equal((await call(review, lookupTool, exactFilm)).isError, true);
+  assert.equal(
+    (await call(review, lookupTool, { ...titleQuery, title: "tmdb:401" }))
+      .isError,
+    true,
+  );
+  assert.equal(hits.length, beforeDeniedIdentity);
   const empty = await readReview("catalogueSearch", {
     ...titleQuery,
     title: "absent",

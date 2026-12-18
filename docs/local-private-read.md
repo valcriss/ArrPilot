@@ -433,6 +433,21 @@ route MCP dans le kit et ne configure ni Claude ni ChatGPT.
 
 ## Recherche de titres et limites du test isolé
 
+### Retrouver une copie déjà présente
+
+Dans « Rechercher une copie dans le catalogue », saisis un titre ou un
+identifiant exact, par exemple `tvdb:123` pour Sonarr ou `tmdb:123` pour
+Radarr. Le numéro est celui du fournisseur, pas l'identifiant interne
+d'Arr. Le MCP de recette accepte la même forme dans `title` pour
+`search_private_arr_fixture_catalogue`, et accepte aussi le filtre
+facultatif `year`. Le préfixe doit correspondre à la source choisie.
+
+Le résultat porte uniquement sur le catalogue déjà présent dans cette
+source approuvée. Il ne consulte pas de fournisseur externe : une absence
+de résultat ne veut pas dire que le titre est inconnu ailleurs.
+
+### Recherche de nouveaux titres
+
 La recherche de nouveaux titres (`series/lookup` et `movie/lookup`) ne
 désigne ni une recherche de releases, ni la sélection d’un téléchargement.
 La campagne de compatibilité appelle ces deux routes GET avec une clé absente

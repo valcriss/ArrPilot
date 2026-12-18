@@ -125,6 +125,23 @@ function searchable(value: string) {
     .trim();
 }
 
+// Explicit identifiers never fall back to a title substring. The source
+// determines the namespace, so equal numbers in TVDB and TMDB cannot match.
+function parseCatalogueTerm(input: string, kind: "sonarr" | "radarr") {
+  if (/^(tvdb|tmdb):/iu.test(input)) {
+    const exact = /^(tvdb|tmdb):([1-9][0-9]{0,9})$/iu.exec(input);
+    if (
+      !exact ||
+      exact[1]?.toLowerCase() !== (kind === "sonarr" ? "tvdb" : "tmdb")
+    )
+      return null;
+    const id = native.safeParse(Number(exact[2]));
+    return id.success ? { exact: id.data } : null;
+  }
+  const title = searchable(input);
+  return title.length >= 2 ? { title } : null;
+}
+
 type Read = ReturnType<typeof createPrivateArrDraftCatalogueEvidence>;
 type Permission = Parameters<Read>[3];
 type Search = z.infer<typeof privateCatalogueSearchResult>;
@@ -140,17 +157,26 @@ export function createPrivateCatalogueSelection(read: Read) {
     const input = privateCatalogueSearchInput.safeParse(raw);
     if (!input.success) return null;
     const { source, kind, title, year } = input.data;
-    const q = searchable(title);
-    if (q.length < 2) return null;
+    const q = parseCatalogueTerm(title, kind);
+    if (!q) return null;
     const current = await read(actor, source, kind, permission);
     if (current.state === "unavailable")
       return { source, kind, state: "unavailable" };
     if (current.state !== "available") return null;
     const matching = current.value.rows
       .flatMap((row) => {
+        if (year !== undefined && row.year !== year) return [];
+        if (q.exact !== undefined)
+          return row.canonicalId === q.exact ? [{ row, score: 0 }] : [];
         const match = searchable(row.title);
-        return (year === undefined || row.year === year) && match.includes(q)
-          ? [{ row, score: match === q ? 0 : match.startsWith(q) ? 1 : 2 }]
+        return match.includes(q.title)
+          ? [
+              {
+                row,
+                score:
+                  match === q.title ? 0 : match.startsWith(q.title) ? 1 : 2,
+              },
+            ]
           : [];
       })
       .sort(
