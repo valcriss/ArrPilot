@@ -1152,7 +1152,7 @@ async function privateDockerWeb(stage) {
         mixed.rows.some(
           (row) =>
             row.kind === "episode" &&
-            row.airDateUtc === "2024-01-09T20:00:00.000Z",
+            row.airDateUtc === "2024-01-02T20:00:00.000Z",
         ),
         !degraded,
       );
