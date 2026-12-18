@@ -342,7 +342,14 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
         expected.map((row) => ({
           ...row,
           canonicalId: sonarrCatalogue ? 2_000_000_001 : 2_000_000_003,
-          ...(sonarrCatalogue ? { reportedEpisodeFiles: 0 } : {}),
+          ...(sonarrCatalogue
+            ? { reportedEpisodeFiles: 0 }
+            : {
+                releaseDates: {
+                  digitalOn: "2024-01-02",
+                  physicalOn: "2024-02-02",
+                },
+              }),
         })),
       );
       assert.deepEqual(sources[kind].hits, [

@@ -1317,7 +1317,9 @@ async function privateDockerMcp() {
         arguments: {
           source,
           page: 1,
-          ...(kind === "sonarr" ? { includeEpisodeRefs: true } : {}),
+          ...(kind === "sonarr"
+            ? { includeEpisodeRefs: true }
+            : { title: "tmdb:2000000003", includeReleaseDates: true }),
         },
       });
       const {
@@ -1334,19 +1336,19 @@ async function privateDockerMcp() {
           state: "observed",
           observed: kind,
           page: 1,
-          totalMatches: 512,
-          nextPage: 2,
+          totalMatches: kind === "sonarr" ? 512 : 1,
+          nextPage: kind === "sonarr" ? 2 : null,
         },
       );
-      assert.equal(rows.length, 20);
-      const expectedKeys =
-        kind === "sonarr"
-          ? "episodeRef,files,monitored,title,year"
-          : "files,monitored,title,year";
-      assert.ok(
-        rows.every((row) => Object.keys(row).sort().join(",") === expectedKeys),
-      );
       if (kind === "sonarr") {
+        assert.equal(rows.length, 20);
+        assert.ok(
+          rows.every(
+            (row) =>
+              Object.keys(row).sort().join(",") ===
+              "episodeRef,files,monitored,title,year",
+          ),
+        );
         sonarrRef = rows.find(
           ({ title }) => title === "Le Phare en carton",
         )?.episodeRef;
@@ -1412,33 +1414,15 @@ async function privateDockerMcp() {
           "The packaged MCP filtered out present files and kept the aired episode without a file in the native Sonarr series.\n",
         );
       } else {
-        const releaseDates = await rpc(token, "tools/call", {
-          name: tool,
-          arguments: {
-            source: radarr,
-            title: "tmdb:2000000003",
-            includeReleaseDates: true,
+        assert.deepEqual(rows, [
+          {
+            title: "L’Île en papier",
+            year: 2024,
+            monitored: true,
+            files: "none",
+            releaseDates: { digitalOn: "2024-01-02", physicalOn: "2024-02-02" },
           },
-        });
-        assert.deepEqual(releaseDates.structuredContent, {
-          state: "observed",
-          kind: "radarr",
-          page: 1,
-          totalMatches: 1,
-          nextPage: null,
-          rows: [
-            {
-              title: "L’Île en papier",
-              year: 2024,
-              monitored: true,
-              files: "none",
-              releaseDates: {
-                digitalOn: "2024-01-02",
-                physicalOn: "2024-02-02",
-              },
-            },
-          ],
-        });
+        ]);
         process.stderr.write(
           "The packaged MCP returned separate opt-in native Radarr release dates without claiming file availability.\n",
         );

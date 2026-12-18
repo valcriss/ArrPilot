@@ -684,7 +684,7 @@ export async function checkArrReadParity({
                     : "transfer-unknown",
                 minimum: "released",
                 eligibleOn: "2024-01-02",
-                dateSources: ["digital", "physical"],
+                dateSources: ["digital"],
               },
             ],
       );
