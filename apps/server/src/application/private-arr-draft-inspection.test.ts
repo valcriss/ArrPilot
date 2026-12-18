@@ -1793,13 +1793,26 @@ test("private mixed agenda rechecks the first draft after reading the second", a
       },
     ],
   });
+  // Startup database operations reject overlap rather than queuing it.
+  let bindingInFlight = false;
+  let rejectedConcurrentBindings = 0;
   const inspect = createPrivateArrDraftInspection(
     {
       ...sonarr.options,
       approval: shares,
       store: {
-        readPrivateArrDraftBinding: async (_actor, id) =>
-          id === draftId ? sonarr.binding() : radarr.binding(),
+        readPrivateArrDraftBinding: async (_actor, id) => {
+          if (bindingInFlight) {
+            rejectedConcurrentBindings += 1;
+            return null;
+          }
+          bindingInFlight = true;
+          try {
+            return await (id === draftId ? sonarr.binding() : radarr.binding());
+          } finally {
+            bindingInFlight = false;
+          }
+        },
         readApprovedArrDraftKey: async (_actor, id) =>
           id === draftId ? sonarr.readKey() : radarr.readKey(),
       },
@@ -1840,6 +1853,7 @@ test("private mixed agenda rechecks the first draft after reading the second", a
     state: "observed",
     rows: [{ kind: "episode" }, { kind: "movie-release" }],
   });
+  expect(rejectedConcurrentBindings).toBe(0);
   expect(sonarr.paths).toHaveLength(1);
   expect(radarr.paths).toEqual([
     "/private/api/v3/system/status",

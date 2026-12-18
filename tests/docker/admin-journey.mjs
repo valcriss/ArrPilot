@@ -1134,11 +1134,11 @@ async function privateDockerWeb(stage) {
       assert.equal(agenda.status, 200);
       const mixed = await agenda.json();
       const degraded = stage === "degraded";
-      assert.equal(mixed.state, degraded ? "partial" : "observed");
       assert.deepEqual(mixed.sources, {
         sonarr: degraded ? "unavailable" : "observed",
         radarr: "observed",
       });
+      assert.equal(mixed.state, degraded ? "partial" : "observed");
       assert.ok(
         mixed.rows.some(
           (row) =>

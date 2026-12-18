@@ -478,12 +478,13 @@ export function createPrivateArrDraftInspection(
       );
       return current.state === "available";
     };
-    const [sonarrCurrent, radarrCurrent] = await Promise.all([
+    // The production startup database lease rejects overlapping operations.
+    const sonarrCurrent =
       sonarr.state === "available" &&
-        stillCurrent(sources.sonarr, sonarr.value.revision),
+      (await stillCurrent(sources.sonarr, sonarr.value.revision));
+    const radarrCurrent =
       radarr.state === "available" &&
-        stillCurrent(sources.radarr, radarr.value.revision),
-    ]);
+      (await stillCurrent(sources.radarr, radarr.value.revision));
     return projectPrivateMixedAgenda(
       query.data,
       sonarrCurrent &&

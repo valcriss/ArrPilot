@@ -177,6 +177,8 @@ def launch(stack, root, kind, address, native_root):
             "year": 0 if index == 20 else 2026,
             "monitored": index == 0,
             **({"hasFile": index == 0} if kind == "radarr" else {}),
+            **({"digitalRelease": "2024-01-02T00:00:00Z"}
+               if kind == "radarr" and index == 0 else {}),
             **({"statistics": {"episodeFileCount": 1 if index == 0 else 0}}
                if kind == "sonarr" and index in (0, 20) else {}),
         } for index in range(512)],
