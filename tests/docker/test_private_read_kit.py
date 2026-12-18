@@ -89,6 +89,28 @@ class PrivateReadKit(unittest.TestCase):
         self.assertNotEqual(self.extract("kit.zip", "bad-sha", digest="b3" * 32).returncode, 0)
         self.assertFalse((self.work / "bad-sha").exists())
 
+    def test_verify_only_checks_digest_revision_and_writes_nothing(self):
+        self.assertEqual(self.package("kit.zip").returncode, 0)
+        archive = self.work / "kit.zip"
+        before = archive.read_bytes()
+        digest = hashlib.sha256(before).hexdigest()
+
+        def verify(revision, expected, *extra):
+            return subprocess.run(
+                [sys.executable, str(BUILDER), "kit.zip", "--revision", revision,
+                 "--sha256", expected, "--verify-only", *extra],
+                cwd=self.work, capture_output=True, timeout=5,
+            )
+
+        good = verify(REVISION, digest)
+        self.assertEqual(good.returncode, 0)
+        self.assertEqual(good.stdout, b"")
+        self.assertNotEqual(verify("b3" * 20, digest).returncode, 0)
+        self.assertNotEqual(verify(REVISION, "0" * 64).returncode, 0)
+        self.assertNotEqual(verify(REVISION, digest, "--extract-to", "bad").returncode, 0)
+        self.assertEqual(list(self.work.iterdir()), [archive])
+        self.assertEqual(archive.read_bytes(), before)
+
     def test_resume_verifies_exact_private_extract_without_writing(self):
         self.assertEqual(self.package("kit.zip").returncode, 0)
         self.assertEqual(self.extract("kit.zip", "received").returncode, 0)

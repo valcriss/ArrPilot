@@ -876,6 +876,70 @@ function loadVerifiedArchive(handle) {
   });
 }
 
+async function readPrivateTransfer(
+  directory,
+  trustedManifestSha,
+  trustedKitSha,
+) {
+  if (typeof trustedKitSha !== "string" || !digest.test(trustedKitSha))
+    fail("An independently recorded kit SHA-256 is required");
+  const bundle = await readVerifiedManifest(directory, trustedManifestSha);
+  const nativePlatform = new Map([
+    ["x64", "linux/amd64"],
+    ["arm64", "linux/arm64"],
+  ]).get(process.arch);
+  if (process.platform !== "linux" || nativePlatform !== bundle.platform)
+    fail("Use a native Linux host matching the private image bundle");
+  if (bundle.format !== bundleV2)
+    fail("A revision-bound private image bundle is required");
+  return bundle;
+}
+
+async function verifyPrivateZip(directory, revision, kitSha) {
+  try {
+    await spawn(
+      "python3",
+      [
+        kitExtractor,
+        join(directory, "private-read.zip"),
+        "--revision",
+        revision,
+        "--sha256",
+        kitSha,
+        "--verify-only",
+      ],
+      { timeout: 15_000, maxBuffer: 16_384 },
+    );
+  } catch {
+    fail("The private ZIP did not pass verification; nothing was imported");
+  }
+}
+
+/** Check the complete transfer and local engine without extracting or importing. */
+export async function preflightPrivateKit(
+  directory,
+  trustedManifestSha,
+  trustedKitSha,
+  { run = docker } = {},
+) {
+  directory = resolve(directory);
+  const bundle = await readPrivateTransfer(
+    directory,
+    trustedManifestSha,
+    trustedKitSha,
+  );
+  await withVerifiedArchive(directory, bundle, async (_handle, unchanged) => {
+    await verifyPrivateZip(directory, bundle.revision, trustedKitSha);
+    await inspectReceiverImages(bundle, run, false, true);
+    await unchanged();
+  });
+  return {
+    status: "private-kit-preflight-passed",
+    platform: bundle.platform,
+    revision: bundle.revision,
+  };
+}
+
 /** Explicit local import only. Never starts a service or publishes an image. */
 export async function receivePrivateKit(
   directory,
@@ -889,17 +953,11 @@ export async function receivePrivateKit(
     resume = false,
   } = {},
 ) {
-  if (typeof trustedKitSha !== "string" || !digest.test(trustedKitSha))
-    fail("An independently recorded kit SHA-256 is required");
-  const bundle = await readVerifiedManifest(directory, trustedManifestSha);
-  const nativePlatform = new Map([
-    ["x64", "linux/amd64"],
-    ["arm64", "linux/arm64"],
-  ]).get(process.arch);
-  if (process.platform !== "linux" || nativePlatform !== bundle.platform)
-    fail("Use a native Linux host matching the private image bundle");
-  if (bundle.format !== bundleV2)
-    fail("A revision-bound private image bundle is required");
+  const bundle = await readPrivateTransfer(
+    directory,
+    trustedManifestSha,
+    trustedKitSha,
+  );
   // Resolve CLI paths before passing them to the extractor. Its mkdir
   // refuses an existing target; neither the target nor tags are deleted.
   directory = resolve(directory);
@@ -943,6 +1001,8 @@ async function main(args) {
     return prepareKitEnvironment(directory, values[0], values[1]);
   if (mode === "ready-private-kit" && directory && values.length === 2)
     return preparePrivateKitEnvironment(directory, values[0], values[1]);
+  if (mode === "preflight-private-kit" && directory && values.length === 2)
+    return preflightPrivateKit(directory, ...values);
   if (mode === "receive-private-kit" && directory && values.length === 3)
     return receivePrivateKit(directory, ...values);
   if (mode === "resume-private-kit" && directory && values.length === 3)
@@ -964,7 +1024,7 @@ async function main(args) {
     return report;
   }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, export-private-kit <new-directory> <platform> <server-tag> <init-tag> <revision>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, resume-private-kit <directory> <manifest-sha256> <kit-sha256> <existing-kit>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, export-private-kit <new-directory> <platform> <server-tag> <init-tag> <revision>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, preflight-private-kit <directory> <manifest-sha256> <kit-sha256>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, resume-private-kit <directory> <manifest-sha256> <kit-sha256> <existing-kit>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 

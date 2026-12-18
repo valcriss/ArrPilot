@@ -166,6 +166,24 @@ fi
 test ! -e "$scratch/validated-config/.env"
 wrong_prefix=0
 [[ "${kit_sha:0:1}" != 0 ]] || wrong_prefix=1
+if node "$tool" preflight-private-kit "$bundle" "$sha" "$wrong_prefix${kit_sha:1}" >/dev/null 2>&1; then
+  echo "The complete preflight accepted a mismatched ZIP digest." >&2
+  exit 1
+fi
+node "$tool" preflight-private-kit "$bundle" "$sha" "$kit_sha" > "$scratch/transfer-preflight.json"
+node -e '
+  const assert = require("node:assert/strict");
+  const [manifest, result] = process.argv.slice(1).map(path => require(path));
+  assert.deepEqual(result, {
+    status: "private-kit-preflight-passed",
+    platform: manifest.platform,
+    revision: manifest.revision,
+  });
+' "$scratch/manifest.json" "$scratch/transfer-preflight.json"
+test -z "$(docker image ls --all --quiet)"
+test -z "$(docker container ls --all --quiet)"
+test -z "$(docker volume ls --quiet)"
+echo "The complete private kit preflight accepted the exact transfer, rejected the wrong ZIP digest, and left the receiver empty."
 if node "$tool" receive-private-kit "$bundle" "$sha" "$wrong_prefix${kit_sha:1}" "$scratch/wrong-digest-kit" >/dev/null 2>&1; then
   echo "The combined receiver imported an archive despite a mismatched ZIP digest." >&2
   exit 1
