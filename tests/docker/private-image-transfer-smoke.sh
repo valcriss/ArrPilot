@@ -49,6 +49,10 @@ cleanup() {
       python3 "$here/private-candidate-evidence.py" record "$scratch/manifest.json" \
         "$revision" "$platform" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
         "$sha" "$kit_sha" "$ARRPILOT_CANDIDATE_EVIDENCE" || status=1
+      if [[ "$status" == 0 && -n "${ARRPILOT_SAVED_OCI_EVIDENCE:-}" ]]; then
+        python3 "$here/private-candidate-evidence.py" verify-saved "$ARRPILOT_CANDIDATE_EVIDENCE" \
+          "$bundle/images.tar" "$ARRPILOT_SAVED_OCI_EVIDENCE" || status=1
+      fi
     fi
   fi
   if [[ "$started" == yes ]]; then

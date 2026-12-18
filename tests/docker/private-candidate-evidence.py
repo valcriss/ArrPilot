@@ -1,10 +1,12 @@
 """Record and compare the identities of two native private-kit rehearsals."""
 
 import argparse
+import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import tarfile
 
 PLATFORMS = ("linux/amd64", "linux/arm64")
 IDENTITY = {"serverId", "initializerId", "archiveSha256", "manifestSha256", "kitSha256"}
@@ -15,6 +17,8 @@ OCI_LAYERS = tuple("application/vnd.oci.image.layer.v1.tar" + suffix
                    for suffix in ("", "+gzip", "+zstd"))
 DIGEST = r"sha256:[a-f0-9]{64}"
 METADATA_LIMIT = 1024 * 1024
+ARCHIVE_LIMIT = 10 * 1024 ** 3
+EXPANDED_LIMIT = 4 * 1024 ** 3
 FIELDS = IDENTITY | {"schema", "kind", "revision", "platform", "runId", "runAttempt"}
 
 
@@ -119,6 +123,24 @@ def oci_document(value, media):
         raise ValueError("Unexpected OCI document.")
 
 
+def runtime_layers(manifest, cfg, arch, revision):
+    if (not isinstance(cfg, dict) or cfg.get("architecture") != arch
+            or cfg.get("os") != "linux" or not isinstance(cfg.get("config"), dict)
+            or not isinstance(cfg["config"].get("Labels"), dict)
+            or cfg["config"]["Labels"].get("org.opencontainers.image.revision") != revision):
+        raise ValueError("OCI runtime metadata does not match the candidate.")
+    layers = manifest.get("layers")
+    rootfs = cfg.get("rootfs")
+    if (not isinstance(layers, list) or not 1 <= len(layers) <= 128
+            or not isinstance(rootfs, dict) or rootfs.get("type") != "layers"
+            or not isinstance(rootfs.get("diff_ids"), list)
+            or len(rootfs["diff_ids"]) != len(layers)
+            or any(not matches(DIGEST, diff_id) for diff_id in rootfs["diff_ids"])):
+        raise ValueError("Invalid OCI layer metadata.")
+    for layer in layers:
+        descriptor(layer, OCI_LAYERS)
+    return layers, rootfs["diff_ids"]
+
 def verify_oci(revision, run, first, second, directory, expected_index_digest):
     tested = compare(revision, run, first, second)
     directory = Path(directory)
@@ -154,26 +176,109 @@ def verify_oci(revision, run, first, second, directory, expected_index_digest):
         if config["digest"] != by_arch[arch]["serverId"]:
             raise ValueError("OCI runtime configuration was not the tested image.")
         cfg = metadata_blob(blob_dir, config)
-        if (not isinstance(cfg, dict) or cfg.get("architecture") != arch
-                or cfg.get("os") != "linux" or not isinstance(cfg.get("config"), dict)
-                or not isinstance(cfg["config"].get("Labels"), dict)
-                or cfg["config"]["Labels"].get("org.opencontainers.image.revision") != revision):
-            raise ValueError("OCI runtime metadata does not match the candidate.")
-        layers = manifest.get("layers")
-        rootfs = cfg.get("rootfs")
-        if (not isinstance(layers, list) or not 1 <= len(layers) <= 128
-                or not isinstance(rootfs, dict) or rootfs.get("type") != "layers"
-                or not isinstance(rootfs.get("diff_ids"), list)
-                or len(rootfs["diff_ids"]) != len(layers)
-                or any(not matches(DIGEST, diff_id) for diff_id in rootfs["diff_ids"])):
-            raise ValueError("Invalid OCI layer metadata.")
-        for layer in layers:
-            descriptor(layer, OCI_LAYERS)
+        runtime_layers(manifest, cfg, arch, revision)
         observed[arch] = {"platform": by_arch[arch]["platform"],
                           "manifestDigest": item["digest"], "testedConfigDigest": config["digest"]}
     return {"status": "matching-native-runtime-oci-descriptors",
             "revision": revision, "runId": run, "indexDigest": expected_index_digest,
             "platforms": [observed[key] for key in sorted(observed)], "releaseReady": False}
+
+
+def stream_digest(stream, maximum):
+    digest = sha256()
+    size = 0
+    while block := stream.read(1024 * 1024):
+        size += len(block)
+        if size > maximum:
+            raise ValueError("OCI data exceeds its bound.")
+        digest.update(block)
+    return "sha256:" + digest.hexdigest(), size
+
+
+def verify_saved(record_data, archive_path):
+    tested = check(record_data)
+    path = Path(archive_path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected the original local Docker image archive.")
+    with path.open("rb") as source:
+        digest, _ = stream_digest(source, ARCHIVE_LIMIT)
+        if digest[7:] != tested["archiveSha256"]:
+            raise ValueError("Archive differs from the native rehearsal.")
+        source.seek(0)
+        with tarfile.open(fileobj=source, mode="r:") as bundle:
+            members = {}
+            for entry in bundle:
+                if len(members) >= 1024 or entry.name in members:
+                    raise ValueError("Duplicate or too many archive entries.")
+                members[entry.name] = entry
+
+            def member(name, size, maximum):
+                row = members.get(name)
+                if (row is None or not row.isreg() or row.issparse()
+                        or not 1 <= row.size <= maximum or (size is not None and row.size != size)):
+                    raise ValueError("Missing or invalid OCI member in the Docker archive.")
+                return bundle.extractfile(row)
+
+            def metadata(name, expected=None):
+                size = expected["size"] if expected is not None else None
+                with member(name, size, METADATA_LIMIT) as stream:
+                    raw = stream.read()
+                if expected is not None and content_digest(raw) != expected["digest"]:
+                    raise ValueError("OCI metadata digest differs.")
+                return parse_json(raw)
+
+            def blob(item):
+                return "blobs/sha256/" + item["digest"][7:]
+
+            if metadata("oci-layout") != {"imageLayoutVersion": "1.0.0"}:
+                raise ValueError("Expected a Docker save archive with OCI metadata.")
+            index = metadata("index.json")
+            oci_document(index, OCI_INDEX)
+            choices = index.get("manifests")
+            if not isinstance(choices, list) or not 1 <= len(choices) <= 8:
+                raise ValueError("Unexpected Docker archive manifest count.")
+            selected = []
+            arch = tested["platform"].split("/")[1]
+            for value in choices:
+                entry = descriptor(value, (OCI_MANIFEST,))
+                manifest = metadata(blob(entry), entry)
+                oci_document(manifest, OCI_MANIFEST)
+                config = descriptor(manifest.get("config"), (OCI_CONFIG,))
+                if config["digest"] == tested["serverId"]:
+                    selected.append((entry, manifest, config))
+            if len(selected) != 1:
+                raise ValueError("Expected exactly one exported tested runtime.")
+            entry, manifest, config = selected[0]
+            platform = entry.get("platform")
+            if platform is not None and (not isinstance(platform, dict)
+                    or platform.get("os") != "linux" or platform.get("architecture") != arch
+                    or set(platform) - {"os", "architecture", "variant"}
+                    or ("variant" in platform and (arch != "arm64" or platform["variant"] != "v8"))):
+                raise ValueError("Unexpected Docker archive platform.")
+            cfg = metadata(blob(config), config)
+            layers, diff_ids = runtime_layers(manifest, cfg, arch, tested["revision"])
+            remaining = EXPANDED_LIMIT
+            for layer, diff_id in zip(layers, diff_ids):
+                with member(blob(layer), layer["size"], ARCHIVE_LIMIT) as stream:
+                    packed_digest, packed_size = stream_digest(stream, layer["size"])
+                if packed_digest != layer["digest"] or packed_size != layer["size"]:
+                    raise ValueError("OCI layer size or digest differs.")
+                if layer["mediaType"] == OCI_LAYERS[0]:
+                    unpacked_digest, unpacked_size = packed_digest, packed_size
+                elif layer["mediaType"] == OCI_LAYERS[1]:
+                    with member(blob(layer), layer["size"], ARCHIVE_LIMIT) as stream:
+                        with gzip.GzipFile(fileobj=stream) as decoded:
+                            unpacked_digest, unpacked_size = stream_digest(decoded, remaining)
+                else:
+                    raise ValueError("Unsupported saved OCI layer codec.")
+                if unpacked_digest != diff_id or not 0 < unpacked_size <= remaining:
+                    raise ValueError("OCI layer does not match the ordered runtime diff IDs.")
+                remaining -= unpacked_size
+    return {"status": "tested-runtime-verified-in-docker-save", "revision": tested["revision"],
+            "platform": tested["platform"], "runId": tested["runId"],
+            "runAttempt": tested["runAttempt"], "archiveSha256": tested["archiveSha256"],
+            "manifestDigest": entry["digest"], "testedConfigDigest": config["digest"],
+            "verifiedLayers": len(layers), "releaseReady": False}
 
 
 def main():
@@ -189,6 +294,9 @@ def main():
     oci = modes.add_parser("verify-oci")
     for arg in ("revision", "run", "first", "second", "layout", "index_digest"):
         oci.add_argument(arg)
+    saved = modes.add_parser("verify-saved")
+    for arg in ("receipt", "archive", "output"):
+        saved.add_argument(arg)
     args = parser.parse_args()
     try:
         if args.command == "record":
@@ -196,12 +304,16 @@ def main():
                             args.run, args.attempt, args.manifest_sha, args.kit_sha)
             with Path(args.output).open("x", encoding="utf-8") as stream:
                 stream.write(json.dumps(result, sort_keys=True) + "\n")
+        elif args.command == "verify-saved":
+            result = verify_saved(load(args.receipt), args.archive)
+            with Path(args.output).open("x", encoding="utf-8") as stream:
+                stream.write(json.dumps(result, sort_keys=True) + "\n")
         else:
             receipts = (args.revision, args.run, load(args.first), load(args.second))
             result = (verify_oci(*receipts, args.layout, args.index_digest)
                       if args.command == "verify-oci" else compare(*receipts))
             print(json.dumps(result, sort_keys=True, indent=2))
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError, tarfile.TarError, EOFError):
         parser.exit(2, "Private kit evidence rejected. Check files, revision and CI run.\n")
 
 

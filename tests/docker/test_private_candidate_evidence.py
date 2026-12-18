@@ -1,8 +1,11 @@
+import gzip
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -180,3 +183,91 @@ class OciCandidateEvidenceTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, SCRIPT, "verify-oci", REV, "123",
                                first, second, self.root, digest], capture_output=True, check=True)
         self.assertFalse(json.loads(proc.stdout)["releaseReady"])
+
+
+class SavedCandidateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.archive = Path(tmp.name) / "images.tar"
+
+    def fixture(self, zipped=False, wrong_diff=False, wrong_blob=False, repeat=False, second=True):
+        files = {}
+
+        def add(data, media):
+            raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+            digest = EVIDENCE.content_digest(raw)
+            files["blobs/sha256/" + digest[7:]] = raw
+            return {"mediaType": media, "digest": digest, "size": len(raw)}
+
+        def image(payload):
+            data = gzip.compress(payload, mtime=0) if zipped else payload
+            layer = add(data, EVIDENCE.OCI_LAYERS[1 if zipped else 0])
+            config = add({
+                "architecture": "amd64", "os": "linux",
+                "rootfs": {"type": "layers", "diff_ids": [
+                    EVIDENCE.content_digest(b"wrong" if wrong_diff and payload.startswith(b"runtime") else payload)]},
+                "config": {"Labels": {"org.opencontainers.image.revision": REV}},
+            }, EVIDENCE.OCI_CONFIG)
+            manifest = add({
+                "schemaVersion": 2, "mediaType": EVIDENCE.OCI_MANIFEST,
+                "config": config, "layers": [layer],
+            }, EVIDENCE.OCI_MANIFEST)
+            if wrong_blob:
+                files["blobs/sha256/" + layer["digest"][7:]] = bytes(len(data))
+            return manifest, config
+
+        runtime, config = image(b"runtime layer bytes")
+        manifests = [dict(runtime, platform={"os": "linux", "architecture": "amd64"})]
+        if second:
+            init, _ = image(b"initializer layer bytes")
+            manifests.append(init)
+        files["index.json"] = json.dumps({
+            "schemaVersion": 2, "mediaType": EVIDENCE.OCI_INDEX, "manifests": manifests,
+        }).encode()
+        files["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
+        with tarfile.open(self.archive, "w") as archive:
+            for name, raw in files.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(raw)
+                archive.addfile(entry, io.BytesIO(raw))
+            if repeat:
+                extra = tarfile.TarInfo("index.json")
+                extra.size = len(files["index.json"])
+                archive.addfile(extra, io.BytesIO(files["index.json"]))
+        return dict(evidence("amd64", "a", "b", "c"), serverId=config["digest"],
+                    archiveSha256=EVIDENCE.content_digest(self.archive.read_bytes())[7:])
+
+    def test_selects_runtime_and_authenticates_raw_and_gzip_layers(self):
+        for zipped in (False, True):
+            with self.subTest(zipped=zipped):
+                expected = self.fixture(zipped=zipped)
+                result = EVIDENCE.verify_saved(expected, self.archive)
+                self.assertEqual(result["testedConfigDigest"], expected["serverId"])
+                self.assertEqual(result["verifiedLayers"], 1)
+                self.assertFalse(result["releaseReady"])
+
+    def test_refuses_substituted_configuration_and_archive(self):
+        received = self.fixture()
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            EVIDENCE.verify_saved(dict(received, serverId="sha256:" + "f" * 64), self.archive)
+        with self.assertRaisesRegex(ValueError, "Archive differs"):
+            EVIDENCE.verify_saved(dict(received, archiveSha256="f" * 64), self.archive)
+
+    def test_refuses_duplicate_members_and_corrupted_or_mismatched_layers(self):
+        for options, message in (({"repeat": True}, "Duplicate"),
+                                 ({"wrong_blob": True}, "layer size or digest"),
+                                 ({"zipped": True, "wrong_diff": True}, "ordered runtime diff")):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
+                EVIDENCE.verify_saved(self.fixture(**options), self.archive)
+
+    def test_cli_writes_metadata_only(self):
+        expected = self.fixture()
+        receipt, output = self.archive.with_suffix(".json"), self.archive.with_suffix(".proof")
+        receipt.write_text(json.dumps(expected), encoding="utf-8")
+        subprocess.run([sys.executable, SCRIPT, "verify-saved", receipt, self.archive, output],
+                       capture_output=True, check=True)
+        proof = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(proof["status"], "tested-runtime-verified-in-docker-save")
+        self.assertEqual(proof["archiveSha256"], expected["archiveSha256"])
+        self.assertNotIn("layer bytes", output.read_text(encoding="utf-8"))
