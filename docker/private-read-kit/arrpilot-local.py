@@ -93,6 +93,63 @@ def selected_images(root):
     return config, runtime, initializer
 
 
+MOUNT_ROLES = (
+    ("key", "Clé d’installation", "/run/arrpilot-key", True),
+    ("approvals", "Approbations", "/run/arrpilot-approvals.json", True),
+    ("ca", "Certificats CA", "/run/arrpilot-source-ca.pem", False),
+)
+MOUNT_PROBE = """
+const fs = require('node:fs');
+const paths = ['/run/arrpilot-key', '/run/arrpilot-approvals.json', '/run/arrpilot-source-ca.pem'];
+for (const value of process.argv.slice(1)) {
+  const role = Number(value);
+  try {
+    const fd = fs.openSync(paths[role], fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(fd).isFile()) process.exitCode = 20 + role;
+    } finally { fs.closeSync(fd); }
+  } catch { process.exitCode = 20 + role; }
+  if (process.exitCode) break;
+}
+"""
+
+
+def probe_mounts(args, image_id, env):
+    command = [
+        "docker", "run", "--rm", "--pull", "never", "--network", "none",
+        "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", "10001:10001", "--no-healthcheck", "--entrypoint", "node",
+    ]
+    supplied = []
+    for index, (option, _, target, private) in enumerate(MOUNT_ROLES):
+        value = getattr(args, option)
+        if value is None:
+            continue
+        path = mount_path(value, private)
+        if "," in path or '"' in path:
+            raise Refused("Pour le contrôle des montages, utilise un chemin sans virgule ni guillemet.")
+        command.extend(("--mount", f"type=bind,source={path},target={target},readonly"))
+        supplied.append(str(index))
+    if not supplied:
+        raise Refused("Indique au moins un fichier avec --key, --approvals ou --ca.")
+    try:
+        code = subprocess.run(
+            command + [image_id, "-e", MOUNT_PROBE, *supplied],
+            check=False, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=20,
+        ).returncode
+    except (OSError, subprocess.SubprocessError):
+        raise Refused("Contrôle des montages interrompu ou moteur Docker indisponible.") from None
+    if 20 <= code < 20 + len(MOUNT_ROLES):
+        role = MOUNT_ROLES[code - 20][1]
+        raise Refused(f"{role} : montage illisible pour l’utilisateur ArrPilot (UID 10001).")
+    if code != 0:
+        raise Refused("Docker n’a pas pu lancer le contrôle isolé. Vérifie le moteur et l’existence des fichiers.")
+    for index in supplied:
+        print(f"{MOUNT_ROLES[int(index)][1]} : montage lisible par l’utilisateur ArrPilot.")
+    print("Contrôle des montages terminé : aucun réseau, service ArrPilot ni volume de projet.")
+
+
 def launch(args, root):
     architecture = ARCHITECTURES.get(platform.machine())
     if sys.platform != "linux" or architecture is None:
@@ -105,8 +162,8 @@ def launch(args, root):
         raise Refused("Indique le fichier privé de la clé avec --key.")
     if args.step in ("read", "mcp") and not args.approvals:
         raise Refused("Indique le fichier privé d’approbation avec --approvals.")
-    if (args.key and args.step not in ("totp", "setup", "read", "mcp", "status")) or (
-        (args.approvals or args.ca) and args.step not in ("read", "mcp", "status")
+    if (args.key and args.step not in ("totp", "setup", "read", "mcp", "status", "check-mounts")) or (
+        (args.approvals or args.ca) and args.step not in ("read", "mcp", "status", "check-mounts")
     ):
         raise Refused("Ces fichiers ne sont pas utilisés par cette étape.")
     mounts = []
@@ -115,7 +172,7 @@ def launch(args, root):
         (args.approvals, "/run/arrpilot-approvals.json", "ARRPILOT_PRIVATE_ARR_APPROVAL_FILE", True),
         (args.ca, "/run/arrpilot-source-ca.pem", "NODE_EXTRA_CA_CERTS", False),
     ):
-        if source and args.step != "status":
+        if source and args.step not in ("status", "check-mounts"):
             mounts.extend(("--volume", f"{mount_path(source, private)}:{target}:ro",
                            "--env", f"{var}={target}"))
 
@@ -184,6 +241,9 @@ def launch(args, root):
         ids.append(metadata[0])
     if ids[0] == ids[1]:
         raise Refused("Les deux images locales doivent être distinctes.")
+
+    if args.step == "check-mounts":
+        return probe_mounts(args, ids[0], env)
 
     project = args.project
     volume = project + "_installation-data"
@@ -473,7 +533,7 @@ def main():
         parser.add_argument("--count", type=int, choices=range(1, 5), default=2)
     else:
         parser.add_argument("--project", required=True)
-        parser.add_argument("step", choices=("check", "status", "init", "token", "admin", "totp", "setup", "read", "mcp"))
+        parser.add_argument("step", choices=("check", "status", "check-mounts", "init", "token", "admin", "totp", "setup", "read", "mcp"))
         parser.add_argument("--key")
         parser.add_argument("--approvals")
         parser.add_argument("--ca")

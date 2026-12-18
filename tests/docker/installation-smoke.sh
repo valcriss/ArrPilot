@@ -371,7 +371,23 @@ private_docker_web() (
   test ! -s "$fixture/radarr-calls"
   test -z "$(docker ps -aq --filter "name=^/${local_name}$")"
   echo "The packaged file check accepted the local inputs and rejected malformed approvals before any source contact."
+  # Host validation above accepted this private file. The verified image must
+  # nevertheless refuse to open it as UID 10001 until the fixture owner is set.
+  sudo -n chown 0:0 "$fixture/approvals.json"
+  if "${launcher[@]}" check-mounts --approvals "$fixture/approvals.json" \
+      > "$scratch/denied-mount.out" 2>&1; then
+    echo "The packaged mount check accepted a root-only fixture file." >&2
+    exit 1
+  fi
+  grep -Fq 'Approbations : montage illisible pour' "$scratch/denied-mount.out"
   sudo -n chown 10001:10001 "$fixture/approvals.json"
+  "${launcher[@]}" check-mounts --key "$host_key" \
+    --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem" \
+    > "$scratch/approved-mount.out"
+  test "$(grep -Fc 'montage lisible par l’utilisateur ArrPilot.' "$scratch/approved-mount.out")" -eq 3
+  test ! -s "$fixture/sonarr-calls"
+  test ! -s "$fixture/radarr-calls"
+  echo "The packaged Linux mount probe refused a root-only approval, then opened all three read-only mounts as UID 10001 without source contact."
   if [[ "$native_mode" == 1 ]]; then
     # The unprivileged, pinned fixture still runs on the disposable alias.
     # Run the same extracted kit launcher an operator would use.

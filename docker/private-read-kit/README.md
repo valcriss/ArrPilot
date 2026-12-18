@@ -167,10 +167,24 @@ N’ajoute `--ca /chemin/ca.pem` que si tu utilises un certificat
 personnalisé. Omet les fichiers qui ne sont pas encore prêts : le contrôle
 les indiquera comme non fournis. Il ne révèle aucun chemin ni secret,
 ne démarre rien, ne monte rien et ne contacte ni Sonarr ni Radarr.
-Un fichier valide n’atteste ni son montage dans le conteneur ni une
-approbation active : seule la connexion à l’interface privée puis la
-lecture de chaque source le confirment. Si un fichier n’est pas lisible
-par ton compte hôte, ne change pas ses permissions pour ce diagnostic.
+
+Pour vérifier aussi que Docker peut ouvrir les fichiers comme ArrPilot avant
+`arr read`, lance explicitement :
+
+```sh
+arr check-mounts --key /chemin/prive/installation.key \
+  --approvals /chemin/prive/approvals.json --ca /chemin/ca-publique.pem
+```
+
+Omet `--ca` si tu n'en utilises pas. Le contrôle lance un conteneur temporaire
+de l’image locale vérifiée, sans réseau ni volume de projet, sous UID 10001.
+Les trois fichiers sont montés en lecture seule ; aucun contenu n’est affiché
+et aucune permission n’est modifiée. Si un montage est illisible, vérifie
+l’identité effective attendue par le moteur sans rendre les fichiers publics.
+Le contrôle ne valide ni le contenu de la clé, ni le 2FA, ni les approbations
+actives. Vérifie la connexion à l’interface privée puis la lecture de chaque
+source séparément. Si un fichier n’est pas lisible par ton compte hôte, ne
+change pas ses permissions pour le diagnostic.
 
 Utilise un terminal privé, sans redirection ni enregistrement. Saisis
 le jeton, l’adresse et le mot de passe aux invites. Prépare ensuite
