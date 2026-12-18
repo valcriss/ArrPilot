@@ -5,12 +5,22 @@ import {
 import type { ArrDemoDefaults } from "@arrpilot/database";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { Script } from "node:vm";
+import { privateSourceSetupPage } from "./local-arr-draft-page.js";
 import { expect, test, vi } from "vitest";
 import { createLocalWebLoginRoutes } from "./local-web-login-routes.js";
 
 const payload = "A".repeat(43);
 const challenge = "wc1_" + payload;
 const session = "ws1_" + payload;
+
+test("the private setup page emits a valid script for the combined agenda", () => {
+  const script = /<script>([\s\S]+)<\/script>/u.exec(
+    privateSourceSetupPage,
+  )?.[1];
+  expect(script).toContain("/private-mixed-agenda");
+  expect(() => new Script(script!)).not.toThrow();
+});
 
 test("fixture routes gate page and data, validate origin and promote credentials", async () => {
   const close = vi.fn(async () => {});
@@ -1256,6 +1266,14 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     rows: [],
     observedAt: 1797339815012,
   }));
+  const agenda = vi.fn(async () => ({
+    state: "partial" as const,
+    sources: { sonarr: "observed" as const, radarr: "unavailable" as const },
+    page: 1,
+    totalMatches: 0,
+    nextPage: null,
+    rows: [],
+  }));
   let handle: ReturnType<typeof createLocalWebLoginRoutes>;
   const server = createServer(
     (request, response) => void handle(request, response),
@@ -1288,6 +1306,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         reviewObservations: review,
         inspectSonarrEpisodes: episodes,
         inspectSonarrCalendar: calendar,
+        inspectMixedAgenda: agenda,
       }),
     });
     const drafts = "/api/v1/demo/instance-drafts";
@@ -1440,6 +1459,31 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       { ...calendarInput.window, includeUnmonitored: false },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+
+    const agendaInput = {
+      sonarrSource: draftId,
+      radarrSource: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2",
+      window: calendarInput.window,
+    };
+    const agendaRead = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-mixed-agenda", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await agendaRead(agendaInput, {})).status).toBe(401);
+    expect((await agendaRead(agendaInput, { cookie })).status).toBe(403);
+    expect(
+      (await agendaRead({ ...agendaInput, radarrSource: draftId }, authorized))
+        .status,
+    ).toBe(400);
+    expect(agenda).not.toHaveBeenCalled();
+    const mixed = await agendaRead(agendaInput, authorized);
+    expect(mixed.status).toBe(200);
+    expect(await mixed.json()).toMatchObject({
+      state: "partial",
+      sources: { sonarr: "observed", radarr: "unavailable" },
+    });
 
     const episodeInput = {
       draftId,

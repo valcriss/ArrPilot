@@ -1110,6 +1110,55 @@ async function privateDockerWeb(stage) {
           assert.equal(data.episodeSelections, undefined);
         }
       }
+      const agenda = await globalThis.fetch(
+        origin + draftPath + "/private-mixed-agenda",
+        {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "Content-Type": "application/json",
+            "X-ArrPilot-Csrf": initial.csrf,
+            Cookie: cookie,
+          },
+          body: JSON.stringify({
+            sonarrSource: initial.items.find((item) => item.kind === "sonarr")
+              .id,
+            radarrSource: initial.items.find((item) => item.kind === "radarr")
+              .id,
+            window: { from: "2024-01-02", to: "2024-01-09" },
+          }),
+          redirect: "error",
+          signal: globalThis.AbortSignal.timeout(13000),
+        },
+      );
+      assert.equal(agenda.status, 200);
+      const mixed = await agenda.json();
+      const degraded = stage === "degraded";
+      assert.deepEqual(mixed.sources, {
+        sonarr: degraded ? "unavailable" : "observed",
+        radarr: "observed",
+      });
+      assert.equal(mixed.state, degraded ? "partial" : "observed");
+      assert.ok(
+        mixed.rows.some(
+          (row) =>
+            row.kind === "movie-release" &&
+            row.releaseKind === "digitalOn" &&
+            row.day === "2024-01-02" &&
+            !("airDateUtc" in row),
+        ),
+      );
+      assert.equal(
+        mixed.rows.some(
+          (row) =>
+            row.kind === "episode" &&
+            row.airDateUtc === "2024-01-02T20:00:00.000Z",
+        ),
+        !degraded,
+      );
+      process.stdout.write(
+        "The packaged private Web combined the native dates and preserved Radarr when Sonarr was unavailable.\n",
+      );
       const checkExport = (sources) =>
         globalThis.fetch(origin + draftPath + "/private-export-check", {
           method: "POST",
@@ -1327,7 +1376,37 @@ async function privateDockerMcp() {
       const token = await freshToken(session, source, both);
       assert.deepEqual(
         (await rpc(token, "tools/list", {})).tools.map(({ name }) => name),
-        [tool, episodeTool, "read_local_sonarr_calendar", destinationTool],
+        [
+          tool,
+          episodeTool,
+          "read_local_sonarr_calendar",
+          "read_local_arr_agenda",
+          destinationTool,
+        ],
+      );
+      const mixed = await rpc(token, "tools/call", {
+        name: "read_local_arr_agenda",
+        arguments: {
+          sonarrSource: sonarr,
+          radarrSource: radarr,
+          window: { from: "2024-01-02", to: "2024-01-09" },
+        },
+      });
+      assert.equal(mixed.isError ?? false, false);
+      assert.equal(mixed.structuredContent?.state, "partial");
+      assert.deepEqual(mixed.structuredContent?.sources, {
+        sonarr: kind === "sonarr" ? "observed" : "unavailable",
+        radarr: kind === "radarr" ? "observed" : "unavailable",
+      });
+      assert.ok(mixed.structuredContent.rows.length > 0);
+      assert.ok(
+        mixed.structuredContent.rows.every(
+          (row) =>
+            row.kind === (kind === "sonarr" ? "episode" : "movie-release"),
+        ),
+      );
+      process.stderr.write(
+        "The packaged mixed agenda returned only the OAuth-consented native source and marked the other unavailable.\n",
       );
       const crossedDestination = await rpc(token, "tools/call", {
         name: destinationTool,

@@ -1961,6 +1961,84 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(calendarRequests).toHaveLength(3);
     await calendar.getByText("Agenda Sonarr", { exact: true }).click();
 
+    const mixedCalls = [];
+    let mixedReply = {
+      state: "partial",
+      sources: { sonarr: "unavailable", radarr: "observed" },
+      page: 1,
+      totalMatches: 1,
+      nextPage: null,
+      rows: [
+        {
+          kind: "movie-release",
+          title: "Sortie de janvier",
+          releaseKind: "digitalOn",
+          day: "2027-01-03",
+          year: 2027,
+          monitored: true,
+          hasFile: false,
+        },
+      ],
+    };
+    await page.route(
+      "**/instance-drafts/private-mixed-agenda",
+      async (route) => {
+        mixedCalls.push(route.request().postDataJSON());
+        await route.fulfill({ json: mixedReply });
+      },
+    );
+    const mixed = page.locator('details[aria-label="Agenda Sonarr et Radarr"]');
+    await mixed.getByText("Agenda Sonarr et Radarr", { exact: true }).click();
+    await expect(mixed.getByLabel("Sonarr", { exact: true })).toHaveValue("");
+    await expect(mixed.getByLabel("Radarr", { exact: true })).toHaveValue("");
+    await mixed.getByLabel("Sonarr", { exact: true }).selectOption(sonarrId);
+    await mixed
+      .getByLabel("Radarr", { exact: true })
+      .selectOption(secondRadarr);
+    await mixed.getByLabel("Début (UTC)").fill("2027-01-02");
+    await mixed.getByLabel("Fin (UTC)").fill("2027-01-04");
+    expect(mixedCalls).toEqual([]);
+    const readMixed = mixed.getByRole("button", {
+      name: "Lire l’agenda commun",
+    });
+    await readMixed.click();
+    await expect(mixed.getByRole("status")).toContainText(
+      "Résultat partiel. Source indisponible : Sonarr.",
+    );
+    await expect(mixed.locator("li")).toContainText("Sortie de janvier");
+    await expect(mixed.locator("time")).toHaveAttribute(
+      "datetime",
+      "2027-01-03",
+    );
+    expect(mixedCalls).toEqual([
+      {
+        sonarrSource: sonarrId,
+        radarrSource: secondRadarr,
+        page: 1,
+        window: {
+          from: "2027-01-02",
+          to: "2027-01-04",
+          includeUnmonitored: false,
+        },
+      },
+    ]);
+    await mixed.getByLabel("Fin (UTC)").fill("2027-01-05");
+    await expect(mixed.locator("li")).toHaveCount(0);
+    expect(mixedCalls).toHaveLength(1);
+    mixedReply = {
+      state: "observed",
+      sources: { sonarr: "observed", radarr: "observed" },
+      page: 1,
+      totalMatches: 0,
+      nextPage: null,
+      rows: [],
+    };
+    await readMixed.click();
+    await expect(mixed.getByRole("status")).toHaveText(
+      "Aucun événement signalé sur cette période.",
+    );
+    await mixed.getByText("Agenda Sonarr et Radarr", { exact: true }).click();
+
     const combinedDraftReads = [];
     let batchMode = "normal";
     let heldReads;

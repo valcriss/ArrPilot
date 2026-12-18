@@ -406,6 +406,7 @@ private_docker_web() (
   test ! -s "$fixture/radarr-calls"
   echo "The packaged Linux mount probe refused a root-only approval, then opened all three read-only mounts as UID 10001 without source contact."
   calendar_path='/api/v3/calendar?start=2024-01-09T00%3A00%3A00.000Z&end=2024-01-09T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false'
+  mixed_calendar_path='/api/v3/calendar?start=2024-01-02T00%3A00%3A00.000Z&end=2024-01-09T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false'
   if [[ "$native_mode" == 1 ]]; then
     # The unprivileged, pinned fixture still runs on the disposable alias.
     # Run the same extracted kit launcher an operator would use.
@@ -491,12 +492,20 @@ private_docker_web() (
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
     check_native_reads() {
       local repeats=$1 file=$2 endpoint=$3 step
-      for ((step=0; step<repeats; step++)); do
-        printf '%s\n' /api/v3/system/status "$endpoint"
-        if [[ "$endpoint" == /api/v3/series && "$step" == 0 ]]; then
-          printf '%s\n' "$mcp_episode_path" "$mcp_episode_path&includeEpisodeFile=true" "$calendar_path"
+      # The consented mixed read must be part of the diff input, not stdout.
+      {
+        if [[ "$endpoint" == /api/v3/series ]]; then
+          printf '%s\n' "$mixed_calendar_path"
+        else
+          printf '%s\n' /api/v3/system/status "$endpoint"
         fi
-      done | diff -u - "$file"
+        for ((step=0; step<repeats; step++)); do
+          printf '%s\n' /api/v3/system/status "$endpoint"
+          if [[ "$endpoint" == /api/v3/series && "$step" == 0 ]]; then
+            printf '%s\n' "$mcp_episode_path" "$mcp_episode_path&includeEpisodeFile=true" "$calendar_path"
+          fi
+        done
+      } | diff -u - "$file"
     }
     # The browser grants Sonarr, Radarr, then Sonarr again. The last client
     # asks for Radarr anyway; there must be no third upstream read.
@@ -536,12 +545,12 @@ private_docker_web() (
   private_client private-docker-approved </dev/null
   IFS= read -r episode_path < "$fixture/sonarr-episode-path"
   [[ "$episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
-  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" "$calendar_path" | diff -u - "$fixture/sonarr-calls"
-  printf '%s\n' /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" "$calendar_path" "$mixed_calendar_path" | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   touch "$fixture/sonarr-offline"
   private_client private-docker-degraded </dev/null
-  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" "$calendar_path" /api/v3/system/status | diff -u - "$fixture/sonarr-calls"
-  printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" "$calendar_path" "$mixed_calendar_path" /api/v3/system/status "$mixed_calendar_path" | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
   stop_private
   kill "$https_pid"
   wait "$https_pid"
