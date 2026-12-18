@@ -228,6 +228,7 @@ export async function exportBundle(
   server,
   initializer,
   run = docker,
+  expectedRevision,
 ) {
   if (
     !platforms.has(platform) ||
@@ -238,7 +239,9 @@ export async function exportBundle(
     fail(
       "Specify two distinct local test aliases and a supported Linux platform",
     );
-  await requireLocalDocker(run);
+  if (expectedRevision !== undefined && !gitRevision.test(expectedRevision))
+    fail("A full committed Git revision is required for the private kit");
+  await requireLocalDocker(run, expectedRevision !== undefined);
   const a = await inspectImage(run, server);
   const b = await inspectImage(run, initializer);
   if (a.platform !== platform || b.platform !== platform || a.id === b.id)
@@ -252,6 +255,9 @@ export async function exportBundle(
     b.role !== "initializer"
   )
     fail("Image roles must match and declare the same full source revision");
+
+  if (expectedRevision !== undefined && a.revision !== expectedRevision)
+    fail("Both images must match the requested private kit revision");
 
   const output = resolve(directory);
   await mkdir(output, { mode: 0o700 });
@@ -291,12 +297,52 @@ export async function exportBundle(
       mode: 0o600,
       flag: "wx",
     });
-    return { platform, manifestSha256: sha256(content) };
+    const manifestSha256 = sha256(content);
+    if (expectedRevision === undefined) return { platform, manifestSha256 };
+    const kit = join(output, "private-read.zip");
+    try {
+      await spawn(
+        "python3",
+        [kitExtractor, kit, "--revision", expectedRevision, "--from-git"],
+        {
+          timeout: 15_000,
+          maxBuffer: 16_384,
+        },
+      );
+    } catch {
+      fail(
+        "The private configuration ZIP could not be built from that revision",
+      );
+    }
+    const kitSha256 = await safeFile(kit, 256n * 1024n, async (handle) =>
+      sha256(await handle.readFile()),
+    );
+    return {
+      status: "private-kit-exported",
+      platform,
+      revision: expectedRevision,
+      manifestSha256,
+      kitSha256,
+    };
   } catch (error) {
     // Never attempt cleanup of a pre-existing directory; mkdir above must succeed first.
     await rm(output, { recursive: true, force: true });
     throw error;
   }
+}
+
+/** Package only a matching, already built local pair. No container or registry. */
+export function exportPrivateKit(
+  directory,
+  platform,
+  server,
+  initializer,
+  revision,
+  run = docker,
+) {
+  if (typeof revision !== "string" || !gitRevision.test(revision))
+    fail("A full committed Git revision is required for the private kit");
+  return exportBundle(directory, platform, server, initializer, run, revision);
 }
 
 async function inspectReceiver(
@@ -885,6 +931,8 @@ async function main(args) {
   const [mode, directory, ...values] = args;
   if (mode === "export" && directory && values.length === 3)
     return exportBundle(directory, ...values);
+  if (mode === "export-private-kit" && directory && values.length === 4)
+    return exportPrivateKit(directory, ...values);
   if (mode === "verify" && directory && values.length === 1)
     return verifyBundle(directory, values[0]);
   if (mode === "preflight" && directory && values.length === 1)
@@ -916,7 +964,7 @@ async function main(args) {
     return report;
   }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, resume-private-kit <directory> <manifest-sha256> <kit-sha256> <existing-kit>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, export-private-kit <new-directory> <platform> <server-tag> <init-tag> <revision>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, resume-private-kit <directory> <manifest-sha256> <kit-sha256> <existing-kit>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 

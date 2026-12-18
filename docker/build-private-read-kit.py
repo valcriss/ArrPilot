@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
 from stat import S_ISREG
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 
@@ -23,11 +24,34 @@ FILES = {
 MAX_ARCHIVE_BYTES = 256 * 1024
 
 
-def build(revision):
+def read_committed_input(revision, source):
+    def git(*args):
+        try:
+            return subprocess.check_output(
+                ["git", "-C", str(ROOT), *args], stderr=subprocess.DEVNULL, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise OSError("A required committed kit input is unavailable.") from error
+
+    if git("rev-parse", "--verify", revision + "^{commit}") != (revision + "\n").encode("ascii"):
+        raise ValueError("The specified revision must be an exact Git commit.")
+    entry = git("ls-tree", revision, "--", source).split(b"\t", 1)
+    if len(entry) != 2 or not entry[0].startswith((b"100644 blob ", b"100755 blob ")):
+        raise ValueError("A required committed kit input is not a regular file.")
+    content = git("show", f"{revision}:{source}")
+    if not 0 < len(content) <= MAX_ARCHIVE_BYTES:
+        raise ValueError("A required committed kit input exceeds its transfer limit.")
+    return content
+
+
+def build(revision, *, from_git=False):
     if re.fullmatch(r"[a-f0-9]{40}", revision) is None:
         raise ValueError("Provide the Git revision of the two preloaded images.")
     entries = {}
     for name, source in FILES.items():
+        if from_git:
+            entries[name] = read_committed_input(revision, source)
+            continue
         path = ROOT / source
         if not path.is_file() or path.resolve(strict=True) != path:
             raise OSError("A required kit input is unavailable.")
@@ -112,8 +136,11 @@ def main():
     dest.add_argument("--extract-to", type=Path)
     dest.add_argument("--verify-existing", type=Path)
     parser.add_argument("--sha256")
+    parser.add_argument("--from-git", action="store_true", help="Build from exact tracked files in the requested Git commit.")
     args = parser.parse_args()
     destination = args.extract_to or args.verify_existing
+    if destination is not None and args.from_git:
+        parser.error("--from-git is valid only when building a new ZIP.")
     if (destination is None) != (args.sha256 is None):
         parser.error("Provide --sha256 with --extract-to or --verify-existing.")
     try:
@@ -121,7 +148,7 @@ def main():
             unpack_verified(args.archive, destination, args.revision, args.sha256,
                             verify_existing=args.verify_existing is not None)
             return 0
-        payload = build(args.revision)
+        payload = build(args.revision, from_git=args.from_git)
         with args.archive.open("xb") as file:
             file.write(payload)
     except ValueError as error:

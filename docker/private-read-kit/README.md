@@ -30,7 +30,7 @@ sur la révision Git que tu veux essayer. Depuis le dépôt :
 ```sh
 bash docker/build-private-read-images.sh
 revision=$(git rev-parse HEAD)
-python3 docker/build-private-read-kit.py private-read.zip --revision "$revision"
+python3 docker/build-private-read-kit.py private-read.zip --revision "$revision" --from-git
 ```
 
 Le constructeur utilise exactement les fichiers suivis de cette
@@ -65,6 +65,22 @@ de la même révision : `private-read.zip`, `images.manifest.json` et
 les empreintes SHA-256 du ZIP et du manifeste. Ne prends pas comme
 référence une empreinte trouvée uniquement dans le dossier reçu.
 Ne transfère ni clés, ni fichiers d’approbation, ni volumes.
+
+Sur l’hôte émetteur, une fois les deux images locales construites et vérifiées,
+assemble-les et produis le ZIP de la même révision en une commande :
+
+```sh
+node docker/test-kit/offline-images.mjs export-private-kit /chemin/prive/transfert \
+  linux/amd64 "arrpilot-local:trial-$revision-server" "arrpilot-local:trial-$revision-init" "$revision"
+```
+
+Utilise `linux/arm64` pour la paire ARM64 et remplace les deux références si
+tu as choisi d’autres noms. La destination doit être neuve ; la
+commande n’importe ni ne démarre rien et ne contacte pas de registre. Le ZIP
+est construit depuis les fichiers suivis de la révision Git, pas depuis les
+fichiers de travail. Elle
+affiche `manifestSha256` et `kitSha256`, à transmettre séparément des trois
+fichiers par le canal de confiance. Elle refuse une paire de révision différente.
 
 Sur un Docker Engine Linux local de la même architecture, utilise
 `docker/test-kit/offline-images.mjs` depuis une révision de confiance.

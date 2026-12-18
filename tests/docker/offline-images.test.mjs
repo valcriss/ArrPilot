@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -14,10 +15,12 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { URL } from "node:url";
 import process from "node:process";
 import { test } from "node:test";
 import {
   exportBundle,
+  exportPrivateKit,
   preflightBundle,
   verifyLoadedBundle,
   prepareKitEnvironment,
@@ -144,6 +147,93 @@ test("exports exactly the two fixture images and binds a separately verified man
     verifyBundle(target, exported.manifestSha256),
     /Image archive integrity check failed/,
   );
+});
+
+test("exports an exact private kit and the independent hashes without loading or starting images", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "export");
+  const actualRevision = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: new URL("../../", import.meta.url),
+    encoding: "utf8",
+  }).trim();
+  const { run, calls } = fixtureDocker({ imageRevision: actualRevision });
+  const result = await exportPrivateKit(
+    target,
+    platform,
+    server,
+    initializer,
+    actualRevision,
+    run,
+  );
+  assert.equal(result.status, "private-kit-exported");
+  assert.equal(result.revision, actualRevision);
+  assert.equal(result.platform, platform);
+  assert.equal(
+    (await verifyBundle(target, result.manifestSha256)).revision,
+    actualRevision,
+  );
+  assert.equal(
+    createHash("sha256")
+      .update(await readFile(join(target, "private-read.zip")))
+      .digest("hex"),
+    result.kitSha256,
+  );
+  assert.deepEqual(
+    (await readdir(target)).sort(),
+    [archive, manifestFile, "private-read.zip"].sort(),
+  );
+  assert.equal((await stat(target)).mode & 0o777, 0o700);
+  assert.equal(
+    calls.some(
+      ([command, sub]) =>
+        command === "run" ||
+        (command === "image" && ["load", "pull", "push"].includes(sub)),
+    ),
+    false,
+  );
+  await assert.rejects(
+    exportPrivateKit(
+      target,
+      platform,
+      server,
+      initializer,
+      actualRevision,
+      run,
+    ),
+    { code: "EEXIST" },
+  );
+  assert.equal(
+    (await verifyBundle(target, result.manifestSha256)).revision,
+    actualRevision,
+  );
+});
+
+test("rejects a mismatched revision before saving and cleans only its own failed destination", async (t) => {
+  const parent = await setup(t);
+  const target = join(parent, "export");
+  const { run, calls } = fixtureDocker();
+  await assert.rejects(
+    exportPrivateKit(
+      target,
+      platform,
+      server,
+      initializer,
+      "b".repeat(40),
+      run,
+    ),
+    /must match/,
+  );
+  assert.equal(
+    calls.some(([command, sub]) => command === "image" && sub === "save"),
+    false,
+  );
+  await assert.rejects(stat(target), { code: "ENOENT" });
+  // The fake image revision is syntactically valid but is not a commit.
+  await assert.rejects(
+    exportPrivateKit(target, platform, server, initializer, revision, run),
+    /ZIP could not be built/,
+  );
+  await assert.rejects(stat(target), { code: "ENOENT" });
 });
 
 test("checks receiver platform and alias collisions without loading anything", async (t) => {
