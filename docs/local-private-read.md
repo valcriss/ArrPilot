@@ -270,20 +270,31 @@ host. Ctrl+C stops the session without deleting its data.
 
 ### Ce que vérifie la recette / What the rehearsal checks
 
-Sur les deux architectures Linux, la CI redémarre le même volume avec
-deux approbations et deux autorités TLS de test, montées en lecture seule.
-Les sources HTTPS jetables ne reçoivent aucun appel avant l’approbation,
-puis seulement les lectures du statut et du catalogue. Une panne Sonarr
-laisse Radarr lisible. Ce test n’utilise ni instances personnelles, ni
-fichiers média, ni téléchargement. Les binaires Arr officiels sont
-vérifiés séparément dans la recette mixte hors Docker.
+Sur Docker Engine Linux AMD64 et ARM64, la CI utilise un Sonarr et un
+Radarr natifs avec des données fictives, derrière deux sources HTTPS de
+test. Elle rejoue le parcours depuis le kit extrait et un moteur vierge.
+La préparation des brouillons et le contrôle exact du fichier
+d’approbation ne contactent aucune source. Après redémarrage, la Web
+lit les deux sources approuvées et garde Radarr lisible quand Sonarr est
+arrêté. Le client MCP fourni consent à chaque source séparément ; le
+banc vérifie qu’une source non sélectionnée ne reçoit pas de requête.
+Ces tests ne valident ni des instances personnelles, ni des écritures,
+ni le téléchargement ou le transfert de fichiers.
 
-On both Linux architectures, CI restarts the same volume with two
-approvals and two test CAs mounted read-only. The disposable HTTPS
-sources see no calls before approval and only status and catalogue
-reads afterwards. A Sonarr-only outage leaves Radarr readable. This
-uses no personal servers, media files, or downloads. Official Arr
-binaries are exercised separately in the non-Docker mixed test.
+On Linux Docker Engine AMD64 and ARM64, CI runs native Sonarr and Radarr
+with fictional catalogues behind two HTTPS test sources. It replays the
+extracted kit on a fresh engine. Draft creation and the exact offline
+approval-file check contact neither source. After restart the Web reads
+both approved sources and still reads Radarr when Sonarr stops. The
+bundled MCP client consents to each source separately; the harness
+verifies that an unselected source receives no request. This does not
+validate personal instances, write actions, downloads, or file transfers.
+
+Dans le résumé GitHub Actions de chaque essai Docker natif, la section
+**First private ArrPilot trial** donne la révision, l’architecture et les
+contrôles passés. Elle n’est écrite qu’après la fin du parcours et le
+nettoyage. Elle ne contient ni clé, ni adresse des sources ni catalogue
+et ne constitue pas un rapport de compatibilité Docker Desktop.
 
 ### Transfert des images en CI
 

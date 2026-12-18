@@ -11,6 +11,14 @@ case "$platform" in
   linux/amd64|linux/arm64) ;;
   *) exit 2 ;;
 esac
+# Never publish a native success summary for a simulated or cross-arch run.
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  case "$platform:$(uname -m)" in
+    linux/amd64:x86_64|linux/arm64:aarch64) ;;
+    *) echo "The trial summary requires a native runner." >&2; exit 1 ;;
+  esac
+  test -n "${ARRPILOT_PINNED_NATIVE_ROOT:-}"
+fi
 test -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}"
 test "$(docker context show)" = default
 
@@ -64,6 +72,9 @@ cleanup() {
     fi
     echo "The receiver used a separate loopback-only network namespace and left the producer Docker bridge unchanged."
     echo "A distinct empty Docker Engine loaded the pair, ran the extracted private read journey, and retained no test containers or volumes."
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+      python3 "$here/private-trial-summary.py" "$revision" "$platform" >> "$GITHUB_STEP_SUMMARY" || exit 1
+    fi
   fi
   exit "$status"
 }
