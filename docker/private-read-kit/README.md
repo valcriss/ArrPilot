@@ -13,10 +13,13 @@ Desktop Windows/macOS et les démons distants ne sont pas validés.
   vérifie les images, utilise le `.env` produit par `ready-private-kit`,
   puis rejoue `check`, `init`, `token`, `admin`, `totp`, et la lecture
   Web après approbation des deux sources. Il est exécuté sur un moteur
-  isolé initialement vide. Les catalogues sont fictifs, servis par
-  Sonarr/Radarr isolés sur AMD64 et simulés sur ARM64.
-- **MCP** : la CI AMD64 vérifie le client Python fourni et un refus hors
-  consentement. Elle ne valide ni ChatGPT ni Claude, ni une configuration
+  isolé initialement vide. Sur les deux architectures, Sonarr et Radarr
+  natifs servent des catalogues fictifs : la session de configuration ne
+  les contacte pas, puis la lecture groupée garde Radarr disponible quand
+  Sonarr est arrêté.
+- **MCP** : sur les deux architectures, le client Python du kit lit chaque
+  catalogue natif avec un consentement distinct et ne lit pas une source
+  non sélectionnée. Cela ne valide ni ChatGPT ni Claude, ni une configuration
   distante.
 - **Windows/macOS** : l’installation et la lecture avec Docker Desktop
   ne sont pas validées. Une réussite Linux ne vaut pas validation du
@@ -359,8 +362,8 @@ film ou d’épisode, ni téléchargement.
 
 Cette étape facultative concerne le moteur Docker natif sous Linux,
 sur un hôte privé. L’essai de bout en bout avec deux binaires Arr isolés
-a été vérifié sur Linux AMD64. Il ne valide ni Docker Desktop, ni un
-accès distant depuis Claude ou ChatGPT.
+a été vérifié sur Linux AMD64 et ARM64. Il ne valide ni Docker Desktop,
+ni un accès distant depuis Claude ou ChatGPT.
 
 1. Avant de commencer, vérifie que les deux brouillons répondent avec
    `arr read` et garde le même projet, la même clé et les mêmes approbations.
