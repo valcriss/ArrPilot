@@ -456,7 +456,7 @@ def unique_json_object(pairs):
     return result
 
 
-def check_approval_document(data):
+def check_approval_document(data, expected_drafts=None):
     try:
         document = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_object)
         if (type(document) is not dict or set(document) != {"version", "sources"}
@@ -472,9 +472,11 @@ def check_approval_document(data):
                 raise ValueError("invalid source")
             approval_url(row["baseUrl"], approval_address(row["address"]))
             ids.add(row["draftId"])
-        return len(ids)
     except (ValueError, Refused, RecursionError):
         raise Refused("Approbations : format invalide. Vérifie les brouillons, les IP privées et les empreintes.") from None
+    if expected_drafts is not None and ids != expected_drafts:
+        raise Refused("Approbations : la sélection ne correspond pas exactement aux brouillons attendus.")
+    return len(ids)
 
 
 def check_files(args, root):
@@ -483,11 +485,21 @@ def check_files(args, root):
     verified_revision(root)
     if not (args.key or args.approvals or args.ca):
         raise Refused("Indique au moins un fichier avec --key, --approvals ou --ca.")
-    report_local_files(args)
+    supplied = getattr(args, "expect_draft", None)
+    if supplied is not None and (
+        not args.approvals or not 1 <= len(supplied) <= 16
+        or any(not re.fullmatch(DRAFT_ID, draft) for draft in supplied)
+        or len(set(supplied)) != len(supplied)
+    ):
+        raise Refused("Approbations : indique le fichier et des identifiants de brouillon valides et distincts.")
+    expected = frozenset(supplied) if supplied is not None else None
+    report_local_files(args, expected_drafts=expected)
+    if expected is not None:
+        print("Approbations : sélection exacte des brouillons vérifiée.")
     print("Contrôle local uniquement : aucun démarrage, montage ni accès aux sources.")
 
 
-def report_local_files(args, include_missing=False):
+def report_local_files(args, include_missing=False, expected_drafts=None):
     for role, value, limit, private in (
         ("Clé d’installation", args.key, 66, True),
         ("Approbations", args.approvals, 16384, True),
@@ -504,7 +516,7 @@ def report_local_files(args, include_missing=False):
                     raise Refused("Clé d’installation : format invalide (64 chiffres hexadécimaux minuscules attendus).")
                 print("Clé d’installation : format vérifié.")
             elif role == "Approbations":
-                print(f"Approbations : format vérifié ({check_approval_document(data)} source(s)).")
+                print(f"Approbations : format vérifié ({check_approval_document(data, expected_drafts)} source(s)).")
             else:
                 try:
                     pem = data.decode("ascii")
@@ -525,6 +537,7 @@ def main():
     prepare = sys.argv[1:2] == ["prepare-approvals"]
     checking = sys.argv[1:2] == ["check-files"]
     if checking:
+        parser.add_argument("--expect-draft", action="append")
         parser.add_argument("--key")
         parser.add_argument("--approvals")
         parser.add_argument("--ca")
