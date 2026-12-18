@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -15,14 +16,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { URL } from "node:url";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import process from "node:process";
 import { test } from "node:test";
 import {
   exportBundle,
   exportPrivateKit,
   preflightBundle,
-  preflightPrivateKit,
   verifyLoadedBundle,
   prepareKitEnvironment,
   preparePrivateKitEnvironment,
@@ -875,8 +875,21 @@ function nativeFixtureDocker(options = {}) {
   });
 }
 
-test("preflights the real private ZIP and TAR before import without modifying the transfer", async (t) => {
+test("preflights and receives a private kit using two scripts outside a checkout", async (t) => {
   const root = await setup(t);
+  const trustedTools = join(root, "trusted-tools", "docker");
+  await mkdir(join(trustedTools, "test-kit"), { recursive: true });
+  const receiverPath = join(trustedTools, "test-kit", "offline-images.mjs");
+  const builder = new URL(
+    "../../docker/build-private-read-kit.py",
+    import.meta.url,
+  );
+  await copyFile(builder, join(trustedTools, "build-private-read-kit.py"));
+  await copyFile(
+    new URL("../../docker/test-kit/offline-images.mjs", import.meta.url),
+    receiverPath,
+  );
+  const receiver = await import(pathToFileURL(receiverPath).href);
   const target = join(root, "transfer");
   const { manifestSha256 } = await exportBundle(
     target,
@@ -887,7 +900,7 @@ test("preflights the real private ZIP and TAR before import without modifying th
   );
   const kit = join(target, "private-read.zip");
   execFileSync("python3", [
-    new URL("../../docker/build-private-read-kit.py", import.meta.url).pathname,
+    fileURLToPath(builder),
     kit,
     "--revision",
     revision,
@@ -896,9 +909,10 @@ test("preflights the real private ZIP and TAR before import without modifying th
     .update(await readFile(kit))
     .digest("hex");
   const before = (await readdir(target)).sort();
-  const local = nativeFixtureDocker();
+  const ids = new Map();
+  const local = nativeFixtureDocker({ ids });
   assert.deepEqual(
-    await preflightPrivateKit(target, manifestSha256, kitSha, {
+    await receiver.preflightPrivateKit(target, manifestSha256, kitSha, {
       run: local.run,
     }),
     {
@@ -916,13 +930,38 @@ test("preflights the real private ZIP and TAR before import without modifying th
     ["0".repeat(64), kitSha],
   ]) {
     await assert.rejects(
-      preflightPrivateKit(target, manifest, zip, {
+      receiver.preflightPrivateKit(target, manifest, zip, {
         run: () => assert.fail("an invalid artifact must not reach Docker"),
       }),
     );
   }
   assert.deepEqual((await readdir(target)).sort(), before);
-  assert.deepEqual(await readdir(root), ["transfer"]);
+  assert.deepEqual((await readdir(root)).sort(), ["transfer", "trusted-tools"]);
+  const destination = join(root, "received");
+  assert.deepEqual(
+    await receiver.receivePrivateKit(
+      target,
+      manifestSha256,
+      kitSha,
+      destination,
+      {
+        run: local.run,
+        async load() {
+          assert.equal(
+            await readFile(join(destination, "REVISION"), "utf8"),
+            revision + "\n",
+          );
+          await assert.rejects(stat(join(destination, ".env")), {
+            code: "ENOENT",
+          });
+          ids.set(server, a);
+          ids.set(initializer, b);
+        },
+      },
+    ),
+    { status: "private-kit-received", platform: nativePlatform, revision },
+  );
+  assert.equal((await stat(join(destination, ".env"))).mode & 0o777, 0o600);
 });
 
 test("receives only a separately verified private kit, then admits the exact loaded pair", async (t) => {

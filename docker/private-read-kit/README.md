@@ -85,10 +85,24 @@ fichiers de travail. Elle
 affiche `manifestSha256` et `kitSha256`, à transmettre séparément des trois
 fichiers par le canal de confiance. Elle refuse une paire de révision différente.
 
-Sur un Docker Engine Linux local de la même architecture, utilise
-`docker/test-kit/offline-images.mjs` depuis un dépôt de confiance, avec
-`docker/build-private-read-kit.py` de la même révision. Node et Python
-sont nécessaires ; ne lance pas un script fourni dans le transfert.
+Sur un Docker Engine Linux local de la même architecture, utilise les
+deux scripts de réception de la même révision de confiance. Il n’est
+pas nécessaire de cloner le dépôt sur l’hôte récepteur. Depuis le dépôt
+de confiance, le préparateur peut fournir uniquement ces fichiers, en
+conservant leur arborescence :
+
+```sh
+(set -C; git archive --format=tar "$revision" -- \
+  docker/test-kit/offline-images.mjs docker/build-private-read-kit.py > arrpilot-receiver-tools.tar)
+```
+
+Transmets cette archive par le canal de
+confiance **séparément des trois fichiers à vérifier**. Extrais cette
+archive de confiance dans un dossier privé neuf. Sur le récepteur, définis
+`outil_images` avec le chemin absolu de
+`docker/test-kit/offline-images.mjs` dans ce dossier. Node et Python sont
+nécessaires ; aucune dépendance du dépôt n’est à installer. Ne lance pas
+un script extrait d’un transfert non vérifié.
 
 Pour vérifier les trois fichiers reçus et le moteur avant de décider
 d’importer, utilise les deux empreintes reçues séparément :
