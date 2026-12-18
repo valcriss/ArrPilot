@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   privateCataloguePageInput,
+  privateCataloguePageOutput,
   projectPrivateCataloguePage,
 } from "./local-mcp-private-catalogue-page.js";
 
@@ -111,4 +112,51 @@ test("filters by exact provider identity without exposing it in rows", () => {
     expect(privateCataloguePageInput.safeParse({ source, title }).success).toBe(
       false,
     );
+});
+
+test("returns only opt-in Radarr release dates and preserves the reported file state", () => {
+  const title = "L’Île";
+  const film = { id: 1, title, year: 2026, monitored: true, hasFile: false };
+  const dates = { theatricalOn: "2026-03-29", digitalOn: "2026-04-04" };
+  const catalogue = {
+    kind: "radarr" as const,
+    library: {
+      movies: [
+        { ...film, releaseDates: dates },
+        { ...film, id: 2, hasFile: true },
+      ],
+    },
+  };
+  const input = privateCataloguePageInput.parse({ source, title });
+  const result = projectPrivateCataloguePage(catalogue, {
+    ...input,
+    includeReleaseDates: true,
+  });
+  const first = { title, year: 2026, monitored: true, files: "none" };
+  const second = { ...first, files: "reported" };
+  expect(privateCataloguePageOutput.parse(result)).toMatchObject({
+    rows: [{ ...first, releaseDates: dates }, second],
+  });
+  expect(projectPrivateCataloguePage(catalogue, input)).toMatchObject({
+    rows: [first, second],
+  });
+  if (result.state !== "observed") throw new Error("Expected an observation");
+  expect(result.rows[1]).toEqual(second);
+  expect(
+    privateCataloguePageOutput.safeParse({
+      ...result,
+      rows: [{ ...first, releaseDates: { physicalOn: "2026-02-29" } }],
+    }).success,
+  ).toBe(false);
+  expect(
+    privateCataloguePageOutput.safeParse({
+      ...result,
+      rows: [
+        {
+          ...first,
+          releaseDates: { theatricalOn: "2026-03-29", path: "/private" },
+        },
+      ],
+    }).success,
+  ).toBe(false);
 });

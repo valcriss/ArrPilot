@@ -1,3 +1,4 @@
+import { projectPrivateMovieReleaseDates } from "./private-movie-release-dates.js";
 import {
   maxPrivateCatalogueBytes,
   maxPrivateCatalogueRows,
@@ -381,23 +382,43 @@ const privateMovieRow = privateCatalogueRow
     imdbId: privateImdbId,
     movieFileId: privateCanonicalId,
     movieFile: privateMovieFile,
+    inCinemas: z.unknown().optional(),
+    digitalRelease: z.unknown().optional(),
+    physicalRelease: z.unknown().optional(),
   })
-  .transform(({ tmdbId, imdbId, movieFileId, movieFile, ...row }) => {
-    const file =
-      row.hasFile &&
-      movieFile?.id === movieFileId &&
-      movieFile?.movieId === row.id
-        ? movieFile
-        : undefined;
-    const resolution = file?.quality?.quality.resolution;
-    return {
-      ...row,
-      ...(tmdbId === undefined ? {} : { canonicalId: tmdbId }),
-      ...(imdbId === undefined ? {} : { imdbId }),
-      ...(resolution === undefined ? {} : { reportedResolution: resolution }),
-      ...(file?.size === undefined ? {} : { reportedFileBytes: file.size }),
-    };
-  });
+  .transform(
+    ({
+      tmdbId,
+      imdbId,
+      movieFileId,
+      movieFile,
+      inCinemas,
+      digitalRelease,
+      physicalRelease,
+      ...row
+    }) => {
+      const file =
+        row.hasFile &&
+        movieFile?.id === movieFileId &&
+        movieFile?.movieId === row.id
+          ? movieFile
+          : undefined;
+      const releaseDates = projectPrivateMovieReleaseDates(
+        inCinemas,
+        digitalRelease,
+        physicalRelease,
+      );
+      const resolution = file?.quality?.quality.resolution;
+      return {
+        ...row,
+        ...(tmdbId === undefined ? {} : { canonicalId: tmdbId }),
+        ...(imdbId === undefined ? {} : { imdbId }),
+        ...(resolution === undefined ? {} : { reportedResolution: resolution }),
+        ...(file?.size === undefined ? {} : { reportedFileBytes: file.size }),
+        ...(releaseDates === undefined ? {} : { releaseDates }),
+      };
+    },
+  );
 
 function readBoundedCatalogue<T extends { id: number }>(
   row: z.ZodType<T>,

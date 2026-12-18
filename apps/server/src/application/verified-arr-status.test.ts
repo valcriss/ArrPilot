@@ -779,3 +779,52 @@ test("projects only observed file metrics from the matching embedded Radarr file
     expect(f.exchange).toHaveBeenCalledTimes(1);
   }
 });
+
+test("keeps Radarr release dates as independent observed days without inferring file state", async () => {
+  const film = {
+    id: 11,
+    title: "Film fictif",
+    year: 2026,
+    hasFile: false,
+    monitored: false,
+  };
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify([
+      {
+        ...film,
+        inCinemas: "2026-03-29T23:59:59.1234567Z",
+        digitalRelease: "2026-04-04",
+        physicalRelease: "2026-05-01T00:00:00+00:00",
+        minimumAvailability: "released",
+      },
+      {
+        ...film,
+        id: 12,
+        inCinemas: "2026-02-29",
+        digitalRelease: "2026-04-04T00:00:00+02:00",
+        physicalRelease: { date: "2026-05-01" },
+      },
+      { ...film, id: 13, physicalRelease: "2026-05-01", digitalRelease: null },
+    ]),
+  );
+  const result = await createVerifiedArrFixtureCatalogue(f, "private-web")(
+    { ...input, kind: "Radarr" },
+    { signal: AbortSignal.timeout(1000), canContinue: async () => true },
+  );
+  expect(result?.library).toEqual({
+    movies: [
+      {
+        ...film,
+        releaseDates: {
+          theatricalOn: "2026-03-29",
+          digitalOn: "2026-04-04",
+          physicalOn: "2026-05-01",
+        },
+      },
+      { ...film, id: 12 },
+      { ...film, id: 13, releaseDates: { physicalOn: "2026-05-01" } },
+    ],
+  });
+  expect(f.exchange).toHaveBeenCalledTimes(1);
+});

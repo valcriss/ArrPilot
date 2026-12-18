@@ -264,6 +264,7 @@ test("the authenticated web and MCP handler share a read-only Radarr projection"
     await checkArrReadParity({
       kind: "radarr",
       read: createLocalRadarrMoviesReader({ port, key, basePath: "/compat" }),
+      expectedFilmDateSources: ["digital", "physical"],
       readFilmWorks: (source) =>
         createLocalArrReadFixture(
           "Radarr",
@@ -633,6 +634,7 @@ test("the Web and MCP retain the Radarr film when resolution is refused, then re
         ];
         return { movies: [movie] };
       },
+      expectedFilmDateSources: ["digital", "physical"],
       readFilmWorks: (source) =>
         createLocalArrReadFixture(
           "Radarr",
