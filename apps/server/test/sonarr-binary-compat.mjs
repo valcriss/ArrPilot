@@ -37,6 +37,10 @@ import { projectDemoRadarrWorks } from "../dist/application/demo-work-projection
 import { projectDemoRadarrFile } from "../dist/application/demo-radarr-movie-file.js";
 import { projectFixtureTitleCandidates } from "../dist/application/fixture-title-discovery.js";
 import { createDisposableArrLookupContract } from "../dist/application/disposable-arr-lookup-contract.js";
+import {
+  createPrivateCatalogueSelection,
+  projectPrivateCatalogueRows,
+} from "../dist/application/private-arr-catalogue-selection.js";
 import { startNativeReleaseFeedFixture } from "./native-release-feed-fixture.mjs";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import {
@@ -751,6 +755,74 @@ async function checkNativeTitleLookup(kind, catalogue, { port, key }) {
   );
 }
 
+// Use the pinned binaries' ordinary catalogue GETs, not their remote
+// lookup APIs: this search identifies existing copies only.
+async function checkNativeCatalogueIdentity(kind, catalogue, options) {
+  const sonarr = kind === "sonarr";
+  const provider = sonarr ? "tvdb" : "tmdb";
+  const id = sonarr ? 2_000_000_001 : 2_000_000_003;
+  const expected = sonarr ? catalogue.series[0] : catalogue.movies[0];
+  const input = {
+    source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+    kind,
+    title: provider + ":" + id,
+    year: expected.year,
+  };
+  const read = createLocalArrReadFixture(
+    sonarr ? "Sonarr" : "Radarr",
+    (raw) => projectPrivateCatalogueRows(kind, raw),
+    options,
+  );
+  let observations = 0;
+  const selection = createPrivateCatalogueSelection(
+    async (actor, source, requested, permit) => {
+      assert.equal(actor, "isolated-catalogue-identity");
+      assert.equal(source, input.source);
+      assert.equal(requested, kind);
+      observations++;
+      return {
+        state: "available",
+        value: { rows: await read(permit.signal), references: null },
+      };
+    },
+  );
+  const permission = {
+    signal: globalThis.AbortSignal.timeout(6000),
+    stillSignedIn: async () => true,
+  };
+  const run = (query) =>
+    selection.search("isolated-catalogue-identity", query, permission);
+  assert.equal(
+    await run({ ...input, title: (sonarr ? "tmdb:" : "tvdb:") + id }),
+    null,
+  );
+  assert.equal(observations, 0);
+  const observed = await run(input);
+  assert.equal(observed.state, "observed");
+  assert.deepEqual(
+    observed.rows.map(({ title, nativeId, canonicalId, provider }) => ({
+      title,
+      nativeId,
+      canonicalId,
+      provider,
+    })),
+    [
+      {
+        title: expected.title,
+        nativeId: expected.id,
+        canonicalId: id,
+        provider,
+      },
+    ],
+  );
+  assert.equal(observations, 1);
+  process.stdout.write(
+    "Pinned " +
+      kind +
+      " resolved the exact identity in its existing catalogue without external lookup.\n",
+  );
+}
+
 async function runSingle(kind, binary, version) {
   await requireIsolation();
   await using feed = await startNativeReleaseFeedFixture(kind);
@@ -804,6 +876,7 @@ async function runSingle(kind, binary, version) {
           populate: async () => {
             const catalogue = await populate(feed);
             await checkNativeTitleLookup(kind, catalogue, options);
+            await checkNativeCatalogueIdentity(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             return catalogue;
           },
@@ -867,6 +940,7 @@ async function runSingle(kind, binary, version) {
           populate: async () => {
             const catalogue = await populate(feed);
             await checkNativeTitleLookup(kind, catalogue, options);
+            await checkNativeCatalogueIdentity(kind, catalogue, options);
             await checkNativeReleaseRead(kind, catalogue, options, feed);
             const [movie] = catalogue.movies;
             assert.ok(movie && movie.hasFile === false);

@@ -2277,19 +2277,34 @@ test("the private setup saves disabled drafts after two factors and never reveal
       name: "Rechercher une copie dans le catalogue",
     });
     const text = catalogue.getByRole("searchbox", {
-      name: "Titre à rechercher",
+      name: "Titre ou identifiant",
     });
-    const submit = catalogue.getByRole("button", { name: "Chercher le titre" });
+    const submit = catalogue.getByRole("button", {
+      name: "Rechercher la copie",
+    });
     await text.fill("Absent");
     await submit.click();
     await expect(
-      catalogue.getByText("Aucune copie ne correspond à ce titre."),
+      catalogue.getByText("Aucune copie ne correspond à la recherche."),
     ).toBeVisible();
     await text.fill("Panne");
     await submit.click();
     await expect(catalogue.getByText("Catalogue indisponible.")).toBeVisible();
-    await text.fill("Série");
+    await expect(catalogue.getByText(/tvdb:123 pour Sonarr/u)).toBeVisible();
+    const identityRequest = page.waitForRequest((request) => {
+      if (
+        request.method() !== "POST" ||
+        !request.url().endsWith("/private-addition")
+      )
+        return false;
+      const body = request.postDataJSON();
+      return (
+        body?.kind === "catalogueSearch" && body.input?.title === "tvdb:702"
+      );
+    });
+    await text.fill("tvdb:702");
     await submit.click();
+    await identityRequest;
     await catalogue
       .getByRole("combobox", { name: "Copie trouvée" })
       .selectOption({

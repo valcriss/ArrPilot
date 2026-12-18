@@ -253,11 +253,11 @@ const seriesBatchCopy = {
 const privateCatalogueCopy = {
   fr: {
     title: "Rechercher une copie dans le catalogue",
-    hint: "Recherche dans cette source uniquement, pas dans un catalogue externe.",
-    phrase: "Titre à rechercher",
-    search: "Chercher le titre",
+    hint: "Recherche dans cette source uniquement, par titre ou identifiant exact (tvdb:123 pour Sonarr, tmdb:123 pour Radarr).",
+    phrase: "Titre ou identifiant",
+    search: "Rechercher la copie",
     unavailable: "Catalogue indisponible.",
-    empty: "Aucune copie ne correspond à ce titre.",
+    empty: "Aucune copie ne correspond à la recherche.",
     omitted:
       "Certains résultats sans identifiant ne peuvent pas être sélectionnés.",
     more: "Affichage limité aux 20 premiers résultats.",
@@ -273,11 +273,11 @@ const privateCatalogueCopy = {
   },
   en: {
     title: "Find a copy in the catalogue",
-    hint: "Searches this source only, not an external catalogue.",
-    phrase: "Title to search",
-    search: "Search for title",
+    hint: "Search this source only by title or exact ID (tvdb:123 for Sonarr, tmdb:123 for Radarr).",
+    phrase: "Title or ID",
+    search: "Find the copy",
     unavailable: "Catalogue unavailable.",
-    empty: "No copy matches this title.",
+    empty: "No copy matches the search.",
     omitted: "Some results without an identifier cannot be selected.",
     more: "Only the first 20 results are shown.",
     choose: "Observed copy",
