@@ -209,6 +209,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       await route.fulfill({
         json: {
           state: "available",
+          observedAt: Date.parse("2026-12-17T12:00:00Z"),
           ...(episodeCalls.at(-1).seasonChoice
             ? {
                 seasonPreview: {
@@ -231,9 +232,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
               seasonNumber: 1,
               total: 21,
               reported: 1,
-              noFileAired: 0,
-              noFileFuture: 0,
-              noFileDateUnknown: 20,
+              noFileAired: 1,
+              noFileFuture: 1,
+              noFileDateUnknown: 18,
               unknown: 0,
             },
           ],
@@ -244,6 +245,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               title: "Bonus de recette",
               monitored: false,
               hasFile: null,
+              availability: "unknown",
               airDate: null,
               airDateUtc: null,
             },
@@ -253,6 +255,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
               title: "Épisode de recette " + (i + 1),
               monitored: true,
               hasFile: i === 0,
+              availability:
+                ["reported", "noFileAired", "noFileFuture"][i] ??
+                "noFileDateUnknown",
               ...(withDetails && i === 0
                 ? {
                     declaredFile: {
@@ -262,7 +267,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
                   }
                 : {}),
               airDate: "2026-01-02",
-              airDateUtc: null,
+              airDateUtc:
+                i === 1
+                  ? "2026-01-02T08:00:00Z"
+                  : i === 2
+                    ? "2099-01-02T08:00:00Z"
+                    : null,
             })),
           ],
         },
@@ -807,7 +817,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(
       episodeSheet.getByText(
-        /1\/21 avec fichier signalé.*Sans fichier, diffusion inconnue : 20/u,
+        /1\/21 avec fichier signalé.*Sans fichier, diffusion inconnue : 18/u,
       ),
     ).toBeVisible();
     await episodeSheet
@@ -824,6 +834,33 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .click();
     await expect(
       episodeSheet.getByText("Épisode 21 : Épisode de recette 21"),
+    ).toBeVisible();
+    const episodeAvailability = episodeSheet.getByRole("combobox", {
+      name: "Disponibilité des épisodes",
+    });
+    await episodeAvailability.selectOption("noFileAired");
+    await expect(episodeSheet.getByText(/Épisodes 1 à 1 sur 1/u)).toBeVisible();
+    await expect(
+      episodeSheet.getByText("Épisode 2 : Épisode de recette 2"),
+    ).toBeVisible();
+    await expect(
+      episodeSheet.getByText("Épisode 3 : Épisode de recette 3"),
+    ).toHaveCount(0);
+    await episodeAvailability.selectOption("noFileFuture");
+    await expect(
+      episodeSheet.getByText("Épisode 3 : Épisode de recette 3"),
+    ).toBeVisible();
+    await episodeAvailability.selectOption("unknown");
+    await expect(
+      episodeSheet.getByText(
+        "Aucun épisode ne correspond à ce filtre dans cette saison.",
+      ),
+    ).toBeVisible();
+    await episodeSheet
+      .getByRole("combobox", { name: "Saison à consulter" })
+      .selectOption("0");
+    await expect(
+      episodeSheet.getByText("Épisode 1 : Bonus de recette"),
     ).toBeVisible();
     expect(episodeCalls).toHaveLength(1);
     expect(await episodeSheet.innerHTML()).not.toContain(episodeSelection);

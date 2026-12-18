@@ -30,7 +30,7 @@ test("lists observed seasons, separates specials and paginates at 20", () => {
     season: 1,
   });
   const coverage = summarizePrivateSonarrSeasons(rows, 0);
-  const first = projectPrivateEpisodePage(rows, query, coverage);
+  const first = projectPrivateEpisodePage(rows, query, coverage, 0);
   expect(first).toMatchObject({
     state: "observed",
     totalMatches: 21,
@@ -40,19 +40,19 @@ test("lists observed seasons, separates specials and paginates at 20", () => {
   if (first.state !== "observed") throw Error("missing results");
   expect(first.rows).toHaveLength(20);
   expect(
-    projectPrivateEpisodePage(rows, { ...query, page: 2 }, coverage),
+    projectPrivateEpisodePage(rows, { ...query, page: 2 }, coverage, 0),
   ).toMatchObject({
     rows: [{ ...unknowns, seasonNumber: 1, episodeNumber: 21 }],
     nextPage: null,
   });
   expect(
-    projectPrivateEpisodePage(rows, { ...query, season: 0 }, coverage),
+    projectPrivateEpisodePage(rows, { ...query, season: 0 }, coverage, 0),
   ).toMatchObject({
     rows: [{ ...unknowns, seasonNumber: 0, episodeNumber: 1 }],
     totalMatches: 1,
   });
   expect(
-    projectPrivateEpisodePage(rows, { ...query, season: 2 }, coverage),
+    projectPrivateEpisodePage(rows, { ...query, season: 2 }, coverage, 0),
   ).toMatchObject({
     state: "observed",
     totalMatches: 0,
@@ -119,16 +119,46 @@ test("counts aired, future and unknown states without turning incomplete informa
     episodeRef,
     season: 0,
   });
-  expect(projectPrivateEpisodePage(rows, query, coverage)).toMatchObject({
+  expect(projectPrivateEpisodePage(rows, query, coverage, asOf)).toMatchObject({
     totalMatches: 1,
     seasonCoverage: coverage,
   });
+  for (const [availability, number] of [
+    ["reported", 1],
+    ["noFileAired", 2],
+    ["noFileFuture", 3],
+    ["noFileDateUnknown", 4],
+    ["unknown", 5],
+  ] as const) {
+    expect(
+      projectPrivateEpisodePage(
+        rows,
+        { ...query, season: 1, availability },
+        coverage,
+        asOf,
+      ),
+    ).toMatchObject({
+      totalMatches: 1,
+      nextPage: null,
+      rows: [{ episodeNumber: number }],
+      seasonCoverage: coverage,
+    });
+  }
+  expect(
+    projectPrivateEpisodePage(
+      rows,
+      { ...query, availability: "noFileAired" },
+      coverage,
+      asOf,
+    ),
+  ).toMatchObject({ totalMatches: 0, rows: [] });
 });
 
 test("rejects raw selectors, arbitrary paths and pages outside the ceiling", () => {
   for (const fields of [
     { episodeRef: "21" },
     { seriesId: 21 },
+    { availability: "expected-missing" },
     { url: "https://fixture.invalid" },
     { season: -1 },
     { page: 76 },
@@ -138,4 +168,40 @@ test("rejects raw selectors, arbitrary paths and pages outside the ceiling", () 
         .success,
     ).toBe(false);
   }
+});
+
+test("the availability filter applies before pagination and leaves the full coverage intact", () => {
+  const observedAt = Date.parse("2026-12-17T12:00:00Z");
+  const rows = Array.from({ length: 42 }, (_, i) => ({
+    ...unknowns,
+    seasonNumber: 1,
+    episodeNumber: i + 1,
+    hasFile: i % 2 === 0,
+    airDateUtc: "2026-12-16T12:00:00Z",
+  }));
+  const coverage = summarizePrivateSonarrSeasons(rows, observedAt);
+  const input = privateEpisodePageInput.parse({
+    source,
+    episodeRef,
+    season: 1,
+    availability: "noFileAired",
+  });
+  const first = projectPrivateEpisodePage(rows, input, coverage, observedAt);
+  expect(first).toMatchObject({
+    nextPage: 2,
+    totalMatches: 21,
+    seasonCoverage: [{ total: 42, reported: 21, noFileAired: 21 }],
+  });
+  if (first.state !== "observed") throw Error("missing results");
+  expect(first.rows.map(({ episodeNumber }) => episodeNumber)).toEqual(
+    Array.from({ length: 20 }, (_, i) => 2 * (i + 1)),
+  );
+  expect(
+    projectPrivateEpisodePage(
+      rows,
+      { ...input, page: 2 },
+      coverage,
+      observedAt,
+    ),
+  ).toMatchObject({ rows: [{ episodeNumber: 42 }], nextPage: null });
 });

@@ -1013,6 +1013,11 @@ async function privateDockerWeb(stage) {
             },
           ];
           assert.deepEqual(result.seasonCoverage, observedCoverage);
+          assert.ok(Number.isSafeInteger(result.observedAt));
+          assert.deepEqual(
+            result.episodes.map(({ availability }) => availability),
+            ["noFileAired", "reported"],
+          );
           assert.equal(result.episodes.length, 2);
           assert.equal(result.episodes[1].declaredFile, undefined);
           const enriched = await episodes(series.id, true);
@@ -1043,6 +1048,7 @@ async function privateDockerWeb(stage) {
           assert.deepEqual(Object.keys(first).sort(), [
             "airDate",
             "airDateUtc",
+            "availability",
             "episodeNumber",
             "hasFile",
             "monitored",
@@ -1334,7 +1340,12 @@ async function privateDockerMcp() {
         assert.match(sonarrRef, /^eps_[A-Za-z0-9_-]{43}$/u);
         const episodeResult = await rpc(token, "tools/call", {
           name: episodeTool,
-          arguments: { source: sonarr, episodeRef: sonarrRef, season: 1 },
+          arguments: {
+            source: sonarr,
+            episodeRef: sonarrRef,
+            season: 1,
+            availability: "noFileAired",
+          },
         });
         const page = episodeResult.structuredContent;
         assert.equal(page.state, "observed");
@@ -1350,12 +1361,13 @@ async function privateDockerMcp() {
             unknown: 0,
           },
         ]);
-        assert.equal(page.totalMatches, 2);
+        assert.equal(page.totalMatches, 1);
+        assert.equal(page.nextPage, null);
+        assert.equal(page.rows.length, 1);
         assert.equal(page.rows[0].title, "La lumière de papier");
         assert.equal(page.rows[0].hasFile, false);
         assert.equal("id" in page.rows[0], false);
         assert.equal("path" in page.rows[0], false);
-        assert.equal(page.rows[1].declaredFile, undefined);
         const enriched = await rpc(token, "tools/call", {
           name: episodeTool,
           arguments: {
@@ -1384,7 +1396,7 @@ async function privateDockerMcp() {
           /fictional-sonarr-copy|episodeFileId/u,
         );
         process.stderr.write(
-          "The packaged MCP read episodes of the selected native Sonarr series.\n",
+          "The packaged MCP filtered out present files and kept the aired episode without a file in the native Sonarr series.\n",
         );
       } else {
         const denied = await rpc(token, "tools/call", {

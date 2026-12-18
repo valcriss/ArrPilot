@@ -305,6 +305,7 @@ export function createLocalMcpApprovedCataloguePage(
               result.episodes,
               query.data,
               result.seasonCoverage,
+              result.observedAt,
             );
           return result.state === "unavailable"
             ? { state: "unavailable" as const }
