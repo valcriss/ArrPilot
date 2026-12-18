@@ -68,6 +68,14 @@ test("the dedicated local resource never registers demo, write, or download tool
     nextPage: null,
     rows: [],
   }));
+  const readMixedAgenda = vi.fn(async () => ({
+    state: "partial" as const,
+    sources: { sonarr: "observed" as const, radarr: "unavailable" as const },
+    page: 1,
+    totalMatches: 0,
+    nextPage: null,
+    rows: [],
+  }));
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -90,6 +98,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     readPage,
     readDestination,
     readSonarrCalendar,
+    readMixedAgenda,
   });
   const post = (
     method: string,
@@ -170,6 +179,10 @@ test("the dedicated local resource never registers demo, write, or download tool
               destructiveHint: false,
               openWorldHint: false,
             },
+          },
+          {
+            name: "read_local_arr_agenda",
+            annotations: { readOnlyHint: true },
           },
           {
             name: "preview_local_arr_destination",
@@ -262,6 +275,29 @@ test("the dedicated local resource never registers demo, write, or download tool
     expect(JSON.stringify(hiddenCalendar)).not.toContain(
       "private synthetic detail",
     );
+    const agenda = {
+      name: "read_local_arr_agenda",
+      arguments: {
+        sonarrSource: source,
+        radarrSource: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2",
+        window: calendar.arguments.window,
+      },
+    };
+    expect(
+      await result("tools/call", {
+        ...agenda,
+        arguments: { ...agenda.arguments, radarrSource: source },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readMixedAgenda).not.toHaveBeenCalled();
+    expect(await result("tools/call", agenda)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "partial",
+          sources: { sonarr: "observed", radarr: "unavailable" },
+        },
+      },
+    });
     revoked = true;
     expect((await post("tools/call", calendar)).status).toBe(401);
     expect(readSonarrCalendar).toHaveBeenCalledTimes(2);

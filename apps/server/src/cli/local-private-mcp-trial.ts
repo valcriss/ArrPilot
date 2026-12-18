@@ -88,6 +88,7 @@ export async function startLocalPrivateMcpTrial(
         new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
       readPage: catalogue.readPage,
       readEpisodes: catalogue.readPage.readEpisodes,
+      readMixedAgenda: catalogue.readPage.readMixedAgenda,
       readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
       readDestination: catalogue.readPage.readDestination,
       onPending(handle, response) {

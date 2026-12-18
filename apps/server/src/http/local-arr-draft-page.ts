@@ -20,6 +20,8 @@ export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
 export const privateArrDraftSonarrCalendarPath =
   "/api/v1/demo/instance-drafts/private-sonarr-calendar";
+export const privateArrDraftMixedAgendaPath =
+  "/api/v1/demo/instance-drafts/private-mixed-agenda";
 export const privateArrDraftEpisodesPath =
   "/api/v1/demo/instance-drafts/private-episodes";
 export const privateArrDraftExportCheckPath =
@@ -4191,6 +4193,176 @@ function attachPrivateRead(row, item, group) {
   group?.add(row, item, { read, prepare, display, sync, busy: () => busy });
   row.append(check, " ", button, approvalStatus, output, catalogue.panel, makePrivateDestinationPanel(item, group));
 }
+function makePrivateMixedAgenda(items) {
+  const locale = fixtureLocale();
+  const copy = locale === "fr" ? {
+    title: "Agenda Sonarr et Radarr", pick: "Choisir une source", start: "Début (UTC)",
+    end: "Fin (UTC)", include: "Inclure les titres non surveillés",
+    read: "Lire l’agenda commun", previous: "Page précédente", next: "Page suivante",
+    help: "Choisis une source de chaque type. Rien n’est lu avant ta demande.",
+    invalid: "Choisis une période chronologique de 1 à 31 jours.",
+    reading: "Lecture de l’agenda…", denied: "L’approbation ou la session n’est plus disponible.",
+    unavailable: "Agenda indisponible.", empty: "Aucun événement signalé sur cette période.",
+    partial: "Résultat partiel. Source indisponible : ", count: "Événements : ", page: "Page ",
+    kinds: { theatricalOn: "cinéma", digitalOn: "numérique", physicalOn: "disque" },
+  } : {
+    title: "Sonarr and Radarr agenda", pick: "Select a source", start: "Start (UTC)",
+    end: "End (UTC)", include: "Include unmonitored titles",
+    read: "Read combined agenda", previous: "Previous page", next: "Next page",
+    help: "Choose one source of each type. Nothing is read until requested.",
+    invalid: "Choose an ordered period of 1 to 31 days.",
+    reading: "Reading agenda…", denied: "Approval or session is no longer available.",
+    unavailable: "Agenda unavailable.", empty: "No events reported in this period.",
+    partial: "Partial result. Unavailable source: ", count: "Events: ", page: "Page ",
+    kinds: { theatricalOn: "cinema", digitalOn: "digital", physicalOn: "disc" },
+  };
+  const make = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    return node;
+  };
+  const section = make("details");
+  section.setAttribute("aria-label", copy.title);
+  const form = make("form");
+  const field = (label, node) => {
+    const row = make("p");
+    const text = make("label", label + " ");
+    text.append(node);
+    row.append(text);
+    form.append(row);
+    return node;
+  };
+  const select = (kind, label) => {
+    const node = make("select");
+    const placeholder = make("option", copy.pick);
+    placeholder.value = "";
+    node.append(placeholder);
+    for (const item of items.filter((item) => item.kind === kind)) {
+      const option = make("option", item.name);
+      option.value = item.id;
+      node.append(option);
+    }
+    node.required = true;
+    return field(label, node);
+  };
+  const sonarr = select("sonarr", "Sonarr");
+  const radarr = select("radarr", "Radarr");
+  const date = (label) => {
+    const input = make("input");
+    input.type = "date";
+    input.required = true;
+    return field(label, input);
+  };
+  const from = date(copy.start);
+  const to = date(copy.end);
+  const include = make("input");
+  include.type = "checkbox";
+  field(copy.include, include);
+  const submit = make("button", copy.read);
+  submit.type = "submit";
+  form.append(submit);
+  const status = make("p");
+  status.setAttribute("role", "status");
+  const results = make("ul");
+  const pages = make("p");
+  section.append(make("summary", copy.title), make("p", copy.help), form, status, results, pages);
+  let current = null;
+  let expiration;
+  function clear() {
+    current?.abort();
+    current = null;
+    clearTimeout(expiration);
+    submit.disabled = false;
+    status.textContent = "";
+    results.replaceChildren();
+    pages.replaceChildren();
+  }
+  async function read(page) {
+    if (!csrf || !section.open || !section.isConnected || submit.disabled) return;
+    clear();
+    const window = { from: from.value, to: to.value, includeUnmonitored: include.checked };
+    const start = Date.parse(window.from), end = Date.parse(window.to);
+    if (!sonarr.value || !radarr.value || !Number.isFinite(start) || !Number.isFinite(end) ||
+        end < start || end - start >= ${maxPrivateSonarrCalendarDays} * 86_400_000 ||
+        window.from.length !== 10 || window.to.length !== 10) {
+      status.textContent = copy.invalid;
+      return;
+    }
+    const stop = new AbortController();
+    current = stop;
+    submit.disabled = true;
+    status.textContent = copy.reading;
+    const valid = () => current === stop && section.open && section.isConnected;
+    try {
+      const response = await fetch("${privateArrDraftMixedAgendaPath}", {
+        method: "POST", cache: "no-store", signal: stop.signal,
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({ sonarrSource: sonarr.value, radarrSource: radarr.value, window, page }),
+      });
+      if (!valid()) return;
+      if (response.status === 401 || response.status === 403) {
+        status.textContent = copy.denied;
+        return;
+      }
+      if (!response.ok) throw new Error("unavailable");
+      const data = await response.json();
+      if (!valid()) return;
+      if (data.state === "unavailable") {
+        status.textContent = copy.unavailable;
+        return;
+      }
+      if (!["observed", "partial"].includes(data.state) || !Array.isArray(data.rows) ||
+          data.rows.length > 20 || data.page !== page || !data.sources) throw new Error("unavailable");
+      const lines = document.createDocumentFragment();
+      const formatter = new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
+      });
+      for (const event of data.rows) {
+        const li = make("li");
+        const time = make("time");
+        if (event.kind === "episode") {
+          time.dateTime = event.airDateUtc;
+          time.textContent = formatter.format(new Date(event.airDateUtc)) + " UTC";
+          li.append(time, " · Sonarr · " + event.seriesTitle + " · S" + event.seasonNumber +
+            " E" + event.episodeNumber + (event.episodeTitle ? " · " + event.episodeTitle : ""));
+        } else if (event.kind === "movie-release" && Object.hasOwn(copy.kinds, event.releaseKind)) {
+          time.dateTime = event.day;
+          time.textContent = event.day;
+          li.append(time, " · Radarr · " + event.title + " · " + copy.kinds[event.releaseKind]);
+        } else throw new Error("unavailable");
+        lines.append(li);
+      }
+      results.replaceChildren(lines);
+      status.textContent = (data.state === "partial"
+        ? copy.partial + (data.sources.sonarr === "unavailable" ? "Sonarr" : "Radarr") + ". "
+        : "") + (data.totalMatches ? copy.count + data.totalMatches : copy.empty);
+      const pageButton = (label, target) => {
+        const button = make("button", label);
+        button.type = "button";
+        button.addEventListener("click", () => void read(target));
+        return button;
+      };
+      if (page > 1) pages.append(pageButton(copy.previous, page - 1), " ");
+      if (page > 1 || data.nextPage === page + 1) pages.append(copy.page + page + " ");
+      if (data.nextPage === page + 1) pages.append(pageButton(copy.next, page + 1));
+      expiration = setTimeout(clear, 5 * 60_000);
+    } catch {
+      if (valid()) status.textContent = copy.unavailable;
+    } finally {
+      if (current === stop) {
+        submit.disabled = false;
+        current = null;
+      }
+    }
+  }
+  form.addEventListener("input", clear);
+  section.addEventListener("toggle", () => { if (!section.open) clear(); });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void read(1);
+  });
+  return { section, clear };
+}
 function makePrivateReadGroup() {
   const section = document.createElement("section");
   section.setAttribute("aria-label", "Lecture groupée des sources privées");
@@ -4388,7 +4560,10 @@ function makePrivateReadGroup() {
     },
   };
 }
+let mixedAgenda;
 async function load() {
+  mixedAgenda?.clear();
+  mixedAgenda = undefined;
   const accountSection = document.querySelector("#private-mcp-account");
   const accountInput = accountSection.querySelector("input");
   accountSection.hidden = true;
@@ -4422,6 +4597,13 @@ async function load() {
       ? makePrivateReadGroup()
       : null;
   if (privateReadGroup) privateReadGroupHost.append(privateReadGroup.section);
+  const readyDrafts = payload.items.filter((item) => item.baseUrl && item.hasApiKey);
+  if (payload.privateReadAvailable &&
+      readyDrafts.some((item) => item.kind === "sonarr") &&
+      readyDrafts.some((item) => item.kind === "radarr")) {
+    mixedAgenda = makePrivateMixedAgenda(readyDrafts);
+    privateReadGroupHost.append(mixedAgenda.section);
+  }
   for (const item of payload.items) {
     const row = document.createElement("li");
     const kind = item.kind === "sonarr" ? "Sonarr" : "Radarr";

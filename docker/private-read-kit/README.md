@@ -532,6 +532,17 @@ observation of up to 20 results, not a saved snapshot. These are dates
 reported by Sonarr, not confirmed broadcasts, downloads, or disk checks.
 No agenda or notification is written to either source.
 
+When both types of draft are configured, **Agenda Sonarr et Radarr**
+combines their reported events in chronological order. Select both sources
+explicitly and choose up to 31 inclusive UTC days. Film releases keep their
+reported calendar day without an invented time. A partial agenda identifies
+the unavailable source type without treating an unread source as empty.
+The local MCP tool `read_local_arr_agenda` accepts `sonarrSource`,
+`radarrSource`, the same `window`, and optional `page`. Each source
+needs its own active approval; MCP also needs its own OAuth consent. Paging
+is a fresh read, not a cursor or a snapshot. No notifications or source
+changes are made.
+
 This opt-in UI shares the local host network but listens only on
 loopback. The Web-only steps start no MCP server. The separate `arr mcp`
 step above includes an optional Python OAuth/PKCE client and still requires

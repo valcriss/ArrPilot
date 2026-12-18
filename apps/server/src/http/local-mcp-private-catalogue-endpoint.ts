@@ -1,4 +1,8 @@
 import {
+  privateMixedAgendaOutput,
+  privateMixedAgendaRequest,
+} from "../application/private-mixed-agenda.js";
+import {
   privateSonarrCalendarInput,
   privateSonarrCalendarOutput,
 } from "../application/local-mcp-private-sonarr-calendar.js";
@@ -29,6 +33,7 @@ export type ReadPage = (
 ) => ReturnType<PrivateCatalogue>;
 type ReadEpisodes = PrivateCatalogue["readEpisodes"];
 type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
+type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
 export function registerLocalPrivateCataloguePageTool(
@@ -130,6 +135,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readPage: ReadPage;
   readEpisodes?: ReadEpisodes;
   readSonarrCalendar?: ReadSonarrCalendar;
+  readMixedAgenda?: ReadMixedAgenda;
   readDestination?: ReadDestination;
 }) {
   const transport = createMcpHandler(
@@ -177,6 +183,47 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 isError: true,
                 content: [{ type: "text", text: "Sonarr source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readMixedAgenda = options.readMixedAgenda;
+      if (readMixedAgenda)
+        server.registerTool(
+          "read_local_arr_agenda",
+          {
+            description:
+              "Read a fresh page of the local agenda from one explicitly selected Sonarr and one explicitly selected Radarr source over at most 31 inclusive UTC days. Only independently approved sources are queried. Dates without a known time remain calendar days. Reports partial data separately from an empty agenda. Read-only; no snapshot is retained.",
+            inputSchema: privateMixedAgendaRequest,
+            outputSchema: privateMixedAgendaOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadMixedAgenda>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readMixedAgenda(authInfo, input, signal);
+            } catch {
+              // No upstream data or errors are relayed through failures.
+            }
+            const output = privateMixedAgendaOutput.safeParse(result);
+            if (!output.success || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Agenda sources not visible." },
+                ],
               };
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],

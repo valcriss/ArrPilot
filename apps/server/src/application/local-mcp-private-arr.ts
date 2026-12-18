@@ -1,3 +1,4 @@
+import { privateMixedAgendaRequest } from "./private-mixed-agenda.js";
 import {
   privateSonarrCalendarInput,
   projectPrivateSonarrCalendarPage,
@@ -361,6 +362,47 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  const bindAgenda = createLocalMcpOAuthReadBinding(options.oauth);
+  async function readMixedAgenda(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateMixedAgendaRequest.safeParse(input);
+    if (!query.success || signal.aborted) return null;
+    const binding = bindAgenda(auth);
+    if (binding === null) return null;
+    const { sonarrSource, radarrSource, window, page } = query.data;
+    const allowed = await binding.readRestriction();
+    if (
+      signal.aborted ||
+      !(allowed?.has(sonarrSource) || allowed?.has(radarrSource))
+    )
+      return null;
+    const actor = binding.accountId;
+    if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+    const permission = (source: string) => ({
+      signal,
+      stillSignedIn: async () =>
+        !signal.aborted &&
+        (await binding.readRestriction())?.has(source) === true &&
+        !signal.aborted,
+    });
+    activeScopes.add(actor);
+    try {
+      const result = await inspect.inspectMixedAgenda(
+        actor,
+        {
+          sonarr: { id: sonarrSource, permission: permission(sonarrSource) },
+          radarr: { id: radarrSource, permission: permission(radarrSource) },
+        },
+        { window, page },
+      );
+      return signal.aborted ? null : result;
+    } finally {
+      activeScopes.delete(actor);
+    }
+  }
   const previewDestination =
     createApprovedPrivateArrDestinationPreview(options);
   async function readDestination(
@@ -393,6 +435,7 @@ export function createLocalMcpApprovedCataloguePage(
   return Object.assign(readPage, {
     readEpisodes,
     readSonarrCalendar,
+    readMixedAgenda,
     readDestination,
   });
 }

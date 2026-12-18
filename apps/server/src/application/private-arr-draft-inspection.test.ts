@@ -22,12 +22,34 @@ const approval = parsePrivateArrApproval({
   sources: [{ draftId, baseUrl, address, keySha256: "ab".repeat(32) }],
 });
 
-function fixture(kind: "sonarr" | "radarr" = "sonarr") {
+function fixture(
+  kind: "sonarr" | "radarr" = "sonarr",
+  draft = { draftId, baseUrl, identity, address },
+) {
+  const localApproval =
+    draft.draftId === draftId
+      ? approval
+      : parsePrivateArrApproval({
+          version: 1,
+          sources: [
+            {
+              draftId: draft.draftId,
+              baseUrl: draft.baseUrl,
+              address: draft.address,
+              keySha256: "ab".repeat(32),
+            },
+          ],
+        });
   let revision = "a".repeat(64);
   let externalTitle = "Titre privé de recette";
   const issued: Buffer[] = [];
   const close = vi.fn();
-  const binding = vi.fn(async () => ({ kind, id: draftId, baseUrl, revision }));
+  const binding = vi.fn(async () => ({
+    kind,
+    id: draft.draftId,
+    baseUrl: draft.baseUrl,
+    revision,
+  }));
   const readKey = vi.fn(async () => {
     const material = Buffer.from(key);
     issued.push(material);
@@ -36,6 +58,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
   const paths: string[] = [];
   const onRead = { callback: () => undefined as void };
   const calendar = { rows: [] as unknown[] };
+  const movies = { rows: [] as unknown[] };
   const failure = {
     statusCode: 0,
     wrongProduct: false,
@@ -45,9 +68,14 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
   };
   const connect = vi.fn(async () => ({
     peer: () => ({
-      address,
+      address: draft.address,
       port: 443,
-      tls: { approved: true, authorized: true, identity, protocol: "TLSv1.3" },
+      tls: {
+        approved: true,
+        authorized: true,
+        identity: draft.identity,
+        protocol: "TLSv1.3",
+      },
     }),
     close,
     async exchange(input: {
@@ -55,7 +83,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
       authority: string;
       headers: { "X-Api-Key": string };
     }) {
-      expect(input.authority).toBe(identity);
+      expect(input.authority).toBe(draft.identity);
       expect(input.headers["X-Api-Key"]).toBe(key);
       paths.push(input.path);
       onRead.callback();
@@ -97,7 +125,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
                         tvdbId: 401,
                       },
                     ]
-                : [];
+                : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -126,7 +154,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
     stillSignedIn: vi.fn(async () => true),
   };
   const options = {
-    approval,
+    approval: localApproval,
     openEnvelope: () => null,
     connect,
     store: {
@@ -151,6 +179,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
     },
     onRead,
     calendar,
+    movies,
     failure,
   };
 }
@@ -1738,4 +1767,103 @@ test("the MCP Sonarr calendar pages only the explicitly consented source and doe
   } finally {
     catalogue.consent.close();
   }
+});
+
+test("private mixed agenda rechecks the first draft after reading the second", async () => {
+  const radarrId = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
+  const radarrHost = "radarr.fixture.invalid";
+  const radarrAddress = "192.168.10.12";
+  const radarrUrl = "https://" + radarrHost + "/private/";
+  const sonarr = fixture();
+  const radarr = fixture("radarr", {
+    draftId: radarrId,
+    address: radarrAddress,
+    identity: radarrHost,
+    baseUrl: radarrUrl,
+  });
+  const shares = parsePrivateArrApproval({
+    version: 1,
+    sources: [
+      { draftId, baseUrl, address, keySha256: "ab".repeat(32) },
+      {
+        draftId: radarrId,
+        baseUrl: radarrUrl,
+        address: radarrAddress,
+        keySha256: "ab".repeat(32),
+      },
+    ],
+  });
+  const inspect = createPrivateArrDraftInspection(
+    {
+      ...sonarr.options,
+      approval: shares,
+      store: {
+        readPrivateArrDraftBinding: async (_actor, id) =>
+          id === draftId ? sonarr.binding() : radarr.binding(),
+        readApprovedArrDraftKey: async (_actor, id) =>
+          id === draftId ? sonarr.readKey() : radarr.readKey(),
+      },
+      connect: async (target) =>
+        target.address === address ? sonarr.connect() : radarr.connect(),
+    },
+    "private-web",
+  );
+  sonarr.calendar.rows = [
+    {
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      title: "Retour",
+      airDateUtc: "2027-01-02T18:00:00Z",
+      monitored: true,
+      series: { id: 8, title: "Série fictive", monitored: true },
+    },
+  ];
+  radarr.movies.rows = [
+    {
+      id: 12,
+      title: "Film fictif",
+      year: 2027,
+      monitored: true,
+      hasFile: false,
+      digitalRelease: "2027-01-02",
+    },
+  ];
+  const sources = {
+    sonarr: { id: draftId, permission: sonarr.permission },
+    radarr: { id: radarrId, permission: radarr.permission },
+  };
+  const query = { window: { from: "2027-01-02", to: "2027-01-03" } };
+  expect(
+    await inspect.inspectMixedAgenda("admin", sources, query),
+  ).toMatchObject({
+    state: "observed",
+    rows: [{ kind: "episode" }, { kind: "movie-release" }],
+  });
+  expect(sonarr.paths).toHaveLength(1);
+  expect(radarr.paths).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie",
+  ]);
+  radarr.onRead.callback = sonarr.mutate;
+  expect(
+    await inspect.inspectMixedAgenda("admin", sources, query),
+  ).toMatchObject({
+    state: "partial",
+    sources: { sonarr: "unavailable", radarr: "observed" },
+    rows: [{ kind: "movie-release", title: "Film fictif" }],
+  });
+  expect(sonarr.paths).toHaveLength(2);
+  expect(radarr.paths).toHaveLength(4);
+
+  sonarr.permission.stillSignedIn.mockResolvedValue(false);
+  radarr.permission.stillSignedIn.mockResolvedValue(false);
+  expect(
+    await inspect.inspectMixedAgenda("admin", sources, query),
+  ).toMatchObject({
+    state: "unavailable",
+    rows: [],
+  });
+  expect(sonarr.paths).toHaveLength(2);
+  expect(radarr.paths).toHaveLength(4);
 });

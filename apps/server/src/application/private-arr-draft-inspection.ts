@@ -9,6 +9,10 @@ import type { fixtureTitleSearchInput } from "./fixture-title-discovery-preview.
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { summarizePrivateSonarrSeasons } from "./private-sonarr-season-coverage.js";
+import {
+  privateMixedAgendaInput,
+  projectPrivateMixedAgenda,
+} from "./private-mixed-agenda.js";
 import { privateSonarrCalendarWindow } from "./private-sonarr-calendar.js";
 import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
@@ -410,6 +414,91 @@ export function createPrivateArrDraftInspection(
     return result.state === "available" ? result.value : result;
   }
 
+  async function inspectMixedAgenda(
+    actor: string,
+    sources: Readonly<{
+      sonarr: { id: string; permission: Permission };
+      radarr: { id: string; permission: Permission };
+    }>,
+    request: unknown,
+  ) {
+    const query = privateMixedAgendaInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      sources.sonarr.id === sources.radarr.id
+    )
+      return null;
+
+    // Nothing outside this call sees a stored revision or unprojected rows.
+    const sonarr = await withDraft(
+      actor,
+      sources.sonarr.id,
+      sources.sonarr.permission,
+      async (read, input, permit, revision) => {
+        if (input.kind !== "Sonarr") return null;
+        const rows = await createVerifiedPrivateSonarrCalendarReader(read)(
+          input,
+          permit,
+          query.data.window,
+        );
+        return rows === null ? null : { rows, revision };
+      },
+    );
+    const radarr = await withDraft(
+      actor,
+      sources.radarr.id,
+      sources.radarr.permission,
+      async (read, input, permit, revision) => {
+        if (input.kind !== "Radarr") return null;
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const catalogue = await createVerifiedPrivateWebCatalogue(read)(
+          input,
+          permit,
+        );
+        return catalogue && "kind" in catalogue && catalogue.kind === "radarr"
+          ? { rows: catalogue.library.movies, revision }
+          : null;
+      },
+    );
+
+    // Re-check the exact binding of *both* results after the last upstream
+    // read, not only after each individual read. This makes no Arr request.
+    const stillCurrent = async (
+      source: (typeof sources)["sonarr"],
+      expectedRevision: string,
+    ) => {
+      const current = await withDraft(
+        actor,
+        source.id,
+        source.permission,
+        async (_read, _input, _permit, revision) =>
+          revision === expectedRevision ? true : null,
+      );
+      return current.state === "available";
+    };
+    const [sonarrCurrent, radarrCurrent] = await Promise.all([
+      sonarr.state === "available" &&
+        stillCurrent(sources.sonarr, sonarr.value.revision),
+      radarr.state === "available" &&
+        stillCurrent(sources.radarr, radarr.value.revision),
+    ]);
+    return projectPrivateMixedAgenda(
+      query.data,
+      sonarrCurrent &&
+        sonarr.state === "available" &&
+        !sources.sonarr.permission.signal.aborted
+        ? { state: "observed", rows: sonarr.value.rows }
+        : { state: "unavailable" },
+      radarrCurrent &&
+        radarr.state === "available" &&
+        !sources.radarr.permission.signal.aborted
+        ? { state: "observed", rows: radarr.value.rows }
+        : { state: "unavailable" },
+    );
+  }
+
   async function checkApproval(
     actor: string,
     draftId: string,
@@ -432,6 +521,7 @@ export function createPrivateArrDraftInspection(
     reviewObservations,
     inspectSonarrEpisodes,
     inspectSonarrCalendar,
+    inspectMixedAgenda,
   });
 }
 
