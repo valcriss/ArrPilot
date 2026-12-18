@@ -1,4 +1,8 @@
 import {
+  privateSonarrCalendarInput,
+  projectPrivateSonarrCalendarPage,
+} from "./local-mcp-private-sonarr-calendar.js";
+import {
   createApprovedPrivateArrDestinationPreview,
   privateArrDestinationInput,
 } from "./private-arr-destination-preview.js";
@@ -316,6 +320,42 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
+  async function readSonarrCalendar(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateSonarrCalendarInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const result = await inspect.inspectSonarrCalendar(
+            actor,
+            query.data.source,
+            query.data.window,
+            permission,
+          );
+          if (result.state === "available")
+            return projectPrivateSonarrCalendarPage(
+              result.rows,
+              query.data.page,
+              result.observedAt,
+            );
+          return result.state === "unavailable"
+            ? { state: "unavailable" as const }
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   const previewDestination =
     createApprovedPrivateArrDestinationPreview(options);
   async function readDestination(
@@ -345,7 +385,11 @@ export function createLocalMcpApprovedCataloguePage(
       },
     );
   }
-  return Object.assign(readPage, { readEpisodes, readDestination });
+  return Object.assign(readPage, {
+    readEpisodes,
+    readSonarrCalendar,
+    readDestination,
+  });
 }
 
 /** Local administrator trial. The terminal specifies the candidate sources,

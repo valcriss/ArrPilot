@@ -1071,6 +1071,41 @@ async function privateDockerWeb(stage) {
           process.stdout.write(
             "The packaged private Web read one selected Sonarr series episode list without exposing raw episode data.\n",
           );
+          const calendar = await globalThis.fetch(
+            origin + draftPath + "/private-sonarr-calendar",
+            {
+              method: "POST",
+              headers: {
+                Origin: origin,
+                "Content-Type": "application/json",
+                "X-ArrPilot-Csrf": initial.csrf,
+                Cookie: cookie,
+              },
+              body: JSON.stringify({
+                draftId: draft.id,
+                window: { from: "2024-01-09", to: "2024-01-09" },
+              }),
+              redirect: "error",
+              signal: globalThis.AbortSignal.timeout(6000),
+            },
+          );
+          assert.equal(calendar.status, 200);
+          const agenda = await calendar.json();
+          assert.equal(agenda.state, "available");
+          assert.deepEqual(agenda.rows, [
+            {
+              seriesTitle: series.title,
+              seasonNumber: 1,
+              episodeNumber: 2,
+              episodeTitle: "Le fichier fictif",
+              airDateUtc: "2024-01-09T20:00:00.000Z",
+              monitored: true,
+              hasFile: true,
+            },
+          ]);
+          process.stdout.write(
+            "The packaged private Web kept just the observed Sonarr episode inside the chosen UTC day.\n",
+          );
         } else {
           assert.equal(data.episodeSelections, undefined);
         }
@@ -1292,7 +1327,7 @@ async function privateDockerMcp() {
       const token = await freshToken(session, source, both);
       assert.deepEqual(
         (await rpc(token, "tools/list", {})).tools.map(({ name }) => name),
-        [tool, episodeTool, destinationTool],
+        [tool, episodeTool, "read_local_sonarr_calendar", destinationTool],
       );
       const crossedDestination = await rpc(token, "tools/call", {
         name: destinationTool,
@@ -1416,6 +1451,31 @@ async function privateDockerMcp() {
         process.stderr.write(
           "The packaged MCP filtered out present files and kept the aired episode without a file in the native Sonarr series.\n",
         );
+        const agenda = await rpc(token, "tools/call", {
+          name: "read_local_sonarr_calendar",
+          arguments: {
+            source: sonarr,
+            window: { from: "2024-01-09", to: "2024-01-09" },
+          },
+        });
+        assert.equal(agenda.isError ?? false, false);
+        assert.equal(agenda.structuredContent?.state, "observed");
+        assert.equal(agenda.structuredContent.totalMatches, 1);
+        assert.equal(agenda.structuredContent.nextPage, null);
+        assert.deepEqual(agenda.structuredContent.rows, [
+          {
+            seriesTitle: "Le Phare en carton",
+            seasonNumber: 1,
+            episodeNumber: 2,
+            episodeTitle: "Le fichier fictif",
+            airDateUtc: "2024-01-09T20:00:00.000Z",
+            monitored: true,
+            hasFile: true,
+          },
+        ]);
+        process.stderr.write(
+          "The packaged MCP read only the native Sonarr calendar episode in the consented UTC day.\n",
+        );
       } else {
         assert.deepEqual(rows, [
           {
@@ -1439,6 +1499,15 @@ async function privateDockerMcp() {
         });
         assert.equal(denied.isError, true);
         assert.equal(denied.structuredContent, undefined);
+        const deniedCalendar = await rpc(token, "tools/call", {
+          name: "read_local_sonarr_calendar",
+          arguments: {
+            source: sonarr,
+            window: { from: "2024-01-09", to: "2024-01-09" },
+          },
+        });
+        assert.equal(deniedCalendar.isError, true);
+        assert.equal(deniedCalendar.structuredContent, undefined);
         process.stderr.write(
           "The packaged MCP refused a Sonarr reference from another OAuth authorization.\n",
         );

@@ -9,6 +9,7 @@ import type { fixtureTitleSearchInput } from "./fixture-title-discovery-preview.
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import { summarizePrivateSonarrSeasons } from "./private-sonarr-season-coverage.js";
+import { privateSonarrCalendarWindow } from "./private-sonarr-calendar.js";
 import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
@@ -19,6 +20,7 @@ import {
   createVerifiedArrStatus,
   createVerifiedPrivateCatalogueRows,
   createVerifiedPrivateSonarrEpisodeReader,
+  createVerifiedPrivateSonarrCalendarReader,
 } from "./verified-arr-status.js";
 
 type Store = Pick<
@@ -376,6 +378,34 @@ export function createPrivateArrDraftInspection(
     return result.state === "available" ? result.value : result;
   }
 
+  async function inspectSonarrCalendar(
+    actor: string,
+    draftId: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    if (contract !== "private-web") return { state: "not-approved" } as const;
+    const window = privateSonarrCalendarWindow.safeParse(request);
+    if (!window.success) return { state: "window-invalid" } as const;
+    const result = await withDraft(
+      actor,
+      draftId,
+      permission,
+      async (read, input, permit) => {
+        if (input.kind !== "Sonarr") return { state: "not-sonarr" } as const;
+        const rows = await createVerifiedPrivateSonarrCalendarReader(read)(
+          input,
+          permit,
+          window.data,
+        );
+        return rows === null
+          ? null
+          : ({ state: "available", rows, observedAt: Date.now() } as const);
+      },
+    );
+    return result.state === "available" ? result.value : result;
+  }
+
   async function checkApproval(
     actor: string,
     draftId: string,
@@ -397,6 +427,7 @@ export function createPrivateArrDraftInspection(
     checkApproval,
     reviewObservations,
     inspectSonarrEpisodes,
+    inspectSonarrCalendar,
   });
 }
 

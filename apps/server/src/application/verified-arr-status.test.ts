@@ -7,6 +7,7 @@ import {
   createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
+  createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateSonarrEpisodeReader,
 } from "./verified-arr-status.js";
 
@@ -827,4 +828,57 @@ test("keeps Radarr release dates as independent observed days without inferring 
     ],
   });
   expect(f.exchange).toHaveBeenCalledTimes(1);
+});
+
+test("uses one exact bounded calendar read without consulting other routes", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from("[]");
+  const read = createVerifiedPrivateSonarrCalendarReader(f);
+  const permit = {
+    signal: AbortSignal.timeout(1000),
+    canContinue: async () => true,
+  };
+  const window = { from: "2026-03-29", to: "2026-03-29" };
+  expect(await read({ ...input, kind: "Radarr" }, permit, window)).toBeNull();
+  expect(await read(input, permit, { ...window, to: "2026-04-29" })).toBeNull();
+  expect(
+    await read(input, { ...permit, canContinue: async () => false }, window),
+  ).toBeNull();
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.readKey).not.toHaveBeenCalled();
+  expect(await read(input, permit, window)).toEqual([]);
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    {
+      method: "GET",
+      authority: "sonarr.lan:9443",
+      path: "/arr/api/v3/calendar?start=2026-03-29T00%3A00%3A00.000Z&end=2026-03-29T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false",
+      headers: {
+        Accept: "application/json",
+        "X-Api-Key": "synthetic-key-for-fixture",
+      },
+    },
+    512 * 1024,
+    expect.any(AbortSignal),
+  );
+  expect(f.key.every((octet) => octet === 0)).toBe(true);
+});
+
+test("discards the calendar result when read permission expires", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from("[]");
+  const read = createVerifiedPrivateSonarrCalendarReader(f);
+  const canContinue = vi.fn(async () => f.exchange.mock.calls.length === 0);
+  expect(
+    await read(
+      input,
+      { signal: AbortSignal.timeout(1000), canContinue },
+      {
+        from: "2026-03-29",
+        to: "2026-03-29",
+      },
+    ),
+  ).toBeNull();
+  expect(f.exchange).toHaveBeenCalledTimes(1);
+  expect(f.close).toHaveBeenCalledTimes(1);
+  expect(f.key.every((octet) => octet === 0)).toBe(true);
 });

@@ -35,6 +35,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
   });
   const paths: string[] = [];
   const onRead = { callback: () => undefined as void };
+  const calendar = { rows: [] as unknown[] };
   const failure = {
     statusCode: 0,
     wrongProduct: false,
@@ -67,32 +68,34 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
                 : "Radarr",
             version: "7.0.3.10918",
           }
-        : path.endsWith("/qualityprofile")
-          ? [{ id: 5, name: "Profil privé" }]
-          : path.endsWith("/rootfolder")
-            ? [{ id: 6, path: "/test" }]
-            : kind === "sonarr"
-              ? path.endsWith("/episode?seriesId=8")
-                ? [
-                    {
-                      id: 91,
-                      seriesId: 8,
-                      seasonNumber: 1,
-                      episodeNumber: 1,
-                      hasFile: true,
-                      path: "/not-for-display",
-                    },
-                  ]
-                : [
-                    {
-                      id: 8,
-                      title: externalTitle,
-                      year: 2026,
-                      monitored: true,
-                      tvdbId: 401,
-                    },
-                  ]
-              : [];
+        : path.includes("/calendar?")
+          ? calendar.rows
+          : path.endsWith("/qualityprofile")
+            ? [{ id: 5, name: "Profil privé" }]
+            : path.endsWith("/rootfolder")
+              ? [{ id: 6, path: "/test" }]
+              : kind === "sonarr"
+                ? path.endsWith("/episode?seriesId=8")
+                  ? [
+                      {
+                        id: 91,
+                        seriesId: 8,
+                        seasonNumber: 1,
+                        episodeNumber: 1,
+                        hasFile: true,
+                        path: "/not-for-display",
+                      },
+                    ]
+                  : [
+                      {
+                        id: 8,
+                        title: externalTitle,
+                        year: 2026,
+                        monitored: true,
+                        tvdbId: 401,
+                      },
+                    ]
+                : [];
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -132,6 +135,7 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
       externalTitle = "À ne pas servir";
     },
     onRead,
+    calendar,
     failure,
   };
 }
@@ -1557,4 +1561,164 @@ test("the administrator catalogue requires independent consent and the approved 
   ).toBeNull();
   expect(f.paths).toHaveLength(5);
   catalogue.consent.close();
+});
+
+test("reads only one fixed calendar path on the approved Sonarr draft", async () => {
+  const f = fixture();
+  f.calendar.rows = [
+    {
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      title: "Retour",
+      airDateUtc: "2027-01-02T18:00:00Z",
+      monitored: true,
+      hasFile: false,
+      series: { id: 8, title: "Série fictive", monitored: true },
+    },
+  ];
+  const request = { from: "2027-01-02", to: "2027-01-03" };
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  expect(
+    await inspect.inspectSonarrCalendar(
+      "admin",
+      draftId,
+      request,
+      f.permission,
+    ),
+  ).toMatchObject({
+    state: "available",
+    rows: [
+      { seriesTitle: "Série fictive", episodeTitle: "Retour", hasFile: false },
+    ],
+  });
+  expect(f.paths).toEqual([
+    "/private/api/v3/calendar?start=2027-01-02T00%3A00%3A00.000Z&end=2027-01-03T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false",
+  ]);
+  f.onRead.callback = f.mutate;
+  expect(
+    await inspect.inspectSonarrCalendar(
+      "admin",
+      draftId,
+      request,
+      f.permission,
+    ),
+  ).toEqual({ state: "draft-changed" });
+});
+
+test("rejects unapproved, invalid, signed-out and non-Sonarr calendar reads without contacting Arr", async () => {
+  const f = fixture();
+  const request = { from: "2027-01-02", to: "2027-01-03" };
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  expect(
+    await f.inspect.inspectSonarrCalendar(
+      "admin",
+      draftId,
+      request,
+      f.permission,
+    ),
+  ).toEqual({ state: "not-approved" });
+  expect(
+    await inspect.inspectSonarrCalendar(
+      "admin",
+      "unlisted",
+      request,
+      f.permission,
+    ),
+  ).toEqual({ state: "not-approved" });
+  expect(
+    await inspect.inspectSonarrCalendar(
+      "admin",
+      draftId,
+      { ...request, url: "https://other.invalid" },
+      f.permission,
+    ),
+  ).toEqual({ state: "window-invalid" });
+  f.permission.stillSignedIn.mockResolvedValue(false);
+  expect(
+    await inspect.inspectSonarrCalendar(
+      "admin",
+      draftId,
+      request,
+      f.permission,
+    ),
+  ).toEqual({ state: "draft-changed" });
+  expect(f.connect).not.toHaveBeenCalled();
+  expect(f.readKey).not.toHaveBeenCalled();
+  const r = fixture("radarr");
+  expect(
+    await createPrivateArrDraftInspection(
+      r.options,
+      "private-web",
+    ).inspectSonarrCalendar("admin", draftId, request, r.permission),
+  ).toEqual({ state: "not-sonarr" });
+  expect(r.connect).not.toHaveBeenCalled();
+  expect(r.readKey).not.toHaveBeenCalled();
+});
+
+test("the MCP Sonarr calendar pages only the explicitly consented source and does not retain rows", async () => {
+  const f = fixture();
+  f.calendar.rows = Array.from({ length: 21 }, (_, i) => ({
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: i + 1,
+    airDateUtc: "2027-01-02T18:00:00Z",
+    monitored: true,
+    series: { id: 8, title: "Série fictive", monitored: true },
+  }));
+  const auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "local-grant" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+  );
+  const input = {
+    source: draftId,
+    window: { from: "2027-01-02", to: "2027-01-02" },
+  };
+  const { signal } = f.permission;
+  const read = catalogue.readPage.readSonarrCalendar;
+  let active = true;
+  try {
+    expect(await read(auth, input, signal)).toBeNull();
+    expect(f.paths).toEqual([]);
+    expect(
+      await catalogue.consent.activate({
+        id: "local-grant",
+        clientId: "test-client",
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => active,
+      }),
+    ).toBe(true);
+    expect(await read(auth, { ...input, page: 2 }, signal)).toMatchObject({
+      state: "observed",
+      totalMatches: 21,
+      page: 2,
+      nextPage: null,
+      rows: [{ episodeNumber: 21 }],
+    });
+    expect(f.paths).toHaveLength(1);
+    expect(f.paths[0]).toContain("/private/api/v3/calendar?");
+    f.calendar.rows = [];
+    expect(await read(auth, input, signal)).toMatchObject({
+      state: "observed",
+      totalMatches: 0,
+      rows: [],
+    });
+    f.failure.malformedCatalogue = true;
+    expect(await read(auth, input, signal)).toEqual({ state: "unavailable" });
+    active = false;
+    expect(await read(auth, input, signal)).toBeNull();
+    expect(f.paths).toHaveLength(3);
+  } finally {
+    catalogue.consent.close();
+  }
 });

@@ -1,3 +1,9 @@
+import {
+  maxPrivateSonarrCalendarBytes,
+  privateSonarrCalendarPath,
+  privateSonarrCalendarWindow,
+  projectPrivateSonarrCalendar,
+} from "./private-sonarr-calendar.js";
 import { projectPrivateMovieReleaseDates } from "./private-movie-release-dates.js";
 import {
   maxPrivateCatalogueBytes,
@@ -109,7 +115,8 @@ type ArrReadPath =
   | "/api/v3/series"
   | "/api/v3/movie"
   | `/api/v3/episode?seriesId=${number}`
-  | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`;
+  | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
+  | `/api/v3/calendar?${string}`;
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
@@ -234,6 +241,31 @@ export function createVerifiedPrivateSonarrEpisodeReader(options: Options) {
     );
     const result = await read(input, permit);
     return result.state === "episodes" ? result.episodes : null;
+  };
+}
+
+/** One bounded calendar read, not one episode lookup per catalogue entry. */
+export function createVerifiedPrivateSonarrCalendarReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, requested: unknown) => {
+    if (!permit || input.kind !== "Sonarr") return null;
+    const window = privateSonarrCalendarWindow.safeParse(requested);
+    if (!window.success) return null;
+    const endpoint = privateSonarrCalendarPath(window.data);
+    if (endpoint === null) return null;
+    const read = createVerifiedRead(
+      options,
+      endpoint,
+      (_kind, bytes) => ({
+        state: "calendar" as const,
+        rows: projectPrivateSonarrCalendar(
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+          window.data,
+        ),
+      }),
+      maxPrivateSonarrCalendarBytes,
+    );
+    const result = await read(input, permit);
+    return result.state === "calendar" ? result.rows : null;
   };
 }
 

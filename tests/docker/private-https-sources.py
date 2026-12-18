@@ -220,6 +220,14 @@ def launch(stack, root, kind, address, native_root):
             "airDate": "2024-01-09", "airDateUtc": "2024-01-09T20:00:00Z",
             "monitored": True, "hasFile": True, "episodeFileId": 502,
         })
+        calendar_path = (
+            "/api/v3/calendar?start=2024-01-09T00%3A00%3A00.000Z"
+            "&end=2024-01-09T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false"
+        )
+        payloads[calendar_path] = [{
+            **payloads[episode_path][1],
+            "series": {"id": series_id, "title": "Sonarr Docker fixture 1", "monitored": True},
+        }]
         payloads[episode_path + "&includeEpisodeFile=true"] = [
             payloads[episode_path][0],
             {**payloads[episode_path][1], "episodeFile": {

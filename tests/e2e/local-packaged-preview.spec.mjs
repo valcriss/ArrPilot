@@ -1887,6 +1887,80 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const otherSeriesRow = draftRows.filter({
       hasText: "Autre instance séries",
     });
+    const calendarRequests = [];
+    let calendarReply = {
+      state: "available",
+      rows: [
+        {
+          seriesTitle: "Série de calendrier",
+          episodeTitle: "Épisode de janvier",
+          seasonNumber: 1,
+          episodeNumber: 2,
+          airDateUtc: "2027-01-03T20:00:00.000Z",
+        },
+      ],
+    };
+    await page.route(
+      "**/instance-drafts/private-sonarr-calendar",
+      async (route) => {
+        calendarRequests.push(route.request().postDataJSON());
+        await route.fulfill({ json: calendarReply });
+      },
+    );
+    const calendar = seriesRow
+      .locator("details")
+      .filter({ has: page.getByText("Agenda Sonarr", { exact: true }) });
+    await expect(
+      movieRow.getByText("Agenda Sonarr", { exact: true }),
+    ).toHaveCount(0);
+    await calendar.getByText("Agenda Sonarr", { exact: true }).click();
+    await calendar.getByLabel("Début (UTC)").fill("2027-01-02");
+    await calendar.getByLabel("Fin (UTC)").fill("2027-02-02");
+    const calendarButton = calendar.getByRole("button", {
+      name: "Lire l’agenda",
+    });
+    await calendarButton.click();
+    await expect(calendar.getByRole("status")).toHaveText(
+      "Choisis une période chronologique de 1 à 31 jours.",
+    );
+    expect(calendarRequests).toEqual([]);
+    await calendar.getByLabel("Fin (UTC)").fill("2027-01-04");
+    expect(calendarRequests).toEqual([]);
+    await calendarButton.click();
+    await expect(calendar.locator("li")).toContainText("Épisode de janvier");
+    await expect(
+      calendar.locator('time[datetime="2027-01-03T20:00:00.000Z"]'),
+    ).toContainText("20:00 UTC");
+    expect(calendarRequests).toEqual([
+      {
+        draftId: sonarrId,
+        window: {
+          from: "2027-01-02",
+          to: "2027-01-04",
+          includeUnmonitored: false,
+        },
+      },
+    ]);
+    await calendar
+      .getByLabel("Inclure les épisodes ou séries non surveillés")
+      .check();
+    await expect(calendar.locator("li")).toHaveCount(0);
+    expect(calendarRequests).toHaveLength(1);
+    calendarReply = { state: "available", rows: [] };
+    await calendarButton.click();
+    await expect(calendar.getByRole("status")).toHaveText(
+      "Aucun épisode signalé sur cette période.",
+    );
+    expect(calendarRequests[1].window.includeUnmonitored).toBe(true);
+    calendarReply = { state: "draft-changed" };
+    await calendarButton.click();
+    await expect(calendar.getByRole("status")).toHaveText(
+      "L’approbation ou la session n’est plus disponible.",
+    );
+    await expect(calendar.locator("li")).toHaveCount(0);
+    expect(calendarRequests).toHaveLength(3);
+    await calendar.getByText("Agenda Sonarr", { exact: true }).click();
+
     const combinedDraftReads = [];
     let batchMode = "normal";
     let heldReads;
