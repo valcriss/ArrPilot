@@ -1,13 +1,20 @@
 import { z } from "zod";
 import { privateEpisodeRef } from "./local-mcp-private-episode-page.js";
 import { maxPrivateCatalogueRows } from "./private-arr-catalogue-limits.js";
+import { parsePrivateCatalogueIdentity } from "./private-catalogue-identity.js";
 
 const pageSize = 20;
 export const privateCataloguePageInput = z.strictObject({
   source: z
     .string()
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
-  title: z.string().trim().min(1).max(100).optional(),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .refine((value) => parsePrivateCatalogueIdentity(value).type !== "invalid")
+    .optional(),
   includeEpisodeRefs: z.boolean().optional(),
   page: z
     .int()
@@ -36,6 +43,7 @@ export const privateCataloguePageOutput = z.discriminatedUnion("state", [
 
 type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
   id: number;
+  canonicalId?: number;
 };
 type SeriesRow = Row & { reportedEpisodeFiles?: number };
 type MovieRow = Row & { hasFile: boolean };
@@ -53,7 +61,10 @@ export function projectPrivateCataloguePage(
   input: z.infer<typeof privateCataloguePageInput>,
   issueEpisodeRef?: (seriesId: number) => string | undefined,
 ): z.infer<typeof privateCataloguePageOutput> {
-  const title = fold(input.title ?? "");
+  const inputTitle = input.title ?? "";
+  const query = parsePrivateCatalogueIdentity(inputTitle);
+  const title = query.type === "title" ? fold(inputTitle) : "";
+
   const rows =
     catalogue.kind === "sonarr"
       ? catalogue.library.series.map((row) => ({
@@ -71,7 +82,13 @@ export function projectPrivateCataloguePage(
         }));
   const matches = rows
     .map((row) => ({ row, folded: fold(row.title) }))
-    .filter(({ folded }) => folded.includes(title))
+    .filter(({ row, folded }) =>
+      query.type === "title"
+        ? folded.includes(title)
+        : query.type === "identity" &&
+          query.kind === catalogue.kind &&
+          row.canonicalId === query.id,
+    )
     .sort((a, b) =>
       a.folded < b.folded
         ? -1

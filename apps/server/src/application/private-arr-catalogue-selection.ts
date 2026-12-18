@@ -6,6 +6,7 @@ import {
   fixtureDestinationPreviewSchema,
 } from "./fixture-destination-preview.js";
 import type { createPrivateArrDraftCatalogueEvidence } from "./private-arr-draft-inspection.js";
+import { parsePrivateCatalogueIdentity } from "./private-catalogue-identity.js";
 
 const native = z.int().positive().max(2_147_483_647);
 const title = z.string().trim().min(1).max(160);
@@ -128,16 +129,10 @@ function searchable(value: string) {
 // Explicit identifiers never fall back to a title substring. The source
 // determines the namespace, so equal numbers in TVDB and TMDB cannot match.
 function parseCatalogueTerm(input: string, kind: "sonarr" | "radarr") {
-  if (/^(tvdb|tmdb):/iu.test(input)) {
-    const exact = /^(tvdb|tmdb):([1-9][0-9]{0,9})$/iu.exec(input);
-    if (
-      !exact ||
-      exact[1]?.toLowerCase() !== (kind === "sonarr" ? "tvdb" : "tmdb")
-    )
-      return null;
-    const id = native.safeParse(Number(exact[2]));
-    return id.success ? { exact: id.data } : null;
-  }
+  const query = parsePrivateCatalogueIdentity(input);
+  if (query.type === "invalid") return null;
+  if (query.type === "identity")
+    return query.kind === kind ? { exact: query.id } : null;
   const title = searchable(input);
   return title.length >= 2 ? { title } : null;
 }

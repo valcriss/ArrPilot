@@ -394,6 +394,10 @@ python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
   --resource 'http://127.0.0.1:49102/mcp' --source '<identifiant Sonarr>'
 ```
 
+Ajoute `--title 'tmdb:123'` pour retrouver une copie Radarr précise, ou
+`--title 'tvdb:123'` pour une série Sonarr. Un fragment de titre fonctionne
+aussi. Le client ne lit que la source autorisée et ne modifie rien.
+
 Ouvre le lien imprimé par le client, puis le lien de la page
 d’autorisation. Connecte-toi avec les deux facteurs et coche seulement
 la source à partager. Reviens à la demande initiale et recharge-la.
