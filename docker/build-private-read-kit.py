@@ -28,7 +28,9 @@ def read_committed_input(revision, source):
     def git(*args):
         try:
             return subprocess.check_output(
-                ["git", "-C", str(ROOT), *args], stderr=subprocess.DEVNULL, timeout=5,
+                ["git", "--no-replace-objects", "-C", str(ROOT), *args],
+                stderr=subprocess.DEVNULL, timeout=5,
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
             )
         except (OSError, subprocess.SubprocessError) as error:
             raise OSError("A required committed kit input is unavailable.") from error
