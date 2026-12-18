@@ -492,19 +492,20 @@ private_docker_web() (
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
     check_native_reads() {
       local repeats=$1 file=$2 endpoint=$3 step
-      # The mixed agenda is called first by each separately consented client.
-      # Sonarr must only see the calendar; Radarr only status and its catalogue.
-      if [[ "$endpoint" == /api/v3/series ]]; then
-        printf '%s\n' "$mixed_calendar_path"
-      else
-        printf '%s\n' /api/v3/system/status "$endpoint"
-      fi
-      for ((step=0; step<repeats; step++)); do
-        printf '%s\n' /api/v3/system/status "$endpoint"
-        if [[ "$endpoint" == /api/v3/series && "$step" == 0 ]]; then
-          printf '%s\n' "$mcp_episode_path" "$mcp_episode_path&includeEpisodeFile=true" "$calendar_path"
+      # The consented mixed read must be part of the diff input, not stdout.
+      {
+        if [[ "$endpoint" == /api/v3/series ]]; then
+          printf '%s\n' "$mixed_calendar_path"
+        else
+          printf '%s\n' /api/v3/system/status "$endpoint"
         fi
-      done | diff -u - "$file"
+        for ((step=0; step<repeats; step++)); do
+          printf '%s\n' /api/v3/system/status "$endpoint"
+          if [[ "$endpoint" == /api/v3/series && "$step" == 0 ]]; then
+            printf '%s\n' "$mcp_episode_path" "$mcp_episode_path&includeEpisodeFile=true" "$calendar_path"
+          fi
+        done
+      } | diff -u - "$file"
     }
     # The browser grants Sonarr, Radarr, then Sonarr again. The last client
     # asks for Radarr anyway; there must be no third upstream read.
