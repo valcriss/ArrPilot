@@ -1048,6 +1048,7 @@ async function privateDockerWeb(stage) {
           assert.deepEqual(Object.keys(first).sort(), [
             "airDate",
             "airDateUtc",
+            "availability",
             "episodeNumber",
             "hasFile",
             "monitored",
