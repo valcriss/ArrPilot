@@ -252,3 +252,18 @@ test("filters and sorts Radarr by the first matching declared day before paginat
     }).success,
   ).toBe(true);
 });
+
+test("the unavailable result only accepts the private catalogue limit reason", () => {
+  expect(
+    privateCataloguePageOutput.safeParse({
+      state: "unavailable",
+      reason: "catalogue-too-large",
+    }).success,
+  ).toBe(true);
+  expect(
+    privateCataloguePageOutput.safeParse({
+      state: "unavailable",
+      reason: "arbitrary-source-data",
+    }).success,
+  ).toBe(false);
+});

@@ -192,6 +192,8 @@ def read_page(port, token, source, page, title=None):
         "name": TOOL, "arguments": arguments,
     }, message_id=2).get("structuredContent")
     if isinstance(result, dict) and result.get("state") == "unavailable":
+        if result.get("reason") == "catalogue-too-large":
+            raise Refused("Catalogue trop volumineux : limite de 512 titres et 1 Mio par source.")
         raise Refused("Source indisponible. Vérifie son accès dans ArrPilot.")
     if not isinstance(result, dict) or result.get("state") != "observed":
         raise Refused("Réponse du catalogue non reconnue.")

@@ -257,7 +257,12 @@ export function createLocalMcpApprovedCataloguePage(
               : undefined;
           });
         return result.state === "unavailable"
-          ? { state: "unavailable" as const }
+          ? {
+              state: "unavailable" as const,
+              ...("reason" in result && result.reason === "catalogue-too-large"
+                ? { reason: result.reason }
+                : {}),
+            }
           : null;
       },
     );

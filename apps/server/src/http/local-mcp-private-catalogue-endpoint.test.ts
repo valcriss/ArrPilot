@@ -12,6 +12,7 @@ const testMessage = (method: string, params?: unknown) =>
 test("the dedicated local resource never registers demo, write, or download tools", async () => {
   let revoked = false;
   let visible = true;
+  let tooLarge = false;
   let badReply: "throw" | "metadata" | undefined;
   const readPage = vi.fn(async (_auth: unknown, query: unknown) => {
     if (
@@ -22,6 +23,11 @@ test("the dedicated local resource never registers demo, write, or download tool
       query.source !== source
     )
       return null;
+    if (tooLarge)
+      return {
+        state: "unavailable" as const,
+        reason: "catalogue-too-large" as const,
+      };
     if (badReply === "throw")
       throw new Error("never serialize upstream context");
     return {
@@ -188,11 +194,21 @@ test("the dedicated local resource never registers demo, write, or download tool
       await result("tools/call", { ...choice, name: "add_series" }),
     ).not.toHaveProperty("result.structuredContent");
     expect(readPage).toHaveBeenCalledTimes(1);
+    tooLarge = true;
+    expect(await result("tools/call", choice)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "unavailable",
+          reason: "catalogue-too-large",
+        },
+      },
+    });
     visible = false;
     expect(await result("tools/call", choice)).toMatchObject({
       result: { isError: true, content: [{ text: "Source not visible." }] },
     });
     visible = true;
+    tooLarge = false;
     for (const bad of ["throw", "metadata"] as const) {
       badReply = bad;
       expect(await result("tools/call", choice)).toMatchObject({
@@ -252,7 +268,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     expect((await post("tools/call", preview)).status).toBe(401);
     expect(readDestination).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", choice)).status).toBe(401);
-    expect(readPage).toHaveBeenCalledTimes(4);
+    expect(readPage).toHaveBeenCalledTimes(5);
   } finally {
     await endpoint.close();
   }

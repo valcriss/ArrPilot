@@ -354,8 +354,10 @@ Radarr signale si un fichier est associé au film. Une information absente
 reste inconnue. ArrPilot ne vérifie ni les fichiers sur disque ni la
 complétude d’une série. La lecture est limitée à 512 titres et 1 Mio de réponse JSON par source.
 Les deux limites s’appliquent : une bibliothèque plus petite peut aussi
-dépasser le volume maximal. Dans ce cas, ArrPilot n’affiche pas de
-catalogue tronqué et n’en déduit pas qu’il est vide.
+dépasser le volume maximal. ArrPilot indique alors « Catalogue trop
+volumineux » dans le Web et dans le client MCP local, sans afficher
+de catalogue tronqué ni le considérer comme vide. Les autres sources
+accessibles restent lisibles.
 Pour les lire ensemble, sélectionne de deux à quatre brouillons, chacun avec
 son approbation, et clique sur **Lire les sources sélectionnées**. La
 sélection seule ne lance rien ; deux lectures au plus sont faites en

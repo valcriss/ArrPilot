@@ -39,7 +39,10 @@ const pageRow = z.strictObject({
   releaseDates: privateMovieReleaseDates.optional(),
 });
 export const privateCataloguePageOutput = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("unavailable") }),
+  z.strictObject({
+    state: z.literal("unavailable"),
+    reason: z.literal("catalogue-too-large").optional(),
+  }),
   z.strictObject({
     state: z.literal("observed"),
     kind: z.literal(["sonarr", "radarr"]),
