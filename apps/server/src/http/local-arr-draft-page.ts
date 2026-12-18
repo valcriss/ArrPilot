@@ -3509,7 +3509,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       : malformed
       ? "Identifiant incorrect. Utilise tvdb:123 pour une série ou tmdb:123 pour un film."
       : rows.length === 0
-        ? "Aucun titre correspondant dans cette lecture."
+        ? (releaseWindow ? "Aucune sortie correspondante dans cette lecture." : "Aucun titre correspondant dans cette lecture.")
       : "Titres " + (start + 1) + " à " + end + " sur " + rows.length +
         " · Page " + (page + 1) + " sur " + pages + "." +
         (rows.length === matchingCopies ? "" : " " + matchingCopies + " exemplaires correspondants.");
