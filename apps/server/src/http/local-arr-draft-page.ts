@@ -3482,6 +3482,29 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
         metrics.textContent = values.join(" · ");
         result.append(document.createElement("br"), metrics);
       }
+      if (entry.kind === "radarr") {
+        const dates = entry.releaseDates;
+        const release = document.createElement("small");
+        const values = [];
+        for (const [field, label] of [["theatricalOn", "Cinéma"], ["digitalOn", "Numérique"], ["physicalOn", "Disque"]]) {
+          const day = dates?.[field];
+          if (typeof day === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day)) {
+            const time = document.createElement("time");
+            time.dateTime = day;
+            time.textContent = day.split("-").reverse().join("/");
+            values.push([label, time]);
+          }
+        }
+        if (values.length === 0) {
+          release.textContent = "Dates de sortie non renseignées";
+        } else {
+          release.append("Dates de sortie déclarées : ");
+          for (const [index, [label, time]] of values.entries()) {
+            release.append(index === 0 ? label + " " : " · " + label + " ", time);
+          }
+        }
+        result.append(document.createElement("br"), release);
+      }
       if (grouped) {
         const origin = document.createElement("small");
         origin.textContent = (entry.kind === "sonarr" ? "Série" : "Film") + " · " + entry.sourceLabel;

@@ -162,6 +162,15 @@ téléchargement. Le jeton est de courte durée, sans renouvellement automatique
 La révocation de la session Web ou l’arrêt de la commande invalide les autorisations.
 L’essai ne configure ni Claude ni ChatGPT à distance.
 
+La lecture privée Radarr affiche les dates de sortie cinéma, numérique et
+disque lorsqu’elles sont déclarées par la source. Une date manquante n’est
+pas déduite des autres. Dans la vue groupée, les dates restent propres à
+chaque exemplaire. Pour les lire via `read_local_arr_catalogue_page`,
+demande `includeReleaseDates: true` : les champs connus de `releaseDates`
+sont des dates seules, indépendantes de l’état du fichier. Aucun accès
+supplémentaire à un calendrier ou à un fournisseur de métadonnées n’est
+effectué.
+
 Le kit Docker Linux extrait propose la même étape, sans changer l’instance
 ou le volume déjà sélectionnés :
 
