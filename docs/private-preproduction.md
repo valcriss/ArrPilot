@@ -34,6 +34,25 @@ pas signé. Le vérificateur n’appelle aucun service et ne vérifie pas les
 conclusions GitHub à ta place. Un ID d’image Docker local n’est pas le digest
 d’un manifeste OCI publié. Le résultat garde toujours `releaseReady: false`.
 
+## Contrôler l’export natif sans le reconstruire
+
+Après l’essai sur volume vierge, le job reprend le `images.tar` **déjà
+vérifié, transféré et chargé**. Il ne relance pas de build ni d’export.
+Le vérificateur relit l’archive Docker (la [structure hybride de Docker
+save](https://github.com/moby/moby/blob/v28.3.3/image/tarexport/save.go)
+inclut des métadonnées OCI) et retrouve le runtime exact dans l’index.
+Il vérifie les tailles et empreintes des couches puis les compare, dans
+l’ordre, aux `diff_ids` de la configuration testée. Les couches brutes
+ou gzip sont lues en flux et ne sont ni extraites ni exécutées. Les
+autres encodages ne sont pas acceptés par cette recette.
+
+Le job conserve le seul JSON `arrpilot-saved-oci.json` dans l’artefact
+`arrpilot-saved-oci-<architecture>-N`, pas l’archive. Ce reçu permet de
+rapprocher, pour chaque plateforme, révision, run, ID du runtime,
+empreinte de l’archive et digest du manifeste réellement observé dans
+l’export. Ces deux manifestes natifs ne constituent pas encore un index
+multi-architecture assemblé ou publié.
+
 ## Vérifier les références OCI d’un candidat hors ligne
 
 Une fois les mêmes images candidates assemblées par un producteur de
@@ -77,6 +96,9 @@ not images, secrets, OCI manifest digests or an approval to release.
 The comparator runs offline and does not independently verify the GitHub
 job conclusions. For a PR run, compare the CI integration commit recorded
 in checkout logs, not the branch head shown on artifact metadata.
+The native job also checks the exact Docker save archive used by the
+rehearsal, including its runtime layer bytes and ordered diff IDs, and
+retains a small JSON proof, not the image archive.
 `verify-oci` checks the supplied local index digest, both manifests and
 their runtime configs against the tested image IDs. It validates metadata,
 not layer content or availability. Production Compose, registry and rollback,

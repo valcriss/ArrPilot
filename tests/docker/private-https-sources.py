@@ -1,5 +1,6 @@
 """Two disposable, GET-only Arr sources for Docker CI."""
 import contextlib
+import errno
 import hmac
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,25 @@ KINDS = {
     "sonarr": ("Sonarr", "4.0.20.3014", "series", 31),
     "radarr": ("Radarr", "7.0.3.10918", "movie", 42),
 }
+
+
+def bind_fixture_listener(factory, address, handler):
+    # The private runtime uses port 0 on 127.0.0.1. Linux can select the
+    # same ephemeral port as a fixture bound to a different local address.
+    # Keep the fixture ports outside that range so the socket assertion can
+    # still reject every extra listener on any runtime port.
+    low, high = map(int, Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split())
+    if not 1024 <= low <= high <= 65535:
+        raise ValueError("Invalid fixture ephemeral port range.")
+    for port in range(20000, 20128):
+        if low <= port <= high:
+            continue
+        try:
+            return factory((address, port), handler)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+    raise OSError("No private fixture listener port is available.")
 
 
 def certificates(folder, identity):
@@ -316,7 +336,7 @@ def launch(stack, root, kind, address, native_root):
                 sock.close()
                 raise
 
-    server = LocalSource((address, 0), Source)
+    server = bind_fixture_listener(LocalSource, address, Source)
     started = threading.Thread(target=server.serve_forever, daemon=True)
     started.start()
     return server, ca, {"baseUrl": f"https://{identity}:{server.server_port}/",

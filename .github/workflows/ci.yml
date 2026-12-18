@@ -134,6 +134,7 @@ jobs:
         env:
           ARRPILOT_PINNED_NATIVE_ROOT: ${{ runner.temp }}/arrpilot-native-transfer
           ARRPILOT_CANDIDATE_EVIDENCE: ${{ runner.temp }}/arrpilot-private-candidate.json
+          ARRPILOT_SAVED_OCI_EVIDENCE: ${{ runner.temp }}/arrpilot-saved-oci.json
         run: bash tests/docker/private-image-transfer-smoke.sh "linux/${{ matrix.arch }}"
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
@@ -177,6 +178,13 @@ jobs:
         with:
           name: arrpilot-private-candidate-${{ matrix.arch }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/arrpilot-private-candidate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain the tested native Docker export evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arrpilot-saved-oci-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/arrpilot-saved-oci.json
           if-no-files-found: error
           retention-days: 7
 
