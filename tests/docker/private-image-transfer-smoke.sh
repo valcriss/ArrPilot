@@ -91,7 +91,17 @@ runtime_id=$(node -p 'require(process.argv[1]).server.id' "$scratch/manifest.jso
 initializer_id=$(node -p 'require(process.argv[1]).initializer.id' "$scratch/manifest.json")
 test "$runtime_id" != "$initializer_id"
 
-kit_tool="$root/docker/build-private-read-kit.py"
+# Replay reception with only the trusted tools handed to the receiver.
+# Do not extract runnable tools from the transfer being validated.
+receiver_tools="$scratch/receiver-tools"
+mkdir -m 700 "$receiver_tools"
+git -C "$root" archive "$revision" -- docker/test-kit/offline-images.mjs docker/build-private-read-kit.py \
+  | tar -xf - -C "$receiver_tools"
+test "$(find "$receiver_tools" -type f | wc -l)" -eq 2
+test ! -e "$receiver_tools/.git"
+test ! -e "$receiver_tools/node_modules"
+tool="$receiver_tools/docker/test-kit/offline-images.mjs"
+kit_tool="$receiver_tools/docker/build-private-read-kit.py"
 mkdir "$scratch/receiver"
 mv "$scratch/producer/images.tar" "$scratch/producer/images.manifest.json" \
   "$scratch/producer/private-read.zip" "$scratch/receiver/"
@@ -255,6 +265,7 @@ sudo -n nsenter --net="$receiver_ns" -- \
   bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator \
     "$bundle/private-read.zip" "$kit_sha" "$scratch/validated-config/.env"
 echo "The isolated receiver booted from the producer's verified configuration ZIP and image pair."
+echo "The receiver verified, imported, and resumed using only two trusted scripts outside a checkout."
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
 finished=yes
