@@ -194,6 +194,8 @@ class PrivateReadLauncher(unittest.TestCase):
             result = (f"sha256:{'a' * 64} linux amd64 {self.runtime_rev} server"
                       if tail[-1] == "arrpilot-local:smoke"
                       else f"sha256:{'b' * 64} linux amd64 {REVISION} initializer")
+        elif tail[0] == "run":
+            return subprocess.CompletedProcess(argv, getattr(self, "mount_probe_exit", 0))
         elif tail[:2] == ["volume", "ls"]:
             result = self.found
         elif tail[:2] == ["volume", "inspect"]:
@@ -416,6 +418,42 @@ class PrivateReadLauncher(unittest.TestCase):
             with self.assertRaisesRegex(self.launcher.Refused, "Approbations : format invalide"):
                 self.invoke("status", approvals=str(self.approvals))
         self.assertNotIn("Suite :", output.getvalue())
+        self.exec.assert_not_called()
+
+    def test_check_mounts_uses_verified_image_and_no_network_or_project_volume(self):
+        with patch.object(self.launcher.sys.stdin, "isatty", return_value=False):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.invoke("check-mounts", key=str(self.key), approvals=str(self.approvals))
+        calls = [call.args[0] for call in self.process.call_args_list]
+        cmd = calls[-1]
+        self.assertEqual(cmd[:2], ["docker", "run"])
+        for flag, value in (("--network", "none"), ("--user", "10001:10001"), ("--pull", "never")):
+            self.assertEqual(cmd[cmd.index(flag) + 1], value)
+        for flag in ("--rm", "--read-only", "--no-healthcheck"):
+            self.assertIn(flag, cmd)
+        self.assertEqual(cmd.count("--mount"), 2)
+        self.assertIn(f"type=bind,source={self.key},target=/run/arrpilot-key,readonly", cmd)
+        self.assertIn(f"sha256:{'a' * 64}", cmd)
+        self.assertNotIn("--volume", cmd)
+        self.assertNotIn(self.volume, str(calls))
+        self.assertIn("Clé d’installation : montage lisible", output.getvalue())
+        self.assertNotIn(str(self.key), output.getvalue())
+        self.exec.assert_not_called()
+
+    def test_check_mounts_reports_only_role_and_never_uses_unsafe_input(self):
+        for code, expected in ((21, "Approbations : montage illisible"), (125, "Docker n’a pas pu lancer")):
+            self.mount_probe_exit = code
+            with self.assertRaisesRegex(self.launcher.Refused, expected):
+                self.invoke("check-mounts", approvals=str(self.approvals))
+        path = self.work / 'path,with-comma'
+        path.write_text("test-only")
+        path.chmod(0o600)
+        self.process.reset_mock()
+        with self.assertRaisesRegex(self.launcher.Refused, "virgule"):
+            self.invoke("check-mounts", approvals=str(path))
+        self.assertFalse(any(call.args[0][1] == "run" for call in self.process.call_args_list))
+        with self.assertRaisesRegex(self.launcher.Refused, "au moins un fichier"):
+            self.invoke("check-mounts")
         self.exec.assert_not_called()
 
     def test_steps_keep_explicit_mounts_and_no_pull_or_forwarded_flags(self):
