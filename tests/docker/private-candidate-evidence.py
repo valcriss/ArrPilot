@@ -277,8 +277,77 @@ def verify_saved(record_data, archive_path):
     return {"status": "tested-runtime-verified-in-docker-save", "revision": tested["revision"],
             "platform": tested["platform"], "runId": tested["runId"],
             "runAttempt": tested["runAttempt"], "archiveSha256": tested["archiveSha256"],
-            "manifestDigest": entry["digest"], "testedConfigDigest": config["digest"],
+            "manifestDigest": entry["digest"], "manifestSize": entry["size"],
+            "testedConfigDigest": config["digest"],
             "verifiedLayers": len(layers), "releaseReady": False}
+
+
+def assemble_saved_index(revision, run, first, second, proofs):
+    """Assemble index bytes only from verified archive descriptors, not blobs."""
+    tested = compare(revision, run, first, second)
+    by_platform = {row["platform"]: row for row in tested["records"]}
+    descriptors = {}
+    manifest_digests = set()
+    for proof in proofs:
+        platform = proof.get("platform") if isinstance(proof, dict) else None
+        if not isinstance(platform, str) or platform not in by_platform or platform in descriptors:
+            raise ValueError("Unexpected or duplicate archive proof platform.")
+        expected = by_platform[platform]
+        if (proof.get("status") != "tested-runtime-verified-in-docker-save"
+                or proof.get("releaseReady") is not False
+                or any(proof.get(key) != expected[key] for key in
+                       ("revision", "runId", "runAttempt", "archiveSha256"))
+                or proof.get("testedConfigDigest") != expected["serverId"]
+                or type(proof.get("verifiedLayers")) is not int
+                or not 1 <= proof["verifiedLayers"] <= 128):
+            raise ValueError("Archive proof does not match the native rehearsal.")
+        item = descriptor({"mediaType": OCI_MANIFEST, "digest": proof.get("manifestDigest"),
+                           "size": proof.get("manifestSize")}, (OCI_MANIFEST,))
+        if item["size"] > METADATA_LIMIT or item["digest"] in manifest_digests:
+            raise ValueError("Unexpected archive manifest.")
+        manifest_digests.add(item["digest"])
+        item["platform"] = {"os": "linux", "architecture": platform.split("/")[1]}
+        descriptors[platform] = item
+    if set(descriptors) != set(by_platform):
+        raise ValueError("Both native archive proofs must be present.")
+    index = {"schemaVersion": 2, "mediaType": OCI_INDEX,
+             "manifests": [descriptors[key] for key in sorted(descriptors)]}
+    return (json.dumps(index, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def assemble_ci_index(revision, run, attempt, directory):
+    """Select the newest matching receipt and proof from each native lane."""
+    if not matches(r"[1-9][0-9]{0,5}", attempt):
+        raise ValueError("Invalid CI attempt.")
+    files = {}
+    root = Path(directory)
+    for folder in root.iterdir():
+        name = re.fullmatch(r"arrpilot-(private-candidate|saved-oci)-(amd64|arm64)-([1-9][0-9]{0,5})",
+                            folder.name)
+        if name is None or folder.is_symlink() or not folder.is_dir():
+            raise ValueError("Unexpected native artifact.")
+        kind, arch, number = name.groups()
+        if int(number) > int(attempt) or len(files) >= 128:
+            raise ValueError("Unexpected native artifact attempt or count.")
+        path = folder / ("arrpilot-" + kind + ".json")
+        if list(folder.iterdir()) != [path]:
+            raise ValueError("Expected one native proof JSON per artifact.")
+        files[(kind, arch, int(number))] = path
+
+    receipts, proofs = [], []
+    for arch in ("amd64", "arm64"):
+        newest = max((key[2] for key in files if key[1] == arch), default=0)
+        receipt_path = files.get(("private-candidate", arch, newest))
+        proof_path = files.get(("saved-oci", arch, newest))
+        if receipt_path is None or proof_path is None:
+            raise ValueError("Newest native attempt is missing a receipt or proof.")
+        receipt, proof = load(receipt_path), load(proof_path)
+        if (not isinstance(receipt, dict) or receipt.get("runAttempt") != str(newest)
+                or receipt.get("platform") != "linux/" + arch):
+            raise ValueError("Native artifact label does not match its receipt.")
+        receipts.append(receipt)
+        proofs.append(proof)
+    return assemble_saved_index(revision, run, *receipts, proofs)
 
 
 def main():
@@ -297,6 +366,12 @@ def main():
     saved = modes.add_parser("verify-saved")
     for arg in ("receipt", "archive", "output"):
         saved.add_argument(arg)
+    assemble = modes.add_parser("assemble-saved-index")
+    for arg in ("revision", "run", "first", "second", "first_proof", "second_proof", "output"):
+        assemble.add_argument(arg)
+    ci = modes.add_parser("assemble-ci-index")
+    for arg in ("revision", "run", "attempt", "directory", "output"):
+        ci.add_argument(arg)
     args = parser.parse_args()
     try:
         if args.command == "record":
@@ -308,6 +383,16 @@ def main():
             result = verify_saved(load(args.receipt), args.archive)
             with Path(args.output).open("x", encoding="utf-8") as stream:
                 stream.write(json.dumps(result, sort_keys=True) + "\n")
+        elif args.command in ("assemble-saved-index", "assemble-ci-index"):
+            index = (assemble_ci_index(args.revision, args.run, args.attempt, args.directory)
+                     if args.command == "assemble-ci-index" else
+                     assemble_saved_index(args.revision, args.run, load(args.first), load(args.second),
+                                          [load(args.first_proof), load(args.second_proof)]))
+            with Path(args.output).open("xb") as stream:
+                stream.write(index)
+            print(json.dumps({"status": "local-index-metadata-only", "indexDigest": content_digest(index),
+                              "revision": args.revision, "runId": args.run, "releaseReady": False},
+                             sort_keys=True))
         else:
             receipts = (args.revision, args.run, load(args.first), load(args.second))
             result = (verify_oci(*receipts, args.layout, args.index_digest)

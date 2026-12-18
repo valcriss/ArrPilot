@@ -575,3 +575,10 @@ source-specific consent;
 it has no published port and is read-only. Use trusted images on a
 private machine. The archive contains configuration, instructions and the local launcher,
 not images or secrets; Docker Desktop is not validated.
+
+The separate CI artifact `arrpilot-native-index-N` contains only the OCI index
+metadata assembled from both verified Docker archives. The candidate must match
+the actual checked-out revision and CI run on both architectures. A targeted
+rerun may give the two lanes different attempt numbers; a missing proof from
+the latest attempt in either lane stops assembly. The index is not an importable
+image layout or a published release.

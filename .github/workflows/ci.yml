@@ -393,6 +393,32 @@ jobs:
         shell: powershell
         run: .\tests\docker\test-private-desktop-preflight.ps1
 
+  native-index:
+    name: Assemble verified native OCI index metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: local-docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "arrpilot-{private-candidate,saved-oci}-{amd64,arm64}-*"
+          path: ${{ runner.temp }}/arrpilot-native-evidence
+          digest-mismatch: error
+      - name: Tie the index to both tested archives
+        run: |
+          python3 tests/docker/private-candidate-evidence.py assemble-ci-index \
+            "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "$RUNNER_TEMP/arrpilot-native-evidence" "$RUNNER_TEMP/arrpilot-native-index.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arrpilot-native-index-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/arrpilot-native-index.json
+          if-no-files-found: error
+          retention-days: 7
+
   ci-gate:
     name: ci-gate
     runs-on: ubuntu-latest
@@ -402,6 +428,7 @@ jobs:
         browser,
         dependency-audit,
         local-docker,
+        native-index,
         private-desktop-preflight,
       ]
     if: ${{ always() }}
@@ -410,6 +437,7 @@ jobs:
       BROWSER: ${{ needs.browser.result }}
       DEPENDENCY_AUDIT: ${{ needs.dependency-audit.result }}
       LOCAL_DOCKER: ${{ needs.local-docker.result }}
+      NATIVE_INDEX: ${{ needs.native-index.result }}
       PRIVATE_DESKTOP: ${{ needs.private-desktop-preflight.result }}
     steps:
-      - run: test "$QUALITY" = success && test "$BROWSER" = success && test "$DEPENDENCY_AUDIT" = success && test "$LOCAL_DOCKER" = success && test "$PRIVATE_DESKTOP" = success
+      - run: test "$QUALITY" = success && test "$BROWSER" = success && test "$DEPENDENCY_AUDIT" = success && test "$LOCAL_DOCKER" = success && test "$NATIVE_INDEX" = success && test "$PRIVATE_DESKTOP" = success

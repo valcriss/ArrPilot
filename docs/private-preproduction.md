@@ -104,3 +104,16 @@ their runtime configs against the tested image IDs. It validates metadata,
 not layer content or availability. Production Compose, registry and rollback,
 Docker Desktop, and real client acceptance are separate checks. No image
 or tag is published.
+
+## Assembler l’index des deux archives vérifiées
+
+La CI rapproche les reçus de démarrage et les preuves OCI dans le même run.
+Pour chaque architecture, elle utilise la tentative la plus récente qui a laissé
+des artefacts ; elle refuse de revenir silencieusement à une ancienne tentative
+si le dernier couple est incomplet. Les tentatives AMD64 et ARM64 peuvent avoir
+des numéros différents après une relance ciblée.
+
+L’artefact `arrpilot-native-index-N` contient uniquement l’index OCI ordonné et
+reproductible. Son empreinte est affichée dans le journal du job. Il ne contient
+ni images ni couches et ne constitue pas un layout importable, une preuve de
+publication ou une validation de release.
