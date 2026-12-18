@@ -108,6 +108,8 @@ def unpack_verified(archive_path, destination, revision, expected_sha, verify_ex
     ).encode("ascii")
     if files["SHA256SUMS"] != checksums:
         raise ValueError("The kit contents do not match their checksums.")
+    if destination is None:
+        return
     if verify_existing:
         directory = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -137,16 +139,18 @@ def main():
     dest = parser.add_mutually_exclusive_group()
     dest.add_argument("--extract-to", type=Path)
     dest.add_argument("--verify-existing", type=Path)
+    dest.add_argument("--verify-only", action="store_true")
     parser.add_argument("--sha256")
     parser.add_argument("--from-git", action="store_true", help="Build from exact tracked files in the requested Git commit.")
     args = parser.parse_args()
     destination = args.extract_to or args.verify_existing
-    if destination is not None and args.from_git:
+    verifies_zip = destination is not None or args.verify_only
+    if verifies_zip and args.from_git:
         parser.error("--from-git is valid only when building a new ZIP.")
-    if (destination is None) != (args.sha256 is None):
-        parser.error("Provide --sha256 with --extract-to or --verify-existing.")
+    if verifies_zip != (args.sha256 is not None):
+        parser.error("Provide --sha256 with --extract-to, --verify-existing or --verify-only.")
     try:
-        if destination is not None:
+        if verifies_zip:
             unpack_verified(args.archive, destination, args.revision, args.sha256,
                             verify_existing=args.verify_existing is not None)
             return 0

@@ -22,6 +22,7 @@ import {
   exportBundle,
   exportPrivateKit,
   preflightBundle,
+  preflightPrivateKit,
   verifyLoadedBundle,
   prepareKitEnvironment,
   preparePrivateKitEnvironment,
@@ -873,6 +874,56 @@ function nativeFixtureDocker(options = {}) {
     ...options,
   });
 }
+
+test("preflights the real private ZIP and TAR before import without modifying the transfer", async (t) => {
+  const root = await setup(t);
+  const target = join(root, "transfer");
+  const { manifestSha256 } = await exportBundle(
+    target,
+    nativePlatform,
+    server,
+    initializer,
+    nativeFixtureDocker().run,
+  );
+  const kit = join(target, "private-read.zip");
+  execFileSync("python3", [
+    new URL("../../docker/build-private-read-kit.py", import.meta.url).pathname,
+    kit,
+    "--revision",
+    revision,
+  ]);
+  const kitSha = createHash("sha256")
+    .update(await readFile(kit))
+    .digest("hex");
+  const before = (await readdir(target)).sort();
+  const local = nativeFixtureDocker();
+  assert.deepEqual(
+    await preflightPrivateKit(target, manifestSha256, kitSha, {
+      run: local.run,
+    }),
+    {
+      status: "private-kit-preflight-passed",
+      platform: nativePlatform,
+      revision,
+    },
+  );
+  assert.ok(local.calls.length > 0);
+  assert.ok(
+    local.calls.every(([noun, verb]) => noun !== "image" || verb === "inspect"),
+  );
+  for (const [manifest, zip] of [
+    [manifestSha256, "0".repeat(64)],
+    ["0".repeat(64), kitSha],
+  ]) {
+    await assert.rejects(
+      preflightPrivateKit(target, manifest, zip, {
+        run: () => assert.fail("an invalid artifact must not reach Docker"),
+      }),
+    );
+  }
+  assert.deepEqual((await readdir(target)).sort(), before);
+  assert.deepEqual(await readdir(root), ["transfer"]);
+});
 
 test("receives only a separately verified private kit, then admits the exact loaded pair", async (t) => {
   const root = await setup(t);

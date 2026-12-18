@@ -86,9 +86,22 @@ affiche `manifestSha256` et `kitSha256`, à transmettre séparément des trois
 fichiers par le canal de confiance. Elle refuse une paire de révision différente.
 
 Sur un Docker Engine Linux local de la même architecture, utilise
-`docker/test-kit/offline-images.mjs` depuis une révision de confiance.
-Node et Python sont nécessaires ; le receveur ne compile rien et
-n’accède à aucun registre :
+`docker/test-kit/offline-images.mjs` depuis un dépôt de confiance, avec
+`docker/build-private-read-kit.py` de la même révision. Node et Python
+sont nécessaires ; ne lance pas un script fourni dans le transfert.
+
+Pour vérifier les trois fichiers reçus et le moteur avant de décider
+d’importer, utilise les deux empreintes reçues séparément :
+
+```sh
+node "$outil_images" preflight-private-kit "$transfert" "$sha_manifeste" "$sha_zip"
+```
+
+Ce contrôle vérifie la révision du ZIP, l’intégrité des images et les
+références locales. Il n’extrait ni n’importe rien et ne crée ni
+conteneur ni volume. Il ne valide pas le démarrage du kit ni les
+sources. Pour importer, relance les vérifications avec cette commande :
+le receveur ne compile rien et n’accède à aucun registre.
 
 ```sh
 node "$outil_images" receive-private-kit "$transfert" \
