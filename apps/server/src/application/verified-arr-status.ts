@@ -25,6 +25,7 @@ import {
   readArrRootFolders,
 } from "./arr-default-references.js";
 import type { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
+import { ArrReadBodyLimit } from "../network/local-verified-arr-channel.js";
 import { canonicalIp } from "../network/canonical-ip.js";
 import {
   acceptsArrStatusContentType,
@@ -123,6 +124,7 @@ function createVerifiedRead<T>(
   endpoint: ArrReadPath,
   project: (kind: ArrKind, bytes: Uint8Array) => T,
   maxBytes = maxArrStatusBytes,
+  sizeLimit?: T,
 ) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000)
     throw new Error("Invalid Arr status deadline");
@@ -186,13 +188,22 @@ function createVerifiedRead<T>(
       if (permission && !(await permission.canContinue()))
         return { state: "read-denied" };
       signal.throwIfAborted();
-      if (response.body.byteLength > maxBytes)
-        return { state: "unexpected-service" };
       if (response.status !== 200) return arrStatusWithoutBody(response.status);
       if (!acceptsArrStatusContentType(response.contentType))
         return { state: "unexpected-service" };
+      if (response.body.byteLength > maxBytes)
+        return sizeLimit ?? { state: "unexpected-service" };
       return project(kind, response.body);
-    } catch {
+    } catch (error) {
+      if (
+        sizeLimit !== undefined &&
+        error instanceof ArrReadBodyLimit &&
+        acceptsArrStatusContentType(error.contentType) &&
+        !signal.aborted &&
+        (!permission || (await permission.canContinue().catch(() => false))) &&
+        !signal.aborted
+      )
+        return sizeLimit;
       return { state: signal.aborted ? "timeout" : "unavailable" };
     } finally {
       key?.fill(0);
@@ -464,12 +475,14 @@ function readBoundedCatalogue<T extends { id: number }>(
     : null;
 }
 
-export function createVerifiedArrFixtureCatalogue(
+function createVerifiedCatalogueRead(
   options: Options,
   contract: "fixture" | "private-web" = "fixture",
 ) {
   const maxCatalogueBytes =
     contract === "private-web" ? maxPrivateCatalogueBytes : 256 * 1024;
+  const limit = { state: "catalogue-too-large" as const };
+  const sizeLimit = contract === "private-web" ? limit : undefined;
   function readRows(bytes: Uint8Array): unknown {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   }
@@ -478,6 +491,12 @@ export function createVerifiedArrFixtureCatalogue(
     "/api/v3/series",
     (_kind, bytes) => {
       const input = readRows(bytes);
+      if (
+        sizeLimit &&
+        Array.isArray(input) &&
+        input.length > maxPrivateCatalogueRows
+      )
+        return sizeLimit;
       const rows =
         contract === "private-web"
           ? readBoundedCatalogue(privateSeriesRow, input)
@@ -488,12 +507,19 @@ export function createVerifiedArrFixtureCatalogue(
       };
     },
     maxCatalogueBytes,
+    sizeLimit,
   );
   const movies = createVerifiedRead(
     options,
     "/api/v3/movie",
     (_kind, bytes) => {
       const input = readRows(bytes);
+      if (
+        sizeLimit &&
+        Array.isArray(input) &&
+        input.length > maxPrivateCatalogueRows
+      )
+        return sizeLimit;
       const rows =
         contract === "private-web"
           ? readBoundedCatalogue(privateMovieRow, input)
@@ -504,18 +530,21 @@ export function createVerifiedArrFixtureCatalogue(
       };
     },
     maxCatalogueBytes,
+    sizeLimit,
   );
   return async (input: Input, permit: ReadAdmission) => {
     if (!permit) return null;
     switch (input.kind) {
       case "Sonarr": {
         const result = await series(input, permit);
+        if (result.state === "catalogue-too-large") return result;
         return result.state === "series" && result.library !== null
           ? ({ kind: "sonarr", library: result.library } as const)
           : null;
       }
       case "Radarr": {
         const result = await movies(input, permit);
+        if (result.state === "catalogue-too-large") return result;
         return result.state === "movies" && result.library !== null
           ? ({ kind: "radarr", library: result.library } as const)
           : null;
@@ -524,6 +553,21 @@ export function createVerifiedArrFixtureCatalogue(
         return null;
     }
   };
+}
+
+export function createVerifiedArrFixtureCatalogue(
+  options: Options,
+  contract: "fixture" | "private-web" = "fixture",
+) {
+  const read = createVerifiedCatalogueRead(options, contract);
+  return async (input: Input, permit: ReadAdmission) => {
+    const result = await read(input, permit);
+    return result && "kind" in result ? result : null;
+  };
+}
+
+export function createVerifiedPrivateWebCatalogue(options: Options) {
+  return createVerifiedCatalogueRead(options, "private-web");
 }
 
 /** Side-effect-free identity reading for the isolated addition preview. */

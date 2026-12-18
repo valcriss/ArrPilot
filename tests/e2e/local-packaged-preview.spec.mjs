@@ -1970,7 +1970,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
       combinedDraftReads.push(draftId);
       if (heldReads) await heldReads;
       if (batchMode === "partial" && draftId === secondSonarr) {
-        await route.fulfill({ json: { state: "unavailable" } });
+        await route.fulfill({
+          json: { state: "unavailable", reason: "catalogue-too-large" },
+        });
         return;
       }
       if (batchMode === "expired") {
@@ -2319,7 +2321,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(breakdown.getByRole("listitem")).toHaveCount(4);
     await expect(
-      breakdown.getByText(/Autre instance séries.*indisponible/u),
+      breakdown.getByText(
+        /Autre instance séries.*Catalogue trop volumineux.*512 titres et 1 Mio/u,
+      ),
     ).toBeVisible();
     await expect(
       otherSeriesRow.getByText("Balises, autre nom (2026)"),

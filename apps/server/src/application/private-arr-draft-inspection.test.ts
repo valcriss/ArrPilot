@@ -40,6 +40,8 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
     statusCode: 0,
     wrongProduct: false,
     malformedCatalogue: false,
+    largeCatalogue: false,
+    largeBody: false,
   };
   const connect = vi.fn(async () => ({
     peer: () => ({
@@ -102,7 +104,20 @@ function fixture(kind: "sonarr" | "radarr" = "sonarr") {
         body:
           !statusRead && failure.malformedCatalogue
             ? Buffer.from("private upstream content")
-            : Buffer.from(JSON.stringify(body)),
+            : !statusRead && failure.largeCatalogue
+              ? Buffer.from(
+                  JSON.stringify(
+                    Array.from({ length: 513 }, (_, i) => ({
+                      id: i + 1,
+                      title: externalTitle,
+                      year: 2026,
+                      monitored: true,
+                    })),
+                  ),
+                )
+              : !statusRead && failure.largeBody
+                ? Buffer.alloc(1024 * 1024 + 1)
+                : Buffer.from(JSON.stringify(body)),
       };
     },
   }));
@@ -173,6 +188,8 @@ test("approved Web reads return only fixed diagnostic codes; no extra requests",
     [{ statusCode: 503 }, "connection-unverified", 1],
     [{ wrongProduct: true }, "unexpected-service", 1],
     [{ malformedCatalogue: true }, "catalogue-unreadable", 2],
+    [{ largeCatalogue: true }, "catalogue-too-large", 2],
+    [{ largeBody: true }, "catalogue-too-large", 2],
   ] as const) {
     const f = fixture();
     Object.assign(f.failure, failure);

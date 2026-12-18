@@ -14,6 +14,7 @@ import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
 import {
   createVerifiedArrFixtureCatalogue,
+  createVerifiedPrivateWebCatalogue,
   createVerifiedArrFixtureReferences,
   createVerifiedArrFixtureRegistration,
   createVerifiedArrFixturePresence,
@@ -221,10 +222,13 @@ export function createPrivateArrDraftInspection(
             ? { reason }
             : null;
         }
-        const catalogue = await createVerifiedArrFixtureCatalogue(
-          read,
-          contract,
+        const catalogue = await (
+          contract === "private-web"
+            ? createVerifiedPrivateWebCatalogue(read)
+            : createVerifiedArrFixtureCatalogue(read)
         )(input, permit);
+        if (catalogue && "state" in catalogue)
+          return { reason: catalogue.state };
         if (catalogue === null)
           return contract === "private-web"
             ? { reason: "catalogue-unreadable" as const }

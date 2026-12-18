@@ -5,7 +5,10 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { createLocalVerifiedArrChannel } from "./local-verified-arr-channel.js";
+import {
+  ArrReadBodyLimit,
+  createLocalVerifiedArrChannel,
+} from "./local-verified-arr-channel.js";
 
 const address = "127.0.0.1";
 const identity = "transport.fixture.invalid";
@@ -51,9 +54,15 @@ test("only an independently trusted TLS peer receives one bounded read", async (
           res.writeHead(302, { location: "/must-not-read" }).end();
           break;
         case "/oversized":
-          res.writeHead(200, { "content-length": 55 }).end("x".repeat(55));
+          res
+            .writeHead(200, {
+              "content-length": 55,
+              "content-type": "application/json",
+            })
+            .end("x".repeat(55));
           break;
         case "/stream":
+          res.writeHead(200, { "content-type": "application/json" });
           res.write("x".repeat(20));
           res.end("x".repeat(20));
           break;
@@ -136,7 +145,7 @@ test("only an independently trusted TLS peer receives one bounded read", async (
       try {
         await expect(
           bounded.exchange({ ...input, path }, 32, deadline()),
-        ).rejects.toThrow("unavailable");
+        ).rejects.toBeInstanceOf(ArrReadBodyLimit);
       } finally {
         bounded.close();
       }

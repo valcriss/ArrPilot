@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
+import { ArrReadBodyLimit } from "../network/local-verified-arr-channel.js";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
   createVerifiedArrFixtureCatalogue,
@@ -7,6 +8,7 @@ import {
   createVerifiedArrFixtureRegistration,
   createVerifiedArrReferences,
   createVerifiedArrStatus,
+  createVerifiedPrivateWebCatalogue,
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateSonarrEpisodeReader,
 } from "./verified-arr-status.js";
@@ -881,4 +883,23 @@ test("discards the calendar result when read permission expires", async () => {
   expect(f.exchange).toHaveBeenCalledTimes(1);
   expect(f.close).toHaveBeenCalledTimes(1);
   expect(f.key.every((octet) => octet === 0)).toBe(true);
+});
+
+test("an over-limit private response cannot expose a result after consent ends", async () => {
+  for (const granted of [true, false]) {
+    const f = fixture();
+    let received = false;
+    f.exchange.mockImplementationOnce(async () => {
+      received = true;
+      throw new ArrReadBodyLimit("application/json");
+    });
+    const result = await createVerifiedPrivateWebCatalogue(f)(input, {
+      signal: AbortSignal.timeout(1000),
+      canContinue: async () => !received || granted,
+    });
+    expect(result).toEqual(granted ? { state: "catalogue-too-large" } : null);
+    expect(f.exchange).toHaveBeenCalledTimes(1);
+    expect(f.close).toHaveBeenCalledTimes(1);
+    expect(f.key.every((byte) => byte === 0)).toBe(true);
+  }
 });

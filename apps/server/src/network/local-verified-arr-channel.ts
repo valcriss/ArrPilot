@@ -21,16 +21,24 @@ function unavailable() {
   return new Error("Arr read channel unavailable");
 }
 
+export class ArrReadBodyLimit extends Error {
+  constructor(readonly contentType: string) {
+    super("Arr response exceeded its byte limit");
+  }
+}
+
 async function boundedBody(response: IncomingMessage, maxBytes: number) {
   const size = response.headers["content-length"];
-  if (size !== undefined && (!/^\d+$/u.test(size) || Number(size) > maxBytes))
-    throw unavailable();
+  if (size !== undefined && !/^\d+$/u.test(size)) throw unavailable();
+  const tooLarge = () =>
+    new ArrReadBodyLimit(response.headers["content-type"] ?? "");
+  if (size !== undefined && Number(size) > maxBytes) throw tooLarge();
 
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of response as AsyncIterable<Buffer>) {
     total += chunk.byteLength;
-    if (total > maxBytes) throw unavailable();
+    if (total > maxBytes) throw tooLarge();
     chunks.push(chunk);
   }
   if (!response.complete) throw unavailable();
@@ -141,9 +149,13 @@ export function createLocalVerifiedArrChannel(authorityCertificate?: string) {
                   }
                   void boundedBody(response, maxBytes).then(
                     (body) => resolve({ status, contentType, body }),
-                    () => {
+                    (error: unknown) => {
+                      reject(
+                        error instanceof ArrReadBodyLimit
+                          ? error
+                          : unavailable(),
+                      );
                       response.destroy();
-                      reject(unavailable());
                     },
                   );
                 },
@@ -151,7 +163,8 @@ export function createLocalVerifiedArrChannel(authorityCertificate?: string) {
               outgoing.on("error", () => reject(unavailable()));
               outgoing.end();
             });
-          } catch {
+          } catch (error) {
+            if (error instanceof ArrReadBodyLimit) throw error;
             throw unavailable();
           } finally {
             close();

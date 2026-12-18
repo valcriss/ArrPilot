@@ -3825,8 +3825,10 @@ function privateReadMessage({ state, entries, reason }) {
         return "La source n’a pas répondu dans le délai. Vérifie qu’elle est joignable depuis ArrPilot, puis réessaie.";
       case "connection-unverified":
         return "Connexion à la source non confirmée. Vérifie que le service tourne, qu’il est joignable depuis ArrPilot et que son certificat est approuvé.";
+      case "catalogue-too-large":
+        return "Catalogue trop volumineux pour cet essai : limite de 512 titres et 1 Mio par source. Aucun résultat partiel affiché.";
       case "catalogue-unreadable":
-        return "Le service a répondu, mais le catalogue n’a pas pu être lu. Vérifie les droits, la version de la source et les limites de lecture.";
+        return "Le service a répondu, mais le catalogue n’a pas pu être lu. Vérifie les droits et la version de la source.";
     }
   }
   return {
