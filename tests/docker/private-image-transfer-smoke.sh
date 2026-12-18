@@ -69,7 +69,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-receipt=$(node "$tool" export "$scratch/producer" "$platform" "$runtime" "$initializer")
+receipt=$(node "$tool" export-private-kit "$scratch/producer" "$platform" "$runtime" "$initializer" "$revision")
+test "$(node -p 'JSON.parse(process.argv[1]).status' "$receipt")" = private-kit-exported
+kit_sha=$(node -p 'JSON.parse(process.argv[1]).kitSha256' "$receipt")
+echo "The packaged producer exported the exact matching images and configuration ZIP in one local command."
 sha=$(node -e 'console.log(JSON.parse(process.argv[1]).manifestSha256)' "$receipt")
 node "$tool" verify "$scratch/producer" "$sha" > "$scratch/manifest.json"
 test "$(node -p 'require(process.argv[1]).revision' "$scratch/manifest.json")" = "$revision"
@@ -78,9 +81,6 @@ initializer_id=$(node -p 'require(process.argv[1]).initializer.id' "$scratch/man
 test "$runtime_id" != "$initializer_id"
 
 kit_tool="$root/docker/build-private-read-kit.py"
-python3 "$kit_tool" "$scratch/producer/private-read.zip" --revision "$revision"
-kit_sha=$(sha256sum < "$scratch/producer/private-read.zip")
-kit_sha=${kit_sha%% *}
 mkdir "$scratch/receiver"
 mv "$scratch/producer/images.tar" "$scratch/producer/images.manifest.json" \
   "$scratch/producer/private-read.zip" "$scratch/receiver/"
