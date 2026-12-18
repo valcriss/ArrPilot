@@ -56,6 +56,7 @@ export async function checkArrReadParity({
   dual,
   readEpisodes,
   readFilmWorks,
+  expectedFilmDateSources,
   readQueue,
   preparePartialQueue,
   prepareFilmMetadata,
@@ -66,6 +67,10 @@ export async function checkArrReadParity({
   assert.ok(kind === "sonarr" || readEpisodes === undefined);
   const isSonarr = kind === "sonarr";
   assert.ok(!isSonarr || readFilmWorks === undefined);
+  assert.equal(
+    readFilmWorks === undefined,
+    expectedFilmDateSources === undefined,
+  );
   assert.equal(
     prepareFilmMetadata === undefined,
     readFilmResolution === undefined,
@@ -684,7 +689,7 @@ export async function checkArrReadParity({
                     : "transfer-unknown",
                 minimum: "released",
                 eligibleOn: "2024-01-02",
-                dateSources: ["digital"],
+                dateSources: expectedFilmDateSources,
               },
             ],
       );
