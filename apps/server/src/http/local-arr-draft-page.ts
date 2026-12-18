@@ -2,6 +2,11 @@ import { maxPrivateCatalogueRows } from "../application/private-arr-catalogue-li
 import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
 import { fixtureAdditionCandidates } from "../application/fixture-addition-preview.js";
 import { createHash } from "node:crypto";
+import {
+  maxPrivateCatalogueIdentity,
+  privateCatalogueIdentityPattern,
+  privateCatalogueIdentityPrefix,
+} from "../application/private-catalogue-identity.js";
 
 export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
@@ -3225,6 +3230,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   filter.type = "search";
   filter.maxLength = 100;
   filter.autocomplete = "off";
+  filter.placeholder = "Titre, tvdb:123 ou tmdb:123";
   label.append("Filtrer les titres lus ", filter);
   const yearLabel = document.createElement("label");
   const yearFilter = document.createElement("select");
@@ -3346,7 +3352,13 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     return filter === "unknown" ? resolution === null : String(resolution) === filter;
   }
   function matchingRows() {
-    const query = fold(filter.value.trim());
+    const input = filter.value.trim();
+    const prefix = new RegExp(${JSON.stringify(privateCatalogueIdentityPrefix.source)}, "iu");
+    const pattern = new RegExp(${JSON.stringify(privateCatalogueIdentityPattern.source)}, "iu");
+    const identity = pattern.exec(input);
+    const id = identity ? Number(identity[2]) : null;
+    const malformed = prefix.test(input) && (id === null || id > ${maxPrivateCatalogueIdentity});
+    const query = fold(input);
     const year = yearFilter.value;
     const monitoring = monitoringFilter.value;
     const files = filesFilter.value;
@@ -3367,7 +3379,9 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       (source === "" || entry.source === source) &&
       (kind === "" || entry.kind === kind) &&
       matchesObservedCopies(entry) && matchesResolution(entry) &&
-      fold(entry.title).includes(query)
+      !malformed && (identity
+        ? entry.kind === (identity[1].toLowerCase() === "tvdb" ? "sonarr" : "radarr") && entry.canonicalId === id
+        : fold(entry.title).includes(query))
     );
     const works = new Map();
     for (const entry of matches) {
@@ -3377,7 +3391,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       if (copies === undefined) works.set(key, [entry]);
       else copies.push(entry);
     }
-    return { rows: [...works.values()], matchingCopies: matches.length };
+    return { rows: [...works.values()], matchingCopies: matches.length, malformed };
   }
   function exportControls(size) {
     exportCsv.disabled = exportJson.disabled =
@@ -3410,7 +3424,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       " · Information non fournie : " + fileStates.unknown + ".";
   }
   function renderEntries() {
-    const { rows, matchingCopies } = matchingRows();
+    const { rows, matchingCopies, malformed } = matchingRows();
     exportControls(rows.length);
     if (grouped) renderOverview(rows, matchingCopies);
     const pages = Math.ceil(rows.length / pageSize);
@@ -3419,8 +3433,10 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     for (const clear of episodeClearers) clear();
     episodeClearers.clear();
     results.replaceChildren();
-    count.textContent = rows.length === 0
-      ? "Aucun titre correspondant dans cette lecture."
+    count.textContent = malformed
+      ? "Identifiant incorrect. Utilise tvdb:123 pour une série ou tmdb:123 pour un film."
+      : rows.length === 0
+        ? "Aucun titre correspondant dans cette lecture."
       : "Titres " + (start + 1) + " à " + end + " sur " + rows.length +
         " · Page " + (page + 1) + " sur " + pages + "." +
         (rows.length === matchingCopies ? "" : " " + matchingCopies + " exemplaires correspondants.");

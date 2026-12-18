@@ -428,10 +428,12 @@ private_docker_web() (
     IFS= read -r -t 90 -u "$browser_out" marker
     [[ "$marker" == ready ]]
     read_packaged_page() {
-      local source=$1 expected=$2 browser_url="" status=0 step
+      local source=$1 expected=$2 title=${3:-} browser_url="" status=0 step
+      local -a filters=()
+      if [[ -n "$title" ]]; then filters=(--title "$title"); fi
       (umask 077; : > "$scratch/packaged-browser.txt")
       (umask 077; exec python3 "$source_dir/arrpilot-mcp-check.py" \
-        --issuer "$issuer" --resource "$resource" --source "$source" \
+        --issuer "$issuer" --resource "$resource" --source "$source" "${filters[@]}" \
         > "$scratch/packaged-result.json" 2> "$scratch/packaged-browser.txt") &
       packaged_pid=$!
       for ((step=0; step<100; step++)); do
@@ -459,11 +461,13 @@ private_docker_web() (
         const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
         assert.deepEqual(Object.keys(result).sort(), ["nextPage", "page", "rows"]);
         assert.equal(result.page, 1);
-        assert.equal(result.nextPage, 2);
-        assert.equal(result.rows.length, 20);
+        const filter = process.argv[2];
+        assert.equal(result.nextPage, filter ? null : 2);
+        assert.equal(result.rows.length, filter ? 1 : 20);
+        if (filter) assert.equal(result.rows[0].title, "L’Île en papier");
         for (const row of result.rows)
           assert.deepEqual(Object.keys(row).sort(), ["files", "monitored", "title", "year"]);
-      ' "$scratch/packaged-result.json"
+      ' "$scratch/packaged-result.json" "$title"
     }
     IFS= read -r mcp_episode_path < "$fixture/sonarr-episode-path"
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
@@ -483,7 +487,8 @@ private_docker_web() (
     read_packaged_page "${draft_list[0]}" 0
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 1 "$fixture/radarr-calls" /api/v3/movie
-    read_packaged_page "${draft_list[1]}" 0
+    read_packaged_page "${draft_list[1]}" 0 "tmdb:2000000003"
+    echo "The extracted Python MCP client filtered the isolated native Radarr catalogue by exact TMDB identity."
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
     read_packaged_page "${draft_list[1]}" 2

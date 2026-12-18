@@ -759,6 +759,23 @@ test("the private setup saves disabled drafts after two factors and never reveal
         /Titres uniques identifiés : 0.*Exemplaires correspondants : 0\./u,
       ),
     ).toBeVisible();
+    await searchCombined.fill("TMDB:31");
+    await expect(combined.getByText("Film du lot (2026)")).toHaveCount(1);
+    await expect(
+      combined.getByText(/Film · .*Radarr de recette/u),
+    ).toBeVisible();
+    await expect(
+      combined.getByText(/Série · .*Sonarr de recette/u),
+    ).toHaveCount(0);
+    await searchCombined.fill("tvdb:31");
+    await expect(combined.getByText("Film du lot (2026)")).toHaveCount(1);
+    await expect(
+      combined.getByText(/Série · .*Sonarr de recette/u),
+    ).toBeVisible();
+    await searchCombined.fill("tmdb:031");
+    await expect(combined.getByText(/Identifiant incorrect/u)).toBeVisible();
+    await expect(combined.getByRole("listitem")).toHaveCount(0);
+    expect(calls).toBe(6);
     await searchCombined.fill("film du lot");
     await expect(combined.getByText("Film du lot (2026)")).toHaveCount(2);
     const episodeButton = combined.locator(

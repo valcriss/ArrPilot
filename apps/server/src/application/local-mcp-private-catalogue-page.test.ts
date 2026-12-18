@@ -75,3 +75,40 @@ test("distinguishes an empty observation from unknown file evidence for a series
     rows: [{ files: "unknown" }],
   });
 });
+
+test("filters by exact provider identity without exposing it in rows", () => {
+  const film = { title: "L’Île", year: 2026, monitored: true, hasFile: true };
+  const catalogue = {
+    kind: "radarr" as const,
+    library: {
+      movies: [
+        { ...film, id: 1, canonicalId: 31 },
+        { ...film, id: 31, canonicalId: 32, title: "tmdb:31" },
+        { ...film, id: 3, title: "Sans identifiant" },
+      ],
+    },
+  };
+  const query = (title: string) =>
+    projectPrivateCataloguePage(
+      catalogue,
+      privateCataloguePageInput.parse({ source, title }),
+    );
+  expect(query(" TMDB:31 ")).toEqual({
+    state: "observed",
+    kind: "radarr",
+    totalMatches: 1,
+    page: 1,
+    nextPage: null,
+    rows: [{ title: "L’Île", year: 2026, monitored: true, files: "reported" }],
+  });
+  for (const title of ["tvdb:31", "tmdb:3"])
+    expect(query(title)).toMatchObject({
+      state: "observed",
+      rows: [],
+      totalMatches: 0,
+    });
+  for (const title of ["tmdb:031", "tmdb:31x", "tmdb:2147483648"])
+    expect(privateCataloguePageInput.safeParse({ source, title }).success).toBe(
+      false,
+    );
+});

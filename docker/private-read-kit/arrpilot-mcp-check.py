@@ -177,7 +177,7 @@ def rpc(port, token, method, params, *, message_id=None):
     return result
 
 
-def read_page(port, token, source, page):
+def read_page(port, token, source, page, title=None):
     initial = rpc(port, token, "initialize", {
         "protocolVersion": VERSION, "capabilities": {},
         "clientInfo": {"name": CLIENT, "version": "1.0.0"},
@@ -185,8 +185,11 @@ def read_page(port, token, source, page):
     if initial.get("protocolVersion") != VERSION:
         raise Refused("Version MCP non reconnue pour ce kit.")
     rpc(port, token, "notifications/initialized", {})
+    arguments = {"source": source, "page": page}
+    if title is not None:
+        arguments["title"] = title
     result = rpc(port, token, "tools/call", {
-        "name": TOOL, "arguments": {"source": source, "page": page},
+        "name": TOOL, "arguments": arguments,
     }, message_id=2).get("structuredContent")
     if isinstance(result, dict) and result.get("state") == "unavailable":
         raise Refused("Source indisponible. Vérifie son accès dans ArrPilot.")
@@ -215,6 +218,7 @@ def main():
     parser.add_argument("--callback-port", type=int, default=48900)
     parser.add_argument("--source", required=True)
     parser.add_argument("--page", type=int, default=1)
+    parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
     args = parser.parse_args()
     try:
         issuer_port = loopback_port(args.issuer, "")
@@ -225,10 +229,13 @@ def main():
             raise Refused("Copie l’identifiant exact du brouillon à lire.")
         if not 1 <= args.page <= 26:
             raise Refused("La page doit être comprise entre 1 et 26.")
+        title = None if args.title is None else args.title.strip()
+        if title is not None and not 1 <= len(title) <= 100:
+            raise Refused("Indique un titre ou un identifiant de 1 à 100 caractères.")
         verifier = token_urlsafe(32)
         code, redirect = authorize(args.issuer, args.resource, args.callback_port, verifier)
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
-        result = read_page(resource_port, token, args.source, args.page)
+        result = read_page(resource_port, token, args.source, args.page, title)
         print(json.dumps(result, indent=2, ensure_ascii=True))
         return 0
     except Refused as exc:

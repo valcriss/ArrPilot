@@ -419,8 +419,12 @@ effacés jusqu’à une nouvelle lecture explicite.
 
 Le harnais OAuth local peut activer explicitement
 `read_local_arr_catalogue_page` pour une source déjà approuvée. Il reçoit son
-identifiant exact, un fragment de titre facultatif (insensible à la casse et
-aux accents) et un numéro de page. Chaque appel revérifie le consentement et
+identifiant exact, un filtre `title` facultatif et un numéro de page.
+Le filtre accepte un fragment de titre, sans distinction de casse ou
+d’accents, ou un identifiant exact `tvdb:123` pour Sonarr et `tmdb:123`
+pour Radarr. Le même filtre est disponible dans la bibliothèque Web et
+avec `--title` dans le client Python du kit Linux. Il se limite aux
+copies déjà présentes dans la source ; il ne cherche pas ailleurs. Chaque appel revérifie le consentement et
 les droits, puis relit la source HTTPS. La réponse contient jusqu’à 20 titres,
 le nombre de correspondances et la page suivante, sans chemin de fichier ni
 identifiant fournisseur. Elle ne fige pas la bibliothèque entre deux appels.
