@@ -162,6 +162,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       },
       readPage: catalogue.readPage,
       readEpisodes: catalogue.readPage.readEpisodes,
+      readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
       readDestination: catalogue.readPage.readDestination,
     });
     t.after(() => runtime.close());

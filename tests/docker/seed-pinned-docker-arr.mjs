@@ -56,6 +56,17 @@ try {
       )
       .get();
     assert.ok(episode?.seriesId > 0);
+    // The pinned repository compares native SQLite datetime strings. Its
+    // DateTime parameters use a space, unlike the UTC timestamps on the wire.
+    // Normalize the seed to the same storage representation for range reads.
+    assert.equal(
+      database
+        .prepare(
+          "UPDATE Episodes SET AirDateUtc = '2024-01-02 20:00:00' WHERE TvdbId = 2000000002",
+        )
+        .run().changes,
+      1,
+    );
     // Declared metadata only; this deliberately creates no file on disk.
     const fields = {
       SeriesId: episode.seriesId,
@@ -108,7 +119,7 @@ try {
     assert.equal(
       database
         .prepare(
-          "INSERT INTO Episodes (SeriesId, SeasonNumber, EpisodeNumber, Title, Overview, EpisodeFileId, Monitored, AirDate, AirDateUtc, TvdbId, Runtime, UnverifiedSceneNumbering) VALUES (?, 1, 2, 'Le fichier fictif', '', ?, 1, '2024-01-09', '2024-01-09T20:00:00Z', 2000000003, 42, 0)",
+          "INSERT INTO Episodes (SeriesId, SeasonNumber, EpisodeNumber, Title, Overview, EpisodeFileId, Monitored, AirDate, AirDateUtc, TvdbId, Runtime, UnverifiedSceneNumbering) VALUES (?, 1, 2, 'Le fichier fictif', '', ?, 1, '2024-01-09', '2024-01-09 20:00:00', 2000000003, 42, 0)",
         )
         .run(episode.seriesId, Number(file.lastInsertRowid)).changes,
       1,

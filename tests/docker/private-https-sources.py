@@ -224,6 +224,15 @@ def launch(stack, root, kind, address, native_root):
             "/api/v3/calendar?start=2024-01-09T00%3A00%3A00.000Z"
             "&end=2024-01-09T23%3A59%3A59.999Z&includeSeries=true&unmonitored=false"
         )
+        if native is not None:
+            probe = native.request(calendar_path)
+            if probe is None:
+                raise ValueError("Pinned Sonarr could not return its fixture calendar.")
+            entries = json.loads(probe)
+            if (len(entries) != 1 or entries[0].get("seriesId") != series_id
+                    or entries[0].get("episodeNumber") != 2
+                    or (entries[0].get("series") or {}).get("monitored") is not True):
+                raise ValueError("Pinned Sonarr did not match the monitored fixture in the selected UTC day.")
         payloads[calendar_path] = [{
             **payloads[episode_path][1],
             "series": {"id": series_id, "title": "Sonarr Docker fixture 1", "monitored": True},
