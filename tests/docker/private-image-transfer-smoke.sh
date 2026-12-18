@@ -41,6 +41,16 @@ finished=no
 cleanup() {
   local status=$? mount_status=0
   trap - EXIT
+  if [[ "$status" == 0 && "$finished" == yes && -n "${ARRPILOT_CANDIDATE_EVIDENCE:-}" ]]; then
+    # Keep only verified public identity fields, not the tested image archives.
+    if [[ -z "${GITHUB_STEP_SUMMARY:-}" ]]; then
+      status=1
+    else
+      python3 "$here/private-candidate-evidence.py" record "$scratch/manifest.json" \
+        "$revision" "$platform" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+        "$sha" "$kit_sha" "$ARRPILOT_CANDIDATE_EVIDENCE" || status=1
+    fi
+  fi
   if [[ "$started" == yes ]]; then
     if [[ "$status" != 0 ]]; then
       sudo -n journalctl -u "$unit.service" --no-pager -n 40 >&2 || true

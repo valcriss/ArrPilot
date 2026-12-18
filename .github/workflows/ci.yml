@@ -133,6 +133,7 @@ jobs:
       - name: Verify offline delivery and private read on a fresh Docker Engine
         env:
           ARRPILOT_PINNED_NATIVE_ROOT: ${{ runner.temp }}/arrpilot-native-transfer
+          ARRPILOT_CANDIDATE_EVIDENCE: ${{ runner.temp }}/arrpilot-private-candidate.json
         run: bash tests/docker/private-image-transfer-smoke.sh "linux/${{ matrix.arch }}"
       - name: Check isolated Compose persistence and offline recovery
         run: bash tests/docker/compose-smoke.sh arrpilot-local:smoke arrpilot-local:init
@@ -171,6 +172,13 @@ jobs:
             bash "$old_tree/tests/docker/offline-kit-smoke.sh" arrpilot-local:previous-runtime arrpilot-local:previous-init | tee "$old_log"
           grep -Fq 'The extracted offline kit restored a verified encrypted archive to a new project and proved fresh 2FA with previous access revoked.' "$old_log"
           echo "Previous kit restored, booted and stopped on its own pre-migration archive."
+      - name: Retain the tested native private-kit identity
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arrpilot-private-candidate-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/arrpilot-private-candidate.json
+          if-no-files-found: error
+          retention-days: 7
 
   recovery-fixture-amd64:
     name: Recovery fixture (AMD64 producer)
