@@ -446,13 +446,12 @@ private_docker_web() (
     browser_pid=$!
     IFS= read -r -t 90 -u "$browser_out" marker
     [[ "$marker" == ready ]]
-    read_packaged_page() {
-      local source=$1 expected=$2 title=${3:-} browser_url="" status=0 step
-      local -a filters=()
-      if [[ -n "$title" ]]; then filters=(--title "$title"); fi
+    run_packaged_mcp() {
+      local expected=$1 browser_url="" status=0 step
+      shift
       (umask 077; : > "$scratch/packaged-browser.txt")
       (umask 077; exec python3 "$source_dir/arrpilot-mcp-check.py" \
-        --issuer "$issuer" --resource "$resource" --source "$source" "${filters[@]}" \
+        --issuer "$issuer" --resource "$resource" "$@" \
         > "$scratch/packaged-result.json" 2> "$scratch/packaged-browser.txt") &
       packaged_pid=$!
       for ((step=0; step<100; step++)); do
@@ -474,6 +473,13 @@ private_docker_web() (
         grep -Fq 'Le catalogue n’est pas accessible à cette autorisation.' "$scratch/packaged-browser.txt"
         return
       fi
+    }
+    read_packaged_page() {
+      local source=$1 expected=$2 title=${3:-}
+      local -a filters=()
+      if [[ -n "$title" ]]; then filters=(--title "$title"); fi
+      run_packaged_mcp "$expected" --source "$source" "${filters[@]}"
+      if [[ "$expected" == 2 ]]; then return; fi
       node --input-type=module -e '
         import assert from "node:assert/strict";
         import { readFileSync } from "node:fs";
@@ -491,7 +497,7 @@ private_docker_web() (
     IFS= read -r mcp_episode_path < "$fixture/sonarr-episode-path"
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
     check_native_reads() {
-      local repeats=$1 file=$2 endpoint=$3 step
+      local repeats=$1 file=$2 endpoint=$3 agenda=${4:-0} step
       # The consented mixed read must be part of the diff input, not stdout.
       {
         if [[ "$endpoint" == /api/v3/series ]]; then
@@ -505,6 +511,13 @@ private_docker_web() (
             printf '%s\n' "$mcp_episode_path" "$mcp_episode_path&includeEpisodeFile=true" "$calendar_path"
           fi
         done
+        if [[ "$agenda" == 1 ]]; then
+          if [[ "$endpoint" == /api/v3/series ]]; then
+            printf '%s\n' "$mixed_calendar_path"
+          else
+            printf '%s\n' /api/v3/system/status "$endpoint"
+          fi
+        fi
       } | diff -u - "$file"
     }
     # The browser grants Sonarr, Radarr, then Sonarr again. The last client
@@ -519,11 +532,43 @@ private_docker_web() (
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
     read_packaged_page "${draft_list[1]}" 2
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
+    read_packaged_agenda() {
+      local expected_source=$1
+      run_packaged_mcp 0 --agenda --sonarr-source "${draft_list[0]}" \
+        --radarr-source "${draft_list[1]}" --from 2024-01-02 --to 2024-01-09
+      node --input-type=module -e '
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
+        const isSonarr = process.argv[2] === "sonarr";
+        assert.deepEqual(Object.keys(data).sort(),
+          ["nextPage", "page", "rows", "sources", "state", "totalMatches"]);
+        assert.equal(data.state, "partial");
+        assert.deepEqual(data.sources, {
+          sonarr: isSonarr ? "observed" : "unavailable",
+          radarr: isSonarr ? "unavailable" : "observed",
+        });
+        assert.ok(data.rows.some(row => isSonarr
+          ? row.airDateUtc === "2024-01-02T20:00:00.000Z"
+          : row.day === "2024-01-02" && row.releaseKind === "digitalOn"));
+        assert.ok(data.rows.every(row => isSonarr
+          ? row.kind === "episode" : row.kind === "movie-release" && !("airDateUtc" in row)));
+      ' "$scratch/packaged-result.json" "$expected_source"
+    }
+    # The additional browser grants still select exactly one source each.
+    # Check every added request in the traces, including the absence of a cross-read.
+    read_packaged_agenda sonarr
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
+    read_packaged_agenda radarr
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1
+    echo "The extracted Python MCP client reported a partial agenda under each separate native consent."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-
-    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
-    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
     echo "The packaged Python client read both native catalogues with separate consent and could not read an unselected source."
     mv "$fixture/sonarr-calls" "$fixture/sonarr-mcp-calls"
     mv "$fixture/radarr-calls" "$fixture/radarr-mcp-calls"

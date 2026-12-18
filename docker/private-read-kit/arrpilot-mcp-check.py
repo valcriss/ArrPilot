@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Read one catalogue page through the local ArrPilot MCP trial."""
+"""Read one catalogue or agenda page through the local ArrPilot MCP trial."""
 import argparse
 from base64 import urlsafe_b64encode
+from datetime import date, datetime
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -16,6 +17,10 @@ CLIENT = "arrpilot-local-test"
 CALLBACK_PATH = "/client-callback"
 VERSION = "2025-11-25"
 TOOL = "read_local_arr_catalogue_page"
+AGENDA_TOOL = "read_local_arr_agenda"
+SOURCE_PATTERN = r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+AGENDA_MAX_ROWS = 512 + 512 * 3
+AGENDA_MAX_PAGE = (AGENDA_MAX_ROWS + 19) // 20
 MAX_BODY = 128 * 1024
 
 
@@ -177,7 +182,7 @@ def rpc(port, token, method, params, *, message_id=None):
     return result
 
 
-def read_page(port, token, source, page, title=None):
+def initialize(port, token):
     initial = rpc(port, token, "initialize", {
         "protocolVersion": VERSION, "capabilities": {},
         "clientInfo": {"name": CLIENT, "version": "1.0.0"},
@@ -185,6 +190,10 @@ def read_page(port, token, source, page, title=None):
     if initial.get("protocolVersion") != VERSION:
         raise Refused("Version MCP non reconnue pour ce kit.")
     rpc(port, token, "notifications/initialized", {})
+
+
+def read_page(port, token, source, page, title=None):
+    initialize(port, token)
     arguments = {"source": source, "page": page}
     if title is not None:
         arguments["title"] = title
@@ -213,12 +222,105 @@ def read_page(port, token, source, page, title=None):
     return {"page": page, "nextPage": next_page, "rows": safe_rows}
 
 
+def iso_day(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError("Invalid calendar day")
+    return date.fromisoformat(value)
+
+
+def agenda_window(start, end):
+    try:
+        distance = (iso_day(end) - iso_day(start)).days
+    except ValueError:
+        distance = -1
+    if not 0 <= distance <= 30:
+        raise Refused("Indique deux dates AAAA-MM-JJ sur 31 jours UTC maximum.")
+    return {"from": start, "to": end}
+
+
+def read_agenda(port, token, sonarr, radarr, window, page):
+    initialize(port, token)
+    result = rpc(port, token, "tools/call", {
+        "name": AGENDA_TOOL,
+        "arguments": {
+            "sonarrSource": sonarr, "radarrSource": radarr, "window": window, "page": page,
+        },
+    }, message_id=2).get("structuredContent")
+    invalid = Refused("Réponse de l’agenda non reconnue.")
+    if not isinstance(result, dict):
+        raise invalid
+    sources = result.get("sources")
+    if (not isinstance(sources, dict) or set(sources) != {"sonarr", "radarr"}
+            or any(value not in ("observed", "unavailable") for value in sources.values())):
+        raise invalid
+    count = sum(value == "observed" for value in sources.values())
+    state = ("unavailable", "partial", "observed")[count]
+    total, rows, next_page = (result.get(key) for key in ("totalMatches", "rows", "nextPage"))
+    if (result.get("state") != state or type(result.get("page")) is not int
+            or result["page"] != page or type(total) is not int
+            or not 0 <= total <= AGENDA_MAX_ROWS or (count == 0 and total != 0)
+            or not isinstance(rows, list) or len(rows) != min(20, max(0, total - (page - 1) * 20))
+            or next_page != (page + 1 if page * 20 < total else None)
+            or (next_page is not None and type(next_page) is not int)):
+        raise invalid
+    safe_rows = []
+    previous_day = window["from"]
+    for row in rows:
+        if not isinstance(row, dict):
+            raise invalid
+        day = row.get("day")
+        try:
+            iso_day(day)
+        except ValueError:
+            raise invalid from None
+        if not previous_day <= day <= window["to"]:
+            raise invalid
+        previous_day = day
+        kind = row.get("kind")
+        if kind == "episode":
+            air = row.get("airDateUtc")
+            if (sources["sonarr"] != "observed" or not isinstance(air, str)
+                    or not re.fullmatch(day + r"T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?Z", air)
+                    or not isinstance(row.get("seriesTitle"), str)
+                    or (row.get("episodeTitle") is not None
+                        and not isinstance(row["episodeTitle"], str))
+                    or any(type(row.get(k)) is not int or row[k] < 0
+                           for k in ("seasonNumber", "episodeNumber"))
+                    or any(k not in row or not (row[k] is None or type(row[k]) is bool)
+                           for k in ("monitored", "hasFile"))):
+                raise invalid
+            try:
+                datetime.fromisoformat(air[:-1] + "+00:00")
+            except ValueError:
+                raise invalid from None
+            fields = ("seriesTitle", "seasonNumber", "episodeNumber", "episodeTitle",
+                      "airDateUtc", "monitored", "hasFile")
+        elif kind == "movie-release":
+            if (sources["radarr"] != "observed" or not isinstance(row.get("title"), str)
+                    or type(row.get("year")) is not int or type(row.get("monitored")) is not bool
+                    or type(row.get("hasFile")) is not bool
+                    or row.get("releaseKind") not in ("theatricalOn", "digitalOn", "physicalOn")):
+                raise invalid
+            fields = ("title", "year", "releaseKind", "monitored", "hasFile")
+        else:
+            raise invalid
+        safe_rows.append({"kind": kind, "day": day, **{k: row.get(k) for k in fields}})
+    return {"state": state, "sources": sources, "page": page, "nextPage": next_page,
+            "totalMatches": total, "rows": safe_rows}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--issuer", required=True)
     parser.add_argument("--resource", required=True)
     parser.add_argument("--callback-port", type=int, default=48900)
-    parser.add_argument("--source", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--source")
+    mode.add_argument("--agenda", action="store_true")
+    parser.add_argument("--sonarr-source")
+    parser.add_argument("--radarr-source")
+    parser.add_argument("--from", dest="start")
+    parser.add_argument("--to", dest="end")
     parser.add_argument("--page", type=int, default=1)
     parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
     args = parser.parse_args()
@@ -227,17 +329,31 @@ def main():
         resource_port = loopback_port(args.resource, "/mcp")
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
-        if not re.fullmatch(r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", args.source):
-            raise Refused("Copie l’identifiant exact du brouillon à lire.")
-        if not 1 <= args.page <= 26:
-            raise Refused("La page doit être comprise entre 1 et 26.")
-        title = None if args.title is None else args.title.strip()
-        if title is not None and not 1 <= len(title) <= 100:
-            raise Refused("Indique un titre ou un identifiant de 1 à 100 caractères.")
+        if args.agenda:
+            if (not all(value and re.fullmatch(SOURCE_PATTERN, value)
+                        for value in (args.sonarr_source, args.radarr_source))
+                    or args.sonarr_source == args.radarr_source):
+                raise Refused("Indique deux brouillons exacts et distincts, Sonarr et Radarr.")
+            if args.title is not None or not 1 <= args.page <= AGENDA_MAX_PAGE:
+                raise Refused("Page de l’agenda invalide ou filtre titre réservé au catalogue.")
+            window = agenda_window(args.start, args.end)
+        else:
+            if any(value is not None for value in
+                   (args.sonarr_source, args.radarr_source, args.start, args.end)):
+                raise Refused("Ces options nécessitent --agenda.")
+            if not re.fullmatch(SOURCE_PATTERN, args.source):
+                raise Refused("Copie l’identifiant exact du brouillon à lire.")
+            if not 1 <= args.page <= 26:
+                raise Refused("La page doit être comprise entre 1 et 26.")
+            title = None if args.title is None else args.title.strip()
+            if title is not None and not 1 <= len(title) <= 100:
+                raise Refused("Indique un titre ou un identifiant de 1 à 100 caractères.")
         verifier = token_urlsafe(32)
         code, redirect = authorize(args.issuer, args.resource, args.callback_port, verifier)
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
-        result = read_page(resource_port, token, args.source, args.page, title)
+        result = (read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
+                              window, args.page) if args.agenda else
+                  read_page(resource_port, token, args.source, args.page, title))
         print(json.dumps(result, indent=2, ensure_ascii=True))
         return 0
     except Refused as exc:
