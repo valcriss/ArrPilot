@@ -2151,6 +2151,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText("Dates de sortie non renseignées").first(),
     ).toBeVisible();
+    await combined.getByText("Filtrer les sorties Radarr par période").click();
+    await combined.getByLabel("Sorties du").fill("2026-03-08");
+    await expect(
+      combined.getByText(
+        "Indique deux dates dans l’ordre, sur 366 jours maximum.",
+      ),
+    ).toBeVisible();
+    await combined.getByLabel("Sorties au").fill("2026-03-08");
+    await expect(
+      combined.getByText("Numérique 08/03/2026", { exact: false }),
+    ).toBeVisible();
+    await expect(combined.getByText(/1080p déclaré/)).toHaveCount(0);
+    await expect(combined.getByText("Film attendu (2026)")).toHaveCount(0);
+    await combined.getByLabel("Type de sortie").selectOption("physicalOn");
+    await expect(
+      combined.getByText("Aucune sortie correspondante dans cette lecture."),
+    ).toBeVisible();
+    await combined.getByRole("button", { name: "Effacer la période" }).click();
+    await expect(
+      combined.getByText("2 exemplaires", { exact: true }),
+    ).toBeVisible();
+    expect(combinedDraftReads).toHaveLength(4);
     const resolution = combined.getByRole("combobox", {
       name: "Résolution du fichier Radarr",
     });

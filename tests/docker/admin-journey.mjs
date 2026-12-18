@@ -1319,7 +1319,10 @@ async function privateDockerMcp() {
           page: 1,
           ...(kind === "sonarr"
             ? { includeEpisodeRefs: true }
-            : { title: "tmdb:2000000003", includeReleaseDates: true }),
+            : {
+                title: "tmdb:2000000003",
+                releaseWindow: { from: "2024-01-02", to: "2024-01-31" },
+              }),
         },
       });
       const {
@@ -1420,11 +1423,11 @@ async function privateDockerMcp() {
             year: 2024,
             monitored: true,
             files: "none",
-            releaseDates: { digitalOn: "2024-01-02", physicalOn: "2024-02-02" },
+            releaseDates: { digitalOn: "2024-01-02" },
           },
         ]);
         process.stderr.write(
-          "The packaged MCP returned separate opt-in native Radarr release dates without claiming file availability.\n",
+          "The packaged MCP kept the native Radarr date inside the requested period and excluded the later physical release.\n",
         );
         const denied = await rpc(token, "tools/call", {
           name: episodeTool,

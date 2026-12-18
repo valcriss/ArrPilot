@@ -160,3 +160,95 @@ test("returns only opt-in Radarr release dates and preserves the reported file s
     }).success,
   ).toBe(false);
 });
+
+test("filters and sorts Radarr by the first matching declared day before pagination", () => {
+  const film = { year: 2026, hasFile: false, monitored: true };
+  const catalogue = {
+    kind: "radarr" as const,
+    library: {
+      movies: [
+        {
+          ...film,
+          id: 1,
+          title: "A",
+          releaseDates: {
+            theatricalOn: "2025-12-31",
+            digitalOn: "2026-01-31",
+            physicalOn: "2026-02-01",
+          },
+        },
+        {
+          ...film,
+          id: 2,
+          title: "Z",
+          hasFile: true,
+          releaseDates: { digitalOn: "2026-01-01" },
+        },
+        { ...film, id: 3, title: "Unknown" },
+        {
+          ...film,
+          id: 4,
+          title: "Wrong kind",
+          releaseDates: { theatricalOn: "2026-01-15" },
+        },
+        ...Array.from({ length: 20 }, (_, i) => ({
+          ...film,
+          id: 5 + i,
+          title: "B" + String(i).padStart(2, "0"),
+          releaseDates: { digitalOn: "2026-01-14" },
+        })),
+      ],
+    },
+  };
+  const releaseWindow = {
+    from: "2026-01-01",
+    to: "2026-01-31",
+    kind: "digitalOn" as const,
+  };
+  const query = privateCataloguePageInput.parse({ source, releaseWindow });
+  const result = projectPrivateCataloguePage(catalogue, query);
+  if (result.state !== "observed") throw new Error("Expected an observation");
+  expect(result).toMatchObject({ totalMatches: 22, nextPage: 2 });
+  expect(result.rows).toHaveLength(20);
+  expect(result.rows[0]).toEqual({
+    title: "Z",
+    year: 2026,
+    monitored: true,
+    files: "reported",
+    releaseDates: { digitalOn: "2026-01-01" },
+  });
+  const last = projectPrivateCataloguePage(catalogue, { ...query, page: 2 });
+  expect(last).toMatchObject({
+    rows: [
+      { title: "B19" },
+      { title: "A", files: "none", releaseDates: { digitalOn: "2026-01-31" } },
+    ],
+  });
+  if (last.state !== "observed") throw new Error("Expected an observation");
+  expect(last.rows[1]?.releaseDates).toEqual({ digitalOn: "2026-01-31" });
+  expect(
+    projectPrivateCataloguePage(
+      {
+        kind: "sonarr",
+        library: { series: [{ ...film, id: 1, title: "Series" }] },
+      },
+      query,
+    ),
+  ).toMatchObject({ rows: [], totalMatches: 0 });
+  for (const range of [
+    { from: "2026-02-30", to: "2026-05-01" },
+    { from: "2026-02-01", to: "2026-01-31" },
+    { from: "2026-01-01", to: "2027-01-02" },
+    { from: "2026-01-01", to: "2026-01-31", kind: "streaming" },
+  ])
+    expect(
+      privateCataloguePageInput.safeParse({ source, releaseWindow: range })
+        .success,
+    ).toBe(false);
+  expect(
+    privateCataloguePageInput.safeParse({
+      source,
+      releaseWindow: { from: "2024-01-01", to: "2024-12-31" },
+    }).success,
+  ).toBe(true);
+});

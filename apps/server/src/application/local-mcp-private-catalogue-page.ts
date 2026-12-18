@@ -1,5 +1,7 @@
 import {
   privateMovieReleaseDates,
+  privateMovieReleaseWindow,
+  movieDatesInWindow,
   type PrivateMovieReleaseDates,
 } from "./private-movie-release-dates.js";
 import { z } from "zod";
@@ -21,6 +23,7 @@ export const privateCataloguePageInput = z.strictObject({
     .optional(),
   includeEpisodeRefs: z.boolean().optional(),
   includeReleaseDates: z.boolean().optional(),
+  releaseWindow: privateMovieReleaseWindow.optional(),
   page: z
     .int()
     .min(1)
@@ -91,21 +94,31 @@ export function projectPrivateCataloguePage(
           files: row.hasFile ? ("reported" as const) : ("none" as const),
         }));
   const matches = rows
-    .map((row) => ({ row, folded: fold(row.title) }))
-    .filter(({ row, folded }) =>
-      query.type === "title"
-        ? folded.includes(title)
-        : query.type === "identity" &&
-          query.kind === catalogue.kind &&
-          row.canonicalId === query.id,
-    )
-    .sort((a, b) =>
-      a.folded < b.folded
+    .flatMap((row) => {
+      const folded = fold(row.title);
+      const matchesTitle =
+        query.type === "title"
+          ? folded.includes(title)
+          : query.type === "identity" &&
+            query.kind === catalogue.kind &&
+            row.canonicalId === query.id;
+      if (!matchesTitle) return [];
+      const period = input.releaseWindow;
+      const match =
+        period && catalogue.kind === "radarr"
+          ? movieDatesInWindow(row.releaseDates, period)
+          : undefined;
+      return period && !match ? [] : [{ row, folded, match }];
+    })
+    .sort((a, b) => {
+      if (a.match && b.match && a.match.first !== b.match.first)
+        return a.match.first < b.match.first ? -1 : 1;
+      return a.folded < b.folded
         ? -1
         : a.folded > b.folded
           ? 1
-          : a.row.year - b.row.year || a.row.id - b.row.id,
-    );
+          : a.row.year - b.row.year || a.row.id - b.row.id;
+    });
   const offset = (input.page - 1) * pageSize;
   return {
     state: "observed",
@@ -113,14 +126,13 @@ export function projectPrivateCataloguePage(
     page: input.page,
     totalMatches: matches.length,
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
-    rows: matches.slice(offset, offset + pageSize).map(({ row }) => {
+    rows: matches.slice(offset, offset + pageSize).map(({ row, match }) => {
       const { id, title, year, monitored, files } = row;
       const releaseDates =
-        input.includeReleaseDates &&
-        catalogue.kind === "radarr" &&
-        "releaseDates" in row
+        match?.dates ??
+        (input.includeReleaseDates && catalogue.kind === "radarr"
           ? row.releaseDates
-          : undefined;
+          : undefined);
       const episodeRef =
         input.includeEpisodeRefs && catalogue.kind === "sonarr"
           ? issueEpisodeRef?.(id)

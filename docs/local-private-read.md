@@ -169,7 +169,15 @@ chaque exemplaire. Pour les lire via `read_local_arr_catalogue_page`,
 demande `includeReleaseDates: true` : les champs connus de `releaseDates`
 sont des dates seules, indépendantes de l’état du fichier. Aucun accès
 supplémentaire à un calendrier ou à un fournisseur de métadonnées n’est
-effectué.
+effectué. Pour ne voir que les films dont une date tombe dans une période,
+ouvre « Filtrer les sorties Radarr par période » dans le catalogue Web,
+ou envoie par exemple `releaseWindow: {from: "2026-12-01", to: "2026-12-31",
+kind: "digitalOn"}` au même outil MCP. Les deux jours sont inclus et la
+fenêtre est limitée à 366 jours. Le type est facultatif. Les résultats
+sont ordonnés par première date correspondante ; le Web garde le
+regroupement par identité des exemplaires correspondants. Changer les
+filtres dans le Web ne relit pas les sources. Ce n’est pas un agenda
+Sonarr ni un indicateur de disponibilité.
 
 Le kit Docker Linux extrait propose la même étape, sans changer l’instance
 ou le volume déjà sélectionnés :

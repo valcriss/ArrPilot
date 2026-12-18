@@ -1,3 +1,7 @@
+import {
+  maxPrivateReleaseWindowDays,
+  privateMovieReleaseKinds,
+} from "../application/private-movie-release-dates.js";
 import { maxPrivateCatalogueRows } from "../application/private-arr-catalogue-limits.js";
 import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
 import { fixtureAdditionCandidates } from "../application/fixture-addition-preview.js";
@@ -3290,6 +3294,29 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   copiesFilter.add(new Option("Un seul exemplaire identifié", "single"));
   copiesFilter.add(new Option("Identité non confirmée", "unresolved"));
   copiesLabel.append("Exemplaires observés ", copiesFilter);
+  const releaseFilters = document.createElement("details");
+  const releaseSummary = document.createElement("summary");
+  releaseSummary.textContent = "Filtrer les sorties Radarr par période";
+  const releaseFrom = document.createElement("input");
+  const releaseTo = document.createElement("input");
+  releaseFrom.type = releaseTo.type = "date";
+  releaseFrom.min = releaseTo.min = "0001-01-01";
+  releaseFrom.max = releaseTo.max = "9999-12-31";
+  const fromLabel = document.createElement("label");
+  const toLabel = document.createElement("label");
+  fromLabel.append("Sorties du ", releaseFrom);
+  toLabel.append("Sorties au ", releaseTo);
+  const releaseKind = document.createElement("select");
+  for (const [value, label] of [["", "Toutes"], ["theatricalOn", "Cinéma"], ["digitalOn", "Numérique"], ["physicalOn", "Disque"]])
+    releaseKind.add(new Option(label, value));
+  const releaseKindLabel = document.createElement("label");
+  releaseKindLabel.append("Type de sortie ", releaseKind);
+  const clearReleases = document.createElement("button");
+  clearReleases.type = "button";
+  clearReleases.textContent = "Effacer la période";
+  const releaseHelp = document.createElement("p");
+  releaseHelp.textContent = "Deux dates incluses, 366 jours maximum. Seules les sorties déclarées dans la lecture actuelle sont filtrées.";
+  releaseFilters.append(releaseSummary, fromLabel, toLabel, releaseKindLabel, clearReleases, releaseHelp);
   const overview = document.createElement("section");
   overview.setAttribute("aria-label", "Bilan de la lecture filtrée");
   const overviewTitle = document.createElement("h3");
@@ -3311,7 +3338,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   nav.append(previous, next);
   panel.append(label, yearLabel, monitoringLabel, filesLabel);
   if (grouped) panel.append(sourceLabel, kindLabel, copiesLabel);
-  panel.append(resolutionLabel, note);
+  panel.append(resolutionLabel, note, releaseFilters);
   if (grouped) panel.append(overview);
   panel.append(count, results, nav);
   const exportCsv = document.createElement("button");
@@ -3369,7 +3396,28 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     const resolution = resolutionOf(entry);
     return filter === "unknown" ? resolution === null : String(resolution) === filter;
   }
+  const releaseKinds = ${JSON.stringify(privateMovieReleaseKinds)};
+  function currentReleaseWindow() {
+    const from = releaseFrom.value;
+    const to = releaseTo.value;
+    const kind = releaseKind.value;
+    if (!from && !to && !kind) return null;
+    const valid = [from, to].every((day) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day) &&
+      Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day);
+    if (!valid || from > to || Date.parse(to) - Date.parse(from) >= ${maxPrivateReleaseWindowDays} * 86400000) return false;
+    return { from, to, kind };
+  }
+  function releaseDatesInWindow(entry, window) {
+    if (entry.kind !== "radarr") return {};
+    return Object.fromEntries(releaseKinds.flatMap((kind) => {
+      const day = entry.releaseDates?.[kind];
+      return typeof day === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day) &&
+        (!window || (day >= window.from && day <= window.to && (!window.kind || window.kind === kind)))
+        ? [[kind, day]] : [];
+    }));
+  }
   function matchingRows() {
+    const releaseWindow = currentReleaseWindow();
     const input = filter.value.trim();
     const prefix = new RegExp(${JSON.stringify(privateCatalogueIdentityPrefix.source)}, "iu");
     const pattern = new RegExp(${JSON.stringify(privateCatalogueIdentityPattern.source)}, "iu");
@@ -3397,10 +3445,15 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       (source === "" || entry.source === source) &&
       (kind === "" || entry.kind === kind) &&
       matchesObservedCopies(entry) && matchesResolution(entry) &&
+      releaseWindow !== false && (!releaseWindow || Object.keys(releaseDatesInWindow(entry, releaseWindow)).length > 0) &&
       !malformed && (identity
         ? entry.kind === (identity[1].toLowerCase() === "tvdb" ? "sonarr" : "radarr") && entry.canonicalId === id
         : fold(entry.title).includes(query))
     );
+    if (releaseWindow) {
+      const orderedDays = new Map(matches.map((entry) => [entry, Object.values(releaseDatesInWindow(entry, releaseWindow)).sort()[0]]));
+      matches.sort((a, b) => orderedDays.get(a).localeCompare(orderedDays.get(b)));
+    }
     const works = new Map();
     for (const entry of matches) {
       // Unidentified or contradictory entries stay separate, even when titles match.
@@ -3409,7 +3462,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       if (copies === undefined) works.set(key, [entry]);
       else copies.push(entry);
     }
-    return { rows: [...works.values()], matchingCopies: matches.length, malformed };
+    return { rows: [...works.values()], matchingCopies: matches.length, malformed, releaseWindow };
   }
   function exportControls(size) {
     exportCsv.disabled = exportJson.disabled =
@@ -3442,7 +3495,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       " · Information non fournie : " + fileStates.unknown + ".";
   }
   function renderEntries() {
-    const { rows, matchingCopies, malformed } = matchingRows();
+    const { rows, matchingCopies, malformed, releaseWindow } = matchingRows();
     exportControls(rows.length);
     if (grouped) renderOverview(rows, matchingCopies);
     const pages = Math.ceil(rows.length / pageSize);
@@ -3451,7 +3504,9 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     for (const clear of episodeClearers) clear();
     episodeClearers.clear();
     results.replaceChildren();
-    count.textContent = malformed
+    count.textContent = releaseWindow === false
+      ? "Indique deux dates dans l’ordre, sur 366 jours maximum."
+      : malformed
       ? "Identifiant incorrect. Utilise tvdb:123 pour une série ou tmdb:123 pour un film."
       : rows.length === 0
         ? "Aucun titre correspondant dans cette lecture."
@@ -3483,7 +3538,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
         result.append(document.createElement("br"), metrics);
       }
       if (entry.kind === "radarr") {
-        const dates = entry.releaseDates;
+        const dates = releaseDatesInWindow(entry, releaseWindow);
         const release = document.createElement("small");
         const values = [];
         for (const [field, label] of [["theatricalOn", "Cinéma"], ["digitalOn", "Numérique"], ["physicalOn", "Disque"]]) {
@@ -3685,6 +3740,14 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   kindFilter.addEventListener("change", applyFilters);
   copiesFilter.addEventListener("change", applyFilters);
   resolutionFilter.addEventListener("change", applyFilters);
+  releaseFrom.addEventListener("input", applyFilters);
+  releaseTo.addEventListener("input", applyFilters);
+  releaseKind.addEventListener("change", applyFilters);
+  clearReleases.addEventListener("click", () => {
+    releaseFrom.value = releaseTo.value = releaseKind.value = "";
+    applyFilters();
+  });
+
   previous.addEventListener("click", () => { if (!previous.disabled) { page--; renderEntries(); } });
   next.addEventListener("click", () => { if (!next.disabled) { page++; renderEntries(); } });
   function show(nextEntries, sources = [], observed = null) {
@@ -3697,6 +3760,10 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     for (const key of workKeys.values()) workSizes.set(key, (workSizes.get(key) || 0) + 1);
     kindFilter.value = copiesFilter.value = resolutionFilter.value = "";
     resolutionLabel.hidden = !entries.some((entry) => entry.kind === "radarr");
+    releaseFilters.hidden = resolutionLabel.hidden;
+    releaseFilters.open = false;
+    releaseFrom.value = releaseTo.value = releaseKind.value = "";
+
     page = 0;
     filter.value = monitoringFilter.value = filesFilter.value = "";
     sourceFilter.replaceChildren(new Option("Toutes les sources lues", ""));
