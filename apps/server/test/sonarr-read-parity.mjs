@@ -26,6 +26,7 @@ import { createDemoSeriesMcpHandler } from "../dist/http/demo-series-mcp.js";
 
 import { createDemoReadAdmission } from "../dist/application/demo-read-admission.js";
 import { createIsolatedReleasePages } from "../dist/application/isolated-arr-release-pages.js";
+import { createIsolatedReceiptFileFixture } from "./isolated-receipt-file-fixture.mjs";
 import { createPinnedArrOAuthProof } from "./local-pinned-arr-oauth-proof.mjs";
 import { localArrDiagnosticsPath } from "../dist/application/local-arr-source-diagnostics.js";
 import { createLocalDualArrLibrary } from "../dist/application/local-dual-arr-library.js";
@@ -247,12 +248,19 @@ export async function checkArrReadParity({
           receipt.source,
           context.signal,
           allowed,
-          (signal) =>
-            dualReaders.readReceiptHistory(receipt.target, receipt.downloadId, {
-              signal,
-              canContinue: async () =>
-                !signal.aborted && (await allowed()) && !signal.aborted,
-            }),
+          async (signal) => {
+            const canContinue = async () =>
+              !signal.aborted && (await allowed()) && !signal.aborted;
+            const history = await dualReaders.readReceiptHistory(
+              receipt.target,
+              receipt.downloadId,
+              { signal, canContinue },
+            );
+            if (!receipt.observeFile) return history;
+            if (!(await canContinue())) return { status: "unavailable" };
+            const fixtureFileObservation = await receipt.observeFile();
+            return { ...history, fixtureFileObservation };
+          },
         );
       });
     const oauthProof = readDual
@@ -943,13 +951,20 @@ export async function checkArrReadParity({
       }
       const receiptPath = libraryPath + "/isolated-receipt-history";
       const receiptTool = "read_isolated_arr_receipt_history";
-      const seedReceipt = (source, target, attempt, owner = admin.id) => {
+      const seedReceipt = (
+        source,
+        target,
+        attempt,
+        owner = admin.id,
+        observeFile,
+      ) => {
         const receiptRef = randomBytes(24).toString("base64url");
         fixtureReceipts.set(receiptRef, {
           source,
           target,
           owner,
           downloadId: "arrpilot-fixture-attempt-" + attempt,
+          observeFile,
         });
         return { source, receiptRef };
       };
@@ -962,6 +977,10 @@ export async function checkArrReadParity({
       }
       const unavailableReceipt = { status: "unavailable" };
       let episodeReceipt, filmReceipt, filmProof;
+      let fileReads = 0;
+      await using fixtureFile = dual.populateHistory
+        ? await createIsolatedReceiptFileFixture()
+        : undefined;
       if (dual.populateHistory) {
         const fixtureSetup = {
           signal: new globalThis.AbortController().signal,
@@ -985,13 +1004,17 @@ export async function checkArrReadParity({
         await expectHistoryAcrossChannels(episodeHistory, observedHistory);
         await expectHistoryAcrossChannels(filmHistory, observedHistory);
         episodeReceipt = seedReceipt(sourceId, exactEpisode, "a");
-        filmReceipt = seedReceipt(filmSource, exactFilm, "b");
+        filmReceipt = seedReceipt(filmSource, exactFilm, "b", admin.id, () => {
+          fileReads++;
+          return fixtureFile.observe();
+        });
         const common = { status: "correlated", fileEvidence: "not-checked" };
         filmProof = {
           ...common,
           grabRecorded: false,
           importRecorded: true,
           failureRecorded: false,
+          fixtureFileObservation: "fixture-file-missing",
         };
         assert.equal((await post(receiptPath, episodeReceipt)).status, 401);
         await expectReceiptAcrossChannels(episodeReceipt, {
@@ -1000,6 +1023,31 @@ export async function checkArrReadParity({
           importRecorded: false,
           failureRecorded: true,
         });
+        // An import logged before the marker exists is not file evidence.
+        await expectReceiptAcrossChannels(filmReceipt, filmProof);
+        await fixtureFile.seed();
+        await expectReceiptAcrossChannels(filmReceipt, {
+          ...filmProof,
+          fixtureFileObservation: "fixture-file-verified",
+        });
+        // Even a second receipt with the same media and attempt cannot inherit the file observation.
+        const historyOnly = {
+          ...common,
+          grabRecorded: false,
+          importRecorded: true,
+          failureRecorded: false,
+        };
+        const beforeOther = fileReads;
+        await expectReceiptAcrossChannels(
+          seedReceipt(filmSource, exactFilm, "b"),
+          historyOnly,
+        );
+        await expectReceiptAcrossChannels(
+          { ...filmReceipt, source: sourceId },
+          unavailableReceipt,
+        );
+        assert.equal(fileReads, beforeOther);
+        await fixtureFile.remove();
         await expectReceiptAcrossChannels(filmReceipt, filmProof);
         await expectReceiptAcrossChannels(
           { ...episodeReceipt, source: filmSource },
@@ -1232,7 +1280,7 @@ export async function checkArrReadParity({
         });
         await expectHistoryAcrossChannels(filmHistory, retainedFilmHistory);
         process.stdout.write(
-          "Pinned populated history parity: private Web and OAuth MCP separated title history from exact synthetic receipts, refused foreign and revoked receipts, and did not verify any file.\n",
+          "Pinned populated history parity: private Web and OAuth MCP separated title history from exact synthetic receipts, refused foreign and revoked receipts, and verified the independent test marker without treating it as a media file.\n",
         );
       }
       return;

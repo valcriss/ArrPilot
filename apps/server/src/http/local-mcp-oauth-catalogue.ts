@@ -198,7 +198,7 @@ export function createLocalMcpOAuthCatalogue(options: {
           "read_isolated_arr_receipt_history",
           {
             description:
-              "Consult history for an existing synthetic receipt in an isolated fixture. It does not check file presence or start a transfer.",
+              "Consult an existing synthetic receipt in an isolated fixture. A separate fixture-file observation, if present, only describes a test marker. It does not verify a real media file or start a transfer.",
             inputSchema: isolatedReceiptHistoryRequest,
             outputSchema: z.union([
               isolatedReceiptHistoryResult,

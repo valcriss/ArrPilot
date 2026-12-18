@@ -146,7 +146,11 @@ export type NativeRequestHistoryEvidence = z.infer<
   typeof nativeRequestEvidence
 >;
 export const isolatedReceiptHistoryResult = z.union([
-  nativeRequestEvidence,
+  nativeRequestEvidence.extend({
+    fixtureFileObservation: z
+      .enum(["fixture-file-missing", "fixture-file-verified", "unverified"])
+      .optional(),
+  }),
   z.strictObject({ status: z.literal("unavailable") }),
 ]);
 export type IsolatedReceiptHistoryResult = z.infer<
