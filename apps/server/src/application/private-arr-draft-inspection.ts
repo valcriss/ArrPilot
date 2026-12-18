@@ -363,16 +363,14 @@ export function createPrivateArrDraftInspection(
           includeFileDetails,
         );
         if (!fresh()) return { state: "selection-invalid" } as const;
-        return episodes === null
-          ? null
-          : ({
-              state: "available",
-              episodes,
-              seasonCoverage: summarizePrivateSonarrSeasons(
-                episodes,
-                Date.now(),
-              ),
-            } as const);
+        if (episodes === null) return null;
+        const observedAt = Date.now();
+        return {
+          state: "available",
+          episodes,
+          observedAt,
+          seasonCoverage: summarizePrivateSonarrSeasons(episodes, observedAt),
+        } as const;
       },
     );
     return result.state === "available" ? result.value : result;

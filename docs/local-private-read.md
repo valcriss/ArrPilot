@@ -469,6 +469,18 @@ pas la recherche par titre sur une installation utilisateur.
 
 ### Aperçu des saisons Sonarr
 
+Dans la fiche d’une série, le filtre **Disponibilité des épisodes**
+distingue les fichiers signalés, les épisodes à date passée sans fichier,
+les épisodes à venir sans fichier, les diffusions non datées et les états
+de fichier inconnus. Il ne relit pas Sonarr et ne vérifie pas le disque.
+Les dates sont évaluées à l’instant de la lecture serveur, sans traiter
+une date sans heure UTC comme une diffusion confirmée.
+
+Le MCP local applique `availability` avant pagination
+(`reported`, `noFileAired`, `noFileFuture`, `noFileDateUnknown` ou
+`unknown`). Ce filtre peut se combiner avec `season`, y compris la
+saison 0, sans modifier le bilan par saison ni l’aperçu.
+
 Dans la fiche d'un exemplaire Sonarr du catalogue privé, lis ses saisons et
 épisodes, puis ouvre « Prévisualiser les saisons ». Choisis toutes les saisons
 observées, les dernières saisons régulières ou une liste exacte. Les spéciaux

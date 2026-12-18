@@ -18,6 +18,27 @@ export type PrivateSonarrSeasonCoverage = z.infer<
   typeof privateSonarrSeasonCoverage
 >;
 
+const availabilityStates = [
+  "reported",
+  "noFileAired",
+  "noFileFuture",
+  "noFileDateUnknown",
+  "unknown",
+] as const;
+export const privateEpisodeAvailability = z.enum(availabilityStates);
+
+export function classifyPrivateEpisodeAvailability(
+  episode: { hasFile: boolean | null; airDateUtc: string | null },
+  asOf: number,
+): z.infer<typeof privateEpisodeAvailability> {
+  if (episode.hasFile === true) return "reported";
+  if (episode.hasFile !== false) return "unknown";
+  const airedAt = Date.parse(episode.airDateUtc ?? "");
+  if (!Number.isFinite(airedAt) || !Number.isFinite(asOf))
+    return "noFileDateUnknown";
+  return airedAt > asOf ? "noFileFuture" : "noFileAired";
+}
+
 export function summarizePrivateSonarrSeasons(
   episodes: NonNullable<ReturnType<typeof projectPrivateSonarrEpisodes>>,
   asOf: number,
@@ -34,15 +55,7 @@ export function summarizePrivateSonarrSeasons(
       unknown: 0,
     };
     row.total++;
-    if (episode.hasFile === true) row.reported++;
-    else if (episode.hasFile !== false) row.unknown++;
-    else {
-      const airedAt = Date.parse(episode.airDateUtc ?? "");
-      if (!Number.isFinite(airedAt) || !Number.isFinite(asOf))
-        row.noFileDateUnknown++;
-      else if (airedAt > asOf) row.noFileFuture++;
-      else row.noFileAired++;
-    }
+    row[classifyPrivateEpisodeAvailability(episode, asOf)]++;
     seasons.set(row.seasonNumber, row);
   }
   return [...seasons.values()].sort((a, b) => a.seasonNumber - b.seasonNumber);

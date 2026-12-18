@@ -328,6 +328,7 @@ test("binds a private episode lookup to the observed Sonarr series, actor, draft
     ),
   ).toEqual({
     state: "available",
+    observedAt: expect.any(Number),
     seasonCoverage: [
       {
         seasonNumber: 1,

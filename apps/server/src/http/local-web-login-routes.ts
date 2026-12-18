@@ -1,3 +1,4 @@
+import { classifyPrivateEpisodeAvailability } from "../application/private-sonarr-season-coverage.js";
 import {
   type createApprovedPrivateArrDestinationPreview,
   privateArrDestinationInput,
@@ -2656,15 +2657,26 @@ export function createLocalWebLoginRoutes(
           if ((await drafts.list(session.userId)) === null)
             return reply(response, 403);
           const projected =
-            selection?.seasonChoice !== undefined &&
+            selection !== null &&
             result.state === "available" &&
             "seasonCoverage" in result
               ? {
                   ...result,
-                  seasonPreview: previewPrivateSonarrSeasons(
-                    result.seasonCoverage,
-                    selection.seasonChoice,
-                  ),
+                  episodes: result.episodes.map((episode) => ({
+                    ...episode,
+                    availability: classifyPrivateEpisodeAvailability(
+                      episode,
+                      result.observedAt,
+                    ),
+                  })),
+                  ...(selection.seasonChoice === undefined
+                    ? {}
+                    : {
+                        seasonPreview: previewPrivateSonarrSeasons(
+                          result.seasonCoverage,
+                          selection.seasonChoice,
+                        ),
+                      }),
                 }
               : result;
           return reply(response, 200, undefined, projected);

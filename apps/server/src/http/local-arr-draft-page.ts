@@ -2968,7 +2968,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     button.disabled = true;
     status.textContent = "Lecture expirée. Relis la source pour consulter les épisodes.";
   }
-  function show(episodes, seasonCoverage) {
+  function show(episodes, seasonCoverage, observedAt) {
     if (!episodes.length) {
       status.textContent = "Sonarr ne signale aucun épisode pour cette série.";
       return;
@@ -2982,6 +2982,17 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     const label = document.createElement("label");
     const selector = document.createElement("select");
     label.append("Saison à consulter ", selector);
+    const availabilityLabel = document.createElement("label");
+    const availability = document.createElement("select");
+    availabilityLabel.append("Disponibilité des épisodes ", availability);
+    for (const [value, label] of [
+      ["", "Tous les épisodes"],
+      ["noFileAired", "Date passée, sans fichier signalé"],
+      ["noFileFuture", "À venir, sans fichier signalé"],
+      ["noFileDateUnknown", "Sans fichier signalé, diffusion inconnue"],
+      ["unknown", "État du fichier inconnu"],
+      ["reported", "Fichier signalé"],
+    ]) availability.add(new Option(label, value));
     for (const season of seasons.keys()) {
       selector.add(new Option(season === 0 ? "Épisodes spéciaux" : "Saison " + season, String(season)));
     }
@@ -3105,14 +3116,19 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
     const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" });
     let page = 0;
     function render() {
-      const rows = seasons.get(Number(selector.value)) || [];
+      const seasonRows = seasons.get(Number(selector.value)) || [];
+      const rows = availability.value === "" ? seasonRows : seasonRows.filter(
+        (episode) => episode.availability === availability.value
+      );
       const start = page * pageSize;
       const end = Math.min(rows.length, start + pageSize);
       const reported = rows.filter(({ hasFile }) => hasFile === true).length;
       const unknown = rows.filter(({ hasFile }) => hasFile === null).length;
-      overview.textContent = "Épisodes " + (start + 1) + " à " + end + " sur " + rows.length +
-        " · Fichier signalé : " + reported + " · Aucun fichier signalé : " + (rows.length - reported - unknown) +
-        " · Information fichier inconnue : " + unknown + ".";
+      overview.textContent = rows.length === 0
+        ? "Aucun épisode ne correspond à ce filtre dans cette saison."
+        : "Épisodes " + (start + 1) + " à " + end + " sur " + rows.length +
+          " · Fichier signalé : " + reported + " · Aucun fichier signalé : " + (rows.length - reported - unknown) +
+          " · Information fichier inconnue : " + unknown + ".";
       list.replaceChildren();
       for (const episode of rows.slice(start, end)) {
         const item = document.createElement("li");
@@ -3121,7 +3137,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
         const detail = document.createElement("small");
         const airAt = Date.parse(episode.airDateUtc || "");
         const airing = Number.isFinite(airAt)
-          ? (airAt > Date.now() ? "Diffusion prévue le " : "Diffusion indiquée le ") + dateFormat.format(airAt) + " (UTC)"
+          ? (airAt > observedAt ? "Diffusion prévue le " : "Diffusion indiquée le ") + dateFormat.format(airAt) + " (UTC)"
           : episode.airDate ? "Date annoncée : " + episode.airDate + " · Heure inconnue" : "Date de diffusion inconnue";
         detail.textContent = [
           airing,
@@ -3145,11 +3161,13 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
       previous.disabled = page === 0;
       next.disabled = end >= rows.length;
     }
-    selector.addEventListener("change", () => { page = 0; render(); });
+    for (const field of [selector, availability]) {
+      field.addEventListener("change", () => { page = 0; render(); });
+    }
     previous.addEventListener("click", () => { if (!previous.disabled) { page--; render(); } });
     next.addEventListener("click", () => { if (!next.disabled) { page++; render(); } });
     status.textContent = "Épisodes lus sur cette source, sans vérification des fichiers sur disque.";
-    content.replaceChildren(coverage, preview, label, overview, list, nav);
+    content.replaceChildren(coverage, preview, label, availabilityLabel, overview, list, nav);
     render();
   }
   async function read(choice, previewOutput) {
@@ -3192,7 +3210,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
       }
       if (result?.state === "available" && Array.isArray(result.episodes) &&
           result.episodes.length <= 1500) {
-        show(result.episodes, result.seasonCoverage);
+        show(result.episodes, result.seasonCoverage, result.observedAt);
         return;
       }
       if (result?.state === "selection-invalid" || result?.state === "draft-changed" || result?.state === "not-approved") return expire();

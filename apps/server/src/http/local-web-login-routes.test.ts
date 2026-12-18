@@ -1229,7 +1229,12 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     await new Promise<void>((resolve) => {
       unblockEpisodes = resolve;
     });
-    return { state: "available" as const, episodes: [], seasonCoverage: [] };
+    return {
+      state: "available" as const,
+      episodes: [],
+      seasonCoverage: [],
+      observedAt: 0,
+    };
   });
   const approvalCheck = vi.fn(async () => ({
     state: "approval-matched" as const,
@@ -1434,6 +1439,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       state: "available",
       episodes: [],
       seasonCoverage: [],
+      observedAt: 0,
     });
     const revoking = episodeRead(episodeInput, authorized);
     await vi.waitFor(() => expect(episodes).toHaveBeenCalledTimes(2));

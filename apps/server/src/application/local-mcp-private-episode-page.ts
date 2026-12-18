@@ -5,6 +5,8 @@ import {
 } from "./private-sonarr-season-preview.js";
 import { z } from "zod";
 import {
+  classifyPrivateEpisodeAvailability,
+  privateEpisodeAvailability,
   privateSonarrSeasonCoverage,
   type PrivateSonarrSeasonCoverage,
 } from "./private-sonarr-season-coverage.js";
@@ -22,6 +24,7 @@ export const privateEpisodePageInput = z.strictObject({
   episodeRef: privateEpisodeRef,
   includeFileDetails: z.boolean().optional(),
   seasonChoice: privateSonarrSeasonChoice.optional(),
+  availability: privateEpisodeAvailability.optional(),
   season: z.int().min(0).max(2147483647).optional(),
   page: z
     .int()
@@ -68,14 +71,18 @@ export function projectPrivateEpisodePage(
   episodes: NonNullable<ReturnType<typeof projectPrivateSonarrEpisodes>>,
   input: z.infer<typeof privateEpisodePageInput>,
   seasonCoverage: readonly PrivateSonarrSeasonCoverage[],
+  observedAt: number,
 ): z.infer<typeof privateEpisodePageOutput> {
   const seasons = [
     ...new Set(episodes.map(({ seasonNumber }) => seasonNumber)),
   ];
-  const matches =
-    input.season === undefined
-      ? episodes
-      : episodes.filter(({ seasonNumber }) => seasonNumber === input.season);
+  const matches = episodes.filter(
+    (episode) =>
+      (input.season === undefined || episode.seasonNumber === input.season) &&
+      (input.availability === undefined ||
+        classifyPrivateEpisodeAvailability(episode, observedAt) ===
+          input.availability),
+  );
   const offset = (input.page - 1) * pageSize;
   return {
     state: "observed",
