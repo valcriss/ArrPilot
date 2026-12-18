@@ -7,10 +7,13 @@ d’image, créer de tag ou démarrer une installation utilisateur.
 
 ## Vérifier les deux plateformes
 
-1. Sur GitHub Actions, relève la révision complète et l’identifiant du run
-   de CI. Vérifie que le run et les deux jobs **Local Docker smoke** sont
-   réussis. Les deux jobs reconstruisent depuis la même révision, mais
-   chacun teste sa propre paire d’images natives et son propre volume vierge.
+1. Sur GitHub Actions, relève la révision complète réellement checkoutée
+   et l’identifiant du run de CI. Dans un run de PR, c’est le commit
+   d’intégration de GitHub (base + PR), pas le SHA de la branche PR indiqué
+   par les métadonnées des artefacts. Vérifie ce SHA dans le log du checkout
+   et, au besoin, les deux parents et l’arbre. Vérifie que le run et les deux
+   jobs **Local Docker smoke** sont réussis. Les deux jobs testent la même
+   révision, chacun avec sa paire d’images natives et son volume vierge.
 2. Télécharge les deux petits artefacts `arrpilot-private-candidate-amd64-N`
    et `arrpilot-private-candidate-arm64-N` depuis **ce run exact**. Utilise
    le dernier essai réussi de chaque job. Une relance ciblée peut donner des
@@ -31,6 +34,28 @@ pas signé. Le vérificateur n’appelle aucun service et ne vérifie pas les
 conclusions GitHub à ta place. Un ID d’image Docker local n’est pas le digest
 d’un manifeste OCI publié. Le résultat garde toujours `releaseReady: false`.
 
+## Vérifier les références OCI d’un candidat hors ligne
+
+Une fois les mêmes images candidates assemblées par un producteur de
+confiance, compare la disposition OCI locale exacte aux reçus ci-dessus.
+Prends le digest attendu de l’index auprès du producteur, séparément des
+fichiers à vérifier. Le répertoire est une disposition OCI existante,
+pas un registre ni un fichier `docker save`.
+
+```sh
+python3 tests/docker/private-candidate-evidence.py verify-oci   '<révision réellement checkoutée>' '<identifiant numérique du run>'   amd64/arrpilot-private-candidate.json arm64/arrpilot-private-candidate.json   candidat-oci 'sha256:<empreinte attendue de index.json>'
+```
+
+Le contrôle lit l’index, les deux manifestes et leurs configurations par
+digest et taille. Il refuse un index incomplet, une source externe ou une
+configuration différente de celle du serveur effectivement testé. Le
+candidat attendu contient deux manifestes runtime, Linux AMD64 et ARM64
+(ARM64 peut déclarer `v8`). L’initialiseur du kit et les attestations sont
+en dehors de cet index de recette. Le contrôle lie les descripteurs des
+couches à des manifestes vérifiés, mais ne lit ni ne décompresse le contenu
+des couches : il ne prouve pas qu’elles sont présentes ou saines, ni que
+l’image est disponible dans un registre. Le résultat ne permet pas de publier.
+
 ## Ce qu’il reste à valider
 
 - Compose de production et digests OCI du candidat exact, avec preuve que les
@@ -50,5 +75,10 @@ attempt for each platform. Run the above command with the exact revision and
 run ID. Receipts record local image IDs, transfer hashes and run metadata,
 not images, secrets, OCI manifest digests or an approval to release.
 The comparator runs offline and does not independently verify the GitHub
-job conclusions. Production Compose, registry and rollback, Docker Desktop,
-and real client acceptance are separate checks. No image or tag is published.
+job conclusions. For a PR run, compare the CI integration commit recorded
+in checkout logs, not the branch head shown on artifact metadata.
+`verify-oci` checks the supplied local index digest, both manifests and
+their runtime configs against the tested image IDs. It validates metadata,
+not layer content or availability. Production Compose, registry and rollback,
+Docker Desktop, and real client acceptance are separate checks. No image
+or tag is published.

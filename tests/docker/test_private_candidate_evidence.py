@@ -79,3 +79,104 @@ class PrivateCandidateEvidenceTests(unittest.TestCase):
             self.assertEqual(json.loads(result.read_text(encoding="utf-8")), self.amd)
             self.assertEqual(subprocess.run(argv, capture_output=True).returncode, 2)
             self.assertEqual(json.loads(result.read_text(encoding="utf-8")), self.amd)
+
+
+class OciCandidateEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.blob_dir = self.root / "blobs" / "sha256"
+        self.blob_dir.mkdir(parents=True)
+        (self.root / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}', encoding="utf-8")
+        self.amd, a = self.fixture("amd64", "a", "b", "c")
+        self.arm, b = self.fixture("arm64", "d", "e", "0")
+        self.index = {"schemaVersion": 2, "mediaType": EVIDENCE.OCI_INDEX,
+                      "manifests": [b, a]}
+
+    def blob(self, content, media):
+        raw = json.dumps(content, sort_keys=True).encode()
+        digest = EVIDENCE.content_digest(raw)
+        (self.blob_dir / digest[7:]).write_bytes(raw)
+        return {"mediaType": media, "digest": digest, "size": len(raw)}
+
+    def fixture(self, arch, role, init, archive, revision=REV):
+        desc = self.blob({
+            "architecture": arch, "os": "linux",
+            "rootfs": {"type": "layers", "diff_ids": ["sha256:" + role * 64]},
+            "config": {"Labels": {"org.opencontainers.image.revision": revision}},
+        }, EVIDENCE.OCI_CONFIG)
+        entry = self.blob({
+            "schemaVersion": 2, "mediaType": EVIDENCE.OCI_MANIFEST, "config": desc,
+            "layers": [{"size": 20, "digest": "sha256:" + init * 64,
+                        "mediaType": EVIDENCE.OCI_LAYERS[1]}],
+        }, EVIDENCE.OCI_MANIFEST)
+        platform = {"os": "linux", "architecture": arch}
+        if arch == "arm64":
+            platform["variant"] = "v8"
+        return dict(evidence(arch, role, init, archive), serverId=desc["digest"]), dict(
+            entry, platform=platform)
+
+    def write_index(self):
+        raw = json.dumps(self.index).encode()
+        (self.root / "index.json").write_bytes(raw)
+        return EVIDENCE.content_digest(raw)
+
+    def verify(self, expected=None, arm=None):
+        actual = self.write_index()
+        return EVIDENCE.verify_oci(REV, "123", self.amd, arm or self.arm,
+                                   self.root, expected or actual)
+
+    def test_retains_exact_runtime_manifest_and_config_for_each_native_platform(self):
+        result = self.verify()
+        self.assertEqual(result["status"], "matching-native-runtime-oci-descriptors")
+        self.assertFalse(result["releaseReady"])
+        self.assertEqual(result["platforms"], [
+            {"platform": "linux/amd64", "manifestDigest": self.index["manifests"][1]["digest"],
+             "testedConfigDigest": self.amd["serverId"]},
+            {"platform": "linux/arm64", "manifestDigest": self.index["manifests"][0]["digest"],
+             "testedConfigDigest": self.arm["serverId"]},
+        ])
+
+    def test_declines_wrong_index_or_corrupt_manifest(self):
+        with self.assertRaisesRegex(ValueError, "index digest"):
+            self.verify("sha256:" + "0" * 64)
+        digest = self.index["manifests"][0]["digest"]
+        (self.blob_dir / digest[7:]).write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "digest or length"):
+            self.verify()
+
+    def test_declines_duplicate_and_unapproved_platforms(self):
+        original = self.index["manifests"]
+        for invalid in ([original[0], original[0]], [original[0]],
+                        [dict(original[0], platform={"os": "linux", "architecture": "s390x"}),
+                         original[1]], [dict(original[0], urls=["https://fixture.invalid"]),
+                                        original[1]]):
+            self.index["manifests"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.verify()
+
+    def test_rebuild_even_with_same_platform_is_not_the_tested_config(self):
+        alternate, desc = self.fixture("arm64", "8", "e", "0", "2" * 40)
+        self.index["manifests"][0] = desc
+        with self.assertRaisesRegex(ValueError, "was not the tested image"):
+            self.verify()
+        with self.assertRaisesRegex(ValueError, "metadata does not match"):
+            self.verify(arm=alternate)
+
+    def test_refuses_symlinked_config_blob(self):
+        config = self.blob_dir / self.arm["serverId"][7:]
+        target = self.root / "other.json"
+        config.rename(target)
+        config.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "regular local metadata"):
+            self.verify()
+
+    def test_cli_verifies_local_layout_without_promoting_candidate(self):
+        digest = self.write_index()
+        first, second = self.root / "a.json", self.root / "b.json"
+        first.write_text(json.dumps(self.amd), encoding="utf-8")
+        second.write_text(json.dumps(self.arm), encoding="utf-8")
+        proc = subprocess.run([sys.executable, SCRIPT, "verify-oci", REV, "123",
+                               first, second, self.root, digest], capture_output=True, check=True)
+        self.assertFalse(json.loads(proc.stdout)["releaseReady"])
