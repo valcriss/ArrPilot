@@ -309,6 +309,21 @@ def read_agenda(port, token, sonarr, radarr, window, page):
             "totalMatches": total, "rows": safe_rows}
 
 
+def review_summary(result, agenda):
+    # Project only validated counters and fixed statuses. A summary is not a
+    # filtered copy of the server payload and never includes a query or title.
+    summary = {
+        "mode": "agenda" if agenda else "catalogue",
+        "state": result["state"] if agenda else "observed",
+        "page": result["page"],
+        "rowCount": len(result["rows"]),
+        "hasNextPage": result["nextPage"] is not None,
+    }
+    if agenda:
+        summary["sources"] = {name: result["sources"][name] for name in ("sonarr", "radarr")}
+    return summary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--issuer", required=True)
@@ -323,6 +338,8 @@ def main():
     parser.add_argument("--to", dest="end")
     parser.add_argument("--page", type=int, default=1)
     parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
+    parser.add_argument("--summary", action="store_true",
+                        help="Afficher uniquement l’état de lecture et les compteurs, sans titres.")
     args = parser.parse_args()
     try:
         issuer_port = loopback_port(args.issuer, "")
@@ -354,7 +371,8 @@ def main():
         result = (read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
                               window, args.page) if args.agenda else
                   read_page(resource_port, token, args.source, args.page, title))
-        print(json.dumps(result, indent=2, ensure_ascii=True))
+        print(json.dumps(review_summary(result, args.agenda) if args.summary else result,
+                         indent=2, ensure_ascii=True))
         return 0
     except Refused as exc:
         print(str(exc), file=sys.stderr)

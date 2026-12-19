@@ -21,6 +21,10 @@ Desktop Windows/macOS et les démons distants ne sont pas validés.
   catalogue natif avec un consentement distinct et ne lit pas une source
   non sélectionnée. Cela ne valide ni ChatGPT ni Claude, ni une configuration
   distante.
+- **HTTPS dans l’image finale** : une recette CI distincte et isolée
+  vérifie la connexion Web, le consentement, la lecture par le SDK MCP
+  via HTTPS et la révocation sur AMD64 et ARM64. Ce n’est ni le mode
+  de lancement du kit ci-dessous ni une validation d’un client externe.
 - **Windows/macOS** : l’installation et la lecture avec Docker Desktop
   ne sont pas validées. Une réussite Linux ne vaut pas validation du
   réseau hôte, des montages ou de l’UID conteneur sur Desktop.
@@ -447,6 +451,30 @@ téléchargement. Le jeton expire sans renouvellement automatique.
 Déconnecte le Web pour révoquer la session, ou arrête la commande avec
 Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
 
+### Faire le bilan de la première lecture
+
+1. Dans le Web, vérifie que Sonarr et Radarr sont tous les deux indiqués
+   comme lus. Un catalogue vide peut réussir ; une source indisponible
+   ne valide pas cette étape.
+2. Relance le client Python avec `--summary`, une fois pour chaque
+   source, en ne consentant qu’à celle demandée. Le JSON affiche
+   `state: observed`, le nombre de lignes de la page (`rowCount`)
+   et l’existence d’une page suivante (`hasNextPage`). Une page vide
+   retourne zéro ; un accès refusé ou indisponible ne produit aucun
+   JSON de réussite.
+3. Pour vérifier le périmètre, recommence en demandant une source et en
+   n’autorisant que l’autre : la lecture doit être refusée. N’accorde
+   pas les deux droits si tu veux vérifier ce cas.
+4. Si tu fais un retour, indique l’architecture, l’étape, et seulement
+   le JSON de synthèse ou le message d’erreur utile. Ne partage pas le
+   reste du terminal : il affiche notamment le lien de consentement.
+   Ne joins ni clés, ni fichiers d’approbation, ni détails du catalogue.
+
+`--summary` s’applique aussi à l’agenda. Il conserve son état et celui
+des deux sources, sans titres, dates, identifiants ni termes recherchés.
+Il ne change ni le consentement ni la requête exécutée. Sans cette option,
+le client affiche les résultats habituels.
+
 ### Lire une page de l’agenda via le client MCP
 
 Avec les deux brouillons et les mêmes ports locaux, lance le client en
@@ -485,6 +513,11 @@ Le fichier enregistré sur ton appareil reste privé et n’est pas effacé
 automatiquement par ArrPilot.
 
 ## English summary
+
+The optional `--summary` flag prints only page counters and fixed
+read statuses, not catalogue rows or query terms. Share the JSON only,
+not the terminal's consent link. The isolated final-image HTTPS test
+does not validate Docker Desktop or a remote client.
 
 For a cross-host transfer, verify the ZIP and image manifest using trusted
 SHA-256 values communicated separately, preflight the local Linux engine,
