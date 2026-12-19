@@ -1831,6 +1831,7 @@ async function verifySqliteProxyLogin(
         resolveSession: (token) =>
           resolveWebSession(token, lease.readWebSession),
         readLibrary: catalogue.library,
+        page: await loadLocalWebPreviewBundle(),
       },
     });
     await app.listen({ host, port: 0 });
@@ -1842,6 +1843,12 @@ async function verifySqliteProxyLogin(
     ).step;
     const credentials = { email, password };
     assert.equal((await send(sessionPath)).statusCode, 401);
+    const landing = await send("/");
+    assert.equal(landing.statusCode, 303);
+    assert.equal(landing.headers.location, "/login");
+    const loginPage = await send("/login");
+    assert.equal(loginPage.statusCode, 200);
+    assert.ok(loginPage.body.includes('"/api/v1/session/"'));
     assert.equal((await send(kitCataloguePath)).statusCode, 401);
     assert.deepEqual(catalogue.sonarr.requests, []);
     assert.deepEqual(catalogue.radarr.requests, []);
@@ -1872,6 +1879,7 @@ async function verifySqliteProxyLogin(
     );
     assert.deepEqual(catalogue.sonarr.requests, []);
     assert.deepEqual(catalogue.radarr.requests, []);
+    assert.equal((await send("/", { cookie: pending })).statusCode, 303);
     assert.equal(sessions(), before);
     const accepted = await send(sessionPath + "/totp", {
       cookie: pending,
@@ -1889,6 +1897,22 @@ async function verifySqliteProxyLogin(
     const protectedRead = await send(sessionPath, { cookie });
     assert.equal(protectedRead.statusCode, 204);
     assert.equal(protectedRead.headers["cache-control"], "no-store");
+    const page = await send("/", { cookie });
+    assert.equal(page.statusCode, 200);
+    assert.equal(page.headers["cache-control"], "no-store");
+    assert.ok(page.body.includes("data-proxy-library-preview"));
+    const assets = [
+      ...page.body.matchAll(
+        /(?:src|href)="(\/assets\/[a-zA-Z0-9_-]+\.(?:js|css))"/gu,
+      ),
+    ];
+    assert.ok(assets.some((entry) => entry[1].endsWith(".js")));
+    assert.ok(assets.some((entry) => entry[1].endsWith(".css")));
+    for (const [, path] of assets) {
+      const asset = await send(path);
+      assert.equal(asset.statusCode, 200);
+      assert.ok(asset.body.length > 0);
+    }
     async function readCatalogue(expected) {
       const result = await send(kitCataloguePath, { cookie });
       assert.equal(result.statusCode, 200);

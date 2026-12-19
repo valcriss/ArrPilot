@@ -143,7 +143,23 @@ test(
       const origin = "https://" + hostname + ":" + port;
       app = buildApp({
         trustedProxyTransport: { origin, proxyAddresses: ["127.0.0.1"] },
-        proxyBrowserSession: { login, resolveSession, readLibrary },
+        proxyBrowserSession: {
+          login,
+          resolveSession,
+          readLibrary,
+          page: {
+            html: '<div id="root" data-packaged-preview></div>',
+            assets: new Map([
+              [
+                "/assets/fake.js",
+                {
+                  contentType: "text/javascript; charset=utf-8",
+                  body: Buffer.from("/* fixture asset */"),
+                },
+              ],
+            ]),
+          },
+        },
       });
       await app.listen({ host: "127.0.0.1", port: 0 });
       backend = app.server.address() as AddressInfo;
@@ -152,12 +168,16 @@ test(
         status: number | undefined;
         cookies: string[];
         cache?: string | undefined;
+        location?: string | undefined;
+        policy?: string | undefined;
+        body: string;
       };
       function send(
         path: string,
         value?: object,
         cookie?: string,
         from = origin,
+        pagePath?: string,
       ): Promise<Result> {
         const body = value === undefined ? undefined : JSON.stringify(value);
         const headers = {
@@ -180,16 +200,28 @@ test(
               servername: hostname,
               ca: cert,
               method: body === undefined ? "GET" : "POST",
-              path: path === demoLibraryPath ? path : "/api/v1/session" + path,
+              path:
+                pagePath ??
+                (path === demoLibraryPath ? path : "/api/v1/session" + path),
               headers,
             },
             (res) => {
-              res.resume();
+              let body = "";
+              res.setEncoding("utf8");
+              res.on("data", (chunk: string) => {
+                body += chunk;
+              });
               res.once("end", () =>
                 resolve({
                   status: res.statusCode,
                   cookies: res.headers["set-cookie"] ?? [],
                   cache: res.headers["cache-control"],
+                  location: res.headers.location,
+                  policy:
+                    typeof res.headers["content-security-policy"] === "string"
+                      ? res.headers["content-security-policy"]
+                      : undefined,
+                  body,
                 }),
               );
               res.once("error", reject);
@@ -207,6 +239,23 @@ test(
         password: "A fictitious passphrase",
       };
       expect((await send("")).status).toBe(401);
+      const navigate = (path: string, session?: string) =>
+        send("", undefined, session, origin, path);
+      expect(await navigate("/")).toMatchObject({
+        status: 303,
+        location: "/login",
+        cache: "no-store",
+      });
+      const loginPage = await navigate("/login");
+      expect(loginPage).toMatchObject({ status: 200, cache: "no-store" });
+      expect(loginPage.policy).toContain("script-src 'sha256-");
+      expect(loginPage.body).toContain('"/api/v1/session/"');
+      expect(loginPage.body).not.toContain("#oauth-consent");
+      expect(await navigate("/assets/fake.js")).toMatchObject({
+        status: 200,
+        body: "/* fixture asset */",
+      });
+      expect((await navigate("/assets/missing.js")).status).toBe(404);
       expect((await send(demoLibraryPath)).status).toBe(401);
       expect(
         (
@@ -231,6 +280,7 @@ test(
         401,
       );
       expect(readLibrary).not.toHaveBeenCalled();
+      expect((await navigate("/", pending)).status).toBe(303);
       expect((await send("/totp", { code: "111111" }, pending)).status).toBe(
         401,
       );
@@ -246,6 +296,11 @@ test(
       const session = signedIn.cookies[1]!.split(";")[0]!;
       expect((await send("", undefined, session)).status).toBe(204);
       expect(resolveSession).toHaveBeenCalledExactlyOnceWith(fixtureSession);
+      expect(await navigate("/", session)).toMatchObject({
+        status: 200,
+        cache: "no-store",
+        body: '<div id="root" data-proxy-library-preview></div>',
+      });
       expect((await send(demoLibraryPath, undefined, session)).status).toBe(
         200,
       );

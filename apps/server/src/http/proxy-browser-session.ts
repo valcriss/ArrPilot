@@ -1,6 +1,9 @@
 import { demoLibraryPath, type DemoLibraryResult } from "@arrpilot/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { Buffer } from "node:buffer";
+import type { loadLocalWebPreviewBundle } from "../infrastructure/local-web-preview-bundle.js";
+import { proxyWebLoginPage } from "./local-web-login-page.js";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
 import { createWebAuthCookies } from "./web-auth-cookies.js";
 import { createTrustedProxyWebAuthOriginPolicy } from "./web-auth-origin.js";
@@ -13,6 +16,7 @@ export type ProxyBrowserSession = Readonly<{
   resolveSession: (token: string) => Promise<{ userId: string } | null>;
   /** Private rehearsal only; the reader determines fresh scope for the verified actor. */
   readLibrary?: (actor: string) => Promise<DemoLibraryResult | null>;
+  page?: Awaited<ReturnType<typeof loadLocalWebPreviewBundle>>;
 }>;
 
 const passwordInput = z.strictObject({
@@ -23,13 +27,26 @@ const totpInput = z.strictObject({ code: z.string().regex(/^[0-9]{6}$/u) });
 const cookies = createWebAuthCookies();
 
 const privateReply = (reply: FastifyReply) =>
-  reply.header("Cache-Control", "no-store");
+  reply
+    .header("Cache-Control", "no-store")
+    .header("Referrer-Policy", "no-referrer")
+    .header("X-Content-Type-Options", "nosniff")
+    .header("Cross-Origin-Resource-Policy", "same-origin");
+
+const bundlePolicy =
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const bundleMarker = "data-packaged-preview";
 
 export function registerProxyBrowserSession(
   app: FastifyInstance,
   options: Parameters<typeof createTrustedProxyWebAuthOriginPolicy>[0],
-  { login, resolveSession, readLibrary }: ProxyBrowserSession,
+  { login, resolveSession, readLibrary, page }: ProxyBrowserSession,
 ) {
+  const markers = page?.html.split(bundleMarker).length;
+  if (page && (!readLibrary || markers !== 2))
+    throw new Error(
+      "The proxy page requires a packaged bundle and read-only catalogue.",
+    );
   const admitsMutation = createTrustedProxyWebAuthOriginPolicy(options);
   const clients = new WeakMap<FastifyRequest, string>();
   const mutation = {
@@ -94,6 +111,31 @@ export function registerProxyBrowserSession(
     const token = cookies.read("session", request.raw.rawHeaders);
     return token === null ? null : resolveSession(token);
   };
+  if (page) {
+    const html = page.html.replace(bundleMarker, "data-proxy-library-preview");
+    app.get("/login", async (_request, reply) =>
+      privateReply(reply)
+        .header("Content-Security-Policy", proxyWebLoginPage.policy)
+        .type("text/html; charset=utf-8")
+        .send(proxyWebLoginPage.html),
+    );
+    app.get("/", async (request, reply) => {
+      privateReply(reply).header("Vary", "Cookie");
+      if ((await authenticate(request)) === null)
+        return reply.code(303).header("Location", "/login").send();
+      return reply
+        .header("Content-Security-Policy", bundlePolicy)
+        .type("text/html; charset=utf-8")
+        .send(html);
+    });
+    app.get("/assets/*", async (request, reply) => {
+      const asset = page.assets.get(request.raw.url ?? "");
+      if (asset === undefined) return privateReply(reply).code(404).send();
+      return privateReply(reply)
+        .type(asset.contentType)
+        .send(Buffer.from(asset.body));
+    });
+  }
   app.get("/api/v1/session", async (request, reply) => {
     const session = await authenticate(request);
     return privateReply(reply)
