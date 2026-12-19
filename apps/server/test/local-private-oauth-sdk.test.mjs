@@ -542,10 +542,11 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       assert.ok(packaged.rows.length > 0);
       assert.ok(s.countReads().received > initialSonarrReads);
       assert.equal(r.countReads().received, initialRadarrReads);
-      const refusedByClient = await bundledClient(radarr, {
-        kind: "approve",
-        sources: [sonarr],
-      });
+      const refusedByClient = await bundledClient(
+        radarr,
+        { kind: "approve", sources: [sonarr] },
+        ["--year", "2025", "--summary", "--expect-kind", "radarr"],
+      );
       assert.match(refusedByClient, /catalogue n.est pas accessible/u);
       assert.equal(r.countReads().received, initialRadarrReads);
       const deniedByUser = await bundledClient(radarr, { kind: "deny" });
@@ -570,6 +571,32 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         rowCount: 1,
         hasNextPage: false,
         sourceKind: "radarr",
+      });
+      const filtered = await bundledClient(
+        radarr,
+        { kind: "approve", sources: [radarr] },
+        [
+          "--summary",
+          "--expect-kind",
+          "radarr",
+          "--year",
+          "2025",
+          "--monitoring",
+          "monitored",
+          "--file-state",
+          "none",
+        ],
+      );
+      assert.deepEqual(filtered, { ...summary, totalMatches: 1 });
+      const unknownFile = await bundledClient(
+        radarr,
+        { kind: "approve", sources: [radarr] },
+        ["--summary", "--expect-kind", "radarr", "--file-state", "unknown"],
+      );
+      assert.deepEqual(unknownFile, {
+        ...summary,
+        rowCount: 0,
+        totalMatches: 0,
       });
       const wrongKind = await bundledClient(
         radarr,

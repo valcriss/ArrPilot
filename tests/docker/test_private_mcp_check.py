@@ -153,6 +153,32 @@ class PrivateMcpCheck(unittest.TestCase):
                 read(malformed)
 
 
+    def test_catalogue_facets_validate_rows_and_return_a_redacted_total(self):
+        facets = {"year": 2025, "monitoring": "unmonitored", "fileState": "unknown"}
+        row = {"title": "Never echo", "year": 2025, "monitored": False, "files": "unknown"}
+        page = {"state": "observed", "kind": "sonarr", "page": 1, "nextPage": None,
+                "totalMatches": 1, "rows": [row]}
+        def read(result):
+            with patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": result}]) as rpc:
+                value = CLIENT.read_page(48900, "token", "draft", 1, expected_kind="sonarr",
+                                         filters=facets)
+                self.assertEqual(rpc.call_args.args[3]["arguments"],
+                                 dict(facets, page=1, source="draft"))
+                return value
+        summary = CLIENT.review_summary(read(page), False, "sonarr")
+        self.assertEqual(summary["totalMatches"], 1)
+        self.assertNotIn("rows", summary)
+        self.assertNotIn("year", summary)
+        self.assertEqual(read(dict(page, totalMatches=0, rows=[]))["totalMatches"], 0)
+        for bad in (dict(page, totalMatches=2), dict(page, page=True),
+                    dict(page, rows=[dict(row, year=2024)]),
+                    dict(page, rows=[dict(row, files="none")]),
+                    dict(page, rows=[dict(row, monitored=True)])):
+            with self.subTest(bad=bad), self.assertRaises(CLIENT.Refused):
+                read(bad)
+
+
     def test_radarr_release_window_validates_dates_and_type(self):
         window = CLIENT.movie_release_window("2025-03-01", "2025-03-01", "digital")
         self.assertEqual(window, {"from": "2025-03-01", "to": "2025-03-01", "kind": "digitalOn"})

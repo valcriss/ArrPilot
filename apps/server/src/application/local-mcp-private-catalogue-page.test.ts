@@ -77,6 +77,68 @@ test("distinguishes an empty observation from unknown file evidence for a series
   });
 });
 
+test("combines catalogue facets before pagination without equating unknown files to missing files", () => {
+  const film = { title: "L’Île", year: 2026, monitored: false };
+  const catalogue = {
+    kind: "sonarr" as const,
+    library: {
+      series: [
+        ...Array.from({ length: 22 }, (_, i) => ({ ...film, id: i + 1 })),
+        { ...film, id: 25, reportedEpisodeFiles: 0 },
+        { ...film, id: 26, monitored: true },
+        { ...film, id: 27, year: 2025 },
+        { ...film, id: 28, title: "Autre" },
+      ],
+    },
+  };
+  const input = {
+    source,
+    title: "ILE",
+    year: 2026,
+    monitoring: "unmonitored",
+    fileState: "unknown",
+  } as const;
+  const first = projectPrivateCataloguePage(
+    catalogue,
+    privateCataloguePageInput.parse(input),
+  );
+  expect(first).toMatchObject({ totalMatches: 22, nextPage: 2 });
+  if (first.state !== "observed") throw new Error("Missing observation");
+  expect(first.rows).toHaveLength(20);
+  expect(first.rows.every((row) => row.files === "unknown")).toBe(true);
+  expect(
+    projectPrivateCataloguePage(
+      catalogue,
+      privateCataloguePageInput.parse({
+        ...input,
+        page: 2,
+      }),
+    ),
+  ).toMatchObject({
+    totalMatches: 22,
+    nextPage: null,
+    rows: [{ files: "unknown" }, { files: "unknown" }],
+  });
+  expect(
+    projectPrivateCataloguePage(
+      catalogue,
+      privateCataloguePageInput.parse({
+        ...input,
+        fileState: "none",
+      }),
+    ),
+  ).toMatchObject({ totalMatches: 1, rows: [{ files: "none" }] });
+  for (const bad of [
+    { year: 0 },
+    { year: "2026" },
+    { monitoring: "unknown" },
+    { fileState: "downloaded" },
+  ])
+    expect(
+      privateCataloguePageInput.safeParse({ ...input, ...bad }).success,
+    ).toBe(false);
+});
+
 test("filters by exact provider identity without exposing it in rows", () => {
   const film = { title: "L’Île", year: 2026, monitored: true, hasFile: true };
   const catalogue = {

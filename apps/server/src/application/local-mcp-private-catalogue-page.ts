@@ -21,6 +21,9 @@ export const privateCataloguePageInput = z.strictObject({
     .max(100)
     .refine((value) => parsePrivateCatalogueIdentity(value).type !== "invalid")
     .optional(),
+  year: z.int().min(1).max(9999).optional(),
+  monitoring: z.literal(["monitored", "unmonitored"]).optional(),
+  fileState: z.literal(["reported", "none", "unknown"]).optional(),
   includeEpisodeRefs: z.boolean().optional(),
   includeReleaseDates: z.boolean().optional(),
   releaseWindow: privateMovieReleaseWindow.optional(),
@@ -118,7 +121,14 @@ export function projectPrivateCataloguePage(
           : query.type === "identity" &&
             query.kind === catalogue.kind &&
             row.canonicalId === query.id;
-      if (!matchesTitle) return [];
+      if (
+        !matchesTitle ||
+        (input.year !== undefined && row.year !== input.year) ||
+        (input.monitoring !== undefined &&
+          row.monitored !== (input.monitoring === "monitored")) ||
+        (input.fileState !== undefined && row.files !== input.fileState)
+      )
+        return [];
       const match =
         period && catalogue.kind === "radarr"
           ? movieDatesInWindow(row.releaseDates, period)
