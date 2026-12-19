@@ -227,6 +227,21 @@ node -e '
 echo "The native CI receiver loaded the verified private image pair from the transfer directory, with no image references or identities present before import."
 test "$(stat -c '%a' "$scratch/received-kit/.env")" = 600
 python3 "$scratch/received-kit/arrpilot-local.py" --project arrpilot-essai-transfer-check check
+python3 "$scratch/received-kit/arrpilot-local.py" --project arrpilot-essai-transfer-check \
+  status --json > "$scratch/initial-status.json"
+node --input-type=module - "$scratch/initial-status.json" "${platform#linux/}" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const status = JSON.parse(readFileSync(process.argv[2], "utf8"));
+assert.deepEqual(status, {
+  schemaVersion: 1, architecture: process.argv[3], kit: "verified",
+  images: "verified", compose: "verified", volume: "missing", container: "not-running",
+  files: {key: "not-supplied", approvals: "not-supplied", ca: "not-supplied"},
+  next: "initialize-new-trial",
+  notChecked: ["mounts", "account", "second-factor", "approvals-active", "source-read"],
+});
+console.log("Private kit initial status verified without starting services.");
+JS
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
 echo "The isolated receiver prepared the transferred kit environment without copying image tags or starting Docker resources."
