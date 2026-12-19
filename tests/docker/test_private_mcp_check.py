@@ -197,6 +197,30 @@ class PrivateMcpCheck(unittest.TestCase):
                 read(bad)
 
 
+    def test_catalogue_file_counts_cover_other_pages_and_reject_bad_totals(self):
+        row = {"title": "Never echo", "year": 2026, "monitored": True, "files": "reported"}
+        page = {"state": "observed", "kind": "sonarr", "page": 2, "nextPage": None,
+                "totalMatches": 21, "rows": [row],
+                "fileCounts": {"reported": 1, "none": 5, "unknown": 15}}
+        def read(result):
+            with patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": result}]) as rpc:
+                report = CLIENT.review_summary(
+                    CLIENT.read_page(48900, "token", "draft", 2, file_counts=True), False)
+                self.assertEqual(rpc.call_args.args[3]["arguments"],
+                                 {"source": "draft", "page": 2, "includeFileCounts": True})
+                return report
+
+        self.assertEqual(read(page), {"mode": "catalogue", "state": "observed",
+                                      "page": 2, "rowCount": 1, "hasNextPage": False,
+                                      "totalMatches": 21, "fileCounts": page["fileCounts"]})
+        for bad in (None, {"reported": 0, "none": 6, "unknown": 15},
+                    {"reported": False, "none": 6, "unknown": 15},
+                    {"reported": 1, "none": 5, "unknown": 14},
+                    {**page["fileCounts"], "title": "Never echo"}):
+            with self.subTest(bad=bad), self.assertRaises(CLIENT.Refused):
+                read(dict(page, fileCounts=bad))
+
     def test_radarr_release_window_validates_dates_and_type(self):
         window = CLIENT.movie_release_window("2025-03-01", "2025-03-01", "digital")
         self.assertEqual(window, {"from": "2025-03-01", "to": "2025-03-01", "kind": "digitalOn"})

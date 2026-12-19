@@ -28,6 +28,7 @@ export const privateCataloguePageInput = z.strictObject({
   includeReleaseDates: z.boolean().optional(),
   releaseWindow: privateMovieReleaseWindow.optional(),
   includeReleaseCoverage: z.boolean().optional(),
+  includeFileCounts: z.boolean().optional(),
   page: z
     .int()
     .min(1)
@@ -54,6 +55,13 @@ export const privateCataloguePageOutput = z.discriminatedUnion("state", [
     totalMatches: z.int().min(0).max(maxPrivateCatalogueRows),
     nextPage: z.int().positive().nullable(),
     rows: z.array(pageRow).max(pageSize),
+    fileCounts: z
+      .strictObject({
+        reported: z.int().min(0).max(maxPrivateCatalogueRows),
+        none: z.int().min(0).max(maxPrivateCatalogueRows),
+        unknown: z.int().min(0).max(maxPrivateCatalogueRows),
+      })
+      .optional(),
     releaseCoverage: z
       .strictObject({
         considered: z.int().min(0).max(maxPrivateCatalogueRows),
@@ -154,11 +162,16 @@ export function projectPrivateCataloguePage(
           : a.row.year - b.row.year || a.row.id - b.row.id;
     });
   const offset = (input.page - 1) * pageSize;
+  const fileCounts = input.includeFileCounts
+    ? { reported: 0, none: 0, unknown: 0 }
+    : undefined;
+  if (fileCounts) for (const { row } of matches) fileCounts[row.files]++;
   return {
     state: "observed",
     kind: catalogue.kind,
     page: input.page,
     totalMatches: matches.length,
+    ...(fileCounts === undefined ? {} : { fileCounts }),
     ...(coverage === undefined ? {} : { releaseCoverage: coverage }),
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
     rows: matches.slice(offset, offset + pageSize).map(({ row, match }) => {

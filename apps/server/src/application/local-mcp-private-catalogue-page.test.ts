@@ -364,3 +364,43 @@ test("the unavailable result only accepts the private catalogue limit reason", (
     }).success,
   ).toBe(false);
 });
+
+test("counts all observed file states after filtering but before pagination", () => {
+  const catalogue = {
+    kind: "sonarr" as const,
+    library: {
+      series: Array.from({ length: 28 }, (_, index) => ({
+        id: index + 1,
+        title: "Series " + String(index).padStart(2, "0"),
+        monitored: index !== 27,
+        year: 2026,
+        ...(index >= 20 ? { reportedEpisodeFiles: index >= 24 ? 0 : 2 } : {}),
+      })),
+    },
+  };
+  const input = privateCataloguePageInput.parse({
+    source,
+    page: 2,
+    monitoring: "monitored",
+    includeFileCounts: true,
+  });
+  const result = projectPrivateCataloguePage(catalogue, input);
+  expect(privateCataloguePageOutput.parse(result)).toMatchObject({
+    totalMatches: 27,
+    fileCounts: { reported: 4, none: 3, unknown: 20 },
+  });
+  expect(result).toHaveProperty("rows.length", 7);
+  expect(
+    projectPrivateCataloguePage(catalogue, { ...input, fileState: "unknown" }),
+  ).toMatchObject({
+    rows: [],
+    totalMatches: 20,
+    fileCounts: { reported: 0, none: 0, unknown: 20 },
+  });
+  expect(
+    projectPrivateCataloguePage(catalogue, {
+      ...input,
+      includeFileCounts: false,
+    }),
+  ).not.toHaveProperty("fileCounts");
+});
