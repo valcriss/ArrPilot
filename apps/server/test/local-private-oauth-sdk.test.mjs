@@ -577,6 +577,19 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         ["--summary", "--expect-kind", "sonarr"],
       );
       assert.match(wrongKind, /Type de source inattendu/u);
+      const specialSummary = await bundledClient(
+        sonarr,
+        { kind: "approve", sources: [sonarr] },
+        ["--episodes-tvdb", "401", "--season", "0", "--summary"],
+      );
+      assert.deepEqual(specialSummary, {
+        mode: "episodes",
+        state: "observed",
+        page: 1,
+        rowCount: 1,
+        hasNextPage: false,
+        sourceKind: "sonarr",
+      });
       const finalRadarrReads = r.countReads().received;
       assert.ok(finalRadarrReads > initialRadarrReads);
     }

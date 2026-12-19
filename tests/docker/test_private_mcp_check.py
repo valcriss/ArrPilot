@@ -153,6 +153,34 @@ class PrivateMcpCheck(unittest.TestCase):
                 read(malformed)
 
 
+    def test_episode_read_is_bound_to_exact_sonarr_identity(self):
+        ref = "eps_" + "a" * 43
+        selection = {"state": "observed", "kind": "sonarr", "page": 1,
+                     "nextPage": None, "totalMatches": 1, "rows": [{"episodeRef": ref}]}
+        result = {"state": "observed", "page": 1, "season": 0, "totalMatches": 1, "nextPage": None,
+                  "rows": [{"seasonNumber": 0, "episodeNumber": 1, "title": "Bonus",
+                            "hasFile": None, "monitored": False, "path": "/private"}]}
+        with patch.object(CLIENT, "rpc", side_effect=[
+                {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": selection},
+                {"structuredContent": result}]) as rpc:
+            answer = CLIENT.read_episodes(48900, "token", "draft", 401, 0, 1)
+        self.assertEqual(rpc.call_args_list[-2].args[3], {
+            "name": CLIENT.TOOL, "arguments": {
+                "source": "draft", "title": "tvdb:401", "page": 1, "includeEpisodeRefs": True,
+            }})
+        self.assertEqual(rpc.call_args.args[3]["arguments"], {
+            "source": "draft", "episodeRef": ref, "page": 1, "season": 0,
+        })
+        self.assertNotIn("private", json.dumps(answer))
+        self.assertNotIn(ref, json.dumps(answer))
+        for bad in (dict(selection, kind="radarr"), dict(selection, totalMatches=2),
+                    dict(selection, rows=[{"episodeRef": "invalid"}])):
+            with patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": bad}]) as rpc:
+                with self.assertRaises(CLIENT.Refused):
+                    CLIENT.read_episodes(48900, "token", "draft", 401, 0, 1)
+                self.assertEqual(rpc.call_count, 3)
+
     def test_empty_catalogue_still_verifies_expected_source_kind(self):
         for kind, expected, accepted in (
             ("radarr", "radarr", True),
