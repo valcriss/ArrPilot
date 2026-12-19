@@ -250,8 +250,9 @@ class SavedCandidateTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.archive = Path(tmp.name) / "images.tar"
 
-    def fixture(self, zipped=False, wrong_diff=False, wrong_blob=False, repeat=False, second=True):
+    def fixture(self, zipped=False, wrong_diff=False, wrong_blob=False, repeat=False, second=True, arch="amd64", archive_path=None, rootfs_tar=False):
         files = {}
+        archive_path = self.archive if archive_path is None else archive_path
 
         def add(data, media):
             raw = data if isinstance(data, bytes) else json.dumps(data).encode()
@@ -263,7 +264,7 @@ class SavedCandidateTests(unittest.TestCase):
             data = gzip.compress(payload, mtime=0) if zipped else payload
             layer = add(data, EVIDENCE.OCI_LAYERS[1 if zipped else 0])
             config = add({
-                "architecture": "amd64", "os": "linux",
+                "architecture": arch, "os": "linux",
                 "rootfs": {"type": "layers", "diff_ids": [
                     EVIDENCE.content_digest(b"wrong" if wrong_diff and payload.startswith(b"runtime") else payload)]},
                 "config": {"Labels": {"org.opencontainers.image.revision": REV}},
@@ -276,8 +277,16 @@ class SavedCandidateTests(unittest.TestCase):
                 files["blobs/sha256/" + layer["digest"][7:]] = bytes(len(data))
             return manifest, config
 
-        runtime, config = image(b"runtime layer bytes")
-        manifests = [dict(runtime, platform={"os": "linux", "architecture": "amd64"})]
+        payload = b"runtime layer bytes"
+        if rootfs_tar:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as layer:
+                marker = tarfile.TarInfo("usr/share/arrpilot-fixture")
+                marker.size = len(payload)
+                layer.addfile(marker, io.BytesIO(payload))
+            payload = buf.getvalue()
+        runtime, config = image(payload)
+        manifests = [dict(runtime, platform={"os": "linux", "architecture": arch})]
         if second:
             init, _ = image(b"initializer layer bytes")
             manifests.append(init)
@@ -285,7 +294,7 @@ class SavedCandidateTests(unittest.TestCase):
             "schemaVersion": 2, "mediaType": EVIDENCE.OCI_INDEX, "manifests": manifests,
         }).encode()
         files["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
-        with tarfile.open(self.archive, "w") as archive:
+        with tarfile.open(archive_path, "w") as archive:
             for name, raw in files.items():
                 entry = tarfile.TarInfo(name)
                 entry.size = len(raw)
@@ -294,8 +303,9 @@ class SavedCandidateTests(unittest.TestCase):
                 extra = tarfile.TarInfo("index.json")
                 extra.size = len(files["index.json"])
                 archive.addfile(extra, io.BytesIO(files["index.json"]))
-        return dict(evidence("amd64", "a", "b", "c"), serverId=config["digest"],
-                    archiveSha256=EVIDENCE.content_digest(self.archive.read_bytes())[7:])
+        ids = ("a", "b", "c") if arch == "amd64" else ("d", "e", "0")
+        return dict(evidence(arch, *ids), serverId=config["digest"],
+                    archiveSha256=EVIDENCE.content_digest(archive_path.read_bytes())[7:])
 
     def test_selects_runtime_and_authenticates_raw_and_gzip_layers(self):
         for zipped in (False, True):
@@ -330,3 +340,67 @@ class SavedCandidateTests(unittest.TestCase):
         self.assertEqual(proof["status"], "tested-runtime-verified-in-docker-save")
         self.assertEqual(proof["archiveSha256"], expected["archiveSha256"])
         self.assertNotIn("layer bytes", output.read_text(encoding="utf-8"))
+
+    def test_build_layout_copies_only_verified_runtime_blobs(self):
+        arm_archive = self.archive.with_name("arm.tar")
+        first, second = self.fixture(), self.fixture(arch="arm64", archive_path=arm_archive)
+        args = (REV, "123", first, second)
+        proofs = [EVIDENCE.verify_saved(first, self.archive),
+                  EVIDENCE.verify_saved(second, arm_archive)]
+        index = EVIDENCE.assemble_saved_index(*args, proofs)
+        layout = self.archive.with_name("layout")
+        result = EVIDENCE.build_saved_layout(*args, self.archive, arm_archive, layout,
+                                             EVIDENCE.content_digest(index))
+        self.assertEqual(result["status"], "local-runtime-layout-verified")
+        self.assertFalse(result["releaseReady"])
+        blobs = layout / "blobs" / "sha256"
+        self.assertEqual(len(list(blobs.iterdir())), 5)  # two manifests/configs, shared layer
+        for blob in blobs.iterdir():
+            self.assertEqual(EVIDENCE.content_digest(blob.read_bytes())[7:], blob.name)
+        self.assertEqual((layout / "index.json").read_bytes(), index)
+        with self.assertRaises(FileExistsError):
+            EVIDENCE.build_saved_layout(*args, self.archive, arm_archive, layout,
+                                        EVIDENCE.content_digest(index))
+        self.assertEqual((layout / "index.json").read_bytes(), index)
+
+    def test_build_layout_removes_failed_assembly(self):
+        arm_archive = self.archive.with_name("arm.tar")
+        first, second = self.fixture(), self.fixture(arch="arm64", archive_path=arm_archive)
+        layout = self.archive.with_name("layout")
+        with self.assertRaisesRegex(ValueError, "independently recorded"):
+            EVIDENCE.build_saved_layout(REV, "123", first, second, self.archive, arm_archive,
+                                        layout, "sha256:" + "f" * 64)
+        self.assertFalse(layout.exists())
+
+    def test_build_layout_cli_preserves_two_readable_root_filesystems(self):
+        arm_archive = self.archive.with_name("arm.tar")
+        first = self.fixture(zipped=True, rootfs_tar=True)
+        second = self.fixture(arch="arm64", archive_path=arm_archive, rootfs_tar=True)
+        receipts = (self.archive.with_suffix(".json"), arm_archive.with_suffix(".json"))
+        proof_paths = (self.archive.with_suffix(".proof"), arm_archive.with_suffix(".proof"))
+        for receipt, proof, data, archive in zip(receipts, proof_paths, (first, second),
+                                                  (self.archive, arm_archive)):
+            receipt.write_text(json.dumps(data), encoding="utf-8")
+            subprocess.run([sys.executable, SCRIPT, "verify-saved", receipt, archive, proof],
+                           capture_output=True, check=True)
+        index = self.archive.with_suffix(".index")
+        subprocess.run([sys.executable, SCRIPT, "assemble-saved-index", REV, "123",
+                        *receipts, *proof_paths, index], capture_output=True, check=True)
+        layout = self.archive.with_name("layout")
+        built = subprocess.run([sys.executable, SCRIPT, "build-saved-layout", REV, "123",
+                                *receipts, self.archive, arm_archive, layout,
+                                EVIDENCE.content_digest(index.read_bytes())],
+                               capture_output=True, check=True)
+        self.assertFalse(json.loads(built.stdout)["releaseReady"])
+
+        def blob(item):
+            return layout / "blobs" / "sha256" / item["digest"].removeprefix("sha256:")
+
+        for item, arch in zip(json.loads((layout / "index.json").read_bytes())["manifests"],
+                              ("amd64", "arm64")):
+            manifest = json.loads(blob(item).read_bytes())
+            self.assertEqual(json.loads(blob(manifest["config"]).read_bytes())["architecture"], arch)
+            with tarfile.open(blob(manifest["layers"][0]), "r:*") as layer:
+                self.assertEqual(layer.getnames(), ["usr/share/arrpilot-fixture"])
+                with layer.extractfile("usr/share/arrpilot-fixture") as marker:
+                    self.assertEqual(marker.read(), b"runtime layer bytes")

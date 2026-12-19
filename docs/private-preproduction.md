@@ -117,3 +117,23 @@ L’artefact `arrpilot-native-index-N` contient uniquement l’index OCI ordonn�
 reproductible. Son empreinte est affichée dans le journal du job. Il ne contient
 ni images ni couches et ne constitue pas un layout importable, une preuve de
 publication ou une validation de release.
+
+## Reconstituer la disposition OCI sans réseau
+
+Si tu disposes localement des **deux archives originales** conservées après
+les essais natifs, garde-les séparées et récupère l’empreinte de l’index dans
+le journal du job d’assemblage du même run. La commande refuse un répertoire
+de destination existant et retire sa sortie si une vérification échoue.
+
+```bash
+python3 tests/docker/private-candidate-evidence.py build-saved-layout \
+  '<révision réellement checkoutée>' '<identifiant numérique du run>' \
+  amd64/arrpilot-private-candidate.json arm64/arrpilot-private-candidate.json \
+  amd64/images.tar arm64/images.tar candidat-oci 'sha256:<empreinte attendue>'
+```
+
+La commande copie uniquement les configurations, manifestes et couches des
+deux images runtime. Une couche identique n’est stockée qu’une fois. Elle ne
+recopie pas les initialiseurs, ne charge pas les images et ne communique avec
+aucun registre. Le résultat ne valide pas à lui seul un démarrage depuis le
+layout ni une release.
