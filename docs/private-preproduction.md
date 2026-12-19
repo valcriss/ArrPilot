@@ -173,3 +173,10 @@ Cette option n’est pas branchée au point d’entrée habituel et ne modifie p
 l’écoute locale. La recette ouvre uniquement des sockets de boucle locale pour
 vérifier les cas acceptés et refusés. Elle ne configure pas un proxy réel, ne
 constitue pas une authentification, et n’exécute pas de Web/MCP en production.
+
+La recette CI lance le point d’entrée séparé `proxy-rehearsal.js`. Il exige
+l’argument `--loopback-rehearsal` et une origine HTTPS fictive sous `.test` ou
+`.invalid`. Il refuse toute configuration de base, choisit un port local
+éphémère et n’annonce jamais une release prête. Un proxy TLS de test, lié lui
+aussi à la boucle locale, atteint la sonde de vie, mais la sonde de disponibilité
+reste à 503 et MCP n’est pas publié. Le test arrête ensuite le processus.
