@@ -3064,6 +3064,20 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
           " · Sans fichier, diffusion inconnue : " + row.noFileDateUnknown +
           " · État fichier inconnu : " + row.unknown + ".";
         season.append(choose, document.createElement("br"), summary);
+        if (row.noFileAired > 0) {
+          const missing = document.createElement("button");
+          missing.type = "button";
+          missing.textContent = "Voir les épisodes diffusés sans fichier (" + row.noFileAired + ")";
+          missing.setAttribute("aria-label", choose.textContent + " : " + missing.textContent);
+          missing.addEventListener("click", () => {
+            selector.value = String(row.seasonNumber);
+            availability.value = "noFileAired";
+            page = 0;
+            render();
+            availability.focus();
+          });
+          season.append(document.createElement("br"), missing);
+        }
         coverageList.append(season);
       }
     }

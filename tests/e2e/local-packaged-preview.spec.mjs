@@ -838,7 +838,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
     const episodeAvailability = episodeSheet.getByRole("combobox", {
       name: "Disponibilité des épisodes",
     });
-    await episodeAvailability.selectOption("noFileAired");
+    await expect(
+      episodeSheet.getByRole("button", {
+        name: /Épisodes spéciaux : Voir les épisodes diffusés sans fichier/u,
+      }),
+    ).toHaveCount(0);
+    await episodeSheet
+      .getByRole("button", {
+        name: "Saison 1 : Voir les épisodes diffusés sans fichier (1)",
+      })
+      .click();
+    await expect(episodeAvailability).toHaveValue("noFileAired");
+    await expect(episodeAvailability).toBeFocused();
+    expect(episodeCalls).toHaveLength(1);
     await expect(episodeSheet.getByText(/Épisodes 1 à 1 sur 1/u)).toBeVisible();
     await expect(
       episodeSheet.getByText("Épisode 2 : Épisode de recette 2"),

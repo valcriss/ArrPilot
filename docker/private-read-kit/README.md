@@ -485,6 +485,13 @@ des deux sources, sans titres, dates, identifiants ni termes recherchés.
 Il ne change ni le consentement ni la requête exécutée. Sans cette option,
 le client affiche les résultats habituels.
 
+Dans le Web, après une lecture des épisodes, ouvre **Disponibilité par
+saison**. Si Sonarr signale des épisodes déjà diffusés sans fichier, le
+bouton de la saison applique le filtre et revient à la première page.
+Les épisodes à venir ou dont la date ou le fichier est inconnu ne sont
+pas comptés par ce raccourci. Il utilise la lecture affichée sans
+recontacter Sonarr.
+
 ### Lire les épisodes d’une série Sonarr
 
 Dans la même session locale, demande la source Sonarr (et n’autorise
