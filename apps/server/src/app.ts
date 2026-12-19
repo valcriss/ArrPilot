@@ -10,13 +10,22 @@ import { handleHttpError, registerHttpErrors } from "./http/errors.js";
 import { httpContracts } from "./http/contracts.js";
 import { registerHealthRoutes } from "./http/health.js";
 import { registerStaticJson } from "./http/public-routes.js";
+import { createTrustedProxyTransportPolicy } from "./http/web-auth-origin.js";
 
 export function buildApp(
   options: {
+    /** Programmatic opt-in only. The existing main entrypoint leaves this unset. */
+    readonly trustedProxyTransport?: Parameters<
+      typeof createTrustedProxyTransportPolicy
+    >[0];
     readonly databaseFile?: string;
     readonly onDatabaseCheck?: (result: StartupDatabaseCheck) => void;
   } = {},
 ) {
+  const admitsTransport =
+    options.trustedProxyTransport === undefined
+      ? undefined
+      : createTrustedProxyTransportPolicy(options.trustedProxyTransport);
   const app = Fastify({
     logger: false,
     trustProxy: false,
@@ -24,6 +33,16 @@ export function buildApp(
     genReqId: () => randomUUID(),
     frameworkErrors: handleHttpError,
   });
+
+  if (admitsTransport) {
+    app.addHook("onRequest", (request, reply, done) => {
+      if (!admitsTransport(request.raw)) {
+        void reply.code(403).header("cache-control", "no-store").send();
+        return;
+      }
+      done();
+    });
+  }
 
   // Internal only; no public route or startup observer receives this capability.
   type BootstrapService = ReturnType<typeof createStartupAdministratorService>;

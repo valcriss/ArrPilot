@@ -161,3 +161,15 @@ réelle : celui-ci peut contenir des valeurs sensibles. Le vérificateur n’ouv
 aucun fichier de secret et ne vérifie ni les droits, ni TLS, ni le proxy, ni la
 capacité de l’image à démarrer. Les réseaux proxy partagés, dont Traefik, ne sont
 pas couverts par cette recette.
+
+## Admission de transport derrière un proxy de test
+
+La fabrique HTTP peut être configurée explicitement dans le code avec un hôte
+HTTPS attendu et des adresses de proxy spécifiques. Elle contrôle le pair TCP
+immédiat et les deux en-têtes écrasés par le proxy avant de distribuer les routes.
+Un refus ne révèle ni l'adresse retenue ni le détail de la configuration.
+
+Cette option n’est pas branchée au point d’entrée habituel et ne modifie pas
+l’écoute locale. La recette ouvre uniquement des sockets de boucle locale pour
+vérifier les cas acceptés et refusés. Elle ne configure pas un proxy réel, ne
+constitue pas une authentification, et n’exécute pas de Web/MCP en production.
