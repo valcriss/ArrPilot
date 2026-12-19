@@ -497,7 +497,7 @@ private_docker_web() (
     IFS= read -r mcp_episode_path < "$fixture/sonarr-episode-path"
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
     check_native_reads() {
-      local repeats=$1 file=$2 endpoint=$3 agenda=${4:-0} step
+      local repeats=$1 file=$2 endpoint=$3 agenda=${4:-0} first_read=${5:-0} step
       # The consented mixed read must be part of the diff input, not stdout.
       {
         if [[ "$endpoint" == /api/v3/series ]]; then
@@ -517,6 +517,9 @@ private_docker_web() (
           else
             printf '%s\n' /api/v3/system/status "$endpoint"
           fi
+        fi
+        if [[ "$first_read" == 1 ]]; then
+          printf '%s\n' /api/v3/system/status "$endpoint"
         fi
       } | diff -u - "$file"
     }
@@ -566,6 +569,31 @@ private_docker_web() (
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1
     echo "The extracted Python MCP client reported a partial agenda under each separate native consent."
+    run_packaged_mcp 0 --source "${draft_list[0]}" --summary --expect-kind sonarr
+    mv "$scratch/packaged-result.json" "$scratch/first-sonarr.json"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1
+    run_packaged_mcp 0 --source "${draft_list[1]}" --summary --expect-kind radarr
+    mv "$scratch/packaged-result.json" "$scratch/first-radarr.json"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
+    python3 "$source_dir/arrpilot-local.py" review-first-reads \
+      --sonarr "$scratch/first-sonarr.json" --radarr "$scratch/first-radarr.json" \
+      > "$scratch/first-read-review.json"
+    node --input-type=module -e '
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      const observed = { state: "observed", rowCount: 20, hasNextPage: true };
+      assert.deepEqual(JSON.parse(readFileSync(process.argv[1], "utf8")), {
+        schemaVersion: 1, mode: "first-read-review",
+        evidence: "supplied-summaries-only",
+        sources: { sonarr: observed, radarr: observed },
+        notChecked: ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
+      });
+    ' "$scratch/first-read-review.json"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
+    echo "The extracted kit combined both packaged first-read summaries offline, without another source request."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-

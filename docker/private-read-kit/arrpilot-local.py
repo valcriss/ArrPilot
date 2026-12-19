@@ -556,12 +556,54 @@ def report_local_files(args, include_missing=False, expected_drafts=None, quiet=
     return formats
 
 
+def first_read_summary(path, kind):
+    message = f"{kind} : fournis uniquement le JSON de synthèse de la première page du catalogue."
+    try:
+        def unique_object(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("duplicate key")
+            return obj
+
+        with regular_file(Path(path)).open("rb") as stream:
+            raw = stream.read(1025)
+        if len(raw) > 1024:
+            raise ValueError("oversized summary")
+        row = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    except (OSError, ValueError, RecursionError):
+        raise Refused(message) from None
+    if (not isinstance(row, dict)
+            or set(row) != {"mode", "state", "page", "rowCount", "hasNextPage", "sourceKind"}
+            or row["mode"] != "catalogue" or row["state"] != "observed"
+            or row["sourceKind"] != kind or type(row["page"]) is not int or row["page"] != 1
+            or type(row["rowCount"]) is not int or not 0 <= row["rowCount"] <= 20
+            or type(row["hasNextPage"]) is not bool
+            or (row["hasNextPage"] and row["rowCount"] != 20)):
+        raise Refused(message)
+    return {key: row[key] for key in ("state", "rowCount", "hasNextPage")}
+
+
+def review_first_reads(args):
+    print(json.dumps({
+        "schemaVersion": 1,
+        "mode": "first-read-review",
+        "evidence": "supplied-summaries-only",
+        "sources": {kind: first_read_summary(getattr(args, kind), kind)
+                    for kind in ("sonarr", "radarr")},
+        "notChecked": ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
+    }, sort_keys=True))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     root = Path(__file__).resolve().parent
     prepare = sys.argv[1:2] == ["prepare-approvals"]
     checking = sys.argv[1:2] == ["check-files"]
-    if checking:
+    reviewing = sys.argv[1:2] == ["review-first-reads"]
+    if reviewing:
+        parser.add_argument("--sonarr", required=True)
+        parser.add_argument("--radarr", required=True)
+    elif checking:
         parser.add_argument("--expect-draft", action="append")
         parser.add_argument("--key")
         parser.add_argument("--approvals")
@@ -582,7 +624,9 @@ def main():
         parser.add_argument("--json", dest="json_status", action="store_true",
                             help="Synthèse sans chemins ni identifiants (status uniquement).")
     try:
-        if checking:
+        if reviewing:
+            review_first_reads(parser.parse_args(sys.argv[2:]))
+        elif checking:
             check_files(parser.parse_args(sys.argv[2:]), root)
         elif prepare:
             prepare_approvals(parser.parse_args(sys.argv[2:]), root)

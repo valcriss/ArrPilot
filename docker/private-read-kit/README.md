@@ -480,6 +480,21 @@ Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
    reste du terminal : il affiche notamment le lien de consentement.
    Ne joins ni clés, ni fichiers d’approbation, ni détails du catalogue.
 
+Après avoir conservé uniquement la sortie JSON des deux commandes
+(`> sonarr.json` et `> radarr.json`, sans rediriger le lien de consentement
+affiché sur stderr), assemble un seul bilan partageable, sans Docker ni
+contact avec les sources :
+
+```sh
+python3 arrpilot-local.py review-first-reads --sonarr sonarr.json --radarr radarr.json
+```
+
+Le bilan refuse les fichiers incomplets, inversés ou qui contiennent
+les résultats détaillés. Il résume les deux premières pages fournies,
+même si l’une est vide. Il ne prouve pas qu’elles viennent de la même
+installation et ne remplace ni la vérification Web ni celle du refus
+d’accès.
+
 `--summary` s’applique aussi à l’agenda. Il conserve son état et celui
 des deux sources, sans titres, dates, identifiants ni termes recherchés.
 Il ne change ni le consentement ni la requête exécutée. Sans cette option,
@@ -590,7 +605,12 @@ automatiquement par ArrPilot.
 The optional `--summary` flag prints only page counters and fixed
 read statuses, not catalogue rows or query terms. Share the JSON only,
 not the terminal's consent link. The isolated final-image HTTPS test
-does not validate Docker Desktop or a remote client.
+does not validate Docker Desktop or a remote client. Save only stdout from
+the two first-page catalogue commands (`--summary --expect-kind sonarr`
+and `--summary --expect-kind radarr`) and leave consent links on stderr.
+Run `python3 arrpilot-local.py review-first-reads --sonarr sonarr.json
+--radarr radarr.json` to combine both summaries offline. It cannot confirm
+the same installation, Web access or a denied source.
 
 For a cross-host transfer, verify the ZIP and image manifest using trusted
 SHA-256 values communicated separately, preflight the local Linux engine,

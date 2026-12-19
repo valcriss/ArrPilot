@@ -1618,7 +1618,15 @@ async function privateDockerMcp() {
     const commands = lines[Symbol.asyncIterator]();
     try {
       process.stdout.write("ready\n");
-      for (const source of [sonarr, radarr, sonarr, sonarr, radarr]) {
+      for (const source of [
+        sonarr,
+        radarr,
+        sonarr,
+        sonarr,
+        radarr,
+        sonarr,
+        radarr,
+      ]) {
         const { done, value } = await commands.next();
         assert.equal(done, false);
         assert.ok(value.length <= 2048);
