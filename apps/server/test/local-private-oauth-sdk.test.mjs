@@ -247,7 +247,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         browserCookies,
       );
     }
-    async function bundledClient(requested, selected) {
+    async function bundledClient(requested, selected, extra = []) {
       const script = fileURLToPath(
         new URL(
           "../../../docker/private-read-kit/arrpilot-mcp-check.py",
@@ -264,6 +264,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
           resource.href,
           "--source",
           requested,
+          ...extra,
         ],
         {
           stdio: ["ignore", "pipe", "pipe"],
@@ -557,6 +558,18 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       });
       assert.equal(packagedMovie.page, 1);
       assert.ok(packagedMovie.rows.length > 0);
+      const summary = await bundledClient(
+        radarr,
+        { kind: "approve", sources: [radarr] },
+        ["--summary", "--title", "tmdb:401"],
+      );
+      assert.deepEqual(summary, {
+        mode: "catalogue",
+        state: "observed",
+        page: 1,
+        rowCount: 1,
+        hasNextPage: false,
+      });
       const finalRadarrReads = r.countReads().received;
       assert.ok(finalRadarrReads > initialRadarrReads);
     }

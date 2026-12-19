@@ -153,5 +153,32 @@ class PrivateMcpCheck(unittest.TestCase):
                 read(malformed)
 
 
+    def test_summary_cli_reports_only_validated_counts_and_statuses(self):
+        base = ["check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp", "--summary"]
+        source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
+        for options, result, want in (
+            (["--source", source, "--title", "private query"],
+             {"page": 1, "nextPage": None, "rows": []},
+             {"mode": "catalogue", "state": "observed", "page": 1,
+              "rowCount": 0, "hasNextPage": False}),
+            (["--agenda", "--sonarr-source", source, "--radarr-source", source[:-1] + "2",
+              "--from", "2024-01-02", "--to", "2024-01-09"],
+             {"state": "partial", "page": 1, "nextPage": 2,
+              "sources": {"sonarr": "observed", "radarr": "unavailable"},
+              "rows": [{"seriesTitle": "private name", "airDateUtc": "private date"}]},
+             {"mode": "agenda", "state": "partial", "page": 1, "rowCount": 1,
+              "hasNextPage": True, "sources": {"sonarr": "observed", "radarr": "unavailable"}}),
+        ):
+            with (self.subTest(options=options), patch.object(CLIENT.sys, "argv", base + options),
+                  patch.object(CLIENT, "authorize", return_value=("private code", "local redirect")),
+                  patch.object(CLIENT, "exchange", return_value="private token"),
+                  patch.object(CLIENT, "read_page", return_value=result),
+                  patch.object(CLIENT, "read_agenda", return_value=result),
+                  patch("sys.stdout", new=io.StringIO()) as output):
+                self.assertEqual(CLIENT.main(), 0)
+                self.assertEqual(json.loads(output.getvalue()), want)
+
+
 if __name__ == "__main__":
     unittest.main()
