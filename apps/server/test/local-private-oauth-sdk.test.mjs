@@ -34,7 +34,7 @@ const radarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
 
 async function verifyWebConsentAndCatalogue(t, viaProxy) {
   const f = await localPreviewFixture(t);
-  const s = await startArrHttpsDraftFixture("sonarr");
+  const s = await startArrHttpsDraftFixture("sonarr", { datedEpisodes: true });
   t.after(s.close);
   const r = await startArrHttpsDraftFixture("radarr");
   t.after(r.close);
@@ -430,10 +430,10 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         },
         {
           seasonNumber: 1,
-          total: 1,
+          total: 3,
           reported: 0,
-          noFileAired: 0,
-          noFileFuture: 0,
+          noFileAired: 1,
+          noFileFuture: 1,
           noFileDateUnknown: 1,
           unknown: 0,
         },
@@ -608,6 +608,32 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
           },
         ],
       });
+      const missing = await bundledClient(
+        sonarr,
+        { kind: "approve", sources: [sonarr] },
+        [
+          "--episodes-tvdb",
+          "401",
+          "--season",
+          "1",
+          "--missing-aired",
+          "--season-status",
+        ],
+      );
+      assert.equal(missing.filter, "aired-without-file");
+      assert.equal(missing.totalMatches, 1);
+      assert.deepEqual(missing.rows, [
+        {
+          seasonNumber: 1,
+          episodeNumber: 2,
+          title: "Épisode diffusé",
+          monitored: true,
+          hasFile: false,
+        },
+      ]);
+      assert.deepEqual(missing.seasonStatus, [
+        episodes.structuredContent.seasonCoverage[1],
+      ]);
       const finalRadarrReads = r.countReads().received;
       assert.ok(finalRadarrReads > initialRadarrReads);
     }

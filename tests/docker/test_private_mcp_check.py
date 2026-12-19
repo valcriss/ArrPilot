@@ -189,6 +189,10 @@ class PrivateMcpCheck(unittest.TestCase):
         result = {"seasons": [0, 1], "seasonCoverage": [specials, dict(season, path="/private")],
                   "page": 2, "rows": [], "totalMatches": 26}
         self.assertEqual(CLIENT.validated_season_status(result, 1), [season])
+        self.assertEqual(CLIENT.validated_season_status(
+            dict(result, totalMatches=3), 1, missing_aired=True), [season])
+        with self.assertRaises(CLIENT.Refused):
+            CLIENT.validated_season_status(result, 1, missing_aired=True)
         self.assertEqual(CLIENT.validated_season_status(dict(result, totalMatches=0), 2), [])
         self.assertEqual(CLIENT.validated_season_status(dict(result, totalMatches=27), None),
                          [specials, season])
