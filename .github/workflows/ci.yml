@@ -126,12 +126,14 @@ jobs:
         env:
           ARRPILOT_CI_NODE_MIRROR: public-ecr
         run: bash docker/build-private-read-images.sh arrpilot-local:smoke arrpilot-local:init
-      - name: Check first run, boot, shutdown and private setup
-        run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Install pinned pnpm for the isolated OAuth client
+        run: npm install --global "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+      - name: Check first run, boot, shutdown and private setup
+        run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
       - name: Fetch the pinned official Arr binaries for this architecture
         run: bash tests/docker/fetch-pinned-native-arr.sh "$RUNNER_TEMP/arrpilot-native-transfer"
       - name: Verify offline delivery and private read on a fresh Docker Engine

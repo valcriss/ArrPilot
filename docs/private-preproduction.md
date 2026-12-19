@@ -257,3 +257,14 @@ cookie Web seul ne donne pas accès à MCP et la décision Web requiert son
 jeton de formulaire. Le navigateur de cette recette utilise l’écran local
 existant ; la ressource MCP passe par le proxy HTTPS. Cette preuve ne
 remplace ni la recette dans un client externe ni un déploiement.
+
+La commande `bash tests/docker/oauth-https-smoke.sh IMAGE_RUNTIME IMAGE_INIT`
+rejoue ce scénario avec les images locales, sans les publier. Elle fait
+migrer un volume jetable avec l’image d’initialisation, monte la base
+initiale en lecture seule et ne modifie qu’une copie temporaire. L’image
+d’exécution fournit les modules et SQLite natif ; seuls les fichiers de
+test, le SDK client verrouillé à part et les certificats jetables sont
+fournis de l’extérieur. Utiliser la version de pnpm indiquée par le dépôt
+pour préparer le client de test sur l’hôte. Le conteneur
+n’a pas de réseau ni de port publié. La CI appelle cette recette dans les
+smokes Docker AMD64 et ARM64. Elle ne constitue pas un essai Docker Desktop.

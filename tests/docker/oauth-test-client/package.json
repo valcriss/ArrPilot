@@ -1,0 +1,7 @@
+{
+  "name": "arrpilot-private-oauth-test-client",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.5.0"
+  }
+}
