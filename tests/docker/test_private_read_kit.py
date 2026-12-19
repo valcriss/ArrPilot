@@ -71,10 +71,10 @@ class PrivateReadKit(unittest.TestCase):
         sonarr.write_text(json.dumps(summary("sonarr", 20, True)))
         good_radarr = summary("radarr")
         radarr.write_text(json.dumps(good_radarr))
-        def review():
+        def review(*extra):
             return subprocess.run(
                 [sys.executable, str(self.work / "received/arrpilot-local.py"),
-                 "review-first-reads", "--sonarr", str(sonarr), "--radarr", str(radarr)],
+                 "review-first-reads", "--sonarr", str(sonarr), "--radarr", str(radarr), *extra],
                 cwd=self.work, env={"PATH": ""}, capture_output=True, timeout=5,
             )
         valid = review()
@@ -87,6 +87,33 @@ class PrivateReadKit(unittest.TestCase):
                         "radarr": {"state": "observed", "rowCount": 0, "hasNextPage": False}},
             "notChecked": ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
         })
+        installation = self.work / "private-installation.json"
+        status = {
+            "schemaVersion": 1, "architecture": "amd64", "kit": "verified",
+            "images": "verified", "compose": "verified", "volume": "recognized",
+            "container": "running", "next": "use-active-session",
+            "files": {"key": "format-verified", "approvals": "not-supplied", "ca": "not-supplied"},
+            "notChecked": ["mounts", "account", "second-factor", "approvals-active", "source-read"],
+        }
+        installation.write_text(json.dumps(status))
+        joined = review("--installation", installation.name)
+        self.assertEqual(joined.returncode, 0, joined.stderr)
+        self.assertEqual(json.loads(joined.stdout), dict(report, installation={
+            "architecture": "amd64", "volume": "recognized", "container": "running",
+            "next": "use-active-session",
+        }))
+        for invalid_status in (
+            dict(status, endpoint="never-show-this"), dict(status, schemaVersion=True),
+            dict(status, volume="missing"), dict(status, files={**status["files"], "ca": "never-show-this"}),
+            dict(status, next=[]), dict(status, volume=[]),
+        ):
+            installation.write_text(json.dumps(invalid_status))
+            invalid = review("--installation", installation.name)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertEqual(invalid.stdout, b"")
+            self.assertNotIn(b"never-show-this", invalid.stderr)
+            self.assertNotIn(b"private-installation", invalid.stderr)
+
         for raw in (
             json.dumps(summary("sonarr")), json.dumps(dict(good_radarr, page=2)),
             json.dumps(dict(good_radarr, rowCount=True)), json.dumps(dict(good_radarr, page=True)),

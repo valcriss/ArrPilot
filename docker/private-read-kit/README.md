@@ -29,6 +29,26 @@ Desktop Windows/macOS et les démons distants ne sont pas validés.
   ne sont pas validées. Une réussite Linux ne vaut pas validation du
   réseau hôte, des montages ou de l’UID conteneur sur Desktop.
 
+## Valider le premier essai local
+
+Suis les étapes du guide dans le même projet privé. Arrête-toi à la
+première étape qui ne correspond pas au résultat attendu, sans ouvrir de
+port, désactiver la 2FA ni donner un accès plus large aux sources.
+
+| Étape                                     | Résultat attendu                                                                                                                   | En cas de blocage                                                                                                                               |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Préparer le kit et lancer `arr check`     | Le kit et les deux images locales correspondent à la révision retenue ; le contrôle ne démarre aucun service.                      | Vérifie d’abord l’architecture, le contexte Docker local et la révision des images. Ne remplace pas une image manquante par un tag non vérifié. |
+| Démarrer et ouvrir le Web                 | L’interface locale demande la connexion puis la 2FA.                                                                               | Exécute `arr status` pour savoir si le projet est neuf, à reprendre ou en cours d’exécution.                                                    |
+| Relire les deux sources après approbation | Sonarr **et** Radarr sont lus. Un catalogue vide peut réussir ; une source indisponible ne valide pas cette étape.                 | Reviens à la configuration et à l’approbation de cette seule source. Ne déduis pas son état de celui de l’autre.                                |
+| Vérifier le client MCP du kit             | Deux lectures séparées confirment les types Sonarr et Radarr ; n’autoriser que l’autre source ne donne pas accès à celle demandée. | Suis [le bilan de première lecture](#faire-le-bilan-de-la-première-lecture) et garde chaque consentement distinct.                              |
+
+Pour signaler un blocage, indique l’architecture et la première étape
+non validée. Tu peux partager `arr status --json` ou le JSON du bilan
+MCP, pas la sortie complète du terminal. Ne joins ni clés, ni URLs de
+consentement, ni fichiers d’approbation, ni détails du catalogue.
+Ce parcours ne valide pas Docker Desktop, Claude, ChatGPT ou une
+installation accessible à distance.
+
 ## Construire les images d’essai sur Linux
 
 Si tu disposes du dépôt sur un hôte Linux AMD64 ou ARM64, place-toi
@@ -488,6 +508,13 @@ contact avec les sources :
 ```sh
 python3 arrpilot-local.py review-first-reads --sonarr sonarr.json --radarr radarr.json
 ```
+
+Pour joindre le diagnostic local au même bilan, conserve d’abord
+`arr status --json > installation.json`, puis ajoute
+`--installation installation.json` à la commande ci-dessus. Seuls
+l’architecture, l’état du projet et l’étape proposée sont repris. Le
+bilan n’ouvre ni Docker ni les sources et ne prouve pas que les fichiers
+viennent du même essai.
 
 Le bilan refuse les fichiers incomplets, inversés ou qui contiennent
 les résultats détaillés. Il résume les deux premières pages fournies,
