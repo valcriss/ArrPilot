@@ -582,3 +582,10 @@ the actual checked-out revision and CI run on both architectures. A targeted
 rerun may give the two lanes different attempt numbers; a missing proof from
 the latest attempt in either lane stops assembly. The index is not an importable
 image layout or a published release.
+
+When both original native archives are available locally, use
+`build-saved-layout` with their two receipts and the independently recorded
+index digest. It reconstructs a new local OCI layout containing the two
+runtime manifests, configurations and layers. Shared layers are stored once.
+The command neither loads images into Docker nor contacts a registry. It does
+not include the initializer images or prove a production launch.

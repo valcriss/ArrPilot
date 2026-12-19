@@ -1,11 +1,13 @@
 """Record and compare the identities of two native private-kit rehearsals."""
 
 import argparse
+from contextlib import nullcontext
 import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import shutil
 import tarfile
 
 PLATFORMS = ("linux/amd64", "linux/arm64")
@@ -184,7 +186,7 @@ def verify_oci(revision, run, first, second, directory, expected_index_digest):
             "platforms": [observed[key] for key in sorted(observed)], "releaseReady": False}
 
 
-def stream_digest(stream, maximum):
+def stream_digest(stream, maximum, output=None):
     digest = sha256()
     size = 0
     while block := stream.read(1024 * 1024):
@@ -192,10 +194,12 @@ def stream_digest(stream, maximum):
         if size > maximum:
             raise ValueError("OCI data exceeds its bound.")
         digest.update(block)
+        if output is not None:
+            output.write(block)
     return "sha256:" + digest.hexdigest(), size
 
 
-def verify_saved(record_data, archive_path):
+def verify_saved(record_data, archive_path, blob_output=None):
     tested = check(record_data)
     path = Path(archive_path)
     if path.is_symlink() or not path.is_file():
@@ -219,16 +223,30 @@ def verify_saved(record_data, archive_path):
                     raise ValueError("Missing or invalid OCI member in the Docker archive.")
                 return bundle.extractfile(row)
 
-            def metadata(name, expected=None):
+            def metadata(name, expected=None, retain=False):
                 size = expected["size"] if expected is not None else None
                 with member(name, size, METADATA_LIMIT) as stream:
                     raw = stream.read()
                 if expected is not None and content_digest(raw) != expected["digest"]:
                     raise ValueError("OCI metadata digest differs.")
-                return parse_json(raw)
+                value = parse_json(raw)
+                if retain and blob_output is not None:
+                    with retain_blob(expected) as output:
+                        if output is not None:
+                            output.write(raw)
+                return value
 
             def blob(item):
                 return "blobs/sha256/" + item["digest"][7:]
+
+            def retain_blob(item):
+                if blob_output is None:
+                    return nullcontext()
+                destination = blob_output / item["digest"][7:]
+                # The output tree is freshly created by the layout builder.
+                # A shared blob from the previous archive is already verified;
+                # still authenticate this archive's reference to the same bytes.
+                return nullcontext() if destination.exists() else destination.open("xb")
 
             if metadata("oci-layout") != {"imageLayoutVersion": "1.0.0"}:
                 raise ValueError("Expected a Docker save archive with OCI metadata.")
@@ -255,12 +273,15 @@ def verify_saved(record_data, archive_path):
                     or set(platform) - {"os", "architecture", "variant"}
                     or ("variant" in platform and (arch != "arm64" or platform["variant"] != "v8"))):
                 raise ValueError("Unexpected Docker archive platform.")
-            cfg = metadata(blob(config), config)
+            if blob_output is not None:
+                metadata(blob(entry), entry, retain=True)
+            cfg = metadata(blob(config), config, retain=True)
             layers, diff_ids = runtime_layers(manifest, cfg, arch, tested["revision"])
             remaining = EXPANDED_LIMIT
             for layer, diff_id in zip(layers, diff_ids):
-                with member(blob(layer), layer["size"], ARCHIVE_LIMIT) as stream:
-                    packed_digest, packed_size = stream_digest(stream, layer["size"])
+                with (member(blob(layer), layer["size"], ARCHIVE_LIMIT) as stream,
+                      retain_blob(layer) as output):
+                    packed_digest, packed_size = stream_digest(stream, layer["size"], output)
                 if packed_digest != layer["digest"] or packed_size != layer["size"]:
                     raise ValueError("OCI layer size or digest differs.")
                 if layer["mediaType"] == OCI_LAYERS[0]:
@@ -350,6 +371,30 @@ def assemble_ci_index(revision, run, attempt, directory):
     return assemble_saved_index(revision, run, *receipts, proofs)
 
 
+def build_saved_layout(revision, run, first, second, first_archive, second_archive,
+                       directory, expected_index_digest):
+    tested = compare(revision, run, first, second)
+    if not matches(DIGEST, expected_index_digest):
+        raise ValueError("Expected the independently recorded OCI index digest.")
+    directory = Path(directory)
+    directory.mkdir(mode=0o700)  # Exclusive: never modify an existing layout.
+    try:
+        blobs = directory / "blobs" / "sha256"
+        blobs.mkdir(parents=True)
+        proofs = [verify_saved(receipt, archive, blobs) for receipt, archive
+                  in ((first, first_archive), (second, second_archive))]
+        index = assemble_saved_index(revision, run, *tested["records"], proofs)
+        if content_digest(index) != expected_index_digest:
+            raise ValueError("Reconstructed index differs from the independently recorded digest.")
+        (directory / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}\n', encoding="ascii")
+        (directory / "index.json").write_bytes(index)
+        verified = verify_oci(revision, run, first, second, directory, expected_index_digest)
+        return dict(verified, status="local-runtime-layout-verified", releaseReady=False)
+    except BaseException:
+        shutil.rmtree(directory)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="command", required=True)
@@ -372,6 +417,10 @@ def main():
     ci = modes.add_parser("assemble-ci-index")
     for arg in ("revision", "run", "attempt", "directory", "output"):
         ci.add_argument(arg)
+    layout = modes.add_parser("build-saved-layout")
+    for arg in ("revision", "run", "first", "second", "first_archive", "second_archive",
+                "layout", "index_digest"):
+        layout.add_argument(arg)
     args = parser.parse_args()
     try:
         if args.command == "record":
@@ -393,6 +442,11 @@ def main():
             print(json.dumps({"status": "local-index-metadata-only", "indexDigest": content_digest(index),
                               "revision": args.revision, "runId": args.run, "releaseReady": False},
                              sort_keys=True))
+        elif args.command == "build-saved-layout":
+            result = build_saved_layout(args.revision, args.run, load(args.first), load(args.second),
+                                        args.first_archive, args.second_archive, args.layout,
+                                        args.index_digest)
+            print(json.dumps(result, sort_keys=True))
         else:
             receipts = (args.revision, args.run, load(args.first), load(args.second))
             result = (verify_oci(*receipts, args.layout, args.index_digest)
