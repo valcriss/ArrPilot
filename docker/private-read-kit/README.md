@@ -494,7 +494,13 @@ Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
    JSON de réussite.
 3. Pour vérifier le périmètre, recommence en demandant une source et en
    n’autorisant que l’autre : la lecture doit être refusée. N’accorde
-   pas les deux droits si tu veux vérifier ce cas.
+   pas les deux droits si tu veux vérifier ce cas. Pour conserver un
+   résultat expurgé, ajoute `--check-hidden-source > source-masquee.json`
+   à la commande de catalogue sans autre option de résultat. Le code de
+   sortie reste 2. Le fichier indique seulement que le serveur a masqué
+   la source, pas pourquoi ; vérifie les deux lectures positives et le
+   choix de consentement. Une erreur de transport ou d’authentification,
+   une réponse inattendue ou un catalogue lisible ne produit pas ce JSON.
 4. Si tu fais un retour, indique l’architecture, l’étape, et seulement
    le JSON de synthèse ou le message d’erreur utile. Ne partage pas le
    reste du terminal : il affiche notamment le lien de consentement.
@@ -515,6 +521,11 @@ Pour joindre le diagnostic local au même bilan, conserve d’abord
 l’architecture, l’état du projet et l’étape proposée sont repris. Le
 bilan n’ouvre ni Docker ni les sources et ne prouve pas que les fichiers
 viennent du même essai.
+
+Ajoute `--hidden-source source-masquee.json` pour joindre ce résultat au
+bilan. Ne partage ni le terminal ni les liens : le bilan indique
+`hiddenSource.state: not-visible` et garde la cause non confirmée.
+Il ne vérifie pas que les résumés viennent de la même installation.
 
 Le bilan refuse les fichiers incomplets, inversés ou qui contiennent
 les résultats détaillés. Il résume les deux premières pages fournies,
@@ -669,7 +680,13 @@ the two first-page catalogue commands (`--summary --expect-kind sonarr`
 and `--summary --expect-kind radarr`) and leave consent links on stderr.
 Run `python3 arrpilot-local.py review-first-reads --sonarr sonarr.json
 --radarr radarr.json` to combine both summaries offline. It cannot confirm
-the same installation, Web access or a denied source.
+the same installation or Web access. For the controlled negative check
+(ask for one source, grant only the other), use `--check-hidden-source`
+without catalogue result options and save stdout to `hidden.json`.
+Exit status remains 2. Optionally add `--hidden-source hidden.json`
+to the offline review. Only the exact masked response produces a
+summary. It does not show why the source was hidden; use both positive
+reads and confirm the actual consent choice.
 For a focused catalogue read, `--year`, `--monitoring` and `--file-state`
 can be combined before paging. Unknown file status is not a missing file;
 a filtered summary reports the total without publishing titles or filter values.

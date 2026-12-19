@@ -30,6 +30,10 @@ class Refused(Exception):
     pass
 
 
+class SourceNotVisible(Refused):
+    """The tool masked the result; this does not establish why."""
+
+
 def loopback_port(value, suffix):
     match = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})" + suffix, value)
     if not match or int(match[1]) > 65535:
@@ -179,6 +183,11 @@ def rpc(port, token, method, params, *, message_id=None):
     if len(matches) != 1 or matches[0].get("jsonrpc") != "2.0":
         raise Refused("Réponse MCP non reconnue.")
     result = matches[0].get("result")
+    if (method == "tools/call" and params.get("name") == TOOL
+            and isinstance(result, dict) and set(result) == {"isError", "content"}
+            and result["isError"] is True
+            and result["content"] == [{"type": "text", "text": "Source not visible."}]):
+        raise SourceNotVisible("Le catalogue n’est pas accessible à cette autorisation.")
     if not isinstance(result, dict) or result.get("isError"):
         raise Refused("Le catalogue n’est pas accessible à cette autorisation.")
     return result
@@ -545,6 +554,8 @@ def main():
                         help="Confirmer que le brouillon lu correspond au type attendu.")
     parser.add_argument("--file-counts", action="store_true",
                         help="Compter les états de fichier dans tous les résultats du catalogue filtré.")
+    parser.add_argument("--check-hidden-source", action="store_true",
+                        help="Résumer le résultat masqué d’un test de non-divulgation contrôlé.")
     parser.add_argument("--summary", action="store_true",
                         help="Afficher uniquement l’état de lecture et les compteurs, sans titres.")
     args = parser.parse_args()
@@ -554,6 +565,14 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
+        if args.check_hidden_source and (
+            args.agenda or args.page != 1 or any(value is not None for value in (
+                args.title, args.expect_kind, args.year, args.monitoring, args.file_state,
+                args.start, args.end, args.release_kind, args.episodes_tvdb, args.season,
+            )) or any((args.release_dates, args.file_counts, args.summary,
+                       args.missing_aired, args.season_status))
+        ):
+            raise Refused("--check-hidden-source exige une lecture simple du catalogue, sans option de résultat.")
         if args.file_counts and (episodes or args.agenda):
             raise Refused("--file-counts est réservé au catalogue.")
         filters = {key: value for key, value in (
@@ -614,10 +633,17 @@ def main():
             result = read_page(resource_port, token, args.source, args.page, title,
                                "radarr" if args.release_dates else args.expect_kind,
                                args.release_dates, release_window, filters, args.file_counts)
+        if args.check_hidden_source:
+            raise Refused("Le catalogue est lisible : aucun résumé de non-divulgation produit.")
         print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else "radarr" if args.release_dates else args.expect_kind,
                                         episodes=episodes) if args.summary else result,
                          indent=2, ensure_ascii=True))
         return 0
+    except SourceNotVisible as exc:
+        if args.check_hidden_source:
+            print(json.dumps({"schemaVersion": 1, "mode": "hidden-source-check",
+                              "state": "not-visible"}))
+        print(str(exc), file=sys.stderr)
     except Refused as exc:
         print(str(exc), file=sys.stderr)
     except (OSError, HTTPException, ValueError):

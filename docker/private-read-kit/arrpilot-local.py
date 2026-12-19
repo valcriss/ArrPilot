@@ -610,6 +610,18 @@ def first_trial_installation(path):
         raise Refused(message) from None
 
 
+def first_trial_hidden_source(path):
+    expected = {"schemaVersion": 1, "mode": "hidden-source-check", "state": "not-visible"}
+    try:
+        raw = bounded_local_file(str(Path(path).absolute()), "Contrôle", 512, False)
+        row = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_object)
+        if row != expected or type(row["schemaVersion"]) is not int:
+            raise ValueError("invalid hidden source summary")
+    except (OSError, ValueError, RecursionError, Refused):
+        raise Refused("Contrôle : fournis uniquement le JSON de --check-hidden-source.") from None
+    return {"state": "not-visible", "cause": "not-confirmed"}
+
+
 def review_first_reads(args):
     report = {
         "schemaVersion": 1,
@@ -621,6 +633,10 @@ def review_first_reads(args):
     }
     if args.installation is not None:
         report["installation"] = first_trial_installation(args.installation)
+    if args.hidden_source is not None:
+        report["hiddenSource"] = first_trial_hidden_source(args.hidden_source)
+        report["notChecked"].remove("denied-source")
+        report["notChecked"].append("hidden-source-cause")
     print(json.dumps(report, sort_keys=True))
 
 
@@ -633,6 +649,7 @@ def main():
     if reviewing:
         parser.add_argument("--sonarr", required=True)
         parser.add_argument("--radarr", required=True)
+        parser.add_argument("--hidden-source", help="JSON optionnel de --check-hidden-source.")
         parser.add_argument("--installation", help="JSON optionnel de status --json.")
     elif checking:
         parser.add_argument("--expect-draft", action="append")

@@ -447,8 +447,11 @@ private_docker_web() (
     IFS= read -r -t 90 -u "$browser_out" marker
     [[ "$marker" == ready ]]
     run_packaged_mcp() {
-      local expected=$1 browser_url="" status=0 step
+      local expected=$1 browser_url="" status=0 step arg hidden=0
       shift
+      for arg in "$@"; do
+        if [[ "$arg" == --check-hidden-source ]]; then hidden=1; fi
+      done
       (umask 077; : > "$scratch/packaged-browser.txt")
       (umask 077; exec python3 "$source_dir/arrpilot-mcp-check.py" \
         --issuer "$issuer" --resource "$resource" "$@" \
@@ -469,7 +472,9 @@ private_docker_web() (
       test -z "$(ss -H -ltn 'sport = :48900')"
       test "$status" -eq "$expected"
       if [[ "$expected" == 2 ]]; then
-        test ! -s "$scratch/packaged-result.json"
+        if [[ "$hidden" == 0 ]]; then
+          test ! -s "$scratch/packaged-result.json"
+        fi
         grep -Fq 'Le catalogue n’est pas accessible à cette autorisation.' "$scratch/packaged-browser.txt"
         return
       fi
@@ -544,7 +549,8 @@ private_docker_web() (
     echo "The extracted Python MCP client filtered the isolated native Radarr catalogue by exact TMDB identity."
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
-    read_packaged_page "${draft_list[1]}" 2
+    run_packaged_mcp 2 --source "${draft_list[1]}" --check-hidden-source
+    mv "$scratch/packaged-result.json" "$scratch/first-hidden.json"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
     read_packaged_agenda() {
@@ -591,7 +597,8 @@ private_docker_web() (
     "${launcher[@]}" status --json > "$scratch/first-installation.json"
     python3 "$source_dir/arrpilot-local.py" review-first-reads \
       --sonarr "$scratch/first-sonarr.json" --radarr "$scratch/first-radarr.json" \
-      --installation "$scratch/first-installation.json" > "$scratch/first-read-review.json"
+      --installation "$scratch/first-installation.json" \
+      --hidden-source "$scratch/first-hidden.json" > "$scratch/first-read-review.json"
     node --input-type=module -e '
       import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
@@ -602,12 +609,13 @@ private_docker_web() (
         sources: { sonarr: observed, radarr: observed },
         installation: { architecture: process.argv[2], volume: "recognized",
           container: "running", next: "use-active-session" },
-        notChecked: ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
+        hiddenSource: { state: "not-visible", cause: "not-confirmed" },
+        notChecked: ["same-installation", "web", "docker-desktop", "external-clients", "hidden-source-cause"],
       });
     ' "$scratch/first-read-review.json" "$(docker image inspect --format '{{.Architecture}}' "$runtime")"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
-    echo "The extracted kit combined the installation status and both packaged first-read summaries without another source request."
+    echo "The extracted kit combined both packaged first reads and the masked source outcome without another source request."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-
