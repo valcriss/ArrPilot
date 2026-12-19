@@ -375,6 +375,39 @@ vérifier les points suivants sur **le même** essai :
 Une condition non exécutée reste **non vérifiée**. Ne pas reporter de clé,
 d’adresse de source privée ou de jeton dans le compte rendu.
 
+#### Compte rendu de recette Desktop
+
+Consigner un résultat par ligne : **validé**, **bloqué** ou **non
+vérifié**. Garder la première étape bloquée et noter ce qui manque.
+Ne pas recopier une preuve Linux dans la colonne Desktop : la recette
+doit porter sur le même poste, les mêmes images et le même projet.
+
+| Point à consigner              | Ce qui vaut validation sur Desktop                                                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Précontrôle du moteur          | Le diagnostic PowerShell renvoie `candidate-only`, avec Docker Desktop actif en mode Linux. Cela ne valide que le moteur et Compose.                         |
+| Démarrage depuis le kit        | Les deux images et leur révision sont vérifiées ; le projet neuf démarre sans modifier un projet existant.                                                   |
+| Accès local et 2FA             | Le navigateur du poste ouvre le Web sur la boucle locale et demande la 2FA ; un autre hôte du banc ne peut pas y accéder.                                    |
+| Montages privés                | Les deux fichiers factices sont montés en lecture seule et lisibles par l’UID conteneur 10001. Aucun parcours n’est validé avec un montage élargi.           |
+| Deux lectures et consentement  | Avant approbation, aucune requête ; ensuite, Sonarr et Radarr lus. Une panne garde la source saine visible ; le scénario MCP reste distinct du scénario Web. |
+| Arrêt et intégrité des sources | L’interface n’est plus joignable ; les journaux de recette n’indiquent ni écriture ni téléchargement.                                                        |
+
+Un essai Web Desktop validé ne valide pas à lui seul le client MCP
+du kit sur Desktop : consigner séparément les deux lectures MCP et la
+source non sélectionnée si ces trois vérifications ont été exécutées sur
+ce même banc. Le bilan JSON du kit peut compléter, mais pas remplacer,
+ces constatations. Claude et ChatGPT restent deux validations distinctes.
+
+#### Desktop test record (English)
+
+Mark each item **passed**, **blocked**, or **not checked** on the same
+Windows host, image revision, and private project. Use the rows above:
+engine preflight, clean start, local Web access and 2FA, read-only
+mounts, two separately approved catalogues and a partial outage, then
+shutdown and no writes. `candidate-only` only confirms that the Desktop
+Linux engine and Compose responded. Keep Web, the packaged MCP client,
+Claude, and ChatGPT as distinct checks. Report the first blocked step
+without private endpoints, keys, consent URLs or catalogue details.
+
 ## Titres communs dans la lecture groupée
 
 Dans la bibliothèque des deux à quatre sources sélectionnées, les copies qui partagent

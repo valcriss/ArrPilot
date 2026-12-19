@@ -28,6 +28,9 @@ Desktop Windows/macOS et les démons distants ne sont pas validés.
 - **Windows/macOS** : l’installation et la lecture avec Docker Desktop
   ne sont pas validées. Une réussite Linux ne vaut pas validation du
   réseau hôte, des montages ou de l’UID conteneur sur Desktop.
+  Le [protocole Desktop séparé](https://github.com/valcriss/ArrPilot/blob/main/docs/local-private-read.md#recette-windows-à-exécuter-sur-un-banc-dédié)
+  décrit ce qu’il reste à valider sur un banc Windows isolé,
+  pas une procédure d’installation prise en charge.
 
 ## Valider le premier essai local
 
