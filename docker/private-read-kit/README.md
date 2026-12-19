@@ -463,8 +463,11 @@ Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
 1. Dans le Web, vérifie que Sonarr et Radarr sont tous les deux indiqués
    comme lus. Un catalogue vide peut réussir ; une source indisponible
    ne valide pas cette étape.
-2. Relance le client Python avec `--summary`, une fois pour chaque
-   source, en ne consentant qu’à celle demandée. Le JSON affiche
+2. Relance le client Python avec `--summary --expect-kind sonarr`,
+   puis `--summary --expect-kind radarr` pour l’autre source, en ne
+   consentant qu’à celle demandée. Le client vérifie le type renvoyé par
+   le serveur, même pour une page vide. Le champ `sourceKind` indique
+   le type confirmé, sans identifier ton instance. Le JSON affiche
    `state: observed`, le nombre de lignes de la page (`rowCount`)
    et l’existence d’une page suivante (`hasNextPage`). Une page vide
    retourne zéro ; un accès refusé ou indisponible ne produit aucun

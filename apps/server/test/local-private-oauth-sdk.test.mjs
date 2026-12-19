@@ -561,7 +561,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       const summary = await bundledClient(
         radarr,
         { kind: "approve", sources: [radarr] },
-        ["--summary", "--title", "tmdb:401"],
+        ["--summary", "--expect-kind", "radarr", "--title", "tmdb:401"],
       );
       assert.deepEqual(summary, {
         mode: "catalogue",
@@ -569,7 +569,14 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         page: 1,
         rowCount: 1,
         hasNextPage: false,
+        sourceKind: "radarr",
       });
+      const wrongKind = await bundledClient(
+        radarr,
+        { kind: "approve", sources: [radarr] },
+        ["--summary", "--expect-kind", "sonarr"],
+      );
+      assert.match(wrongKind, /Type de source inattendu/u);
       const finalRadarrReads = r.countReads().received;
       assert.ok(finalRadarrReads > initialRadarrReads);
     }
