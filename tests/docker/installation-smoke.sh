@@ -475,16 +475,25 @@ private_docker_web() (
       fi
     }
     read_packaged_page() {
-      local source=$1 expected=$2 title=${3:-}
+      local source=$1 expected=$2 title=${3:-} file_counts=${4:-0}
       local -a filters=()
       if [[ -n "$title" ]]; then filters=(--title "$title"); fi
+      if [[ "$file_counts" == 1 ]]; then filters+=(--file-counts); fi
       run_packaged_mcp "$expected" --source "$source" "${filters[@]}"
       if [[ "$expected" == 2 ]]; then return; fi
       node --input-type=module -e '
         import assert from "node:assert/strict";
         import { readFileSync } from "node:fs";
         const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
-        assert.deepEqual(Object.keys(result).sort(), ["nextPage", "page", "rows"]);
+        const countFiles = process.argv[3] === "1";
+        assert.deepEqual(Object.keys(result).sort(), countFiles
+          ? ["fileCounts", "nextPage", "page", "rows", "totalMatches"]
+          : ["nextPage", "page", "rows"]);
+        if (countFiles) {
+          assert.deepEqual(Object.keys(result.fileCounts).sort(), ["none", "reported", "unknown"]);
+          assert.equal(result.totalMatches, 512);
+          assert.equal(Object.values(result.fileCounts).reduce((a, b) => a + b, 0), 512);
+        }
         assert.equal(result.page, 1);
         const filter = process.argv[2];
         assert.equal(result.nextPage, filter ? null : 2);
@@ -492,7 +501,7 @@ private_docker_web() (
         if (filter) assert.equal(result.rows[0].title, "L’Île en papier");
         for (const row of result.rows)
           assert.deepEqual(Object.keys(row).sort(), ["files", "monitored", "title", "year"]);
-      ' "$scratch/packaged-result.json" "$title"
+      ' "$scratch/packaged-result.json" "$title" "$file_counts"
     }
     IFS= read -r mcp_episode_path < "$fixture/sonarr-episode-path"
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
@@ -527,7 +536,8 @@ private_docker_web() (
     # asks for Radarr anyway; there must be no third upstream read.
     check_native_reads 1 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 1 "$fixture/radarr-calls" /api/v3/movie
-    read_packaged_page "${draft_list[0]}" 0
+    read_packaged_page "${draft_list[0]}" 0 "" 1
+    echo "The extracted MCP client counted file states across all 512 consented catalogue rows before pagination."
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 1 "$fixture/radarr-calls" /api/v3/movie
     read_packaged_page "${draft_list[1]}" 0 "tmdb:2000000003"

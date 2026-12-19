@@ -198,11 +198,13 @@ RELEASE_KINDS = {"cinema": "theatricalOn", "digital": "digitalOn", "physical": "
 
 
 def read_page(port, token, source, page, title=None, expected_kind=None,
-              release_dates=False, release_window=None, filters=None):
+              release_dates=False, release_window=None, filters=None, file_counts=False):
     initialize(port, token)
     arguments = {"source": source, "page": page}
     if filters:
         arguments.update(filters)
+    if file_counts:
+        arguments["includeFileCounts"] = True
     if title is not None:
         arguments["title"] = title
     if release_dates:
@@ -223,7 +225,7 @@ def read_page(port, token, source, page, title=None, expected_kind=None,
         raise Refused("Type de source inattendu : vérifie que tu as sélectionné le bon brouillon.")
     rows = result.get("rows")
     if (not isinstance(rows, list) or len(rows) > 20 or result.get("page") != page
-            or ((release_dates or filters) and type(result.get("page")) is not int)):
+            or ((release_dates or filters or file_counts) and type(result.get("page")) is not int)):
         raise Refused("Page du catalogue non reconnue.")
     safe_rows = []
     for row in rows:
@@ -257,13 +259,25 @@ def read_page(port, token, source, page, title=None, expected_kind=None,
     if next_page is not None and (type(next_page) is not int or next_page != page + 1):
         raise Refused("Page du catalogue non reconnue.")
     answer = {"page": page, "nextPage": next_page, "rows": safe_rows}
-    if release_dates or filters:
+    if release_dates or filters or file_counts:
         total = result.get("totalMatches")
         if (type(total) is not int or not 0 <= total <= 512
                 or len(rows) != min(20, max(0, total - (page - 1) * 20))
                 or next_page != (page + 1 if page * 20 < total else None)):
             raise Refused("Pagination du catalogue filtré non reconnue.")
         answer["totalMatches"] = total
+        if file_counts:
+            counts = result.get("fileCounts")
+            states = ("reported", "none", "unknown")
+            only = (filters or {}).get("fileState")
+            if (not isinstance(counts, dict) or set(counts) != set(states)
+                    or any(type(counts[state]) is not int
+                           or not sum(row["files"] == state for row in rows) <= counts[state] <= total
+                           or (only is not None and state != only and counts[state] != 0)
+                           for state in states)
+                    or sum(counts.values()) != total):
+                raise Refused("Bilan des fichiers du catalogue non reconnu.")
+            answer["fileCounts"] = {state: counts[state] for state in states}
         if release_window is not None:
             coverage = result.get("releaseCoverage")
             fields = ("considered", "outside", "missing")
@@ -493,6 +507,8 @@ def review_summary(result, agenda, expected_kind=None, episodes=False):
         summary["totalMatches"] = result["totalMatches"]
         if "releaseCoverage" in result:
             summary["releaseCoverage"] = result["releaseCoverage"]
+        if "fileCounts" in result:
+            summary["fileCounts"] = result["fileCounts"]
     if episodes and "seasonStatus" in result:
         summary["seasonStatus"] = result["seasonStatus"]
     return summary
@@ -527,6 +543,8 @@ def main():
     parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
     parser.add_argument("--expect-kind", choices=("sonarr", "radarr"),
                         help="Confirmer que le brouillon lu correspond au type attendu.")
+    parser.add_argument("--file-counts", action="store_true",
+                        help="Compter les états de fichier dans tous les résultats du catalogue filtré.")
     parser.add_argument("--summary", action="store_true",
                         help="Afficher uniquement l’état de lecture et les compteurs, sans titres.")
     args = parser.parse_args()
@@ -536,6 +554,8 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
+        if args.file_counts and (episodes or args.agenda):
+            raise Refused("--file-counts est réservé au catalogue.")
         filters = {key: value for key, value in (
             ("year", args.year), ("monitoring", args.monitoring),
             ("fileState", args.file_state),
@@ -593,7 +613,7 @@ def main():
         else:
             result = read_page(resource_port, token, args.source, args.page, title,
                                "radarr" if args.release_dates else args.expect_kind,
-                               args.release_dates, release_window, filters)
+                               args.release_dates, release_window, filters, args.file_counts)
         print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else "radarr" if args.release_dates else args.expect_kind,
                                         episodes=episodes) if args.summary else result,
                          indent=2, ensure_ascii=True))

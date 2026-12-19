@@ -545,6 +545,14 @@ manque. Avec ces filtres, `--summary` fournit aussi le total correspondant,
 sans nom de titre ni valeur des filtres. Pour le bilan des deux premières
 lectures, utilise les synthèses non filtrées de la page 1.
 
+Ajoute `--file-counts --summary` pour séparer le nombre de lignes de la
+page du total filtré. `fileCounts` distingue les fichiers signalés, les
+absences signalées et les états inconnus sur l’ensemble de la lecture
+autorisée, avant pagination. Ces compteurs portent sur une seule source,
+pas sur des titres dédupliqués entre instances. Ils ne nécessitent ni
+lecture supplémentaire ni vérification sur disque. Le bilan
+`review-first-reads` continue d’attendre les synthèses sans cette option.
+
 ### Consulter les dates de sortie des films Radarr
 
 Avec une source Radarr autorisée, `--release-dates` ajoute les dates
