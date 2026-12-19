@@ -151,6 +151,9 @@ def probe_mounts(args, image_id, env):
 
 
 def launch(args, root):
+    json_status = getattr(args, "json_status", False)
+    if json_status and args.step != "status":
+        raise Refused("--json est réservé à l’étape status.")
     architecture = ARCHITECTURES.get(platform.machine())
     if sys.platform != "linux" or architecture is None:
         raise Refused("Ce lanceur est réservé à Docker Engine sur Linux AMD64 ou ARM64.")
@@ -271,6 +274,22 @@ def launch(args, root):
                 *base[1:], "--profile", "maintenance", "--profile", "operator",
                 "--profile", "private-web", "config", "--quiet")
         if args.step == "status":
+            if json_status:
+                formats = report_local_files(args, quiet=True)
+                print(json.dumps({
+                    "schemaVersion": 1,
+                    "architecture": architecture,
+                    "kit": "verified",
+                    "images": "verified",
+                    "compose": "verified",
+                    "volume": "recognized" if found else "missing",
+                    "container": "running" if containers else "not-running",
+                    "files": formats,
+                    "notChecked": ["mounts", "account", "second-factor", "approvals-active", "source-read"],
+                    "next": ("use-active-session" if containers
+                             else "resume-existing-trial" if found else "initialize-new-trial"),
+                }, sort_keys=True))
+                return
             print("Kit, images Linux locales et configuration Compose : vérifiés.")
             print("Volume d’essai : reconnu." if found else "Volume d’essai : absent.")
             print("Projet : conteneur en cours d’exécution." if containers
@@ -499,24 +518,27 @@ def check_files(args, root):
     print("Contrôle local uniquement : aucun démarrage, montage ni accès aux sources.")
 
 
-def report_local_files(args, include_missing=False, expected_drafts=None):
-    for role, value, limit, private in (
-        ("Clé d’installation", args.key, 66, True),
-        ("Approbations", args.approvals, 16384, True),
-        ("Certificats CA", args.ca, 262144, False),
+def report_local_files(args, include_missing=False, expected_drafts=None, quiet=False):
+    formats = {}
+    out = (lambda _message: None) if quiet else print
+    for field, role, value, limit, private in (
+        ("key", "Clé d’installation", args.key, 66, True),
+        ("approvals", "Approbations", args.approvals, 16384, True),
+        ("ca", "Certificats CA", args.ca, 262144, False),
     ):
         if value is None:
+            formats[field] = "not-supplied"
             if include_missing:
-                print(f"{role} : fichier non fourni au contrôle.")
+                out(f"{role} : fichier non fourni au contrôle.")
             continue
         data = bounded_local_file(value, role, limit, private)
         try:
             if role == "Clé d’installation":
                 if not re.fullmatch(rb"[a-f0-9]{64}(?:\r?\n)?", data):
                     raise Refused("Clé d’installation : format invalide (64 chiffres hexadécimaux minuscules attendus).")
-                print("Clé d’installation : format vérifié.")
+                out("Clé d’installation : format vérifié.")
             elif role == "Approbations":
-                print(f"Approbations : format vérifié ({check_approval_document(data, expected_drafts)} source(s)).")
+                out(f"Approbations : format vérifié ({check_approval_document(data, expected_drafts)} source(s)).")
             else:
                 try:
                     pem = data.decode("ascii")
@@ -526,9 +548,12 @@ def report_local_files(args, include_missing=False, expected_drafts=None):
                     ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=pem)
                 except (ValueError, ssl.SSLError):
                     raise Refused("Certificats CA : utilise un fichier PEM de certificats publics uniquement.") from None
-                print("Certificats CA : format PEM vérifié.")
+                out("Certificats CA : format PEM vérifié.")
+            formats[field] = "format-verified"
         finally:
             data[:] = b"\0" * len(data)
+
+    return formats
 
 
 def main():
@@ -554,6 +579,8 @@ def main():
         parser.add_argument("--client")
         parser.add_argument("--callback")
         parser.add_argument("--draft", action="append")
+        parser.add_argument("--json", dest="json_status", action="store_true",
+                            help="Synthèse sans chemins ni identifiants (status uniquement).")
     try:
         if checking:
             check_files(parser.parse_args(sys.argv[2:]), root)

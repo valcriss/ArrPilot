@@ -218,6 +218,13 @@ personnalisé. Omet les fichiers qui ne sont pas encore prêts : le contrôle
 les indiquera comme non fournis. Il ne révèle aucun chemin ni secret,
 ne démarre rien, ne monte rien et ne contacte ni Sonarr ni Radarr.
 
+Pour un diagnostic concis à transmettre, utilise `arr status --json`.
+Le JSON distingue un projet neuf, un essai à reprendre et une session
+en cours. La liste `notChecked` signale notamment que les montages,
+le compte, les droits et la lecture ne sont pas prouvés. Le contrôle
+n’affiche aucun nom de projet, chemin, identifiant ni contenu de fichier.
+S’il échoue, il ne produit pas de JSON de réussite.
+
 Pour vérifier aussi que Docker peut ouvrir les fichiers comme ArrPilot avant
 `arr read`, lance explicitement :
 

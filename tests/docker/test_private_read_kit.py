@@ -467,6 +467,34 @@ class PrivateReadLauncher(unittest.TestCase):
                     self.assertNotIn(secret, result)
         self.exec.assert_not_called()
 
+    def test_json_status_is_shareable_and_never_starts_a_container(self):
+        self.key.write_text("a3" * 32)
+        for self.found, self.running, volume, container, step in (
+            ("", "", "missing", "not-running", "initialize-new-trial"),
+            (self.volume, "", "recognized", "not-running", "resume-existing-trial"),
+            (self.volume, "container-not-for-output", "recognized", "running", "use-active-session"),
+        ):
+            with self.subTest(step=step), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.invoke("status", key=str(self.key), json_status=True)
+            data = json.loads(output.getvalue())
+            self.assertEqual(data, {
+                "schemaVersion": 1, "architecture": "amd64",
+                "kit": "verified", "images": "verified", "compose": "verified",
+                "volume": volume, "container": container, "next": step,
+                "files": {"key": "format-verified", "approvals": "not-supplied", "ca": "not-supplied"},
+                "notChecked": ["mounts", "account", "second-factor", "approvals-active", "source-read"],
+            })
+            for private in (str(self.key), self.volume, "container-not-for-output"):
+                self.assertNotIn(private, output.getvalue())
+        with self.assertRaisesRegex(self.launcher.Refused, "--json est réservé"):
+            self.invoke("init", json_status=True)
+        self.approvals.write_text("{}")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(self.launcher.Refused, "Approbations : format invalide"):
+                self.invoke("status", approvals=str(self.approvals), json_status=True)
+        self.assertEqual(output.getvalue(), "")
+        self.exec.assert_not_called()
+
     def test_status_refuses_unrecognized_trial_and_invalid_input(self):
         self.running, self.found = "unexpected-container", ""
         with self.assertRaisesRegex(self.launcher.Refused, "volume d’essai"):
