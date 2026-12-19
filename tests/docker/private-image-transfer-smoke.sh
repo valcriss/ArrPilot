@@ -156,29 +156,54 @@ sudo -n systemd-run --quiet --unit "$unit" --collect \
   --ip6tables=false --ip-masq=false --ip-forward=false --storage-driver overlay2
 started=yes
 export DOCKER_HOST="unix://$scratch/docker.sock"
+receiver_ready=no
 for ((attempt=0; attempt<40; attempt++)); do
-  if docker info --format '{{.DockerRootDir}}' > "$scratch/root" 2>/dev/null; then
+  if receiver_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); then
+    # A reply from the producer or another engine is not a transient startup error.
+    if [[ "$receiver_root" != "$scratch/data" || "$receiver_root" == "$producer_root" ]]; then
+      echo "Receiver isolation check failed: Docker answered from an unexpected data root." >&2
+      exit 1
+    fi
+    receiver_ready=yes
     break
   fi
   sleep 1
 done
-test "$(cat "$scratch/root")" = "$scratch/data"
-test "$producer_root" != "$scratch/data"
-images=$(docker image ls --all --quiet)
-containers=$(docker container ls --all --quiet)
-volumes=$(docker volume ls --quiet)
-test -z "$images"
-test -z "$containers"
-test -z "$volumes"
+if [[ "$receiver_ready" != yes ]]; then
+  echo "Receiver engine did not answer on its private socket within 40 attempts." >&2
+  exit 1
+fi
+echo "The receiver engine answered on the private socket with the expected isolated data root."
+check_receiver_empty() {
+  local objects
+  if ! objects=$(docker "$1" ls "${@:2}"); then
+    echo "Could not enumerate receiver $1 objects before import." >&2
+    return 1
+  fi
+  if [[ -n "$objects" ]]; then
+    echo "The isolated receiver already had $1 objects before import." >&2
+    return 1
+  fi
+}
+check_receiver_empty image --all --quiet
+check_receiver_empty container --all --quiet
+check_receiver_empty volume --quiet
 for image in "$runtime" "$initializer" "$runtime_id" "$initializer_id"; do
   if docker image inspect "$image" >/dev/null 2>&1; then
     echo "The isolated CI receiver still had an exported image." >&2
     exit 1
   fi
 done
-node "$tool" preflight "$bundle" "$sha" >/dev/null
-python3 "$kit_tool" "$bundle/private-read.zip" --revision "$revision" \
-  --sha256 "$kit_sha" --extract-to "$scratch/validated-config"
+echo "The receiver had no images, containers or volumes before preflight."
+if ! node "$tool" preflight "$bundle" "$sha" >/dev/null; then
+  echo "The receiver archive preflight failed before image import." >&2
+  exit 1
+fi
+if ! python3 "$kit_tool" "$bundle/private-read.zip" --revision "$revision" \
+  --sha256 "$kit_sha" --extract-to "$scratch/validated-config"; then
+  echo "The receiver could not extract the verified configuration archive." >&2
+  exit 1
+fi
 if node "$tool" verify-loaded "$bundle" "$sha" >/dev/null 2>&1; then
   echo "The receiver reported verified images before load." >&2
   exit 1
