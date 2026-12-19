@@ -180,3 +180,16 @@ l’argument `--loopback-rehearsal` et une origine HTTPS fictive sous `.test` ou
 éphémère et n’annonce jamais une release prête. Un proxy TLS de test, lié lui
 aussi à la boucle locale, atteint la sonde de vie, mais la sonde de disponibilité
 reste à 503 et MCP n’est pas publié. Le test arrête ensuite le processus.
+
+## Session Web de recette à travers le proxy TLS
+
+Le test de session active explicitement les routes de mot de passe, second
+facteur et vérification de session sur une fabrique HTTP de test. Il utilise
+le service de connexion existant avec un stockage de facteurs simulé et des
+cookies `__Host-` sécurisés. Il vérifie qu’un défi seul ne donne pas accès à
+la session, qu’une origine différente est refusée avant la vérification et
+qu’un défi consommé ne peut pas donner une seconde session.
+
+Le processus habituel et le point d’entrée de recette précédent ne branchent
+pas ces routes. Le test ne valide ni une base de production, ni un navigateur
+externe, ni MCP.

@@ -1,0 +1,97 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { createPrivateWebLogin } from "../application/private-web-login.js";
+import { createWebAuthCookies } from "./web-auth-cookies.js";
+import { createTrustedProxyWebAuthOriginPolicy } from "./web-auth-origin.js";
+
+export type ProxyBrowserSession = Readonly<{
+  login: Pick<
+    ReturnType<typeof createPrivateWebLogin>,
+    "beginBrowser" | "completeBrowser" | "cancelBrowser"
+  >;
+  resolveSession: (token: string) => Promise<{ userId: string } | null>;
+}>;
+
+const passwordInput = z.strictObject({
+  email: z.string().max(254),
+  password: z.string().max(256),
+});
+const totpInput = z.strictObject({ code: z.string().regex(/^[0-9]{6}$/u) });
+const cookies = createWebAuthCookies();
+
+const privateReply = (reply: FastifyReply) =>
+  reply.header("Cache-Control", "no-store");
+
+export function registerProxyBrowserSession(
+  app: FastifyInstance,
+  options: Parameters<typeof createTrustedProxyWebAuthOriginPolicy>[0],
+  { login, resolveSession }: ProxyBrowserSession,
+) {
+  const admitsMutation = createTrustedProxyWebAuthOriginPolicy(options);
+  const clients = new WeakMap<FastifyRequest, string>();
+  const mutation = {
+    bodyLimit: 4096,
+    onRequest(request: FastifyRequest, reply: FastifyReply, done: () => void) {
+      const client = admitsMutation(request.raw);
+      if (client === null) {
+        void privateReply(reply).code(403).send();
+        return;
+      }
+      clients.set(request, client);
+      done();
+    },
+  };
+  app.post("/api/v1/session/password", mutation, async (request, reply) => {
+    const client = clients.get(request);
+    if (!client) return privateReply(reply).code(403).send();
+    const input = passwordInput.safeParse(request.body);
+    if (!input.success) return privateReply(reply).code(400).send();
+    const existing = cookies.read("challenge", request.raw.rawHeaders);
+    if (existing !== null) await login.cancelBrowser(existing);
+    const challenge = await login.beginBrowser({
+      peerIp: client,
+      ...input.data,
+    });
+    if (challenge === null)
+      return privateReply(reply)
+        .header("Set-Cookie", cookies.expire("challenge"))
+        .code(401)
+        .send();
+    if (reply.raw.destroyed) {
+      await login.cancelBrowser(challenge.token);
+      return;
+    }
+    return privateReply(reply)
+      .header(
+        "Set-Cookie",
+        cookies.set("challenge", challenge.token, challenge.remainingSeconds),
+      )
+      .code(204)
+      .send();
+  });
+  app.post("/api/v1/session/totp", mutation, async (request, reply) => {
+    const client = clients.get(request);
+    if (!client) return privateReply(reply).code(403).send();
+    const challenge = cookies.read("challenge", request.raw.rawHeaders);
+    if (challenge === null) return privateReply(reply).code(401).send();
+    const input = totpInput.safeParse(request.body);
+    if (!input.success) return privateReply(reply).code(400).send();
+    const session = await login.completeBrowser(
+      client,
+      challenge,
+      input.data.code,
+    );
+    if (session === null) return privateReply(reply).code(401).send();
+    return privateReply(reply)
+      .header("Set-Cookie", [...cookies.promote(session.token, 900)])
+      .code(204)
+      .send();
+  });
+  app.get("/api/v1/session", async (request, reply) => {
+    const token = cookies.read("session", request.raw.rawHeaders);
+    const session = token === null ? null : await resolveSession(token);
+    return privateReply(reply)
+      .code(session === null ? 401 : 204)
+      .send();
+  });
+}

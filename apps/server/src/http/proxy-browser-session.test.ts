@@ -1,0 +1,254 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { createServer, request as httpsRequest } from "node:https";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { buildApp } from "../app.js";
+import { createPrivateWebLogin } from "../application/private-web-login.js";
+
+type Store = Parameters<typeof createPrivateWebLogin>[0];
+const proof = Object.freeze({}) as NonNullable<
+  Awaited<ReturnType<Store["issueWebLoginPasswordProof"]>>
+>;
+const hostname = "arrpilot.example.test";
+const fixtureSession = "ws1_" + "A".repeat(43);
+
+test("proxy-only session cannot be attached to the default local transport", () => {
+  const login = createPrivateWebLogin(
+    {
+      issueWebLoginPasswordProof: async () => null,
+      cancelWebLoginPasswordProof: async () => {},
+      completeWebLoginTotp: async () => null,
+    },
+    () => null,
+  );
+  expect(() =>
+    buildApp({
+      proxyBrowserSession: { login, resolveSession: async () => null },
+    }),
+  ).toThrow("Browser sessions require trusted proxy transport.");
+});
+
+test(
+  "password and second factor yield a secure session through a real local TLS edge",
+  { timeout: 15_000 },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "arrpilot-proxy-browser-"));
+    const keyFile = join(directory, "fixture.key");
+    const certFile = join(directory, "fixture.pem");
+    const factors = {
+      issueWebLoginPasswordProof: vi.fn<Store["issueWebLoginPasswordProof"]>(
+        async (_attempt, email, password) =>
+          email === "fixture@example.test" &&
+          password === "A fictitious passphrase"
+            ? proof
+            : null,
+      ),
+      cancelWebLoginPasswordProof: vi.fn<Store["cancelWebLoginPasswordProof"]>(
+        async () => {},
+      ),
+      completeWebLoginTotp: vi.fn<Store["completeWebLoginTotp"]>(
+        async (_attempt, _proof, code) =>
+          code === "123456" ? { token: fixtureSession } : null,
+      ),
+    };
+    const login = createPrivateWebLogin(factors, () => null);
+    const resolveSession = vi.fn(async (token: string) =>
+      token === fixtureSession ? { userId: "synthetic-account" } : null,
+    );
+    let app: ReturnType<typeof buildApp> | undefined;
+    let backend: AddressInfo | undefined;
+    let edge: ReturnType<typeof createServer> | undefined;
+    try {
+      execFileSync(
+        "openssl",
+        [
+          "req",
+          "-new",
+          "-x509",
+          "-nodes",
+          "-newkey",
+          "ec",
+          "-pkeyopt",
+          "ec_paramgen_curve:prime256v1",
+          "-days",
+          "1",
+          "-subj",
+          "/CN=" + hostname,
+          "-addext",
+          "subjectAltName=DNS:" + hostname,
+          "-keyout",
+          keyFile,
+          "-out",
+          certFile,
+        ],
+        { stdio: "ignore", timeout: 5000 },
+      );
+      const [key, cert] = await Promise.all([
+        readFile(keyFile),
+        readFile(certFile),
+      ]);
+      edge = createServer({ key, cert }, (incoming, response) => {
+        if (!backend) {
+          response.writeHead(503).end();
+          return;
+        }
+        const rawHeaders = [
+          "Host",
+          incoming.headers.host ?? "",
+          "X-Forwarded-Proto",
+          "https",
+          "X-Forwarded-For",
+          "192.0.2.31",
+        ];
+        for (const header of [
+          "origin",
+          "sec-fetch-site",
+          "cookie",
+          "content-type",
+          "content-length",
+        ]) {
+          const value = incoming.headers[header];
+          if (typeof value === "string") rawHeaders.push(header, value);
+        }
+        const outgoing = httpRequest(
+          {
+            hostname: "127.0.0.1",
+            port: backend.port,
+            path: incoming.url,
+            method: incoming.method,
+            headers: rawHeaders,
+          },
+          (reply) => {
+            response.writeHead(reply.statusCode ?? 502, reply.headers);
+            reply.pipe(response);
+          },
+        );
+        outgoing.once("error", () => response.writeHead(502).end());
+        incoming.pipe(outgoing);
+      });
+      const proxy = edge;
+      await new Promise<void>((resolve, reject) => {
+        proxy.once("error", reject);
+        proxy.listen(0, "127.0.0.1", resolve);
+      });
+      const port = (proxy.address() as AddressInfo).port;
+      const origin = "https://" + hostname + ":" + port;
+      app = buildApp({
+        trustedProxyTransport: { origin, proxyAddresses: ["127.0.0.1"] },
+        proxyBrowserSession: { login, resolveSession },
+      });
+      await app.listen({ host: "127.0.0.1", port: 0 });
+      backend = app.server.address() as AddressInfo;
+
+      type Result = {
+        status: number | undefined;
+        cookies: string[];
+        cache?: string | undefined;
+      };
+      function send(
+        path: string,
+        value?: object,
+        cookie?: string,
+        from = origin,
+      ): Promise<Result> {
+        const body = value === undefined ? undefined : JSON.stringify(value);
+        const headers = {
+          host: hostname + ":" + port,
+          origin: from,
+          "sec-fetch-site": "same-origin",
+          ...(cookie === undefined ? {} : { cookie }),
+          ...(body === undefined
+            ? {}
+            : {
+                "content-type": "application/json",
+                "content-length": Buffer.byteLength(body),
+              }),
+        };
+        return new Promise((resolve, reject) => {
+          const req = httpsRequest(
+            {
+              hostname: "127.0.0.1",
+              port,
+              servername: hostname,
+              ca: cert,
+              method: body === undefined ? "GET" : "POST",
+              path: "/api/v1/session" + path,
+              headers,
+            },
+            (res) => {
+              res.resume();
+              res.once("end", () =>
+                resolve({
+                  status: res.statusCode,
+                  cookies: res.headers["set-cookie"] ?? [],
+                  cache: res.headers["cache-control"],
+                }),
+              );
+              res.once("error", reject);
+            },
+          );
+          req.setTimeout(3000, () =>
+            req.destroy(new Error("Fixture request timed out")),
+          );
+          req.once("error", reject);
+          req.end(body);
+        });
+      }
+      const credentials = {
+        email: "fixture@example.test",
+        password: "A fictitious passphrase",
+      };
+      expect((await send("")).status).toBe(401);
+      expect(
+        (
+          await send(
+            "/password",
+            credentials,
+            undefined,
+            "https://other.example.test",
+          )
+        ).status,
+      ).toBe(403);
+      expect(factors.issueWebLoginPasswordProof).not.toHaveBeenCalled();
+      const begun = await send("/password", credentials);
+      expect(begun.status).toBe(204);
+      expect(begun.cache).toBe("no-store");
+      expect(begun.cookies[0]).toMatch(
+        /^__Host-arrpilot-challenge=.*; Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=/u,
+      );
+      const pending = begun.cookies[0]!.split(";")[0]!;
+      expect((await send("", undefined, pending)).status).toBe(401);
+      expect((await send("/totp", { code: "111111" }, pending)).status).toBe(
+        401,
+      );
+      const signedIn = await send("/totp", { code: "123456" }, pending);
+      expect(signedIn.status).toBe(204);
+      expect(signedIn.cookies).toHaveLength(2);
+      expect(signedIn.cookies[0]).toMatch(
+        /^__Host-arrpilot-challenge=; .*; Max-Age=0$/u,
+      );
+      expect(signedIn.cookies[1]).toMatch(
+        /^__Host-arrpilot-session=.*; Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=900$/u,
+      );
+      const session = signedIn.cookies[1]!.split(";")[0]!;
+      expect((await send("", undefined, session)).status).toBe(204);
+      expect(resolveSession).toHaveBeenCalledExactlyOnceWith(fixtureSession);
+      expect((await send("/totp", { code: "123456" }, pending)).status).toBe(
+        401,
+      );
+      expect(factors.completeWebLoginTotp).toHaveBeenCalledTimes(2);
+    } finally {
+      await login.close();
+      if (edge?.listening)
+        await new Promise<void>((resolve, reject) =>
+          edge!.close((error) => (error ? reject(error) : resolve())),
+        );
+      await app?.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
