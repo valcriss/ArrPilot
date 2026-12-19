@@ -492,6 +492,25 @@ Les épisodes à venir ou dont la date ou le fichier est inconnu ne sont
 pas comptés par ce raccourci. Il utilise la lecture affichée sans
 recontacter Sonarr.
 
+### Consulter les dates de sortie des films Radarr
+
+Avec une source Radarr autorisée, `--release-dates` ajoute les dates
+connues au résultat, sans interroger un calendrier externe. Pour limiter
+la lecture à une période inclusive (366 jours au plus) et à un type :
+
+```sh
+python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
+  --resource 'http://127.0.0.1:49102/mcp' --source '<identifiant Radarr>' \
+  --release-dates --from 2027-01-01 --to 2027-01-31 --release-kind digital
+```
+
+Les types sont `cinema`, `digital` et `physical`. Sans période, les
+films aux dates inconnues restent visibles ; dans une période, seules
+les dates qui correspondent sont affichées. `--summary` conserve le
+nombre total de films correspondants, sans transmettre les dates ni les
+titres. Il s’agit du catalogue existant, pas d’une recherche de films à
+ajouter.
+
 ### Lire les épisodes d’une série Sonarr
 
 Dans la même session locale, demande la source Sonarr (et n’autorise

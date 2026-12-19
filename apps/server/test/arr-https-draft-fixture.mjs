@@ -55,7 +55,7 @@ const vendors = new Map([
 
 export async function startArrHttpsDraftFixture(
   kind = "sonarr",
-  { datedEpisodes = false } = {},
+  { datedEpisodes = false, datedMovies = false } = {},
 ) {
   const vendor = vendors.get(kind);
   if (!vendor) throw new Error("Unapproved fixture vendor");
@@ -101,6 +101,13 @@ export async function startArrHttpsDraftFixture(
                     tmdbId: undefined,
                   }))
                 : rows;
+          if (kind === "radarr" && datedMovies) {
+            payload = payload.map((row) => ({
+              ...row,
+              inCinemas: "2025-02-01T00:00:00Z",
+              digitalRelease: "2025-03-01T00:00:00Z",
+            }));
+          }
           break;
         case basePath + "/api/v3/episode?seriesId=21":
           if (kind !== "sonarr") return res.writeHead(404, headers).end();

@@ -194,11 +194,19 @@ def initialize(port, token):
     rpc(port, token, "notifications/initialized", {})
 
 
-def read_page(port, token, source, page, title=None, expected_kind=None):
+RELEASE_KINDS = {"cinema": "theatricalOn", "digital": "digitalOn", "physical": "physicalOn"}
+
+
+def read_page(port, token, source, page, title=None, expected_kind=None,
+              release_dates=False, release_window=None):
     initialize(port, token)
     arguments = {"source": source, "page": page}
     if title is not None:
         arguments["title"] = title
+    if release_dates:
+        arguments["includeReleaseDates"] = True
+    if release_window is not None:
+        arguments["releaseWindow"] = release_window
     result = rpc(port, token, "tools/call", {
         "name": TOOL, "arguments": arguments,
     }, message_id=2).get("structuredContent")
@@ -211,7 +219,8 @@ def read_page(port, token, source, page, title=None, expected_kind=None):
     if expected_kind is not None and result.get("kind") != expected_kind:
         raise Refused("Type de source inattendu : vérifie que tu as sélectionné le bon brouillon.")
     rows = result.get("rows")
-    if not isinstance(rows, list) or len(rows) > 20 or result.get("page") != page:
+    if (not isinstance(rows, list) or len(rows) > 20 or result.get("page") != page
+            or (release_dates and type(result.get("page")) is not int)):
         raise Refused("Page du catalogue non reconnue.")
     safe_rows = []
     for row in rows:
@@ -219,11 +228,46 @@ def read_page(port, token, source, page, title=None, expected_kind=None):
                 or type(row.get("year")) is not int or type(row.get("monitored")) is not bool
                 or row.get("files") not in ("reported", "none", "unknown")):
             raise Refused("Page du catalogue non reconnue.")
-        safe_rows.append({k: row[k] for k in ("title", "year", "monitored", "files")})
+        answer = {k: row[k] for k in ("title", "year", "monitored", "files")}
+        if release_dates and "releaseDates" in row:
+            dates = row["releaseDates"]
+            if not isinstance(dates, dict) or not dates or set(dates) - set(RELEASE_KINDS.values()):
+                raise Refused("Dates de sortie Radarr non reconnues.")
+            try:
+                for kind, day in dates.items():
+                    iso_day(day)
+                    if release_window and (not release_window["from"] <= day <= release_window["to"]
+                                           or release_window.get("kind", kind) != kind):
+                        raise ValueError("outside requested window")
+            except (TypeError, ValueError):
+                raise Refused("Dates de sortie Radarr non reconnues.") from None
+            answer["releaseDates"] = dates
+        elif release_window:
+            raise Refused("Résultat sans date dans la période demandée.")
+        safe_rows.append(answer)
     next_page = result.get("nextPage")
     if next_page is not None and (type(next_page) is not int or next_page != page + 1):
         raise Refused("Page du catalogue non reconnue.")
-    return {"page": page, "nextPage": next_page, "rows": safe_rows}
+    answer = {"page": page, "nextPage": next_page, "rows": safe_rows}
+    if release_dates:
+        total = result.get("totalMatches")
+        if (type(total) is not int or not 0 <= total <= 512
+                or len(rows) != min(20, max(0, total - (page - 1) * 20))
+                or next_page != (page + 1 if page * 20 < total else None)):
+            raise Refused("Pagination des sorties Radarr non reconnue.")
+        answer["totalMatches"] = total
+    return answer
+
+
+def movie_release_window(start, end, kind):
+    if start is None and end is None and kind is None:
+        return None
+    try:
+        if start is None or end is None or not 0 <= (iso_day(end) - iso_day(start)).days < 366:
+            raise ValueError("invalid period")
+    except (TypeError, ValueError):
+        raise Refused("Indique une période de sortie ordonnée de 366 jours inclus maximum.") from None
+    return {"from": start, "to": end, **({"kind": RELEASE_KINDS[kind]} if kind else {})}
 
 
 def validated_season_status(result, season, missing_aired=False):
@@ -423,6 +467,8 @@ def review_summary(result, agenda, expected_kind=None, episodes=False):
     if episodes and "filter" in result:
         summary["filter"] = result["filter"]
         summary["totalMatches"] = result["totalMatches"]
+    if not episodes and not agenda and "totalMatches" in result:
+        summary["totalMatches"] = result["totalMatches"]
     if episodes and "seasonStatus" in result:
         summary["seasonStatus"] = result["seasonStatus"]
     return summary
@@ -441,6 +487,8 @@ def main():
     parser.add_argument("--from", dest="start")
     parser.add_argument("--to", dest="end")
     parser.add_argument("--page", type=int, default=1)
+    parser.add_argument("--release-dates", action="store_true", help="Lire les dates signalées par Radarr.")
+    parser.add_argument("--release-kind", choices=RELEASE_KINDS, help="Limiter la période à un type de sortie.")
     parser.add_argument("--episodes-tvdb", help="Identifiant TVDB exact pour lire les épisodes Sonarr.")
     parser.add_argument("--missing-aired", action="store_true",
                         help="Limiter la page aux épisodes déjà diffusés sans fichier déclaré.")
@@ -459,6 +507,13 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
+        release_window = None
+        if args.release_dates:
+            if episodes or args.agenda or args.expect_kind == "sonarr":
+                raise Refused("--release-dates est réservé au catalogue Radarr.")
+            release_window = movie_release_window(args.start, args.end, args.release_kind)
+        elif args.release_kind is not None:
+            raise Refused("--release-kind nécessite --release-dates et une période.")
         if (args.season is not None or args.season_status or args.missing_aired) and not episodes:
             raise Refused("Le filtre et les options de saison nécessitent --episodes-tvdb.")
         if episodes:
@@ -478,8 +533,8 @@ def main():
                 raise Refused("Page de l’agenda invalide ou filtre titre réservé au catalogue.")
             window = agenda_window(args.start, args.end)
         else:
-            if any(value is not None for value in
-                   (args.sonarr_source, args.radarr_source, args.start, args.end)):
+            if (args.sonarr_source is not None or args.radarr_source is not None
+                    or (not args.release_dates and (args.start is not None or args.end is not None))):
                 raise Refused("Ces options nécessitent --agenda.")
             if not re.fullmatch(SOURCE_PATTERN, args.source):
                 raise Refused("Copie l’identifiant exact du brouillon à lire.")
@@ -499,8 +554,10 @@ def main():
             result = read_episodes(resource_port, token, args.source, int(args.episodes_tvdb),
                                    args.season, args.page, args.season_status, args.missing_aired)
         else:
-            result = read_page(resource_port, token, args.source, args.page, title, args.expect_kind)
-        print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else args.expect_kind,
+            result = read_page(resource_port, token, args.source, args.page, title,
+                               "radarr" if args.release_dates else args.expect_kind,
+                               args.release_dates, release_window)
+        print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else "radarr" if args.release_dates else args.expect_kind,
                                         episodes=episodes) if args.summary else result,
                          indent=2, ensure_ascii=True))
         return 0

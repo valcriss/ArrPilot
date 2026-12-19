@@ -36,7 +36,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", { datedEpisodes: true });
   t.after(s.close);
-  const r = await startArrHttpsDraftFixture("radarr");
+  const r = await startArrHttpsDraftFixture("radarr", { datedMovies: true });
   t.after(r.close);
   const fixtures = new Map([
     [
@@ -634,6 +634,49 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       assert.deepEqual(missing.seasonStatus, [
         episodes.structuredContent.seasonCoverage[1],
       ]);
+      const releases = await bundledClient(
+        radarr,
+        { kind: "approve", sources: [radarr] },
+        [
+          "--release-dates",
+          "--from",
+          "2025-03-01",
+          "--to",
+          "2025-03-01",
+          "--release-kind",
+          "digital",
+          "--title",
+          "tmdb:401",
+        ],
+      );
+      assert.equal(releases.totalMatches, 1);
+      assert.deepEqual(
+        releases.rows.map((row) => row.releaseDates),
+        [{ digitalOn: "2025-03-01" }],
+      );
+      const emptyWindow = await bundledClient(
+        radarr,
+        { kind: "approve", sources: [radarr] },
+        [
+          "--release-dates",
+          "--from",
+          "2025-03-01",
+          "--to",
+          "2025-03-01",
+          "--release-kind",
+          "physical",
+          "--summary",
+        ],
+      );
+      assert.deepEqual(emptyWindow, {
+        mode: "catalogue",
+        state: "observed",
+        page: 1,
+        rowCount: 0,
+        hasNextPage: false,
+        sourceKind: "radarr",
+        totalMatches: 0,
+      });
       const finalRadarrReads = r.countReads().received;
       assert.ok(finalRadarrReads > initialRadarrReads);
     }

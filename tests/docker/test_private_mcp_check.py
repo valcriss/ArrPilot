@@ -153,6 +153,31 @@ class PrivateMcpCheck(unittest.TestCase):
                 read(malformed)
 
 
+    def test_radarr_release_window_validates_dates_and_type(self):
+        window = CLIENT.movie_release_window("2025-03-01", "2025-03-01", "digital")
+        self.assertEqual(window, {"from": "2025-03-01", "to": "2025-03-01", "kind": "digitalOn"})
+        row = {"title": "Film", "year": 2025, "monitored": True, "files": "none",
+               "releaseDates": {"digitalOn": "2025-03-01"}, "path": "/private"}
+        page = {"state": "observed", "kind": "radarr", "page": 1, "nextPage": None,
+                "totalMatches": 1, "rows": [row]}
+        def read(result):
+            with patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": result}]) as rpc:
+                answer = CLIENT.read_page(48900, "token", "draft", 1, "tmdb:401", "radarr", True, window)
+                self.assertEqual(rpc.call_args.args[3]["arguments"]["releaseWindow"], window)
+                return answer
+
+        self.assertEqual(read(page)["rows"], [{key: value for key, value in row.items() if key != "path"}])
+        for bad in (dict(page, kind="sonarr"),
+                    dict(page, rows=[dict(row, releaseDates={"digitalOn": "2025-02-28"})]),
+                    dict(page, rows=[dict(row, releaseDates={"physicalOn": "2025-03-01"})])):
+            with self.subTest(bad=bad), self.assertRaises(CLIENT.Refused):
+                read(bad)
+        for start, end in (("2024-01-01", "2025-01-01"), ("2025-03-02", "2025-03-01"),
+                           ("2025-03-01", None)):
+            with self.assertRaises(CLIENT.Refused):
+                CLIENT.movie_release_window(start, end, None)
+
     def test_episode_read_is_bound_to_exact_sonarr_identity(self):
         ref = "eps_" + "a" * 43
         selection = {"state": "observed", "kind": "sonarr", "page": 1,
