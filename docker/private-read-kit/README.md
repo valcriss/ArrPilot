@@ -504,6 +504,15 @@ assimilée à un fichier absent. La référence interne reste dans le client,
 et une série non trouvée ou ambiguë ne déclenche pas la lecture d’épisodes.
 Il n’y a ni modification de surveillance ni recherche de téléchargement.
 
+Ajoute `--season-status` pour savoir si une saison est incomplète.
+Le bilan couvre toute la saison, même si les épisodes occupent plusieurs
+pages. Il sépare les fichiers déclarés, les épisodes déjà diffusés sans
+fichier, les épisodes à venir sans fichier, les épisodes sans fichier
+dont la date est inconnue et les cas où Sonarr ne connaît pas la
+présence du fichier. Une saison qui n’est pas observée donne une liste
+vide, pas un bilan à zéro. Combiné à `--summary`, le bilan ne contient
+ni titres, ni dates, ni chemins et n’effectue aucune requête supplémentaire.
+
 ### Lire une page de l’agenda via le client MCP
 
 Avec les deux brouillons et les mêmes ports locaux, lance le client en

@@ -226,7 +226,34 @@ def read_page(port, token, source, page, title=None, expected_kind=None):
     return {"page": page, "nextPage": next_page, "rows": safe_rows}
 
 
-def read_episodes(port, token, source, tvdb, season, page):
+def validated_season_status(result, season):
+    fields = ("reported", "noFileAired", "noFileFuture", "noFileDateUnknown", "unknown")
+    rows = result.get("seasonCoverage")
+    seasons = result.get("seasons")
+    invalid = Refused("Bilan de saison incomplet ou non reconnu.")
+    if (not isinstance(rows, list) or not isinstance(seasons, list)
+            or len(rows) != len(seasons) or len(rows) > EPISODE_MAX_ROWS
+            or any(type(n) is not int or n < 0 for n in seasons)
+            or seasons != sorted(set(seasons))):
+        raise invalid
+    total = 0
+    selected = []
+    for number, row in zip(seasons, rows):
+        if (not isinstance(row, dict) or type(row.get("seasonNumber")) is not int
+                or row["seasonNumber"] != number
+                or any(type(row.get(field)) is not int or not 0 <= row[field] <= EPISODE_MAX_ROWS
+                       for field in ("total", *fields))
+                or row["total"] == 0 or sum(row[field] for field in fields) != row["total"]):
+            raise invalid
+        total += row["total"]
+        if season is None or season == number:
+            selected.append({key: row[key] for key in ("seasonNumber", "total", *fields)})
+    if total > EPISODE_MAX_ROWS or sum(row["total"] for row in selected) != result["totalMatches"]:
+        raise invalid
+    return selected
+
+
+def read_episodes(port, token, source, tvdb, season, page, season_status=False):
     initialize(port, token)
     selected = rpc(port, token, "tools/call", {
         "name": TOOL,
@@ -276,7 +303,10 @@ def read_episodes(port, token, source, tvdb, season, page):
                 or any(row[key] is not None and type(row[key]) is not bool for key in fields[3:])):
             raise invalid
         projected.append({key: row[key] for key in fields})
-    return {"season": season, "page": page, "nextPage": next_page, "rows": projected}
+    answer = {"season": season, "page": page, "nextPage": next_page, "rows": projected}
+    if season_status:
+        answer["seasonStatus"] = validated_season_status(result, season)
+    return answer
 
 
 def iso_day(value):
@@ -380,6 +410,8 @@ def review_summary(result, agenda, expected_kind=None, episodes=False):
         summary["sources"] = {name: result["sources"][name] for name in ("sonarr", "radarr")}
     elif expected_kind is not None:
         summary["sourceKind"] = expected_kind
+    if episodes and "seasonStatus" in result:
+        summary["seasonStatus"] = result["seasonStatus"]
     return summary
 
 
@@ -397,6 +429,8 @@ def main():
     parser.add_argument("--to", dest="end")
     parser.add_argument("--page", type=int, default=1)
     parser.add_argument("--episodes-tvdb", help="Identifiant TVDB exact pour lire les épisodes Sonarr.")
+    parser.add_argument("--season-status", action="store_true",
+                        help="Ajouter le bilan des fichiers pour les saisons Sonarr lues.")
     parser.add_argument("--season", type=int, help="Saison des épisodes, 0 pour les spéciaux.")
     parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
     parser.add_argument("--expect-kind", choices=("sonarr", "radarr"),
@@ -410,8 +444,8 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
-        if args.season is not None and not episodes:
-            raise Refused("--season nécessite --episodes-tvdb.")
+        if (args.season is not None or args.season_status) and not episodes:
+            raise Refused("--season et --season-status nécessitent --episodes-tvdb.")
         if episodes:
             if (args.agenda or args.title is not None or args.expect_kind == "radarr"
                     or not re.fullmatch(r"[1-9][0-9]{0,9}", args.episodes_tvdb)
@@ -448,7 +482,7 @@ def main():
                                  window, args.page)
         elif episodes:
             result = read_episodes(resource_port, token, args.source, int(args.episodes_tvdb),
-                                   args.season, args.page)
+                                   args.season, args.page, args.season_status)
         else:
             result = read_page(resource_port, token, args.source, args.page, title, args.expect_kind)
         print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else args.expect_kind,
