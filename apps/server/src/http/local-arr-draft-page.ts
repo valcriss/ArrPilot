@@ -3349,6 +3349,13 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   copiesFilter.add(new Option("Un seul exemplaire identifié", "single"));
   copiesFilter.add(new Option("Identité non confirmée", "unresolved"));
   copiesLabel.append("Exemplaires observés ", copiesFilter);
+  const workFilesLabel = document.createElement("label");
+  const workFilesFilter = document.createElement("select");
+  workFilesFilter.add(new Option("Tous les titres", ""));
+  workFilesFilter.add(new Option("Au moins un fichier signalé", "reported"));
+  workFilesFilter.add(new Option("Aucun fichier signalé", "none"));
+  workFilesFilter.add(new Option("Information insuffisante", "unknown"));
+  workFilesLabel.append("Fichiers par titre identifié ", workFilesFilter);
   const releaseFilters = document.createElement("details");
   const releaseSummary = document.createElement("summary");
   releaseSummary.textContent = "Filtrer les sorties Radarr par période";
@@ -3382,7 +3389,8 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   const overviewCoverage = document.createElement("p");
   const overviewCounts = document.createElement("p");
   const overviewFiles = document.createElement("p");
-  overview.append(overviewTitle, overviewCoverage, overviewCounts, overviewFiles);
+  const overviewWorkFiles = document.createElement("p");
+  overview.append(overviewTitle, overviewCoverage, overviewCounts, overviewFiles, overviewWorkFiles);
   const count = document.createElement("p");
   count.setAttribute("role", "status");
   const results = document.createElement("ul");
@@ -3395,7 +3403,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   next.textContent = "Page suivante";
   nav.append(previous, next);
   panel.append(label, yearLabel, monitoringLabel, filesLabel);
-  if (grouped) panel.append(sourceLabel, kindLabel, copiesLabel);
+  if (grouped) panel.append(sourceLabel, kindLabel, copiesLabel, workFilesLabel);
   panel.append(resolutionLabel, note, releaseFilters);
   if (grouped) panel.append(overview);
   panel.append(count, results, nav);
@@ -3474,6 +3482,11 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
         ? [[kind, day]] : [];
     }));
   }
+  function workFileState(copies) {
+    const states = copies.map(reportedFiles);
+    return states.includes("reported") ? "reported" :
+      states.includes("unknown") ? "unknown" : "none";
+  }
   function matchingRows() {
     const releaseWindow = currentReleaseWindow();
     const input = filter.value.trim();
@@ -3531,7 +3544,10 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       if (copies === undefined) works.set(key, [entry]);
       else copies.push(entry);
     }
-    return { rows: [...works.values()], matchingCopies: matches.length, malformed, releaseWindow, coverage };
+    const rows = [...works.values()].filter((copies) => workFilesFilter.value === "" ||
+      (workKeys.has(copies[0]) && workFileState(copies) === workFilesFilter.value));
+    const matchingCopies = rows.reduce((total, copies) => total + copies.length, 0);
+    return { rows, matchingCopies, beforeWorkFileFilter: matches.length, malformed, releaseWindow, coverage };
   }
   function exportControls(size) {
     exportCsv.disabled = exportJson.disabled =
@@ -3540,7 +3556,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   function renderOverview(rows, matchingCopies) {
     overview.hidden = !grouped || !exportState;
     if (overview.hidden) {
-      overviewCoverage.textContent = overviewCounts.textContent = overviewFiles.textContent = "";
+      overviewCoverage.textContent = overviewCounts.textContent = overviewFiles.textContent = overviewWorkFiles.textContent = "";
       return;
     }
     const selected = exportState.sources.length;
@@ -3549,11 +3565,15 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       (available === selected ? "." : " · Bilan partiel, sources non lues exclues.");
     let confirmed = 0, films = 0;
     const fileStates = { reported: 0, none: 0, unknown: 0 };
+    const workFileStates = { reported: 0, none: 0, unknown: 0 };
     for (const copies of rows) {
       const first = copies[0];
-      if (workKeys.has(first)) confirmed++;
       if (first.kind === "radarr") films++;
-      for (const copy of copies) fileStates[reportedFiles(copy)]++;
+      const states = copies.map(reportedFiles);
+      for (const state of states) fileStates[state]++;
+      if (!workKeys.has(first)) continue;
+      confirmed++;
+      workFileStates[workFileState(copies)]++;
     }
     overviewCounts.textContent = "Titres uniques identifiés : " + confirmed +
       " · Identités non confirmées : " + (rows.length - confirmed) +
@@ -3562,13 +3582,16 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     overviewFiles.textContent = "Exemplaires avec fichier signalé : " + fileStates.reported +
       " · Aucun fichier signalé : " + fileStates.none +
       " · Information non fournie : " + fileStates.unknown + ".";
+    overviewWorkFiles.textContent = "Titres identifiés : fichier signalé sur au moins un exemplaire filtré : " +
+      workFileStates.reported + " · Aucun fichier signalé sur les exemplaires filtrés : " +
+      workFileStates.none + " · Information insuffisante : " + workFileStates.unknown + ".";
   }
   function renderEntries() {
-    const { rows, matchingCopies, malformed, releaseWindow, coverage } = matchingRows();
+    const { rows, matchingCopies, beforeWorkFileFilter, malformed, releaseWindow, coverage } = matchingRows();
     releaseCoverage.hidden = !releaseWindow || malformed;
     releaseCoverage.textContent = releaseCoverage.hidden ? "" :
       "Exemplaires Radarr considérés : " + coverage.films +
-      " · Dans la période : " + matchingCopies +
+      " · Dans la période : " + beforeWorkFileFilter +
       " · Hors période : " + coverage.outside +
       " · Date non renseignée pour ce filtre : " + coverage.missing + ".";
 
@@ -3815,6 +3838,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   sourceFilter.addEventListener("change", applyFilters);
   kindFilter.addEventListener("change", applyFilters);
   copiesFilter.addEventListener("change", applyFilters);
+  workFilesFilter.addEventListener("change", applyFilters);
   resolutionFilter.addEventListener("change", applyFilters);
   releaseFrom.addEventListener("input", applyFilters);
   releaseTo.addEventListener("input", applyFilters);
@@ -3834,7 +3858,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
     workKeys = grouped ? privateWorkKeys(entries) : new Map();
     workSizes = new Map();
     for (const key of workKeys.values()) workSizes.set(key, (workSizes.get(key) || 0) + 1);
-    kindFilter.value = copiesFilter.value = resolutionFilter.value = "";
+    kindFilter.value = copiesFilter.value = resolutionFilter.value = workFilesFilter.value = "";
     resolutionLabel.hidden = !entries.some((entry) => entry.kind === "radarr");
     releaseFilters.hidden = resolutionLabel.hidden;
     releaseFilters.open = false;
