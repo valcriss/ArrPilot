@@ -619,12 +619,20 @@ private_docker_web() (
   private_client private-docker-approved </dev/null
   IFS= read -r episode_path < "$fixture/sonarr-episode-path"
   [[ "$episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
-  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" "$calendar_path" "$mixed_calendar_path" | diff -u - "$fixture/sonarr-calls"
-  printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+  # Both an agenda read and an explicit export re-read the selected window.
+  expected_sonarr_web=(/api/v3/system/status /api/v3/series
+    "$episode_path" "$episode_path&includeEpisodeFile=true"
+    "$calendar_path" "$mixed_calendar_path" "$mixed_calendar_path")
+  radarr_catalogue_read=(/api/v3/system/status /api/v3/movie)
+  expected_radarr_web=("${radarr_catalogue_read[@]}"
+    "${radarr_catalogue_read[@]}" "${radarr_catalogue_read[@]}")
+  printf '%s\n' "${expected_sonarr_web[@]}" | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' "${expected_radarr_web[@]}" | diff -u - "$fixture/radarr-calls"
   touch "$fixture/sonarr-offline"
   private_client private-docker-degraded </dev/null
-  printf '%s\n' /api/v3/system/status /api/v3/series "$episode_path" "$episode_path&includeEpisodeFile=true" "$calendar_path" "$mixed_calendar_path" /api/v3/system/status "$mixed_calendar_path" | diff -u - "$fixture/sonarr-calls"
-  printf '%s\n' /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie /api/v3/system/status /api/v3/movie | diff -u - "$fixture/radarr-calls"
+  printf '%s\n' "${expected_sonarr_web[@]}" /api/v3/system/status \
+    "$mixed_calendar_path" "$mixed_calendar_path" | diff -u - "$fixture/sonarr-calls"
+  printf '%s\n' "${expected_radarr_web[@]}" "${expected_radarr_web[@]}" | diff -u - "$fixture/radarr-calls"
   stop_private
   kill "$https_pid"
   wait "$https_pid"
