@@ -153,15 +153,32 @@ class PrivateMcpCheck(unittest.TestCase):
                 read(malformed)
 
 
+    def test_empty_catalogue_still_verifies_expected_source_kind(self):
+        for kind, expected, accepted in (
+            ("radarr", "radarr", True),
+            ("sonarr", "radarr", False),
+            (None, "sonarr", False),
+        ):
+            with self.subTest(kind=kind, expected=expected), patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": {
+                        "state": "observed", "kind": kind, "page": 1, "rows": [], "nextPage": None,
+                    }}]):
+                if accepted:
+                    page = CLIENT.read_page(48900, "token", "draft", 1, expected_kind=expected)
+                    self.assertEqual(page["rows"], [])
+                else:
+                    with self.assertRaisesRegex(CLIENT.Refused, "Type de source inattendu"):
+                        CLIENT.read_page(48900, "token", "draft", 1, expected_kind=expected)
+
     def test_summary_cli_reports_only_validated_counts_and_statuses(self):
         base = ["check", "--issuer", "http://127.0.0.1:48901",
                 "--resource", "http://127.0.0.1:48902/mcp", "--summary"]
         source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
         for options, result, want in (
-            (["--source", source, "--title", "private query"],
+            (["--source", source, "--title", "private query", "--expect-kind", "radarr"],
              {"page": 1, "nextPage": None, "rows": []},
              {"mode": "catalogue", "state": "observed", "page": 1,
-              "rowCount": 0, "hasNextPage": False}),
+              "rowCount": 0, "hasNextPage": False, "sourceKind": "radarr"}),
             (["--agenda", "--sonarr-source", source, "--radarr-source", source[:-1] + "2",
               "--from", "2024-01-02", "--to", "2024-01-09"],
              {"state": "partial", "page": 1, "nextPage": 2,

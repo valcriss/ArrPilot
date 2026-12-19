@@ -192,7 +192,7 @@ def initialize(port, token):
     rpc(port, token, "notifications/initialized", {})
 
 
-def read_page(port, token, source, page, title=None):
+def read_page(port, token, source, page, title=None, expected_kind=None):
     initialize(port, token)
     arguments = {"source": source, "page": page}
     if title is not None:
@@ -206,6 +206,8 @@ def read_page(port, token, source, page, title=None):
         raise Refused("Source indisponible. Vérifie son accès dans ArrPilot.")
     if not isinstance(result, dict) or result.get("state") != "observed":
         raise Refused("Réponse du catalogue non reconnue.")
+    if expected_kind is not None and result.get("kind") != expected_kind:
+        raise Refused("Type de source inattendu : vérifie que tu as sélectionné le bon brouillon.")
     rows = result.get("rows")
     if not isinstance(rows, list) or len(rows) > 20 or result.get("page") != page:
         raise Refused("Page du catalogue non reconnue.")
@@ -309,7 +311,7 @@ def read_agenda(port, token, sonarr, radarr, window, page):
             "totalMatches": total, "rows": safe_rows}
 
 
-def review_summary(result, agenda):
+def review_summary(result, agenda, expected_kind=None):
     # Project only validated counters and fixed statuses. A summary is not a
     # filtered copy of the server payload and never includes a query or title.
     summary = {
@@ -321,6 +323,8 @@ def review_summary(result, agenda):
     }
     if agenda:
         summary["sources"] = {name: result["sources"][name] for name in ("sonarr", "radarr")}
+    elif expected_kind is not None:
+        summary["sourceKind"] = expected_kind
     return summary
 
 
@@ -338,6 +342,8 @@ def main():
     parser.add_argument("--to", dest="end")
     parser.add_argument("--page", type=int, default=1)
     parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
+    parser.add_argument("--expect-kind", choices=("sonarr", "radarr"),
+                        help="Confirmer que le brouillon lu correspond au type attendu.")
     parser.add_argument("--summary", action="store_true",
                         help="Afficher uniquement l’état de lecture et les compteurs, sans titres.")
     args = parser.parse_args()
@@ -347,6 +353,8 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         if args.agenda:
+            if args.expect_kind is not None:
+                raise Refused("--expect-kind est réservé à la lecture d’un catalogue.")
             if (not all(value and re.fullmatch(SOURCE_PATTERN, value)
                         for value in (args.sonarr_source, args.radarr_source))
                     or args.sonarr_source == args.radarr_source):
@@ -370,8 +378,8 @@ def main():
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
         result = (read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
                               window, args.page) if args.agenda else
-                  read_page(resource_port, token, args.source, args.page, title))
-        print(json.dumps(review_summary(result, args.agenda) if args.summary else result,
+                  read_page(resource_port, token, args.source, args.page, title, args.expect_kind))
+        print(json.dumps(review_summary(result, args.agenda, args.expect_kind) if args.summary else result,
                          indent=2, ensure_ascii=True))
         return 0
     except Refused as exc:
