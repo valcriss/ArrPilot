@@ -97,6 +97,65 @@ class OciCandidateEvidenceTests(unittest.TestCase):
         self.index = {"schemaVersion": 2, "mediaType": EVIDENCE.OCI_INDEX,
                       "manifests": [b, a]}
 
+    def saved_proofs(self):
+        rows = {"linux/amd64": self.amd, "linux/arm64": self.arm}
+        proofs = []
+        for item in self.index["manifests"]:
+            arch = item["platform"]["architecture"]
+            row = rows["linux/" + arch]
+            proof = {key: row[key] for key in
+                     ("platform", "revision", "runId", "runAttempt", "archiveSha256")}
+            proofs.append(dict(proof, status="tested-runtime-verified-in-docker-save",
+                               releaseReady=False, verifiedLayers=1, manifestSize=item["size"],
+                               manifestDigest=item["digest"], testedConfigDigest=row["serverId"]))
+        return proofs
+
+    def test_assemble_saved_index_is_reproducible_and_matches_local_metadata(self):
+        proofs = self.saved_proofs()
+        args = (REV, "123", self.amd, self.arm)
+        raw = EVIDENCE.assemble_saved_index(*args, proofs)
+        self.assertEqual(raw, EVIDENCE.assemble_saved_index(*args, list(reversed(proofs))))
+        (self.root / "index.json").write_bytes(raw)
+        checked = EVIDENCE.verify_oci(*args, self.root, EVIDENCE.content_digest(raw))
+        self.assertFalse(checked["releaseReady"])
+        self.assertEqual([x["platform"] for x in checked["platforms"]], ["linux/amd64", "linux/arm64"])
+
+    def test_assemble_saved_index_refuses_mixed_or_duplicate_proofs(self):
+        a, b = self.saved_proofs()
+        for other in (a, dict(b, runAttempt="3"), dict(b, archiveSha256="0" * 64),
+                      dict(b, testedConfigDigest=a["testedConfigDigest"]),
+                      dict(b, manifestDigest=a["manifestDigest"]), dict(b, manifestSize=True),
+                      dict(b, releaseReady=True)):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                EVIDENCE.assemble_saved_index(REV, "123", self.amd, self.arm, [a, other])
+
+    def test_ci_uses_latest_complete_pair_per_arch_and_rejects_partial_retry(self):
+        receipts = {"amd64": self.amd, "arm64": self.arm}
+        proofs = {item["platform"].split("/")[1]: item for item in self.saved_proofs()}
+        root = self.root / "artifacts"
+        root.mkdir()
+
+        def save(kind, arch, attempt, data):
+            folder = root / f"arrpilot-{kind}-{arch}-{attempt}"
+            folder.mkdir()
+            (folder / f"arrpilot-{kind}.json").write_text(json.dumps(data), encoding="utf-8")
+
+        for arch in receipts:
+            save("private-candidate", arch, 1, receipts[arch])
+            save("saved-oci", arch, 1, proofs[arch])
+        save("private-candidate", "amd64", 2, dict(self.amd, runAttempt="2"))
+        args = (REV, "123", "2", root)
+        with self.assertRaisesRegex(ValueError, "missing a receipt or proof"):
+            EVIDENCE.assemble_ci_index(*args)
+        save("saved-oci", "amd64", 2, dict(proofs["amd64"], runAttempt="2"))
+        expected = EVIDENCE.assemble_saved_index(REV, "123", self.amd, self.arm, self.saved_proofs())
+        output = self.root / "candidate.json"
+        result = subprocess.run([sys.executable, SCRIPT, "assemble-ci-index", *args, output],
+                                capture_output=True, check=True)
+        self.assertEqual(expected, output.read_bytes())
+        self.assertEqual(json.loads(result.stdout)["indexDigest"], EVIDENCE.content_digest(expected))
+        self.assertFalse(json.loads(result.stdout)["releaseReady"])
+
     def blob(self, content, media):
         raw = json.dumps(content, sort_keys=True).encode()
         digest = EVIDENCE.content_digest(raw)
