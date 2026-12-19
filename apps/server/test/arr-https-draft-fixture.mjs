@@ -12,6 +12,8 @@ import {
 import { verifyArrTlsSocket } from "../dist/network/verify-arr-tls-socket.js";
 import { makeFixtureCertificate, sendOnFixture } from "./arr-tls-fixture.mjs";
 
+import { readPackagedFixtureCertificate } from "./fixture-tls-material.mjs";
+
 const address = "127.0.0.1";
 const vendors = new Map([
   [
@@ -57,7 +59,9 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
   const { product, version, path, rows } = vendor;
   const identity = kind + "-draft.fixture.invalid";
   const basePath = "/fixture/" + kind + "-draft";
-  const { key, cert, ca } = await makeFixtureCertificate(identity);
+  const { key, cert, ca } =
+    readPackagedFixtureCertificate(kind) ??
+    (await makeFixtureCertificate(identity));
   const apiKey = randomBytes(24).toString("base64url");
   let keyReads = 0;
   let received = 0;
