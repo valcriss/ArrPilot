@@ -207,6 +207,7 @@ def read_page(port, token, source, page, title=None, expected_kind=None,
         arguments["includeReleaseDates"] = True
     if release_window is not None:
         arguments["releaseWindow"] = release_window
+        arguments["includeReleaseCoverage"] = True
     result = rpc(port, token, "tools/call", {
         "name": TOOL, "arguments": arguments,
     }, message_id=2).get("structuredContent")
@@ -256,6 +257,15 @@ def read_page(port, token, source, page, title=None, expected_kind=None,
                 or next_page != (page + 1 if page * 20 < total else None)):
             raise Refused("Pagination des sorties Radarr non reconnue.")
         answer["totalMatches"] = total
+        if release_window is not None:
+            coverage = result.get("releaseCoverage")
+            fields = ("considered", "outside", "missing")
+            if (not isinstance(coverage, dict) or set(coverage) != set(fields)
+                    or any(type(coverage[key]) is not int or not 0 <= coverage[key] <= 512
+                           for key in fields)
+                    or coverage["considered"] != total + coverage["outside"] + coverage["missing"]):
+                raise Refused("Bilan de couverture des sorties Radarr non reconnu.")
+            answer["releaseCoverage"] = {key: coverage[key] for key in fields}
     return answer
 
 
@@ -469,6 +479,8 @@ def review_summary(result, agenda, expected_kind=None, episodes=False):
         summary["totalMatches"] = result["totalMatches"]
     if not episodes and not agenda and "totalMatches" in result:
         summary["totalMatches"] = result["totalMatches"]
+        if "releaseCoverage" in result:
+            summary["releaseCoverage"] = result["releaseCoverage"]
     if episodes and "seasonStatus" in result:
         summary["seasonStatus"] = result["seasonStatus"]
     return summary

@@ -650,6 +650,11 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         ],
       );
       assert.equal(releases.totalMatches, 1);
+      assert.deepEqual(releases.releaseCoverage, {
+        considered: 1,
+        outside: 0,
+        missing: 0,
+      });
       assert.deepEqual(
         releases.rows.map((row) => row.releaseDates),
         [{ digitalOn: "2025-03-01" }],
@@ -676,6 +681,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         hasNextPage: false,
         sourceKind: "radarr",
         totalMatches: 0,
+        releaseCoverage: { considered: 1, outside: 0, missing: 1 },
       });
       const finalRadarrReads = r.countReads().received;
       assert.ok(finalRadarrReads > initialRadarrReads);

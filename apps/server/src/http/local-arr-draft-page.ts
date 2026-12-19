@@ -3369,7 +3369,10 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
   clearReleases.textContent = "Effacer la période";
   const releaseHelp = document.createElement("p");
   releaseHelp.textContent = "Deux dates incluses, 366 jours maximum. Seules les sorties déclarées dans la lecture actuelle sont filtrées.";
-  releaseFilters.append(releaseSummary, fromLabel, toLabel, releaseKindLabel, clearReleases, releaseHelp);
+  const releaseCoverage = document.createElement("p");
+  releaseCoverage.setAttribute("aria-live", "polite");
+  releaseCoverage.hidden = true;
+  releaseFilters.append(releaseSummary, fromLabel, toLabel, releaseKindLabel, clearReleases, releaseHelp, releaseCoverage);
   const overview = document.createElement("section");
   overview.setAttribute("aria-label", "Bilan de la lecture filtrée");
   const overviewTitle = document.createElement("h3");
@@ -3491,22 +3494,33 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       const size = workSizes.get(key);
       return copiesFilterValue === (size > 1 ? "multiple" : "single");
     }
-    const matches = entries.filter((entry) =>
+    const candidates = entries.filter((entry) =>
       (year === "" || String(entry.year) === year) &&
       (monitoring === "" || reportedMonitoring(entry) === monitoring) &&
       (files === "" || reportedFiles(entry) === files) &&
       (source === "" || entry.source === source) &&
       (kind === "" || entry.kind === kind) &&
       matchesObservedCopies(entry) && matchesResolution(entry) &&
-      releaseWindow !== false && (!releaseWindow || Object.keys(releaseDatesInWindow(entry, releaseWindow)).length > 0) &&
       !malformed && (identity
         ? entry.kind === (identity[1].toLowerCase() === "tvdb" ? "sonarr" : "radarr") && entry.canonicalId === id
         : fold(entry.title).includes(query))
     );
+    const dated = new Map();
+    const coverage = { films: 0, missing: 0, outside: 0 };
     if (releaseWindow) {
-      const orderedDays = new Map(matches.map((entry) => [entry, Object.values(releaseDatesInWindow(entry, releaseWindow)).sort()[0]]));
-      matches.sort((a, b) => orderedDays.get(a).localeCompare(orderedDays.get(b)));
+      for (const entry of candidates) {
+        if (entry.kind !== "radarr") continue;
+        coverage.films++;
+        const reported = releaseDatesInWindow(entry, null);
+        const hasDate = releaseWindow.kind ? reported[releaseWindow.kind] !== undefined : Object.keys(reported).length > 0;
+        if (!hasDate) { coverage.missing++; continue; }
+        const first = Object.values(releaseDatesInWindow(entry, releaseWindow)).sort()[0];
+        if (first === undefined) { coverage.outside++; continue; }
+        dated.set(entry, first);
+      }
     }
+    const matches = releaseWindow === false ? [] : releaseWindow === null ? candidates :
+      [...dated.keys()].sort((a, b) => dated.get(a).localeCompare(dated.get(b)));
     const works = new Map();
     for (const entry of matches) {
       // Unidentified or contradictory entries stay separate, even when titles match.
@@ -3515,7 +3529,7 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       if (copies === undefined) works.set(key, [entry]);
       else copies.push(entry);
     }
-    return { rows: [...works.values()], matchingCopies: matches.length, malformed, releaseWindow };
+    return { rows: [...works.values()], matchingCopies: matches.length, malformed, releaseWindow, coverage };
   }
   function exportControls(size) {
     exportCsv.disabled = exportJson.disabled =
@@ -3548,7 +3562,14 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
       " · Information non fournie : " + fileStates.unknown + ".";
   }
   function renderEntries() {
-    const { rows, matchingCopies, malformed, releaseWindow } = matchingRows();
+    const { rows, matchingCopies, malformed, releaseWindow, coverage } = matchingRows();
+    releaseCoverage.hidden = !releaseWindow || malformed;
+    releaseCoverage.textContent = releaseCoverage.hidden ? "" :
+      "Exemplaires Radarr considérés : " + coverage.films +
+      " · Dans la période : " + matchingCopies +
+      " · Hors période : " + coverage.outside +
+      " · Date non renseignée pour ce filtre : " + coverage.missing + ".";
+
     exportControls(rows.length);
     if (grouped) renderOverview(rows, matchingCopies);
     const pages = Math.ceil(rows.length / pageSize);

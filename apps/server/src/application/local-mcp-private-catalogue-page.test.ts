@@ -209,6 +209,41 @@ test("filters and sorts Radarr by the first matching declared day before paginat
   const result = projectPrivateCataloguePage(catalogue, query);
   if (result.state !== "observed") throw new Error("Expected an observation");
   expect(result).toMatchObject({ totalMatches: 22, nextPage: 2 });
+  expect(result).not.toHaveProperty("releaseCoverage");
+  expect(
+    projectPrivateCataloguePage(catalogue, {
+      ...query,
+      page: 2,
+      includeReleaseCoverage: true,
+    }),
+  ).toMatchObject({
+    totalMatches: 22,
+    releaseCoverage: { considered: 24, outside: 0, missing: 2 },
+  });
+  expect(
+    projectPrivateCataloguePage(catalogue, {
+      ...query,
+      title: "Wrong kind",
+      includeReleaseCoverage: true,
+    }),
+  ).toMatchObject({
+    totalMatches: 0,
+    releaseCoverage: { considered: 1, outside: 0, missing: 1 },
+  });
+  expect(
+    projectPrivateCataloguePage(catalogue, {
+      ...query,
+      releaseWindow: {
+        from: "2026-02-01",
+        to: "2026-02-01",
+        kind: "digitalOn",
+      },
+      includeReleaseCoverage: true,
+    }),
+  ).toMatchObject({
+    totalMatches: 0,
+    releaseCoverage: { considered: 24, outside: 22, missing: 2 },
+  });
   expect(result.rows).toHaveLength(20);
   expect(result.rows[0]).toEqual({
     title: "Z",
