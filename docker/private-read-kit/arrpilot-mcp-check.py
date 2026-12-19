@@ -226,7 +226,7 @@ def read_page(port, token, source, page, title=None, expected_kind=None):
     return {"page": page, "nextPage": next_page, "rows": safe_rows}
 
 
-def validated_season_status(result, season):
+def validated_season_status(result, season, missing_aired=False):
     fields = ("reported", "noFileAired", "noFileFuture", "noFileDateUnknown", "unknown")
     rows = result.get("seasonCoverage")
     seasons = result.get("seasons")
@@ -248,12 +248,13 @@ def validated_season_status(result, season):
         total += row["total"]
         if season is None or season == number:
             selected.append({key: row[key] for key in ("seasonNumber", "total", *fields)})
-    if total > EPISODE_MAX_ROWS or sum(row["total"] for row in selected) != result["totalMatches"]:
+    matched_key = "noFileAired" if missing_aired else "total"
+    if total > EPISODE_MAX_ROWS or sum(row[matched_key] for row in selected) != result["totalMatches"]:
         raise invalid
     return selected
 
 
-def read_episodes(port, token, source, tvdb, season, page, season_status=False):
+def read_episodes(port, token, source, tvdb, season, page, season_status=False, missing_aired=False):
     initialize(port, token)
     selected = rpc(port, token, "tools/call", {
         "name": TOOL,
@@ -278,6 +279,8 @@ def read_episodes(port, token, source, tvdb, season, page, season_status=False):
     arguments = {"source": source, "episodeRef": ref, "page": page}
     if season is not None:
         arguments["season"] = season
+    if missing_aired:
+        arguments["availability"] = "noFileAired"
     result = rpc(port, token, "tools/call", {
         "name": EPISODE_TOOL, "arguments": arguments,
     }, message_id=3).get("structuredContent")
@@ -302,10 +305,17 @@ def read_episodes(port, token, source, tvdb, season, page, season_status=False):
                 or (row["title"] is not None and (not isinstance(row["title"], str) or len(row["title"]) > 160))
                 or any(row[key] is not None and type(row[key]) is not bool for key in fields[3:])):
             raise invalid
+        if missing_aired and (row["hasFile"] is not False
+                              or not isinstance(row.get("airDateUtc"), str)):
+            raise invalid
         projected.append({key: row[key] for key in fields})
     answer = {"season": season, "page": page, "nextPage": next_page, "rows": projected}
-    if season_status:
-        answer["seasonStatus"] = validated_season_status(result, season)
+    if missing_aired:
+        answer.update({"filter": "aired-without-file", "totalMatches": total})
+    if season_status or missing_aired:
+        season_rows = validated_season_status(result, season, missing_aired)
+        if season_status:
+            answer["seasonStatus"] = season_rows
     return answer
 
 
@@ -410,6 +420,9 @@ def review_summary(result, agenda, expected_kind=None, episodes=False):
         summary["sources"] = {name: result["sources"][name] for name in ("sonarr", "radarr")}
     elif expected_kind is not None:
         summary["sourceKind"] = expected_kind
+    if episodes and "filter" in result:
+        summary["filter"] = result["filter"]
+        summary["totalMatches"] = result["totalMatches"]
     if episodes and "seasonStatus" in result:
         summary["seasonStatus"] = result["seasonStatus"]
     return summary
@@ -429,6 +442,8 @@ def main():
     parser.add_argument("--to", dest="end")
     parser.add_argument("--page", type=int, default=1)
     parser.add_argument("--episodes-tvdb", help="Identifiant TVDB exact pour lire les épisodes Sonarr.")
+    parser.add_argument("--missing-aired", action="store_true",
+                        help="Limiter la page aux épisodes déjà diffusés sans fichier déclaré.")
     parser.add_argument("--season-status", action="store_true",
                         help="Ajouter le bilan des fichiers pour les saisons Sonarr lues.")
     parser.add_argument("--season", type=int, help="Saison des épisodes, 0 pour les spéciaux.")
@@ -444,8 +459,8 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
-        if (args.season is not None or args.season_status) and not episodes:
-            raise Refused("--season et --season-status nécessitent --episodes-tvdb.")
+        if (args.season is not None or args.season_status or args.missing_aired) and not episodes:
+            raise Refused("Le filtre et les options de saison nécessitent --episodes-tvdb.")
         if episodes:
             if (args.agenda or args.title is not None or args.expect_kind == "radarr"
                     or not re.fullmatch(r"[1-9][0-9]{0,9}", args.episodes_tvdb)
@@ -482,7 +497,7 @@ def main():
                                  window, args.page)
         elif episodes:
             result = read_episodes(resource_port, token, args.source, int(args.episodes_tvdb),
-                                   args.season, args.page, args.season_status)
+                                   args.season, args.page, args.season_status, args.missing_aired)
         else:
             result = read_page(resource_port, token, args.source, args.page, title, args.expect_kind)
         print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else args.expect_kind,

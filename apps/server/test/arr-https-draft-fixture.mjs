@@ -53,7 +53,10 @@ const vendors = new Map([
   ],
 ]);
 
-export async function startArrHttpsDraftFixture(kind = "sonarr") {
+export async function startArrHttpsDraftFixture(
+  kind = "sonarr",
+  { datedEpisodes = false } = {},
+) {
   const vendor = vendors.get(kind);
   if (!vendor) throw new Error("Unapproved fixture vendor");
   const { product, version, path, rows } = vendor;
@@ -122,6 +125,31 @@ export async function startArrHttpsDraftFixture(kind = "sonarr") {
               airDate: "2024-01-02",
             },
           ];
+          if (datedEpisodes)
+            payload.push(
+              {
+                id: 35,
+                seriesId: 21,
+                seasonNumber: 1,
+                episodeNumber: 2,
+                title: "Épisode diffusé",
+                monitored: true,
+                hasFile: false,
+                airDate: "2024-01-03",
+                airDateUtc: "2024-01-03T12:00:00Z",
+              },
+              {
+                id: 36,
+                seriesId: 21,
+                seasonNumber: 1,
+                episodeNumber: 3,
+                title: "Épisode futur",
+                monitored: true,
+                hasFile: false,
+                airDate: "2099-01-01",
+                airDateUtc: "2099-01-01T12:00:00Z",
+              },
+            );
           break;
         case basePath + "/api/v3/episode?seriesId=21&includeEpisodeFile=true":
           if (kind !== "sonarr") return res.writeHead(404, headers).end();

@@ -513,6 +513,14 @@ présence du fichier. Une saison qui n’est pas observée donne une liste
 vide, pas un bilan à zéro. Combiné à `--summary`, le bilan ne contient
 ni titres, ni dates, ni chemins et n’effectue aucune requête supplémentaire.
 
+Pour retrouver les épisodes déjà diffusés sans fichier, ajoute
+`--missing-aired` à la commande de lecture des épisodes. Le filtre est
+appliqué par ArrPilot avant la pagination ; `totalMatches` compte tous
+les épisodes qui correspondent. Les épisodes à venir, les dates
+inconnues et les fichiers dont la présence est inconnue n’y figurent
+pas. Si tu ajoutes aussi `--season-status`, les compteurs restent ceux
+de la saison entière, pas ceux de la page filtrée.
+
 ### Lire une page de l’agenda via le client MCP
 
 Avec les deux brouillons et les mêmes ports locaux, lance le client en
