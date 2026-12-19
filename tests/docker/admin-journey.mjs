@@ -1132,9 +1132,14 @@ async function privateDockerWeb(stage) {
           assert.equal(data.episodeSelections, undefined);
         }
       }
-      const agenda = await globalThis.fetch(
-        origin + draftPath + "/private-mixed-agenda",
-        {
+      const agendaInput = {
+        sonarrSource: initial.items.find((item) => item.kind === "sonarr").id,
+        radarrSource: initial.items.find((item) => item.kind === "radarr").id,
+        window: { from: "2024-01-02", to: "2024-01-09" },
+        fileState: "none",
+      };
+      const requestAgenda = (endpoint) =>
+        globalThis.fetch(origin + draftPath + endpoint, {
           method: "POST",
           headers: {
             Origin: origin,
@@ -1142,18 +1147,11 @@ async function privateDockerWeb(stage) {
             "X-ArrPilot-Csrf": initial.csrf,
             Cookie: cookie,
           },
-          body: JSON.stringify({
-            sonarrSource: initial.items.find((item) => item.kind === "sonarr")
-              .id,
-            radarrSource: initial.items.find((item) => item.kind === "radarr")
-              .id,
-            window: { from: "2024-01-02", to: "2024-01-09" },
-            fileState: "none",
-          }),
+          body: JSON.stringify(agendaInput),
           redirect: "error",
           signal: globalThis.AbortSignal.timeout(13000),
-        },
-      );
+        });
+      const agenda = await requestAgenda("/private-mixed-agenda");
       assert.equal(agenda.status, 200);
       const mixed = await agenda.json();
       const degraded = stage === "degraded";
@@ -1182,6 +1180,46 @@ async function privateDockerWeb(stage) {
       );
       process.stdout.write(
         "The packaged private Web combined the native dates and preserved Radarr when Sonarr was unavailable.\n",
+      );
+      const calendarExport = await requestAgenda(
+        "/private-mixed-agenda-export",
+      );
+      if (degraded) {
+        await empty(calendarExport, 409);
+        assert.equal(calendarExport.headers.get("content-disposition"), null);
+      } else {
+        assert.equal(calendarExport.status, 200);
+        assert.match(
+          calendarExport.headers.get("content-type") ?? "",
+          /^text\/calendar\b/u,
+        );
+        assert.equal(
+          calendarExport.headers.get("content-disposition"),
+          'attachment; filename="arrpilot-agenda.ics"',
+        );
+        assert.equal(calendarExport.headers.get("cache-control"), "no-store");
+        const ics = await calendarExport.text();
+        assert.ok(ics.startsWith("BEGIN:VCALENDAR\r\n"));
+        assert.ok(ics.endsWith("END:VCALENDAR\r\n"));
+        const lines = ics.replaceAll("\r\n ", "").split("\r\n");
+        assert.ok(lines.includes("DTSTART:20240102T200000Z"));
+        assert.ok(lines.includes("DTSTART;VALUE=DATE:20240102"));
+        assert.ok(!lines.includes("DTSTART:20240109T200000Z"));
+        const uids = lines.filter((line) => line.startsWith("UID:"));
+        assert.equal(uids.length, mixed.totalMatches);
+        assert.equal(new Set(uids).size, uids.length);
+        assert.ok(
+          uids.every((uid) =>
+            /^UID:[a-f0-9]{64}@arrpilot[.]invalid$/u.test(uid),
+          ),
+        );
+        for (const id of [agendaInput.sonarrSource, agendaInput.radarrSource])
+          assert.ok(!ics.includes(id));
+      }
+      process.stdout.write(
+        degraded
+          ? "The packaged private Web refused a calendar export when Sonarr was unavailable.\n"
+          : "The packaged private Web exported both native calendars with the selected file filter.\n",
       );
       const checkExport = (sources) =>
         globalThis.fetch(origin + draftPath + "/private-export-check", {
