@@ -383,6 +383,16 @@ ligne. Déplie « exemplaires » pour voir, pour chaque copie, le nom de la sour
 le suivi et les fichiers qu’elle déclare. Deux homonymes ne sont pas regroupés
 sur le titre. Une identité absente ou contradictoire laisse les copies séparées.
 
+Le bilan filtré compte séparément les exemplaires et les titres identifiés.
+Pour un titre, un fichier signalé sur un exemplaire retenu l’emporte.
+Sans fichier signalé, une réponse inconnue empêche de conclure à l’absence.
+Un exemplaire exclu par un filtre ou une source non lue ne compte pas.
+Il s’agit des déclarations Arr, pas d’une inspection des fichiers.
+Le filtre **Fichiers par titre identifié** s’applique après les filtres
+d’exemplaires et exclut les identités non confirmées. La liste, les
+compteurs et l’export suivent cette sélection sans relire Sonarr ou
+Radarr.
+
 Dans la vue groupée, tu peux combiner le type de titre avec les filtres
 d’année, de source, de suivi et de fichiers. Le filtre « Exemplaires observés »
 distingue les doublons confirmés, les titres avec un seul exemplaire identifié

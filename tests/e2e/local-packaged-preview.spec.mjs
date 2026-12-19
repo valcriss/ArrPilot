@@ -2166,6 +2166,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 id: 9,
                 canonicalId: alternate ? 93 : 92,
                 title: "Homonyme",
+                reportedEpisodeFiles: alternate ? 0 : undefined,
               },
               {
                 ...exemplar,
@@ -2208,7 +2209,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(
       overview.getByText(
-        "Exemplaires avec fichier signalé : 3 · Aucun fichier signalé : 4 · Information non fournie : 1.",
+        "Exemplaires avec fichier signalé : 2 · Aucun fichier signalé : 4 · Information non fournie : 2.",
+      ),
+    ).toBeVisible();
+    await expect(
+      overview.getByText(
+        "Titres identifiés : fichier signalé sur au moins un exemplaire filtré : 1 · Aucun fichier signalé sur les exemplaires filtrés : 1 · Information insuffisante : 1.",
       ),
     ).toBeVisible();
     await expect(
@@ -2220,6 +2226,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText("Identités contradictoires (2026)", { exact: true }),
     ).toHaveCount(2);
+    const workFiles = combined.getByRole("combobox", {
+      name: "Fichiers par titre identifié",
+    });
+    await workFiles.selectOption("unknown");
+    await expect(
+      combined.getByText("Homonyme (2026)", { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      combined.getByText("Identité absente (2026)", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      combined.getByText("Balises (2026)", { exact: true }),
+    ).toHaveCount(0);
+    expect(combinedDraftReads).toHaveLength(2);
+    await workFiles.selectOption("none");
+    await expect(
+      combined.getByText("Homonyme (2026)", { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      combined.getByText("Balises (2026)", { exact: true }),
+    ).toHaveCount(0);
+    await workFiles.selectOption("");
     const seriesSheet = combined.locator(
       'summary[aria-label^="Fiche de Balises (2026)"]',
     );
@@ -2256,6 +2284,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
       combined.getByText("Titres 1 à 1 sur 1 · Page 1 sur 1."),
     ).toBeVisible();
     await expect(combined.getByText("Balises, autre nom (2026)")).toBeVisible();
+    await expect(
+      overview.getByText(
+        "Titres identifiés : fichier signalé sur au moins un exemplaire filtré : 0 · Aucun fichier signalé sur les exemplaires filtrés : 1 · Information insuffisante : 0.",
+      ),
+    ).toBeVisible();
     await combined
       .locator('summary[aria-label^="Fiche de Balises, autre nom"]')
       .click();
