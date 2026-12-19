@@ -10,6 +10,10 @@ import { handleHttpError, registerHttpErrors } from "./http/errors.js";
 import { httpContracts } from "./http/contracts.js";
 import { registerHealthRoutes } from "./http/health.js";
 import { registerStaticJson } from "./http/public-routes.js";
+import {
+  registerProxyBrowserSession,
+  type ProxyBrowserSession,
+} from "./http/proxy-browser-session.js";
 import { createTrustedProxyTransportPolicy } from "./http/web-auth-origin.js";
 
 export function buildApp(
@@ -18,10 +22,13 @@ export function buildApp(
     readonly trustedProxyTransport?: Parameters<
       typeof createTrustedProxyTransportPolicy
     >[0];
+    readonly proxyBrowserSession?: ProxyBrowserSession;
     readonly databaseFile?: string;
     readonly onDatabaseCheck?: (result: StartupDatabaseCheck) => void;
   } = {},
 ) {
+  if (options.proxyBrowserSession && !options.trustedProxyTransport)
+    throw new Error("Browser sessions require trusted proxy transport.");
   const admitsTransport =
     options.trustedProxyTransport === undefined
       ? undefined
@@ -94,6 +101,12 @@ export function buildApp(
   registerHttpErrors(app);
   registerHealthRoutes(app);
   registerStaticJson(app, httpContracts.apiInfo);
+  if (options.trustedProxyTransport && options.proxyBrowserSession)
+    registerProxyBrowserSession(
+      app,
+      options.trustedProxyTransport,
+      options.proxyBrowserSession,
+    );
 
   return app;
 }
