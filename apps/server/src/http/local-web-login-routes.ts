@@ -311,6 +311,7 @@ import {
   privateArrDraftReadPath,
   privateArrDraftEpisodesPath,
   privateArrDraftMixedAgendaPath,
+  privateArrDraftMixedAgendaExportPath,
   privateArrDraftSonarrCalendarPath,
   privateArrDraftDestinationPath,
   privateArrDraftExportCheckPath,
@@ -2633,9 +2634,11 @@ export function createLocalWebLoginRoutes(
         privateSourceSetup &&
         drafts !== undefined &&
         inspectPrivateDraft &&
-        request.url === privateArrDraftMixedAgendaPath
+        (request.url === privateArrDraftMixedAgendaPath ||
+          request.url === privateArrDraftMixedAgendaExportPath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
+        const exporting = request.url === privateArrDraftMixedAgendaExportPath;
         const token = cookies.read("session", request.rawHeaders);
         if (token === null) return reply(response, 401);
         const csrf = csrfFor(token);
@@ -2677,25 +2680,42 @@ export function createLocalWebLoginRoutes(
           ]);
           const { sonarrSource, radarrSource, window, page, fileState } =
             input.value;
-          const result = await inspectPrivateDraft.inspectMixedAgenda(
-            session.userId,
-            {
-              sonarr: {
-                id: sonarrSource,
-                permission: { signal, stillSignedIn },
-              },
-              radarr: {
-                id: radarrSource,
-                permission: { signal, stillSignedIn },
-              },
-            },
-            { window, page, fileState },
-          );
+          const sources = {
+            sonarr: { id: sonarrSource, permission: { signal, stillSignedIn } },
+            radarr: { id: radarrSource, permission: { signal, stillSignedIn } },
+          };
+          const query = { window, page, fileState };
+          if (exporting && page !== 1) return reply(response, 400);
+          const result = exporting
+            ? await inspectPrivateDraft.exportMixedAgenda(
+                session.userId,
+                sources,
+                query,
+              )
+            : await inspectPrivateDraft.inspectMixedAgenda(
+                session.userId,
+                sources,
+                query,
+              );
           if (response.destroyed) return;
           if ((await resolveSession(token))?.userId !== session.userId)
             return reply(response, 401);
           if ((await drafts.list(session.userId)) === null)
             return reply(response, 403);
+          if (exporting) {
+            if (signal.aborted || typeof result !== "string")
+              return reply(response, 409);
+            return response
+              .writeHead(200, {
+                ...security,
+                Connection: "close",
+                "Content-Type": "text/calendar; charset=utf-8",
+                "Content-Disposition":
+                  'attachment; filename="arrpilot-agenda.ics"',
+                "Content-Length": Buffer.byteLength(result, "utf8"),
+              })
+              .end(result);
+          }
           const output = privateMixedAgendaOutput.safeParse(result);
           return output.success && !signal.aborted
             ? reply(response, 200, undefined, output.data)

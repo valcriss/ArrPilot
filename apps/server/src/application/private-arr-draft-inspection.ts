@@ -11,8 +11,10 @@ import type { parsePrivateArrApproval } from "../infrastructure/private-arr-appr
 import { summarizePrivateSonarrSeasons } from "./private-sonarr-season-coverage.js";
 import {
   privateMixedAgendaInput,
+  privateMixedAgendaExportEntries,
   projectPrivateMixedAgenda,
 } from "./private-mixed-agenda.js";
+import { serializePrivateMixedAgendaIcs } from "./private-mixed-agenda-ics.js";
 import { privateSonarrCalendarWindow } from "./private-sonarr-calendar.js";
 import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
@@ -414,12 +416,13 @@ export function createPrivateArrDraftInspection(
     return result.state === "available" ? result.value : result;
   }
 
-  async function inspectMixedAgenda(
+  type AgendaSources = Readonly<{
+    sonarr: { id: string; permission: Permission };
+    radarr: { id: string; permission: Permission };
+  }>;
+  async function readMixedAgenda(
     actor: string,
-    sources: Readonly<{
-      sonarr: { id: string; permission: Permission };
-      radarr: { id: string; permission: Permission };
-    }>,
+    sources: AgendaSources,
     request: unknown,
   ) {
     const query = privateMixedAgendaInput.safeParse(request);
@@ -485,19 +488,53 @@ export function createPrivateArrDraftInspection(
     const radarrCurrent =
       radarr.state === "available" &&
       (await stillCurrent(sources.radarr, radarr.value.revision));
-    return projectPrivateMixedAgenda(
-      query.data,
-      sonarrCurrent &&
+    return {
+      query: query.data,
+      sonarr:
+        sonarrCurrent &&
         sonarr.state === "available" &&
         !sources.sonarr.permission.signal.aborted
-        ? { state: "observed", rows: sonarr.value.rows }
-        : { state: "unavailable" },
-      radarrCurrent &&
+          ? { state: "observed" as const, rows: sonarr.value.rows }
+          : { state: "unavailable" as const },
+      radarr:
+        radarrCurrent &&
         radarr.state === "available" &&
         !sources.radarr.permission.signal.aborted
-        ? { state: "observed", rows: radarr.value.rows }
-        : { state: "unavailable" },
+          ? { state: "observed" as const, rows: radarr.value.rows }
+          : { state: "unavailable" as const },
+    };
+  }
+
+  async function inspectMixedAgenda(
+    actor: string,
+    sources: AgendaSources,
+    request: unknown,
+  ) {
+    const read = await readMixedAgenda(actor, sources, request);
+    return read === null
+      ? null
+      : projectPrivateMixedAgenda(read.query, read.sonarr, read.radarr);
+  }
+
+  async function exportMixedAgenda(
+    actor: string,
+    sources: AgendaSources,
+    request: unknown,
+  ) {
+    const read = await readMixedAgenda(actor, sources, request);
+    if (read === null) return null;
+    const entries = privateMixedAgendaExportEntries(
+      read.query,
+      read.sonarr,
+      read.radarr,
     );
+    return entries === null
+      ? null
+      : serializePrivateMixedAgendaIcs(
+          entries,
+          { sonarr: sources.sonarr.id, radarr: sources.radarr.id },
+          new Date(),
+        );
   }
 
   async function checkApproval(
@@ -523,6 +560,7 @@ export function createPrivateArrDraftInspection(
     inspectSonarrEpisodes,
     inspectSonarrCalendar,
     inspectMixedAgenda,
+    exportMixedAgenda,
   });
 }
 

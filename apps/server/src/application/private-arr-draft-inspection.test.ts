@@ -1859,6 +1859,13 @@ test("private mixed agenda rechecks the first draft after reading the second", a
     "/private/api/v3/system/status",
     "/private/api/v3/movie",
   ]);
+  const exported = await inspect.exportMixedAgenda("admin", sources, query);
+  expect(exported).toContain("DTSTART:20270102T180000Z");
+  expect(exported).toContain("DTSTART;VALUE=DATE:20270102");
+  expect(exported).not.toContain(draftId);
+  expect(exported).not.toContain(radarrId);
+  expect(sonarr.paths).toHaveLength(2);
+  expect(radarr.paths).toHaveLength(4);
   radarr.onRead.callback = sonarr.mutate;
   expect(
     await inspect.inspectMixedAgenda("admin", sources, query),
@@ -1867,17 +1874,18 @@ test("private mixed agenda rechecks the first draft after reading the second", a
     sources: { sonarr: "unavailable", radarr: "observed" },
     rows: [{ kind: "movie-release", title: "Film fictif" }],
   });
-  expect(sonarr.paths).toHaveLength(2);
-  expect(radarr.paths).toHaveLength(4);
+  expect(sonarr.paths).toHaveLength(3);
+  expect(radarr.paths).toHaveLength(6);
 
   sonarr.permission.stillSignedIn.mockResolvedValue(false);
   radarr.permission.stillSignedIn.mockResolvedValue(false);
+  expect(await inspect.exportMixedAgenda("admin", sources, query)).toBeNull();
   expect(
     await inspect.inspectMixedAgenda("admin", sources, query),
   ).toMatchObject({
     state: "unavailable",
     rows: [],
   });
-  expect(sonarr.paths).toHaveLength(2);
-  expect(radarr.paths).toHaveLength(4);
+  expect(sonarr.paths).toHaveLength(3);
+  expect(radarr.paths).toHaveLength(6);
 });
