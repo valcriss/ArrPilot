@@ -2,7 +2,7 @@
 """Read one catalogue, Sonarr episode or agenda page through the local ArrPilot MCP trial."""
 import argparse
 from base64 import urlsafe_b64encode
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -419,6 +419,21 @@ def agenda_window(start, end):
     return {"from": start, "to": end}
 
 
+AGENDA_PERIODS = {"today": (0, 0), "tomorrow": (1, 1),
+                  "next-7-days": (0, 6), "next-31-days": (0, 30)}
+
+
+def requested_agenda_window(start, end, period, *, today=None):
+    if period is None:
+        return agenda_window(start, end)
+    if start is not None or end is not None:
+        raise Refused("Choisis un raccourci UTC ou deux dates, pas les deux.")
+    day = datetime.now(timezone.utc).date() if today is None else today
+    first, last = AGENDA_PERIODS[period]
+    return agenda_window((day + timedelta(days=first)).isoformat(),
+                         (day + timedelta(days=last)).isoformat())
+
+
 AGENDA_EVENT_KINDS = ("episode", "movie-release", *RELEASE_KINDS.values())
 
 
@@ -542,6 +557,8 @@ def main():
     parser.add_argument("--radarr-source")
     parser.add_argument("--from", dest="start")
     parser.add_argument("--to", dest="end")
+    parser.add_argument("--period", choices=AGENDA_PERIODS,
+                        help="Raccourci de période UTC pour l’agenda.")
     parser.add_argument("--page", type=int, default=1)
     parser.add_argument("--release-dates", action="store_true", help="Lire les dates signalées par Radarr.")
     parser.add_argument("--release-kind", choices=RELEASE_KINDS, help="Limiter la période à un type de sortie.")
@@ -574,8 +591,8 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
-        if args.event_kind is not None and not args.agenda:
-            raise Refused("--event-kind nécessite --agenda.")
+        if (args.event_kind is not None or args.period is not None) and not args.agenda:
+            raise Refused("--event-kind et --period sont réservés à --agenda.")
         if args.check_hidden_source and (
             args.agenda or args.page != 1 or any(value is not None for value in (
                 args.title, args.expect_kind, args.year, args.monitoring, args.file_state,
@@ -618,7 +635,7 @@ def main():
                 raise Refused("Indique deux brouillons exacts et distincts, Sonarr et Radarr.")
             if args.title is not None or not 1 <= args.page <= AGENDA_MAX_PAGE:
                 raise Refused("Page de l’agenda invalide ou filtre titre réservé au catalogue.")
-            window = agenda_window(args.start, args.end)
+            window = requested_agenda_window(args.start, args.end, args.period)
         else:
             if (args.sonarr_source is not None or args.radarr_source is not None
                     or (not args.release_dates and (args.start is not None or args.end is not None))):

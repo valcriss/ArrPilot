@@ -4259,6 +4259,8 @@ function makePrivateMixedAgenda(items) {
   const copy = locale === "fr" ? {
     title: "Agenda Sonarr et Radarr", pick: "Choisir une source", start: "Début (UTC)",
     end: "Fin (UTC)", include: "Inclure les titres non surveillés",
+    shortcuts: "Raccourcis de période (UTC)", today: "Aujourd’hui", tomorrow: "Demain",
+    nextWeek: "7 jours, aujourd’hui inclus", nextMonth: "31 jours, aujourd’hui inclus",
     read: "Lire l’agenda commun", previous: "Page précédente", next: "Page suivante",
     help: "Choisis une source de chaque type. Rien n’est lu avant ta demande.",
     invalid: "Choisis une période chronologique de 1 à 31 jours.",
@@ -4277,6 +4279,8 @@ function makePrivateMixedAgenda(items) {
   } : {
     title: "Sonarr and Radarr agenda", pick: "Select a source", start: "Start (UTC)",
     end: "End (UTC)", include: "Include unmonitored titles",
+    shortcuts: "Date shortcuts (UTC)", today: "Today", tomorrow: "Tomorrow",
+    nextWeek: "7 days, including today", nextMonth: "31 days, including today",
     read: "Read combined agenda", previous: "Previous page", next: "Next page",
     help: "Choose one source of each type. Nothing is read until requested.",
     invalid: "Choose an ordered period of 1 to 31 days.",
@@ -4333,6 +4337,25 @@ function makePrivateMixedAgenda(items) {
   };
   const from = date(copy.start);
   const to = date(copy.end);
+  const shortcuts = make("fieldset");
+  shortcuts.append(make("legend", copy.shortcuts));
+  for (const [label, first, last] of [
+    [copy.today, 0, 0], [copy.tomorrow, 1, 1],
+    [copy.nextWeek, 0, 6], [copy.nextMonth, 0, 30],
+  ]) {
+    const button = make("button", label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      const now = new Date();
+      const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      const iso = (offset) => new Date(midnight + offset * 86_400_000).toISOString().slice(0, 10);
+      clear();
+      from.value = iso(first);
+      to.value = iso(last);
+    });
+    shortcuts.append(button);
+  }
+  form.append(shortcuts);
   const include = make("input");
   include.type = "checkbox";
   field(copy.include, include);
