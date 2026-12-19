@@ -9,10 +9,10 @@ export const localPrivateOAuthScope = "library:read";
 export const localPrivateInteractionPath = "/private-interaction/";
 export const localPrivateAuthorizationPath = "/auth";
 
-function loopback(value: string) {
+function loopback(value: string, protocol: "http:" | "https:" = "http:") {
   const url = new URL(value);
   if (
-    url.protocol !== "http:" ||
+    url.protocol !== protocol ||
     url.hostname !== "127.0.0.1" ||
     !url.port ||
     url.username ||
@@ -26,23 +26,26 @@ function loopback(value: string) {
 
 /** Provider configuration only. No listener, browser login, consent, or
  * authentication is created without a separate verified interaction. */
-export function createLocalPrivateOAuthProviderConfig({
-  issuer,
-  resource,
-  clientId,
-  redirectUri,
-  isKnownAccount,
-  invalidResource,
-}: {
-  issuer: string;
-  resource: URL;
-  clientId: string;
-  redirectUri: string;
-  isKnownAccount: (id: string) => Promise<boolean>;
-  invalidResource: () => Error;
-}) {
+export function createLocalPrivateOAuthProviderConfig(
+  {
+    issuer,
+    resource,
+    clientId,
+    redirectUri,
+    isKnownAccount,
+    invalidResource,
+  }: {
+    issuer: string;
+    resource: URL;
+    clientId: string;
+    redirectUri: string;
+    isKnownAccount: (id: string) => Promise<boolean>;
+    invalidResource: () => Error;
+  },
+  resourceProtocol: "http:" | "https:" = "http:",
+) {
   const issuerUrl = loopback(issuer);
-  const target = loopback(resource.href);
+  const target = loopback(resource.href, resourceProtocol);
   const redirect = loopback(redirectUri);
   if (
     issuer !== issuerUrl.origin ||
