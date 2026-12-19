@@ -6,6 +6,7 @@ import {
 } from "./private-movie-release-dates.js";
 import {
   maxPrivateSonarrCalendarRows,
+  privateSonarrCalendarIdentity,
   privateSonarrCalendarWindow,
   type PrivateSonarrCalendarRow,
 } from "./private-sonarr-calendar.js";
@@ -75,6 +76,7 @@ type Observation<Row> =
   { state: "observed"; rows: readonly Row[] } | { state: "unavailable" };
 
 type Movie = {
+  id?: number;
   title: string;
   year: number;
   monitored: boolean;
@@ -103,7 +105,7 @@ function compare(a: string, b: string) {
 /** Pure projection for one explicitly approved source of each kind.
  * Sessions and source permissions must be checked by the reader, not here.
  * Dates from Radarr are calendar days, not instants or evidence of a file. */
-export function projectPrivateMixedAgenda(
+function collectPrivateMixedAgenda(
   input: Input,
   sonarr: Observation<PrivateSonarrCalendarRow>,
   radarr: Observation<Movie>,
@@ -121,6 +123,7 @@ export function projectPrivateMixedAgenda(
     radarr.state === "observed" &&
     radarr.rows.length <= maxPrivateCatalogueRows;
   const events: (EpisodeEvent | MovieEvent)[] = [];
+  const identities = new WeakMap<EpisodeEvent | MovieEvent, string>();
 
   if (sonarrOk) {
     for (const row of sonarr.rows) {
@@ -140,7 +143,7 @@ export function projectPrivateMixedAgenda(
         monitored,
         hasFile,
       } = row;
-      events.push({
+      const event: EpisodeEvent = {
         kind: "episode",
         day,
         seriesTitle,
@@ -150,7 +153,10 @@ export function projectPrivateMixedAgenda(
         airDateUtc,
         monitored,
         hasFile,
-      });
+      };
+      const identity = privateSonarrCalendarIdentity(row);
+      if (identity !== undefined) identities.set(event, identity);
+      events.push(event);
     }
   }
   if (radarrOk) {
@@ -160,7 +166,7 @@ export function projectPrivateMixedAgenda(
       for (const releaseKind of privateMovieReleaseKinds) {
         const day = row.releaseDates?.[releaseKind];
         if (day === undefined || !within(day)) continue;
-        events.push({
+        const event: MovieEvent = {
           kind: "movie-release",
           day,
           title: row.title,
@@ -168,7 +174,10 @@ export function projectPrivateMixedAgenda(
           monitored: row.monitored,
           hasFile: row.hasFile,
           releaseKind,
-        });
+        };
+        if (row.id !== undefined)
+          identities.set(event, row.id + ":" + releaseKind);
+        events.push(event);
       }
     }
   }
@@ -192,6 +201,19 @@ export function projectPrivateMixedAgenda(
       );
     return 0;
   });
+  return { sonarrOk, radarrOk, events, identities };
+}
+
+export function projectPrivateMixedAgenda(
+  input: Input,
+  sonarr: Observation<PrivateSonarrCalendarRow>,
+  radarr: Observation<Movie>,
+) {
+  const { sonarrOk, radarrOk, events } = collectPrivateMixedAgenda(
+    input,
+    sonarr,
+    radarr,
+  );
   const end = input.page * pageSize;
   return {
     state:
@@ -209,4 +231,28 @@ export function projectPrivateMixedAgenda(
     nextPage: end < events.length ? input.page + 1 : null,
     rows: events.slice(end - pageSize, end),
   };
+}
+
+/** A full window with internal source-scoped identities, only when both reads succeeded. */
+export function privateMixedAgendaExportEntries(
+  input: Input,
+  sonarr: Observation<PrivateSonarrCalendarRow>,
+  radarr: Observation<Movie>,
+) {
+  const { sonarrOk, radarrOk, events, identities } = collectPrivateMixedAgenda(
+    input,
+    sonarr,
+    radarr,
+  );
+  if (!sonarrOk || !radarrOk) return null;
+  const entries = [];
+  const used = new Set<string>();
+  for (const event of events) {
+    const identity = identities.get(event);
+    if (identity === undefined || used.has(event.kind + ":" + identity))
+      return null;
+    used.add(event.kind + ":" + identity);
+    entries.push({ event, identity });
+  }
+  return entries;
 }

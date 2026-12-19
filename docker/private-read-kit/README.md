@@ -601,6 +601,15 @@ Les sorties de films restent des dates sans heure. Aucune écriture, aucun
 téléchargement ni notification n’est déclenché. Pour voir les deux sources
 ensemble lors de ce premier essai, utilise la vue Web de l’agenda mixte.
 
+Dans l’agenda Web, une lecture complète permet **Exporter la période
+(.ics)**. Le bouton relit les deux sources et vérifie leurs droits avant
+de produire un fichier local de toute la période filtrée, pas seulement la
+page visible. Une source devenue indisponible bloque l’export plutôt que
+de produire un fichier incomplet. Les épisodes gardent leur heure UTC
+et les sorties de films restent des journées entières. Ce fichier est
+ponctuel, sans abonnement ni envoi : un calendrier tiers peut conserver
+une copie après import.
+
 ### Exporter les titres filtrés
 
 Après une lecture groupée, **Exporter les résultats filtrés** produit
@@ -712,6 +721,9 @@ can request this view with `--agenda`, both source IDs, and `--from`/`--to`.
 The Web **File status** selector and optional MCP `fileState` / client
 `--file-state` filter (`reported`, `none`, `unknown`) apply before pagination.
 A release date is not evidence that a file is available.
+After a complete Web read, **Export period (.ics)** rechecks both sources
+and saves the entire filtered period locally. An unavailable source blocks
+the export. This is a one-time file, not a calendar subscription.
 A grant for only one source produces a partial result. For a combined
 first look, use the Web agenda. No notifications or source changes are made.
 

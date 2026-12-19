@@ -69,6 +69,13 @@ export type PrivateSonarrCalendarRow = {
   hasFile: boolean | null;
 };
 
+// Keep the identity needed for a private export out of Web and MCP rows.
+const nativeIdentities = new WeakMap<PrivateSonarrCalendarRow, string>();
+
+export function privateSonarrCalendarIdentity(row: PrivateSonarrCalendarRow) {
+  return nativeIdentities.get(row);
+}
+
 /** A source observation, not an import or a confirmation of broadcast.
  * An invalid row or ambiguous local episode identity invalidates the response. */
 export function projectPrivateSonarrCalendar(
@@ -99,7 +106,7 @@ export function projectPrivateSonarrCalendar(
       (!window.includeUnmonitored && monitored !== true)
     )
       continue;
-    result.push({
+    const projected: PrivateSonarrCalendarRow = {
       seriesTitle: row.series.title,
       seasonNumber: row.seasonNumber,
       episodeNumber: row.episodeNumber,
@@ -107,7 +114,9 @@ export function projectPrivateSonarrCalendar(
       airDateUtc: new Date(ms).toISOString(),
       monitored,
       hasFile: row.hasFile ?? null,
-    });
+    };
+    nativeIdentities.set(projected, key);
+    result.push(projected);
   }
   return result.sort(
     (a, b) =>

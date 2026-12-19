@@ -1266,6 +1266,12 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     rows: [],
     observedAt: 1797339815012,
   }));
+  let exportAvailable = true;
+  let revokeOnExport = false;
+  const exportAgenda = vi.fn(async () => {
+    if (revokeOnExport) stillActive = false;
+    return exportAvailable ? "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n" : null;
+  });
   const agenda = vi.fn(async () => ({
     state: "partial" as const,
     sources: { sonarr: "observed" as const, radarr: "unavailable" as const },
@@ -1307,6 +1313,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         inspectSonarrEpisodes: episodes,
         inspectSonarrCalendar: calendar,
         inspectMixedAgenda: agenda,
+        exportMixedAgenda: exportAgenda,
       }),
     });
     const drafts = "/api/v1/demo/instance-drafts";
@@ -1484,6 +1491,43 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       state: "partial",
       sources: { sonarr: "observed", radarr: "unavailable" },
     });
+
+    const calendarExport = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-mixed-agenda-export", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await calendarExport(agendaInput, {})).status).toBe(401);
+    expect((await calendarExport(agendaInput, { cookie })).status).toBe(403);
+    expect(
+      (await calendarExport({ ...agendaInput, page: 2 }, authorized)).status,
+    ).toBe(400);
+    expect(exportAgenda).not.toHaveBeenCalled();
+    const exported = await calendarExport(
+      { ...agendaInput, fileState: "none" },
+      authorized,
+    );
+    expect(exported.status).toBe(200);
+    expect(exported.headers.get("content-disposition")).toBe(
+      'attachment; filename="arrpilot-agenda.ics"',
+    );
+    expect(exported.headers.get("cache-control")).toBe("no-store");
+    expect(await exported.text()).toContain("BEGIN:VCALENDAR");
+    expect(exportAgenda).toHaveBeenLastCalledWith(
+      "admin",
+      expect.any(Object),
+      expect.objectContaining({ fileState: "none" }),
+    );
+    exportAvailable = false;
+    const partial = await calendarExport(agendaInput, authorized);
+    expect(partial.status).toBe(409);
+    expect(await partial.text()).toBe("");
+    exportAvailable = true;
+    revokeOnExport = true;
+    expect((await calendarExport(agendaInput, authorized)).status).toBe(401);
+    revokeOnExport = false;
+    stillActive = true;
 
     const episodeInput = {
       draftId,

@@ -1999,6 +1999,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
         await route.fulfill({ json: mixedReply });
       },
     );
+    const mixedExports = [];
+    await page.route(
+      "**/instance-drafts/private-mixed-agenda-export",
+      async (route) => {
+        mixedExports.push(route.request().postDataJSON());
+        await route.fulfill({
+          contentType: "text/calendar; charset=utf-8",
+          body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+        });
+      },
+    );
     const mixed = page.locator('details[aria-label="Agenda Sonarr et Radarr"]');
     await mixed.getByText("Agenda Sonarr et Radarr", { exact: true }).click();
     await expect(mixed.getByLabel("Sonarr", { exact: true })).toHaveValue("");
@@ -2019,6 +2030,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
     );
     await expect(mixed.locator("li")).toContainText("Sortie de janvier");
     await expect(mixed.locator("li")).toContainText("Aucun fichier signalé");
+    const saveIcs = mixed.getByRole("button", {
+      name: "Exporter la période (.ics)",
+    });
+    await expect(saveIcs).toBeDisabled();
     await expect(mixed.locator("time")).toHaveAttribute(
       "datetime",
       "2027-01-03",
@@ -2052,6 +2067,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
       "Aucun événement signalé sur cette période.",
     );
     expect(mixedCalls[1].fileState).toBe("unknown");
+    await expect(saveIcs).toBeEnabled();
+    const downloaded = page.waitForEvent("download");
+    await saveIcs.click();
+    expect((await downloaded).suggestedFilename()).toBe("arrpilot-agenda.ics");
+    expect(mixedExports).toEqual([mixedCalls[1]]);
     await mixed.getByLabel("État du fichier").selectOption("none");
     expect(mixedCalls).toHaveLength(2);
     await mixed.getByText("Agenda Sonarr et Radarr", { exact: true }).click();

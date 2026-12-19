@@ -22,6 +22,8 @@ export const privateArrDraftSonarrCalendarPath =
   "/api/v1/demo/instance-drafts/private-sonarr-calendar";
 export const privateArrDraftMixedAgendaPath =
   "/api/v1/demo/instance-drafts/private-mixed-agenda";
+export const privateArrDraftMixedAgendaExportPath =
+  "/api/v1/demo/instance-drafts/private-mixed-agenda-export";
 export const privateArrDraftEpisodesPath =
   "/api/v1/demo/instance-drafts/private-episodes";
 export const privateArrDraftExportCheckPath =
@@ -4239,6 +4241,8 @@ function makePrivateMixedAgenda(items) {
     reading: "Lecture de l’agenda…", denied: "L’approbation ou la session n’est plus disponible.",
     unavailable: "Agenda indisponible.", empty: "Aucun événement signalé sur cette période.",
     partial: "Résultat partiel. Source indisponible : ", count: "Événements : ", page: "Page ",
+    export: "Exporter la période (.ics)", exported: "Fichier .ics préparé.",
+    exportError: "Export indisponible : les deux sources doivent toujours être lisibles.",
     fileLabel: "État du fichier", allFiles: "Tous", files: {
       reported: "Fichier signalé", none: "Aucun fichier signalé", unknown: "État du fichier inconnu",
     },
@@ -4252,6 +4256,8 @@ function makePrivateMixedAgenda(items) {
     reading: "Reading agenda…", denied: "Approval or session is no longer available.",
     unavailable: "Agenda unavailable.", empty: "No events reported in this period.",
     partial: "Partial result. Unavailable source: ", count: "Events: ", page: "Page ",
+    export: "Export period (.ics)", exported: ".ics file prepared.",
+    exportError: "Export unavailable: both sources must still be readable.",
     fileLabel: "File status", allFiles: "All", files: {
       reported: "File reported", none: "No file reported", unknown: "File status unknown",
     },
@@ -4311,12 +4317,24 @@ function makePrivateMixedAgenda(items) {
   status.setAttribute("role", "status");
   const results = make("ul");
   const pages = make("p");
-  section.append(make("summary", copy.title), make("p", copy.help), form, status, results, pages);
+  const save = make("button", copy.export);
+  save.type = "button";
+  save.disabled = true;
+  const exportStatus = make("p");
+  exportStatus.setAttribute("aria-live", "polite");
+  section.append(make("summary", copy.title), make("p", copy.help), form, status, results, pages, save, exportStatus);
   let current = null;
+  let exportAbort = null;
+  let selectedQuery = null;
   let expiration;
   function clear() {
     current?.abort();
     current = null;
+    exportAbort?.abort();
+    exportAbort = null;
+    selectedQuery = null;
+    save.disabled = true;
+    exportStatus.textContent = "";
     clearTimeout(expiration);
     submit.disabled = false;
     status.textContent = "";
@@ -4329,6 +4347,9 @@ function makePrivateMixedAgenda(items) {
     const window = { from: from.value, to: to.value, includeUnmonitored: include.checked };
     const fileState = files.value;
 
+    const query = { sonarrSource: sonarr.value, radarrSource: radarr.value, window, page,
+      ...(fileState ? { fileState } : {}),
+    };
     const start = Date.parse(window.from), end = Date.parse(window.to);
     if (!sonarr.value || !radarr.value || !Number.isFinite(start) || !Number.isFinite(end) ||
         end < start || end - start >= ${maxPrivateSonarrCalendarDays} * 86_400_000 ||
@@ -4345,9 +4366,7 @@ function makePrivateMixedAgenda(items) {
       const response = await fetch("${privateArrDraftMixedAgendaPath}", {
         method: "POST", cache: "no-store", signal: stop.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify({ sonarrSource: sonarr.value, radarrSource: radarr.value, window, page,
-          ...(fileState ? { fileState } : {}),
-        }),
+        body: JSON.stringify(query),
       });
       if (!valid()) return;
       if (response.status === 401 || response.status === 403) {
@@ -4388,6 +4407,10 @@ function makePrivateMixedAgenda(items) {
         lines.append(li);
       }
       results.replaceChildren(lines);
+      if (data.state === "observed" && data.sources.sonarr === "observed" && data.sources.radarr === "observed") {
+        selectedQuery = { ...query, page: 1 };
+        save.disabled = false;
+      }
       status.textContent = (data.state === "partial"
         ? copy.partial + (data.sources.sonarr === "unavailable" ? "Sonarr" : "Radarr") + ". "
         : "") + (data.totalMatches ? copy.count + data.totalMatches : copy.empty);
@@ -4410,6 +4433,39 @@ function makePrivateMixedAgenda(items) {
       }
     }
   }
+  save.addEventListener("click", async () => {
+    if (!selectedQuery || save.disabled || !section.open || !section.isConnected) return;
+    const stop = new AbortController();
+    exportAbort = stop;
+    save.disabled = true;
+    exportStatus.textContent = copy.reading;
+    const valid = () => exportAbort === stop && section.open && section.isConnected;
+    try {
+      const response = await fetch("${privateArrDraftMixedAgendaExportPath}", {
+        method: "POST", cache: "no-store", signal: stop.signal,
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify(selectedQuery),
+      });
+      if (!valid()) return;
+      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("text/calendar")) throw new Error();
+      const blob = await response.blob();
+      if (!valid()) return;
+      const url = URL.createObjectURL(blob);
+      const file = make("a");
+      file.href = url;
+      file.download = "arrpilot-agenda.ics";
+      section.append(file);
+      try { file.click(); } finally { file.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      exportStatus.textContent = copy.exported;
+    } catch {
+      if (valid()) exportStatus.textContent = copy.exportError;
+    } finally {
+      if (exportAbort === stop) {
+        exportAbort = null;
+        save.disabled = !selectedQuery;
+      }
+    }
+  });
   form.addEventListener("input", clear);
   section.addEventListener("toggle", () => { if (!section.open) clear(); });
   form.addEventListener("submit", (event) => {
