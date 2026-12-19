@@ -578,9 +578,10 @@ private_docker_web() (
     mv "$scratch/packaged-result.json" "$scratch/first-radarr.json"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
+    "${launcher[@]}" status --json > "$scratch/first-installation.json"
     python3 "$source_dir/arrpilot-local.py" review-first-reads \
       --sonarr "$scratch/first-sonarr.json" --radarr "$scratch/first-radarr.json" \
-      > "$scratch/first-read-review.json"
+      --installation "$scratch/first-installation.json" > "$scratch/first-read-review.json"
     node --input-type=module -e '
       import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
@@ -589,12 +590,14 @@ private_docker_web() (
         schemaVersion: 1, mode: "first-read-review",
         evidence: "supplied-summaries-only",
         sources: { sonarr: observed, radarr: observed },
+        installation: { architecture: process.argv[2], volume: "recognized",
+          container: "running", next: "use-active-session" },
         notChecked: ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
       });
-    ' "$scratch/first-read-review.json"
+    ' "$scratch/first-read-review.json" "$(docker image inspect --format '{{.Architecture}}' "$runtime")"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
-    echo "The extracted kit combined both packaged first-read summaries offline, without another source request."
+    echo "The extracted kit combined the installation status and both packaged first-read summaries without another source request."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-

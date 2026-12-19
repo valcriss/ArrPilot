@@ -583,15 +583,45 @@ def first_read_summary(path, kind):
     return {key: row[key] for key in ("state", "rowCount", "hasNextPage")}
 
 
+def first_trial_installation(path):
+    message = "Installation : fournis uniquement le JSON produit par status --json."
+    try:
+        raw = bounded_local_file(str(Path(path).absolute()), "Installation", 2048, False)
+        row = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_object)
+        fixed = {"kit": "verified", "images": "verified", "compose": "verified",
+                 "notChecked": ["mounts", "account", "second-factor", "approvals-active", "source-read"]}
+        dynamic = {"schemaVersion", "architecture", "volume", "container", "next", "files"}
+        expected_next = {
+            ("missing", "not-running"): "initialize-new-trial",
+            ("recognized", "not-running"): "resume-existing-trial",
+            ("recognized", "running"): "use-active-session",
+        }
+        if (type(row) is not dict or set(row) != set(fixed) | dynamic
+                or type(row["schemaVersion"]) is not int or row["schemaVersion"] != 1
+                or row["architecture"] not in ("amd64", "arm64")
+                or any(row[key] != value for key, value in fixed.items())
+                or expected_next.get((row["volume"], row["container"])) != row["next"]
+                or type(row["next"]) is not str
+                or type(row["files"]) is not dict or set(row["files"]) != {"key", "approvals", "ca"}
+                or any(value not in ("not-supplied", "format-verified") for value in row["files"].values())):
+            raise ValueError("invalid installation summary")
+        return {key: row[key] for key in ("architecture", "volume", "container", "next")}
+    except (OSError, ValueError, RecursionError, TypeError, Refused):
+        raise Refused(message) from None
+
+
 def review_first_reads(args):
-    print(json.dumps({
+    report = {
         "schemaVersion": 1,
         "mode": "first-read-review",
         "evidence": "supplied-summaries-only",
         "sources": {kind: first_read_summary(getattr(args, kind), kind)
                     for kind in ("sonarr", "radarr")},
         "notChecked": ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
-    }, sort_keys=True))
+    }
+    if args.installation is not None:
+        report["installation"] = first_trial_installation(args.installation)
+    print(json.dumps(report, sort_keys=True))
 
 
 def main():
@@ -603,6 +633,7 @@ def main():
     if reviewing:
         parser.add_argument("--sonarr", required=True)
         parser.add_argument("--radarr", required=True)
+        parser.add_argument("--installation", help="JSON optionnel de status --json.")
     elif checking:
         parser.add_argument("--expect-draft", action="append")
         parser.add_argument("--key")
