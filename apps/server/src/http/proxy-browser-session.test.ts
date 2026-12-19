@@ -309,6 +309,12 @@ test(
         401,
       );
       expect(factors.completeWebLoginTotp).toHaveBeenCalledTimes(2);
+      readLibrary.mockImplementationOnce(async () => {
+        resolveSession.mockResolvedValueOnce(null);
+        return { sources: [] };
+      });
+      const revokedDuringRead = await send(demoLibraryPath, undefined, session);
+      expect(revokedDuringRead).toMatchObject({ status: 401, body: "" });
     } finally {
       await login.close();
       if (edge?.listening)

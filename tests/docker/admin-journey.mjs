@@ -19,7 +19,7 @@ import {
   acquireStartupDatabase,
   issueOfflineBootstrapToken,
 } from "@arrpilot/database";
-import { buildApp } from "./dist/app.js";
+
 import { demoDestinationSettingsPath } from "@arrpilot/core";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import {
@@ -34,6 +34,7 @@ import { createLocalDualArrLibrary } from "./dist/application/local-dual-arr-lib
 import { readDemoSeries } from "./dist/application/demo-series.js";
 import { registerDemoLibrarySourcesReadTool } from "./dist/http/demo-series-mcp.js";
 import { createPrivateWebLogin } from "./dist/application/private-web-login.js";
+import { startProxyBrowserRehearsal } from "./dist/application/start-proxy-browser-rehearsal.js";
 import { resolveWebSession } from "./dist/application/resolve-web-session.js";
 import { runLocalTotpServe } from "./dist/cli/local-totp-serve.js";
 import { runLocalPreviewServe } from "./dist/cli/local-preview-serve.js";
@@ -367,6 +368,22 @@ function revokeKitSonarr(accountId) {
       db
         .prepare(
           "DELETE FROM arr_instance_grants WHERE user_id = ? AND instance_id = ?",
+        )
+        .run(accountId, kitSourceIds.sonarr).changes,
+      1,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function restoreKitSonarr(accountId) {
+  const db = new DatabaseSync(database, { allowExtension: false });
+  try {
+    assert.equal(
+      db
+        .prepare(
+          "INSERT INTO arr_instance_grants (user_id,instance_id,level) VALUES (?,?,'read')",
         )
         .run(accountId, kitSourceIds.sonarr).changes,
       1,
@@ -1732,7 +1749,7 @@ async function verifySqliteProxyLogin(
   }
   const ca = fixturePem("CERT");
   const key = fixturePem("KEY");
-  let app;
+  let runtime;
   let backendPort;
   const edge = createHttpsServer({ key, cert: ca }, (incoming, response) => {
     if (backendPort === undefined) {
@@ -1824,24 +1841,41 @@ async function verifySqliteProxyLogin(
     ({ port } = edge.address());
     requireLoopback(port);
     origin = `https://${hostname}:${port}`;
-    app = buildApp({
-      trustedProxyTransport: { origin, proxyAddresses: [host] },
-      proxyBrowserSession: {
-        login: service,
-        resolveSession: (token) =>
-          resolveWebSession(token, lease.readWebSession),
-        readLibrary: catalogue.library,
-        page: await loadLocalWebPreviewBundle(),
-      },
-    });
-    await app.listen({ host, port: 0 });
-    backendPort = app.server.address().port;
+    const options = {
+      origin,
+      accountId,
+      accountEmail: email,
+      sources: [
+        { id: kitSourceIds.sonarr, kind: "sonarr" },
+        { id: kitSourceIds.radarr, kind: "radarr" },
+      ],
+      store: lease,
+      login: service,
+      page: await loadLocalWebPreviewBundle(),
+      readLibrary: catalogue.library,
+    };
+    await assert.rejects(
+      () =>
+        startProxyBrowserRehearsal({
+          ...options,
+          sources: [
+            options.sources[0],
+            { id: "radarr-not-approved", kind: "radarr" },
+          ],
+        }),
+      /requires two exact approved sources/u,
+    );
+    runtime = await startProxyBrowserRehearsal(options);
+    assert.equal(runtime.releaseReady, false);
+    backendPort = runtime.port;
     requireLoopback(backendPort);
     const before = sessions();
     const previousStep = readDb(
       "SELECT last_accepted_step AS step FROM totp_factors",
     ).step;
     const credentials = { email, password };
+    assert.equal((await send("/health/ready")).statusCode, 503);
+    assert.equal((await send("/mcp")).statusCode, 404);
     assert.equal((await send(sessionPath)).statusCode, 401);
     const landing = await send("/");
     assert.equal(landing.statusCode, 303);
@@ -1936,6 +1970,16 @@ async function verifySqliteProxyLogin(
       401,
     );
     assert.equal(sessions(), before + 1);
+    // A restart never accepts a session issued by the previous runner.
+    await runtime.close();
+    await assert.rejects(
+      () => startProxyBrowserRehearsal(options),
+      /requires two exact approved sources/u,
+    );
+    restoreKitSonarr(accountId);
+    runtime = await startProxyBrowserRehearsal(options);
+    backendPort = runtime.port;
+    assert.equal((await send(sessionPath, { cookie })).statusCode, 401);
   } finally {
     key.fill(0);
     try {
@@ -1944,7 +1988,7 @@ async function verifySqliteProxyLogin(
           edge.close((error) => (error ? reject(error) : resolve())),
         );
     } finally {
-      await app?.close();
+      await runtime?.close();
     }
   }
 }

@@ -148,6 +148,8 @@ export function registerProxyBrowserSession(
       const session = await authenticate(request);
       if (session === null) return reply.code(401).send();
       const library = await readLibrary(session.userId);
+      if ((await authenticate(request))?.userId !== session.userId)
+        return reply.code(401).send();
       return library === null ? reply.code(404).send() : reply.send(library);
     });
 }

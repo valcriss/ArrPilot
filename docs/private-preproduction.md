@@ -213,3 +213,14 @@ de contenu restrictive et ne sont pas mises en cache. En cas de perte de
 session, le rafraîchissement du catalogue ramène à la connexion sans laisser
 à l’écran les titres chargés auparavant. Aucune action d’écriture n’est
 présente dans cette interface de recette.
+
+Le scénario natif de recette démarre désormais ce parcours avec un runner
+commun. Avant d’ouvrir un port, il exige une origine HTTPS fictive, un
+administrateur local avec second facteur confirmé et exactement deux
+autorisations persistées correspondant aux sources Sonarr et Radarr
+sélectionnées. Seul le proxy de boucle locale peut transmettre les requêtes.
+L’arrêt ferme le port ; une nouvelle instance n’accepte pas les sessions
+émises par une précédente. Retirer un droit ne coupe pas les autres lectures
+en cours d’essai, mais bloque un nouveau démarrage jusqu’au rétablissement
+des deux autorisations. La sonde de disponibilité ne devient pas positive
+et MCP reste absent. Le runner n’est pas branché au processus normal.
