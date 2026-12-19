@@ -248,3 +248,12 @@ source dont la configuration change, puis à l’autre quand la session de
 consentement simulée prend fin. Le scénario ne configure aucun client
 Claude ou ChatGPT ni aucun point d’accès distant. Le lancement normal
 et le client du kit continuent d’utiliser leur parcours local existant.
+
+La recette de consentement vérifie aussi la combinaison avec le vrai écran
+Web et sa session SQLite : connexion à deux facteurs, autorisations séparées
+pour Sonarr et Radarr, lecture et prévisualisation via le SDK sur le proxy
+HTTPS, puis perte d’accès quand la session Web d’origine est retirée. Le
+cookie Web seul ne donne pas accès à MCP et la décision Web requiert son
+jeton de formulaire. Le navigateur de cette recette utilise l’écran local
+existant ; la ressource MCP passe par le proxy HTTPS. Cette preuve ne
+remplace ni la recette dans un client externe ni un déploiement.

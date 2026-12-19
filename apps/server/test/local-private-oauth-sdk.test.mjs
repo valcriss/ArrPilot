@@ -17,6 +17,7 @@ import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { Buffer } from "node:buffer";
 import { createLocalPrivateWebConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
 import { runLocalPreviewServe } from "../dist/cli/local-preview-serve.js";
+import { startProxiedMcpFixture } from "./proxied-mcp-fixture.mjs";
 import { createLocalOAuthFixtureProtocol } from "./local-mcp-oauth-fixture-protocol.mjs";
 import {
   localPreviewFixture,
@@ -31,7 +32,7 @@ const scope = "library:read";
 const sonarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
 const radarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
 
-test("verified Web 2FA binds separate source approvals to real PKCE exchanges and SDK reads over pinned TLS", async (t) => {
+async function verifyWebConsentAndCatalogue(t, viaProxy) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr");
   t.after(s.close);
@@ -48,6 +49,7 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     ],
   ]);
   let runtime;
+  let edge;
   const catalogue = createLocalMcpAdminConsentCatalogue(
     {
       approval: {
@@ -139,34 +141,38 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
         throw new Error("Missing packaged Web route");
       }),
     ]);
-    runtime = await startLocalPrivateOAuthRuntime({
-      createProvider: (authority, configuration) =>
-        new Provider(authority, configuration),
-      clientId,
-      redirectUri,
-      accountId: f.adminId,
-      sourceIds: [sonarr, radarr],
-      pending,
-      approvals,
-      isKnownAccount: async (accountId) => accountId === f.adminId,
-      invalidResource: () =>
-        new errors.InvalidTarget("Unknown private resource"),
-      invalidToken: () =>
-        new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
-      onPending(handle, res) {
-        res.writeHead(202, {
-          "Content-Type": "application/json",
-          "Cache-Control": "no-store",
-        });
-        res.end(JSON.stringify({ handle }));
+    if (viaProxy) edge = await startProxiedMcpFixture();
+    runtime = await startLocalPrivateOAuthRuntime(
+      {
+        createProvider: (authority, configuration) =>
+          new Provider(authority, configuration),
+        clientId,
+        redirectUri,
+        accountId: f.adminId,
+        sourceIds: [sonarr, radarr],
+        pending,
+        approvals,
+        isKnownAccount: async (accountId) => accountId === f.adminId,
+        invalidResource: () =>
+          new errors.InvalidTarget("Unknown private resource"),
+        invalidToken: () =>
+          new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
+        onPending(handle, res) {
+          res.writeHead(202, {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+          });
+          res.end(JSON.stringify({ handle }));
+        },
+        readPage: catalogue.readPage,
+        readEpisodes: catalogue.readPage.readEpisodes,
+        readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
+        readDestination: catalogue.readPage.readDestination,
       },
-      readPage: catalogue.readPage,
-      readEpisodes: catalogue.readPage.readEpisodes,
-      readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
-      readDestination: catalogue.readPage.readDestination,
-    });
-    t.after(() => runtime.close());
+      edge,
+    );
     const { issuer, resource } = runtime;
+    assert.equal(resource.protocol, viaProxy ? "https:" : "http:");
     assert.equal((await fetch(issuer + "/reg")).status, 404);
     assert.equal((await fetch(issuer + "/me")).status, 404);
     assert.equal(
@@ -207,6 +213,18 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     });
     const session = getCookie(loggedIn, "arrpilot-dev-session");
     assert.ok(session);
+    if (edge) {
+      // The Web session only permits consent; it is not an MCP credential.
+      const cookieOnly = await fetch(resource, {
+        headers: { Cookie: session },
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(cookieOnly.status, 401);
+      assert.match(cookieOnly.headers.get("www-authenticate"), /Bearer/iu);
+      await cookieOnly.body?.cancel();
+      for (const fixture of [s, r])
+        assert.deepEqual(fixture.countReads(), { received: 0, keyReads: 0 });
+    }
     const browserCookies = protocol.cookieJar();
     async function consent(handle, selection) {
       const path = "/api/v1/local-mcp/consent/" + handle;
@@ -215,6 +233,8 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       assert.equal(screen.status, 200);
       const { csrf, sources } = await screen.json();
       assert.deepEqual(sources, [sonarr, radarr]);
+      if (viaProxy)
+        assert.equal((await web(path, session, selection)).status, 403);
       assert.equal((await web(path, session, selection, csrf)).status, 204);
     }
     function authorize(selection) {
@@ -510,34 +530,37 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
     assert.equal(wrongProof.structuredContent.state, "selection-changed");
     assert.equal(r.countReads().received, beforeWrongProof);
 
-    const initialSonarrReads = s.countReads().received;
-    const initialRadarrReads = r.countReads().received;
-    const packaged = await bundledClient(sonarr, {
-      kind: "approve",
-      sources: [sonarr],
-    });
-    assert.equal(packaged.page, 1);
-    assert.ok(packaged.rows.length > 0);
-    assert.ok(s.countReads().received > initialSonarrReads);
-    assert.equal(r.countReads().received, initialRadarrReads);
-    const refusedByClient = await bundledClient(radarr, {
-      kind: "approve",
-      sources: [sonarr],
-    });
-    assert.match(refusedByClient, /catalogue n.est pas accessible/u);
-    assert.equal(r.countReads().received, initialRadarrReads);
-    const deniedByUser = await bundledClient(radarr, { kind: "deny" });
-    assert.match(deniedByUser, /autorisation n.a pas été accordée/u);
-    assert.equal(r.countReads().received, initialRadarrReads);
+    if (!viaProxy) {
+      const initialSonarrReads = s.countReads().received;
+      const initialRadarrReads = r.countReads().received;
+      const packaged = await bundledClient(sonarr, {
+        kind: "approve",
+        sources: [sonarr],
+      });
+      assert.equal(packaged.page, 1);
+      assert.ok(packaged.rows.length > 0);
+      assert.ok(s.countReads().received > initialSonarrReads);
+      assert.equal(r.countReads().received, initialRadarrReads);
+      const refusedByClient = await bundledClient(radarr, {
+        kind: "approve",
+        sources: [sonarr],
+      });
+      assert.match(refusedByClient, /catalogue n.est pas accessible/u);
+      assert.equal(r.countReads().received, initialRadarrReads);
+      const deniedByUser = await bundledClient(radarr, { kind: "deny" });
+      assert.match(deniedByUser, /autorisation n.a pas été accordée/u);
+      assert.equal(r.countReads().received, initialRadarrReads);
 
-    const packagedMovie = await bundledClient(radarr, {
-      kind: "approve",
-      sources: [radarr],
-    });
-    assert.equal(packagedMovie.page, 1);
-    assert.ok(packagedMovie.rows.length > 0);
-    const finalRadarrReads = r.countReads().received;
-    assert.ok(finalRadarrReads > initialRadarrReads);
+      const packagedMovie = await bundledClient(radarr, {
+        kind: "approve",
+        sources: [radarr],
+      });
+      assert.equal(packagedMovie.page, 1);
+      assert.ok(packagedMovie.rows.length > 0);
+      const finalRadarrReads = r.countReads().received;
+      assert.ok(finalRadarrReads > initialRadarrReads);
+    }
+    const expectedFinalRadarrReads = r.countReads().received;
 
     const refusedAgain = await authorize({ kind: "deny" });
     assert.equal(refusedAgain.error, "access_denied");
@@ -568,9 +591,23 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
       callSeries(sonarr),
       /401|unauthorized|invalid token/iu,
     );
-    assert.equal(r.countReads().received, finalRadarrReads);
+    assert.equal(r.countReads().received, expectedFinalRadarrReads);
   } finally {
-    stopping.abort();
-    assert.equal(await previewTask, 0);
+    try {
+      await runtime?.close();
+    } finally {
+      try {
+        await edge?.close();
+      } finally {
+        stopping.abort();
+        assert.equal(await previewTask, 0);
+      }
+    }
   }
-});
+}
+
+test("verified Web 2FA binds separate source approvals to real PKCE exchanges and SDK reads over pinned TLS", (t) =>
+  verifyWebConsentAndCatalogue(t, false));
+
+test("real SQLite Web consent controls the same private MCP catalogue through loopback HTTPS", (t) =>
+  verifyWebConsentAndCatalogue(t, true));
