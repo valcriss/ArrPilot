@@ -224,3 +224,17 @@ L’arrêt ferme le port ; une nouvelle instance n’accepte pas les sessions
 en cours d’essai, mais bloque un nouveau démarrage jusqu’au rétablissement
 des deux autorisations. La sonde de disponibilité ne devient pas positive
 et MCP reste absent. Le runner n’est pas branché au processus normal.
+
+## Lecture MCP sur un proxy HTTPS de recette
+
+Une option de fabrique distincte monte uniquement le catalogue MCP en
+lecture et ses métadonnées OAuth sur une origine HTTPS de boucle locale.
+L’admission réseau du proxy ne remplace pas l’autorisation MCP : la ressource
+vérifie indépendamment le jeton, son destinataire et la portée `library:read`.
+Un cookie Web ne donne aucun droit MCP. Le premier scénario utilise le SDK
+MCP et un certificat HTTPS éphémère, avec un vérificateur de jeton et des
+sources fictifs. Il lit les deux sources, retire un droit et vérifie que
+l’autre lecture reste disponible. La limitation de taille et les chemins
+littéraux du listener local restent en vigueur. Rien n’est monté par défaut ;
+ce scénario n’éprouve ni le parcours d’émission OAuth à travers ce proxy
+ni une connexion Claude ou ChatGPT réelle.

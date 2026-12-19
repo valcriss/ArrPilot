@@ -14,6 +14,10 @@ import {
   registerProxyBrowserSession,
   type ProxyBrowserSession,
 } from "./http/proxy-browser-session.js";
+import {
+  registerProxyMcpRehearsal,
+  type ProxyMcpRehearsal,
+} from "./http/proxy-mcp-rehearsal.js";
 import { createTrustedProxyTransportPolicy } from "./http/web-auth-origin.js";
 
 export function buildApp(
@@ -23,12 +27,17 @@ export function buildApp(
       typeof createTrustedProxyTransportPolicy
     >[0];
     readonly proxyBrowserSession?: ProxyBrowserSession;
+    readonly proxyMcpRehearsal?: ProxyMcpRehearsal;
     readonly databaseFile?: string;
     readonly onDatabaseCheck?: (result: StartupDatabaseCheck) => void;
   } = {},
 ) {
   if (options.proxyBrowserSession && !options.trustedProxyTransport)
     throw new Error("Browser sessions require trusted proxy transport.");
+  if (options.proxyMcpRehearsal && !options.trustedProxyTransport)
+    throw new Error(
+      "The proxy MCP rehearsal requires trusted proxy transport.",
+    );
   const admitsTransport =
     options.trustedProxyTransport === undefined
       ? undefined
@@ -106,6 +115,13 @@ export function buildApp(
       app,
       options.trustedProxyTransport,
       options.proxyBrowserSession,
+    );
+
+  if (options.trustedProxyTransport && options.proxyMcpRehearsal)
+    registerProxyMcpRehearsal(
+      app,
+      options.trustedProxyTransport.origin,
+      options.proxyMcpRehearsal,
     );
 
   return app;
