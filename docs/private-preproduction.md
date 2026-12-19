@@ -193,3 +193,14 @@ qu’un défi consommé ne peut pas donner une seconde session.
 Le processus habituel et le point d’entrée de recette précédent ne branchent
 pas ces routes. Le test ne valide ni une base de production, ni un navigateur
 externe, ni MCP.
+
+Le scénario Docker de recette utilise aussi une vraie base SQLite migrée,
+un compte fictif déjà enrôlé et un certificat HTTPS éphémère. Le conteneur
+reste sans réseau ni port publié. La session créée est relue depuis SQLite.
+L’option de lecture du catalogue n’est montée que si un lecteur explicite
+est fourni à la fabrique de recette. Avant authentification, elle ne consulte
+aucune source. Après authentification, elle passe l’identité vérifiée au
+lecteur et applique les droits courants : le scénario retire l’autorisation
+Sonarr et vérifie que seule la réponse Radarr reste visible et interrogée.
+Ces deux sources de recette sont fictives. Aucun parcours n’est activé dans
+le point d’entrée habituel et aucun client MCP externe n’est testé ici.

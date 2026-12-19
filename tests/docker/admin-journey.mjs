@@ -4,7 +4,11 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
+import {
+  createServer as createHttpsServer,
+  request as httpsRequest,
+} from "node:https";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
@@ -15,6 +19,7 @@ import {
   acquireStartupDatabase,
   issueOfflineBootstrapToken,
 } from "@arrpilot/database";
+import { buildApp } from "./dist/app.js";
 import { demoDestinationSettingsPath } from "@arrpilot/core";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import {
@@ -1709,6 +1714,217 @@ async function installationLogin() {
   }
 }
 
+// The host supplies a disposable certificate for this reserved test hostname.
+// Both sockets stay in the networkless runtime container on 127.0.0.1.
+async function verifySqliteProxyLogin(
+  password,
+  seed,
+  lease,
+  service,
+  catalogue,
+  accountId,
+) {
+  const hostname = "arrpilot.sqlite-rehearsal.test";
+  function fixturePem(name) {
+    const value = process.env[`ARRPILOT_SMOKE_TLS_${name}`];
+    assert.ok(value, "TLS fixture material is missing");
+    return Buffer.from(value, "base64");
+  }
+  const ca = fixturePem("CERT");
+  const key = fixturePem("KEY");
+  let app;
+  let backendPort;
+  const edge = createHttpsServer({ key, cert: ca }, (incoming, response) => {
+    if (backendPort === undefined) {
+      response.writeHead(503).end();
+      return;
+    }
+    const headers = {
+      host: incoming.headers.host,
+      "x-forwarded-proto": "https",
+      "x-forwarded-for": "192.0.2.31",
+    };
+    for (const header of [
+      "origin",
+      "sec-fetch-site",
+      "cookie",
+      "content-type",
+      "content-length",
+    ]) {
+      const value = incoming.headers[header];
+      if (typeof value === "string") headers[header] = value;
+    }
+    const outgoing = httpRequest(
+      {
+        hostname: host,
+        port: backendPort,
+        path: incoming.url,
+        method: incoming.method,
+        headers,
+      },
+      (reply) => {
+        response.writeHead(reply.statusCode ?? 502, reply.headers);
+        reply.pipe(response);
+      },
+    );
+    outgoing.once("error", () => response.writeHead(502).end());
+    incoming.pipe(outgoing);
+  });
+  let port;
+  let origin;
+  function send(path, { cookie, from = origin, data } = {}) {
+    const body = data === undefined ? undefined : JSON.stringify(data);
+    return new Promise((resolve, reject) => {
+      const request = httpsRequest(
+        {
+          hostname: host,
+          port,
+          servername: hostname,
+          ca,
+          method: body === undefined ? "GET" : "POST",
+          path,
+          headers: {
+            host: `${hostname}:${port}`,
+            origin: from,
+            "sec-fetch-site": "same-origin",
+            ...(cookie === undefined ? {} : { cookie }),
+            ...(body === undefined
+              ? {}
+              : {
+                  "content-type": "application/json",
+                  "content-length": Buffer.byteLength(body),
+                }),
+          },
+        },
+        (response) => {
+          const chunks = [];
+          response.on("data", (chunk) => chunks.push(chunk));
+          response.once("end", () =>
+            resolve({
+              statusCode: response.statusCode,
+              headers: response.headers,
+              body: Buffer.concat(chunks).toString("utf8"),
+            }),
+          );
+          response.once("error", reject);
+        },
+      );
+      request.once("error", reject);
+      request.setTimeout(5000, () =>
+        request.destroy(new Error("Fixture TLS request timed out")),
+      );
+      request.end(body);
+    });
+  }
+  const sessionPath = "/api/v1/session";
+  try {
+    const listening = once(edge, "listening");
+    edge.listen(0, host);
+    await listening;
+    ({ port } = edge.address());
+    requireLoopback(port);
+    origin = `https://${hostname}:${port}`;
+    app = buildApp({
+      trustedProxyTransport: { origin, proxyAddresses: [host] },
+      proxyBrowserSession: {
+        login: service,
+        resolveSession: (token) =>
+          resolveWebSession(token, lease.readWebSession),
+        readLibrary: catalogue.library,
+      },
+    });
+    await app.listen({ host, port: 0 });
+    backendPort = app.server.address().port;
+    requireLoopback(backendPort);
+    const before = sessions();
+    const previousStep = readDb(
+      "SELECT last_accepted_step AS step FROM totp_factors",
+    ).step;
+    const credentials = { email, password };
+    assert.equal((await send(sessionPath)).statusCode, 401);
+    assert.equal((await send(kitCataloguePath)).statusCode, 401);
+    assert.deepEqual(catalogue.sonarr.requests, []);
+    assert.deepEqual(catalogue.radarr.requests, []);
+    assert.equal(
+      (
+        await send(sessionPath + "/password", {
+          data: credentials,
+          from: "https://different-origin.test",
+        })
+      ).statusCode,
+      403,
+    );
+    const code = await freshCode(seed, previousStep);
+    const begun = await send(sessionPath + "/password", { data: credentials });
+    assert.equal(begun.statusCode, 204);
+    const pending = begun.headers["set-cookie"]?.[0]?.split(";")[0];
+    assert.ok(
+      pending?.startsWith("__Host-arrpilot-challenge="),
+      "missing TLS challenge cookie",
+    );
+    assert.equal(
+      (await send(sessionPath, { cookie: pending })).statusCode,
+      401,
+    );
+    assert.equal(
+      (await send(kitCataloguePath, { cookie: pending })).statusCode,
+      401,
+    );
+    assert.deepEqual(catalogue.sonarr.requests, []);
+    assert.deepEqual(catalogue.radarr.requests, []);
+    assert.equal(sessions(), before);
+    const accepted = await send(sessionPath + "/totp", {
+      cookie: pending,
+      data: { code },
+    });
+    assert.equal(accepted.statusCode, 204);
+    const sessionHeader = accepted.headers["set-cookie"]?.[1];
+    assert.ok(
+      sessionHeader?.startsWith("__Host-arrpilot-session=") &&
+        sessionHeader.includes("; Secure;"),
+      "missing protected session cookie",
+    );
+    const cookie = sessionHeader.split(";")[0];
+    assert.equal(sessions(), before + 1);
+    const protectedRead = await send(sessionPath, { cookie });
+    assert.equal(protectedRead.statusCode, 204);
+    assert.equal(protectedRead.headers["cache-control"], "no-store");
+    async function readCatalogue(expected) {
+      const result = await send(kitCataloguePath, { cookie });
+      assert.equal(result.statusCode, 200);
+      assert.equal(result.headers["cache-control"], "no-store");
+      assert.equal(result.headers.vary, "Cookie");
+      assert.deepEqual(JSON.parse(result.body), expected);
+    }
+    await readCatalogue(catalogue.expected);
+    assert.deepEqual(catalogue.sonarr.requests, ["/api/v3/series"]);
+    assert.deepEqual(catalogue.radarr.requests, ["/api/v3/movie"]);
+    revokeKitSonarr(accountId);
+    await readCatalogue({ sources: [catalogue.expected.sources[0]] });
+    assert.deepEqual(catalogue.sonarr.requests, ["/api/v3/series"]);
+    assert.deepEqual(catalogue.radarr.requests, [
+      "/api/v3/movie",
+      "/api/v3/movie",
+    ]);
+    assert.equal(
+      (await send(sessionPath + "/totp", { cookie: pending, data: { code } }))
+        .statusCode,
+      401,
+    );
+    assert.equal(sessions(), before + 1);
+  } finally {
+    key.fill(0);
+    try {
+      if (edge.listening)
+        await new Promise((resolve, reject) =>
+          edge.close((error) => (error ? reject(error) : resolve())),
+        );
+    } finally {
+      await app?.close();
+    }
+  }
+}
+
 async function login({ kitRead = false } = {}) {
   if (kitRead) {
     await verifyPackagedPreviewBoot("preview");
@@ -1720,7 +1936,13 @@ async function login({ kitRead = false } = {}) {
   const enrolledStep = readDb(
     "SELECT last_accepted_step AS step FROM totp_factors",
   ).step;
-  const catalogueAccountId = kitRead ? seedKitCatalogueGrants() : undefined;
+  const tlsRead = process.env.ARRPILOT_SMOKE_TLS_CERT !== undefined;
+  assert.ok(
+    !(kitRead && tlsRead),
+    "use a fresh database for each fixture journey",
+  );
+  const catalogueAccountId =
+    kitRead || tlsRead ? seedKitCatalogueGrants() : undefined;
   const page = kitRead ? await loadLocalWebPreviewBundle() : undefined;
   const lease = await acquireStartupDatabase(database);
   assert.equal(lease.status, "verified");
@@ -1856,6 +2078,17 @@ async function login({ kitRead = false } = {}) {
         catalogue,
         catalogueAccountId,
         session,
+      );
+    }
+    if (tlsRead) {
+      catalogue = await createKitCatalogue(lease);
+      await verifySqliteProxyLogin(
+        password,
+        seed,
+        lease,
+        service,
+        catalogue,
+        catalogueAccountId,
       );
     }
   } finally {
