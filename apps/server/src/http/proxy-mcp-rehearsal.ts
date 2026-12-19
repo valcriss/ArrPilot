@@ -2,9 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { createLocalMcpPrivateCatalogueEndpoint } from "./local-mcp-private-catalogue-endpoint.js";
 import { serveLocalMcpResource } from "./local-mcp-resource-bridge.js";
 
-export type ProxyMcpRehearsal = Pick<
+export type ProxyMcpRehearsal = Omit<
   Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0],
-  "issuer" | "verifier" | "readPage"
+  "resourceOrigin"
 >;
 
 /** Internal loopback recipe, never enabled by a default entrypoint. The shared
@@ -12,16 +12,14 @@ export type ProxyMcpRehearsal = Pick<
 export function registerProxyMcpRehearsal(
   app: FastifyInstance,
   origin: string,
-  { issuer, verifier, readPage }: ProxyMcpRehearsal,
+  capabilities: ProxyMcpRehearsal,
 ) {
   const url = new URL(origin);
   if (url.protocol !== "https:" || url.hostname !== "127.0.0.1" || !url.port)
     throw new Error("The proxy MCP rehearsal requires loopback HTTPS.");
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    ...capabilities,
     resourceOrigin: origin,
-    issuer,
-    verifier,
-    readPage,
   });
   const targets = ["/mcp", "/.well-known/oauth-protected-resource/mcp"];
   app.addHook("onClose", () => endpoint.close());

@@ -8,12 +8,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { test } from "node:test";
-import { URL } from "node:url";
+import { URL, URLSearchParams } from "node:url";
 import {
   Client,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { Provider, errors } from "oidc-provider";
+import { createLocalOAuthFixtureProtocol } from "./local-mcp-oauth-fixture-protocol.mjs";
+import { startLocalPrivateOAuthRuntime } from "../dist/http/local-private-oauth-runtime.js";
+import { createLocalPrivateWebConsentRequests } from "../dist/application/local-mcp-oauth-consent-requests.js";
+import { createLocalMcpPrivateConsent } from "../dist/application/local-mcp-private-consent.js";
 import { buildApp } from "../dist/app.js";
 import { projectPrivateCataloguePage } from "../dist/application/local-mcp-private-catalogue-page.js";
 
@@ -59,19 +64,14 @@ test("the MCP adapter has no default listener or untrusted transport mode", asyn
   }
 });
 
-test("MCP SDK reads two approved sources via real local TLS and loses access as grants change", async () => {
+async function startProxiedMcpFixture() {
   const temp = await mkdtemp(join(tmpdir(), "arrpilot-mcp-tls-"));
   const oldCa = getCACertificates("default");
   const sockets = new Set();
-  const calls = [];
-  const allowed = new Set([sonarr, radarr]);
-  let verifierReads = 0;
-  let active = true;
-  let scope = ["library:read"];
-  let grantResource;
   let app;
-  let client;
   let edge;
+  let closingApp;
+  const closeApp = () => (closingApp ??= app?.close());
   let backendPort;
   try {
     const keyFile = join(temp, "fixture.key");
@@ -155,60 +155,100 @@ test("MCP SDK reads two approved sources via real local TLS and loses access as 
     edge.listen(0, host);
     await listening;
     const origin = "https://" + host + ":" + edge.address().port;
+    return {
+      origin,
+      backend: () => "http://" + host + ":" + backendPort,
+      async start(capabilities) {
+        app = buildApp({
+          trustedProxyTransport: { origin, proxyAddresses: [host] },
+          proxyMcpRehearsal: capabilities,
+        });
+        await app.listen({ host, port: 0 });
+        backendPort = app.server.address().port;
+        return { close: closeApp };
+      },
+      close,
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+
+  async function close() {
+    try {
+      if (edge?.listening)
+        await new Promise((resolve) => {
+          edge.close(resolve);
+          for (const socket of sockets) socket.destroy();
+        });
+      await closeApp();
+    } finally {
+      setDefaultCACertificates(oldCa);
+      await rm(temp, { recursive: true, force: true });
+    }
+  }
+}
+
+test("MCP SDK reads two approved sources via real local TLS and loses access as grants change", async () => {
+  const calls = [];
+  const allowed = new Set([sonarr, radarr]);
+  let verifierReads = 0;
+  let active = true;
+  let scope = ["library:read"];
+  let grantResource;
+  let client;
+  const edge = await startProxiedMcpFixture();
+  try {
+    const { origin } = edge;
     const resource = new URL("/mcp", origin);
     const metadata = origin + "/.well-known/oauth-protected-resource/mcp";
     grantResource = resource;
     const issuer = "http://127.0.0.1:33699";
-    app = buildApp({
-      trustedProxyTransport: { origin, proxyAddresses: [host] },
-      proxyMcpRehearsal: {
-        issuer,
-        verifier: {
-          async verifyAccessToken(supplied) {
-            verifierReads++;
-            if (!active || supplied !== token)
-              throw new OAuthError(
-                OAuthErrorCode.InvalidToken,
-                "Invalid access token",
-              );
-            return {
-              token: supplied,
-              clientId: "fixture-sdk",
-              scopes: scope,
-              expiresAt: Math.floor(Date.now() / 1000) + 60,
-              resource: grantResource,
-            };
-          },
-        },
-        async readPage(auth, input, signal) {
-          if (
-            auth.clientId !== "fixture-sdk" ||
-            !allowed.has(input.source) ||
-            signal.aborted
-          )
-            return null;
-          calls.push(input.source);
-          const isSonarr = input.source === sonarr;
-          const row = {
-            id: 8,
-            title: isSonarr ? "Série fictive" : "Film fictif",
-            year: 2026,
-            monitored: true,
+    await edge.start({
+      issuer,
+      verifier: {
+        async verifyAccessToken(supplied) {
+          verifierReads++;
+          if (!active || supplied !== token)
+            throw new OAuthError(
+              OAuthErrorCode.InvalidToken,
+              "Invalid access token",
+            );
+          return {
+            token: supplied,
+            clientId: "fixture-sdk",
+            scopes: scope,
+            expiresAt: Math.floor(Date.now() / 1000) + 60,
+            resource: grantResource,
           };
-          return projectPrivateCataloguePage(
-            isSonarr
-              ? { kind: "sonarr", library: { series: [row] } }
-              : {
-                  kind: "radarr",
-                  library: { movies: [{ ...row, hasFile: true }] },
-                },
-            input,
-          );
         },
       },
+      async readPage(auth, input, signal) {
+        if (
+          auth.clientId !== "fixture-sdk" ||
+          !allowed.has(input.source) ||
+          signal.aborted
+        )
+          return null;
+        calls.push(input.source);
+        const isSonarr = input.source === sonarr;
+        const row = {
+          id: 8,
+          title: isSonarr ? "Série fictive" : "Film fictif",
+          year: 2026,
+          monitored: true,
+        };
+        return projectPrivateCataloguePage(
+          isSonarr
+            ? { kind: "sonarr", library: { series: [row] } }
+            : {
+                kind: "radarr",
+                library: { movies: [{ ...row, hasFile: true }] },
+              },
+          input,
+        );
+      },
     });
-    await app.listen({ host, port: 0 });
-    backendPort = app.server.address().port;
     const callHeaders = {
       Accept: "application/json, text/event-stream",
       "Content-Type": "application/json",
@@ -252,13 +292,7 @@ test("MCP SDK reads two approved sources via real local TLS and loses access as 
       413,
     );
     assert.equal(
-      (
-        await request(
-          header,
-          body,
-          "http://" + host + ":" + backendPort + "/mcp",
-        )
-      ).status,
+      (await request(header, body, edge.backend() + "/mcp")).status,
       403,
     );
     assert.equal(verifierReads, 0);
@@ -311,16 +345,212 @@ test("MCP SDK reads two approved sources via real local TLS and loses access as 
     try {
       await client?.close();
     } finally {
+      await edge.close();
+    }
+  }
+});
+
+test("real PKCE consent issues an MCP token for only the declared loopback HTTPS resource", async () => {
+  const edge = await startProxiedMcpFixture();
+  const clientId = "arrpilot-proxied-rehearsal";
+  const redirectUri = "http://127.0.0.1:49153/pinned-arr-callback";
+  const accountId = "fixture-only";
+  const sourceIds = [sonarr, radarr];
+  const revisions = new Map(sourceIds.map((id) => [id, "initial"]));
+  const pending = createLocalPrivateWebConsentRequests({
+    readScope: async (account) =>
+      account === accountId ? new Set(revisions.keys()) : null,
+  });
+  const approvals = createLocalMcpPrivateConsent({
+    readBinding: async (account, id) =>
+      account === accountId && revisions.has(id)
+        ? { id, revision: revisions.get(id) }
+        : null,
+  });
+  const protocol = createLocalOAuthFixtureProtocol({
+    accounts: new Map(),
+    redirectUri,
+    scope: "library:read",
+  });
+  const calls = [];
+  let sessionActive = true;
+  let runtime;
+  let client;
+  try {
+    const options = {
+      clientId,
+      redirectUri,
+      accountId,
+      sourceIds,
+      pending,
+      approvals,
+      createProvider: (authority, configuration) =>
+        new Provider(authority, configuration),
+      isKnownAccount: async (id) => id === accountId,
+      invalidResource: () =>
+        new errors.InvalidTarget("Unknown private resource"),
+      invalidToken: () =>
+        new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token"),
+      onPending(handle, res) {
+        res.writeHead(202, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ handle }));
+      },
+      async readPage(auth, input, signal) {
+        const grant = await approvals.read(auth.extra?.consentId);
+        if (!grant?.sources.includes(input.source) || signal.aborted)
+          return null;
+        calls.push(input.source);
+        return projectPrivateCataloguePage(
+          input.source === sonarr
+            ? { kind: "sonarr", library: { series: [] } }
+            : { kind: "radarr", library: { movies: [] } },
+          input,
+        );
+      },
+    };
+    for (const origin of [
+      edge.origin.replace("https:", "http:"),
+      edge.origin + "/",
+      edge.origin.replace("127.0.0.1", "fixture.invalid"),
+    ]) {
+      await assert.rejects(
+        startLocalPrivateOAuthRuntime(options, {
+          origin,
+          start: () => assert.fail("Untrusted edge must not be started"),
+        }),
+        /requires exact loopback HTTPS/u,
+      );
+    }
+    runtime = await startLocalPrivateOAuthRuntime(options, edge);
+    const { issuer, resource } = runtime;
+    assert.equal(resource.href, edge.origin + "/mcp");
+
+    const fetch = (url, init) =>
+      globalThis.fetch(url, {
+        signal: globalThis.AbortSignal.timeout(5000),
+        redirect: "error",
+        ...init,
+      });
+    const discovery = await fetch(
+      edge.origin + "/.well-known/oauth-protected-resource/mcp",
+    );
+    assert.equal(discovery.status, 200);
+    const metadata = await discovery.json();
+    assert.equal(metadata.resource, resource.href);
+    assert.deepEqual(metadata.authorization_servers, [issuer]);
+    const issuerMetadataResponse = await fetch(
+      issuer + "/.well-known/oauth-authorization-server",
+    );
+    assert.equal(issuerMetadataResponse.status, 200);
+    const issuerMetadata = await issuerMetadataResponse.json();
+    assert.equal(issuerMetadata.issuer, issuer);
+    assert.equal(new URL(issuerMetadata.authorization_endpoint).origin, issuer);
+    assert.equal(new URL(issuerMetadata.token_endpoint).origin, issuer);
+    const authorize = (decision) =>
+      protocol.callIssuerForCode(
+        new URL(issuerMetadata.authorization_endpoint),
+        issuer,
+        resource,
+        clientId,
+        async (handle) => {
+          assert.deepEqual(
+            (await pending.preview(accountId, handle)).sources,
+            sourceIds,
+          );
+          assert.equal(
+            await pending.decideBound(
+              accountId,
+              handle,
+              decision,
+              async () => true,
+              async () => sessionActive,
+            ),
+            true,
+          );
+        },
+      );
+    const exchange = (choice, overrides = {}) =>
+      fetch(issuerMetadata.token_endpoint, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: clientId,
+          code: choice.code,
+          code_verifier: choice.verifier,
+          redirect_uri: redirectUri,
+          resource: resource.href,
+          ...overrides,
+        }),
+      });
+
+    const rejected = await authorize({ kind: "deny" });
+    assert.equal(rejected.code, null);
+    assert.equal(rejected.error, "access_denied");
+    const approval = { kind: "approve", sources: sourceIds };
+    const wrongTarget = await authorize(approval);
+    assert.ok(wrongTarget.code);
+    const downgraded = await exchange(wrongTarget, {
+      resource: resource.href.replace("https:", "http:"),
+    });
+    assert.equal(downgraded.status, 400);
+    assert.equal((await downgraded.json()).error, "invalid_target");
+    const wrongPkce = await authorize(approval);
+    assert.ok(wrongPkce.code);
+    const invalidVerifier = await exchange(wrongPkce, {
+      code_verifier: "a".repeat(43),
+    });
+    assert.equal(invalidVerifier.status, 400);
+    assert.equal((await invalidVerifier.json()).error, "invalid_grant");
+    assert.deepEqual(calls, []);
+
+    const accepted = await authorize(approval);
+    assert.ok(accepted.code);
+    const minted = await exchange(accepted);
+    assert.equal(minted.status, 200);
+    const tokens = await minted.json();
+    assert.equal(tokens.scope, "library:read");
+    assert.equal(tokens.refresh_token, undefined);
+    assert.equal(
+      (await runtime.revalidate(tokens.access_token)).resource.href,
+      resource.href,
+    );
+    const replay = await exchange(accepted);
+    assert.equal(replay.status, 400);
+    await replay.body?.cancel();
+
+    // Obtain a new grant so replay-policy revocation can't affect this probe.
+    const grant = await authorize(approval);
+    const grantResponse = await exchange(grant);
+    assert.equal(grantResponse.status, 200);
+    const { access_token: accessToken } = await grantResponse.json();
+    client = new Client({ name: clientId, version: "1.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(resource, {
+        authProvider: { token: async () => accessToken },
+      }),
+    );
+    const read = (source) =>
+      client.callTool({ name: readTool, arguments: { source } });
+    assert.deepEqual(
+      (await client.listTools()).tools.map(({ name }) => name),
+      [readTool],
+    );
+    assert.equal((await read(sonarr)).structuredContent.kind, "sonarr");
+    assert.equal((await read(radarr)).structuredContent.kind, "radarr");
+    revisions.set(sonarr, "replaced");
+    assert.equal((await read(sonarr)).isError, true);
+    assert.equal((await read(radarr)).structuredContent.kind, "radarr");
+    sessionActive = false;
+    await assert.rejects(read(radarr), /401|unauthorized|invalid token/iu);
+    assert.deepEqual(calls, [sonarr, radarr, radarr]);
+  } finally {
+    try {
+      await client?.close();
+    } finally {
       try {
-        if (edge?.listening)
-          await new Promise((resolve) => {
-            edge.close(resolve);
-            for (const socket of sockets) socket.destroy();
-          });
-        await app?.close();
+        await runtime?.close();
       } finally {
-        setDefaultCACertificates(oldCa);
-        await rm(temp, { recursive: true, force: true });
+        await edge.close();
       }
     }
   }

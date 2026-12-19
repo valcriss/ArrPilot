@@ -238,3 +238,13 @@ l’autre lecture reste disponible. La limitation de taille et les chemins
 littéraux du listener local restent en vigueur. Rien n’est monté par défaut ;
 ce scénario n’éprouve ni le parcours d’émission OAuth à travers ce proxy
 ni une connexion Claude ou ChatGPT réelle.
+Un second scénario utilise le fournisseur local réel pour émettre un jeton
+de lecture après consentement et échange du code avec PKCE. L’émetteur
+reste en HTTP sur une autre adresse de boucle locale ; seul le catalogue
+MCP est joint en HTTPS, et son URL exacte est le destinataire du jeton.
+Le test refuse un autre destinataire, un mauvais vérificateur et la
+réutilisation du code. À travers le même proxy, le SDK perd l’accès à une
+source dont la configuration change, puis à l’autre quand la session de
+consentement simulée prend fin. Le scénario ne configure aucun client
+Claude ou ChatGPT ni aucun point d’accès distant. Le lancement normal
+et le client du kit continuent d’utiliser leur parcours local existant.

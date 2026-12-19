@@ -14,6 +14,7 @@ import {
 import { createLocalMcpPrivateCatalogueEndpoint } from "./local-mcp-private-catalogue-endpoint.js";
 import { startLocalMcpPrivateCatalogueListener } from "./local-mcp-private-catalogue-listener.js";
 import { createLocalPrivateOAuthInteraction } from "./local-private-oauth-interaction.js";
+import type { ProxyMcpRehearsal } from "./proxy-mcp-rehearsal.js";
 
 type Provider = Parameters<
   typeof createLocalPrivateOAuthInteraction
@@ -73,17 +74,36 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readDestination?: NonNullable<Endpoint["readDestination"]>;
 };
 
+type ResourceLifetime = { close: () => Promise<void> };
+type ProxiedRehearsalResource = Readonly<{
+  origin: string;
+  // The caller starts the existing trusted-proxy MCP adapter and owns the edge.
+  start: (capabilities: ProxyMcpRehearsal) => Promise<ResourceLifetime>;
+}>;
+
 /** Exact loopback issuer and read-only resource; no provider route registered
  * in the installation's shared server. The caller owns consent and leases. */
 export async function startLocalPrivateOAuthRuntime(
   options: LocalPrivateOAuthRuntimeOptions,
+  proxy?: ProxiedRehearsalResource,
 ) {
+  const edgeOrigin = proxy?.origin;
+  if (edgeOrigin !== undefined) {
+    const edge = new URL(edgeOrigin);
+    if (
+      edgeOrigin !== edge.origin ||
+      edge.protocol !== "https:" ||
+      edge.hostname !== host ||
+      !edge.port
+    )
+      throw new Error(
+        "The proxy OAuth rehearsal requires exact loopback HTTPS.",
+      );
+  }
   let dispatch: ReturnType<Provider["callback"]>;
   let interaction: ReturnType<typeof createLocalPrivateOAuthInteraction>;
   let issuer: URL | undefined;
-  let resourceListener:
-    | Awaited<ReturnType<typeof startLocalMcpPrivateCatalogueListener>>
-    | undefined;
+  let resourceListener: ResourceLifetime | undefined;
   let state:
     ReturnType<typeof createLocalPrivateOAuthProviderConfig> | undefined;
   let readToken:
@@ -161,33 +181,40 @@ export async function startLocalPrivateOAuthRuntime(
         return auth;
       },
     };
-    resourceListener = await startLocalMcpPrivateCatalogueListener(
-      (resourceOrigin) =>
-        createLocalMcpPrivateCatalogueEndpoint({
-          resourceOrigin,
-          issuer: issuerOrigin,
-          verifier,
-          readPage: options.readPage,
-          ...(options.readEpisodes
-            ? { readEpisodes: options.readEpisodes }
-            : {}),
-          ...(options.readMixedAgenda
-            ? { readMixedAgenda: options.readMixedAgenda }
-            : {}),
-          ...(options.readSonarrCalendar
-            ? { readSonarrCalendar: options.readSonarrCalendar }
-            : {}),
-          ...(options.readDestination
-            ? { readDestination: options.readDestination }
-            : {}),
-        }),
-    );
-    const resource = new URL("/mcp", resourceListener.origin);
-    state = createLocalPrivateOAuthProviderConfig({
-      ...options,
+    const capabilities = {
       issuer: issuerOrigin,
-      resource,
-    });
+      verifier,
+      readPage: options.readPage,
+      ...(options.readEpisodes ? { readEpisodes: options.readEpisodes } : {}),
+      ...(options.readMixedAgenda
+        ? { readMixedAgenda: options.readMixedAgenda }
+        : {}),
+      ...(options.readSonarrCalendar
+        ? { readSonarrCalendar: options.readSonarrCalendar }
+        : {}),
+      ...(options.readDestination
+        ? { readDestination: options.readDestination }
+        : {}),
+    } satisfies ProxyMcpRehearsal;
+    let resource: URL;
+    if (proxy && edgeOrigin) {
+      resource = new URL("/mcp", edgeOrigin);
+      resourceListener = await proxy.start(capabilities);
+    } else {
+      const listener = await startLocalMcpPrivateCatalogueListener(
+        (resourceOrigin) =>
+          createLocalMcpPrivateCatalogueEndpoint({
+            ...capabilities,
+            resourceOrigin,
+          }),
+      );
+      resourceListener = listener;
+      resource = new URL("/mcp", listener.origin);
+    }
+    state = createLocalPrivateOAuthProviderConfig(
+      { ...options, issuer: issuerOrigin, resource },
+      proxy ? "https:" : "http:",
+    );
     const provider = options.createProvider(issuerOrigin, state.configuration);
     dispatch = provider.callback();
     interaction = createLocalPrivateOAuthInteraction({

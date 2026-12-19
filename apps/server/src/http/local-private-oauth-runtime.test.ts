@@ -117,3 +117,23 @@ test.each([
     expect(close).toHaveBeenCalledOnce();
   },
 );
+
+test("failed OAuth configuration closes the opt-in proxied resource", async () => {
+  const config = options();
+  const closeResource = vi.fn(async () => {});
+  const closeApproval = vi.spyOn(config.approvals, "close");
+  const createProvider = vi.fn(() => {
+    throw new Error("Unusable provider");
+  });
+  const start = vi.fn(async () => ({ close: closeResource }));
+  await expect(
+    startLocalPrivateOAuthRuntime(
+      { ...config, createProvider },
+      { origin: "https://127.0.0.1:48901", start },
+    ),
+  ).rejects.toThrow("Unable to start private local OAuth services");
+  expect(start).toHaveBeenCalledOnce();
+  expect(createProvider).toHaveBeenCalledOnce();
+  expect(closeResource).toHaveBeenCalledOnce();
+  expect(closeApproval).toHaveBeenCalledOnce();
+});
