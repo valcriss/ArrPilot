@@ -19,6 +19,9 @@ const maxPage = Math.ceil(
 export const privateMixedAgendaInput = z.strictObject({
   window: privateSonarrCalendarWindow,
   fileState: z.literal(["reported", "none", "unknown"]).optional(),
+  eventKind: z
+    .enum(["episode", "movie-release", ...privateMovieReleaseKinds])
+    .optional(),
   page: z.int().min(1).max(maxPage).default(1),
 });
 type Input = z.infer<typeof privateMixedAgendaInput>;
@@ -125,7 +128,10 @@ function collectPrivateMixedAgenda(
   const events: (EpisodeEvent | MovieEvent)[] = [];
   const identities = new WeakMap<EpisodeEvent | MovieEvent, string>();
 
-  if (sonarrOk) {
+  if (
+    sonarrOk &&
+    (input.eventKind === undefined || input.eventKind === "episode")
+  ) {
     for (const row of sonarr.rows) {
       const day = row.airDateUtc.slice(0, 10);
       if (
@@ -159,11 +165,17 @@ function collectPrivateMixedAgenda(
       events.push(event);
     }
   }
-  if (radarrOk) {
+  if (radarrOk && input.eventKind !== "episode") {
     for (const row of radarr.rows) {
       if (!matchesFile(row.hasFile) || (!includeUnmonitored && !row.monitored))
         continue;
       for (const releaseKind of privateMovieReleaseKinds) {
+        if (
+          input.eventKind !== undefined &&
+          input.eventKind !== "movie-release" &&
+          input.eventKind !== releaseKind
+        )
+          continue;
         const day = row.releaseDates?.[releaseKind];
         if (day === undefined || !within(day)) continue;
         const event: MovieEvent = {

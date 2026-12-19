@@ -2052,6 +2052,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ]);
     await mixed.getByLabel("Fin (UTC)").fill("2027-01-05");
     await mixed.getByLabel("État du fichier").selectOption("unknown");
+    await mixed.getByLabel("Type d’événement").selectOption("digitalOn");
     await expect(mixed.locator("li")).toHaveCount(0);
     expect(mixedCalls).toHaveLength(1);
     mixedReply = {
@@ -2066,7 +2067,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(mixed.getByRole("status")).toHaveText(
       "Aucun événement signalé sur cette période.",
     );
-    expect(mixedCalls[1].fileState).toBe("unknown");
+    expect(mixedCalls[1]).toMatchObject({
+      fileState: "unknown",
+      eventKind: "digitalOn",
+    });
     await expect(saveIcs).toBeEnabled();
     const downloaded = page.waitForEvent("download");
     await saveIcs.click();

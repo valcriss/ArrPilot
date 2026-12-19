@@ -2678,13 +2678,19 @@ export function createLocalWebLoginRoutes(
             stop.signal,
             AbortSignal.timeout(12000),
           ]);
-          const { sonarrSource, radarrSource, window, page, fileState } =
-            input.value;
+          const {
+            sonarrSource,
+            radarrSource,
+            window,
+            page,
+            fileState,
+            eventKind,
+          } = input.value;
           const sources = {
             sonarr: { id: sonarrSource, permission: { signal, stillSignedIn } },
             radarr: { id: radarrSource, permission: { signal, stillSignedIn } },
           };
-          const query = { window, page, fileState };
+          const query = { window, page, fileState, eventKind };
           if (exporting && page !== 1) return reply(response, 400);
           const result = exporting
             ? await inspectPrivateDraft.exportMixedAgenda(
