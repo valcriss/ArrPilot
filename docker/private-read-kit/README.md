@@ -485,6 +485,25 @@ des deux sources, sans titres, dates, identifiants ni termes recherchés.
 Il ne change ni le consentement ni la requête exécutée. Sans cette option,
 le client affiche les résultats habituels.
 
+### Lire les épisodes d’une série Sonarr
+
+Dans la même session locale, demande la source Sonarr (et n’autorise
+qu’elle). L’identifiant TVDB désigne une série déjà présente, pas une
+recherche externe. Par exemple pour les spéciaux :
+
+```sh
+python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
+  --resource 'http://127.0.0.1:49102/mcp' --source '<identifiant Sonarr>' \
+  --episodes-tvdb 401 --season 0 --summary
+```
+
+Sans `--season`, la page couvre toutes les saisons ; sans `--summary`,
+elle montre le titre de l’épisode, sa saison, son numéro, sa surveillance
+et la présence déclarée d’un fichier. Une valeur inconnue n’est pas
+assimilée à un fichier absent. La référence interne reste dans le client,
+et une série non trouvée ou ambiguë ne déclenche pas la lecture d’épisodes.
+Il n’y a ni modification de surveillance ni recherche de téléchargement.
+
 ### Lire une page de l’agenda via le client MCP
 
 Avec les deux brouillons et les mêmes ports locaux, lance le client en

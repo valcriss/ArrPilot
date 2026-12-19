@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read one catalogue or agenda page through the local ArrPilot MCP trial."""
+"""Read one catalogue, Sonarr episode or agenda page through the local ArrPilot MCP trial."""
 import argparse
 from base64 import urlsafe_b64encode
 from datetime import date, datetime
@@ -17,6 +17,8 @@ CLIENT = "arrpilot-local-test"
 CALLBACK_PATH = "/client-callback"
 VERSION = "2025-11-25"
 TOOL = "read_local_arr_catalogue_page"
+EPISODE_TOOL = "list_local_sonarr_episodes"
+EPISODE_MAX_ROWS = 1500
 AGENDA_TOOL = "read_local_arr_agenda"
 SOURCE_PATTERN = r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 AGENDA_MAX_ROWS = 512 + 512 * 3
@@ -224,6 +226,59 @@ def read_page(port, token, source, page, title=None, expected_kind=None):
     return {"page": page, "nextPage": next_page, "rows": safe_rows}
 
 
+def read_episodes(port, token, source, tvdb, season, page):
+    initialize(port, token)
+    selected = rpc(port, token, "tools/call", {
+        "name": TOOL,
+        "arguments": {"source": source, "title": f"tvdb:{tvdb}", "page": 1,
+                      "includeEpisodeRefs": True},
+    }, message_id=2).get("structuredContent")
+    if (not isinstance(selected, dict) or selected.get("state") != "observed"
+            or selected.get("kind") != "sonarr"):
+        raise Refused("Catalogue Sonarr indisponible pour cette autorisation.")
+    candidates = selected.get("rows")
+    invalid = Refused("Série TVDB absente ou ambiguë dans ce catalogue Sonarr.")
+    if (type(selected.get("totalMatches")) is not int
+            or selected["totalMatches"] != 1
+            or type(selected.get("page")) is not int or selected["page"] != 1
+            or selected.get("nextPage") is not None
+            or not isinstance(candidates, list) or len(candidates) != 1
+            or not isinstance(candidates[0], dict)):
+        raise invalid
+    ref = candidates[0].get("episodeRef")
+    if not isinstance(ref, str) or not re.fullmatch(r"eps_[A-Za-z0-9_-]{43}", ref):
+        raise Refused("La référence de lecture des épisodes n’est pas disponible.")
+    arguments = {"source": source, "episodeRef": ref, "page": page}
+    if season is not None:
+        arguments["season"] = season
+    result = rpc(port, token, "tools/call", {
+        "name": EPISODE_TOOL, "arguments": arguments,
+    }, message_id=3).get("structuredContent")
+    invalid = Refused("Page d’épisodes indisponible ou non reconnue.")
+    if not isinstance(result, dict) or result.get("state") != "observed":
+        raise invalid
+    rows, total, next_page = (result.get(key) for key in ("rows", "totalMatches", "nextPage"))
+    echoed = result.get("season")
+    if (type(result.get("page")) is not int or result["page"] != page
+            or "season" not in result or (echoed is not None and type(echoed) is not int)
+            or echoed != season or type(total) is not int or not 0 <= total <= EPISODE_MAX_ROWS
+            or not isinstance(rows, list) or len(rows) != min(20, max(0, total - (page - 1) * 20))
+            or next_page != (page + 1 if page * 20 < total else None)
+            or (next_page is not None and type(next_page) is not int)):
+        raise invalid
+    fields = ("seasonNumber", "episodeNumber", "title", "monitored", "hasFile")
+    projected = []
+    for row in rows:
+        if (not isinstance(row, dict) or any(key not in row for key in fields)
+                or any(type(row[key]) is not int or row[key] < 0 for key in fields[:2])
+                or (season is not None and row["seasonNumber"] != season)
+                or (row["title"] is not None and (not isinstance(row["title"], str) or len(row["title"]) > 160))
+                or any(row[key] is not None and type(row[key]) is not bool for key in fields[3:])):
+            raise invalid
+        projected.append({key: row[key] for key in fields})
+    return {"season": season, "page": page, "nextPage": next_page, "rows": projected}
+
+
 def iso_day(value):
     if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", value):
         raise ValueError("Invalid calendar day")
@@ -311,11 +366,11 @@ def read_agenda(port, token, sonarr, radarr, window, page):
             "totalMatches": total, "rows": safe_rows}
 
 
-def review_summary(result, agenda, expected_kind=None):
+def review_summary(result, agenda, expected_kind=None, episodes=False):
     # Project only validated counters and fixed statuses. A summary is not a
     # filtered copy of the server payload and never includes a query or title.
     summary = {
-        "mode": "agenda" if agenda else "catalogue",
+        "mode": "agenda" if agenda else "episodes" if episodes else "catalogue",
         "state": result["state"] if agenda else "observed",
         "page": result["page"],
         "rowCount": len(result["rows"]),
@@ -341,6 +396,8 @@ def main():
     parser.add_argument("--from", dest="start")
     parser.add_argument("--to", dest="end")
     parser.add_argument("--page", type=int, default=1)
+    parser.add_argument("--episodes-tvdb", help="Identifiant TVDB exact pour lire les épisodes Sonarr.")
+    parser.add_argument("--season", type=int, help="Saison des épisodes, 0 pour les spéciaux.")
     parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
     parser.add_argument("--expect-kind", choices=("sonarr", "radarr"),
                         help="Confirmer que le brouillon lu correspond au type attendu.")
@@ -352,6 +409,15 @@ def main():
         resource_port = loopback_port(args.resource, "/mcp")
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
+        episodes = args.episodes_tvdb is not None
+        if args.season is not None and not episodes:
+            raise Refused("--season nécessite --episodes-tvdb.")
+        if episodes:
+            if (args.agenda or args.title is not None or args.expect_kind == "radarr"
+                    or not re.fullmatch(r"[1-9][0-9]{0,9}", args.episodes_tvdb)
+                    or int(args.episodes_tvdb) > 2147483647
+                    or (args.season is not None and not 0 <= args.season <= 2147483647)):
+                raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
         if args.agenda:
             if args.expect_kind is not None:
                 raise Refused("--expect-kind est réservé à la lecture d’un catalogue.")
@@ -368,18 +434,25 @@ def main():
                 raise Refused("Ces options nécessitent --agenda.")
             if not re.fullmatch(SOURCE_PATTERN, args.source):
                 raise Refused("Copie l’identifiant exact du brouillon à lire.")
-            if not 1 <= args.page <= 26:
-                raise Refused("La page doit être comprise entre 1 et 26.")
+            max_page = (EPISODE_MAX_ROWS + 19) // 20 if episodes else 26
+            if not 1 <= args.page <= max_page:
+                raise Refused(f"La page doit être comprise entre 1 et {max_page}.")
             title = None if args.title is None else args.title.strip()
             if title is not None and not 1 <= len(title) <= 100:
                 raise Refused("Indique un titre ou un identifiant de 1 à 100 caractères.")
         verifier = token_urlsafe(32)
         code, redirect = authorize(args.issuer, args.resource, args.callback_port, verifier)
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
-        result = (read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
-                              window, args.page) if args.agenda else
-                  read_page(resource_port, token, args.source, args.page, title, args.expect_kind))
-        print(json.dumps(review_summary(result, args.agenda, args.expect_kind) if args.summary else result,
+        if args.agenda:
+            result = read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
+                                 window, args.page)
+        elif episodes:
+            result = read_episodes(resource_port, token, args.source, int(args.episodes_tvdb),
+                                   args.season, args.page)
+        else:
+            result = read_page(resource_port, token, args.source, args.page, title, args.expect_kind)
+        print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else args.expect_kind,
+                                        episodes=episodes) if args.summary else result,
                          indent=2, ensure_ascii=True))
         return 0
     except Refused as exc:
