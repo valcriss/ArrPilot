@@ -419,13 +419,17 @@ def agenda_window(start, end):
     return {"from": start, "to": end}
 
 
-def read_agenda(port, token, sonarr, radarr, window, page, file_state=None):
+AGENDA_EVENT_KINDS = ("episode", "movie-release", *RELEASE_KINDS.values())
+
+
+def read_agenda(port, token, sonarr, radarr, window, page, file_state=None, event_kind=None):
     initialize(port, token)
     result = rpc(port, token, "tools/call", {
         "name": AGENDA_TOOL,
         "arguments": {
             "sonarrSource": sonarr, "radarrSource": radarr, "window": window, "page": page,
             **({"fileState": file_state} if file_state else {}),
+            **({"eventKind": event_kind} if event_kind else {}),
         },
     }, message_id=2).get("structuredContent")
     invalid = Refused("Réponse de l’agenda non reconnue.")
@@ -490,6 +494,9 @@ def read_agenda(port, token, sonarr, radarr, window, page, file_state=None):
                          else "reported" if row["hasFile"] else "none")
         if file_state is not None and observed_file != file_state:
             raise invalid
+        if event_kind is not None and event_kind != kind and (
+                kind != "movie-release" or event_kind != row["releaseKind"]):
+            raise invalid
         safe_rows.append({"kind": kind, "day": day, **{k: row.get(k) for k in fields}})
     return {"state": state, "sources": sources, "page": page, "nextPage": next_page,
             "totalMatches": total, "rows": safe_rows}
@@ -549,6 +556,8 @@ def main():
                         help="Limiter la lecture aux titres suivis ou non suivis.")
     parser.add_argument("--file-state", choices=("reported", "none", "unknown"),
                         help="Filtrer l’état du fichier déclaré par la source.")
+    parser.add_argument("--event-kind", choices=AGENDA_EVENT_KINDS,
+                        help="Limite l’agenda aux épisodes ou à un type de sortie.")
     parser.add_argument("--title", help="Titre, tvdb:123 ou tmdb:123 dans le catalogue local.")
     parser.add_argument("--expect-kind", choices=("sonarr", "radarr"),
                         help="Confirmer que le brouillon lu correspond au type attendu.")
@@ -565,6 +574,8 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
+        if args.event_kind is not None and not args.agenda:
+            raise Refused("--event-kind nécessite --agenda.")
         if args.check_hidden_source and (
             args.agenda or args.page != 1 or any(value is not None for value in (
                 args.title, args.expect_kind, args.year, args.monitoring, args.file_state,
@@ -625,7 +636,7 @@ def main():
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
         if args.agenda:
             result = read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
-                                 window, args.page, args.file_state)
+                                 window, args.page, args.file_state, args.event_kind)
         elif episodes:
             result = read_episodes(resource_port, token, args.source, int(args.episodes_tvdb),
                                    args.season, args.page, args.season_status, args.missing_aired)

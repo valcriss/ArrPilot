@@ -133,6 +133,56 @@ describe("private mixed agenda projection", () => {
     ).toBe(false);
   });
 
+  it("applies event kinds before paging without hiding an unavailable source", () => {
+    const episodes = observed(
+      ...Array.from({ length: 22 }, (_, episodeNumber) => ({
+        ...episode,
+        episodeNumber,
+      })),
+    );
+    const films = observed(movie);
+    const filtered = (eventKind: unknown) =>
+      privateMixedAgendaInput.parse({ window, eventKind });
+    expect(
+      projectPrivateMixedAgenda(filtered("episode"), episodes, films),
+    ).toMatchObject({
+      state: "observed",
+      totalMatches: 22,
+      nextPage: 2,
+    });
+    expect(
+      projectPrivateMixedAgenda(filtered("movie-release"), episodes, films),
+    ).toMatchObject({
+      state: "observed",
+      totalMatches: 2,
+      nextPage: null,
+    });
+    expect(
+      projectPrivateMixedAgenda(filtered("physicalOn"), episodes, films),
+    ).toMatchObject({
+      state: "observed",
+      totalMatches: 1,
+      rows: [{ releaseKind: "physicalOn" }],
+    });
+    expect(
+      projectPrivateMixedAgenda(filtered("digitalOn"), unavailable, films),
+    ).toMatchObject({
+      state: "partial",
+      totalMatches: 1,
+      rows: [{ releaseKind: "digitalOn" }],
+    });
+    expect(
+      projectPrivateMixedAgenda(filtered("episode"), unavailable, films),
+    ).toMatchObject({
+      state: "partial",
+      totalMatches: 0,
+      rows: [],
+    });
+    expect(
+      privateMixedAgendaInput.safeParse({ window, eventKind: "all" }).success,
+    ).toBe(false);
+  });
+
   it("reports partial and unavailable separately from observed empty", () => {
     expect(
       projectPrivateMixedAgenda(input, unavailable, observed(movie)),

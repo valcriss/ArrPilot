@@ -536,6 +536,13 @@ même si l’une est vide. Il ne prouve pas qu’elles viennent de la même
 installation et ne remplace ni la vérification Web ni celle du refus
 d’accès.
 
+Dans l’agenda, `--event-kind` filtre avant pagination : `episode`,
+`movie-release` (toutes les sorties de films), `theatricalOn` (cinéma),
+`digitalOn` (numérique) ou `physicalOn` (disque). Il se combine avec
+`--file-state`. Le Web et son export ponctuel appliquent le même filtre.
+Une source indisponible reste signalée et l’export ne produit toujours
+pas de fichier si la lecture est partielle.
+
 `--summary` s’applique aussi à l’agenda. Il conserve son état et celui
 des deux sources, sans titres, dates, identifiants ni termes recherchés.
 Il ne change ni le consentement ni la requête exécutée. Sans cette option,
@@ -693,6 +700,11 @@ reads and confirm the actual consent choice.
 For a focused catalogue read, `--year`, `--monitoring` and `--file-state`
 can be combined before paging. Unknown file status is not a missing file;
 a filtered summary reports the total without publishing titles or filter values.
+In the combined agenda, use `--event-kind` for `episode`, all
+`movie-release` events, or only `theatricalOn`, `digitalOn` or
+`physicalOn`. It combines with `--file-state` before paging. The Web
+and its one-time export use the same filter. An unavailable source is
+still reported and partial data cannot be exported.
 
 For a cross-host transfer, verify the ZIP and image manifest using trusted
 SHA-256 values communicated separately, preflight the local Linux engine,

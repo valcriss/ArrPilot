@@ -554,9 +554,10 @@ private_docker_web() (
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie
     read_packaged_agenda() {
-      local expected_source=$1
+      local expected_source=$1 event_kind=digitalOn
+      if [[ "$expected_source" == sonarr ]]; then event_kind=episode; fi
       run_packaged_mcp 0 --agenda --sonarr-source "${draft_list[0]}" \
-        --radarr-source "${draft_list[1]}" --from 2024-01-02 --to 2024-01-09 --file-state none
+        --radarr-source "${draft_list[1]}" --from 2024-01-02 --to 2024-01-09 --file-state none --event-kind "$event_kind"
       node --input-type=module -e '
         import assert from "node:assert/strict";
         import { readFileSync } from "node:fs";
@@ -574,7 +575,8 @@ private_docker_web() (
           : row.day === "2024-01-02" && row.releaseKind === "digitalOn"));
         assert.ok(data.rows.every(row => isSonarr
           ? row.kind === "episode" && row.hasFile === false
-          : row.kind === "movie-release" && row.hasFile === false && !("airDateUtc" in row)));
+          : row.kind === "movie-release" && row.releaseKind === "digitalOn" &&
+            row.hasFile === false && !("airDateUtc" in row)));
       ' "$scratch/packaged-result.json" "$expected_source"
     }
     # The additional browser grants still select exactly one source each.
@@ -585,7 +587,7 @@ private_docker_web() (
     read_packaged_agenda radarr
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1
-    echo "The extracted Python MCP client reported a file-filtered partial agenda under each separate native consent."
+    echo "The extracted Python MCP client reported a file- and event-filtered partial agenda under each separate native consent."
     run_packaged_mcp 0 --source "${draft_list[0]}" --summary --expect-kind sonarr
     mv "$scratch/packaged-result.json" "$scratch/first-sonarr.json"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1

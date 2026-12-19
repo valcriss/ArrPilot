@@ -4270,6 +4270,9 @@ function makePrivateMixedAgenda(items) {
     fileLabel: "État du fichier", allFiles: "Tous", files: {
       reported: "Fichier signalé", none: "Aucun fichier signalé", unknown: "État du fichier inconnu",
     },
+    eventLabel: "Type d’événement", allEvents: "Tous les événements",
+    events: { episode: "Épisodes", "movie-release": "Toutes les sorties de films",
+      theatricalOn: "Sorties cinéma", digitalOn: "Sorties numériques", physicalOn: "Sorties sur disque" },
     kinds: { theatricalOn: "cinéma", digitalOn: "numérique", physicalOn: "disque" },
   } : {
     title: "Sonarr and Radarr agenda", pick: "Select a source", start: "Start (UTC)",
@@ -4285,6 +4288,9 @@ function makePrivateMixedAgenda(items) {
     fileLabel: "File status", allFiles: "All", files: {
       reported: "File reported", none: "No file reported", unknown: "File status unknown",
     },
+    eventLabel: "Event type", allEvents: "All events",
+    events: { episode: "Episodes", "movie-release": "All movie releases",
+      theatricalOn: "Cinema releases", digitalOn: "Digital releases", physicalOn: "Disc releases" },
     kinds: { theatricalOn: "cinema", digitalOn: "digital", physicalOn: "disc" },
   };
   const make = (tag, text) => {
@@ -4334,6 +4340,10 @@ function makePrivateMixedAgenda(items) {
   files.add(new Option(copy.allFiles, ""));
   for (const [value, label] of Object.entries(copy.files)) files.add(new Option(label, value));
   field(copy.fileLabel, files);
+  const eventTypes = make("select");
+  eventTypes.add(new Option(copy.allEvents, ""));
+  for (const [value, label] of Object.entries(copy.events)) eventTypes.add(new Option(label, value));
+  field(copy.eventLabel, eventTypes);
   const submit = make("button", copy.read);
   submit.type = "submit";
   form.append(submit);
@@ -4370,9 +4380,11 @@ function makePrivateMixedAgenda(items) {
     clear();
     const window = { from: from.value, to: to.value, includeUnmonitored: include.checked };
     const fileState = files.value;
+    const eventKind = eventTypes.value;
 
     const query = { sonarrSource: sonarr.value, radarrSource: radarr.value, window, page,
       ...(fileState ? { fileState } : {}),
+      ...(eventKind ? { eventKind } : {}),
     };
     const start = Date.parse(window.from), end = Date.parse(window.to);
     if (!sonarr.value || !radarr.value || !Number.isFinite(start) || !Number.isFinite(end) ||
@@ -4427,6 +4439,8 @@ function makePrivateMixedAgenda(items) {
             (event.kind !== "episode" || event.hasFile !== null)) throw new Error("unavailable");
         const reported = event.hasFile === null ? "unknown" : event.hasFile ? "reported" : "none";
         if (fileState && fileState !== reported) throw new Error("unavailable");
+        if (eventKind && eventKind !== event.kind &&
+            (event.kind !== "movie-release" || eventKind !== event.releaseKind)) throw new Error("unavailable");
         li.append(" · " + copy.files[reported]);
         lines.append(li);
       }

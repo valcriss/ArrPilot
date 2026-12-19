@@ -79,6 +79,32 @@ test("exports an entire filtered window without leaking identities or inventing 
   ).not.toContain('"identity"');
 });
 
+test("exports only the requested event kind and still refuses a partial source", () => {
+  const series = observed(rows("2026-03-29T04:30:00+02:00", "Episode"));
+  const movies = observed(
+    Array.from({ length: 22 }, (_, i) => ({ ...release, id: release.id + i })),
+  );
+  const query = privateMixedAgendaInput.parse({
+    ...input,
+    eventKind: "digitalOn",
+  });
+  const entries = privateMixedAgendaExportEntries(query, series, movies);
+  if (!entries) throw new Error("Missing export");
+  expect(entries).toHaveLength(22);
+  expect(
+    entries.every(
+      ({ event }) =>
+        event.kind === "movie-release" && event.releaseKind === "digitalOn",
+    ),
+  ).toBe(true);
+  expect(
+    serializePrivateMixedAgendaIcs(entries, sources, generatedAt),
+  ).not.toContain("DTSTART:");
+  expect(
+    privateMixedAgendaExportEntries(query, { state: "unavailable" }, movies),
+  ).toBeNull();
+});
+
 test("keeps stable opaque UIDs on rescheduling and refuses partial or ambiguous source data", () => {
   function calendar(when: string, title: string) {
     const entries = privateMixedAgendaExportEntries(

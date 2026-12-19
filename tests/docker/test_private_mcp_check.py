@@ -184,6 +184,25 @@ class PrivateMcpCheck(unittest.TestCase):
             with self.assertRaises(CLIENT.Refused):
                 read(state)
 
+    def test_agenda_event_kind_does_not_change_partial_status(self):
+        window = {"from": "2024-01-02", "to": "2024-01-09"}
+        film = {"kind": "movie-release", "title": "Fictif", "year": 2024,
+                "day": "2024-01-02", "monitored": True, "hasFile": False,
+                "releaseKind": "digitalOn"}
+        result = {"state": "partial", "sources": {"sonarr": "unavailable", "radarr": "observed"},
+                  "page": 1, "nextPage": None, "totalMatches": 1, "rows": [film]}
+        for kind in ("episode", "movie-release", "theatricalOn", "digitalOn", "physicalOn"):
+            with self.subTest(kind=kind), patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": result}]) as rpc:
+                if kind in ("movie-release", "digitalOn"):
+                    reading = CLIENT.read_agenda(48901, "token", "sonarr", "radarr", window, 1, None, kind)
+                    self.assertEqual(reading["state"], "partial")
+                    self.assertEqual(reading["rows"], [film])
+                else:
+                    with self.assertRaises(CLIENT.Refused):
+                        CLIENT.read_agenda(48901, "token", "sonarr", "radarr", window, 1, None, kind)
+                self.assertEqual(rpc.call_args.args[3]["arguments"]["eventKind"], kind)
+
     def test_agenda_keeps_unavailable_and_empty_distinct_and_rejects_bad_rows(self):
         window = {"from": "2024-01-02", "to": "2024-01-09"}
         empty = {"state": "observed", "sources": {"sonarr": "observed", "radarr": "observed"},
