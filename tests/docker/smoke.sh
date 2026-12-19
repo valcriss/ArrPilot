@@ -155,5 +155,5 @@ openssl req -new -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
 ARRPILOT_SMOKE_TLS_KEY="$(base64 -w0 "$fixture_tls/key.pem")" \
 ARRPILOT_SMOKE_TLS_CERT="$(base64 -w0 "$fixture_tls/cert.pem")" \
   admin login --env ARRPILOT_SMOKE_TLS_KEY --env ARRPILOT_SMOKE_TLS_CERT
-echo "SQLite-backed browser session and Web bundle through a networkless TLS fixture verified."
+echo "Isolated SQLite browser rehearsal startup, source gating, restart and TLS Web bundle verified."
 echo "Local image lifecycle and isolated first-admin journey verified."
