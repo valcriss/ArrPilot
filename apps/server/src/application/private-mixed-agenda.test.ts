@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { PrivateSonarrCalendarRow } from "./private-sonarr-calendar.js";
 import {
   privateMixedAgendaInput,
   projectPrivateMixedAgenda,
@@ -7,7 +8,7 @@ import {
 const window = { from: "2026-12-17", to: "2027-01-16" };
 const input = privateMixedAgendaInput.parse({ window });
 const unavailable = { state: "unavailable" } as const;
-const episode = {
+const episode: PrivateSonarrCalendarRow = {
   seriesTitle: "Example",
   seasonNumber: 1,
   episodeNumber: 2,
