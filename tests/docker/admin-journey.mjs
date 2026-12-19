@@ -1148,6 +1148,7 @@ async function privateDockerWeb(stage) {
             radarrSource: initial.items.find((item) => item.kind === "radarr")
               .id,
             window: { from: "2024-01-02", to: "2024-01-09" },
+            fileState: "none",
           }),
           redirect: "error",
           signal: globalThis.AbortSignal.timeout(13000),
@@ -1161,6 +1162,7 @@ async function privateDockerWeb(stage) {
         radarr: "observed",
       });
       assert.equal(mixed.state, degraded ? "partial" : "observed");
+      assert.ok(mixed.rows.every((row) => row.hasFile === false));
       assert.ok(
         mixed.rows.some(
           (row) =>

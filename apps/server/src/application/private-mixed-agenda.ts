@@ -17,6 +17,7 @@ const maxPage = Math.ceil(
 
 export const privateMixedAgendaInput = z.strictObject({
   window: privateSonarrCalendarWindow,
+  fileState: z.literal(["reported", "none", "unknown"]).optional(),
   page: z.int().min(1).max(maxPage).default(1),
 });
 type Input = z.infer<typeof privateMixedAgendaInput>;
@@ -109,6 +110,10 @@ export function projectPrivateMixedAgenda(
 ) {
   const { from, to, includeUnmonitored } = input.window;
   const within = (day: string) => day >= from && day <= to;
+  const matchesFile = (hasFile: boolean | null) =>
+    input.fileState === undefined ||
+    input.fileState ===
+      (hasFile === null ? "unknown" : hasFile ? "reported" : "none");
   const sonarrOk =
     sonarr.state === "observed" &&
     sonarr.rows.length <= maxPrivateSonarrCalendarRows;
@@ -120,7 +125,11 @@ export function projectPrivateMixedAgenda(
   if (sonarrOk) {
     for (const row of sonarr.rows) {
       const day = row.airDateUtc.slice(0, 10);
-      if (!within(day) || (!includeUnmonitored && row.monitored !== true))
+      if (
+        !within(day) ||
+        !matchesFile(row.hasFile) ||
+        (!includeUnmonitored && row.monitored !== true)
+      )
         continue;
       const {
         seriesTitle,
@@ -146,7 +155,8 @@ export function projectPrivateMixedAgenda(
   }
   if (radarrOk) {
     for (const row of radarr.rows) {
-      if (!includeUnmonitored && !row.monitored) continue;
+      if (!matchesFile(row.hasFile) || (!includeUnmonitored && !row.monitored))
+        continue;
       for (const releaseKind of privateMovieReleaseKinds) {
         const day = row.releaseDates?.[releaseKind];
         if (day === undefined || !within(day)) continue;
