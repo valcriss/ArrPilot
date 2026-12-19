@@ -593,6 +593,10 @@ marque l’autre source `unavailable`. Relance une demande distincte pour
 essayer l’autre source. Un agenda vide dont la lecture a réussi est
 distinct d’une source indisponible. `--page` effectue une nouvelle lecture
 de 20 lignes maximum ; ce n’est ni un export ni un instantané conservé.
+Le sélecteur Web « État du fichier » et l’option client
+`--file-state reported|none|unknown` filtrent les événements avant pagination.
+Une date de sortie, même passée, ne prouve pas qu’un fichier existe.
+`unknown` signifie que la source n’a pas donné l’information.
 Les sorties de films restent des dates sans heure. Aucune écriture, aucun
 téléchargement ni notification n’est déclenché. Pour voir les deux sources
 ensemble lors de ce premier essai, utilise la vue Web de l’agenda mixte.
@@ -705,6 +709,9 @@ The local MCP tool `read_local_arr_agenda` accepts `sonarrSource`,
 needs its own active approval; MCP also needs its own OAuth consent. Paging
 is a fresh read, not a cursor or a snapshot. The bundled Python client
 can request this view with `--agenda`, both source IDs, and `--from`/`--to`.
+The Web **File status** selector and optional MCP `fileState` / client
+`--file-state` filter (`reported`, `none`, `unknown`) apply before pagination.
+A release date is not evidence that a file is available.
 A grant for only one source produces a partial result. For a combined
 first look, use the Web agenda. No notifications or source changes are made.
 

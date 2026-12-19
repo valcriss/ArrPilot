@@ -4239,6 +4239,9 @@ function makePrivateMixedAgenda(items) {
     reading: "Lecture de l’agenda…", denied: "L’approbation ou la session n’est plus disponible.",
     unavailable: "Agenda indisponible.", empty: "Aucun événement signalé sur cette période.",
     partial: "Résultat partiel. Source indisponible : ", count: "Événements : ", page: "Page ",
+    fileLabel: "État du fichier", allFiles: "Tous", files: {
+      reported: "Fichier signalé", none: "Aucun fichier signalé", unknown: "État du fichier inconnu",
+    },
     kinds: { theatricalOn: "cinéma", digitalOn: "numérique", physicalOn: "disque" },
   } : {
     title: "Sonarr and Radarr agenda", pick: "Select a source", start: "Start (UTC)",
@@ -4249,6 +4252,9 @@ function makePrivateMixedAgenda(items) {
     reading: "Reading agenda…", denied: "Approval or session is no longer available.",
     unavailable: "Agenda unavailable.", empty: "No events reported in this period.",
     partial: "Partial result. Unavailable source: ", count: "Events: ", page: "Page ",
+    fileLabel: "File status", allFiles: "All", files: {
+      reported: "File reported", none: "No file reported", unknown: "File status unknown",
+    },
     kinds: { theatricalOn: "cinema", digitalOn: "digital", physicalOn: "disc" },
   };
   const make = (tag, text) => {
@@ -4294,6 +4300,10 @@ function makePrivateMixedAgenda(items) {
   const include = make("input");
   include.type = "checkbox";
   field(copy.include, include);
+  const files = make("select");
+  files.add(new Option(copy.allFiles, ""));
+  for (const [value, label] of Object.entries(copy.files)) files.add(new Option(label, value));
+  field(copy.fileLabel, files);
   const submit = make("button", copy.read);
   submit.type = "submit";
   form.append(submit);
@@ -4317,6 +4327,8 @@ function makePrivateMixedAgenda(items) {
     if (!csrf || !section.open || !section.isConnected || submit.disabled) return;
     clear();
     const window = { from: from.value, to: to.value, includeUnmonitored: include.checked };
+    const fileState = files.value;
+
     const start = Date.parse(window.from), end = Date.parse(window.to);
     if (!sonarr.value || !radarr.value || !Number.isFinite(start) || !Number.isFinite(end) ||
         end < start || end - start >= ${maxPrivateSonarrCalendarDays} * 86_400_000 ||
@@ -4333,7 +4345,9 @@ function makePrivateMixedAgenda(items) {
       const response = await fetch("${privateArrDraftMixedAgendaPath}", {
         method: "POST", cache: "no-store", signal: stop.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify({ sonarrSource: sonarr.value, radarrSource: radarr.value, window, page }),
+        body: JSON.stringify({ sonarrSource: sonarr.value, radarrSource: radarr.value, window, page,
+          ...(fileState ? { fileState } : {}),
+        }),
       });
       if (!valid()) return;
       if (response.status === 401 || response.status === 403) {
@@ -4366,6 +4380,11 @@ function makePrivateMixedAgenda(items) {
           time.textContent = event.day;
           li.append(time, " · Radarr · " + event.title + " · " + copy.kinds[event.releaseKind]);
         } else throw new Error("unavailable");
+        if (typeof event.hasFile !== "boolean" &&
+            (event.kind !== "episode" || event.hasFile !== null)) throw new Error("unavailable");
+        const reported = event.hasFile === null ? "unknown" : event.hasFile ? "reported" : "none";
+        if (fileState && fileState !== reported) throw new Error("unavailable");
+        li.append(" · " + copy.files[reported]);
         lines.append(li);
       }
       results.replaceChildren(lines);

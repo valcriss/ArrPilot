@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { PrivateSonarrCalendarRow } from "./private-sonarr-calendar.js";
 import {
   privateMixedAgendaInput,
   projectPrivateMixedAgenda,
@@ -7,7 +8,7 @@ import {
 const window = { from: "2026-12-17", to: "2027-01-16" };
 const input = privateMixedAgendaInput.parse({ window });
 const unavailable = { state: "unavailable" } as const;
-const episode = {
+const episode: PrivateSonarrCalendarRow = {
   seriesTitle: "Example",
   seasonNumber: 1,
   episodeNumber: 2,
@@ -72,6 +73,64 @@ describe("private mixed agenda projection", () => {
         releaseKind: "physicalOn",
       },
     ]);
+  });
+
+  it("filters reported absence separately from unknown file state, before paging", () => {
+    const series = observed(
+      ...Array.from({ length: 22 }, (_, episodeNumber) => ({
+        ...episode,
+        episodeNumber,
+      })),
+      { ...episode, hasFile: true },
+    );
+    const radar = observed(movie);
+    const missing = projectPrivateMixedAgenda(
+      { ...input, fileState: "none" },
+      series,
+      radar,
+    );
+    expect(missing).toMatchObject({
+      state: "observed",
+      totalMatches: 2,
+      nextPage: null,
+    });
+    expect(
+      missing.rows.every(
+        (row) => row.kind === "movie-release" && row.hasFile === false,
+      ),
+    ).toBe(true);
+    expect(
+      projectPrivateMixedAgenda(
+        { ...input, fileState: "unknown", page: 2 },
+        series,
+        radar,
+      ),
+    ).toMatchObject({
+      totalMatches: 22,
+      nextPage: null,
+      rows: [{ hasFile: null }, { hasFile: null }],
+    });
+    expect(
+      projectPrivateMixedAgenda(
+        { ...input, fileState: "reported" },
+        series,
+        unavailable,
+      ),
+    ).toMatchObject({
+      state: "partial",
+      totalMatches: 1,
+      rows: [{ hasFile: true }],
+    });
+    expect(
+      projectPrivateMixedAgenda(
+        { ...input, fileState: "unknown" },
+        unavailable,
+        radar,
+      ),
+    ).toMatchObject({ state: "partial", totalMatches: 0, rows: [] });
+    expect(
+      privateMixedAgendaInput.safeParse({ window, fileState: true }).success,
+    ).toBe(false);
   });
 
   it("reports partial and unavailable separately from observed empty", () => {

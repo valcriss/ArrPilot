@@ -396,12 +396,13 @@ def agenda_window(start, end):
     return {"from": start, "to": end}
 
 
-def read_agenda(port, token, sonarr, radarr, window, page):
+def read_agenda(port, token, sonarr, radarr, window, page, file_state=None):
     initialize(port, token)
     result = rpc(port, token, "tools/call", {
         "name": AGENDA_TOOL,
         "arguments": {
             "sonarrSource": sonarr, "radarrSource": radarr, "window": window, "page": page,
+            **({"fileState": file_state} if file_state else {}),
         },
     }, message_id=2).get("structuredContent")
     invalid = Refused("Réponse de l’agenda non reconnue.")
@@ -461,6 +462,10 @@ def read_agenda(port, token, sonarr, radarr, window, page):
                 raise invalid
             fields = ("title", "year", "releaseKind", "monitored", "hasFile")
         else:
+            raise invalid
+        observed_file = ("unknown" if row["hasFile"] is None
+                         else "reported" if row["hasFile"] else "none")
+        if file_state is not None and observed_file != file_state:
             raise invalid
         safe_rows.append({"kind": kind, "day": day, **{k: row.get(k) for k in fields}})
     return {"state": state, "sources": sources, "page": page, "nextPage": next_page,
@@ -535,8 +540,8 @@ def main():
             ("year", args.year), ("monitoring", args.monitoring),
             ("fileState", args.file_state),
         ) if value is not None}
-        if filters and (episodes or args.agenda):
-            raise Refused("Les filtres d’année, de suivi et de fichier sont réservés au catalogue.")
+        if (episodes and filters) or (args.agenda and (args.year is not None or args.monitoring is not None)):
+            raise Refused("Ces filtres sont réservés au catalogue, sauf --file-state dans l’agenda.")
         if args.year is not None and not 1 <= args.year <= 9999:
             raise Refused("Indique une année de 1 à 9999.")
         release_window = None
@@ -581,7 +586,7 @@ def main():
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
         if args.agenda:
             result = read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
-                                 window, args.page)
+                                 window, args.page, args.file_state)
         elif episodes:
             result = read_episodes(resource_port, token, args.source, int(args.episodes_tvdb),
                                    args.season, args.page, args.season_status, args.missing_aired)
