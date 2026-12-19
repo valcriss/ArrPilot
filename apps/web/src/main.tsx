@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { ProxyLibraryPreview } from "./proxy-library-preview";
 import { App } from "./app";
 import "./styles.css";
 
@@ -7,33 +8,37 @@ const root = document.querySelector("#root");
 if (!root) throw new Error("ArrPilot root missing");
 createRoot(root).render(
   <StrictMode>
-    <App
-      sonarrFixture={root.hasAttribute("data-sonarr-fixture")}
-      missingEpisodesFixture={root.hasAttribute(
-        "data-missing-episodes-fixture",
-      )}
-      missingFilmsFixture={root.hasAttribute("data-missing-films-fixture")}
-      calendarFixture={root.hasAttribute("data-calendar-fixture")}
-      healthFixture={root.hasAttribute("data-health-fixture")}
-      isolatedReleaseComparisonFixture={root.hasAttribute(
-        "data-isolated-release-comparison-fixture",
-      )}
-      arrSourceDiagnosticsFixture={root.hasAttribute(
-        "data-arr-source-diagnostics-fixture",
-      )}
-      monitoringSimulationFixture={root.hasAttribute(
-        "data-monitoring-simulation-fixture",
-      )}
-      monitoringRuleReviewFixture={root.hasAttribute(
-        "data-monitoring-rule-review-fixture",
-      )}
-      libraryFixture={root.hasAttribute("data-library-fixture")}
-      radarrFixture={root.hasAttribute("data-radarr-fixture")}
-      oauthFixture={root.hasAttribute("data-oauth-grants-fixture")}
-      packagedPreview={root.hasAttribute("data-packaged-preview")}
-      privateMcpCatalogue={root.hasAttribute("data-private-mcp-catalogue")}
-      privateSourceSetup={root.hasAttribute("data-private-source-setup")}
-      instanceDraftFixture={root.hasAttribute("data-instance-draft-fixture")}
-    />
+    {root.hasAttribute("data-proxy-library-preview") ? (
+      <ProxyLibraryPreview />
+    ) : (
+      <App
+        sonarrFixture={root.hasAttribute("data-sonarr-fixture")}
+        missingEpisodesFixture={root.hasAttribute(
+          "data-missing-episodes-fixture",
+        )}
+        missingFilmsFixture={root.hasAttribute("data-missing-films-fixture")}
+        calendarFixture={root.hasAttribute("data-calendar-fixture")}
+        healthFixture={root.hasAttribute("data-health-fixture")}
+        isolatedReleaseComparisonFixture={root.hasAttribute(
+          "data-isolated-release-comparison-fixture",
+        )}
+        arrSourceDiagnosticsFixture={root.hasAttribute(
+          "data-arr-source-diagnostics-fixture",
+        )}
+        monitoringSimulationFixture={root.hasAttribute(
+          "data-monitoring-simulation-fixture",
+        )}
+        monitoringRuleReviewFixture={root.hasAttribute(
+          "data-monitoring-rule-review-fixture",
+        )}
+        libraryFixture={root.hasAttribute("data-library-fixture")}
+        radarrFixture={root.hasAttribute("data-radarr-fixture")}
+        oauthFixture={root.hasAttribute("data-oauth-grants-fixture")}
+        packagedPreview={root.hasAttribute("data-packaged-preview")}
+        privateMcpCatalogue={root.hasAttribute("data-private-mcp-catalogue")}
+        privateSourceSetup={root.hasAttribute("data-private-source-setup")}
+        instanceDraftFixture={root.hasAttribute("data-instance-draft-fixture")}
+      />
+    )}
   </StrictMode>,
 );

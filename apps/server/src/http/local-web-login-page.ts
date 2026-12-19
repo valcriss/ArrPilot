@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 
-const script = `
+const loginScript = (
+  path: "/api/v1/demo/login/" | "/api/v1/session/",
+  preserveLocalConsent: boolean,
+) => `
 const form = document.querySelector("form");
 const account = document.querySelector("#account");
 const second = document.querySelector("#second");
@@ -19,7 +22,7 @@ form.addEventListener("submit", async (event) => {
     const body = needsCode
       ? { code: code.value }
       : { email: email.value, password: password.value };
-    const response = await fetch("/api/v1/demo/login/" + method, {
+    const response = await fetch(${JSON.stringify(path)} + method, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -31,8 +34,12 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     if (needsCode) {
-      const handle = window.location.hash;
-      window.location.replace("/" + (/^#oauth-consent=[a-f0-9]{32}$/.test(handle) ? handle : ""));
+      ${
+        preserveLocalConsent
+          ? `const handle = window.location.hash;
+      window.location.replace("/" + (/^#oauth-consent=[a-f0-9]{32}$/.test(handle) ? handle : ""));`
+          : 'window.location.replace("/");'
+      }
       return;
     }
     needsCode = true;
@@ -61,17 +68,17 @@ button { font: inherit; padding: .5rem 1rem; }
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("base64");
 
-export const localWebLoginPagePolicy =
-  "default-src 'none'; script-src 'sha256-" +
-  hash(script) +
-  "'; style-src 'sha256-" +
-  hash(style) +
-  "'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
-
-export const localWebLoginPage = `<!doctype html>
+function loginPage(script: string, notice: string) {
+  const policy =
+    "default-src 'none'; script-src 'sha256-" +
+    hash(script) +
+    "'; style-src 'sha256-" +
+    hash(style) +
+    "'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+  const html = `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connexion · ArrPilot</title><style>${style}</style></head>
-<body><main><h1>Connexion ArrPilot</h1><p>Démonstration locale, données fictives.</p>
+<body><main><h1>Connexion ArrPilot</h1><p>${notice}</p>
 <form>
 <div id="account">
 <label for="email">Adresse e-mail</label><input id="email" type="email" autocomplete="username" required>
@@ -83,3 +90,18 @@ export const localWebLoginPage = `<!doctype html>
 <button type="submit">Continuer</button><p id="status" role="status"></p>
 </form>
 </main><script>${script}</script></body></html>`;
+
+  return { html, policy } as const;
+}
+
+const localPage = loginPage(
+  loginScript("/api/v1/demo/login/", true),
+  "Démonstration locale, données fictives.",
+);
+export const localWebLoginPage = localPage.html;
+export const localWebLoginPagePolicy = localPage.policy;
+
+export const proxyWebLoginPage = loginPage(
+  loginScript("/api/v1/session/", false),
+  "Recette privée HTTPS, catalogue fictif en lecture seule.",
+);

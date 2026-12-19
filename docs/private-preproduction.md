@@ -204,3 +204,12 @@ lecteur et applique les droits courants : le scénario retire l’autorisation
 Sonarr et vérifie que seule la réponse Radarr reste visible et interrogée.
 Ces deux sources de recette sont fictives. Aucun parcours n’est activé dans
 le point d’entrée habituel et aucun client MCP externe n’est testé ici.
+
+La fabrique accepte également, sur option explicite, le bundle Web empaqueté
+avec le lecteur de recette. Une navigation anonyme va à la connexion, et le
+défi seul n’ouvre ni la page privée ni les catalogues. Les fichiers statiques
+sont des ressources de build prédéfinies ; les pages utilisent une politique
+de contenu restrictive et ne sont pas mises en cache. En cas de perte de
+session, le rafraîchissement du catalogue ramène à la connexion sans laisser
+à l’écran les titres chargés auparavant. Aucune action d’écriture n’est
+présente dans cette interface de recette.

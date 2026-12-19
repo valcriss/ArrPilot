@@ -937,3 +937,40 @@ select {
 .demo-isolated-release-dialog::backdrop {
   background: rgb(0 0 0 / 45%);
 }
+
+.proxy-library-header,
+.proxy-library-controls {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.proxy-library-controls {
+  align-items: center;
+}
+.proxy-library-controls button,
+.proxy-library-controls select {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0.45rem 0.7rem;
+}
+.proxy-library-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+.proxy-library-source {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 1rem;
+}
+.proxy-library-source ul {
+  padding-inline-start: 1.25rem;
+}
