@@ -175,8 +175,13 @@ ou envoie par exemple `releaseWindow: {from: "2026-12-01", to: "2026-12-31",
 kind: "digitalOn"}` au même outil MCP. Les deux jours sont inclus et la
 fenêtre est limitée à 366 jours. Le type est facultatif. Les résultats
 sont ordonnés par première date correspondante ; le Web garde le
-regroupement par identité des exemplaires correspondants. Changer les
-filtres dans le Web ne relit pas les sources. Ce n’est pas un agenda
+regroupement par identité des exemplaires correspondants. Le bilan Web
+compte les exemplaires Radarr après les autres filtres et distingue les
+sorties dans la période, hors période et les dates non renseignées pour le
+type choisi. Une date non renseignée n’est pas une sortie hors période.
+Avec une période Radarr, l’option MCP `includeReleaseCoverage: true`
+renvoie les mêmes compteurs sur la source autorisée, avant pagination.
+Changer les filtres dans le Web ne relit pas les sources. Ce n’est pas un agenda
 Sonarr ni un indicateur de disponibilité.
 
 Le kit Docker Linux extrait propose la même étape, sans changer l’instance

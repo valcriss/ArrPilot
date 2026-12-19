@@ -24,6 +24,7 @@ export const privateCataloguePageInput = z.strictObject({
   includeEpisodeRefs: z.boolean().optional(),
   includeReleaseDates: z.boolean().optional(),
   releaseWindow: privateMovieReleaseWindow.optional(),
+  includeReleaseCoverage: z.boolean().optional(),
   page: z
     .int()
     .min(1)
@@ -50,6 +51,13 @@ export const privateCataloguePageOutput = z.discriminatedUnion("state", [
     totalMatches: z.int().min(0).max(maxPrivateCatalogueRows),
     nextPage: z.int().positive().nullable(),
     rows: z.array(pageRow).max(pageSize),
+    releaseCoverage: z
+      .strictObject({
+        considered: z.int().min(0).max(maxPrivateCatalogueRows),
+        outside: z.int().min(0).max(maxPrivateCatalogueRows),
+        missing: z.int().min(0).max(maxPrivateCatalogueRows),
+      })
+      .optional(),
   }),
 ]);
 
@@ -96,6 +104,11 @@ export function projectPrivateCataloguePage(
           ...row,
           files: row.hasFile ? ("reported" as const) : ("none" as const),
         }));
+  const period = input.releaseWindow;
+  const coverage =
+    period && input.includeReleaseCoverage && catalogue.kind === "radarr"
+      ? { considered: 0, outside: 0, missing: 0 }
+      : undefined;
   const matches = rows
     .flatMap((row) => {
       const folded = fold(row.title);
@@ -106,11 +119,19 @@ export function projectPrivateCataloguePage(
             query.kind === catalogue.kind &&
             row.canonicalId === query.id;
       if (!matchesTitle) return [];
-      const period = input.releaseWindow;
       const match =
         period && catalogue.kind === "radarr"
           ? movieDatesInWindow(row.releaseDates, period)
           : undefined;
+      if (coverage) {
+        coverage.considered++;
+        const hasDate =
+          period?.kind === undefined
+            ? row.releaseDates !== undefined
+            : row.releaseDates?.[period.kind] !== undefined;
+        if (!hasDate) coverage.missing++;
+        else if (!match) coverage.outside++;
+      }
       return period && !match ? [] : [{ row, folded, match }];
     })
     .sort((a, b) => {
@@ -128,6 +149,7 @@ export function projectPrivateCataloguePage(
     kind: catalogue.kind,
     page: input.page,
     totalMatches: matches.length,
+    ...(coverage === undefined ? {} : { releaseCoverage: coverage }),
     nextPage: offset + pageSize < matches.length ? input.page + 1 : null,
     rows: matches.slice(offset, offset + pageSize).map(({ row, match }) => {
       const { id, title, year, monitored, files } = row;

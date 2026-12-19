@@ -159,16 +159,23 @@ class PrivateMcpCheck(unittest.TestCase):
         row = {"title": "Film", "year": 2025, "monitored": True, "files": "none",
                "releaseDates": {"digitalOn": "2025-03-01"}, "path": "/private"}
         page = {"state": "observed", "kind": "radarr", "page": 1, "nextPage": None,
-                "totalMatches": 1, "rows": [row]}
+                "totalMatches": 1, "rows": [row],
+                "releaseCoverage": {"considered": 4, "outside": 1, "missing": 2}}
         def read(result):
             with patch.object(CLIENT, "rpc", side_effect=[
                     {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": result}]) as rpc:
                 answer = CLIENT.read_page(48900, "token", "draft", 1, "tmdb:401", "radarr", True, window)
                 self.assertEqual(rpc.call_args.args[3]["arguments"]["releaseWindow"], window)
+                self.assertTrue(rpc.call_args.args[3]["arguments"]["includeReleaseCoverage"])
                 return answer
 
         self.assertEqual(read(page)["rows"], [{key: value for key, value in row.items() if key != "path"}])
+        self.assertEqual(CLIENT.review_summary(read(page), False)["releaseCoverage"],
+                         {"considered": 4, "outside": 1, "missing": 2})
         for bad in (dict(page, kind="sonarr"),
+                    dict(page, releaseCoverage={"considered": 3, "outside": 1, "missing": 2}),
+                    dict(page, releaseCoverage={"considered": 4, "outside": True, "missing": 2}),
+                    dict(page, releaseCoverage={"considered": 4, "outside": 1, "missing": 2, "path": "/private"}),
                     dict(page, rows=[dict(row, releaseDates={"digitalOn": "2025-02-28"})]),
                     dict(page, rows=[dict(row, releaseDates={"physicalOn": "2025-03-01"})])):
             with self.subTest(bad=bad), self.assertRaises(CLIENT.Refused):

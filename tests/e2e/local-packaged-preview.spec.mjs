@@ -2324,7 +2324,15 @@ test("the private setup saves disabled drafts after two factors and never reveal
         "Indique deux dates dans l’ordre, sur 366 jours maximum.",
       ),
     ).toBeVisible();
+    await expect(
+      combined.getByText(/Exemplaires Radarr considérés/),
+    ).toHaveCount(0);
     await combined.getByLabel("Sorties au").fill("2026-03-08");
+    await expect(
+      combined.getByText(
+        "Exemplaires Radarr considérés : 4 · Dans la période : 1 · Hors période : 1 · Date non renseignée pour ce filtre : 2.",
+      ),
+    ).toBeVisible();
     await expect(
       combined.getByText("Numérique 08/03/2026", { exact: false }),
     ).toBeVisible();
@@ -2334,7 +2342,15 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       combined.getByText("Aucune sortie correspondante dans cette lecture."),
     ).toBeVisible();
+    await expect(
+      combined.getByText(
+        "Exemplaires Radarr considérés : 4 · Dans la période : 0 · Hors période : 1 · Date non renseignée pour ce filtre : 3.",
+      ),
+    ).toBeVisible();
     await combined.getByRole("button", { name: "Effacer la période" }).click();
+    await expect(
+      combined.getByText(/Exemplaires Radarr considérés/),
+    ).toHaveCount(0);
     await expect(
       combined.getByText("2 exemplaires", { exact: true }),
     ).toBeVisible();

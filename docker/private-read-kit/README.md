@@ -507,8 +507,9 @@ python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
 Les types sont `cinema`, `digital` et `physical`. Sans période, les
 films aux dates inconnues restent visibles ; dans une période, seules
 les dates qui correspondent sont affichées. `--summary` conserve le
-nombre total de films correspondants, sans transmettre les dates ni les
-titres. Il s’agit du catalogue existant, pas d’une recherche de films à
+nombre total de films correspondants, ainsi que le nombre de films
+considérés, hors période ou sans date applicable, sans transmettre les
+dates ni les titres. Il s’agit du catalogue existant, pas d’une recherche de films à
 ajouter.
 
 ### Lire les épisodes d’une série Sonarr
