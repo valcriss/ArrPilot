@@ -45,7 +45,7 @@ export function registerLocalPrivateCataloguePageTool(
     "read_local_arr_catalogue_page",
     {
       description:
-        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Pages do not pin a snapshot. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
+        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
       inputSchema: privateCataloguePageInput,
       outputSchema: privateCataloguePageOutput,
       annotations: {

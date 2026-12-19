@@ -507,6 +507,17 @@ Les épisodes à venir ou dont la date ou le fichier est inconnu ne sont
 pas comptés par ce raccourci. Il utilise la lecture affichée sans
 recontacter Sonarr.
 
+### Filtrer le catalogue lu
+
+Le client du kit applique les mêmes filtres de base que le Web :
+`--year 2025`, `--monitoring monitored|unmonitored` et
+`--file-state reported|none|unknown`. Ils se combinent avec le titre ou
+un identifiant exact et s’appliquent avant la pagination. `unknown`
+signifie que la source n’a pas donné l’information, pas qu’un fichier
+manque. Avec ces filtres, `--summary` fournit aussi le total correspondant,
+sans nom de titre ni valeur des filtres. Pour le bilan des deux premières
+lectures, utilise les synthèses non filtrées de la page 1.
+
 ### Consulter les dates de sortie des films Radarr
 
 Avec une source Radarr autorisée, `--release-dates` ajoute les dates
@@ -611,6 +622,9 @@ and `--summary --expect-kind radarr`) and leave consent links on stderr.
 Run `python3 arrpilot-local.py review-first-reads --sonarr sonarr.json
 --radarr radarr.json` to combine both summaries offline. It cannot confirm
 the same installation, Web access or a denied source.
+For a focused catalogue read, `--year`, `--monitoring` and `--file-state`
+can be combined before paging. Unknown file status is not a missing file;
+a filtered summary reports the total without publishing titles or filter values.
 
 For a cross-host transfer, verify the ZIP and image manifest using trusted
 SHA-256 values communicated separately, preflight the local Linux engine,
