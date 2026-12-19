@@ -13,7 +13,7 @@ REPOSITORY = "ghcr.io/valcriss/arrpilot"
 SECRET_TARGETS = {"encryption_key", "session_secret"}
 SERVICE_KEYS = {
     "image", "user", "init", "read_only", "cap_drop", "security_opt", "ports",
-    "volumes", "secrets", "environment", "restart", "stop_grace_period",
+    "volumes", "secrets", "environment", "restart", "stop_grace_period", "command", "entrypoint",
     "healthcheck", "tmpfs", "logging", "mem_limit", "cpus", "networks", "profiles", "pull_policy",
 }
 ENV_KEYS = {
@@ -100,7 +100,8 @@ def declared_secrets(top, attached, env, project, project_name):
     return all(
         isinstance(item, dict) and item.get("source") in SECRET_TARGETS
         and set(item) <= {"source", "target"}
-        and item.get("target", item["source"]) == item["source"] for item in attached
+        and item.get("target", item["source"]) in (item["source"], "/run/secrets/" + item["source"])
+        for item in attached
     ) and {item["source"] for item in attached} == SECRET_TARGETS
 
 
@@ -155,12 +156,13 @@ def review(config, expected_digest, project):
                and env.get("ARRPILOT_BACKUP_PATH") == "/app/backups")
     network = config.get("networks", {})
     valid_network = (isinstance(network, dict) and set(network) <= {"default"}
-                     and all(isinstance(item, dict) and set(item) <= {"name"}
-                             for item in network.values())
+                     and all(isinstance(item, dict) and set(item) <= {"name", "ipam"}
+                             and item.get("ipam", {}) == {} for item in network.values())
                      and service.get("networks", {}) in ({}, {"default": None}, {"default": {}}))
     checks = {
         "knownShape": (set(config) <= {"name", "services", "networks", "secrets"}
                        and set(service) <= SERVICE_KEYS and set(env) <= ENV_KEYS and valid_network
+                       and service.get("command") is None and service.get("entrypoint") is None
                        and service.get("profiles", []) in ([], ["review-only"])
                        and service.get("pull_policy", "missing") in ("missing", "never")),
         "exactImage": service.get("image") == REPOSITORY + "@" + expected_digest,

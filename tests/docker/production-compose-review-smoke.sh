@@ -7,6 +7,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 cp "$here/production-compose.review.yaml" "$scratch/compose.yaml"
 : > "$scratch/empty.env"
+env -i HOME="$scratch" PATH="$PATH" docker compose version
 digest=sha256:1111111111111111111111111111111111111111111111111111111111111111
 render() {
   env -i HOME="$scratch" PATH="$PATH" DOCKER_HOST="unix://$scratch/no-daemon.sock" \

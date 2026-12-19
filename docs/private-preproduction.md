@@ -150,6 +150,8 @@ Pour reproduire la recette CI, exécute
 nom de domaine fictifs et un socket Docker volontairement inexistant.
 Il n’appelle ni `pull`, ni `up`. La recette comprend un cas de refus d’un port
 publié sur toutes les interfaces.
+Le rendu JSON doit conserver explicitement `bind.create_host_path: false`.
+Si une version de Compose omet cette valeur, la revue refuse le rendu.
 
 Le vérificateur indépendant accepte le JSON rendu placé dans le dossier du
 projet candidat et le digest d’index attendu provenant d’une source séparée.

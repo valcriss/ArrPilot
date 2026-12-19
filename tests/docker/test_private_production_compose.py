@@ -59,6 +59,7 @@ class ProductionComposeReviewTests(unittest.TestCase):
             ("ports", [{"target": 8080, "published": "8080"}], "loopback"),
             ("network_mode", "host", "knownShape"), ("privileged", True, "knownShape"),
             ("user", "0:0", "sandbox"), ("build", ".", "knownShape"),
+            ("command", ["unexpected"], "knownShape"), ("entrypoint", [], "knownShape"),
             ("volumes", [{"source": "/var/run/docker.sock"}], "persistence"),
         ):
             with self.subTest(field=field):
@@ -68,6 +69,21 @@ class ProductionComposeReviewTests(unittest.TestCase):
                 self.assertFalse(result["checks"][check])
                 self.assertEqual(result["status"], "needs-review")
                 self.assertNotIn("/var/run/docker.sock", json.dumps(result))
+
+    def test_accepts_only_inert_compose_normalization(self):
+        config = fixture()
+        service = config["services"]["arrpilot"]
+        service.update(command=None, entrypoint=None)
+        config["networks"]["default"]["ipam"] = {}
+        for attached in service["secrets"]:
+            name = attached["source"]
+            attached["target"] = "/run/secrets/" + name
+            config["secrets"][name]["name"] = "arrpilot_" + name
+        self.assertEqual(COMPOSE.review(config, DIGEST, PROJECT)["status"], "shape-checked")
+        config["networks"]["default"]["ipam"] = {"config": [{"subnet": "192.0.2.0/24"}]}
+        self.assertFalse(COMPOSE.review(config, DIGEST, PROJECT)["checks"]["knownShape"])
+        service["secrets"][0]["target"] = "/run/secrets/unexpected"
+        self.assertFalse(COMPOSE.review(config, DIGEST, PROJECT)["checks"]["keyFilesDeclared"])
 
     def test_proxy_and_origin_settings_are_declarations_not_probes(self):
         for key, value in (("ARRPILOT_PUBLIC_URL", "http://arrpilot.example.invalid"),
