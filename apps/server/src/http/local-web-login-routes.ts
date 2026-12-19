@@ -2675,7 +2675,8 @@ export function createLocalWebLoginRoutes(
             stop.signal,
             AbortSignal.timeout(12000),
           ]);
-          const { sonarrSource, radarrSource, window, page } = input.value;
+          const { sonarrSource, radarrSource, window, page, fileState } =
+            input.value;
           const result = await inspectPrivateDraft.inspectMixedAgenda(
             session.userId,
             {
@@ -2688,7 +2689,7 @@ export function createLocalWebLoginRoutes(
                 permission: { signal, stillSignedIn },
               },
             },
-            { window, page },
+            { window, page, fileState },
           );
           if (response.destroyed) return;
           if ((await resolveSession(token))?.userId !== session.userId)

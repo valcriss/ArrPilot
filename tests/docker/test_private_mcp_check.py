@@ -124,6 +124,24 @@ class PrivateMcpCheck(unittest.TestCase):
             "arguments": {"sonarrSource": "sonarr", "radarrSource": "radarr",
                           "window": window, "page": 1}})
 
+    def test_agenda_file_filter_validates_selected_evidence(self):
+        window = {"from": "2024-01-02", "to": "2024-01-09"}
+        episode = {"kind": "episode", "seriesTitle": "Fictif", "episodeTitle": None,
+                   "seasonNumber": 1, "episodeNumber": 2, "day": "2024-01-02",
+                   "airDateUtc": "2024-01-02T20:00:00.000Z", "monitored": True, "hasFile": None}
+        page = {"state": "partial", "sources": {"sonarr": "observed", "radarr": "unavailable"},
+                "page": 1, "nextPage": None, "totalMatches": 1, "rows": [episode]}
+        def read(state):
+            with patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": page}]) as rpc:
+                value = CLIENT.read_agenda(48901, "token", "sonarr", "radarr", window, 1, state)
+                self.assertEqual(rpc.call_args.args[3]["arguments"]["fileState"], state)
+                return value
+        self.assertEqual(read("unknown")["rows"], [episode])
+        for state in ("reported", "none"):
+            with self.assertRaises(CLIENT.Refused):
+                read(state)
+
     def test_agenda_keeps_unavailable_and_empty_distinct_and_rejects_bad_rows(self):
         window = {"from": "2024-01-02", "to": "2024-01-09"}
         empty = {"state": "observed", "sources": {"sonarr": "observed", "radarr": "observed"},

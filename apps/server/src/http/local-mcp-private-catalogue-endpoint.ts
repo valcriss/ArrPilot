@@ -196,7 +196,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_agenda",
           {
             description:
-              "Read a fresh page of the local agenda from one explicitly selected Sonarr and one explicitly selected Radarr source over at most 31 inclusive UTC days. Only independently approved sources are queried. Dates without a known time remain calendar days. Reports partial data separately from an empty agenda. Read-only; no snapshot is retained.",
+              "Read a fresh page of the local agenda from one explicitly selected Sonarr and one explicitly selected Radarr source over at most 31 inclusive UTC days. Only independently approved sources are queried. Dates without a known time remain calendar days. Optional fileState filters reported, none or unknown file evidence before paging. Reports partial data separately from an empty agenda. Read-only; no snapshot is retained.",
             inputSchema: privateMixedAgendaRequest,
             outputSchema: privateMixedAgendaOutput,
             annotations: {
