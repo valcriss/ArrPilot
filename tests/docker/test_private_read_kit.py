@@ -59,6 +59,52 @@ class PrivateReadKit(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(kit.read(entry)).hexdigest(), digest)
             self.assertNotIn(b"UNRELATED_SECRET", first.read_bytes())
 
+    def test_review_first_reads_works_from_extracted_kit_without_docker(self):
+        self.assertEqual(self.package("kit.zip").returncode, 0)
+        self.assertEqual(self.extract("kit.zip", "received").returncode, 0)
+        sonarr = self.work / "private-sonarr.json"
+        radarr = self.work / "private-radarr.json"
+        def summary(kind, rows=0, more=False):
+            return {"mode": "catalogue", "state": "observed", "page": 1,
+                    "rowCount": rows, "hasNextPage": more, "sourceKind": kind}
+
+        sonarr.write_text(json.dumps(summary("sonarr", 20, True)))
+        good_radarr = summary("radarr")
+        radarr.write_text(json.dumps(good_radarr))
+        def review():
+            return subprocess.run(
+                [sys.executable, str(self.work / "received/arrpilot-local.py"),
+                 "review-first-reads", "--sonarr", str(sonarr), "--radarr", str(radarr)],
+                cwd=self.work, env={"PATH": ""}, capture_output=True, timeout=5,
+            )
+        valid = review()
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        report = json.loads(valid.stdout)
+        self.assertEqual(report, {
+            "schemaVersion": 1, "mode": "first-read-review",
+            "evidence": "supplied-summaries-only",
+            "sources": {"sonarr": {"state": "observed", "rowCount": 20, "hasNextPage": True},
+                        "radarr": {"state": "observed", "rowCount": 0, "hasNextPage": False}},
+            "notChecked": ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
+        })
+        for raw in (
+            json.dumps(summary("sonarr")), json.dumps(dict(good_radarr, page=2)),
+            json.dumps(dict(good_radarr, rowCount=True)), json.dumps(dict(good_radarr, page=True)),
+            json.dumps(dict(good_radarr, hasNextPage=True)),
+            json.dumps(dict(good_radarr, state="unavailable")),
+            json.dumps(dict(good_radarr, authorizationUrl="never-show-this")),
+            json.dumps(dict(good_radarr, mode="agenda")),
+            json.dumps(good_radarr)[:-1] + ', "mode":"catalogue"}',
+            "never-show-this", "x" * 1025,
+        ):
+            with self.subTest(raw=raw[:90]):
+                radarr.write_text(raw)
+                bad = review()
+                self.assertEqual(bad.returncode, 2)
+                self.assertEqual(bad.stdout, b"")
+                self.assertNotIn(b"never-show-this", bad.stderr)
+                self.assertNotIn(b"private-radarr", bad.stderr)
+
     def test_refuses_missing_revision_and_does_not_replace_files(self):
         bad = self.package("bad.zip", "not-a-revision")
         self.assertNotEqual(bad.returncode, 0)
