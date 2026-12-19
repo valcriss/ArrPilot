@@ -14,7 +14,9 @@ runtime=(--network none --read-only --cap-drop ALL --security-opt no-new-privile
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --init --stop-timeout 60
   --log-opt max-size=10m --log-opt max-file=5)
 env=(--env "ARRPILOT_DATABASE_FILE=$db" --env ARRPILOT_PORT=3451)
+fixture_tls=""
 cleanup() {
+  if [[ -n "$fixture_tls" ]]; then rm -rf -- "$fixture_tls"; fi
   docker rm -f "$name" "$empty" >/dev/null 2>&1 || true
   docker volume rm "$volume" >/dev/null 2>&1 || true
 }
@@ -129,8 +131,10 @@ stop
 # Separate networkless processes exercise the real private bootstrap and TOTP
 # flows. Only the test harness serves the login route.
 admin() {
+  local phase=$1
+  shift
   docker run --rm -i "${runtime[@]}" "${mount[@]}" "${env[@]}" \
-    --env "ARRPILOT_SMOKE_ADMIN_PHASE=$1" --workdir /app/apps/server --entrypoint node \
+    --env "ARRPILOT_SMOKE_ADMIN_PHASE=$phase" "$@" --workdir /app/apps/server --entrypoint node \
     "$image" --input-type=module < "$here/admin-journey.mjs"
 }
 admin bootstrap
@@ -143,5 +147,13 @@ docker start "$name" >/dev/null
 docker exec -i --env ARRPILOT_SMOKE_EXPECT_ADMIN=1 --workdir /app/apps/server \
   "$name" node --input-type=module < "$here/probe.mjs"
 stop
-admin login
+fixture_tls=$(mktemp -d)
+openssl req -new -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -days 1 -subj /CN=arrpilot.sqlite-rehearsal.test \
+  -addext subjectAltName=DNS:arrpilot.sqlite-rehearsal.test \
+  -keyout "$fixture_tls/key.pem" -out "$fixture_tls/cert.pem" 2>/dev/null
+ARRPILOT_SMOKE_TLS_KEY="$(base64 -w0 "$fixture_tls/key.pem")" \
+ARRPILOT_SMOKE_TLS_CERT="$(base64 -w0 "$fixture_tls/cert.pem")" \
+  admin login --env ARRPILOT_SMOKE_TLS_KEY --env ARRPILOT_SMOKE_TLS_CERT
+echo "SQLite-backed browser session through a networkless TLS fixture verified."
 echo "Local image lifecycle and isolated first-admin journey verified."

@@ -1,3 +1,4 @@
+import { demoLibraryPath, type DemoLibraryResult } from "@arrpilot/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { createPrivateWebLogin } from "../application/private-web-login.js";
@@ -10,6 +11,8 @@ export type ProxyBrowserSession = Readonly<{
     "beginBrowser" | "completeBrowser" | "cancelBrowser"
   >;
   resolveSession: (token: string) => Promise<{ userId: string } | null>;
+  /** Private rehearsal only; the reader determines fresh scope for the verified actor. */
+  readLibrary?: (actor: string) => Promise<DemoLibraryResult | null>;
 }>;
 
 const passwordInput = z.strictObject({
@@ -25,7 +28,7 @@ const privateReply = (reply: FastifyReply) =>
 export function registerProxyBrowserSession(
   app: FastifyInstance,
   options: Parameters<typeof createTrustedProxyWebAuthOriginPolicy>[0],
-  { login, resolveSession }: ProxyBrowserSession,
+  { login, resolveSession, readLibrary }: ProxyBrowserSession,
 ) {
   const admitsMutation = createTrustedProxyWebAuthOriginPolicy(options);
   const clients = new WeakMap<FastifyRequest, string>();
@@ -87,11 +90,22 @@ export function registerProxyBrowserSession(
       .code(204)
       .send();
   });
-  app.get("/api/v1/session", async (request, reply) => {
+  const authenticate = (request: FastifyRequest) => {
     const token = cookies.read("session", request.raw.rawHeaders);
-    const session = token === null ? null : await resolveSession(token);
+    return token === null ? null : resolveSession(token);
+  };
+  app.get("/api/v1/session", async (request, reply) => {
+    const session = await authenticate(request);
     return privateReply(reply)
       .code(session === null ? 401 : 204)
       .send();
   });
+  if (readLibrary)
+    app.get(demoLibraryPath, async (request, reply) => {
+      privateReply(reply).header("Vary", "Cookie");
+      const session = await authenticate(request);
+      if (session === null) return reply.code(401).send();
+      const library = await readLibrary(session.userId);
+      return library === null ? reply.code(404).send() : reply.send(library);
+    });
 }

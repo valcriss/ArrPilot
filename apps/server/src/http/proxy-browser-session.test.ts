@@ -1,3 +1,4 @@
+import { demoLibraryPath } from "@arrpilot/core";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -58,6 +59,9 @@ test(
     const login = createPrivateWebLogin(factors, () => null);
     const resolveSession = vi.fn(async (token: string) =>
       token === fixtureSession ? { userId: "synthetic-account" } : null,
+    );
+    const readLibrary = vi.fn(async (actor: string) =>
+      actor === "synthetic-account" ? { sources: [] } : null,
     );
     let app: ReturnType<typeof buildApp> | undefined;
     let backend: AddressInfo | undefined;
@@ -139,7 +143,7 @@ test(
       const origin = "https://" + hostname + ":" + port;
       app = buildApp({
         trustedProxyTransport: { origin, proxyAddresses: ["127.0.0.1"] },
-        proxyBrowserSession: { login, resolveSession },
+        proxyBrowserSession: { login, resolveSession, readLibrary },
       });
       await app.listen({ host: "127.0.0.1", port: 0 });
       backend = app.server.address() as AddressInfo;
@@ -176,7 +180,7 @@ test(
               servername: hostname,
               ca: cert,
               method: body === undefined ? "GET" : "POST",
-              path: "/api/v1/session" + path,
+              path: path === demoLibraryPath ? path : "/api/v1/session" + path,
               headers,
             },
             (res) => {
@@ -203,6 +207,7 @@ test(
         password: "A fictitious passphrase",
       };
       expect((await send("")).status).toBe(401);
+      expect((await send(demoLibraryPath)).status).toBe(401);
       expect(
         (
           await send(
@@ -222,6 +227,10 @@ test(
       );
       const pending = begun.cookies[0]!.split(";")[0]!;
       expect((await send("", undefined, pending)).status).toBe(401);
+      expect((await send(demoLibraryPath, undefined, pending)).status).toBe(
+        401,
+      );
+      expect(readLibrary).not.toHaveBeenCalled();
       expect((await send("/totp", { code: "111111" }, pending)).status).toBe(
         401,
       );
@@ -237,6 +246,10 @@ test(
       const session = signedIn.cookies[1]!.split(";")[0]!;
       expect((await send("", undefined, session)).status).toBe(204);
       expect(resolveSession).toHaveBeenCalledExactlyOnceWith(fixtureSession);
+      expect((await send(demoLibraryPath, undefined, session)).status).toBe(
+        200,
+      );
+      expect(readLibrary).toHaveBeenCalledExactlyOnceWith("synthetic-account");
       expect((await send("/totp", { code: "123456" }, pending)).status).toBe(
         401,
       );
