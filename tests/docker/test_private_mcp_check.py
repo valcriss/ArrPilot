@@ -181,6 +181,23 @@ class PrivateMcpCheck(unittest.TestCase):
                     CLIENT.read_episodes(48900, "token", "draft", 401, 0, 1)
                 self.assertEqual(rpc.call_count, 3)
 
+    def test_season_status_is_not_derived_from_current_page(self):
+        specials = {"seasonNumber": 0, "total": 1, "reported": 0, "noFileAired": 0,
+                    "noFileFuture": 0, "noFileDateUnknown": 0, "unknown": 1}
+        season = {"seasonNumber": 1, "total": 26, "reported": 20, "noFileAired": 3,
+                  "noFileFuture": 1, "noFileDateUnknown": 1, "unknown": 1}
+        result = {"seasons": [0, 1], "seasonCoverage": [specials, dict(season, path="/private")],
+                  "page": 2, "rows": [], "totalMatches": 26}
+        self.assertEqual(CLIENT.validated_season_status(result, 1), [season])
+        self.assertEqual(CLIENT.validated_season_status(dict(result, totalMatches=0), 2), [])
+        self.assertEqual(CLIENT.validated_season_status(dict(result, totalMatches=27), None),
+                         [specials, season])
+        for bad in (dict(result, totalMatches=25), dict(result, seasons=[1, 0]),
+                    dict(result, seasonCoverage=[specials, dict(season, reported=True)]),
+                    dict(result, seasonCoverage=[specials, dict(season, seasonNumber=0)])):
+            with self.subTest(bad=bad), self.assertRaises(CLIENT.Refused):
+                CLIENT.validated_season_status(bad, 1)
+
     def test_empty_catalogue_still_verifies_expected_source_kind(self):
         for kind, expected, accepted in (
             ("radarr", "radarr", True),

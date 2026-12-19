@@ -580,7 +580,14 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       const specialSummary = await bundledClient(
         sonarr,
         { kind: "approve", sources: [sonarr] },
-        ["--episodes-tvdb", "401", "--season", "0", "--summary"],
+        [
+          "--episodes-tvdb",
+          "401",
+          "--season",
+          "0",
+          "--season-status",
+          "--summary",
+        ],
       );
       assert.deepEqual(specialSummary, {
         mode: "episodes",
@@ -589,6 +596,17 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         rowCount: 1,
         hasNextPage: false,
         sourceKind: "sonarr",
+        seasonStatus: [
+          {
+            seasonNumber: 0,
+            total: 1,
+            reported: 0,
+            noFileAired: 0,
+            noFileFuture: 0,
+            noFileDateUnknown: 0,
+            unknown: 1,
+          },
+        ],
       });
       const finalRadarrReads = r.countReads().received;
       assert.ok(finalRadarrReads > initialRadarrReads);
