@@ -44,12 +44,14 @@ function parseOrigin(
   return url;
 }
 
-function readMutationHeaders(
+function readEnvelopeHeaders(
   origin: URL,
   { method, rawHeaders }: RequestEnvelope,
   proxied: boolean,
+  browserMutation = true,
 ): { clientIp: string | null } | null {
-  if (method !== "POST" || rawHeaders.length % 2 !== 0) return null;
+  if ((browserMutation && method !== "POST") || rawHeaders.length % 2 !== 0)
+    return null;
   let hasHost = false;
   let hasOrigin = false;
   let hasFetchSite = false;
@@ -61,10 +63,10 @@ function readMutationHeaders(
     if (field === "host") {
       if (hasHost || value.toLowerCase() !== origin.host) return null;
       hasHost = true;
-    } else if (field === "origin") {
+    } else if (browserMutation && field === "origin") {
       if (hasOrigin || value !== origin.origin) return null;
       hasOrigin = true;
-    } else if (field === "sec-fetch-site") {
+    } else if (browserMutation && field === "sec-fetch-site") {
       if (hasFetchSite || value !== "same-origin") return null;
       hasFetchSite = true;
     } else if (proxied && field === "x-forwarded-proto") {
@@ -83,7 +85,11 @@ function readMutationHeaders(
       return null;
     }
   }
-  if (!hasHost || !hasOrigin || (proxied && (!hasHttps || clientIp === null))) {
+  if (
+    !hasHost ||
+    (browserMutation && !hasOrigin) ||
+    (proxied && (!hasHttps || clientIp === null))
+  ) {
     return null;
   }
   return { clientIp };
@@ -122,8 +128,24 @@ export function createWebAuthOriginPolicy(
         return false;
       }
     } else if (socket.encrypted !== true) return false;
-    return readMutationHeaders(url, request, false) !== null;
+    return readEnvelopeHeaders(url, request, false) !== null;
   };
+}
+
+/**
+ * Transport admission for an explicitly configured HTTP backend behind one
+ * HTTPS edge. This checks only the edge envelope, not session or auth origin.
+ * Do not enable it on an unisolated backend or treat it as user authentication.
+ */
+export function createTrustedProxyTransportPolicy(
+  options: Readonly<{ origin: string; proxyAddresses: readonly string[] }>,
+): (request: RequestEnvelope) => boolean {
+  const origin = parseOrigin(options.origin, false);
+  const trustsPeer = createTrustedProxyPeers(options.proxyAddresses);
+  return (request) =>
+    request.socket.encrypted !== true &&
+    trustsPeer(request.socket.remoteAddress) &&
+    readEnvelopeHeaders(origin, request, true, false) !== null;
 }
 
 /** A single HTTPS edge on explicitly listed peers. The edge must strip
@@ -139,6 +161,6 @@ export function createTrustedProxyWebAuthOriginPolicy(
   const trustsPeer = createTrustedProxyPeers(options.proxyAddresses);
   return (request) => {
     if (!trustsPeer(request.socket.remoteAddress)) return null;
-    return readMutationHeaders(origin, request, true)?.clientIp ?? null;
+    return readEnvelopeHeaders(origin, request, true)?.clientIp ?? null;
   };
 }
