@@ -102,6 +102,26 @@ class PrivateReadKit(unittest.TestCase):
             "architecture": "amd64", "volume": "recognized", "container": "running",
             "next": "use-active-session",
         }))
+        hidden = self.work / "private-hidden.json"
+        receipt = {"schemaVersion": 1, "mode": "hidden-source-check", "state": "not-visible"}
+        hidden.write_text(json.dumps(receipt))
+        with_hidden = review("--hidden-source", hidden.name)
+        self.assertEqual(with_hidden.returncode, 0, with_hidden.stderr)
+        self.assertEqual(json.loads(with_hidden.stdout), dict(
+            report, hiddenSource={"state": "not-visible", "cause": "not-confirmed"},
+            notChecked=["same-installation", "web", "docker-desktop", "external-clients", "hidden-source-cause"],
+        ))
+        for raw in ("", "x" * 513, '{"schemaVersion":1,' + json.dumps(receipt)[1:],
+                    json.dumps(dict(receipt, schemaVersion=True)),
+                    json.dumps(dict(receipt, state="unavailable")),
+                    json.dumps(dict(receipt, id="never-show-this"))):
+            hidden.write_text(raw)
+            refused = review("--hidden-source", hidden.name)
+            self.assertEqual(refused.returncode, 2)
+            self.assertEqual(refused.stdout, b"")
+            self.assertNotIn(b"never-show-this", refused.stderr)
+            self.assertNotIn(b"private-hidden", refused.stderr)
+
         for invalid_status in (
             dict(status, endpoint="never-show-this"), dict(status, schemaVersion=True),
             dict(status, volume="missing"), dict(status, files={**status["files"], "ca": "never-show-this"}),

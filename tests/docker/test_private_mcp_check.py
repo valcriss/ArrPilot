@@ -1,7 +1,9 @@
+import contextlib
 import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 from time import monotonic
 import unittest
 from unittest.mock import patch
@@ -14,6 +16,46 @@ SPEC.loader.exec_module(CLIENT)
 
 
 class PrivateMcpCheck(unittest.TestCase):
+    def test_hidden_source_summary_requires_exact_mask_and_cannot_print_rows(self):
+        args = ["arrpilot-mcp-check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp",
+                "--source", "arr-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]
+        masked = {"isError": True, "content": [{"type": "text", "text": "Source not visible."}]}
+        visible = {"structuredContent": {"state": "observed", "page": 1, "nextPage": None,
+                   "rows": [{"title": "never-share", "year": 2024, "monitored": True, "files": "unknown"}]}}
+        receipt = {"schemaVersion": 1, "mode": "hidden-source-check", "state": "not-visible"}
+        for label, reply, flags, expected in (
+            ("exact", masked, ["--check-hidden-source"], receipt),
+            ("legacy", masked, [], None),
+            ("unexpected text", {"isError": True, "content": [{"type": "text", "text": "never-share"}]},
+             ["--check-hidden-source"], None),
+            ("wrong boolean", dict(masked, isError=1), ["--check-hidden-source"], None),
+            ("unexpected payload", dict(masked, structuredContent={"title": "never-share"}),
+             ["--check-hidden-source"], None),
+            ("wrong response id", {"jsonrpc": "2.0", "id": 3, "result": masked},
+             ["--check-hidden-source"], None),
+            ("unavailable", {"structuredContent": {"state": "unavailable"}},
+             ["--check-hidden-source"], None),
+            ("unexpectedly visible", visible, ["--check-hidden-source"], None),
+            ("transport failure", OSError("never-share"), ["--check-hidden-source"], None),
+            ("incompatible options", masked, ["--check-hidden-source", "--summary"], None),
+        ):
+            with self.subTest(label=label), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                response = reply if isinstance(reply, OSError) else (
+                    "application/json", json.dumps(reply if "jsonrpc" in reply else {
+                        "jsonrpc": "2.0", "id": 2, "result": reply,
+                    }).encode())
+                with patch.object(sys, "argv", args + flags), \
+                        patch.object(CLIENT, "authorize", return_value=("private", "private")) as auth, \
+                        patch.object(CLIENT, "exchange", return_value="never-share"), \
+                        patch.object(CLIENT, "initialize"), patch.object(CLIENT, "post", side_effect=[response]):
+                    self.assertEqual(CLIENT.main(), 2)
+                    if label == "incompatible options":
+                        auth.assert_not_called()
+                self.assertEqual(json.loads(out.getvalue()) if out.getvalue() else None, expected)
+                self.assertNotIn("never-share", out.getvalue() + err.getvalue())
+
     def test_only_exact_loopback_endpoint_is_accepted(self):
         for endpoint in ("http://localhost:48900/mcp", "http://127.0.0.1:48900/mcp?x=1",
                          "http://other@127.0.0.1:48900/mcp", "http://127.0.0.1:65536/mcp",
