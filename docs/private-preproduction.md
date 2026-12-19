@@ -263,6 +263,8 @@ rejoue ce scénario avec les images locales, sans les publier. Elle fait
 migrer un volume jetable avec l’image d’initialisation, monte la base
 initiale en lecture seule et ne modifie qu’une copie temporaire. L’image
 d’exécution fournit les modules et SQLite natif ; seuls les fichiers de
-test et les certificats jetables sont fournis de l’extérieur. Le conteneur
+test, le SDK client verrouillé à part et les certificats jetables sont
+fournis de l’extérieur. Utiliser la version de pnpm indiquée par le dépôt
+pour préparer le client de test sur l’hôte. Le conteneur
 n’a pas de réseau ni de port publié. La CI appelle cette recette dans les
 smokes Docker AMD64 et ARM64. Elle ne constitue pas un essai Docker Desktop.

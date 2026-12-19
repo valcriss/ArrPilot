@@ -6,17 +6,24 @@ initializer=${2:?Pass the locally built local-init image}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
 test_dir=$root/apps/server/test
-staged=$(mktemp -d)
+scratch=$(mktemp -d)
+staged=$scratch/test
 volume="arrpilot-oauth-smoke-$(date +%s)-$$"
 cleanup() {
-  rm -rf -- "$staged"
+  rm -rf -- "$scratch"
   docker volume rm "$volume" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-# Mount only test sources. Resolve app modules and native dependencies from the
-# final image; neither the OpenSSL executable nor dev dependencies is injected.
-chmod 0755 "$staged"
+# Mount the test sources and dedicated, pinned client SDK only. The server and
+# its native SQLite dependencies resolve from the unmodified final image.
+mkdir -m 0755 "$staged"
+cp "$here/oauth-test-client/"{package.json,pnpm-lock.yaml} "$staged/"
+expected_pnpm=$(cd "$root" && node -p "require('./package.json').packageManager.split('@')[1]")
+test "$(pnpm --version)" = "$expected_pnpm"
+pnpm --dir "$staged" install --prod --frozen-lockfile --ignore-scripts \
+  --store-dir "$scratch/store" --config.package-import-method=copy \
+  --config.node-linker=isolated --config.enable-global-virtual-store=false
 for fixture in local-private-oauth-sdk.test proxied-mcp-fixture fixture-tls-material \
   arr-https-draft-fixture arr-tls-fixture local-mcp-oauth-fixture-protocol \
   local-preview-fixture bootstrap-fixture; do
