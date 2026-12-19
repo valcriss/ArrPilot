@@ -589,3 +589,11 @@ index digest. It reconstructs a new local OCI layout containing the two
 runtime manifests, configurations and layers. Shared layers are stored once.
 The command neither loads images into Docker nor contacts a registry. It does
 not include the initializer images or prove a production launch.
+
+The separate production Compose review fixture is not part of this kit.
+`bash tests/docker/production-compose-review-smoke.sh` renders only fictional
+settings using `docker compose config`, with no reachable daemon. It checks
+a loopback host port, immutable image reference, mounts, declared secret
+files, and rejection of a public wildcard bind. It is not a production
+Compose file or proof of readiness, and it does not cover shared proxy
+networks.

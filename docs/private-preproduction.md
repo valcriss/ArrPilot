@@ -137,3 +137,25 @@ deux images runtime. Une couche identique n’est stockée qu’une fois. Elle n
 recopie pas les initialiseurs, ne charge pas les images et ne communique avec
 aucun registre. Le résultat ne valide pas à lui seul un démarrage depuis le
 layout ni une release.
+
+## Contrôler le futur Compose de production sans le démarrer
+
+Cette revue couvre uniquement le cas d’un proxy sur l’hôte. Elle ne modifie pas
+le Compose d’essai privé à la racine. Le moteur actuel écoute sur la boucle
+locale du conteneur ; ce contrôle n’autorise donc pas de mise en service.
+
+Pour reproduire la recette CI, exécute
+`bash tests/docker/production-compose-review-smoke.sh`. Le script utilise
+`docker compose config` dans un répertoire temporaire, avec une image et un
+nom de domaine fictifs et un socket Docker volontairement inexistant.
+Il n’appelle ni `pull`, ni `up`. La recette comprend un cas de refus d’un port
+publié sur toutes les interfaces.
+
+Le vérificateur indépendant accepte le JSON rendu placé dans le dossier du
+projet candidat et le digest d’index attendu provenant d’une source séparée.
+Il vérifie la forme du service, les chemins `data`, `backups` et les déclarations
+des secrets. Il ne faut pas afficher ni publier le JSON rendu d’une configuration
+réelle : celui-ci peut contenir des valeurs sensibles. Le vérificateur n’ouvre
+aucun fichier de secret et ne vérifie ni les droits, ni TLS, ni le proxy, ni la
+capacité de l’image à démarrer. Les réseaux proxy partagés, dont Traefik, ne sont
+pas couverts par cette recette.

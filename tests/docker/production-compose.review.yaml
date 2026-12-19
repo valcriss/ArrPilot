@@ -1,0 +1,48 @@
+# TEST FIXTURE ONLY. A fictional image digest and disabled-by-default profile.
+# Render this with compose config; do not start it.
+name: arrpilot-production-review
+services:
+  arrpilot:
+    image: "ghcr.io/valcriss/arrpilot@${REVIEW_INDEX_DIGEST:?Set the fictional review digest}"
+    profiles: [review-only]
+    pull_policy: never
+    restart: "no"
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - target: 8080
+        published: "8080"
+        host_ip: "${REVIEW_HOST_IP:-127.0.0.1}"
+        protocol: tcp
+    environment:
+      NODE_ENV: production
+      ARRPILOT_PUBLIC_URL: https://arrpilot.example.invalid
+      ARRPILOT_TRUST_PROXY: 192.0.2.10/32
+      ARRPILOT_BIND_ADDRESS: 0.0.0.0
+      ARRPILOT_PORT: "8080"
+      ARRPILOT_DATA_PATH: /app/data
+      ARRPILOT_BACKUP_PATH: /app/backups
+      ARRPILOT_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      ARRPILOT_SESSION_SECRET_FILE: /run/secrets/session_secret
+    volumes:
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backups
+        target: /app/backups
+        bind:
+          create_host_path: false
+    secrets:
+      - encryption_key
+      - session_secret
+secrets:
+  encryption_key:
+    file: ./secrets/encryption_key
+  session_secret:
+    file: ./secrets/session_secret
