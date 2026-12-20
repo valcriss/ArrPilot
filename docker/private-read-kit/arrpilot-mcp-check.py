@@ -230,6 +230,12 @@ def read_page(port, token, source, page, title=None, expected_kind=None,
         raise Refused("Source indisponible. Vérifie son accès dans ArrPilot.")
     if not isinstance(result, dict) or result.get("state") != "observed":
         raise Refused("Réponse du catalogue non reconnue.")
+    return validated_catalogue_page(result, page, expected_kind, release_dates,
+                                    release_window, filters, file_counts)
+
+
+def validated_catalogue_page(result, page, expected_kind, release_dates=False,
+                             release_window=None, filters=None, file_counts=False):
     if expected_kind is not None and result.get("kind") != expected_kind:
         raise Refused("Type de source inattendu : vérifie que tu as sélectionné le bon brouillon.")
     rows = result.get("rows")
@@ -297,6 +303,49 @@ def read_page(port, token, source, page, title=None, expected_kind=None,
                 raise Refused("Bilan de couverture des sorties Radarr non reconnu.")
             answer["releaseCoverage"] = {key: coverage[key] for key in fields}
     return answer
+
+
+def read_mixed_catalogue(port, token, sonarr, radarr, series_page, films_page,
+                         title=None, filters=None, summary=False):
+    initialize(port, token)
+    result = rpc(port, token, "tools/call", {
+        "name": "read_local_arr_mixed_catalogue",
+        "arguments": {
+            "sonarrSource": sonarr, "radarrSource": radarr,
+            "seriesPage": series_page, "filmsPage": films_page,
+            **({"title": title} if title is not None else {}), **(filters or {}),
+        },
+    }, message_id=2).get("structuredContent")
+    invalid = Refused("Réponse de la recherche commune non reconnue.")
+    if not isinstance(result, dict) or set(result) != {"state", "series", "films"}:
+        raise invalid
+    groups = {}
+    observed = 0
+    for name, kind, page in (("series", "sonarr", series_page), ("films", "radarr", films_page)):
+        group = result[name]
+        if not isinstance(group, dict):
+            raise invalid
+        if group.get("state") == "unavailable":
+            if set(group) - {"state", "reason"} or (
+                    "reason" in group and group["reason"] != "catalogue-too-large"):
+                raise invalid
+            groups[name] = dict(group)
+            continue
+        if (group.get("state") != "observed"
+                or set(group) != {"state", "kind", "page", "rows", "nextPage", "totalMatches", "fileCounts"}
+                or not isinstance(group["rows"], list)
+                or any(not isinstance(row, dict) or set(row) != {"title", "year", "monitored", "files"}
+                       for row in group["rows"])):
+            raise invalid
+        safe = validated_catalogue_page(group, page, kind, filters=filters, file_counts=True)
+        if summary:
+            safe.pop("rows")
+        groups[name] = {"state": "observed", "kind": kind, **safe}
+        observed += 1
+    state = ("unavailable", "partial", "observed")[observed]
+    if result["state"] != state:
+        raise invalid
+    return {"state": state, **groups}
 
 
 def movie_release_window(start, end, kind):
@@ -553,6 +602,9 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--source")
     mode.add_argument("--agenda", action="store_true")
+    mode.add_argument("--mixed-catalogue", action="store_true")
+    parser.add_argument("--series-page", type=int)
+    parser.add_argument("--films-page", type=int)
     parser.add_argument("--sonarr-source")
     parser.add_argument("--radarr-source")
     parser.add_argument("--from", dest="start")
@@ -591,6 +643,16 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
+        if not args.mixed_catalogue and (args.series_page is not None or args.films_page is not None):
+            raise Refused("--series-page et --films-page sont réservés à --mixed-catalogue.")
+        title = None if args.title is None else args.title.strip()
+        if title is not None and not 1 <= len(title) <= 100:
+            raise Refused("Indique un titre ou un identifiant de 1 à 100 caractères.")
+        if args.mixed_catalogue and (
+                args.page != 1 or episodes or args.release_dates or args.file_counts
+                or args.check_hidden_source or args.expect_kind is not None
+                or args.start is not None or args.end is not None):
+            raise Refused("Pour --mixed-catalogue, utilise les filtres communs et les pages séparées.")
         if (args.event_kind is not None or args.period is not None) and not args.agenda:
             raise Refused("--event-kind et --period sont réservés à --agenda.")
         if args.check_hidden_source and (
@@ -626,32 +688,38 @@ def main():
                     or int(args.episodes_tvdb) > 2147483647
                     or (args.season is not None and not 0 <= args.season <= 2147483647)):
                 raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
-        if args.agenda:
+        if args.agenda or args.mixed_catalogue:
             if args.expect_kind is not None:
                 raise Refused("--expect-kind est réservé à la lecture d’un catalogue.")
             if (not all(value and re.fullmatch(SOURCE_PATTERN, value)
                         for value in (args.sonarr_source, args.radarr_source))
                     or args.sonarr_source == args.radarr_source):
                 raise Refused("Indique deux brouillons exacts et distincts, Sonarr et Radarr.")
-            if args.title is not None or not 1 <= args.page <= AGENDA_MAX_PAGE:
-                raise Refused("Page de l’agenda invalide ou filtre titre réservé au catalogue.")
-            window = requested_agenda_window(args.start, args.end, args.period)
+            if args.agenda:
+                if args.title is not None or not 1 <= args.page <= AGENDA_MAX_PAGE:
+                    raise Refused("Page de l’agenda invalide ou filtre titre réservé au catalogue.")
+                window = requested_agenda_window(args.start, args.end, args.period)
+            else:
+                series_page = 1 if args.series_page is None else args.series_page
+                films_page = 1 if args.films_page is None else args.films_page
+                if not all(1 <= page <= 26 for page in (series_page, films_page)):
+                    raise Refused("Chaque page du catalogue doit être comprise entre 1 et 26.")
         else:
             if (args.sonarr_source is not None or args.radarr_source is not None
                     or (not args.release_dates and (args.start is not None or args.end is not None))):
-                raise Refused("Ces options nécessitent --agenda.")
+                raise Refused("Ces options nécessitent --agenda ou --mixed-catalogue.")
             if not re.fullmatch(SOURCE_PATTERN, args.source):
                 raise Refused("Copie l’identifiant exact du brouillon à lire.")
             max_page = (EPISODE_MAX_ROWS + 19) // 20 if episodes else 26
             if not 1 <= args.page <= max_page:
                 raise Refused(f"La page doit être comprise entre 1 et {max_page}.")
-            title = None if args.title is None else args.title.strip()
-            if title is not None and not 1 <= len(title) <= 100:
-                raise Refused("Indique un titre ou un identifiant de 1 à 100 caractères.")
         verifier = token_urlsafe(32)
         code, redirect = authorize(args.issuer, args.resource, args.callback_port, verifier)
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
-        if args.agenda:
+        if args.mixed_catalogue:
+            result = read_mixed_catalogue(resource_port, token, args.sonarr_source, args.radarr_source,
+                                          series_page, films_page, title, filters, args.summary)
+        elif args.agenda:
             result = read_agenda(resource_port, token, args.sonarr_source, args.radarr_source,
                                  window, args.page, args.file_state, args.event_kind)
         elif episodes:
@@ -664,7 +732,7 @@ def main():
         if args.check_hidden_source:
             raise Refused("Le catalogue est lisible : aucun résumé de non-divulgation produit.")
         print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else "radarr" if args.release_dates else args.expect_kind,
-                                        episodes=episodes) if args.summary else result,
+                                        episodes=episodes) if args.summary and not args.mixed_catalogue else result,
                          indent=2, ensure_ascii=True))
         return 0
     except SourceNotVisible as exc:

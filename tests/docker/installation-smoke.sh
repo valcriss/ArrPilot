@@ -519,6 +519,9 @@ private_docker_web() (
         else
           printf '%s\n' /api/v3/system/status "$endpoint"
         fi
+        # The mixed catalogue itself reads only the source granted to that
+        # token; the immediately following swapped-source request reads neither.
+        printf '%s\n' /api/v3/system/status "$endpoint"
         for ((step=0; step<repeats; step++)); do
           printf '%s\n' /api/v3/system/status "$endpoint"
           if [[ "$endpoint" == /api/v3/series && "$step" == 0 ]]; then
