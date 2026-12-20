@@ -394,9 +394,25 @@ test("the dedicated local resource never registers demo, write, or download tool
         },
       },
     });
+    const callsBeforeFilter = readWorkCatalogue.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        ...works,
+        arguments: {
+          ...works.arguments,
+          resolution: "unknown",
+          fileState: "none",
+        },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readWorkCatalogue).toHaveBeenCalledTimes(callsBeforeFilter);
     const selectedResolution = {
       ...works,
-      arguments: { ...works.arguments, includeResolution: true },
+      arguments: {
+        ...works.arguments,
+        includeResolution: true,
+        resolution: 2160,
+      },
     };
     readWorkCatalogue.mockResolvedValueOnce({
       state: "partial",
@@ -431,6 +447,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     });
     expect(readWorkCatalogue.mock.lastCall?.[1]).toMatchObject({
       includeResolution: true,
+      resolution: 2160,
     });
     readWorkCatalogue.mockResolvedValueOnce({
       ...emptyWorkCatalogue,

@@ -36,8 +36,15 @@ export const privateWorkCatalogueRequest = privateCataloguePageInput
     secondSource: source,
     page: page.default(1),
     includeResolution: z.boolean().optional(),
+    resolution: z.union([resolution, z.literal("unknown")]).optional(),
   })
-  .refine(({ firstSource, secondSource }) => firstSource !== secondSource);
+  .refine(({ firstSource, secondSource }) => firstSource !== secondSource)
+  .refine(
+    ({ resolution, fileState }) =>
+      resolution === undefined ||
+      fileState === undefined ||
+      fileState === "reported",
+  );
 
 export const privateWorkCatalogueOutput = z.strictObject({
   state: z.literal(["observed", "partial", "unavailable"]),
@@ -123,7 +130,8 @@ export function projectObservedWorkCatalogue(
         })
       : entry.library.movies.map((row) => {
           const value =
-            selection.includeResolution &&
+            (selection.includeResolution ||
+              selection.resolution !== undefined) &&
             row.hasFile &&
             "reportedResolution" in row
               ? resolution.safeParse(row.reportedResolution).data
@@ -163,7 +171,14 @@ export function projectObservedWorkCatalogue(
         (selection.monitoring === undefined ||
           copy.monitored === (selection.monitoring === "monitored")) &&
         (selection.fileState === undefined ||
-          copy.files === selection.fileState),
+          copy.files === selection.fileState) &&
+        (selection.resolution === undefined ||
+          (copy.kind === "radarr" &&
+            copy.files === "reported" &&
+            copy.reportedResolution ===
+              (selection.resolution === "unknown"
+                ? null
+                : selection.resolution))),
       selection.page,
       selection.includeResolution,
     ),
