@@ -10,8 +10,9 @@ Desktop Windows/macOS et les démons distants ne sont pas validés.
 ## Périmètre du premier essai
 
 - **Linux Docker Engine AMD64/ARM64** : le scénario CI du kit transféré
-  vérifie les images, utilise le `.env` produit par `ready-private-kit`,
-  puis rejoue `check`, `init`, `token`, `admin`, `totp`, et la lecture
+  vérifie les images et utilise le `.env` produit par `ready-private-kit`
+  ou par `resume-private-kit` dans le dossier réellement repris. Il y
+  rejoue `check`, `init`, `token`, `admin`, `totp`, et la lecture
   Web après approbation des deux sources. Il est exécuté sur un moteur
   isolé initialement vide. Sur les deux architectures, Sonarr et Radarr
   natifs servent des catalogues fictifs : la session de configuration ne
@@ -198,8 +199,10 @@ le dossier est prêt pour les mêmes étapes que lors d’une réception neuve.
 Garde les dossiers de transfert et d’extraction privés ; n’utilise pas
 le même moteur Docker pour un autre import pendant l’opération. Les
 empreintes vérifient le transfert, pas la provenance d’une image
-inconnue. Après le résultat `private-kit-received`, ouvre le dossier
-extrait pour la suite : les références sont déjà dans `.env`.
+inconnue. Après `private-kit-received` ou `private-kit-resumed`,
+ouvre ce même dossier pour la suite : les références sont déjà dans
+`.env`. N’extrais pas une seconde copie et ne recopie pas ce fichier
+dans un autre dossier.
 
 ## Démarrer sur un volume neuf
 
@@ -208,11 +211,13 @@ Depuis le dossier extrait, vérifie les fichiers **avant** de les éditer :
 ```sh
 sha256sum --strict -c SHA256SUMS
 cat REVISION
-cp -n .env.example .env
 ```
 
-Si tu n’as pas utilisé `ready-private-kit`, indique dans `.env` les
-références exactes des deux images locales, sans secret. Vérifie que le label `org.opencontainers.image.revision` de chacune
+Si tu as préparé les images manuellement et qu’aucun `.env` n’existe,
+crée-le à partir de `.env.example` et indique les références exactes
+des deux images locales, sans secret. Si une commande de réception, de
+reprise ou `ready-private-kit` a déjà créé le fichier, conserve-le.
+Vérifie que le label `org.opencontainers.image.revision` de chacune
 correspond à `REVISION`. Un label n’est pas une signature d’image : utilise
 uniquement une paire d’images provenant d’une source de confiance.
 
@@ -543,8 +548,16 @@ contact avec les sources :
 python3 arrpilot-local.py review-first-reads --sonarr sonarr.json --radarr radarr.json
 ```
 
-Si une seule lecture a produit un résumé valide, fournis seulement
-`--sonarr` ou `--radarr`. La source manquante est notée `not-supplied`,
+Si une seule lecture a produit un résumé valide, exécute seulement la
+commande qui correspond au fichier obtenu :
+
+```sh
+python3 arrpilot-local.py review-first-reads --sonarr sonarr.json
+python3 arrpilot-local.py review-first-reads --radarr radarr.json
+```
+
+N’envoie pas un fichier vide produit par une lecture qui a échoué.
+La source manquante est notée `not-supplied`,
 jamais comptée comme un catalogue vide ou présumée hors ligne. Le champ
 `nextRead` indique la lecture qu’il reste à fournir. Une synthèse présente
 mais invalide est refusée ; la commande n’effectue aucune relance.
