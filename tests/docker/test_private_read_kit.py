@@ -754,6 +754,8 @@ class PrivateReadBuild(unittest.TestCase):
         (self.repo / "docker/build-private-read-kit.py").write_text("committed packager\n")
         dockerfile = self.repo / "Dockerfile"
         dockerfile.write_text("committed\n")
+        (self.repo / "app").mkdir()
+        (self.repo / "app/package.json").write_text("{}")
         for cmd in (["init", "-q"], ["add", "."],
                     ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "snapshot"]):
             subprocess.run(["git", *cmd], cwd=self.repo, check=True, capture_output=True)
@@ -770,6 +772,9 @@ elif args[:2] == ["image", "ls"]:
 elif args[0] == "build":
     root = pathlib.Path(args[-1])
     assert (root / "Dockerfile").read_text().splitlines() == ["committed"]
+    assert root.stat().st_mode & 0o777 == 0o700
+    assert (root / "app").stat().st_mode & 0o777 == 0o755
+    assert (root / "app/package.json").stat().st_mode & 0o777 == 0o644
     assert not (root / ".env").exists() and not (root / ".git").exists()
     assert "--push" not in args
     with open(os.environ["TEST_BUILD_LOG"], "a") as out:
@@ -793,10 +798,10 @@ else:
             "TEST_BUILD_LOG": str(self.log),
         }
 
-    def invoke(self, *options, **overrides):
+    def invoke(self, *options, umask=-1, **overrides):
         return subprocess.run(
             ["bash", str(self.script), *options, "arrpilot-local:smoke", "arrpilot-local:init"],
-            cwd=self.work, env=self.env | overrides, capture_output=True, timeout=10,
+            cwd=self.work, env=self.env | overrides, capture_output=True, timeout=10, umask=umask,
         )
 
     def test_builds_two_roles_from_committed_snapshot_only(self):
@@ -828,7 +833,7 @@ print(json.dumps({"status": "private-kit-exported", "revision": revision}))
 """)
         node.chmod(0o700)
         target = self.work / "private export"
-        result = self.invoke("--export-to", str(target), "--revision", self.env["TEST_REVISION"])
+        result = self.invoke("--export-to", str(target), "--revision", self.env["TEST_REVISION"], umask=0o077)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"status": "private-kit-exported",
                                                     "revision": self.env["TEST_REVISION"]})

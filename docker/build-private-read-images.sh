@@ -52,7 +52,11 @@ engine=$(docker info --format '{{.OSType}}/{{.Architecture}}')
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 # An exact snapshot excludes untracked files, local config and uncommitted changes.
-git --no-replace-objects -C "$root" archive "$revision" | tar -xf - -C "$scratch"
+# Docker COPY preserves input modes. Keep the snapshot readable by the
+# non-root runtime even when the caller uses a private umask for its receipt.
+# The scratch directory itself remains private and only committed files enter.
+git --no-replace-objects -c tar.umask=0022 -C "$root" archive "$revision" |
+  (umask 022; tar -xf - -C "$scratch")
 if [[ -n "$export_to" ]]; then
   for source in docker/test-kit/offline-images.mjs docker/build-private-read-kit.py; do
     [[ -f "$root/$source" && ! -L "$root/$source" && -f "$scratch/$source" && ! -L "$scratch/$source" ]] &&
