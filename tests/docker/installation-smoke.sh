@@ -465,7 +465,10 @@ private_docker_web() (
       done
       [[ "$browser_url" == "$issuer/auth?"* ]]
       printf '%s\n' "$browser_url" >&"$browser_in"
-      IFS= read -r -t 30 -u "$browser_out" marker
+      if ! IFS= read -r -t 30 -u "$browser_out" marker; then
+        echo "The fixture browser did not acknowledge a fresh packaged MCP grant." >&2
+        return 1
+      fi
       [[ "$marker" == authorized ]]
       wait "$packaged_pid" || status=$?
       packaged_pid=""
