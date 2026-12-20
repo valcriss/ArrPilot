@@ -748,8 +748,14 @@ class PrivateReadBuild(unittest.TestCase):
         (self.repo / "docker").mkdir()
         self.script = self.repo / "docker" / "build-private-read-images.sh"
         self.script.write_bytes((ROOT / "docker/build-private-read-images.sh").read_bytes())
+        (self.repo / "docker/test-kit").mkdir()
+        self.exporter = self.repo / "docker/test-kit/offline-images.mjs"
+        self.exporter.write_text("committed exporter\n")
+        (self.repo / "docker/build-private-read-kit.py").write_text("committed packager\n")
         dockerfile = self.repo / "Dockerfile"
         dockerfile.write_text("committed\n")
+        (self.repo / "app").mkdir()
+        (self.repo / "app/package.json").write_text("{}")
         for cmd in (["init", "-q"], ["add", "."],
                     ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "snapshot"]):
             subprocess.run(["git", *cmd], cwd=self.repo, check=True, capture_output=True)
@@ -766,6 +772,9 @@ elif args[:2] == ["image", "ls"]:
 elif args[0] == "build":
     root = pathlib.Path(args[-1])
     assert (root / "Dockerfile").read_text().splitlines() == ["committed"]
+    assert root.stat().st_mode & 0o777 == 0o700
+    assert (root / "app").stat().st_mode & 0o777 == 0o755
+    assert (root / "app/package.json").stat().st_mode & 0o777 == 0o644
     assert not (root / ".env").exists() and not (root / ".git").exists()
     assert "--push" not in args
     with open(os.environ["TEST_BUILD_LOG"], "a") as out:
@@ -789,10 +798,10 @@ else:
             "TEST_BUILD_LOG": str(self.log),
         }
 
-    def invoke(self, **overrides):
+    def invoke(self, *options, umask=-1, **overrides):
         return subprocess.run(
-            ["bash", str(self.script), "arrpilot-local:smoke", "arrpilot-local:init"],
-            cwd=self.work, env=self.env | overrides, capture_output=True, timeout=10,
+            ["bash", str(self.script), *options, "arrpilot-local:smoke", "arrpilot-local:init"],
+            cwd=self.work, env=self.env | overrides, capture_output=True, timeout=10, umask=umask,
         )
 
     def test_builds_two_roles_from_committed_snapshot_only(self):
@@ -807,6 +816,45 @@ else:
             result = self.invoke(**overrides)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertFalse(self.log.exists())
+
+    def test_build_export_keeps_receipt_separate_and_passes_exact_snapshot(self):
+        node = self.work / "node"
+        node.write_text(r"""#!/usr/bin/env python3
+import json, os, pathlib, sys
+tool, mode, destination, platform, server, initializer, revision = sys.argv[1:]
+assert pathlib.Path(tool).read_text() == "committed exporter\n"
+assert mode == "export-private-kit"
+assert server == "arrpilot-local:smoke" and initializer == "arrpilot-local:init"
+assert revision == os.environ["TEST_REVISION"]
+assert platform in ("linux/amd64", "linux/arm64")
+assert pathlib.Path(os.environ["TEST_BUILD_LOG"]).read_text().splitlines() == ["runtime", "local-init"]
+pathlib.Path(destination).mkdir()
+print(json.dumps({"status": "private-kit-exported", "revision": revision}))
+""")
+        node.chmod(0o700)
+        target = self.work / "private export"
+        result = self.invoke("--export-to", str(target), "--revision", self.env["TEST_REVISION"], umask=0o077)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"status": "private-kit-exported",
+                                                    "revision": self.env["TEST_REVISION"]})
+        self.assertIn(b"Built and verified", result.stderr)
+        self.assertTrue(target.is_dir())
+
+    def test_build_export_refuses_wrong_revision_occupied_destination_and_modified_tool(self):
+        target = self.work / "target"
+        revision = self.env["TEST_REVISION"]
+        cases = []
+        cases.append(self.invoke("--export-to", str(target), "--revision", "0" * 40))
+        target.mkdir()
+        (target / "untouched").write_text("keep")
+        cases.append(self.invoke("--export-to", str(target), "--revision", revision))
+        self.assertEqual((target / "untouched").read_text(), "keep")
+        self.exporter.write_text("changed")
+        cases.append(self.invoke("--export-to", str(self.work / "other"), "--revision", revision))
+        for result in cases:
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, b"")
+        self.assertFalse(self.log.exists())
 
 class CiNodeMirror(unittest.TestCase):
     def test_only_the_approved_base_reference_changes(self):

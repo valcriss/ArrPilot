@@ -122,14 +122,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Build the private trial pair locally from the committed snapshot
-        env:
-          ARRPILOT_CI_NODE_MIRROR: public-ecr
-        run: bash docker/build-private-read-images.sh arrpilot-local:smoke arrpilot-local:init
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Build and export the private trial pair on the ephemeral runner
+        env:
+          ARRPILOT_CI_NODE_MIRROR: public-ecr
+        run: |
+          (set -C; umask 077; bash docker/build-private-read-images.sh \
+            --export-to "$RUNNER_TEMP/arrpilot-native-producer" \
+            --revision "$(git rev-parse --verify HEAD)" arrpilot-local:smoke arrpilot-local:init \
+            > "$RUNNER_TEMP/arrpilot-native-producer.json")
       - name: Install pinned pnpm for the isolated OAuth client
         run: npm install --global "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
       - name: Check first run, boot, shutdown and private setup
@@ -139,6 +143,7 @@ jobs:
       - name: Verify offline delivery and private read on a fresh Docker Engine
         env:
           ARRPILOT_PINNED_NATIVE_ROOT: ${{ runner.temp }}/arrpilot-native-transfer
+          ARRPILOT_PRIVATE_PRODUCER: ${{ runner.temp }}/arrpilot-native-producer
           ARRPILOT_CANDIDATE_EVIDENCE: ${{ runner.temp }}/arrpilot-private-candidate.json
           ARRPILOT_SAVED_OCI_EVIDENCE: ${{ runner.temp }}/arrpilot-saved-oci.json
         run: bash tests/docker/private-image-transfer-smoke.sh "linux/${{ matrix.arch }}"
