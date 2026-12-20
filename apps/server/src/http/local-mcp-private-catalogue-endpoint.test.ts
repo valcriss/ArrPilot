@@ -406,6 +406,24 @@ test("the dedicated local resource never registers demo, write, or download tool
       }),
     ).not.toHaveProperty("result.structuredContent");
     expect(readWorkCatalogue).toHaveBeenCalledTimes(callsBeforeFilter);
+    const selectedCopies = {
+      ...works,
+      arguments: { ...works.arguments, copies: "multiple-sources" },
+    };
+    expect(await result("tools/call", selectedCopies)).toMatchObject({
+      result: { structuredContent: { state: "partial", totalGroups: 0 } },
+    });
+    expect(readWorkCatalogue.mock.lastCall?.[1]).toMatchObject({
+      copies: "multiple-sources",
+    });
+    const copyCalls = readWorkCatalogue.mock.calls.length;
+    expect(
+      await result("tools/call", {
+        ...works,
+        arguments: { ...works.arguments, copies: "physical-duplicates" },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readWorkCatalogue).toHaveBeenCalledTimes(copyCalls);
     const selectedResolution = {
       ...works,
       arguments: {

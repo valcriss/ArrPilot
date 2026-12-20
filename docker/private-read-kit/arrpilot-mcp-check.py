@@ -385,6 +385,11 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
             or type(result["nextPage"]) not in (int, type(None))
             or not isinstance(rows, list) or len(rows) != max(0, min(20, groups - (page - 1) * 20))):
         raise invalid
+    copy_filter = (filters or {}).get("copies")
+    min_per_group = 2 if copy_filter else 1
+    if copies < min_per_group * groups or (
+            groups and copy_filter == "multiple-sources" and sources != ["observed", "observed"]):
+        raise invalid
     if compare_files:
         observed_at = result["observedAt"]
         if not isinstance(observed_at, list) or len(observed_at) != 2:
@@ -448,8 +453,12 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
                     or include_resolution and copy["reportedResolution"] != (
                         None if selected_resolution == "unknown" else selected_resolution)):
                 raise invalid
+        if ((copy_filter == "multiple" and len(entries) < 2)
+                or (copy_filter == "multiple-sources" and len({copy["sourceSlot"] for copy in entries}) < 2)):
+            raise invalid
         visible_copies += len(entries)
-    if visible_copies + groups - len(rows) > copies or (len(rows) == groups and visible_copies != copies):
+    if (visible_copies + min_per_group * (groups - len(rows)) > copies
+            or (len(rows) == groups and visible_copies != copies)):
         raise invalid
     return {key: value for key, value in result.items() if not summary or key not in ("rows", "observedAt")}
 
@@ -710,6 +719,8 @@ def main():
     mode.add_argument("--agenda", action="store_true")
     mode.add_argument("--mixed-catalogue", action="store_true")
     mode.add_argument("--work-catalogue", action="store_true")
+    parser.add_argument("--copies", choices=("multiple", "multiple-sources"),
+                        help="Limiter la médiathèque aux œuvres avec plusieurs exemplaires ou présentes sur les deux sources.")
     parser.add_argument("--compare-files", action="store_true",
                         help="Afficher la résolution, la taille déclarée et l’heure de lecture par source.")
     parser.add_argument("--resolution", choices=("480", "576", "720", "1080", "2160", "unknown"),
@@ -803,6 +814,10 @@ def main():
                     or int(args.episodes_tvdb) > 2147483647
                     or (args.season is not None and not 0 <= args.season <= 2147483647)):
                 raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
+        if args.copies is not None:
+            if not args.work_catalogue:
+                raise Refused("--copies nécessite --work-catalogue.")
+            filters["copies"] = args.copies
         if args.resolution is not None:
             if not args.work_catalogue or args.file_state not in (None, "reported"):
                 raise Refused("--resolution nécessite --work-catalogue et des fichiers déclarés.")

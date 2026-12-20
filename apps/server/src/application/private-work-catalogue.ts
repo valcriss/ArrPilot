@@ -25,6 +25,7 @@ const kind = z.literal(["sonarr", "radarr"]);
 const fileState = z.literal(["reported", "none", "unknown"]);
 const resolution = z.literal([480, 576, 720, 1080, 2160]);
 const fileBytes = z.int().positive();
+const copiesFilter = z.literal(["multiple", "multiple-sources"]);
 const page = z
   .int()
   .min(1)
@@ -40,6 +41,7 @@ export const privateWorkCatalogueRequest = privateCataloguePageInput
     includeResolution: z.boolean().optional(),
     includeFileSize: z.boolean().optional(),
     includeObservedAt: z.boolean().optional(),
+    copies: copiesFilter.optional(),
     resolution: z.union([resolution, z.literal("unknown")]).optional(),
   })
   .refine(({ firstSource, secondSource }) => firstSource !== secondSource)
@@ -196,6 +198,7 @@ export function projectObservedWorkCatalogue(
       selection.page,
       selection.includeResolution,
       selection.includeFileSize,
+      selection.copies,
     ),
   };
 }
@@ -209,6 +212,7 @@ export function projectPrivateWorkCatalogue(
   page: number,
   includeResolution = false,
   includeFileSize = false,
+  copySelection?: z.infer<typeof copiesFilter>,
 ) {
   const identities = indexPrivateWorkKeys(entries);
   const groups = new Map<string | PrivateWorkCopy, PrivateWorkCopy[]>();
@@ -219,14 +223,21 @@ export function projectPrivateWorkCatalogue(
     if (existing === undefined) groups.set(key, [copy]);
     else existing.push(copy);
   }
-  const totalCopies = [...groups.values()].reduce(
+  const matchingGroups = [...groups.values()].filter((copies) =>
+    copySelection === undefined
+      ? true
+      : copySelection === "multiple"
+        ? copies.length > 1
+        : copies.some((copy) => copy.sourceSlot !== copies[0]!.sourceSlot),
+  );
+  const totalCopies = matchingGroups.reduce(
     (total, copies) => total + copies.length,
     0,
   );
   const offset = (page - 1) * pageSize;
   const sortKey = (copy: PrivateWorkCopy) =>
     [fold(copy.title), copy.kind, copy.files, copy.title] as const;
-  const sorted = [...groups.values()]
+  const sorted = matchingGroups
     .map((copies) => copies.toSorted((a, b) => a.sourceSlot - b.sourceSlot))
     .sort(([a], [b]) => {
       const first = a!;
@@ -284,9 +295,9 @@ export function projectPrivateWorkCatalogue(
   });
   return {
     page,
-    totalGroups: groups.size,
+    totalGroups: matchingGroups.length,
     totalCopies,
-    nextPage: offset + pageSize < groups.size ? page + 1 : null,
+    nextPage: offset + pageSize < matchingGroups.length ? page + 1 : null,
     rows,
   };
 }
