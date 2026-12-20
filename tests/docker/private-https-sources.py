@@ -81,7 +81,7 @@ def require_isolated():
 class NativeSource:
     """One exact binary and a fresh disposable catalogue, never a user URL."""
 
-    def __init__(self, kind, binary, key, data):
+    def __init__(self, kind, binary, key, data, profile="smoke"):
         require_isolated()
         self.process = None
         self.key = key
@@ -104,8 +104,8 @@ class NativeSource:
         try:
             subprocess.run(
                 ["node", str(Path(__file__).with_name("seed-pinned-docker-arr.mjs")),
-                 kind, str(data)],
-                check=True, timeout=10,
+                 kind, str(data), profile],
+                check=True, timeout=30 if profile == 'v1-load' else 10,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             self.start()
@@ -113,18 +113,23 @@ class NativeSource:
             self.stop()
             raise
 
-    def request(self, path):
-        connection = HTTPConnection("127.0.0.1", self.port, timeout=2)
+    def bounded_response(self, path, *, timeout=2):
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             connection.request("GET", "/compat" + path,
                                headers={"X-Api-Key": self.key, "Accept": "application/json"})
             with connection.getresponse() as response:
                 if response.status != 200 or response.headers.get_content_type() != "application/json":
-                    return None
+                    return "unavailable", None
                 payload = response.read(1024 * 1024 + 1)
-                return payload if len(payload) <= 1024 * 1024 else None
+                if len(payload) > 1024 * 1024:
+                    return "over-byte-limit", None
+                return "observed", payload
         finally:
             connection.close()
+
+    def request(self, path):
+        return self.bounded_response(path)[1]
 
     def start(self):
         self.process = subprocess.Popen(
@@ -343,7 +348,62 @@ def launch(stack, root, kind, address, native_root):
                         "address": address, "apiKey": key}
 
 
+def probe_native_library(root):
+    """Fixed GET-only capability measurement, outside the packaged smoke."""
+    require_isolated()
+    with contextlib.ExitStack() as stack:
+        sources = {}
+        for kind, (name, *_rest) in KINDS.items():
+            data = Path(stack.enter_context(tempfile.TemporaryDirectory(
+                prefix="arrpilot-native-" + kind + "-",
+            )))
+            source = NativeSource(kind, root / name / name / name,
+                                  secrets.token_urlsafe(24), data, "v1-load")
+            sources[kind] = source
+            stack.callback(source.finish)
+        result = {"scenario": "v1-load-native-source", "seriesSeeded": 100,
+                  "episodesSeeded": 50_000, "filmsSeeded": 10_000}
+        series_state, series_raw = sources["sonarr"].bounded_response(
+            "/api/v3/series", timeout=15)
+        if series_state != "observed":
+            raise ValueError("The bounded series source could not be observed.")
+        series = json.loads(series_raw)
+        if not isinstance(series, list) or len(series) != 100:
+            raise ValueError("Unexpected native series count.")
+        ids = sorted(row["id"] for row in series)
+        if any(type(value) is not int or value < 1 for value in ids) or len(set(ids)) != 100:
+            raise ValueError("Unexpected native series identities.")
+        result["seriesBytes"] = len(series_raw)
+        sample = []
+        for series_id in (ids[0], ids[len(ids) // 2], ids[-1]):
+            status, body = sources["sonarr"].bounded_response(
+                "/api/v3/episode?seriesId=" + str(series_id), timeout=15)
+            if status != "observed":
+                raise ValueError("A sampled native series could not be observed.")
+            episodes = json.loads(body)
+            if (not isinstance(episodes, list) or len(episodes) != 500
+                    or any(row.get("seriesId") != series_id for row in episodes)):
+                raise ValueError("Native episode sample differs from the seed.")
+            sample.append({"rows": len(episodes), "bytes": len(body)})
+        result["episodeSamples"] = sample
+        status, films = sources["radarr"].bounded_response("/api/v3/movie", timeout=15)
+        if status == "unavailable":
+            raise ValueError("The native film source did not return JSON.")
+        result["filmSourceRead"] = status
+        if status == "observed":
+            records = json.loads(films)
+            if not isinstance(records, list) or len(records) != 10_000:
+                raise ValueError("Unexpected native film count.")
+            result["filmResponseBytes"] = len(films)
+        return result
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--probe-native-library":
+        os.umask(0o077)
+        result = probe_native_library(Path(sys.argv[2]).resolve(strict=True))
+        print(json.dumps(result, sort_keys=True))
+        return
     directory = Path(sys.argv[1])
     flags = sys.argv[2:]
     address = ADDRESS

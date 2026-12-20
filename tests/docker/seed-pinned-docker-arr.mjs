@@ -8,10 +8,15 @@ import {
   seedSyntheticSeries,
 } from "../../apps/server/test/pinned-arr-catalogue-seeds.mjs";
 
-const [kind, path, ...extra] = process.argv.slice(2);
+import { nativeLibraryPlan } from "./native-library-load-plan.mjs";
+
+const [kind, path, profile = "smoke", ...extra] = process.argv.slice(2);
+const plan = nativeLibraryPlan(profile, kind);
 assert.equal(extra.length, 0);
 assert.ok(kind === "sonarr" || kind === "radarr");
-assert.ok(path && /\/arrpilot-native-(sonarr|radarr)-[^/]+$/u.test(path));
+assert.ok(
+  path && new RegExp("/arrpilot-native-" + kind + "-[^/]+$", "u").test(path),
+);
 assert.ok(process.getuid() > 0);
 const net = await readFile("/proc/net/dev", "utf8");
 assert.deepEqual(
@@ -35,7 +40,7 @@ database.exec("BEGIN IMMEDIATE");
 try {
   if (kind === "sonarr") {
     database.exec(`
-      WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i < 512)
+      WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i < ${plan.titles})
       INSERT INTO Series (
         TvdbId, TvRageId, TvMazeId, Title, TitleSlug, CleanTitle, SortTitle, Status,
         Images, Path, Monitored, SeasonFolder, Runtime, SeriesType,
@@ -126,7 +131,7 @@ try {
     );
   } else {
     database.exec(`
-      WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i < 512)
+      WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i < ${plan.titles})
       INSERT INTO MovieMetadata (
         TmdbId, Title, CleanTitle, SortTitle, OriginalTitle, CleanOriginalTitle,
         OriginalLanguage, Status, Runtime, Year, Images, Genres, Recommendations,
@@ -202,6 +207,49 @@ try {
       1,
     );
   }
+  if (kind === "sonarr" && plan.episodesPerSeries !== null) {
+    // All values are fixed by the synthetic profile, not entered by an operator.
+    const perSeries = plan.episodesPerSeries;
+    database.exec(`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ${perSeries}),
+        targets AS (SELECT Id, row_number() OVER (ORDER BY Id) AS ord FROM Series)
+      INSERT INTO Episodes (
+        SeriesId, SeasonNumber, EpisodeNumber, Title, Overview, EpisodeFileId,
+        Monitored, AirDate, AirDateUtc, TvdbId, Runtime, UnverifiedSceneNumbering
+      )
+      SELECT s.Id, ((n.i - 1) / 100) + 1, ((n.i - 1) % 100) + 1,
+        'Épisode fictif ' || n.i, '', 0, n.i % 2, '2024-01-02',
+        '2024-01-02 20:00:00', 1900000000 + (s.ord - 1) * ${perSeries} + n.i, 42, 0
+      FROM targets s CROSS JOIN n
+      WHERE NOT EXISTS (
+        SELECT 1 FROM Episodes e WHERE e.SeriesId = s.Id
+          AND e.SeasonNumber = ((n.i - 1) / 100) + 1
+          AND e.EpisodeNumber = ((n.i - 1) % 100) + 1
+      )
+    `);
+    assert.equal(
+      database.prepare("SELECT COUNT(*) AS n FROM Episodes").get().n,
+      plan.episodes,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM (SELECT SeriesId FROM Episodes GROUP BY SeriesId HAVING COUNT(*) = ?)",
+        )
+        .get(perSeries).n,
+      plan.titles,
+    );
+  }
+  assert.equal(
+    database
+      .prepare(
+        kind === "sonarr"
+          ? "SELECT COUNT(*) AS n FROM Series"
+          : "SELECT COUNT(*) AS n FROM Movies",
+      )
+      .get().n,
+    plan.titles,
+  );
   database.exec("COMMIT");
 } finally {
   if (database.isTransaction) database.exec("ROLLBACK");
