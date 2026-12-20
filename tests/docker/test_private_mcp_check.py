@@ -134,6 +134,25 @@ class PrivateMcpCheck(unittest.TestCase):
             with self.subTest(start=start, end=end), self.assertRaises(CLIENT.Refused):
                 CLIENT.agenda_window(start, end)
 
+    def test_agenda_utc_shortcuts_have_inclusive_bounds_across_year_and_leap_day(self):
+        day = CLIENT.date(2026, 12, 31)
+        expected = {
+            "today": ("2026-12-31", "2026-12-31"),
+            "tomorrow": ("2027-01-01", "2027-01-01"),
+            "next-7-days": ("2026-12-31", "2027-01-06"),
+            "next-31-days": ("2026-12-31", "2027-01-30"),
+        }
+        for period, (first, last) in expected.items():
+            with self.subTest(period=period):
+                self.assertEqual(CLIENT.requested_agenda_window(None, None, period, today=day),
+                                 {"from": first, "to": last})
+        self.assertEqual(CLIENT.requested_agenda_window(None, None, "tomorrow",
+                         today=CLIENT.date(2028, 2, 28))["to"], "2028-02-29")
+        for first, last in (("2026-12-31", "2027-01-01"), ("2026-12-31", None),
+                            (None, "2027-01-01")):
+            with self.assertRaises(CLIENT.Refused):
+                CLIENT.requested_agenda_window(first, last, "today", today=day)
+
     def test_agenda_command_does_not_authorize_invalid_arguments(self):
         base = ["check", "--issuer", "http://127.0.0.1:48901",
                 "--resource", "http://127.0.0.1:48902/mcp"]

@@ -2018,6 +2018,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await mixed
       .getByLabel("Radarr", { exact: true })
       .selectOption(secondRadarr);
+    await page.clock.setFixedTime(new Date("2026-12-31T23:59:30Z"));
+    await mixed
+      .getByRole("button", { name: "31 jours, aujourd’hui inclus" })
+      .click();
+    await expect(mixed.getByLabel("Début (UTC)")).toHaveValue("2026-12-31");
+    await expect(mixed.getByLabel("Fin (UTC)")).toHaveValue("2027-01-30");
+    await mixed.getByRole("button", { name: "Demain", exact: true }).click();
+    await expect(mixed.getByLabel("Début (UTC)")).toHaveValue("2027-01-01");
+    await expect(mixed.getByLabel("Fin (UTC)")).toHaveValue("2027-01-01");
+    expect(mixedCalls).toEqual([]);
+    await page.clock.setFixedTime(new Date());
     await mixed.getByLabel("Début (UTC)").fill("2027-01-02");
     await mixed.getByLabel("Fin (UTC)").fill("2027-01-04");
     expect(mixedCalls).toEqual([]);

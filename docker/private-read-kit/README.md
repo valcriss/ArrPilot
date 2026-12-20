@@ -536,6 +536,13 @@ même si l’une est vide. Il ne prouve pas qu’elles viennent de la même
 installation et ne remplace ni la vérification Web ni celle du refus
 d’accès.
 
+Pour éviter de saisir deux dates, le Web propose Aujourd’hui, Demain,
+7 jours ou 31 jours. Les périodes sont en UTC, et 7 ou 31 jours incluent
+aujourd’hui. Un raccourci remplit seulement les dates ; il faut toujours
+cliquer sur **Lire l’agenda commun**. Avec le client, utilise
+`--agenda --period today|tomorrow|next-7-days|next-31-days` à la place de
+`--from` et `--to`. Aucun droit ou filtre ne change.
+
 Dans l’agenda, `--event-kind` filtre avant pagination : `episode`,
 `movie-release` (toutes les sorties de films), `theatricalOn` (cinéma),
 `digitalOn` (numérique) ou `physicalOn` (disque). Il se combine avec
@@ -700,6 +707,9 @@ reads and confirm the actual consent choice.
 For a focused catalogue read, `--year`, `--monitoring` and `--file-state`
 can be combined before paging. Unknown file status is not a missing file;
 a filtered summary reports the total without publishing titles or filter values.
+For a UTC date shortcut, use `--period today|tomorrow|next-7-days|next-31-days`
+instead of `--from` and `--to`. The two longer periods include today.
+In the Web, shortcuts only fill the dates and do not start a read.
 In the combined agenda, use `--event-kind` for `episode`, all
 `movie-release` events, or only `theatricalOn`, `digitalOn` or
 `physicalOn`. It combines with `--file-state` before paging. The Web
