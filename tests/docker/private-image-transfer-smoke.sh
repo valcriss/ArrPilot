@@ -166,23 +166,8 @@ sudo -n systemd-run --quiet --unit "$unit" --collect \
   --ip6tables=false --ip-masq=false --ip-forward=false --storage-driver overlay2
 started=yes
 export DOCKER_HOST="unix://$scratch/docker.sock"
-receiver_ready=no
-for ((attempt=0; attempt<40; attempt++)); do
-  if receiver_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); then
-    # A reply from the producer or another engine is not a transient startup error.
-    if [[ "$receiver_root" != "$scratch/data" || "$receiver_root" == "$producer_root" ]]; then
-      echo "Receiver isolation check failed: Docker answered from an unexpected data root." >&2
-      exit 1
-    fi
-    receiver_ready=yes
-    break
-  fi
-  sleep 1
-done
-if [[ "$receiver_ready" != yes ]]; then
-  echo "Receiver engine did not answer on its private socket within 40 attempts." >&2
-  exit 1
-fi
+source "$here/wait-private-receiver.sh"
+wait_for_private_receiver "$DOCKER_HOST" "$scratch/data" "$producer_root"
 echo "The receiver engine answered on the private socket with the expected isolated data root."
 check_receiver_empty() {
   local objects
