@@ -14,7 +14,7 @@
   "dependencies": {
     "@arrpilot/core": "workspace:*",
     "@arrpilot/ui": "workspace:*",
-    "i18next": "27.2.11",
+    "i18next": "27.2.13",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
