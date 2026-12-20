@@ -71,12 +71,16 @@ class PrivateReadKit(unittest.TestCase):
         sonarr.write_text(json.dumps(summary("sonarr", 20, True)))
         good_radarr = summary("radarr")
         radarr.write_text(json.dumps(good_radarr))
-        def review(*extra):
+        def run_review(*flags):
             return subprocess.run(
                 [sys.executable, str(self.work / "received/arrpilot-local.py"),
-                 "review-first-reads", "--sonarr", str(sonarr), "--radarr", str(radarr), *extra],
+                 "review-first-reads", *flags],
                 cwd=self.work, env={"PATH": ""}, capture_output=True, timeout=5,
             )
+
+        def review(*extra):
+            return run_review("--sonarr", str(sonarr), "--radarr", str(radarr), *extra)
+
         valid = review()
         self.assertEqual(valid.returncode, 0, valid.stderr)
         report = json.loads(valid.stdout)
@@ -87,6 +91,33 @@ class PrivateReadKit(unittest.TestCase):
                         "radarr": {"state": "observed", "rowCount": 0, "hasNextPage": False}},
             "notChecked": ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
         })
+        for have, absent, path in (("sonarr", "radarr", sonarr), ("radarr", "sonarr", radarr)):
+            partial = run_review("--" + have, str(path))
+            self.assertEqual(partial.returncode, 0, partial.stderr)
+            expected = dict(report, sources={have: report["sources"][have],
+                                             absent: {"state": "not-supplied"}}, nextRead=absent)
+            self.assertEqual(json.loads(partial.stdout), expected)
+        missing = run_review()
+        self.assertEqual(missing.returncode, 2)
+        self.assertEqual(missing.stdout, b"")
+        transfer = self.work / "private-transfer.json"
+        transfer_receipt = {"status": "private-kit-preflight-passed", "platform": "linux/arm64",
+                            "revision": REVISION, "next": "destination-occupied"}
+        transfer.write_text(json.dumps(transfer_receipt))
+        transferred = run_review("--sonarr", str(sonarr), "--transfer", transfer.name)
+        self.assertEqual(transferred.returncode, 0, transferred.stderr)
+        self.assertEqual(json.loads(transferred.stdout)["transfer"], {
+            "platform": "linux/arm64", "next": "destination-occupied",
+        })
+        self.assertNotIn(REVISION.encode(), transferred.stdout)
+        for bad in (dict(transfer_receipt, destination="private"),
+                    dict(transfer_receipt, next=None), dict(transfer_receipt, platform="Linux"),
+                    dict(transfer_receipt, revision="private")):
+            transfer.write_text(json.dumps(bad))
+            refused_transfer = review("--transfer", transfer.name)
+            self.assertEqual(refused_transfer.returncode, 2)
+            self.assertEqual(refused_transfer.stdout, b"")
+            self.assertNotIn(b"private-transfer", refused_transfer.stderr)
         installation = self.work / "private-installation.json"
         status = {
             "schemaVersion": 1, "architecture": "amd64", "kit": "verified",

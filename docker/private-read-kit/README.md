@@ -528,6 +528,18 @@ contact avec les sources :
 python3 arrpilot-local.py review-first-reads --sonarr sonarr.json --radarr radarr.json
 ```
 
+Si une seule lecture a produit un résumé valide, fournis seulement
+`--sonarr` ou `--radarr`. La source manquante est notée `not-supplied`,
+jamais comptée comme un catalogue vide ou présumée hors ligne. Le champ
+`nextRead` indique la lecture qu’il reste à fournir. Une synthèse présente
+mais invalide est refusée ; la commande n’effectue aucune relance.
+
+Pour joindre le contrôle réalisé lors de la réception, enregistre son
+JSON et passe `--transfer transfert.json`. Le bilan reprend uniquement
+la plateforme et le résultat du contrôle de destination, pas la révision
+ni les chemins. C’est une observation passée : ce n’est ni une autorisation
+d’import ni une preuve que les lectures viennent de ce transfert.
+
 Pour joindre le diagnostic local au même bilan, conserve d’abord
 `arr status --json > installation.json`, puis ajoute
 `--installation installation.json` à la commande ci-dessus. Seuls
