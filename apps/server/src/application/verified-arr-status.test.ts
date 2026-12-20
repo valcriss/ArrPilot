@@ -903,3 +903,121 @@ test("an over-limit private response cannot expose a result after consent ends",
     expect(f.key.every((byte) => byte === 0)).toBe(true);
   }
 });
+
+test("the 10,000-film load target is not an implicit partial catalogue", async () => {
+  const f = fixture();
+  f.reply.body = Buffer.from(
+    JSON.stringify(
+      Array.from({ length: 10_000 }, (_, i) => ({
+        id: i + 1,
+        tmdbId: i + 20_001,
+        title: "Film " + i,
+        year: 2026,
+        monitored: false,
+        hasFile: true,
+      })),
+    ),
+  );
+  expect(f.reply.body.byteLength).toBeLessThan(1024 * 1024);
+  const read = createVerifiedPrivateWebCatalogue(f);
+  expect(
+    await read(
+      { ...input, kind: "Radarr" },
+      { signal: AbortSignal.timeout(2000), canContinue: async () => true },
+    ),
+  ).toEqual({ state: "catalogue-too-large" });
+  expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ method: "GET", path: "/arr/api/v3/movie" }),
+    1024 * 1024,
+    expect.any(AbortSignal),
+  );
+});
+
+test("series detail accepts one bounded slice and does not widen to the 50,000-episode target", async () => {
+  const permission = {
+    signal: AbortSignal.timeout(2000),
+    canContinue: async () => true,
+  };
+  for (const [length, expected] of [
+    [500, 500],
+    [1501, null],
+  ] as const) {
+    const f = fixture();
+    f.reply.body = Buffer.from(
+      JSON.stringify(
+        Array.from({ length }, (_, i) => ({
+          id: i + 1,
+          seriesId: 7,
+          seasonNumber: Math.floor(i / 100) + 1,
+          episodeNumber: (i % 100) + 1,
+          title: "Épisode " + i,
+        })),
+      ),
+    );
+    expect(f.reply.body.byteLength).toBeLessThan(1024 * 1024);
+    const result = await createVerifiedPrivateSonarrEpisodeReader(f)(
+      input,
+      permission,
+      7,
+    );
+    expect(result?.length ?? null).toBe(expected);
+    expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        method: "GET",
+        path: "/arr/api/v3/episode?seriesId=7",
+      }),
+      1024 * 1024,
+      expect.any(AbortSignal),
+    );
+  }
+});
+
+test("50,000 synthetic episodes can be exercised as 100 independent requested series", async () => {
+  const size = 500;
+  const series = 100;
+  let observed = 0;
+  let exchanges = 0;
+  let unknown = 0;
+  for (let seriesId = 1; seriesId <= series; seriesId++) {
+    const f = fixture();
+    f.reply.body = Buffer.from(
+      JSON.stringify(
+        Array.from({ length: size }, (_, i) => ({
+          id: (seriesId - 1) * size + i + 1,
+          seriesId,
+          seasonNumber: Math.floor(i / 100) + 1,
+          episodeNumber: (i % 100) + 1,
+          title: "Synthétique " + i,
+          ...(i % 5 === 0 ? {} : { hasFile: i % 2 === 0 }),
+        })),
+      ),
+    );
+    const options = {
+      signal: AbortSignal.timeout(2000),
+      canContinue: async () => true,
+    };
+    const result = await createVerifiedPrivateSonarrEpisodeReader(f)(
+      input,
+      options,
+      seriesId,
+    );
+    expect(result).toHaveLength(size);
+    expect(f.exchange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        method: "GET",
+        path: "/arr/api/v3/episode?seriesId=" + seriesId,
+      }),
+      1024 * 1024,
+      expect.any(AbortSignal),
+    );
+    expect(f.close).toHaveBeenCalledTimes(1);
+    observed += result?.length ?? 0;
+    unknown += result?.filter(({ hasFile }) => hasFile === null).length ?? 0;
+    exchanges += f.exchange.mock.calls.length;
+  }
+  expect({ observed, unknown, exchanges }).toEqual({
+    observed: 50_000,
+    unknown: 10_000,
+    exchanges: 100,
+  });
+});

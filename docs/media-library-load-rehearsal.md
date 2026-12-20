@@ -1,0 +1,46 @@
+# Recette de charge de la médiathèque · AC-08-04
+
+La cible V1 est de **10 000 films et 50 000 épisodes**. Ce document prépare
+la recette ; le parcours privé actuel ne valide pas cette capacité.
+
+## Point de départ
+
+- Une lecture du catalogue privé accepte jusqu’à 512 titres et 1 Mio par
+  source. En cas de dépassement, pas de troncature ni de catalogue vide
+  de substitution.
+- La lecture d’épisodes est réservée à une série explicitement observée.
+  Elle accepte jusqu’à 1 500 épisodes et 1 Mio par série ; le client reçoit
+  une page, pas tout le corps de la réponse.
+- Le test de référence utilise 10 000 lignes de films dans une réponse
+  de moins de 1 Mio pour isoler le plafond de lignes. Il vérifie aussi
+  une série de 500 épisodes et le refus à 1 501 épisodes. Une seconde
+  référence rejoue 100 lectures indépendantes de 500 épisodes et vérifie
+  que les 10 000 états de fichier inconnus restent inconnus. Ce test
+  utilise un transport simulé ; il ne valide ni les performances du
+  système complet ni une lecture globale de toutes les séries.
+
+## Recette à construire
+
+1. Générer des fixtures reproductibles isolées : 10 000 films, 100 séries
+   de 500 épisodes, plusieurs versions d’une même œuvre, fichiers absents
+   et inconnus. Prévoir une distribution déséquilibrée et mesurer aussi
+   la taille des réponses, indépendamment du nombre de lignes.
+2. Vérifier les capacités des versions Sonarr/Radarr prises en charge
+   sur les vraies images, sans supposer que leurs API paginent toutes les
+   collections. Si une collection n’est pas paginable nativement, prouver
+   que la projection en lecture bornée reste sûre ; ne pas relever le
+   plafond existant pour servir une réponse entière par défaut.
+3. Vérifier séparément la première page et la suite, les filtres, la
+   déduplication et un détail de série demandé. Relever le pic de mémoire,
+   le temps par opération, le nombre de lectures et les octets. Une vue
+   globale ne déclenche pas une lecture d’épisodes par série.
+4. Mettre une source en panne puis retirer son consentement pendant une
+   lecture. Vérifier que les observations non autorisées ne sont pas
+   utilisées, que le bilan n’annonce pas de total complet, et qu’un
+   champ inconnu ne devient pas un fichier absent.
+5. Conserver les preuves agrégées, pas une copie persistante du
+   catalogue ni des résultats d’un utilisateur. Exécuter sur des
+   moteurs isolés AMD64 et ARM64. Aucun vrai compte ou fichier média.
+
+Ne pas fermer AC-08-04 tant que ce parcours n’a pas été démontré à
+la taille cible, avec les échecs partiels et la révocation.
