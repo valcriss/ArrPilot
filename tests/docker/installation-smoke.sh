@@ -511,7 +511,7 @@ private_docker_web() (
     IFS= read -r mcp_episode_path < "$fixture/sonarr-episode-path"
     [[ "$mcp_episode_path" =~ ^/api/v3/episode[?]seriesId=[1-9][0-9]*$ ]]
     check_native_reads() {
-      local repeats=$1 file=$2 endpoint=$3 agenda=${4:-0} first_read=${5:-0} step
+      local repeats=$1 file=$2 endpoint=$3 agenda=${4:-0} first_read=${5:-0} mixed_reads=${6:-0} step
       # The consented mixed read must be part of the diff input, not stdout.
       {
         if [[ "$endpoint" == /api/v3/series ]]; then
@@ -538,6 +538,9 @@ private_docker_web() (
         if [[ "$first_read" == 1 ]]; then
           printf '%s\n' /api/v3/system/status "$endpoint"
         fi
+        for ((step=0; step<mixed_reads; step++)); do
+          printf '%s\n' /api/v3/system/status "$endpoint"
+        done
       } | diff -u - "$file"
     }
     # The browser grants Sonarr, Radarr, then Sonarr again. The last client
@@ -621,6 +624,39 @@ private_docker_web() (
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
     echo "The extracted kit combined both packaged first reads and the masked source outcome without another source request."
+    read_packaged_mixed_summary() {
+      local total=$1
+      shift
+      run_packaged_mcp 0 --mixed-catalogue --sonarr-source "${draft_list[0]}" \
+        --radarr-source "${draft_list[1]}" --series-page 2 --films-page 3 --summary "$@"
+      node --input-type=module -e '
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
+        const total = Number(process.argv[2]);
+        assert.deepEqual(Object.keys(data).sort(), ["films", "series", "state"]);
+        assert.equal(data.state, "observed");
+        for (const [group, kind, page] of [[data.series, "sonarr", 2], [data.films, "radarr", 3]]) {
+          assert.deepEqual(Object.keys(group).sort(),
+            ["fileCounts", "kind", "nextPage", "page", "state", "totalMatches"]);
+          assert.equal(group.kind, kind);
+          assert.equal(group.state, "observed");
+          assert.equal(group.page, page);
+          assert.equal(group.nextPage, total ? page + 1 : null);
+          assert.equal(group.totalMatches, total);
+          assert.deepEqual(Object.keys(group.fileCounts).sort(), ["none", "reported", "unknown"]);
+          assert.equal(Object.values(group.fileCounts).reduce((a, b) => a + b, 0), total);
+        }
+      ' "$scratch/packaged-result.json" "$total"
+    }
+    # Fresh grants select both sources; check every native call after each search.
+    read_packaged_mixed_summary 512
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 1
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 1
+    read_packaged_mixed_summary 0 --title "Catalogue fictif - aucun titre attendu"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 2
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 2
+    echo "The extracted Python MCP client verified independent mixed catalogue pages, summaries and observed empty results with both native sources expressly consented."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-

@@ -1282,7 +1282,7 @@ async function privateDockerMcp() {
       else if (match) jar.delete(match[1]);
     }
   }
-  async function freshToken(session, selected, matches, browserUrl) {
+  async function freshToken(session, selectedSources, matches, browserUrl) {
     const input = new URL(browserUrl ?? "/auth", issuer);
     assert.equal(input.origin, issuer.origin);
     assert.equal(input.pathname, "/auth");
@@ -1339,7 +1339,7 @@ async function privateDockerMcp() {
             "Content-Type": "application/json",
             "X-ArrPilot-Csrf": csrf,
           },
-          body: JSON.stringify({ kind: "approve", sources: [selected] }),
+          body: JSON.stringify({ kind: "approve", sources: selectedSources }),
         });
         await empty(approval, 204);
         continue;
@@ -1435,7 +1435,7 @@ async function privateDockerMcp() {
       [sonarr, radarr, "sonarr"],
       [radarr, sonarr, "radarr"],
     ]) {
-      const token = await freshToken(session, source, both);
+      const token = await freshToken(session, [source], both);
       assert.deepEqual(
         (await rpc(token, "tools/list", {})).tools.map(({ name }) => name),
         [
@@ -1691,20 +1691,26 @@ async function privateDockerMcp() {
     const commands = lines[Symbol.asyncIterator]();
     try {
       process.stdout.write("ready\n");
-      for (const source of [
-        sonarr,
-        radarr,
-        sonarr,
-        sonarr,
-        radarr,
-        sonarr,
-        radarr,
+      // Each request gets a fresh grant; the final two expressly select both.
+      for (const selectedSources of [
+        [sonarr],
+        [radarr],
+        [sonarr],
+        [sonarr],
+        [radarr],
+        [sonarr],
+        [radarr],
+        both,
+        both,
       ]) {
         const { done, value } = await commands.next();
         assert.equal(done, false);
         assert.ok(value.length <= 2048);
         assert.ok(value.startsWith(issuer.origin + "/auth?"));
-        assert.equal(await freshToken(session, source, both, value), null);
+        assert.equal(
+          await freshToken(session, selectedSources, both, value),
+          null,
+        );
         process.stdout.write("authorized\n");
       }
     } finally {
