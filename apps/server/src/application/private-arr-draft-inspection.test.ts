@@ -1889,3 +1889,64 @@ test("private mixed agenda rechecks the first draft after reading the second", a
   expect(sonarr.paths).toHaveLength(3);
   expect(radarr.paths).toHaveLength(6);
 });
+
+test("the mixed MCP catalogue does not contact the other choice or a wrong source type", async () => {
+  const f = fixture();
+  const other = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
+  const auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "local-grant" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+  );
+  const read = catalogue.readPage.readMixedCatalogue;
+  const input = { sonarrSource: draftId, radarrSource: other };
+  const signal = f.permission.signal;
+  let active = true;
+  try {
+    expect(await read(auth, input, signal)).toBeNull();
+    expect(f.paths).toEqual([]);
+    expect(
+      await catalogue.consent.activate({
+        id: "local-grant",
+        clientId: "test-client",
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => active,
+      }),
+    ).toBe(true);
+    expect(
+      await read(auth, { ...input, radarrSource: draftId }, signal),
+    ).toBeNull();
+    expect(await read(auth, input, AbortSignal.abort())).toBeNull();
+    expect(
+      await read(auth, { sonarrSource: other, radarrSource: draftId }, signal),
+    ).toEqual({
+      state: "unavailable",
+      series: { state: "unavailable" },
+      films: { state: "unavailable" },
+    });
+    expect(f.paths).toEqual([]);
+    expect(await read(auth, input, signal)).toMatchObject({
+      state: "partial",
+      series: { state: "observed", totalMatches: 1 },
+      films: { state: "unavailable" },
+    });
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/series",
+    ]);
+    active = false;
+    expect(await read(auth, input, signal)).toBeNull();
+    expect(f.paths).toHaveLength(2);
+  } finally {
+    catalogue.consent.close();
+  }
+});
