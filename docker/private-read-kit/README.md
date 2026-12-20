@@ -640,6 +640,14 @@ résolution. Il ne sélectionne ni les films sans fichier ni les séries.
 Le filtre s’applique avant les compteurs et la pagination, et fonctionne
 avec `--summary` sans révéler les titres.
 
+Remplace `--summary` par `--compare-files` pour comparer les versions :
+résolution, taille en octets déclarée par Radarr et heure UTC de lecture
+de chaque source. La première date correspond à `--first-source`, la
+seconde à `--second-source`. Une source indisponible n’a pas de date.
+Une taille inconnue reste `null`. Ne pas additionner ces tailles pour
+estimer le stockage : plusieurs exemplaires peuvent partager les mêmes
+données sur disque.
+
 ### Consulter les dates de sortie des films Radarr
 
 Avec une source Radarr autorisée, `--release-dates` ajoute les dates

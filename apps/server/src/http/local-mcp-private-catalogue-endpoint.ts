@@ -290,7 +290,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_work_catalogue",
           {
             description:
-              "Group matching copies by verified catalogue identity across two separately approved sources. Slots 1 and 2 follow firstSource and secondSource. Two sources of the same kind are allowed. A partial response covers only observed catalogues. Counts precede paging. Filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on declared Radarr files. Optional includeResolution returns only the resolution of declared Radarr files, or null when not reported. File evidence is not verified on disk. Read-only; no snapshot is retained.",
+              "Group matching copies by verified catalogue identity across two separately approved sources. Slots 1 and 2 follow firstSource and secondSource. Two sources of the same kind are allowed. A partial response covers only observed catalogues. Counts precede paging. Filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on declared Radarr files. Optional includeResolution and includeFileSize return declared Radarr file facts or null when not reported. includeObservedAt returns the time of each retained observation, in source order. File evidence is not verified on disk. Read-only; no snapshot is retained.",
             inputSchema: privateWorkCatalogueRequest,
             outputSchema: privateWorkCatalogueOutput,
             annotations: {

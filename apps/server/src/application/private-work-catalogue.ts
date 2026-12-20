@@ -15,6 +15,7 @@ export type PrivateWorkCopy = {
   files: "reported" | "none" | "unknown";
   monitored: boolean | null;
   reportedResolution?: z.infer<typeof resolution> | null;
+  reportedFileBytes?: number | null;
 };
 
 const pageSize = 20;
@@ -23,6 +24,7 @@ const sourceSlot = z.literal([1, 2]);
 const kind = z.literal(["sonarr", "radarr"]);
 const fileState = z.literal(["reported", "none", "unknown"]);
 const resolution = z.literal([480, 576, 720, 1080, 2160]);
+const fileBytes = z.int().positive();
 const page = z
   .int()
   .min(1)
@@ -36,6 +38,8 @@ export const privateWorkCatalogueRequest = privateCataloguePageInput
     secondSource: source,
     page: page.default(1),
     includeResolution: z.boolean().optional(),
+    includeFileSize: z.boolean().optional(),
+    includeObservedAt: z.boolean().optional(),
     resolution: z.union([resolution, z.literal("unknown")]).optional(),
   })
   .refine(({ firstSource, secondSource }) => firstSource !== secondSource)
@@ -52,6 +56,9 @@ export const privateWorkCatalogueOutput = z.strictObject({
     z.literal(["observed", "unavailable"]),
     z.literal(["observed", "unavailable"]),
   ]),
+  observedAt: z
+    .tuple([z.iso.datetime().nullable(), z.iso.datetime().nullable()])
+    .optional(),
   page,
   totalGroups: z.int().min(0).max(maxCopies),
   totalCopies: z.int().min(0).max(maxCopies),
@@ -75,6 +82,7 @@ export const privateWorkCatalogueOutput = z.strictObject({
               files: fileState,
               monitored: z.boolean().nullable(),
               reportedResolution: resolution.nullable().optional(),
+              reportedFileBytes: fileBytes.nullable().optional(),
             }),
           )
           .min(1)
@@ -142,6 +150,12 @@ export function projectObservedWorkCatalogue(
             sourceSlot,
             files: row.hasFile ? "reported" : "none",
             reportedResolution: value ?? null,
+            reportedFileBytes:
+              selection.includeFileSize &&
+              row.hasFile &&
+              "reportedFileBytes" in row
+                ? (fileBytes.safeParse(row.reportedFileBytes).data ?? null)
+                : null,
           };
         });
   });
@@ -181,6 +195,7 @@ export function projectObservedWorkCatalogue(
                 : selection.resolution))),
       selection.page,
       selection.includeResolution,
+      selection.includeFileSize,
     ),
   };
 }
@@ -193,6 +208,7 @@ export function projectPrivateWorkCatalogue(
   matches: (copy: PrivateWorkCopy) => boolean,
   page: number,
   includeResolution = false,
+  includeFileSize = false,
 ) {
   const identities = indexPrivateWorkKeys(entries);
   const groups = new Map<string | PrivateWorkCopy, PrivateWorkCopy[]>();
@@ -249,6 +265,7 @@ export function projectPrivateWorkCatalogue(
           monitored,
           kind,
           reportedResolution,
+          reportedFileBytes,
         }) => ({
           sourceSlot,
           title,
@@ -257,6 +274,9 @@ export function projectPrivateWorkCatalogue(
           monitored,
           ...(includeResolution && kind === "radarr" && files === "reported"
             ? { reportedResolution: reportedResolution ?? null }
+            : {}),
+          ...(includeFileSize && kind === "radarr" && files === "reported"
+            ? { reportedFileBytes: reportedFileBytes ?? null }
             : {}),
         }),
       ),

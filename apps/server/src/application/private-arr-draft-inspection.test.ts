@@ -1995,6 +1995,7 @@ test("work view groups two consented Radarr copies but drops a changed observati
         id: id + 20,
         movieId: id,
         path: "/synthetic-private-file",
+        size: id === 8 ? 2684354560 : 5368709120,
         quality: { quality: { resolution } },
       },
     };
@@ -2036,6 +2037,8 @@ test("work view groups two consented Radarr copies but drops a changed observati
     secondSource: other,
     title: "etoile",
     includeResolution: true,
+    includeFileSize: true,
+    includeObservedAt: true,
   };
   const signal = first.permission.signal;
   try {
@@ -2045,6 +2048,7 @@ test("work view groups two consented Radarr copies but drops a changed observati
     expect(await read(auth, input, signal)).toMatchObject({
       state: "partial",
       sources: ["observed", "unavailable"],
+      observedAt: [expect.stringMatching(/Z$/), null],
       totalCopies: 1,
     });
     expect(second.paths).toEqual([]);
@@ -2066,8 +2070,18 @@ test("work view groups two consented Radarr copies but drops a changed observati
         {
           identity: { service: "tmdb", id: 401 },
           copies: [
-            { sourceSlot: 1, files: "reported", reportedResolution: 1080 },
-            { sourceSlot: 2, files: "reported", reportedResolution: 2160 },
+            {
+              sourceSlot: 1,
+              files: "reported",
+              reportedResolution: 1080,
+              reportedFileBytes: 2684354560,
+            },
+            {
+              sourceSlot: 2,
+              files: "reported",
+              reportedResolution: 2160,
+              reportedFileBytes: 5368709120,
+            },
           ],
         },
       ],
@@ -2084,12 +2098,18 @@ test("work view groups two consented Radarr copies but drops a changed observati
     expect(await read(auth, input, signal)).toMatchObject({
       state: "partial",
       sources: ["unavailable", "observed"],
+      observedAt: [null, expect.stringMatching(/Z$/)],
       totalGroups: 1,
       totalCopies: 1,
       rows: [
         {
           copies: [
-            { sourceSlot: 2, files: "reported", reportedResolution: null },
+            {
+              sourceSlot: 2,
+              files: "reported",
+              reportedResolution: null,
+              reportedFileBytes: null,
+            },
           ],
         },
       ],

@@ -169,6 +169,44 @@ class PrivateMcpCheck(unittest.TestCase):
                     self.assertRaises(CLIENT.Refused):
                 CLIENT.read_work_catalogue(48902, "token", first, second, 1, include_resolution=option)
 
+    def test_compare_files_preserves_declared_sizes_and_dates_only_for_observed_slots(self):
+        first = "arr-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        second = "arr-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        args = ["arrpilot-mcp-check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp", "--work-catalogue",
+                "--first-source", first, "--second-source", second, "--compare-files"]
+        instant = "2026-12-20T09:45:00.001Z"
+        copy = {"sourceSlot": 1, "title": "Synthetic", "year": 2024, "monitored": True,
+                "files": "reported", "reportedResolution": 2160, "reportedFileBytes": 5368709120}
+        work = {"kind": "radarr", "identity": None, "copies": [copy]}
+        reply = {"state": "partial", "sources": ["observed", "unavailable"], "observedAt": [instant, None],
+                 "page": 1, "nextPage": None, "totalGroups": 1, "totalCopies": 1, "rows": [work]}
+        with patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()) as out, \
+                patch.object(CLIENT, "authorize", return_value=("private", "private")), \
+                patch.object(CLIENT, "exchange", return_value="token"), patch.object(CLIENT, "initialize"), \
+                patch.object(CLIENT, "rpc", return_value={"structuredContent": reply}) as rpc:
+            self.assertEqual(CLIENT.main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), reply)
+        self.assertEqual(rpc.call_args.args[3]["arguments"], {
+            "firstSource": first, "secondSource": second, "page": 1,
+            "includeResolution": True, "includeFileSize": True, "includeObservedAt": True,
+        })
+        for malformed in (
+            dict(reply, observedAt=[instant, instant]),
+            dict(reply, observedAt=["2026-02-31T12:00:00.000Z", None]),
+            dict(reply, observedAt=[None, None]),
+            dict(reply, totalBytes=5368709120),
+            dict(reply, rows=[dict(work, copies=[dict(copy, reportedFileBytes=2**53)])]),
+        ):
+            with patch.object(CLIENT, "initialize"), \
+                    patch.object(CLIENT, "rpc", return_value={"structuredContent": malformed}), \
+                    self.assertRaises(CLIENT.Refused):
+                CLIENT.read_work_catalogue(48902, "token", first, second, 1, compare_files=True)
+        with patch.object(sys, "argv", args + ["--summary"]), contextlib.redirect_stderr(io.StringIO()), \
+                patch.object(CLIENT, "authorize") as authorize:
+            self.assertEqual(CLIENT.main(), 2)
+            authorize.assert_not_called()
+
     def test_only_exact_loopback_endpoint_is_accepted(self):
         for endpoint in ("http://localhost:48900/mcp", "http://127.0.0.1:48900/mcp?x=1",
                          "http://other@127.0.0.1:48900/mcp", "http://127.0.0.1:65536/mcp",

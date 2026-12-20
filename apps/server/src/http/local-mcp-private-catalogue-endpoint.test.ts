@@ -411,12 +411,15 @@ test("the dedicated local resource never registers demo, write, or download tool
       arguments: {
         ...works.arguments,
         includeResolution: true,
+        includeFileSize: true,
+        includeObservedAt: true,
         resolution: 2160,
       },
     };
     readWorkCatalogue.mockResolvedValueOnce({
       state: "partial",
       sources: ["unavailable", "observed"],
+      observedAt: [null, "2026-12-20T09:45:00.000Z"],
       page: 1,
       totalGroups: 1,
       totalCopies: 1,
@@ -433,6 +436,7 @@ test("the dedicated local resource never registers demo, write, or download tool
               year: 2026,
               monitored: false,
               reportedResolution: 2160,
+              reportedFileBytes: 5368709120,
             },
           ],
         },
@@ -441,7 +445,14 @@ test("the dedicated local resource never registers demo, write, or download tool
     expect(await result("tools/call", selectedResolution)).toMatchObject({
       result: {
         structuredContent: {
-          rows: [{ copies: [{ reportedResolution: 2160 }] }],
+          observedAt: [null, "2026-12-20T09:45:00.000Z"],
+          rows: [
+            {
+              copies: [
+                { reportedResolution: 2160, reportedFileBytes: 5368709120 },
+              ],
+            },
+          ],
         },
       },
     });
