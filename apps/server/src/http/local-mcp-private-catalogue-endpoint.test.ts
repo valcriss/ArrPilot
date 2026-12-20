@@ -88,7 +88,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     },
     films: { state: "unavailable" as const },
   }));
-  const readWorkCatalogue = vi.fn(async () => ({
+  const emptyWorkCatalogue = {
     state: "partial",
     sources: ["observed", "unavailable"],
     page: 1,
@@ -96,7 +96,16 @@ test("the dedicated local resource never registers demo, write, or download tool
     totalCopies: 0,
     nextPage: null,
     rows: [],
-  }));
+  };
+  const readWorkCatalogue = vi
+    .fn<
+      NonNullable<
+        Parameters<
+          typeof createLocalMcpPrivateCatalogueEndpoint
+        >[0]["readWorkCatalogue"]
+      >
+    >()
+    .mockResolvedValue(emptyWorkCatalogue);
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -385,8 +394,46 @@ test("the dedicated local resource never registers demo, write, or download tool
         },
       },
     });
+    const selectedResolution = {
+      ...works,
+      arguments: { ...works.arguments, includeResolution: true },
+    };
     readWorkCatalogue.mockResolvedValueOnce({
-      ...(await readWorkCatalogue()),
+      state: "partial",
+      sources: ["unavailable", "observed"],
+      page: 1,
+      totalGroups: 1,
+      totalCopies: 1,
+      nextPage: null,
+      rows: [
+        {
+          kind: "radarr",
+          identity: null,
+          copies: [
+            {
+              sourceSlot: 2,
+              files: "reported",
+              title: "Fictif",
+              year: 2026,
+              monitored: false,
+              reportedResolution: 2160,
+            },
+          ],
+        },
+      ],
+    });
+    expect(await result("tools/call", selectedResolution)).toMatchObject({
+      result: {
+        structuredContent: {
+          rows: [{ copies: [{ reportedResolution: 2160 }] }],
+        },
+      },
+    });
+    expect(readWorkCatalogue.mock.lastCall?.[1]).toMatchObject({
+      includeResolution: true,
+    });
+    readWorkCatalogue.mockResolvedValueOnce({
+      ...emptyWorkCatalogue,
       internal: "synthetic private detail",
     } as never);
     const malformed = await result("tools/call", works);

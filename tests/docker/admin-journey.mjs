@@ -1693,7 +1693,7 @@ async function privateDockerMcp() {
     try {
       process.stdout.write("ready\n");
       // Preserve the order of run_packaged_mcp calls in installation-smoke.sh.
-      // Two mixed catalogue reads, then the unified work page, each need a fresh grant.
+      // Two mixed catalogue reads and two unified work reads each need a fresh grant.
       for (const selectedSources of [
         [sonarr],
         [radarr],
@@ -1702,6 +1702,7 @@ async function privateDockerMcp() {
         [radarr],
         [sonarr],
         [radarr],
+        both,
         both,
         both,
         both,

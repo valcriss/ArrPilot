@@ -200,3 +200,83 @@ test("series and films with the same numeric identity stay separate, with source
     rows: [{ identity: { service: "tmdb", id: 31 } }],
   });
 });
+
+test("resolution is opt-in and reports only evidence on a declared Radarr file", () => {
+  const radarr = {
+    state: "available" as const,
+    kind: "radarr" as const,
+    version: "fictional",
+    library: {
+      movies: [
+        {
+          id: 11,
+          canonicalId: 31,
+          title: "Test",
+          year: 2026,
+          hasFile: true,
+          monitored: false,
+          reportedResolution: 2160,
+        },
+        {
+          id: 12,
+          canonicalId: 31,
+          title: "Test",
+          year: 2026,
+          hasFile: true,
+          monitored: false,
+          reportedResolution: 9999,
+        },
+        {
+          id: 13,
+          canonicalId: 31,
+          title: "Test",
+          year: 2026,
+          hasFile: false,
+          monitored: false,
+          reportedResolution: 1080,
+        },
+      ],
+    },
+  };
+  const expected = [
+    {
+      sourceSlot: 1,
+      title: "Test",
+      year: 2026,
+      monitored: false,
+      files: "reported",
+    },
+    {
+      sourceSlot: 1,
+      title: "Test",
+      year: 2026,
+      monitored: false,
+      files: "reported",
+    },
+    {
+      sourceSlot: 1,
+      title: "Test",
+      year: 2026,
+      monitored: false,
+      files: "none",
+    },
+  ];
+  expect(
+    privateWorkCatalogueOutput.parse(
+      projectObservedWorkCatalogue({ page: 1 }, radarr, null),
+    ).rows[0]?.copies,
+  ).toEqual(expected);
+  expect(
+    privateWorkCatalogueOutput.parse(
+      projectObservedWorkCatalogue(
+        { page: 1, includeResolution: true },
+        radarr,
+        null,
+      ),
+    ).rows[0]?.copies,
+  ).toEqual([
+    { ...expected[0], reportedResolution: 2160 },
+    { ...expected[1], reportedResolution: null },
+    expected[2],
+  ]);
+});

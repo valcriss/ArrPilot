@@ -129,6 +129,40 @@ class PrivateMcpCheck(unittest.TestCase):
                     self.assertRaises(CLIENT.Refused):
                 CLIENT.read_work_catalogue(48902, "token", first, second, 1, summary=True)
 
+    def test_work_catalogue_resolution_requires_opt_in_and_matching_copy(self):
+        first = "arr-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        second = "arr-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        args = ["arrpilot-mcp-check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp", "--work-catalogue",
+                "--first-source", first, "--second-source", second, "--include-resolution"]
+        copy = {"sourceSlot": 1, "title": "Synthetic", "year": 2024,
+                "monitored": True, "files": "reported", "reportedResolution": 2160}
+        work = {"kind": "radarr", "identity": None, "copies": [copy]}
+        reply = {"state": "partial", "sources": ["observed", "unavailable"],
+                 "page": 1, "nextPage": None, "totalGroups": 1, "totalCopies": 1, "rows": [work]}
+        with patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()) as out, \
+                patch.object(CLIENT, "authorize", return_value=("private", "private")), \
+                patch.object(CLIENT, "exchange", return_value="token"), patch.object(CLIENT, "initialize"), \
+                patch.object(CLIENT, "rpc", return_value={"structuredContent": reply}) as rpc:
+            self.assertEqual(CLIENT.main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), reply)
+        self.assertIs(rpc.call_args.args[3]["arguments"]["includeResolution"], True)
+        with patch.object(sys, "argv", args + ["--summary"]), contextlib.redirect_stderr(io.StringIO()), \
+                patch.object(CLIENT, "authorize") as authorize:
+            self.assertEqual(CLIENT.main(), 2)
+            authorize.assert_not_called()
+        for row, option in (
+            (work, False),
+            (dict(work, kind="sonarr"), True),
+            (dict(work, copies=[dict(copy, files="none")]), True),
+            (dict(work, copies=[dict(copy, reportedResolution=777)]), True),
+            (dict(work, copies=[{k: v for k, v in copy.items() if k != "reportedResolution"}]), True),
+        ):
+            with patch.object(CLIENT, "initialize"), \
+                    patch.object(CLIENT, "rpc", return_value={"structuredContent": dict(reply, rows=[row])}), \
+                    self.assertRaises(CLIENT.Refused):
+                CLIENT.read_work_catalogue(48902, "token", first, second, 1, include_resolution=option)
+
     def test_only_exact_loopback_endpoint_is_accepted(self):
         for endpoint in ("http://localhost:48900/mcp", "http://127.0.0.1:48900/mcp?x=1",
                          "http://other@127.0.0.1:48900/mcp", "http://127.0.0.1:65536/mcp",

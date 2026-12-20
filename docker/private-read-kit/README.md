@@ -626,6 +626,13 @@ position de source, de 1 à 2. Un résultat partiel couvre uniquement la
 source observée, et les pages ne figent pas l’état des sources. Le résumé
 n’affiche aucun titre ni identifiant.
 
+Retire `--summary` et ajoute `--include-resolution` pour voir la
+résolution déclarée pour chaque fichier Radarr, par exemple `2160` pour
+2160p. `null` signifie qu’un fichier est signalé, mais que sa résolution
+n’est pas renseignée. Les copies sans fichier déclaré et les séries
+Sonarr n’ont pas ce champ. La valeur n’est pas déduite du nom du titre
+ou vérifiée sur disque, et aucun chemin de fichier n’est renvoyé.
+
 ### Consulter les dates de sortie des films Radarr
 
 Avec une source Radarr autorisée, `--release-dates` ajoute les dates

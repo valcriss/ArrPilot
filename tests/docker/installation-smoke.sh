@@ -677,6 +677,24 @@ private_docker_web() (
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 3
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 3
     echo "The extracted kit verified a page of unified works and copy counts with both native sources, without printing catalogue rows."
+    run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
+      --second-source "${draft_list[1]}" --title tmdb:2000002002 --include-resolution
+    node --input-type=module -e '
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
+      assert.equal(data.state, "observed");
+      assert.equal(data.totalGroups, 1);
+      assert.equal(data.totalCopies, 1);
+      assert.deepEqual(data.rows[0].identity, { service: "tmdb", id: 2000002002 });
+      assert.equal(data.rows[0].copies[0].sourceSlot, 2);
+      assert.equal(data.rows[0].copies[0].files, "reported");
+      assert.equal(data.rows[0].copies[0].reportedResolution, 2160);
+      assert.ok(!JSON.stringify(data).includes("fictional-radarr-copy"));
+    ' "$scratch/packaged-result.json"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 4
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 4
+    echo "The extracted kit verified the native Radarr 2160p evidence without a file path or a separate upstream request."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-

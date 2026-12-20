@@ -353,13 +353,14 @@ def read_mixed_catalogue(port, token, sonarr, radarr, series_page, films_page,
     return {"state": state, **groups}
 
 
-def read_work_catalogue(port, token, first, second, page, title=None, filters=None, summary=False):
+def read_work_catalogue(port, token, first, second, page, title=None, filters=None, summary=False, include_resolution=False):
     initialize(port, token)
     result = rpc(port, token, "tools/call", {
         "name": WORK_TOOL,
         "arguments": {
             "firstSource": first, "secondSource": second, "page": page,
             **({"title": title} if title is not None else {}), **(filters or {}),
+            **({"includeResolution": True} if include_resolution else {}),
         },
     }, message_id=2).get("structuredContent")
     invalid = Refused("Réponse de la médiathèque unifiée non reconnue.")
@@ -401,8 +402,14 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
                 raise invalid
             identities.add(unique)
         for copy in entries:
+            required = {"sourceSlot", "title", "year", "files", "monitored"}
+            if isinstance(copy, dict) and include_resolution and kind == "radarr" and copy.get("files") == "reported":
+                required.add("reportedResolution")
+                value = copy.get("reportedResolution")
+                if value is not None and (type(value) is not int or value not in (480, 576, 720, 1080, 2160)):
+                    raise invalid
             if (not isinstance(copy, dict)
-                    or set(copy) != {"sourceSlot", "title", "year", "files", "monitored"}
+                    or set(copy) != required
                     or type(copy["sourceSlot"]) is not int or copy["sourceSlot"] not in (1, 2)
                     or sources[copy["sourceSlot"] - 1] != "observed"
                     or not isinstance(copy["title"], str) or not 1 <= len(copy["title"]) <= 160
@@ -672,6 +679,8 @@ def main():
     mode.add_argument("--agenda", action="store_true")
     mode.add_argument("--mixed-catalogue", action="store_true")
     mode.add_argument("--work-catalogue", action="store_true")
+    parser.add_argument("--include-resolution", action="store_true",
+                        help="Afficher la résolution déclarée des fichiers Radarr dans la médiathèque.")
     parser.add_argument("--first-source")
     parser.add_argument("--second-source")
     parser.add_argument("--series-page", type=int)
@@ -759,6 +768,8 @@ def main():
                     or int(args.episodes_tvdb) > 2147483647
                     or (args.season is not None and not 0 <= args.season <= 2147483647)):
                 raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
+        if args.include_resolution and (not args.work_catalogue or args.summary):
+            raise Refused("--include-resolution nécessite --work-catalogue sans --summary.")
         if not args.work_catalogue and (args.first_source is not None or args.second_source is not None):
             raise Refused("--first-source et --second-source sont réservés à --work-catalogue.")
         if args.work_catalogue:
@@ -799,7 +810,7 @@ def main():
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
         if args.work_catalogue:
             result = read_work_catalogue(resource_port, token, args.first_source, args.second_source,
-                                         args.page, title, filters, args.summary)
+                                         args.page, title, filters, args.summary, args.include_resolution)
         elif args.mixed_catalogue:
             result = read_mixed_catalogue(resource_port, token, args.sonarr_source, args.radarr_source,
                                           series_page, films_page, title, filters, args.summary)

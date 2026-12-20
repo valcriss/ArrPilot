@@ -1985,7 +1985,21 @@ test("work view groups two consented Radarr copies but drops a changed observati
     imdbId: "tt1234567",
   };
   first.movies.rows = [media];
-  second.movies.rows = [{ ...media, id: 9, hasFile: true }];
+  function withFile(id: number, resolution: number) {
+    return {
+      ...media,
+      id,
+      hasFile: true,
+      movieFileId: id + 20,
+      movieFile: {
+        id: id + 20,
+        movieId: id,
+        path: "/synthetic-private-file",
+        quality: { quality: { resolution } },
+      },
+    };
+  }
+  second.movies.rows = [withFile(9, 2160)];
   let auth = {
     token: "mock",
     clientId: "test-client",
@@ -2017,7 +2031,12 @@ test("work view groups two consented Radarr copies but drops a changed observati
     stillSignedIn: async () => true,
   };
   const read = catalogue.readPage.readWorkCatalogue;
-  const input = { firstSource: draftId, secondSource: other, title: "etoile" };
+  const input = {
+    firstSource: draftId,
+    secondSource: other,
+    title: "etoile",
+    includeResolution: true,
+  };
   const signal = first.permission.signal;
   try {
     expect(
@@ -2037,6 +2056,7 @@ test("work view groups two consented Radarr copies but drops a changed observati
         sources: [draftId, other],
       }),
     ).toBe(true);
+    first.movies.rows = [withFile(8, 1080)];
     const result = await read(auth, input, signal);
     expect(result).toMatchObject({
       state: "observed",
@@ -2046,25 +2066,33 @@ test("work view groups two consented Radarr copies but drops a changed observati
         {
           identity: { service: "tmdb", id: 401 },
           copies: [
-            { sourceSlot: 1, files: "none" },
-            { sourceSlot: 2, files: "reported" },
+            { sourceSlot: 1, files: "reported", reportedResolution: 1080 },
+            { sourceSlot: 2, files: "reported", reportedResolution: 2160 },
           ],
         },
       ],
     });
     expect(JSON.stringify(result)).not.toContain("tt1234567");
+    expect(JSON.stringify(result)).not.toContain("/synthetic-private-file");
     expect(JSON.stringify(result)).not.toContain(draftId);
     expect(second.paths).toEqual([
       "/private/api/v3/system/status",
       "/private/api/v3/movie",
     ]);
+    second.movies.rows = [{ ...withFile(9, 2160), movieFileId: 99 }];
     second.onRead.callback = first.mutate;
     expect(await read(auth, input, signal)).toMatchObject({
       state: "partial",
       sources: ["unavailable", "observed"],
       totalGroups: 1,
       totalCopies: 1,
-      rows: [{ copies: [{ sourceSlot: 2 }] }],
+      rows: [
+        {
+          copies: [
+            { sourceSlot: 2, files: "reported", reportedResolution: null },
+          ],
+        },
+      ],
     });
   } finally {
     catalogue.consent.close();
