@@ -6,10 +6,11 @@ initializer=${2:-arrpilot-local:init}
 mode=${3:-recreation}
 kit_archive=${4:-}
 kit_sha=${5:-}
-kit_env=${6:-}
+received_kit=${6:-}
 if (( $# > 3 )); then
   test "$#" -eq 6
-  test -f "$kit_env"
+  test -d "$received_kit"
+  test ! -L "$received_kit"
   test "$mode" = operator
   test -n "$kit_archive"
   [[ "$kit_sha" =~ ^[a-f0-9]{64}$ ]]
@@ -81,11 +82,14 @@ if [[ "$mode" == operator ]]; then
   test ! -e "$source_dir/package.json"
   overlay="$source_dir/private-read.compose.yaml"
   env_file="$source_dir/.env"
-  if [[ -n "$kit_env" ]]; then
-    # Use the exact environment prepared from the verified transferred pair.
+  if [[ -n "$received_kit" ]]; then
+    # Compare against an independently verified extraction, then actually
+    # boot and run both first reads from the directory left by resume.
     port=8080
-    cp "$kit_env" "$env_file"
-    cmp "$kit_env" "$env_file"
+    bash "$here/verify-resumed-private-kit.sh" "$source_dir" "$received_kit"
+    source_dir="$received_kit"
+    overlay="$source_dir/private-read.compose.yaml"
+    env_file="$source_dir/.env"
   else
     cp "$source_dir/.env.example" "$env_file"
     sed -i \
