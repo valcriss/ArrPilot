@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,40 @@ class PrivateReadKit(unittest.TestCase):
             for entry, digest in checksums.items():
                 self.assertEqual(hashlib.sha256(kit.read(entry)).hexdigest(), digest)
             self.assertNotIn(b"UNRELATED_SECRET", first.read_bytes())
+
+    def test_documented_first_read_commands_match_extracted_kit(self):
+        result = self.package("kit.zip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.extract("kit.zip", "received").returncode, 0)
+        received = self.work / "received"
+        guide = (received / "README.md").read_text()
+        commands = [shlex.split(line) for line in guide.splitlines()
+                    if line.startswith("python3 arrpilot-local.py review-first-reads ")]
+        prefix = ["python3", "arrpilot-local.py", "review-first-reads"]
+        cases = [
+            (["--sonarr", "sonarr.json", "--radarr", "radarr.json"], None),
+            (["--sonarr", "sonarr.json"], "radarr"),
+            (["--radarr", "radarr.json"], "sonarr"),
+        ]
+        self.assertEqual(commands, [prefix + args for args, _ in cases])
+        for kind in ("sonarr", "radarr"):
+            (received / f"{kind}.json").write_text(json.dumps({
+                "mode": "catalogue", "state": "observed", "page": 1,
+                "rowCount": 0, "hasNextPage": False, "sourceKind": kind,
+            }))
+        for args, missing in cases:
+            with self.subTest(missing=missing):
+                result = subprocess.run(
+                    [sys.executable, *prefix[1:], *args], cwd=received,
+                    env={"PATH": ""}, capture_output=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = json.loads(result.stdout)
+                self.assertEqual(summary.get("nextRead"), missing)
+                for kind in ("sonarr", "radarr"):
+                    expected = ({"state": "not-supplied"} if kind == missing else
+                                {"state": "observed", "rowCount": 0, "hasNextPage": False})
+                    self.assertEqual(summary["sources"][kind], expected)
 
     def test_review_first_reads_works_from_extracted_kit_without_docker(self):
         self.assertEqual(self.package("kit.zip").returncode, 0)
