@@ -278,6 +278,22 @@ if docker image inspect "$initializer" >/dev/null 2>&1; then
   echo "The interrupted-load fixture retained the initializer." >&2
   exit 1
 fi
+node "$tool" preflight-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/uncreated-kit" > "$scratch/next-receive.json"
+node "$tool" preflight-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/validated-config" > "$scratch/next-resume.json"
+blocked_status=0
+node "$tool" preflight-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/received-kit" > "$scratch/next-blocked.json" || blocked_status=$?
+test "$blocked_status" -eq 4
+node -e '
+  const assert = require("node:assert/strict");
+  const [fresh, paused, existing] = process.argv.slice(1).map(path => require(path));
+  for (const [result, next] of [[fresh, "receive-new"], [paused, "resume-extracted"], [existing, "destination-occupied"]]) {
+    assert.equal(result.status, "private-kit-preflight-passed");
+    assert.equal(result.next, next);
+    assert.deepEqual(Object.keys(result).sort(), ["next", "platform", "revision", "status"]);
+  }
+' "$scratch/next-receive.json" "$scratch/next-resume.json" "$scratch/next-blocked.json"
+test ! -e "$scratch/uncreated-kit"
+test ! -e "$scratch/validated-config/.env"
 if node "$tool" resume-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/received-kit" >/dev/null 2>&1; then
   echo "The receiver resumed into a configured directory." >&2
   exit 1

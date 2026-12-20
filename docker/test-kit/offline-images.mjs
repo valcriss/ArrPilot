@@ -915,12 +915,36 @@ async function verifyPrivateZip(directory, revision, kitSha) {
   }
 }
 
+async function reviewReceiveDestination(
+  directory,
+  destination,
+  revision,
+  kitSha,
+) {
+  const local = resolve(destination);
+  let entry;
+  try {
+    entry = await lstat(local);
+  } catch (error) {
+    if (error?.code === "ENOENT") return "receive-new";
+    throw error;
+  }
+  if (!entry.isDirectory()) return "destination-occupied";
+  try {
+    await extractPrivateKit(directory, local, revision, kitSha, true);
+    return "resume-extracted";
+  } catch (error) {
+    if (error instanceof BundleError) return "destination-occupied";
+    throw error;
+  }
+}
+
 /** Check the complete transfer and local engine without extracting or importing. */
 export async function preflightPrivateKit(
   directory,
   trustedManifestSha,
   trustedKitSha,
-  { run = docker } = {},
+  { run = docker, destination } = {},
 ) {
   directory = resolve(directory);
   const bundle = await readPrivateTransfer(
@@ -928,15 +952,28 @@ export async function preflightPrivateKit(
     trustedManifestSha,
     trustedKitSha,
   );
-  await withVerifiedArchive(directory, bundle, async (_handle, unchanged) => {
-    await verifyPrivateZip(directory, bundle.revision, trustedKitSha);
-    await inspectReceiverImages(bundle, run, false, true);
-    await unchanged();
-  });
+  const next = await withVerifiedArchive(
+    directory,
+    bundle,
+    async (_handle, unchanged) => {
+      await verifyPrivateZip(directory, bundle.revision, trustedKitSha);
+      await inspectReceiverImages(bundle, run, false, true);
+      await unchanged();
+      if (destination !== undefined)
+        return reviewReceiveDestination(
+          directory,
+          destination,
+          bundle.revision,
+          trustedKitSha,
+        );
+      return undefined;
+    },
+  );
   return {
     status: "private-kit-preflight-passed",
     platform: bundle.platform,
     revision: bundle.revision,
+    ...(next === undefined ? {} : { next }),
   };
 }
 
@@ -1003,6 +1040,13 @@ async function main(args) {
     return preparePrivateKitEnvironment(directory, values[0], values[1]);
   if (mode === "preflight-private-kit" && directory && values.length === 2)
     return preflightPrivateKit(directory, ...values);
+  if (mode === "preflight-private-kit" && directory && values.length === 3) {
+    const report = await preflightPrivateKit(directory, values[0], values[1], {
+      destination: values[2],
+    });
+    if (report.next === "destination-occupied") process.exitCode = 4;
+    return report;
+  }
   if (mode === "receive-private-kit" && directory && values.length === 3)
     return receivePrivateKit(directory, ...values);
   if (mode === "resume-private-kit" && directory && values.length === 3)
@@ -1024,7 +1068,7 @@ async function main(args) {
     return report;
   }
   fail(
-    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, export-private-kit <new-directory> <platform> <server-tag> <init-tag> <revision>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, preflight-private-kit <directory> <manifest-sha256> <kit-sha256>, receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, resume-private-kit <directory> <manifest-sha256> <kit-sha256> <existing-kit>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
+    "Expected export <new-directory> <linux/amd64|linux/arm64> <server-tag> <init-tag>, export-private-kit <new-directory> <platform> <server-tag> <init-tag> <revision>, verify/preflight/verify-loaded <directory> <manifest-sha256>, ready-kit <directory> <manifest-sha256> <new-env-file>, ready-private-kit <directory> <manifest-sha256> <extracted-kit-directory>, preflight-private-kit <directory> <manifest-sha256> <kit-sha256> [destination], receive-private-kit <directory> <manifest-sha256> <kit-sha256> <new-directory>, resume-private-kit <directory> <manifest-sha256> <kit-sha256> <existing-kit>, review-first-start <directory> <manifest-sha256> <env-file> <new-project>, review-running-kit <directory> <manifest-sha256> <env-file> <project>, or review-kit-readiness <directory> <manifest-sha256> <env-file> <project>",
   );
 }
 
