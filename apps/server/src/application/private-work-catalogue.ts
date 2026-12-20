@@ -14,6 +14,7 @@ export type PrivateWorkCopy = {
   year: number;
   files: "reported" | "none" | "unknown";
   monitored: boolean | null;
+  reportedResolution?: z.infer<typeof resolution> | null;
 };
 
 const pageSize = 20;
@@ -21,6 +22,7 @@ const maxCopies = 2 * maxPrivateCatalogueRows;
 const sourceSlot = z.literal([1, 2]);
 const kind = z.literal(["sonarr", "radarr"]);
 const fileState = z.literal(["reported", "none", "unknown"]);
+const resolution = z.literal([480, 576, 720, 1080, 2160]);
 const page = z
   .int()
   .min(1)
@@ -29,7 +31,12 @@ const source = privateCataloguePageInput.shape.source;
 
 export const privateWorkCatalogueRequest = privateCataloguePageInput
   .pick({ title: true, year: true, monitoring: true, fileState: true })
-  .extend({ firstSource: source, secondSource: source, page: page.default(1) })
+  .extend({
+    firstSource: source,
+    secondSource: source,
+    page: page.default(1),
+    includeResolution: z.boolean().optional(),
+  })
   .refine(({ firstSource, secondSource }) => firstSource !== secondSource);
 
 export const privateWorkCatalogueOutput = z.strictObject({
@@ -60,6 +67,7 @@ export const privateWorkCatalogueOutput = z.strictObject({
               year: z.int().min(0).max(9999),
               files: fileState,
               monitored: z.boolean().nullable(),
+              reportedResolution: resolution.nullable().optional(),
             }),
           )
           .min(1)
@@ -113,12 +121,21 @@ export function projectObservedWorkCatalogue(
                   : "reported",
           };
         })
-      : entry.library.movies.map((row) => ({
-          ...row,
-          kind: entry.kind,
-          sourceSlot,
-          files: row.hasFile ? "reported" : "none",
-        }));
+      : entry.library.movies.map((row) => {
+          const value =
+            selection.includeResolution &&
+            row.hasFile &&
+            "reportedResolution" in row
+              ? resolution.safeParse(row.reportedResolution).data
+              : undefined;
+          return {
+            ...row,
+            kind: entry.kind,
+            sourceSlot,
+            files: row.hasFile ? "reported" : "none",
+            reportedResolution: value ?? null,
+          };
+        });
   });
   const title = selection.title ?? "";
   const query = parsePrivateCatalogueIdentity(title);
@@ -148,6 +165,7 @@ export function projectObservedWorkCatalogue(
         (selection.fileState === undefined ||
           copy.files === selection.fileState),
       selection.page,
+      selection.includeResolution,
     ),
   };
 }
@@ -159,6 +177,7 @@ export function projectPrivateWorkCatalogue(
   entries: readonly PrivateWorkCopy[],
   matches: (copy: PrivateWorkCopy) => boolean,
   page: number,
+  includeResolution = false,
 ) {
   const identities = indexPrivateWorkKeys(entries);
   const groups = new Map<string | PrivateWorkCopy, PrivateWorkCopy[]>();
@@ -206,13 +225,26 @@ export function projectPrivateWorkCatalogue(
               id: first.canonicalId,
             }
           : null,
-      copies: copies.map(({ sourceSlot, title, year, files, monitored }) => ({
-        sourceSlot,
-        title,
-        year,
-        files,
-        monitored,
-      })),
+      copies: copies.map(
+        ({
+          sourceSlot,
+          title,
+          year,
+          files,
+          monitored,
+          kind,
+          reportedResolution,
+        }) => ({
+          sourceSlot,
+          title,
+          year,
+          files,
+          monitored,
+          ...(includeResolution && kind === "radarr" && files === "reported"
+            ? { reportedResolution: reportedResolution ?? null }
+            : {}),
+        }),
+      ),
     };
   });
   return {
