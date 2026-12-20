@@ -1,4 +1,8 @@
 import {
+  privateWorkCatalogueOutput,
+  privateWorkCatalogueRequest,
+} from "../application/private-work-catalogue.js";
+import {
   privateMixedCatalogueOutput,
   privateMixedCatalogueRequest,
 } from "../application/private-mixed-catalogue.js";
@@ -39,6 +43,7 @@ type ReadEpisodes = PrivateCatalogue["readEpisodes"];
 type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
 type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
+type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
 export function registerLocalPrivateCataloguePageTool(
@@ -142,6 +147,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
   readMixedCatalogue?: ReadMixedCatalogue;
+  readWorkCatalogue?: ReadWorkCatalogue;
   readDestination?: ReadDestination;
 }) {
   const transport = createMcpHandler(
@@ -265,6 +271,47 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               // No upstream data or errors are relayed through failures.
             }
             const output = privateMixedCatalogueOutput.safeParse(result);
+            if (!output.success || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Catalogue sources not visible." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readWorkCatalogue = options.readWorkCatalogue;
+      if (readWorkCatalogue)
+        server.registerTool(
+          "read_local_arr_work_catalogue",
+          {
+            description:
+              "Group matching copies by verified catalogue identity across two separately approved sources. Slots 1 and 2 follow firstSource and secondSource. Two sources of the same kind are allowed. A partial response covers only observed catalogues. Counts precede paging; file evidence is not verified on disk. Read-only; no snapshot is retained.",
+            inputSchema: privateWorkCatalogueRequest,
+            outputSchema: privateWorkCatalogueOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadWorkCatalogue>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readWorkCatalogue(authInfo, input, signal);
+            } catch {
+              // No upstream data or errors are relayed through failures.
+            }
+            const output = privateWorkCatalogueOutput.safeParse(result);
             if (!output.success || signal.aborted)
               return {
                 isError: true,

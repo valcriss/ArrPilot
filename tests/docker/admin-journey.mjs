@@ -1444,6 +1444,7 @@ async function privateDockerMcp() {
           "read_local_sonarr_calendar",
           "read_local_arr_agenda",
           "read_local_arr_mixed_catalogue",
+          "read_local_arr_work_catalogue",
           destinationTool,
         ],
       );

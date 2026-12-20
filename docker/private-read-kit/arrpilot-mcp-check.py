@@ -24,6 +24,10 @@ SOURCE_PATTERN = r"arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 AGENDA_MAX_ROWS = 512 + 512 * 3
 AGENDA_MAX_PAGE = (AGENDA_MAX_ROWS + 19) // 20
 MAX_BODY = 128 * 1024
+WORK_TOOL = "read_local_arr_work_catalogue"
+# The structured result and textual MCP representation can both contain
+# 1,024 bounded copies, including escaped characters in 160-character titles.
+WORK_MAX_BODY = 3 * 1024 * 1024
 
 
 class Refused(Exception):
@@ -124,7 +128,7 @@ def authorize(issuer, resource, callback_port, verifier, *, timeout=180, output=
         return server.code, redirect
 
 
-def post(port, path, body, headers, *, expected=200):
+def post(port, path, body, headers, *, expected=200, max_body=MAX_BODY):
     # Literal IP, no ambient proxy, no redirect, no cookie jar.
     connection = HTTPConnection("127.0.0.1", port, timeout=9)
     try:
@@ -132,8 +136,8 @@ def post(port, path, body, headers, *, expected=200):
         response = connection.getresponse()
         if response.status != expected:
             raise Refused(f"Le serveur local a refusé la demande (HTTP {response.status}).")
-        data = response.read(MAX_BODY + 1)
-        if len(data) > MAX_BODY:
+        data = response.read(max_body + 1)
+        if len(data) > max_body:
             raise Refused("La réponse du serveur local dépasse la limite.")
         return response.headers.get_content_type(), data
     finally:
@@ -164,10 +168,11 @@ def rpc(port, token, method, params, *, message_id=None):
     request = {"jsonrpc": "2.0", "method": method, "params": params}
     if message_id is not None:
         request["id"] = message_id
+    body_limit = {"max_body": WORK_MAX_BODY} if method == "tools/call" and params.get("name") == WORK_TOOL else {}
     content_type, data = post(port, "/mcp", json.dumps(request), {
         "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
         "Authorization": "Bearer " + token, "MCP-Protocol-Version": VERSION,
-    }, expected=202 if message_id is None else 200)
+    }, expected=202 if message_id is None else 200, **body_limit)
     if message_id is None:
         return None
     if content_type == "text/event-stream":
@@ -346,6 +351,69 @@ def read_mixed_catalogue(port, token, sonarr, radarr, series_page, films_page,
     if result["state"] != state:
         raise invalid
     return {"state": state, **groups}
+
+
+def read_work_catalogue(port, token, first, second, page, title=None, filters=None, summary=False):
+    initialize(port, token)
+    result = rpc(port, token, "tools/call", {
+        "name": WORK_TOOL,
+        "arguments": {
+            "firstSource": first, "secondSource": second, "page": page,
+            **({"title": title} if title is not None else {}), **(filters or {}),
+        },
+    }, message_id=2).get("structuredContent")
+    invalid = Refused("Réponse de la médiathèque unifiée non reconnue.")
+    fields = {"state", "sources", "page", "totalGroups", "totalCopies", "nextPage", "rows"}
+    if not isinstance(result, dict) or set(result) != fields:
+        raise invalid
+    sources = result["sources"]
+    groups, copies = result["totalGroups"], result["totalCopies"]
+    rows = result["rows"]
+    if (not isinstance(sources, list) or len(sources) != 2
+            or any(slot not in ("observed", "unavailable") for slot in sources)
+            or result["state"] != ("unavailable", "partial", "observed")[sources.count("observed")]
+            or type(groups) is not int or type(copies) is not int
+            or not 0 <= groups <= copies <= 512 * sources.count("observed")
+            or (groups == 0) != (copies == 0)
+            or type(result["page"]) is not int or result["page"] != page
+            or result["nextPage"] != (page + 1 if page * 20 < groups else None)
+            or type(result["nextPage"]) not in (int, type(None))
+            or not isinstance(rows, list) or len(rows) != max(0, min(20, groups - (page - 1) * 20))):
+        raise invalid
+    visible_copies = 0
+    identities = set()
+    for work in rows:
+        if not isinstance(work, dict) or set(work) != {"kind", "identity", "copies"}:
+            raise invalid
+        kind, identity, entries = work["kind"], work["identity"], work["copies"]
+        if kind not in ("sonarr", "radarr") or not isinstance(entries, list) or not entries:
+            raise invalid
+        if identity is None:
+            if len(entries) != 1:
+                raise invalid
+        else:
+            if (not isinstance(identity, dict) or set(identity) != {"service", "id"}
+                    or identity["service"] != ("tvdb" if kind == "sonarr" else "tmdb")
+                    or type(identity["id"]) is not int or not 1 <= identity["id"] <= 2147483647):
+                raise invalid
+            unique = (kind, identity["id"])
+            if unique in identities:
+                raise invalid
+            identities.add(unique)
+        for copy in entries:
+            if (not isinstance(copy, dict)
+                    or set(copy) != {"sourceSlot", "title", "year", "files", "monitored"}
+                    or type(copy["sourceSlot"]) is not int or copy["sourceSlot"] not in (1, 2)
+                    or sources[copy["sourceSlot"] - 1] != "observed"
+                    or not isinstance(copy["title"], str) or not 1 <= len(copy["title"]) <= 160
+                    or type(copy["year"]) is not int or not 0 <= copy["year"] <= 9999
+                    or copy["files"] not in ("reported", "none", "unknown")
+                    or type(copy["monitored"]) not in (bool, type(None))):
+                raise invalid
+        visible_copies += len(entries)
+    if visible_copies + groups - len(rows) > copies or (len(rows) == groups and visible_copies != copies):
+        raise invalid
+    return {key: value for key, value in result.items() if not summary or key != "rows"}
 
 
 def movie_release_window(start, end, kind):
@@ -603,6 +671,9 @@ def main():
     mode.add_argument("--source")
     mode.add_argument("--agenda", action="store_true")
     mode.add_argument("--mixed-catalogue", action="store_true")
+    mode.add_argument("--work-catalogue", action="store_true")
+    parser.add_argument("--first-source")
+    parser.add_argument("--second-source")
     parser.add_argument("--series-page", type=int)
     parser.add_argument("--films-page", type=int)
     parser.add_argument("--sonarr-source")
@@ -688,7 +759,17 @@ def main():
                     or int(args.episodes_tvdb) > 2147483647
                     or (args.season is not None and not 0 <= args.season <= 2147483647)):
                 raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
-        if args.agenda or args.mixed_catalogue:
+        if not args.work_catalogue and (args.first_source is not None or args.second_source is not None):
+            raise Refused("--first-source et --second-source sont réservés à --work-catalogue.")
+        if args.work_catalogue:
+            if (not all(value and re.fullmatch(SOURCE_PATTERN, value)
+                        for value in (args.first_source, args.second_source))
+                    or args.first_source == args.second_source or not 1 <= args.page <= 52
+                    or any(value is not None for value in (args.sonarr_source, args.radarr_source,
+                           args.start, args.end, args.expect_kind))
+                    or episodes or args.release_dates or args.file_counts or args.check_hidden_source):
+                raise Refused("Indique deux brouillons exacts et distincts, une page de 1 à 52 et les filtres de médiathèque.")
+        elif args.agenda or args.mixed_catalogue:
             if args.expect_kind is not None:
                 raise Refused("--expect-kind est réservé à la lecture d’un catalogue.")
             if (not all(value and re.fullmatch(SOURCE_PATTERN, value)
@@ -716,7 +797,10 @@ def main():
         verifier = token_urlsafe(32)
         code, redirect = authorize(args.issuer, args.resource, args.callback_port, verifier)
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
-        if args.mixed_catalogue:
+        if args.work_catalogue:
+            result = read_work_catalogue(resource_port, token, args.first_source, args.second_source,
+                                         args.page, title, filters, args.summary)
+        elif args.mixed_catalogue:
             result = read_mixed_catalogue(resource_port, token, args.sonarr_source, args.radarr_source,
                                           series_page, films_page, title, filters, args.summary)
         elif args.agenda:
@@ -732,7 +816,7 @@ def main():
         if args.check_hidden_source:
             raise Refused("Le catalogue est lisible : aucun résumé de non-divulgation produit.")
         print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else "radarr" if args.release_dates else args.expect_kind,
-                                        episodes=episodes) if args.summary and not args.mixed_catalogue else result,
+                                        episodes=episodes) if args.summary and not (args.mixed_catalogue or args.work_catalogue) else result,
                          indent=2, ensure_ascii=True))
         return 0
     except SourceNotVisible as exc:

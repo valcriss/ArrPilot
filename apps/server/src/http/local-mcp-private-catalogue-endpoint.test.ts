@@ -88,6 +88,15 @@ test("the dedicated local resource never registers demo, write, or download tool
     },
     films: { state: "unavailable" as const },
   }));
+  const readWorkCatalogue = vi.fn(async () => ({
+    state: "partial",
+    sources: ["observed", "unavailable"],
+    page: 1,
+    totalGroups: 0,
+    totalCopies: 0,
+    nextPage: null,
+    rows: [],
+  }));
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -112,6 +121,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     readSonarrCalendar,
     readMixedAgenda,
     readMixedCatalogue,
+    readWorkCatalogue,
   });
   const post = (
     method: string,
@@ -199,6 +209,10 @@ test("the dedicated local resource never registers demo, write, or download tool
           },
           {
             name: "read_local_arr_mixed_catalogue",
+            annotations: { readOnlyHint: true },
+          },
+          {
+            name: "read_local_arr_work_catalogue",
             annotations: { readOnlyHint: true },
           },
           {
@@ -347,7 +361,39 @@ test("the dedicated local resource never registers demo, write, or download tool
     expect(JSON.stringify(hiddenCatalogue)).not.toContain(
       "private synthetic detail",
     );
+    const works = {
+      name: "read_local_arr_work_catalogue",
+      arguments: {
+        firstSource: source,
+        secondSource: agenda.arguments.radarrSource,
+      },
+    };
+    expect(
+      await result("tools/call", {
+        ...works,
+        arguments: { ...works.arguments, secondSource: source },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readWorkCatalogue).not.toHaveBeenCalled();
+    expect(await result("tools/call", works)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "partial",
+          sources: ["observed", "unavailable"],
+          totalGroups: 0,
+          totalCopies: 0,
+        },
+      },
+    });
+    readWorkCatalogue.mockResolvedValueOnce({
+      ...(await readWorkCatalogue()),
+      internal: "synthetic private detail",
+    } as never);
+    const malformed = await result("tools/call", works);
+    expect(malformed).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(malformed)).not.toContain("synthetic private detail");
     revoked = true;
+    expect((await post("tools/call", works)).status).toBe(401);
     expect((await post("tools/call", mixedCatalogue)).status).toBe(401);
     expect(readMixedCatalogue).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", calendar)).status).toBe(401);

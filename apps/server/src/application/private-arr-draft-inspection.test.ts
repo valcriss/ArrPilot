@@ -1950,3 +1950,123 @@ test("the mixed MCP catalogue does not contact the other choice or a wrong sourc
     catalogue.consent.close();
   }
 });
+
+test("work view groups two consented Radarr copies but drops a changed observation", async () => {
+  const other = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
+  const host = "second.fixture.invalid";
+  const addr = "192.168.10.12";
+  const url = "https://" + host + "/private/";
+  const first = fixture("radarr");
+  const second = fixture("radarr", {
+    draftId: other,
+    identity: host,
+    address: addr,
+    baseUrl: url,
+  });
+  const shares = parsePrivateArrApproval({
+    version: 1,
+    sources: [
+      { draftId, baseUrl, address, keySha256: "ab".repeat(32) },
+      {
+        draftId: other,
+        baseUrl: url,
+        address: addr,
+        keySha256: "ab".repeat(32),
+      },
+    ],
+  });
+  const media = {
+    id: 8,
+    tmdbId: 401,
+    title: "L’Étoile",
+    year: 2026,
+    monitored: true,
+    hasFile: false,
+    imdbId: "tt1234567",
+  };
+  first.movies.rows = [media];
+  second.movies.rows = [{ ...media, id: 9, hasFile: true }];
+  let auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "shared-grant" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    {
+      ...first.options,
+      approval: shares,
+      store: {
+        readPrivateArrDraftBinding: async (_actor, id) =>
+          id === draftId ? first.binding() : second.binding(),
+        readApprovedArrDraftKey: async (_actor, id) =>
+          id === draftId ? first.readKey() : second.readKey(),
+      },
+      connect: async (target) =>
+        target.address === address ? first.connect() : second.connect(),
+    },
+    [draftId, other],
+    async () => auth,
+  );
+  const grant = {
+    id: "shared-grant",
+    clientId: auth.clientId,
+    accountId: "admin",
+    stillSignedIn: async () => true,
+  };
+  const read = catalogue.readPage.readWorkCatalogue;
+  const input = { firstSource: draftId, secondSource: other, title: "etoile" };
+  const signal = first.permission.signal;
+  try {
+    expect(
+      await catalogue.consent.activate({ ...grant, sources: [draftId] }),
+    ).toBe(true);
+    expect(await read(auth, input, signal)).toMatchObject({
+      state: "partial",
+      sources: ["observed", "unavailable"],
+      totalCopies: 1,
+    });
+    expect(second.paths).toEqual([]);
+    auth = { ...auth, extra: { ...auth.extra, consentId: "both-grant" } };
+    expect(
+      await catalogue.consent.activate({
+        ...grant,
+        id: "both-grant",
+        sources: [draftId, other],
+      }),
+    ).toBe(true);
+    const result = await read(auth, input, signal);
+    expect(result).toMatchObject({
+      state: "observed",
+      totalGroups: 1,
+      totalCopies: 2,
+      rows: [
+        {
+          identity: { service: "tmdb", id: 401 },
+          copies: [
+            { sourceSlot: 1, files: "none" },
+            { sourceSlot: 2, files: "reported" },
+          ],
+        },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toContain("tt1234567");
+    expect(JSON.stringify(result)).not.toContain(draftId);
+    expect(second.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/movie",
+    ]);
+    second.onRead.callback = first.mutate;
+    expect(await read(auth, input, signal)).toMatchObject({
+      state: "partial",
+      sources: ["unavailable", "observed"],
+      totalGroups: 1,
+      totalCopies: 1,
+      rows: [{ copies: [{ sourceSlot: 2 }] }],
+    });
+  } finally {
+    catalogue.consent.close();
+  }
+});
