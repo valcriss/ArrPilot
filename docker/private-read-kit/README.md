@@ -519,6 +519,12 @@ reste un groupe séparé. En cas de lecture partielle, seuls les catalogues
 lus contribuent ; si aucun ne répond, les compteurs sont absents.
 Ce n’est ni un inventaire du disque ni un total de la bibliothèque.
 
+Ajoute `--source-limits` pour savoir si une source autorisée a dépassé
+le plafond de lecture (512 titres ou 1 Mio par source). Ce résultat
+n’est pas tronqué : le catalogue concerné est indisponible et ne
+contribue pas aux compteurs. Une valeur `null` n’indique aucune cause
+confirmée. Ce plafond reste distinct du test de charge de la V1.
+
 ### Faire le bilan de la première lecture
 
 1. Dans le Web, vérifie que Sonarr et Radarr sont tous les deux indiqués

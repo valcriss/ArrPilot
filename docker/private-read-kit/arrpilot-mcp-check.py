@@ -369,6 +369,8 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
     fields = {"state", "sources", "page", "totalGroups", "totalCopies", "nextPage", "rows"}
     if compare_files:
         fields.add("observedAt")
+    if (filters or {}).get("includeSourceLimits") is True:
+        fields.add("sourceLimits")
     if ((filters or {}).get("includeWorkCounts") is True
             and isinstance(result, dict) and result.get("state") in ("partial", "observed")):
         fields.add("workCounts")
@@ -388,6 +390,12 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
             or type(result["nextPage"]) not in (int, type(None))
             or not isinstance(rows, list) or len(rows) != max(0, min(20, groups - (page - 1) * 20))):
         raise invalid
+    if "sourceLimits" in fields:
+        limits = result["sourceLimits"]
+        if (not isinstance(limits, list) or len(limits) != 2 or any(
+                code is not None and (code != "catalogue-too-large" or state != "unavailable")
+                for code, state in zip(limits, sources))):
+            raise invalid
     counts = result.get("workCounts")
     count_fields = ("fileReported", "allMatchingCopiesReportNoFile", "insufficientEvidence")
     if "workCounts" in fields and (not isinstance(counts, dict) or set(counts) != set(count_fields)
@@ -728,6 +736,8 @@ def main():
     mode.add_argument("--agenda", action="store_true")
     mode.add_argument("--mixed-catalogue", action="store_true")
     mode.add_argument("--work-catalogue", action="store_true")
+    parser.add_argument("--source-limits", action="store_true",
+                        help="Signaler par source une limite de lecture du catalogue, si connue et autorisée.")
     parser.add_argument("--work-counts", action="store_true",
                         help="Compter les groupes filtrés par état du fichier avant pagination, sur les sources lues.")
     parser.add_argument("--copies", choices=("multiple", "multiple-sources"),
@@ -825,6 +835,10 @@ def main():
                     or int(args.episodes_tvdb) > 2147483647
                     or (args.season is not None and not 0 <= args.season <= 2147483647)):
                 raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
+        if args.source_limits:
+            if not args.work_catalogue:
+                raise Refused("--source-limits nécessite --work-catalogue.")
+            filters["includeSourceLimits"] = True
         if args.work_counts:
             if not args.work_catalogue:
                 raise Refused("--work-counts nécessite --work-catalogue.")

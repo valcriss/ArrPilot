@@ -680,14 +680,15 @@ private_docker_web() (
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 2
     echo "The extracted Python MCP client verified independent mixed catalogue pages, summaries and observed empty results with both native sources expressly consented."
     run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
-      --second-source "${draft_list[1]}" --page 2 --summary --work-counts
+      --second-source "${draft_list[1]}" --page 2 --summary --work-counts --source-limits
     node --input-type=module -e '
       import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
       const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
-      assert.deepEqual(Object.keys(data).sort(), ["nextPage", "page", "sources", "state", "totalCopies", "totalGroups", "workCounts"]);
+      assert.deepEqual(Object.keys(data).sort(), ["nextPage", "page", "sourceLimits", "sources", "state", "totalCopies", "totalGroups", "workCounts"]);
       assert.equal(data.state, "observed");
       assert.deepEqual(data.sources, ["observed", "observed"]);
+      assert.deepEqual(data.sourceLimits, [null, null]);
       assert.equal(data.totalCopies, 1024);
       assert.ok(data.totalGroups > 40 && data.totalGroups <= 1024);
       assert.equal(data.page, 2);

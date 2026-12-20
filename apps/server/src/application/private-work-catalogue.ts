@@ -41,6 +41,7 @@ export const privateWorkCatalogueRequest = privateCataloguePageInput
     includeResolution: z.boolean().optional(),
     includeFileSize: z.boolean().optional(),
     includeObservedAt: z.boolean().optional(),
+    includeSourceLimits: z.boolean().optional(),
     includeWorkCounts: z.boolean().optional(),
     copies: copiesFilter.optional(),
     resolution: z.union([resolution, z.literal("unknown")]).optional(),
@@ -60,6 +61,12 @@ export const privateWorkCatalogueOutput = z
       z.literal(["observed", "unavailable"]),
       z.literal(["observed", "unavailable"]),
     ]),
+    sourceLimits: z
+      .tuple([
+        z.literal("catalogue-too-large").nullable(),
+        z.literal("catalogue-too-large").nullable(),
+      ])
+      .optional(),
     observedAt: z
       .tuple([z.iso.datetime().nullable(), z.iso.datetime().nullable()])
       .optional(),
@@ -102,6 +109,13 @@ export const privateWorkCatalogueOutput = z
       )
       .max(pageSize),
   })
+  .refine(
+    ({ sources, sourceLimits }) =>
+      sourceLimits === undefined ||
+      sourceLimits.every(
+        (limit, slot) => limit === null || sources[slot] === "unavailable",
+      ),
+  )
   .refine(
     ({ state, totalGroups, workCounts }) =>
       workCounts === undefined ||
