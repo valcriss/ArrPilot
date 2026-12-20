@@ -353,7 +353,8 @@ def read_mixed_catalogue(port, token, sonarr, radarr, series_page, films_page,
     return {"state": state, **groups}
 
 
-def read_work_catalogue(port, token, first, second, page, title=None, filters=None, summary=False, include_resolution=False):
+def read_work_catalogue(port, token, first, second, page, title=None, filters=None, summary=False, include_resolution=False, *, compare_files=False):
+    include_resolution = include_resolution or compare_files
     initialize(port, token)
     result = rpc(port, token, "tools/call", {
         "name": WORK_TOOL,
@@ -361,10 +362,13 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
             "firstSource": first, "secondSource": second, "page": page,
             **({"title": title} if title is not None else {}), **(filters or {}),
             **({"includeResolution": True} if include_resolution else {}),
+            **({"includeFileSize": True, "includeObservedAt": True} if compare_files else {}),
         },
     }, message_id=2).get("structuredContent")
     invalid = Refused("Réponse de la médiathèque unifiée non reconnue.")
     fields = {"state", "sources", "page", "totalGroups", "totalCopies", "nextPage", "rows"}
+    if compare_files:
+        fields.add("observedAt")
     if not isinstance(result, dict) or set(result) != fields:
         raise invalid
     sources = result["sources"]
@@ -381,6 +385,22 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
             or type(result["nextPage"]) not in (int, type(None))
             or not isinstance(rows, list) or len(rows) != max(0, min(20, groups - (page - 1) * 20))):
         raise invalid
+    if compare_files:
+        observed_at = result["observedAt"]
+        if not isinstance(observed_at, list) or len(observed_at) != 2:
+            raise invalid
+        for state, instant in zip(sources, observed_at):
+            if state == "unavailable":
+                if instant is not None:
+                    raise invalid
+                continue
+            if (not isinstance(instant, str)
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z", instant)):
+                raise invalid
+            try:
+                datetime.fromisoformat(instant[:-1] + "+00:00")
+            except ValueError:
+                raise invalid from None
     visible_copies = 0
     identities = set()
     for work in rows:
@@ -408,6 +428,11 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
                 value = copy.get("reportedResolution")
                 if value is not None and (type(value) is not int or value not in (480, 576, 720, 1080, 2160)):
                     raise invalid
+            if isinstance(copy, dict) and compare_files and kind == "radarr" and copy.get("files") == "reported":
+                required.add("reportedFileBytes")
+                size = copy.get("reportedFileBytes")
+                if size is not None and (type(size) is not int or not 1 <= size <= 9007199254740991):
+                    raise invalid
             if (not isinstance(copy, dict)
                     or set(copy) != required
                     or type(copy["sourceSlot"]) is not int or copy["sourceSlot"] not in (1, 2)
@@ -426,7 +451,7 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
         visible_copies += len(entries)
     if visible_copies + groups - len(rows) > copies or (len(rows) == groups and visible_copies != copies):
         raise invalid
-    return {key: value for key, value in result.items() if not summary or key != "rows"}
+    return {key: value for key, value in result.items() if not summary or key not in ("rows", "observedAt")}
 
 
 def movie_release_window(start, end, kind):
@@ -685,6 +710,8 @@ def main():
     mode.add_argument("--agenda", action="store_true")
     mode.add_argument("--mixed-catalogue", action="store_true")
     mode.add_argument("--work-catalogue", action="store_true")
+    parser.add_argument("--compare-files", action="store_true",
+                        help="Afficher la résolution, la taille déclarée et l’heure de lecture par source.")
     parser.add_argument("--resolution", choices=("480", "576", "720", "1080", "2160", "unknown"),
                         help="Limiter la médiathèque aux fichiers Radarr de cette résolution déclarée.")
     parser.add_argument("--include-resolution", action="store_true",
@@ -780,6 +807,8 @@ def main():
             if not args.work_catalogue or args.file_state not in (None, "reported"):
                 raise Refused("--resolution nécessite --work-catalogue et des fichiers déclarés.")
             filters["resolution"] = ("unknown" if args.resolution == "unknown" else int(args.resolution))
+        if args.compare_files and (not args.work_catalogue or args.summary):
+            raise Refused("--compare-files nécessite --work-catalogue sans --summary.")
         if args.include_resolution and (not args.work_catalogue or args.summary):
             raise Refused("--include-resolution nécessite --work-catalogue sans --summary.")
         if not args.work_catalogue and (args.first_source is not None or args.second_source is not None):
@@ -822,7 +851,8 @@ def main():
         token = exchange(issuer_port, args.resource, code, redirect, verifier)
         if args.work_catalogue:
             result = read_work_catalogue(resource_port, token, args.first_source, args.second_source,
-                                         args.page, title, filters, args.summary, args.include_resolution)
+                                         args.page, title, filters, args.summary, args.include_resolution,
+                                         compare_files=args.compare_files)
         elif args.mixed_catalogue:
             result = read_mixed_catalogue(resource_port, token, args.sonarr_source, args.radarr_source,
                                           series_page, films_page, title, filters, args.summary)

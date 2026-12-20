@@ -443,12 +443,14 @@ export function createLocalMcpApprovedCataloguePage(
       )
         return null;
       const left = await inspect(actor, first.id, firstPermission, first.kind);
+      const leftReadAt = new Date().toISOString();
       const right = await inspect(
         actor,
         second.id,
         secondPermission,
         second.kind,
       );
+      const rightReadAt = new Date().toISOString();
       const current = async (
         id: string,
         entry: typeof left,
@@ -468,8 +470,8 @@ export function createLocalMcpApprovedCataloguePage(
       const rightAllowed = restriction?.has(second.id) === true;
       if (signal.aborted || (!leftAllowed && !rightAllowed)) return null;
       return project(
-        classifyCatalogue(left, leftAllowed, leftCurrent),
-        classifyCatalogue(right, rightAllowed, rightCurrent),
+        classifyCatalogue(left, leftAllowed, leftCurrent, leftReadAt),
+        classifyCatalogue(right, rightAllowed, rightCurrent, rightReadAt),
       );
     } finally {
       activeScopes.delete(actor);
@@ -480,9 +482,10 @@ export function createLocalMcpApprovedCataloguePage(
     entry: Awaited<ReturnType<typeof inspect>>,
     allowed: boolean,
     current: boolean,
+    readAt: string,
   ) {
     if (allowed && current && entry.state === "available")
-      return { state: "observed" as const, catalogue: entry };
+      return { state: "observed" as const, catalogue: entry, readAt };
     return {
       state: "unavailable" as const,
       ...(allowed &&
@@ -537,12 +540,19 @@ export function createLocalMcpApprovedCataloguePage(
       signal,
       { id: firstSource },
       { id: secondSource },
-      (first, second) =>
-        projectObservedWorkCatalogue(
+      (first, second) => ({
+        ...projectObservedWorkCatalogue(
           selection,
           first.state === "observed" ? first.catalogue : null,
           second.state === "observed" ? second.catalogue : null,
         ),
+        ...(selection.includeObservedAt && {
+          observedAt: [
+            first.state === "observed" ? first.readAt : null,
+            second.state === "observed" ? second.readAt : null,
+          ],
+        }),
+      }),
     );
   }
   const previewDestination =

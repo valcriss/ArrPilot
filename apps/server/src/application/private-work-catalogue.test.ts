@@ -361,3 +361,69 @@ test("a resolution filter counts only matching Radarr files, even without return
     }).success,
   ).toBe(false);
 });
+
+test("the optional file size remains a per-copy declared size, not a storage total", () => {
+  const film = {
+    id: 8,
+    canonicalId: 31,
+    title: "Test",
+    year: 2026,
+    hasFile: true,
+    monitored: false,
+  };
+  const makeCatalogue = (bytes: number) => ({
+    state: "available" as const,
+    kind: "radarr" as const,
+    version: "fictional",
+    library: {
+      movies: [
+        { ...film, reportedFileBytes: bytes },
+        {
+          ...film,
+          id: 9,
+          canonicalId: 32,
+          hasFile: false,
+          reportedFileBytes: bytes,
+        },
+      ],
+    },
+  });
+  const primary = makeCatalogue(5368709120);
+  const secondary = makeCatalogue(Number.MAX_SAFE_INTEGER + 1);
+  const plain = projectObservedWorkCatalogue(
+    { page: 1, title: "tmdb:31" },
+    primary,
+    secondary,
+  );
+  expect(plain.rows[0]?.copies[0]).not.toHaveProperty("reportedFileBytes");
+  const result = privateWorkCatalogueOutput.parse(
+    projectObservedWorkCatalogue(
+      {
+        page: 1,
+        includeFileSize: true,
+      },
+      primary,
+      secondary,
+    ),
+  );
+  expect(result).toMatchObject({
+    totalCopies: 4,
+    totalGroups: 2,
+    rows: [
+      {
+        copies: [
+          { sourceSlot: 1, reportedFileBytes: 5368709120 },
+          { sourceSlot: 2, reportedFileBytes: null },
+        ],
+      },
+      {
+        copies: [
+          { sourceSlot: 1, files: "none" },
+          { sourceSlot: 2, files: "none" },
+        ],
+      },
+    ],
+  });
+  expect(result.rows[1]?.copies[0]).not.toHaveProperty("reportedFileBytes");
+  expect(result).not.toHaveProperty("totalBytes");
+});

@@ -678,7 +678,7 @@ private_docker_web() (
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 3
     echo "The extracted kit verified a page of unified works and copy counts with both native sources, without printing catalogue rows."
     run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
-      --second-source "${draft_list[1]}" --title tmdb:2000002002 --resolution 2160 --include-resolution
+      --second-source "${draft_list[1]}" --title tmdb:2000002002 --resolution 2160 --compare-files
     node --input-type=module -e '
       import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
@@ -690,11 +690,19 @@ private_docker_web() (
       assert.equal(data.rows[0].copies[0].sourceSlot, 2);
       assert.equal(data.rows[0].copies[0].files, "reported");
       assert.equal(data.rows[0].copies[0].reportedResolution, 2160);
+      assert.equal(data.rows[0].copies[0].reportedFileBytes, 5368709120);
+      assert.equal(data.observedAt.length, 2);
+      for (const observed of data.observedAt) {
+        assert.match(observed, /Z$/u);
+        assert.ok(Math.abs(Date.now() - Date.parse(observed)) < 60_000);
+      }
+      assert.ok(Date.parse(data.observedAt[0]) <= Date.parse(data.observedAt[1]));
+      assert.equal("totalBytes" in data, false);
       assert.ok(!JSON.stringify(data).includes("fictional-radarr-copy"));
     ' "$scratch/packaged-result.json"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 4
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 4
-    echo "The extracted kit verified the native Radarr 2160p evidence without a file path or a separate upstream request."
+    echo "The extracted kit verified native Radarr 2160p, declared file bytes and both read times without a file path or a separate upstream request."
     run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
       --second-source "${draft_list[1]}" --title tmdb:2000002002 --resolution 1080 --summary
     node --input-type=module -e '
