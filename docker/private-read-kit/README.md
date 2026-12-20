@@ -138,6 +138,16 @@ d’importer, utilise les deux empreintes reçues séparément :
 node "$outil_images" preflight-private-kit "$transfert" "$sha_manifeste" "$sha_zip"
 ```
 
+Pour savoir quelle commande convient à un dossier de destination, ajoute
+son chemin comme quatrième argument du contrôle. `next: "receive-new"`
+indique qu’aucune entrée n’a été observée à cet emplacement ;
+`next: "resume-extracted"` que le dossier correspond exactement au ZIP
+vérifié, sans `.env`. `next: "destination-occupied"` (code de sortie 4)
+signale un dossier configuré ou modifié, un fichier ou un lien : ne
+réutilise pas cet emplacement. Ce diagnostic ne renvoie pas le chemin et
+ne garantit ni l’écriture ni l’état futur du dossier. Les commandes de
+réception et de reprise refont leurs propres contrôles.
+
 Ce contrôle vérifie la révision du ZIP, l’intégrité des images et les
 références locales. Il n’extrait ni n’importe rien et ne crée ni
 conteneur ni volume. Il ne valide pas le démarrage du kit ni les

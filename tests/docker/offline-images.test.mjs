@@ -938,6 +938,43 @@ test("preflights and receives a private kit using two scripts outside a checkout
   assert.deepEqual((await readdir(target)).sort(), before);
   assert.deepEqual((await readdir(root)).sort(), ["transfer", "trusted-tools"]);
   const destination = join(root, "received");
+  const report = (path) =>
+    receiver.preflightPrivateKit(target, manifestSha256, kitSha, {
+      run: local.run,
+      destination: path,
+    });
+  assert.deepEqual(await report(destination), {
+    status: "private-kit-preflight-passed",
+    platform: nativePlatform,
+    revision,
+    next: "receive-new",
+  });
+  const extracted = join(root, "extracted");
+  execFileSync("python3", [
+    fileURLToPath(builder),
+    kit,
+    "--revision",
+    revision,
+    "--sha256",
+    kitSha,
+    "--extract-to",
+    extracted,
+  ]);
+  assert.equal((await report(extracted)).next, "resume-extracted");
+  await assert.rejects(stat(join(extracted, ".env")), { code: "ENOENT" });
+  await writeFile(join(extracted, "not-in-the-original"), "local-only");
+  assert.equal((await report(extracted)).next, "destination-occupied");
+  assert.equal(
+    await readFile(join(extracted, "not-in-the-original"), "utf8"),
+    "local-only",
+  );
+  const link = join(root, "link");
+  await symlink(extracted, link);
+  assert.equal((await report(link)).next, "destination-occupied");
+  await assert.rejects(stat(destination), { code: "ENOENT" });
+  assert.ok(
+    local.calls.every(([noun, verb]) => noun !== "image" || verb === "inspect"),
+  );
   assert.deepEqual(
     await receiver.receivePrivateKit(
       target,
@@ -962,6 +999,7 @@ test("preflights and receives a private kit using two scripts outside a checkout
     { status: "private-kit-received", platform: nativePlatform, revision },
   );
   assert.equal((await stat(join(destination, ".env"))).mode & 0o777, 0o600);
+  assert.equal((await report(destination)).next, "destination-occupied");
 });
 
 test("receives only a separately verified private kit, then admits the exact loaded pair", async (t) => {
