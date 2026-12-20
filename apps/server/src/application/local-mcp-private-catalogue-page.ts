@@ -92,7 +92,9 @@ function fold(value: string) {
 /** One bounded read is projected in memory; no cursor, cache or vendor paths. */
 export function projectPrivateCataloguePage(
   catalogue: Catalogue,
-  input: z.infer<typeof privateCataloguePageInput>,
+  input: Omit<z.infer<typeof privateCataloguePageInput>, "source"> & {
+    source?: string;
+  },
   issueEpisodeRef?: (seriesId: number) => string | undefined,
 ): z.infer<typeof privateCataloguePageOutput> {
   const inputTitle = input.title ?? "";

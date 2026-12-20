@@ -1443,6 +1443,7 @@ async function privateDockerMcp() {
           episodeTool,
           "read_local_sonarr_calendar",
           "read_local_arr_agenda",
+          "read_local_arr_mixed_catalogue",
           destinationTool,
         ],
       );
@@ -1470,6 +1471,38 @@ async function privateDockerMcp() {
       process.stderr.write(
         "The packaged mixed agenda returned only the OAuth-consented native source and marked the other unavailable.\n",
       );
+      const mixedCatalogue = await rpc(token, "tools/call", {
+        name: "read_local_arr_mixed_catalogue",
+        arguments: { sonarrSource: sonarr, radarrSource: radarr },
+      });
+      assert.equal(mixedCatalogue.isError ?? false, false);
+      assert.equal(mixedCatalogue.structuredContent?.state, "partial");
+      const selected = mixedCatalogue.structuredContent;
+      const visible = selected[kind === "sonarr" ? "series" : "films"];
+      const hidden = selected[kind === "sonarr" ? "films" : "series"];
+      assert.deepEqual(hidden, { state: "unavailable" });
+      assert.equal(visible.state, "observed");
+      assert.equal(visible.kind, kind);
+      assert.ok(visible.rows.length > 0);
+      assert.equal(
+        Object.values(visible.fileCounts).reduce((a, b) => a + b, 0),
+        visible.totalMatches,
+      );
+      assert.ok(
+        visible.rows.every(
+          (row) =>
+            Object.keys(row).sort().join(",") === "files,monitored,title,year",
+        ),
+      );
+      const crossedCatalogue = await rpc(token, "tools/call", {
+        name: "read_local_arr_mixed_catalogue",
+        arguments: { sonarrSource: radarr, radarrSource: sonarr },
+      });
+      assert.deepEqual(crossedCatalogue.structuredContent, {
+        state: "unavailable",
+        series: { state: "unavailable" },
+        films: { state: "unavailable" },
+      });
       const crossedDestination = await rpc(token, "tools/call", {
         name: destinationTool,
         arguments: {

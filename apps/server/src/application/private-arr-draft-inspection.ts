@@ -214,6 +214,7 @@ export function createPrivateArrDraftInspection(
     actor: string,
     draftId: string,
     permission: Permission,
+    expectedKind?: "Sonarr" | "Radarr",
   ) {
     const scope = permission.selectionScope;
     const result = await withDraft(
@@ -221,6 +222,8 @@ export function createPrivateArrDraftInspection(
       draftId,
       permission,
       async (read, input, permit, revision) => {
+        if (expectedKind !== undefined && input.kind !== expectedKind)
+          return null;
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") {
           const reason = statusFailure(status.state);

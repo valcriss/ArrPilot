@@ -76,6 +76,18 @@ test("the dedicated local resource never registers demo, write, or download tool
     nextPage: null,
     rows: [],
   }));
+  const readMixedCatalogue = vi.fn(async () => ({
+    state: "partial" as const,
+    series: {
+      state: "observed" as const,
+      kind: "sonarr" as const,
+      page: 1,
+      totalMatches: 0,
+      nextPage: null,
+      rows: [],
+    },
+    films: { state: "unavailable" as const },
+  }));
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -99,6 +111,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     readDestination,
     readSonarrCalendar,
     readMixedAgenda,
+    readMixedCatalogue,
   });
   const post = (
     method: string,
@@ -182,6 +195,10 @@ test("the dedicated local resource never registers demo, write, or download tool
           },
           {
             name: "read_local_arr_agenda",
+            annotations: { readOnlyHint: true },
+          },
+          {
+            name: "read_local_arr_mixed_catalogue",
             annotations: { readOnlyHint: true },
           },
           {
@@ -298,7 +315,41 @@ test("the dedicated local resource never registers demo, write, or download tool
         },
       },
     });
+    const mixedCatalogue = {
+      name: "read_local_arr_mixed_catalogue",
+      arguments: {
+        sonarrSource: source,
+        radarrSource: agenda.arguments.radarrSource,
+        title: "L'Étoile",
+      },
+    };
+    expect(
+      await result("tools/call", {
+        ...mixedCatalogue,
+        arguments: { ...mixedCatalogue.arguments, radarrSource: source },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(readMixedCatalogue).not.toHaveBeenCalled();
+    expect(await result("tools/call", mixedCatalogue)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "partial",
+          series: { state: "observed", totalMatches: 0 },
+          films: { state: "unavailable" },
+        },
+      },
+    });
+    readMixedCatalogue.mockRejectedValueOnce(
+      new Error("private synthetic detail"),
+    );
+    const hiddenCatalogue = await result("tools/call", mixedCatalogue);
+    expect(hiddenCatalogue).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(hiddenCatalogue)).not.toContain(
+      "private synthetic detail",
+    );
     revoked = true;
+    expect((await post("tools/call", mixedCatalogue)).status).toBe(401);
+    expect(readMixedCatalogue).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", calendar)).status).toBe(401);
     expect(readSonarrCalendar).toHaveBeenCalledTimes(2);
     expect((await post("tools/call", preview)).status).toBe(401);

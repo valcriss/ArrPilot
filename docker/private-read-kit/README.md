@@ -581,6 +581,33 @@ pas sur des titres dédupliqués entre instances. Ils ne nécessitent ni
 lecture supplémentaire ni vérification sur disque. Le bilan
 `review-first-reads` continue d’attendre les synthèses sans cette option.
 
+### Chercher des films et des séries en une lecture MCP
+
+Indique un brouillon Sonarr et un brouillon Radarr distincts. Accorde
+uniquement les accès souhaités dans le navigateur, comme pour une lecture
+simple. Si les deux sources sont autorisées, les films et séries ont
+leurs propres pages et compteurs. Si une seule est lisible, le résultat
+est partiel : le client ne confond pas l’autre source avec un catalogue
+vide.
+
+```sh
+python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
+  --resource 'http://127.0.0.1:49102/mcp' --mixed-catalogue \
+  --sonarr-source '<identifiant Sonarr>' --radarr-source '<identifiant Radarr>' \
+  --title 'étoile' --series-page 1 --films-page 1 --summary
+```
+
+Les filtres titre, année, surveillance et état de fichier sont communs.
+Un identifiant TVDB exact ne matche que Sonarr ; un identifiant TMDB exact
+ne matche que Radarr. Les compteurs de chaque groupe portent sur tous ses
+résultats filtrés, avant pagination, sans déduplication entre instances.
+Les fichiers sont déclarés par Arr, pas vérifiés sur disque. Le résumé
+n’affiche ni titres, ni recherche, ni identifiants. Il ne remplace pas
+les deux synthèses attendues par `review-first-reads`.
+Le Web garde sa vue par œuvre et ses filtres appliqués à la lecture
+affichée ; la recherche MCP lit à nouveau les deux sources autorisées et
+ne fige pas de catalogue entre pages.
+
 ### Consulter les dates de sortie des films Radarr
 
 Avec une source Radarr autorisée, `--release-dates` ajoute les dates

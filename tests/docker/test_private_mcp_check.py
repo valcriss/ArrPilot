@@ -56,6 +56,46 @@ class PrivateMcpCheck(unittest.TestCase):
                 self.assertEqual(json.loads(out.getvalue()) if out.getvalue() else None, expected)
                 self.assertNotIn("never-share", out.getvalue() + err.getvalue())
 
+    def test_mixed_catalogue_summary_preserves_empty_and_unavailable_without_titles(self):
+        sonarr = "arr-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        radarr = "arr-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        args = ["arrpilot-mcp-check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp", "--mixed-catalogue",
+                "--sonarr-source", sonarr, "--radarr-source", radarr,
+                "--films-page", "2", "--title", "never-share", "--summary"]
+        series = {"state": "observed", "kind": "sonarr", "page": 1, "nextPage": None,
+                  "totalMatches": 1, "fileCounts": {"reported": 0, "none": 0, "unknown": 1},
+                  "rows": [{"title": "never-share", "year": 2024, "monitored": True, "files": "unknown"}]}
+        reply = {"state": "partial", "series": series, "films": {"state": "unavailable"}}
+        with patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()) as out, \
+                patch.object(CLIENT, "authorize", return_value=("private", "private")), \
+                patch.object(CLIENT, "exchange", return_value="token"), patch.object(CLIENT, "initialize"), \
+                patch.object(CLIENT, "rpc", return_value={"structuredContent": reply}) as rpc:
+            self.assertEqual(CLIENT.main(), 0)
+        self.assertEqual(rpc.call_args.args[3], {"name": "read_local_arr_mixed_catalogue",
+                         "arguments": {"sonarrSource": sonarr, "radarrSource": radarr,
+                                       "seriesPage": 1, "filmsPage": 2, "title": "never-share"}})
+        self.assertNotIn("never-share", out.getvalue())
+        self.assertNotIn("rows", json.loads(out.getvalue())["series"])
+        self.assertEqual(json.loads(out.getvalue())["films"], {"state": "unavailable"})
+        for flags in (["--series-page", "0"], ["--period", "today"], ["--check-hidden-source"], ["--release-dates"]):
+            with patch.object(sys, "argv", args + flags), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(CLIENT, "authorize") as authorize:
+                self.assertEqual(CLIENT.main(), 2)
+                authorize.assert_not_called()
+
+    def test_mixed_catalogue_refuses_inconsistent_state_or_fields(self):
+        unavailable = {"state": "unavailable"}
+        for reply in (
+                {"state": "observed", "series": unavailable, "films": unavailable},
+                {"state": "unavailable", "series": dict(unavailable, url="private"), "films": unavailable},
+                {"state": "partial", "series": {"state": "observed", "kind": "radarr", "page": 1,
+                 "totalMatches": 0, "nextPage": None, "rows": [], "fileCounts": {}}, "films": unavailable}):
+            with patch.object(CLIENT, "initialize"), \
+                    patch.object(CLIENT, "rpc", return_value={"structuredContent": reply}), \
+                    self.assertRaises(CLIENT.Refused):
+                CLIENT.read_mixed_catalogue(48902, "token", "sonarr", "radarr", 1, 1, summary=True)
+
     def test_only_exact_loopback_endpoint_is_accepted(self):
         for endpoint in ("http://localhost:48900/mcp", "http://127.0.0.1:48900/mcp?x=1",
                          "http://other@127.0.0.1:48900/mcp", "http://127.0.0.1:65536/mcp",

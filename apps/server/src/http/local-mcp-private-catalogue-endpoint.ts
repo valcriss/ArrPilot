@@ -1,4 +1,8 @@
 import {
+  privateMixedCatalogueOutput,
+  privateMixedCatalogueRequest,
+} from "../application/private-mixed-catalogue.js";
+import {
   privateMixedAgendaOutput,
   privateMixedAgendaRequest,
 } from "../application/private-mixed-agenda.js";
@@ -34,6 +38,7 @@ export type ReadPage = (
 type ReadEpisodes = PrivateCatalogue["readEpisodes"];
 type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
+type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
 export function registerLocalPrivateCataloguePageTool(
@@ -136,6 +141,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readEpisodes?: ReadEpisodes;
   readSonarrCalendar?: ReadSonarrCalendar;
   readMixedAgenda?: ReadMixedAgenda;
+  readMixedCatalogue?: ReadMixedCatalogue;
   readDestination?: ReadDestination;
 }) {
   const transport = createMcpHandler(
@@ -223,6 +229,47 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 isError: true,
                 content: [
                   { type: "text", text: "Agenda sources not visible." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readMixedCatalogue = options.readMixedCatalogue;
+      if (readMixedCatalogue)
+        server.registerTool(
+          "read_local_arr_mixed_catalogue",
+          {
+            description:
+              "Search one explicitly selected Sonarr and one explicitly selected Radarr catalogue with shared filters and independent seriesPage and filmsPage. Only independently approved sources are queried. File counts cover matching rows before paging per source; they are neither deduplicated across sources nor verified on disk. A partial response is not an empty catalogue. Read-only; no snapshot is retained.",
+            inputSchema: privateMixedCatalogueRequest,
+            outputSchema: privateMixedCatalogueOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadMixedCatalogue>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readMixedCatalogue(authInfo, input, signal);
+            } catch {
+              // No upstream data or errors are relayed through failures.
+            }
+            const output = privateMixedCatalogueOutput.safeParse(result);
+            if (!output.success || signal.aborted)
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Catalogue sources not visible." },
                 ],
               };
             return {
