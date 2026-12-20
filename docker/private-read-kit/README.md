@@ -633,6 +633,13 @@ n’est pas renseignée. Les copies sans fichier déclaré et les séries
 Sonarr n’ont pas ce champ. La valeur n’est pas déduite du nom du titre
 ou vérifiée sur disque, et aucun chemin de fichier n’est renvoyé.
 
+Ajoute `--resolution 2160` pour filtrer les exemplaires plutôt que
+simplement afficher leur résolution. `--resolution unknown` sélectionne
+les films pour lesquels Radarr signale un fichier sans en indiquer la
+résolution. Il ne sélectionne ni les films sans fichier ni les séries.
+Le filtre s’applique avant les compteurs et la pagination, et fonctionne
+avec `--summary` sans révéler les titres.
+
 ### Consulter les dates de sortie des films Radarr
 
 Avec une source Radarr autorisée, `--release-dates` ajoute les dates

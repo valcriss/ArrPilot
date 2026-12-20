@@ -134,7 +134,7 @@ class PrivateMcpCheck(unittest.TestCase):
         second = "arr-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
         args = ["arrpilot-mcp-check", "--issuer", "http://127.0.0.1:48901",
                 "--resource", "http://127.0.0.1:48902/mcp", "--work-catalogue",
-                "--first-source", first, "--second-source", second, "--include-resolution"]
+                "--first-source", first, "--second-source", second, "--include-resolution", "--resolution", "2160"]
         copy = {"sourceSlot": 1, "title": "Synthetic", "year": 2024,
                 "monitored": True, "files": "reported", "reportedResolution": 2160}
         work = {"kind": "radarr", "identity": None, "copies": [copy]}
@@ -147,10 +147,16 @@ class PrivateMcpCheck(unittest.TestCase):
             self.assertEqual(CLIENT.main(), 0)
         self.assertEqual(json.loads(out.getvalue()), reply)
         self.assertIs(rpc.call_args.args[3]["arguments"]["includeResolution"], True)
+        self.assertEqual(rpc.call_args.args[3]["arguments"]["resolution"], 2160)
         with patch.object(sys, "argv", args + ["--summary"]), contextlib.redirect_stderr(io.StringIO()), \
                 patch.object(CLIENT, "authorize") as authorize:
             self.assertEqual(CLIENT.main(), 2)
             authorize.assert_not_called()
+        with patch.object(CLIENT, "initialize"), \
+                patch.object(CLIENT, "rpc", return_value={"structuredContent": reply}), \
+                self.assertRaises(CLIENT.Refused):
+            CLIENT.read_work_catalogue(48902, "token", first, second, 1,
+                                       filters={"resolution": "unknown"}, include_resolution=True)
         for row, option in (
             (work, False),
             (dict(work, kind="sonarr"), True),

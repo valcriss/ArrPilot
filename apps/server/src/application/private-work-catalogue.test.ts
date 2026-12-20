@@ -280,3 +280,84 @@ test("resolution is opt-in and reports only evidence on a declared Radarr file",
     expected[2],
   ]);
 });
+
+test("a resolution filter counts only matching Radarr files, even without returning quality details", () => {
+  const film = {
+    id: 8,
+    canonicalId: 31,
+    title: "Test",
+    year: 2026,
+    hasFile: true,
+    monitored: false,
+  };
+  const radarr = {
+    state: "available" as const,
+    kind: "radarr" as const,
+    version: "fictional",
+    library: {
+      movies: [
+        { ...film, reportedResolution: 2160 },
+        { ...film, id: 9, reportedResolution: 1080 },
+        { ...film, id: 10, title: "Indéterminé" },
+        { ...film, id: 11, title: "Sans fichier", hasFile: false },
+      ],
+    },
+  };
+  const sonarr = {
+    state: "available" as const,
+    kind: "sonarr" as const,
+    version: "fictional",
+    library: {
+      series: [
+        {
+          id: 9,
+          title: "Série fictive",
+          year: 2026,
+          monitored: true,
+          reportedEpisodeFiles: 3,
+        },
+      ],
+    },
+  };
+  const uhd = projectObservedWorkCatalogue(
+    { page: 1, resolution: 2160 },
+    radarr,
+    sonarr,
+  );
+  expect(uhd).toMatchObject({
+    state: "observed",
+    totalGroups: 1,
+    totalCopies: 1,
+    rows: [{ copies: [{ title: "Test" }] }],
+  });
+  expect(uhd.rows[0]?.copies[0]).not.toHaveProperty("reportedResolution");
+  const unknown = projectObservedWorkCatalogue(
+    { page: 1, resolution: "unknown", includeResolution: true },
+    radarr,
+    sonarr,
+  );
+  expect(unknown).toMatchObject({
+    state: "observed",
+    totalGroups: 1,
+    totalCopies: 1,
+    rows: [{ copies: [{ title: "Indéterminé", reportedResolution: null }] }],
+  });
+  const excluded = projectObservedWorkCatalogue(
+    { page: 1, resolution: 720 },
+    radarr,
+    sonarr,
+  );
+  expect(excluded).toMatchObject({
+    state: "observed",
+    totalGroups: 0,
+    totalCopies: 0,
+  });
+  expect(
+    privateWorkCatalogueRequest.safeParse({
+      firstSource: "arr-1a000000-0000-0000-0000-000000000001",
+      secondSource: "arr-1a000000-0000-0000-0000-000000000002",
+      resolution: "unknown",
+      fileState: "none",
+    }).success,
+  ).toBe(false);
+});

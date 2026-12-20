@@ -417,6 +417,12 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
                     or copy["files"] not in ("reported", "none", "unknown")
                     or type(copy["monitored"]) not in (bool, type(None))):
                 raise invalid
+            selected_resolution = (filters or {}).get("resolution")
+            if selected_resolution is not None and (
+                    kind != "radarr" or copy["files"] != "reported"
+                    or include_resolution and copy["reportedResolution"] != (
+                        None if selected_resolution == "unknown" else selected_resolution)):
+                raise invalid
         visible_copies += len(entries)
     if visible_copies + groups - len(rows) > copies or (len(rows) == groups and visible_copies != copies):
         raise invalid
@@ -679,6 +685,8 @@ def main():
     mode.add_argument("--agenda", action="store_true")
     mode.add_argument("--mixed-catalogue", action="store_true")
     mode.add_argument("--work-catalogue", action="store_true")
+    parser.add_argument("--resolution", choices=("480", "576", "720", "1080", "2160", "unknown"),
+                        help="Limiter la médiathèque aux fichiers Radarr de cette résolution déclarée.")
     parser.add_argument("--include-resolution", action="store_true",
                         help="Afficher la résolution déclarée des fichiers Radarr dans la médiathèque.")
     parser.add_argument("--first-source")
@@ -768,6 +776,10 @@ def main():
                     or int(args.episodes_tvdb) > 2147483647
                     or (args.season is not None and not 0 <= args.season <= 2147483647)):
                 raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
+        if args.resolution is not None:
+            if not args.work_catalogue or args.file_state not in (None, "reported"):
+                raise Refused("--resolution nécessite --work-catalogue et des fichiers déclarés.")
+            filters["resolution"] = ("unknown" if args.resolution == "unknown" else int(args.resolution))
         if args.include_resolution and (not args.work_catalogue or args.summary):
             raise Refused("--include-resolution nécessite --work-catalogue sans --summary.")
         if not args.work_catalogue and (args.first_source is not None or args.second_source is not None):
