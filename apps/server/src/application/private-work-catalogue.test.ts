@@ -427,3 +427,84 @@ test("the optional file size remains a per-copy declared size, not a storage tot
   expect(result.rows[1]?.copies[0]).not.toHaveProperty("reportedFileBytes");
   expect(result).not.toHaveProperty("totalBytes");
 });
+
+test("copy filters distinguish repeated versions from works across selected sources", () => {
+  const film = {
+    id: 8,
+    canonicalId: 31,
+    title: "Test",
+    year: 2026,
+    hasFile: true,
+    monitored: false,
+  };
+  const makeCatalogue = (movies: (typeof film)[]) => ({
+    state: "available" as const,
+    kind: "radarr" as const,
+    version: "fictional",
+    library: { movies },
+  });
+  const primary = makeCatalogue([
+    film,
+    { ...film, id: 9 },
+    { ...film, id: 10, canonicalId: 32, title: "Exemplaires distincts" },
+  ]);
+  const secondary = makeCatalogue([
+    {
+      ...film,
+      id: 11,
+      canonicalId: 32,
+      title: "Exemplaires distincts",
+      hasFile: false,
+    },
+    { ...film, id: 12, canonicalId: 33 },
+  ]);
+  expect(
+    projectObservedWorkCatalogue(
+      { page: 1, copies: "multiple" },
+      primary,
+      secondary,
+    ),
+  ).toMatchObject({
+    totalGroups: 2,
+    totalCopies: 4,
+    nextPage: null,
+  });
+  expect(
+    projectObservedWorkCatalogue(
+      { page: 1, copies: "multiple-sources" },
+      primary,
+      secondary,
+    ),
+  ).toMatchObject({
+    totalGroups: 1,
+    totalCopies: 2,
+    rows: [
+      {
+        identity: { service: "tmdb", id: 32 },
+        copies: [{ sourceSlot: 1 }, { sourceSlot: 2 }],
+      },
+    ],
+  });
+  expect(
+    projectObservedWorkCatalogue(
+      { page: 1, fileState: "reported", copies: "multiple-sources" },
+      primary,
+      secondary,
+    ),
+  ).toMatchObject({
+    state: "observed",
+    totalGroups: 0,
+    totalCopies: 0,
+  });
+  expect(
+    projectObservedWorkCatalogue(
+      { page: 1, copies: "multiple-sources" },
+      primary,
+      null,
+    ),
+  ).toMatchObject({
+    state: "partial",
+    totalGroups: 0,
+    totalCopies: 0,
+  });
+});

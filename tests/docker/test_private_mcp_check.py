@@ -207,6 +207,50 @@ class PrivateMcpCheck(unittest.TestCase):
             self.assertEqual(CLIENT.main(), 2)
             authorize.assert_not_called()
 
+    def test_work_copy_filter_checks_slots_without_disclosing_selected_works(self):
+        first = "arr-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        second = "arr-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        base = ["arrpilot-mcp-check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp"]
+        args = base + ["--work-catalogue", "--first-source", first, "--second-source", second,
+                       "--copies", "multiple-sources", "--summary"]
+        copy = {"sourceSlot": 1, "title": "Synthetic", "year": 2024,
+                "monitored": True, "files": "reported"}
+        work = {"kind": "radarr", "identity": {"service": "tmdb", "id": 321},
+                "copies": [copy, dict(copy, sourceSlot=2)]}
+        meta = {"state": "observed", "sources": ["observed", "observed"],
+                "page": 1, "nextPage": None, "totalGroups": 1, "totalCopies": 2}
+        reply = dict(meta, rows=[work])
+        with patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()) as out, \
+                patch.object(CLIENT, "authorize", return_value=("private", "private")), \
+                patch.object(CLIENT, "exchange", return_value="token"), patch.object(CLIENT, "initialize"), \
+                patch.object(CLIENT, "rpc", return_value={"structuredContent": reply}) as rpc:
+            self.assertEqual(CLIENT.main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), meta)
+        self.assertEqual(rpc.call_args.args[3]["arguments"]["copies"], "multiple-sources")
+        with patch.object(sys, "argv", base + ["--source", first, "--copies", "multiple"]), \
+                contextlib.redirect_stderr(io.StringIO()), patch.object(CLIENT, "authorize") as authorize:
+            self.assertEqual(CLIENT.main(), 2)
+            authorize.assert_not_called()
+        for malformed in (
+            dict(reply, rows=[dict(work, copies=[copy, dict(copy, title="Another")])]),
+            dict(reply, state="partial", sources=["observed", "unavailable"]),
+            dict(reply, rows=[], totalGroups=1, totalCopies=1, page=2),
+        ):
+            with patch.object(CLIENT, "initialize"), \
+                    patch.object(CLIENT, "rpc", return_value={"structuredContent": malformed}), \
+                    self.assertRaises(CLIENT.Refused):
+                CLIENT.read_work_catalogue(48902, "token", first, second, malformed["page"],
+                                           filters={"copies": "multiple-sources"}, summary=True)
+        for state, sources in (("partial", ["observed", "unavailable"]),
+                               ("observed", ["observed", "observed"])):
+            empty = dict(meta, state=state, sources=sources, totalGroups=0, totalCopies=0)
+            with patch.object(CLIENT, "initialize"), \
+                    patch.object(CLIENT, "rpc", return_value={"structuredContent": dict(empty, rows=[])}):
+                self.assertEqual(CLIENT.read_work_catalogue(
+                    48902, "token", first, second, 1, filters={"copies": "multiple-sources"},
+                    summary=True), empty)
+
     def test_only_exact_loopback_endpoint_is_accepted(self):
         for endpoint in ("http://localhost:48900/mcp", "http://127.0.0.1:48900/mcp?x=1",
                          "http://other@127.0.0.1:48900/mcp", "http://127.0.0.1:65536/mcp",

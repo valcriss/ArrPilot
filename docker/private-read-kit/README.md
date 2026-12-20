@@ -640,6 +640,16 @@ résolution. Il ne sélectionne ni les films sans fichier ni les séries.
 Le filtre s’applique avant les compteurs et la pagination, et fonctionne
 avec `--summary` sans révéler les titres.
 
+Ajoute `--copies multiple` pour ne garder que les œuvres qui ont au moins
+deux exemplaires correspondant aux filtres actifs, même sur une seule
+source. Avec `--copies multiple-sources`, il faut un exemplaire dans
+chacune des deux sources. Par exemple, deux Radarr peuvent déclarer le
+même film en 1080p et en 2160p ; filtrer sur 2160p avant de demander
+plusieurs sources peut donc faire disparaître ce film de la sélection.
+Si une source manque, l’état reste partiel même si aucun résultat ne
+correspond. Avec `--summary`, seuls les compteurs et l’état sont affichés.
+Ce filtre repère des entrées de catalogue, pas des doublons sur disque.
+
 Remplace `--summary` par `--compare-files` pour comparer les versions :
 résolution, taille en octets déclarée par Radarr et heure UTC de lecture
 de chaque source. La première date correspond à `--first-source`, la

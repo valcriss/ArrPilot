@@ -2061,7 +2061,8 @@ test("work view groups two consented Radarr copies but drops a changed observati
       }),
     ).toBe(true);
     first.movies.rows = [withFile(8, 1080)];
-    const result = await read(auth, input, signal);
+    const filtered = { ...input, copies: "multiple-sources" as const };
+    const result = await read(auth, filtered, signal);
     expect(result).toMatchObject({
       state: "observed",
       totalGroups: 1,
@@ -2093,6 +2094,13 @@ test("work view groups two consented Radarr copies but drops a changed observati
       "/private/api/v3/system/status",
       "/private/api/v3/movie",
     ]);
+    expect(
+      await read(auth, { ...filtered, resolution: 2160 }, signal),
+    ).toMatchObject({
+      state: "observed",
+      totalGroups: 0,
+      totalCopies: 0,
+    });
     second.movies.rows = [{ ...withFile(9, 2160), movieFileId: 99 }];
     second.onRead.callback = first.mutate;
     expect(await read(auth, input, signal)).toMatchObject({

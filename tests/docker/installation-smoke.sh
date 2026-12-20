@@ -715,6 +715,18 @@ private_docker_web() (
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 5
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 5
     echo "The extracted kit found the native Radarr 2160p copy and excluded it from the 1080p summary without reading file details upstream."
+    run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
+      --second-source "${draft_list[1]}" --copies multiple-sources --summary
+    node --input-type=module -e '
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
+      assert.deepEqual(data, { state: "observed", sources: ["observed", "observed"],
+        page: 1, totalGroups: 0, totalCopies: 0, nextPage: null });
+    ' "$scratch/packaged-result.json"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 6
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 6
+    echo "The extracted kit kept both native sources observed in an empty multi-source copy summary."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-
