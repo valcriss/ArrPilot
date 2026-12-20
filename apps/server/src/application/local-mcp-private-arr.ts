@@ -546,6 +546,11 @@ export function createLocalMcpApprovedCataloguePage(
           first.state === "observed" ? first.catalogue : null,
           second.state === "observed" ? second.catalogue : null,
         ),
+        ...(selection.includeSourceLimits && {
+          sourceLimits: [first, second].map((source) =>
+            source.state === "unavailable" ? (source.reason ?? null) : null,
+          ),
+        }),
         ...(selection.includeObservedAt && {
           observedAt: [
             first.state === "observed" ? first.readAt : null,

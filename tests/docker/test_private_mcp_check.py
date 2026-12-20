@@ -129,6 +129,29 @@ class PrivateMcpCheck(unittest.TestCase):
                     self.assertRaises(CLIENT.Refused):
                 CLIENT.read_work_catalogue(48902, "token", first, second, 1, summary=True)
 
+    def test_work_source_limits_do_not_include_other_failure_details(self):
+        reply = {"state": "partial", "sources": ["observed", "unavailable"],
+                 "page": 1, "nextPage": None, "totalGroups": 0, "totalCopies": 0,
+                 "rows": []}
+        def read(result, requested=True):
+            with patch.object(CLIENT, "initialize"), patch.object(
+                    CLIENT, "rpc", return_value={"structuredContent": result}) as rpc:
+                value = CLIENT.read_work_catalogue(
+                    48902, "token", "first", "second", 1, summary=True,
+                    filters={"includeSourceLimits": True} if requested else None)
+                self.assertEqual(rpc.call_args.args[3]["arguments"].get("includeSourceLimits"),
+                                 True if requested else None)
+                return value
+        for limits in ([None, "catalogue-too-large"], [None, None]):
+            self.assertEqual(read(dict(reply, sourceLimits=limits))["sourceLimits"], limits)
+        for malformed in (reply, dict(reply, sourceLimits=[]),
+                          dict(reply, sourceLimits=["catalogue-too-large", None]),
+                          dict(reply, sourceLimits=[None, "private failure detail"])):
+            with self.assertRaises(CLIENT.Refused):
+                read(malformed)
+        with self.assertRaises(CLIENT.Refused):
+            read(dict(reply, sourceLimits=[None, None]), False)
+
     def test_work_counts_are_opt_in_and_partial_not_unavailable(self):
         counts = {"fileReported": 0, "allMatchingCopiesReportNoFile": 0,
                   "insufficientEvidence": 0}

@@ -2039,6 +2039,7 @@ test("work view groups two consented Radarr copies but drops a changed observati
     includeResolution: true,
     includeFileSize: true,
     includeObservedAt: true,
+    includeSourceLimits: true,
   };
   const signal = first.permission.signal;
   try {
@@ -2052,6 +2053,13 @@ test("work view groups two consented Radarr copies but drops a changed observati
       totalCopies: 1,
     });
     expect(second.paths).toEqual([]);
+    second.failure.largeCatalogue = true;
+    expect(await read(auth, input, signal)).toMatchObject({
+      state: "partial",
+      sourceLimits: [null, null],
+    });
+    expect(second.paths).toEqual([]);
+    second.failure.largeCatalogue = false;
     auth = { ...auth, extra: { ...auth.extra, consentId: "both-grant" } };
     expect(
       await catalogue.consent.activate({
@@ -2101,6 +2109,53 @@ test("work view groups two consented Radarr copies but drops a changed observati
       totalGroups: 0,
       totalCopies: 0,
     });
+    for (const limit of ["largeCatalogue", "largeBody"] as const) {
+      second.failure[limit] = true;
+      const limited = await read(
+        auth,
+        { ...input, includeWorkCounts: true },
+        signal,
+      );
+      expect(limited).toMatchObject({
+        state: "partial",
+        sources: ["observed", "unavailable"],
+        sourceLimits: [null, "catalogue-too-large"],
+        totalCopies: 1,
+        workCounts: { fileReported: 1 },
+      });
+      expect(
+        await read(auth, { ...input, includeSourceLimits: false }, signal),
+      ).not.toHaveProperty("sourceLimits");
+      second.failure[limit] = false;
+    }
+    second.failure.largeBody = true;
+    const before = second.paths.length;
+    second.onRead.callback = () => {
+      if (second.paths.at(-1)?.endsWith("/movie")) {
+        expect(
+          catalogue.consent.revokeSource("admin", "both-grant", other),
+        ).toBe(true);
+      }
+    };
+    expect(await read(auth, input, signal)).toMatchObject({
+      state: "partial",
+      sources: ["observed", "unavailable"],
+      sourceLimits: [null, null],
+      totalCopies: 1,
+    });
+    expect(second.paths.slice(before)).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/movie",
+    ]);
+    second.failure.largeBody = false;
+    auth = { ...auth, extra: { ...auth.extra, consentId: "fresh-grant" } };
+    expect(
+      await catalogue.consent.activate({
+        ...grant,
+        id: "fresh-grant",
+        sources: [draftId, other],
+      }),
+    ).toBe(true);
     second.movies.rows = [{ ...withFile(9, 2160), movieFileId: 99 }];
     second.onRead.callback = first.mutate;
     expect(await read(auth, input, signal)).toMatchObject({
