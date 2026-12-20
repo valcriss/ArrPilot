@@ -9,10 +9,26 @@ case "$(uname -m)" in
   aarch64) arch=arm64 ;;
   *) fail "Use a native Linux AMD64 or ARM64 host." ;;
 esac
-(( $# == 0 || $# == 2 )) || fail "Provide no arguments or two new arrpilot-local image references."
+export_to=
+expected_revision=
+if [[ "${1:-}" == --export-to ]]; then
+  (( $# >= 4 )) && [[ -n "$2" && "$3" == --revision ]] ||
+    fail "Use --export-to <new-directory> --revision <full-commit> before any image aliases."
+  export_to=$2
+  expected_revision=$4
+  shift 4
+fi
+(( $# == 0 || $# == 2 )) || fail "Provide no aliases or two new arrpilot-local image references."
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-revision=$(git -C "$root" rev-parse --verify HEAD)
+revision=$(git --no-replace-objects -C "$root" rev-parse --verify HEAD)
 [[ "$revision" =~ ^[a-f0-9]{40}$ ]] || fail "A committed Git revision is required."
+if [[ -n "$export_to" ]]; then
+  [[ "$expected_revision" =~ ^[a-f0-9]{40}$ && "$revision" == "$expected_revision" ]] ||
+    fail "Check out the exact requested commit before exporting."
+  [[ ! -e "$export_to" && ! -L "$export_to" ]] || fail "Choose a new private export directory."
+  command -v node >/dev/null && command -v python3 >/dev/null ||
+    fail "Node and Python 3 are required to export the private kit."
+fi
 server=${1:-arrpilot-local:trial-$revision-server}
 initializer=${2:-arrpilot-local:trial-$revision-init}
 for ref in "$server" "$initializer"; do
@@ -36,7 +52,14 @@ engine=$(docker info --format '{{.OSType}}/{{.Architecture}}')
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 # An exact snapshot excludes untracked files, local config and uncommitted changes.
-git -C "$root" archive "$revision" | tar -xf - -C "$scratch"
+git --no-replace-objects -C "$root" archive "$revision" | tar -xf - -C "$scratch"
+if [[ -n "$export_to" ]]; then
+  for source in docker/test-kit/offline-images.mjs docker/build-private-read-kit.py; do
+    [[ -f "$root/$source" && ! -L "$root/$source" && -f "$scratch/$source" && ! -L "$scratch/$source" ]] &&
+      cmp -s -- "$root/$source" "$scratch/$source" ||
+      fail "Restore the committed private kit tools before exporting."
+  done
+fi
 images=$(docker image ls --format '{{.Repository}}:{{.Tag}}')
 for ref in "$server" "$initializer"; do
   if grep -Fqx -- "$ref" <<< "$images"; then
@@ -49,6 +72,8 @@ if [[ "${ARRPILOT_CI_NODE_MIRROR:-}" == public-ecr ]]; then
   build=(bash "$scratch/docker/build-ci-node-mirror.sh" "$scratch")
   context=()
 fi
+# Keep stdout reserved for the export receipt, even with Docker progress.
+if [[ -n "$export_to" ]]; then exec 3>&1 1>&2; fi
 "${build[@]}" --pull --platform "linux/$arch" --target runtime \
   --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=server \
   --tag "$server" "${context[@]}"
@@ -63,3 +88,13 @@ for role in server initializer; do
 done
 printf 'Built and verified the private trial pair from the exact committed snapshot.\n'
 printf 'REVISION=%s\nARRPILOT_INSTALL_SERVER_IMAGE=%s\nARRPILOT_INSTALL_INIT_IMAGE=%s\n' "$revision" "$server" "$initializer"
+if [[ -n "$export_to" ]]; then
+  [[ "$(git --no-replace-objects -C "$root" rev-parse --verify HEAD)" == "$revision" ]] ||
+    fail "The checkout changed during the build; the local images have not been exported."
+  for source in docker/test-kit/offline-images.mjs docker/build-private-read-kit.py; do
+    [[ -f "$root/$source" && ! -L "$root/$source" ]] && cmp -s -- "$root/$source" "$scratch/$source" ||
+      fail "The private kit tools changed during the build; the local images have not been exported."
+  done
+  node "$root/docker/test-kit/offline-images.mjs" export-private-kit "$export_to" \
+    "linux/$arch" "$server" "$initializer" "$revision" >&3
+fi

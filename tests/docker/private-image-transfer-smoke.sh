@@ -94,12 +94,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-receipt=$(node "$tool" export-private-kit "$scratch/producer" "$platform" "$runtime" "$initializer" "$revision")
+producer="$scratch/producer"
+if [[ -n "${ARRPILOT_PRIVATE_PRODUCER:-}" ]]; then
+  producer=$ARRPILOT_PRIVATE_PRODUCER
+  test "$producer" = "${RUNNER_TEMP:?}/arrpilot-native-producer"
+  receipt=$(cat "$producer.json")
+else
+  receipt=$(node "$tool" export-private-kit "$producer" "$platform" "$runtime" "$initializer" "$revision")
+fi
 test "$(node -p 'JSON.parse(process.argv[1]).status' "$receipt")" = private-kit-exported
+test "$(node -p 'JSON.parse(process.argv[1]).platform' "$receipt")" = "$platform"
+test "$(node -p 'JSON.parse(process.argv[1]).revision' "$receipt")" = "$revision"
 kit_sha=$(node -p 'JSON.parse(process.argv[1]).kitSha256' "$receipt")
 echo "The packaged producer exported the exact matching images and configuration ZIP in one local command."
 sha=$(node -e 'console.log(JSON.parse(process.argv[1]).manifestSha256)' "$receipt")
-node "$tool" verify "$scratch/producer" "$sha" > "$scratch/manifest.json"
+node "$tool" verify "$producer" "$sha" > "$scratch/manifest.json"
 test "$(node -p 'require(process.argv[1]).revision' "$scratch/manifest.json")" = "$revision"
 runtime_id=$(node -p 'require(process.argv[1]).server.id' "$scratch/manifest.json")
 initializer_id=$(node -p 'require(process.argv[1]).initializer.id' "$scratch/manifest.json")
@@ -117,9 +126,10 @@ test ! -e "$receiver_tools/node_modules"
 tool="$receiver_tools/docker/test-kit/offline-images.mjs"
 kit_tool="$receiver_tools/docker/build-private-read-kit.py"
 mkdir "$scratch/receiver"
-mv "$scratch/producer/images.tar" "$scratch/producer/images.manifest.json" \
-  "$scratch/producer/private-read.zip" "$scratch/receiver/"
-rmdir "$scratch/producer"
+mv "$producer/images.tar" "$producer/images.manifest.json" \
+  "$producer/private-read.zip" "$scratch/receiver/"
+rmdir "$producer"
+if [[ -n "${ARRPILOT_PRIVATE_PRODUCER:-}" ]]; then rm -- "$producer.json"; fi
 bundle="$scratch/receiver"
 # Use only a private Unix socket, a dedicated image store and the
 # built-in host/none networks inside an isolated loopback namespace.

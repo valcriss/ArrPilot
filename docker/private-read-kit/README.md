@@ -96,8 +96,23 @@ les empreintes SHA-256 du ZIP et du manifeste. Ne prends pas comme
 référence une empreinte trouvée uniquement dans le dossier reçu.
 Ne transfère ni clés, ni fichiers d’approbation, ni volumes.
 
-Sur l’hôte émetteur, une fois les deux images locales construites et vérifiées,
-assemble-les et produis le ZIP de la même révision en une commande :
+Sur un hôte Linux privé, si les deux images n’existent pas encore,
+place-toi sur la révision Git de confiance et utilise le constructeur
+avec l’export explicite :
+
+```sh
+bash docker/build-private-read-images.sh --export-to /chemin/prive/transfert \
+  --revision "$revision"
+```
+
+La commande vérifie la révision du checkout avant de construire et
+imprime uniquement le reçu JSON sur la sortie standard. Le dossier doit
+être neuf. Garde le reçu à part ; ni publication ni démarrage n’ont lieu.
+Si l’export échoue après le build, les deux images locales peuvent rester :
+n’écrase pas les tags pour recommencer.
+
+Si les deux images locales sont déjà construites et vérifiées, assemble-les
+et produis le ZIP correspondant sans refaire le build :
 
 ```sh
 node docker/test-kit/offline-images.mjs export-private-kit /chemin/prive/transfert \
