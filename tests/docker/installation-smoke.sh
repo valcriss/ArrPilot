@@ -626,7 +626,22 @@ private_docker_web() (
     ' "$scratch/first-read-review.json" "$(docker image inspect --format '{{.Architecture}}' "$runtime")"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
+    python3 "$source_dir/arrpilot-local.py" review-first-reads \
+      --sonarr "$scratch/first-sonarr.json" > "$scratch/partial-first-read-review.json"
+    node --input-type=module -e '
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
+      assert.deepEqual(result.sources, {
+        sonarr: { state: "observed", rowCount: 20, hasNextPage: true },
+        radarr: { state: "not-supplied" },
+      });
+      assert.equal(result.nextRead, "radarr");
+    ' "$scratch/partial-first-read-review.json"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1
     echo "The extracted kit combined both packaged first reads and the masked source outcome without another source request."
+    echo "The extracted kit identified a missing first-read receipt without reading either source again."
     read_packaged_mixed_summary() {
       local total=$1
       shift

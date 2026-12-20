@@ -622,17 +622,43 @@ def first_trial_hidden_source(path):
     return {"state": "not-visible", "cause": "not-confirmed"}
 
 
+def first_trial_transfer(path):
+    message = "Transfert : fournis uniquement le JSON de preflight-private-kit."
+    try:
+        raw = bounded_local_file(str(Path(path).absolute()), "Transfert", 1024, False)
+        row = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_object)
+        fixed = {"status", "platform", "revision"}
+        if (type(row) is not dict or set(row) not in (fixed, fixed | {"next"})
+                or row["status"] != "private-kit-preflight-passed"
+                or row["platform"] not in ("linux/amd64", "linux/arm64")
+                or type(row["revision"]) is not str
+                or not re.fullmatch(r"[a-f0-9]{40}", row["revision"])
+                or ("next" in row and row["next"] not in (
+                    "receive-new", "resume-extracted", "destination-occupied"))):
+            raise ValueError("invalid transfer summary")
+        return {"platform": row["platform"], "next": row.get("next", "not-checked")}
+    except (OSError, ValueError, RecursionError, TypeError, Refused):
+        raise Refused(message) from None
+
+
 def review_first_reads(args):
+    if args.sonarr is None and args.radarr is None:
+        raise Refused("Bilan : fournis au moins une synthèse Sonarr ou Radarr.")
     report = {
         "schemaVersion": 1,
         "mode": "first-read-review",
         "evidence": "supplied-summaries-only",
-        "sources": {kind: first_read_summary(getattr(args, kind), kind)
-                    for kind in ("sonarr", "radarr")},
+        "sources": {kind: (first_read_summary(path, kind) if path is not None
+                           else {"state": "not-supplied"})
+                    for kind, path in (("sonarr", args.sonarr), ("radarr", args.radarr))},
         "notChecked": ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
     }
+    if args.sonarr is None or args.radarr is None:
+        report["nextRead"] = "sonarr" if args.sonarr is None else "radarr"
     if args.installation is not None:
         report["installation"] = first_trial_installation(args.installation)
+    if args.transfer is not None:
+        report["transfer"] = first_trial_transfer(args.transfer)
     if args.hidden_source is not None:
         report["hiddenSource"] = first_trial_hidden_source(args.hidden_source)
         report["notChecked"].remove("denied-source")
@@ -647,8 +673,9 @@ def main():
     checking = sys.argv[1:2] == ["check-files"]
     reviewing = sys.argv[1:2] == ["review-first-reads"]
     if reviewing:
-        parser.add_argument("--sonarr", required=True)
-        parser.add_argument("--radarr", required=True)
+        parser.add_argument("--sonarr", help="Synthèse de la première lecture Sonarr.")
+        parser.add_argument("--radarr", help="Synthèse de la première lecture Radarr.")
+        parser.add_argument("--transfer", help="JSON optionnel de preflight-private-kit.")
         parser.add_argument("--hidden-source", help="JSON optionnel de --check-hidden-source.")
         parser.add_argument("--installation", help="JSON optionnel de status --json.")
     elif checking:
