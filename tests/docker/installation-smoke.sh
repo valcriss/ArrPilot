@@ -465,7 +465,10 @@ private_docker_web() (
       done
       [[ "$browser_url" == "$issuer/auth?"* ]]
       printf '%s\n' "$browser_url" >&"$browser_in"
-      IFS= read -r -t 30 -u "$browser_out" marker
+      if ! IFS= read -r -t 30 -u "$browser_out" marker; then
+        echo "The fixture browser did not acknowledge a fresh packaged MCP grant." >&2
+        return 1
+      fi
       [[ "$marker" == authorized ]]
       wait "$packaged_pid" || status=$?
       packaged_pid=""
@@ -657,6 +660,23 @@ private_docker_web() (
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 2
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 2
     echo "The extracted Python MCP client verified independent mixed catalogue pages, summaries and observed empty results with both native sources expressly consented."
+    run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
+      --second-source "${draft_list[1]}" --page 2 --summary
+    node --input-type=module -e '
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
+      assert.deepEqual(Object.keys(data).sort(), ["nextPage", "page", "sources", "state", "totalCopies", "totalGroups"]);
+      assert.equal(data.state, "observed");
+      assert.deepEqual(data.sources, ["observed", "observed"]);
+      assert.equal(data.totalCopies, 1024);
+      assert.ok(data.totalGroups > 40 && data.totalGroups <= 1024);
+      assert.equal(data.page, 2);
+      assert.equal(data.nextPage, 3);
+    ' "$scratch/packaged-result.json"
+    check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 3
+    check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 3
+    echo "The extracted kit verified a page of unified works and copy counts with both native sources, without printing catalogue rows."
     wait "$browser_pid"
     browser_pid=""
     exec {browser_in}>&- {browser_out}>&-

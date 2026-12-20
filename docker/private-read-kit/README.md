@@ -608,6 +608,24 @@ Le Web garde sa vue par œuvre et ses filtres appliqués à la lecture
 affichée ; la recherche MCP lit à nouveau les deux sources autorisées et
 ne fige pas de catalogue entre pages.
 
+### Regrouper les exemplaires par œuvre
+
+```sh
+python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
+  --resource 'http://127.0.0.1:49102/mcp' --work-catalogue \
+  --first-source '<premier brouillon>' --second-source '<second brouillon>' \
+  --title 'étoile' --page 1 --summary
+```
+
+Deux sources distinctes et autorisées, éventuellement du même type.
+Ce mode compte séparément les œuvres et les exemplaires qui correspondent
+aux filtres. Un titre commun ne suffit pas pour fusionner deux exemplaires :
+il faut une identité TVDB ou TMDB sans contradiction. Une page présente au
+plus 20 œuvres ; sans `--summary`, leurs exemplaires sont indiqués par
+position de source, de 1 à 2. Un résultat partiel couvre uniquement la
+source observée, et les pages ne figent pas l’état des sources. Le résumé
+n’affiche aucun titre ni identifiant.
+
 ### Consulter les dates de sortie des films Radarr
 
 Avec une source Radarr autorisée, `--release-dates` ajoute les dates

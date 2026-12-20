@@ -1444,6 +1444,7 @@ async function privateDockerMcp() {
           "read_local_sonarr_calendar",
           "read_local_arr_agenda",
           "read_local_arr_mixed_catalogue",
+          "read_local_arr_work_catalogue",
           destinationTool,
         ],
       );
@@ -1691,7 +1692,8 @@ async function privateDockerMcp() {
     const commands = lines[Symbol.asyncIterator]();
     try {
       process.stdout.write("ready\n");
-      // Each request gets a fresh grant; the final two expressly select both.
+      // Preserve the order of run_packaged_mcp calls in installation-smoke.sh.
+      // Two mixed catalogue reads, then the unified work page, each need a fresh grant.
       for (const selectedSources of [
         [sonarr],
         [radarr],
@@ -1700,6 +1702,7 @@ async function privateDockerMcp() {
         [radarr],
         [sonarr],
         [radarr],
+        both,
         both,
         both,
       ]) {

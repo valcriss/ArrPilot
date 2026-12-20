@@ -6,6 +6,7 @@ import {
   maxPrivateReleaseWindowDays,
   privateMovieReleaseKinds,
 } from "../application/private-movie-release-dates.js";
+import { indexPrivateWorkKeys } from "../application/private-work-identity.js";
 import { maxPrivateCatalogueRows } from "../application/private-arr-catalogue-limits.js";
 import { maxFixtureEntries } from "../application/fixture-addition-batch.js";
 import { fixtureAdditionCandidates } from "../application/fixture-addition-preview.js";
@@ -2953,33 +2954,8 @@ function attachApprovalStarter(row, item) {
   section.append(summary, hint, label);
   row.append(section);
 }
-// Keep work identity independent of filters. A hidden copy must not make
-// contradictory evidence suddenly look conclusive.
-function privateWorkKeys(entries) {
-  const imdbByWork = new Map(), worksByImdb = new Map(), conflicts = new Set();
-  const keys = new Map();
-  for (const entry of entries) {
-    if (!Number.isSafeInteger(entry.canonicalId) || entry.canonicalId < 1 ||
-        entry.canonicalId > 2147483647) continue;
-    const key = entry.kind + ":" + entry.canonicalId;
-    keys.set(entry, key);
-    if (typeof entry.imdbId !== "string" || !/^tt[0-9]{7,12}$/.test(entry.imdbId)) continue;
-    const previous = imdbByWork.get(key);
-    if (previous !== undefined && previous !== entry.imdbId) conflicts.add(key);
-    imdbByWork.set(key, entry.imdbId);
-    const reference = entry.kind + ":" + entry.imdbId;
-    const works = worksByImdb.get(reference) || new Set();
-    works.add(key);
-    worksByImdb.set(reference, works);
-  }
-  for (const works of worksByImdb.values()) {
-    if (works.size > 1) for (const key of works) conflicts.add(key);
-  }
-  for (const [entry, key] of keys) {
-    if (conflicts.has(key)) keys.delete(entry);
-  }
-  return keys;
-}
+// The same identity rule is used by the private server projections.
+const privateWorkKeys = ${indexPrivateWorkKeys.toString()};
 function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
   if (!entry.episodeRead) return;
   const { draftId, selection, deadline } = entry.episodeRead;

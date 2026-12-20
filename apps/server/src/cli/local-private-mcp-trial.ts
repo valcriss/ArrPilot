@@ -90,6 +90,7 @@ export async function startLocalPrivateMcpTrial(
       readEpisodes: catalogue.readPage.readEpisodes,
       readMixedAgenda: catalogue.readPage.readMixedAgenda,
       readMixedCatalogue: catalogue.readPage.readMixedCatalogue,
+      readWorkCatalogue: catalogue.readPage.readWorkCatalogue,
       readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
       readDestination: catalogue.readPage.readDestination,
       onPending(handle, response) {

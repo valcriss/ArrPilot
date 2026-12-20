@@ -1,4 +1,8 @@
 import {
+  privateWorkCatalogueRequest,
+  projectObservedWorkCatalogue,
+} from "./private-work-catalogue.js";
+import {
   privateMixedCatalogueRequest,
   projectPrivateMixedCatalogue,
 } from "./private-mixed-catalogue.js";
@@ -408,16 +412,18 @@ export function createLocalMcpApprovedCataloguePage(
       activeScopes.delete(actor);
     }
   }
-  async function readMixedCatalogue(
+  async function readSelectedCatalogues<T>(
     auth: AuthInfo,
-    input: unknown,
     signal: AbortSignal,
+    first: { id: string; kind?: "Sonarr" | "Radarr" },
+    second: { id: string; kind?: "Sonarr" | "Radarr" },
+    project: (
+      left: ReturnType<typeof classifyCatalogue>,
+      right: ReturnType<typeof classifyCatalogue>,
+    ) => T,
   ) {
-    const query = privateMixedCatalogueRequest.safeParse(input);
-    if (!query.success || signal.aborted) return null;
     const binding = bindAgenda(auth);
-    if (binding === null) return null;
-    const { sonarrSource, radarrSource, ...selection } = query.data;
+    if (binding === null || signal.aborted) return null;
     const actor = binding.accountId;
     if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
     const permission = (source: string) => ({
@@ -427,31 +433,26 @@ export function createLocalMcpApprovedCataloguePage(
         (await binding.readRestriction())?.has(source) === true &&
         !signal.aborted,
     });
-    const sonarrPermission = permission(sonarrSource);
-    const radarrPermission = permission(radarrSource);
+    const firstPermission = permission(first.id);
+    const secondPermission = permission(second.id);
     activeScopes.add(actor);
     try {
       if (
-        !(await sonarrPermission.stillSignedIn()) &&
-        !(await radarrPermission.stillSignedIn())
+        !(await firstPermission.stillSignedIn()) &&
+        !(await secondPermission.stillSignedIn())
       )
         return null;
-      const series = await inspect(
+      const left = await inspect(actor, first.id, firstPermission, first.kind);
+      const right = await inspect(
         actor,
-        sonarrSource,
-        sonarrPermission,
-        "Sonarr",
-      );
-      const films = await inspect(
-        actor,
-        radarrSource,
-        radarrPermission,
-        "Radarr",
+        second.id,
+        secondPermission,
+        second.kind,
       );
       const current = async (
         id: string,
-        entry: typeof series,
-        permit: typeof sonarrPermission,
+        entry: typeof left,
+        permit: typeof firstPermission,
       ) =>
         entry.state === "available" &&
         entry.observation !== undefined &&
@@ -460,42 +461,89 @@ export function createLocalMcpApprovedCataloguePage(
           [{ draftId: id, observation: entry.observation }],
           permit,
         ));
-      const seriesCurrent = await current(
-        sonarrSource,
-        series,
-        sonarrPermission,
-      );
-      const filmsCurrent = await current(radarrSource, films, radarrPermission);
-      const seriesAllowed = await sonarrPermission.stillSignedIn();
-      const filmsAllowed = await radarrPermission.stillSignedIn();
-      if (signal.aborted || (!seriesAllowed && !filmsAllowed)) return null;
-      const unavailable = (entry: typeof series, allowed: boolean) => ({
-        state: "unavailable" as const,
-        ...(allowed &&
-        entry.state === "unavailable" &&
-        "reason" in entry &&
-        entry.reason === "catalogue-too-large"
-          ? { reason: entry.reason }
-          : {}),
-      });
-      return projectPrivateMixedCatalogue(
-        selection,
-        seriesAllowed &&
-          seriesCurrent &&
-          series.state === "available" &&
-          series.kind === "sonarr"
-          ? { state: "observed", catalogue: series }
-          : unavailable(series, seriesAllowed),
-        filmsAllowed &&
-          filmsCurrent &&
-          films.state === "available" &&
-          films.kind === "radarr"
-          ? { state: "observed", catalogue: films }
-          : unavailable(films, filmsAllowed),
+      const leftCurrent = await current(first.id, left, firstPermission);
+      const rightCurrent = await current(second.id, right, secondPermission);
+      const restriction = await binding.readRestriction();
+      const leftAllowed = restriction?.has(first.id) === true;
+      const rightAllowed = restriction?.has(second.id) === true;
+      if (signal.aborted || (!leftAllowed && !rightAllowed)) return null;
+      return project(
+        classifyCatalogue(left, leftAllowed, leftCurrent),
+        classifyCatalogue(right, rightAllowed, rightCurrent),
       );
     } finally {
       activeScopes.delete(actor);
     }
+  }
+
+  function classifyCatalogue(
+    entry: Awaited<ReturnType<typeof inspect>>,
+    allowed: boolean,
+    current: boolean,
+  ) {
+    if (allowed && current && entry.state === "available")
+      return { state: "observed" as const, catalogue: entry };
+    return {
+      state: "unavailable" as const,
+      ...(allowed &&
+      entry.state === "unavailable" &&
+      "reason" in entry &&
+      entry.reason === "catalogue-too-large"
+        ? { reason: entry.reason }
+        : {}),
+    };
+  }
+
+  async function readMixedCatalogue(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateMixedCatalogueRequest.safeParse(input);
+    if (!query.success || signal.aborted) return null;
+    const { sonarrSource, radarrSource, ...selection } = query.data;
+    return readSelectedCatalogues(
+      auth,
+      signal,
+      { id: sonarrSource, kind: "Sonarr" },
+      { id: radarrSource, kind: "Radarr" },
+      (series, films) =>
+        projectPrivateMixedCatalogue(
+          selection,
+          series.state === "observed"
+            ? series.catalogue.kind === "sonarr"
+              ? { state: "observed", catalogue: series.catalogue }
+              : { state: "unavailable" }
+            : series,
+          films.state === "observed"
+            ? films.catalogue.kind === "radarr"
+              ? { state: "observed", catalogue: films.catalogue }
+              : { state: "unavailable" }
+            : films,
+        ),
+    );
+  }
+
+  async function readWorkCatalogue(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateWorkCatalogueRequest.safeParse(input);
+    if (!query.success || signal.aborted) return null;
+    const { firstSource, secondSource, ...selection } = query.data;
+    return readSelectedCatalogues(
+      auth,
+      signal,
+      { id: firstSource },
+      { id: secondSource },
+      (first, second) =>
+        projectObservedWorkCatalogue(
+          selection,
+          first.state === "observed" ? first.catalogue : null,
+          second.state === "observed" ? second.catalogue : null,
+        ),
+    );
   }
   const previewDestination =
     createApprovedPrivateArrDestinationPreview(options);
@@ -531,6 +579,7 @@ export function createLocalMcpApprovedCataloguePage(
     readSonarrCalendar,
     readMixedAgenda,
     readMixedCatalogue,
+    readWorkCatalogue,
     readDestination,
   });
 }

@@ -1,0 +1,202 @@
+import { expect, test } from "vitest";
+import {
+  projectPrivateWorkCatalogue,
+  projectObservedWorkCatalogue,
+  privateWorkCatalogueRequest,
+  privateWorkCatalogueOutput,
+  type PrivateWorkCopy,
+} from "./private-work-catalogue.js";
+
+const film: PrivateWorkCopy = {
+  sourceSlot: 1,
+  title: "L’Étoile",
+  year: 2026,
+  kind: "radarr",
+  canonicalId: 31,
+  imdbId: "tt1234567",
+  files: "none",
+  monitored: true,
+};
+
+test("a group keeps separate file evidence, and copies do not consume additional page slots", () => {
+  const other: PrivateWorkCopy = { ...film, sourceSlot: 2, files: "reported" };
+  const singles: PrivateWorkCopy[] = Array.from({ length: 20 }, (_, i) => ({
+    ...film,
+    canonicalId: 100 + i,
+    imdbId: null,
+  }));
+  const rows = [film, other, ...singles];
+  const first = projectPrivateWorkCatalogue(rows, () => true, 1);
+  expect(first).toMatchObject({
+    totalGroups: 21,
+    totalCopies: 22,
+    nextPage: 2,
+  });
+  expect(first.rows).toHaveLength(20);
+  expect(first.rows[0]).toMatchObject({
+    identity: { service: "tmdb", id: 31 },
+    copies: [
+      { sourceSlot: 1, files: "none" },
+      { sourceSlot: 2, files: "reported" },
+    ],
+  });
+  expect(first.rows[0]?.copies[0]).not.toHaveProperty("imdbId");
+  expect(projectPrivateWorkCatalogue(rows, () => true, 2).rows).toHaveLength(1);
+});
+
+test("filtering out conflicting evidence cannot establish a previously unresolved identity", () => {
+  const conflict = { ...film, sourceSlot: 2, imdbId: "tt2345678" };
+  expect(
+    projectPrivateWorkCatalogue(
+      [film, conflict],
+      (copy) => copy.sourceSlot === 1,
+      1,
+    ),
+  ).toMatchObject({
+    totalGroups: 1,
+    totalCopies: 1,
+    rows: [{ identity: null }],
+  });
+});
+
+test("number of input sources and result pages are bounded independently", () => {
+  const firstSource = "arr-1a000000-0000-0000-0000-000000000001";
+  const secondSource = "arr-1a000000-0000-0000-0000-000000000002";
+  expect(
+    privateWorkCatalogueRequest.parse({ firstSource, secondSource }).page,
+  ).toBe(1);
+  expect(
+    privateWorkCatalogueRequest.safeParse({
+      firstSource,
+      secondSource: firstSource,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateWorkCatalogueRequest.safeParse({
+      firstSource,
+      secondSource,
+      page: 52,
+    }).success,
+  ).toBe(true);
+  expect(
+    privateWorkCatalogueRequest.safeParse({
+      firstSource,
+      secondSource,
+      page: 53,
+    }).success,
+  ).toBe(false);
+});
+
+test("an empty observation preserves the slot and is distinct from neither source being visible", () => {
+  const catalogue = {
+    kind: "radarr" as const,
+    state: "available" as const,
+    version: "fictional",
+    library: { movies: [] },
+  };
+  expect(
+    privateWorkCatalogueOutput.parse(
+      projectObservedWorkCatalogue({ page: 1 }, null, catalogue),
+    ),
+  ).toEqual({
+    page: 1,
+    totalGroups: 0,
+    totalCopies: 0,
+    nextPage: null,
+    rows: [],
+    state: "partial",
+    sources: ["unavailable", "observed"],
+  });
+  expect(
+    privateWorkCatalogueOutput.parse(
+      projectObservedWorkCatalogue({ page: 1 }, null, null),
+    ).state,
+  ).toBe("unavailable");
+});
+
+test("paging has the same order if the source sends distinct titles in reverse", () => {
+  const rows = [...Array(24)].map((_, index) => ({
+    ...film,
+    imdbId: null,
+    canonicalId: index + 10,
+    title: `Étoile ${index}`,
+  }));
+  expect(projectPrivateWorkCatalogue(rows, () => true, 2)).toEqual(
+    projectPrivateWorkCatalogue(rows.toReversed(), () => true, 2),
+  );
+});
+
+test("series and films with the same numeric identity stay separate, with source-specific file evidence", () => {
+  const seriesRow = {
+    id: 8,
+    canonicalId: 31,
+    title: "L’Étoile",
+    year: 2026,
+    monitored: false,
+  };
+  const series = {
+    state: "available" as const,
+    kind: "sonarr" as const,
+    version: "fictional",
+    library: {
+      series: [
+        seriesRow,
+        { ...seriesRow, id: 9, canonicalId: 32, reportedEpisodeFiles: 0 },
+        { ...seriesRow, id: 10, canonicalId: 33, reportedEpisodeFiles: 3 },
+      ],
+    },
+  };
+  const movies = {
+    state: "available" as const,
+    kind: "radarr" as const,
+    version: "fictional",
+    library: {
+      movies: [{ ...seriesRow, id: 12, hasFile: true, monitored: true }],
+    },
+  };
+  expect(
+    projectObservedWorkCatalogue({ page: 1 }, series, movies),
+  ).toMatchObject({
+    state: "observed",
+    totalGroups: 4,
+    totalCopies: 4,
+  });
+  expect(
+    projectObservedWorkCatalogue(
+      {
+        page: 1,
+        title: "tvdb:31",
+        year: 2026,
+        monitoring: "unmonitored",
+        fileState: "unknown",
+      },
+      series,
+      movies,
+    ),
+  ).toMatchObject({
+    totalGroups: 1,
+    totalCopies: 1,
+    rows: [
+      {
+        identity: { service: "tvdb", id: 31 },
+        copies: [{ files: "unknown", sourceSlot: 1 }],
+      },
+    ],
+  });
+  expect(
+    projectObservedWorkCatalogue(
+      {
+        page: 1,
+        title: "étoile",
+        year: 2026,
+        monitoring: "monitored",
+        fileState: "reported",
+      },
+      series,
+      movies,
+    ),
+  ).toMatchObject({
+    totalGroups: 1,
+    rows: [{ identity: { service: "tmdb", id: 31 } }],
+  });
+});
