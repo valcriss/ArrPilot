@@ -41,6 +41,7 @@ export const privateWorkCatalogueRequest = privateCataloguePageInput
     includeResolution: z.boolean().optional(),
     includeFileSize: z.boolean().optional(),
     includeObservedAt: z.boolean().optional(),
+    includeWorkCounts: z.boolean().optional(),
     copies: copiesFilter.optional(),
     resolution: z.union([resolution, z.literal("unknown")]).optional(),
   })
@@ -52,47 +53,64 @@ export const privateWorkCatalogueRequest = privateCataloguePageInput
       fileState === "reported",
   );
 
-export const privateWorkCatalogueOutput = z.strictObject({
-  state: z.literal(["observed", "partial", "unavailable"]),
-  sources: z.tuple([
-    z.literal(["observed", "unavailable"]),
-    z.literal(["observed", "unavailable"]),
-  ]),
-  observedAt: z
-    .tuple([z.iso.datetime().nullable(), z.iso.datetime().nullable()])
-    .optional(),
-  page,
-  totalGroups: z.int().min(0).max(maxCopies),
-  totalCopies: z.int().min(0).max(maxCopies),
-  nextPage: page.nullable(),
-  rows: z
-    .array(
-      z.strictObject({
-        kind,
-        identity: z
-          .strictObject({
-            service: z.literal(["tvdb", "tmdb"]),
-            id: z.int().positive().max(2147483647),
-          })
-          .nullable(),
-        copies: z
-          .array(
-            z.strictObject({
-              sourceSlot,
-              title: z.string().min(1).max(160),
-              year: z.int().min(0).max(9999),
-              files: fileState,
-              monitored: z.boolean().nullable(),
-              reportedResolution: resolution.nullable().optional(),
-              reportedFileBytes: fileBytes.nullable().optional(),
-            }),
-          )
-          .min(1)
-          .max(maxCopies),
-      }),
-    )
-    .max(pageSize),
-});
+export const privateWorkCatalogueOutput = z
+  .strictObject({
+    state: z.literal(["observed", "partial", "unavailable"]),
+    sources: z.tuple([
+      z.literal(["observed", "unavailable"]),
+      z.literal(["observed", "unavailable"]),
+    ]),
+    observedAt: z
+      .tuple([z.iso.datetime().nullable(), z.iso.datetime().nullable()])
+      .optional(),
+    page,
+    totalGroups: z.int().min(0).max(maxCopies),
+    totalCopies: z.int().min(0).max(maxCopies),
+    workCounts: z
+      .strictObject({
+        fileReported: z.int().min(0).max(maxCopies),
+        allMatchingCopiesReportNoFile: z.int().min(0).max(maxCopies),
+        insufficientEvidence: z.int().min(0).max(maxCopies),
+      })
+      .optional(),
+    nextPage: page.nullable(),
+    rows: z
+      .array(
+        z.strictObject({
+          kind,
+          identity: z
+            .strictObject({
+              service: z.literal(["tvdb", "tmdb"]),
+              id: z.int().positive().max(2147483647),
+            })
+            .nullable(),
+          copies: z
+            .array(
+              z.strictObject({
+                sourceSlot,
+                title: z.string().min(1).max(160),
+                year: z.int().min(0).max(9999),
+                files: fileState,
+                monitored: z.boolean().nullable(),
+                reportedResolution: resolution.nullable().optional(),
+                reportedFileBytes: fileBytes.nullable().optional(),
+              }),
+            )
+            .min(1)
+            .max(maxCopies),
+        }),
+      )
+      .max(pageSize),
+  })
+  .refine(
+    ({ state, totalGroups, workCounts }) =>
+      workCounts === undefined ||
+      (state !== "unavailable" &&
+        workCounts.fileReported +
+          workCounts.allMatchingCopiesReportNoFile +
+          workCounts.insufficientEvidence ===
+          totalGroups),
+  );
 
 function fold(value: string) {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -199,6 +217,7 @@ export function projectObservedWorkCatalogue(
       selection.includeResolution,
       selection.includeFileSize,
       selection.copies,
+      selection.includeWorkCounts && (first !== null || second !== null),
     ),
   };
 }
@@ -213,6 +232,7 @@ export function projectPrivateWorkCatalogue(
   includeResolution = false,
   includeFileSize = false,
   copySelection?: z.infer<typeof copiesFilter>,
+  includeWorkCounts = false,
 ) {
   const identities = indexPrivateWorkKeys(entries);
   const groups = new Map<string | PrivateWorkCopy, PrivateWorkCopy[]>();
@@ -234,6 +254,20 @@ export function projectPrivateWorkCatalogue(
     (total, copies) => total + copies.length,
     0,
   );
+  const workCounts = {
+    fileReported: 0,
+    allMatchingCopiesReportNoFile: 0,
+    insufficientEvidence: 0,
+  };
+  if (includeWorkCounts) {
+    for (const copies of matchingGroups) {
+      if (copies.some(({ files }) => files === "reported"))
+        workCounts.fileReported++;
+      else if (copies.every(({ files }) => files === "none"))
+        workCounts.allMatchingCopiesReportNoFile++;
+      else workCounts.insufficientEvidence++;
+    }
+  }
   const offset = (page - 1) * pageSize;
   const sortKey = (copy: PrivateWorkCopy) =>
     [fold(copy.title), copy.kind, copy.files, copy.title] as const;
@@ -297,6 +331,7 @@ export function projectPrivateWorkCatalogue(
     page,
     totalGroups: matchingGroups.length,
     totalCopies,
+    ...(includeWorkCounts ? { workCounts } : {}),
     nextPage: offset + pageSize < matchingGroups.length ? page + 1 : null,
     rows,
   };

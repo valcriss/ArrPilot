@@ -680,30 +680,35 @@ private_docker_web() (
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 2
     echo "The extracted Python MCP client verified independent mixed catalogue pages, summaries and observed empty results with both native sources expressly consented."
     run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
-      --second-source "${draft_list[1]}" --page 2 --summary
+      --second-source "${draft_list[1]}" --page 2 --summary --work-counts
     node --input-type=module -e '
       import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
       const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
-      assert.deepEqual(Object.keys(data).sort(), ["nextPage", "page", "sources", "state", "totalCopies", "totalGroups"]);
+      assert.deepEqual(Object.keys(data).sort(), ["nextPage", "page", "sources", "state", "totalCopies", "totalGroups", "workCounts"]);
       assert.equal(data.state, "observed");
       assert.deepEqual(data.sources, ["observed", "observed"]);
       assert.equal(data.totalCopies, 1024);
       assert.ok(data.totalGroups > 40 && data.totalGroups <= 1024);
       assert.equal(data.page, 2);
+      assert.equal(Object.values(data.workCounts).reduce((a, b) => a + b, 0), data.totalGroups);
+      assert.ok(data.workCounts.fileReported >= 1);
       assert.equal(data.nextPage, 3);
     ' "$scratch/packaged-result.json"
     check_native_reads 2 "$fixture/sonarr-calls" /api/v3/series 1 1 3
     check_native_reads 2 "$fixture/radarr-calls" /api/v3/movie 1 1 3
     echo "The extracted kit verified a page of unified works and copy counts with both native sources, without printing catalogue rows."
     run_packaged_mcp 0 --work-catalogue --first-source "${draft_list[0]}" \
-      --second-source "${draft_list[1]}" --title tmdb:2000002002 --resolution 2160 --compare-files
+      --second-source "${draft_list[1]}" --title tmdb:2000002002 --resolution 2160 --compare-files --work-counts
     node --input-type=module -e '
       import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
       const data = JSON.parse(readFileSync(process.argv[1], "utf8"));
       assert.equal(data.state, "observed");
       assert.equal(data.totalGroups, 1);
+      assert.deepEqual(data.workCounts, {
+        fileReported: 1, allMatchingCopiesReportNoFile: 0, insufficientEvidence: 0,
+      });
       assert.equal(data.totalCopies, 1);
       assert.deepEqual(data.rows[0].identity, { service: "tmdb", id: 2000002002 });
       assert.equal(data.rows[0].copies[0].sourceSlot, 2);

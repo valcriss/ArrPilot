@@ -431,6 +431,7 @@ test("the dedicated local resource never registers demo, write, or download tool
         includeResolution: true,
         includeFileSize: true,
         includeObservedAt: true,
+        includeWorkCounts: true,
         resolution: 2160,
       },
     };
@@ -440,6 +441,11 @@ test("the dedicated local resource never registers demo, write, or download tool
       observedAt: [null, "2026-12-20T09:45:00.000Z"],
       page: 1,
       totalGroups: 1,
+      workCounts: {
+        fileReported: 1,
+        allMatchingCopiesReportNoFile: 0,
+        insufficientEvidence: 0,
+      },
       totalCopies: 1,
       nextPage: null,
       rows: [
@@ -463,6 +469,11 @@ test("the dedicated local resource never registers demo, write, or download tool
     expect(await result("tools/call", selectedResolution)).toMatchObject({
       result: {
         structuredContent: {
+          workCounts: {
+            fileReported: 1,
+            allMatchingCopiesReportNoFile: 0,
+            insufficientEvidence: 0,
+          },
           observedAt: [null, "2026-12-20T09:45:00.000Z"],
           rows: [
             {
@@ -476,6 +487,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     });
     expect(readWorkCatalogue.mock.lastCall?.[1]).toMatchObject({
       includeResolution: true,
+      includeWorkCounts: true,
       resolution: 2160,
     });
     readWorkCatalogue.mockResolvedValueOnce({

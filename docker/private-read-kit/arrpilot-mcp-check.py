@@ -369,6 +369,9 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
     fields = {"state", "sources", "page", "totalGroups", "totalCopies", "nextPage", "rows"}
     if compare_files:
         fields.add("observedAt")
+    if ((filters or {}).get("includeWorkCounts") is True
+            and isinstance(result, dict) and result.get("state") in ("partial", "observed")):
+        fields.add("workCounts")
     if not isinstance(result, dict) or set(result) != fields:
         raise invalid
     sources = result["sources"]
@@ -384,6 +387,12 @@ def read_work_catalogue(port, token, first, second, page, title=None, filters=No
             or result["nextPage"] != (page + 1 if page * 20 < groups else None)
             or type(result["nextPage"]) not in (int, type(None))
             or not isinstance(rows, list) or len(rows) != max(0, min(20, groups - (page - 1) * 20))):
+        raise invalid
+    counts = result.get("workCounts")
+    count_fields = ("fileReported", "allMatchingCopiesReportNoFile", "insufficientEvidence")
+    if "workCounts" in fields and (not isinstance(counts, dict) or set(counts) != set(count_fields)
+            or any(type(counts[key]) is not int or not 0 <= counts[key] <= groups for key in count_fields)
+            or sum(counts.values()) != groups):
         raise invalid
     copy_filter = (filters or {}).get("copies")
     min_per_group = 2 if copy_filter else 1
@@ -719,6 +728,8 @@ def main():
     mode.add_argument("--agenda", action="store_true")
     mode.add_argument("--mixed-catalogue", action="store_true")
     mode.add_argument("--work-catalogue", action="store_true")
+    parser.add_argument("--work-counts", action="store_true",
+                        help="Compter les groupes filtrés par état du fichier avant pagination, sur les sources lues.")
     parser.add_argument("--copies", choices=("multiple", "multiple-sources"),
                         help="Limiter la médiathèque aux œuvres avec plusieurs exemplaires ou présentes sur les deux sources.")
     parser.add_argument("--compare-files", action="store_true",
@@ -814,6 +825,10 @@ def main():
                     or int(args.episodes_tvdb) > 2147483647
                     or (args.season is not None and not 0 <= args.season <= 2147483647)):
                 raise Refused("Indique un identifiant TVDB entier et, si souhaité, une saison Sonarr valide.")
+        if args.work_counts:
+            if not args.work_catalogue:
+                raise Refused("--work-counts nécessite --work-catalogue.")
+            filters["includeWorkCounts"] = True
         if args.copies is not None:
             if not args.work_catalogue:
                 raise Refused("--copies nécessite --work-catalogue.")
