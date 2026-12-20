@@ -328,8 +328,10 @@ sudo -n nsenter --net="$receiver_ns" -- \
   env "PATH=$PATH" "HOME=$HOME" "DOCKER_HOST=$DOCKER_HOST" \
   "ARRPILOT_PINNED_NATIVE_ROOT=${ARRPILOT_PINNED_NATIVE_ROOT:-}" \
   bash "$here/installation-smoke.sh" "$runtime" "$initializer" operator \
-    "$bundle/private-read.zip" "$kit_sha" "$scratch/validated-config/.env"
-echo "The isolated receiver booted from the producer's verified configuration ZIP and image pair."
+    "$bundle/private-read.zip" "$kit_sha" "$scratch/validated-config"
+cmp "$scratch/received-kit/.env" "$scratch/validated-config/.env"
+(cd "$scratch/validated-config" && sha256sum --strict -c SHA256SUMS)
+echo "The isolated receiver booted and read both sources from the resumed kit directory."
 echo "The receiver verified, imported, and resumed using only two trusted scripts outside a checkout."
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
