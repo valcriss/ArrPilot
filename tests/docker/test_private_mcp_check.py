@@ -129,6 +129,37 @@ class PrivateMcpCheck(unittest.TestCase):
                     self.assertRaises(CLIENT.Refused):
                 CLIENT.read_work_catalogue(48902, "token", first, second, 1, summary=True)
 
+    def test_work_counts_are_opt_in_and_partial_not_unavailable(self):
+        counts = {"fileReported": 0, "allMatchingCopiesReportNoFile": 0,
+                  "insufficientEvidence": 0}
+        for state, sources in (("partial", ["observed", "unavailable"]),
+                               ("observed", ["observed", "observed"]),
+                               ("unavailable", ["unavailable", "unavailable"])):
+            reply = {"state": state, "sources": sources, "page": 1, "nextPage": None,
+                     "totalGroups": 0, "totalCopies": 0, "rows": []}
+            valid = reply if state == "unavailable" else dict(reply, workCounts=counts)
+            def read(response, requested=True):
+                with patch.object(CLIENT, "initialize"), patch.object(
+                        CLIENT, "rpc", return_value={"structuredContent": response}) as rpc:
+                    result = CLIENT.read_work_catalogue(
+                        48902, "token", "first", "second", 1, summary=True,
+                        filters={"includeWorkCounts": True} if requested else None)
+                    self.assertEqual(rpc.call_args.args[3]["arguments"].get("includeWorkCounts"),
+                                     True if requested else None)
+                    return result
+
+            summary = read(valid)
+            self.assertNotIn("rows", summary)
+            self.assertEqual(summary.get("workCounts"), valid.get("workCounts"))
+            invalid = (dict(reply, workCounts=counts),) if state == "unavailable" else (
+                reply, dict(reply, workCounts=dict(counts, fileReported=True)),
+                dict(reply, workCounts=dict(counts, fileReported=1)))
+            for malformed in invalid:
+                with self.assertRaises(CLIENT.Refused):
+                    read(malformed)
+            with self.assertRaises(CLIENT.Refused):
+                read(dict(reply, workCounts=counts), False)
+
     def test_work_catalogue_resolution_requires_opt_in_and_matching_copy(self):
         first = "arr-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         second = "arr-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"

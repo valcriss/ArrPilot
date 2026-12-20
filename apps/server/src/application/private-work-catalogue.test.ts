@@ -112,6 +112,38 @@ test("an empty observation preserves the slot and is distinct from neither sourc
       projectObservedWorkCatalogue({ page: 1 }, null, null),
     ).state,
   ).toBe("unavailable");
+  for (const [first, second, state] of [
+    [null, catalogue, "partial"],
+    [catalogue, catalogue, "observed"],
+    [null, null, "unavailable"],
+  ] as const) {
+    const result = privateWorkCatalogueOutput.parse(
+      projectObservedWorkCatalogue(
+        { page: 1, includeWorkCounts: true },
+        first,
+        second,
+      ),
+    );
+    expect(result.state).toBe(state);
+    if (state === "unavailable")
+      expect(result).not.toHaveProperty("workCounts");
+    else
+      expect(result.workCounts).toEqual({
+        fileReported: 0,
+        allMatchingCopiesReportNoFile: 0,
+        insufficientEvidence: 0,
+      });
+  }
+  expect(
+    privateWorkCatalogueOutput.safeParse({
+      ...projectObservedWorkCatalogue({ page: 1 }, null, catalogue),
+      workCounts: {
+        fileReported: 1,
+        allMatchingCopiesReportNoFile: 0,
+        insufficientEvidence: 0,
+      },
+    }).success,
+  ).toBe(false);
 });
 
 test("paging has the same order if the source sends distinct titles in reverse", () => {
@@ -506,5 +538,58 @@ test("copy filters distinguish repeated versions from works across selected sour
     state: "partial",
     totalGroups: 0,
     totalCopies: 0,
+  });
+});
+
+test("opt-in work counts span filtered pages without counting copies as works", () => {
+  const other: PrivateWorkCopy = { ...film, sourceSlot: 2, files: "reported" };
+  const singles: PrivateWorkCopy[] = Array.from({ length: 20 }, (_, i) => ({
+    ...film,
+    canonicalId: 100 + i,
+    imdbId: null,
+    files: i === 0 ? "unknown" : "none",
+  }));
+  const rows = [film, other, ...singles];
+  expect(projectPrivateWorkCatalogue(rows, () => true, 1)).not.toHaveProperty(
+    "workCounts",
+  );
+  for (const page of [1, 2]) {
+    expect(
+      projectPrivateWorkCatalogue(
+        rows,
+        () => true,
+        page,
+        false,
+        false,
+        undefined,
+        true,
+      ),
+    ).toMatchObject({
+      totalGroups: 21,
+      totalCopies: 22,
+      workCounts: {
+        fileReported: 1,
+        allMatchingCopiesReportNoFile: 19,
+        insufficientEvidence: 1,
+      },
+    });
+  }
+  expect(
+    projectPrivateWorkCatalogue(
+      rows,
+      () => true,
+      1,
+      false,
+      false,
+      "multiple-sources",
+      true,
+    ),
+  ).toMatchObject({
+    totalGroups: 1,
+    workCounts: {
+      fileReported: 1,
+      allMatchingCopiesReportNoFile: 0,
+      insufficientEvidence: 0,
+    },
   });
 });

@@ -511,6 +511,14 @@ téléchargement. Le jeton expire sans renouvellement automatique.
 Déconnecte le Web pour révoquer la session, ou arrête la commande avec
 Ctrl+C pour fermer l’essai. Les brouillons et le volume sont conservés.
 
+Avec `--work-catalogue --work-counts --summary`, le client résume les
+groupes du résultat filtré avant pagination, sans titres ni identifiants :
+au moins un exemplaire filtré signale un fichier, tous signalent qu’ils
+n’en ont pas, ou l’information est insuffisante. Une identité incertaine
+reste un groupe séparé. En cas de lecture partielle, seuls les catalogues
+lus contribuent ; si aucun ne répond, les compteurs sont absents.
+Ce n’est ni un inventaire du disque ni un total de la bibliothèque.
+
 ### Faire le bilan de la première lecture
 
 1. Dans le Web, vérifie que Sonarr et Radarr sont tous les deux indiqués
