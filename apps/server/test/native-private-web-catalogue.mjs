@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
@@ -19,7 +19,12 @@ const expect = playwrightExpect.configure({ timeout: 15_000 });
 const draftsPath = "/api/v1/demo/instance-drafts";
 const cataloguePath = draftsPath + "/private-radarr-page";
 
-export async function rehearseNativeWebCatalogue(sonarr, radarr, authority) {
+export async function rehearseNativeWebCatalogue(
+  sonarr,
+  radarr,
+  authority,
+  radarrPauseFile,
+) {
   const cleanup = [];
   let server;
   let browser;
@@ -238,6 +243,28 @@ export async function rehearseNativeWebCatalogue(sonarr, radarr, authority) {
     const rendered = await page.content();
     assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));
 
+    // Pause only the disposable Radarr relay, after results are visible.
+    // Sonarr stays available and Radarr's previous matches must not linger.
+    await writeFile(radarrPauseFile, "", { mode: 0o600, flag: "wx" });
+    try {
+      await search.click();
+      await expect(
+        section.getByText("Catalogue indisponible.", { exact: true }),
+      ).toBeVisible();
+      await expect(rows).toHaveCount(0);
+      await expect(fileSummary).toHaveCount(0);
+      await expect(target).toBeDisabled();
+      await expect(
+        series.getByText("Titres 1 à 20 sur 100 · Page 1 sur 5."),
+      ).toBeVisible();
+    } finally {
+      await unlink(radarrPauseFile);
+    }
+
+    await search.click();
+    await check("Page 1 · 1 films", 1);
+    await expect(fileSummary).toBeVisible();
+
     await context.clearCookies();
     await search.click();
     await expect(fileSummary).toHaveCount(0);
@@ -253,6 +280,7 @@ export async function rehearseNativeWebCatalogue(sonarr, radarr, authority) {
       total: 10_000,
       lastPage: 500,
       filtered: 1,
+      radarrOutage: "cleared-and-retried",
     };
   } finally {
     try {
@@ -268,14 +296,25 @@ export async function rehearseNativeWebCatalogue(sonarr, radarr, authority) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { fixtures, authority, mode } = JSON.parse(readFileSync(0, "utf8"));
+  const { fixtures, authority, mode, radarrPauseFile } = JSON.parse(
+    readFileSync(0, "utf8"),
+  );
   assert.equal(mode, "web");
+  assert.match(
+    radarrPauseFile,
+    /\/arrpilot-verified-native-[^/]+\/radarr-paused$/u,
+  );
   const radarr = fixtures.find(({ kind }) => kind === "Radarr");
   const sonarr = fixtures.find(({ kind }) => kind === "Sonarr");
   assert.ok(sonarr && radarr, "Both isolated native fixtures are required");
   process.stdout.write(
     JSON.stringify(
-      await rehearseNativeWebCatalogue(sonarr, radarr, authority),
+      await rehearseNativeWebCatalogue(
+        sonarr,
+        radarr,
+        authority,
+        radarrPauseFile,
+      ),
     ) + "\n",
   );
 }
