@@ -1866,6 +1866,34 @@ test("private mixed agenda rechecks the first draft after reading the second", a
   expect(exported).not.toContain(radarrId);
   expect(sonarr.paths).toHaveLength(2);
   expect(radarr.paths).toHaveLength(4);
+  const collected = await inspect.collectMixedAgendaSubscription(
+    "admin",
+    sources,
+    "2027-01-02",
+    90,
+  );
+  expect(collected?.map(({ event }) => event.kind)).toEqual([
+    "episode",
+    "movie-release",
+  ]);
+  expect(sonarr.paths.splice(2)).toHaveLength(3);
+  expect(radarr.paths.splice(4)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie",
+  ]);
+  expect(rejectedConcurrentBindings).toBe(0);
+  sonarr.onRead.callback = radarr.mutate;
+  expect(
+    await inspect.collectMixedAgendaSubscription(
+      "admin",
+      sources,
+      "2027-01-02",
+      90,
+    ),
+  ).toBeNull();
+  expect(sonarr.paths.splice(2)).toHaveLength(1);
+  expect(radarr.paths.splice(4)).toHaveLength(2);
+  sonarr.onRead.callback = () => undefined;
   radarr.onRead.callback = sonarr.mutate;
   expect(
     await inspect.inspectMixedAgenda("admin", sources, query),

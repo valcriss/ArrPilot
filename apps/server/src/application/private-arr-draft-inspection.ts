@@ -19,6 +19,10 @@ import {
   projectPrivateCataloguePage,
 } from "./local-mcp-private-catalogue-page.js";
 import { serializePrivateMixedAgendaIcs } from "./private-mixed-agenda-ics.js";
+import {
+  collectPrivateAgendaSubscription,
+  type AgendaSubscriptionHorizon,
+} from "./private-agenda-subscription.js";
 import { privateSonarrCalendarWindow } from "./private-sonarr-calendar.js";
 import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
 import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
@@ -443,38 +447,33 @@ export function createPrivateArrDraftInspection(
     sonarr: { id: string; permission: Permission };
     radarr: { id: string; permission: Permission };
   }>;
-  async function readMixedAgenda(
+  type AgendaSource = AgendaSources["sonarr"];
+  function readAgendaSonarr(
     actor: string,
-    sources: AgendaSources,
-    request: unknown,
+    source: AgendaSource,
+    window: z.infer<typeof privateSonarrCalendarWindow>,
   ) {
-    const query = privateMixedAgendaInput.safeParse(request);
-    if (
-      contract !== "private-web" ||
-      !query.success ||
-      sources.sonarr.id === sources.radarr.id
-    )
-      return null;
-
-    // Nothing outside this call sees a stored revision or unprojected rows.
-    const sonarr = await withDraft(
+    return withDraft(
       actor,
-      sources.sonarr.id,
-      sources.sonarr.permission,
+      source.id,
+      source.permission,
       async (read, input, permit, revision) => {
         if (input.kind !== "Sonarr") return null;
         const rows = await createVerifiedPrivateSonarrCalendarReader(read)(
           input,
           permit,
-          query.data.window,
+          window,
         );
         return rows === null ? null : { rows, revision };
       },
     );
-    const radarr = await withDraft(
+  }
+
+  function readAgendaRadarr(actor: string, source: AgendaSource) {
+    return withDraft(
       actor,
-      sources.radarr.id,
-      sources.radarr.permission,
+      source.id,
+      source.permission,
       async (read, input, permit, revision) => {
         if (input.kind !== "Radarr") return null;
         const status = await createVerifiedArrStatus(read)(input, permit);
@@ -488,29 +487,57 @@ export function createPrivateArrDraftInspection(
           : null;
       },
     );
+  }
 
-    // Re-check the exact binding of *both* results after the last upstream
-    // read, not only after each individual read. This makes no Arr request.
-    const stillCurrent = async (
-      source: (typeof sources)["sonarr"],
-      expectedRevision: string,
-    ) => {
-      const current = await withDraft(
-        actor,
-        source.id,
-        source.permission,
-        async (_read, _input, _permit, revision) =>
-          revision === expectedRevision ? true : null,
-      );
-      return current.state === "available";
-    };
+  async function agendaBindingCurrent(
+    actor: string,
+    source: AgendaSource,
+    expectedRevision: string,
+  ) {
+    const current = await withDraft(
+      actor,
+      source.id,
+      source.permission,
+      async (_read, _input, _permit, revision) =>
+        revision === expectedRevision ? true : null,
+    );
+    return current.state === "available";
+  }
+
+  async function readMixedAgenda(
+    actor: string,
+    sources: AgendaSources,
+    request: unknown,
+  ) {
+    const query = privateMixedAgendaInput.safeParse(request);
+    if (
+      contract !== "private-web" ||
+      !query.success ||
+      sources.sonarr.id === sources.radarr.id
+    )
+      return null;
+
+    const sonarr = await readAgendaSonarr(
+      actor,
+      sources.sonarr,
+      query.data.window,
+    );
+    const radarr = await readAgendaRadarr(actor, sources.radarr);
     // The production startup database lease rejects overlapping operations.
     const sonarrCurrent =
       sonarr.state === "available" &&
-      (await stillCurrent(sources.sonarr, sonarr.value.revision));
+      (await agendaBindingCurrent(
+        actor,
+        sources.sonarr,
+        sonarr.value.revision,
+      ));
     const radarrCurrent =
       radarr.state === "available" &&
-      (await stillCurrent(sources.radarr, radarr.value.revision));
+      (await agendaBindingCurrent(
+        actor,
+        sources.radarr,
+        radarr.value.revision,
+      ));
     return {
       query: query.data,
       sonarr:
@@ -558,6 +585,66 @@ export function createPrivateArrDraftInspection(
           { sonarr: sources.sonarr.id, radarr: sources.radarr.id },
           new Date(),
         );
+  }
+
+  // Internal service only, deliberately not registered as a feed or route.
+  async function collectMixedAgendaSubscription(
+    actor: string,
+    sources: AgendaSources,
+    from: string,
+    horizon: AgendaSubscriptionHorizon,
+    filters: Readonly<{
+      includeUnmonitored?: boolean;
+      fileState?: z.infer<typeof privateMixedAgendaInput>["fileState"];
+      eventKind?: z.infer<typeof privateMixedAgendaInput>["eventKind"];
+    }> = {},
+  ) {
+    if (contract !== "private-web" || sources.sonarr.id === sources.radarr.id)
+      return null;
+    const initial = privateMixedAgendaInput.safeParse({
+      window: {
+        from,
+        to: from,
+        includeUnmonitored: filters.includeUnmonitored,
+      },
+      fileState: filters.fileState,
+      eventKind: filters.eventKind,
+    });
+    if (!initial.success) return null;
+    const signal = AbortSignal.any([
+      sources.sonarr.permission.signal,
+      sources.radarr.permission.signal,
+    ]);
+    return collectPrivateAgendaSubscription(from, horizon, {
+      signal,
+      readMovies: async () => {
+        const read = await readAgendaRadarr(actor, sources.radarr);
+        return read.state === "available" ? read.value : null;
+      },
+      readWindow: async (window, movies) => {
+        const query = {
+          ...initial.data,
+          window: { ...initial.data.window, ...window },
+        };
+        const read = await readAgendaSonarr(
+          actor,
+          sources.sonarr,
+          query.window,
+        );
+        if (read.state !== "available") return null;
+        const entries = privateMixedAgendaExportEntries(
+          query,
+          { state: "observed", rows: read.value.rows },
+          { state: "observed", rows: movies },
+        );
+        return entries === null
+          ? null
+          : { rows: entries, revision: read.value.revision };
+      },
+      isCurrent: async (sonarr, radarr) =>
+        (await agendaBindingCurrent(actor, sources.sonarr, sonarr)) &&
+        (await agendaBindingCurrent(actor, sources.radarr, radarr)),
+    });
   }
 
   async function checkApproval(
@@ -617,6 +704,7 @@ export function createPrivateArrDraftInspection(
     inspectSonarrCalendar,
     inspectMixedAgenda,
     exportMixedAgenda,
+    collectMixedAgendaSubscription,
   });
 }
 
