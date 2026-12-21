@@ -1,4 +1,5 @@
 import { createPrivateAgendaSubscriptionService } from "./private-agenda-subscription-service.js";
+import type { PrivateAgendaSubscriptionStore } from "./private-agenda-subscription-store.js";
 import type { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
 import { serializePrivateMixedAgendaIcs } from "./private-mixed-agenda-ics.js";
 
@@ -14,10 +15,12 @@ export function createPrivateAgendaSubscriptionRehearsal({
   collect,
   resolvePermission,
   clock,
+  store,
 }: Readonly<{
   collect: Collect;
   resolvePermission: (owner: string, pair: Pair) => Promise<Permission | null>;
   clock?: () => number;
+  store?: PrivateAgendaSubscriptionStore;
 }>) {
   async function permit(owner: string, { sonarr, radarr }: Pair) {
     const permission = await resolvePermission(owner, { sonarr, radarr });
@@ -33,6 +36,7 @@ export function createPrivateAgendaSubscriptionRehearsal({
 
   return createPrivateAgendaSubscriptionService({
     ...(clock ? { clock } : {}),
+    ...(store ? { store } : {}),
     ownerAllowed: async (owner, pair) => (await permit(owner, pair)) !== null,
     readCalendar: async (owner, selection, lifecycle, asOf) => {
       const current = await permit(owner, selection);
