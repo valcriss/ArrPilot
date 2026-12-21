@@ -1,4 +1,4 @@
-/** Disposable, loopback-only browser regression for a verified native Radarr. */
+/** Disposable, loopback-only browser regression for approved native Sonarr and Radarr. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -19,7 +19,7 @@ const expect = playwrightExpect.configure({ timeout: 15_000 });
 const draftsPath = "/api/v1/demo/instance-drafts";
 const cataloguePath = draftsPath + "/private-radarr-page";
 
-export async function rehearseNativeWebCatalogue(radarr, authority) {
+export async function rehearseNativeWebCatalogue(sonarr, radarr, authority) {
   const cleanup = [];
   let server;
   let browser;
@@ -115,17 +115,24 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
     const step = await login(initial);
     const drafts = await (await page.request.get(initial + draftsPath)).json();
     assert.deepEqual(drafts.items, []);
-    const saved = await page.request.post(initial + draftsPath, {
-      headers: { Origin: initial, "X-ArrPilot-Csrf": drafts.csrf },
-      data: {
-        kind: "radarr",
-        name: "Radarr natif de recette",
-        baseUrl: radarr.baseUrl,
-        apiKey: radarr.key,
-      },
-    });
-    assert.equal(saved.status(), 201);
-    const source = (await saved.json()).id;
+    const pending = [];
+    for (const [kind, name, fixture] of [
+      ["sonarr", "Sonarr natif de recette", sonarr],
+      ["radarr", "Radarr natif de recette", radarr],
+    ]) {
+      const saved = await page.request.post(initial + draftsPath, {
+        headers: { Origin: initial, "X-ArrPilot-Csrf": drafts.csrf },
+        data: { kind, name, baseUrl: fixture.baseUrl, apiKey: fixture.key },
+      });
+      assert.equal(saved.status(), 201);
+      pending.push({
+        draftId: (await saved.json()).id,
+        baseUrl: fixture.baseUrl,
+        address: fixture.address,
+        keySha256: createHash("sha256").update(fixture.key).digest("hex"),
+      });
+    }
+    const source = pending[1].draftId;
     const read = (origin, csrf, pageNumber, title) =>
       page.request.post(origin + cataloguePath, {
         headers: { Origin: origin, "X-ArrPilot-Csrf": csrf },
@@ -139,14 +146,7 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
       approvalPath,
       JSON.stringify({
         version: 1,
-        sources: [
-          {
-            draftId: source,
-            baseUrl: radarr.baseUrl,
-            address: radarr.address,
-            keySha256: createHash("sha256").update(radarr.key).digest("hex"),
-          },
-        ],
+        sources: pending,
       }),
       { mode: 0o600, flag: "wx" },
     );
@@ -155,8 +155,24 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
     const origin = await start(true);
     await login(origin);
     const list = await (await page.request.get(origin + draftsPath)).json();
-    assert.equal(list.items.length, 1);
+    assert.equal(list.items.length, 2);
     assert.equal(list.privateReadAvailable, true);
+
+    const seriesRow = page.getByRole("listitem").filter({
+      hasText: "Sonarr natif de recette",
+    });
+    const readSeries = seriesRow.getByRole("button", {
+      name: "Lire la source approuvée : Sonarr natif de recette",
+    });
+    const series = seriesRow.getByRole("region", {
+      name: "Titres lus : Sonarr natif de recette",
+    });
+    await expect(series).toBeHidden();
+    await readSeries.click();
+    await expect(series).toBeVisible();
+    await expect(
+      series.getByText("Titres 1 à 20 sur 100 · Page 1 sur 5."),
+    ).toBeVisible();
 
     const row = page.getByRole("listitem").filter({
       hasText: "Radarr natif de recette",
@@ -219,7 +235,8 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
     );
     await expect(fileSummary).toBeVisible();
     await expect(target).toBeDisabled();
-    assert.ok(!(await page.content()).includes(radarr.key));
+    const rendered = await page.content();
+    assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));
 
     await context.clearCookies();
     await search.click();
@@ -229,7 +246,14 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
       section.getByText("Accès à vérifier de nouveau.", { exact: true }),
     ).toBeVisible();
     assert.equal((await read(origin, list.csrf, 500)).status(), 401);
-    return { webRadarr: "verified", total: 10_000, lastPage: 500, filtered: 1 };
+    return {
+      webSonarr: "verified",
+      series: 100,
+      webRadarr: "verified",
+      total: 10_000,
+      lastPage: 500,
+      filtered: 1,
+    };
   } finally {
     try {
       await browser?.close();
@@ -247,8 +271,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { fixtures, authority, mode } = JSON.parse(readFileSync(0, "utf8"));
   assert.equal(mode, "web");
   const radarr = fixtures.find(({ kind }) => kind === "Radarr");
-  assert.ok(radarr, "The isolated Radarr fixture is required");
+  const sonarr = fixtures.find(({ kind }) => kind === "Sonarr");
+  assert.ok(sonarr && radarr, "Both isolated native fixtures are required");
   process.stdout.write(
-    JSON.stringify(await rehearseNativeWebCatalogue(radarr, authority)) + "\n",
+    JSON.stringify(
+      await rehearseNativeWebCatalogue(sonarr, radarr, authority),
+    ) + "\n",
   );
 }
