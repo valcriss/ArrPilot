@@ -1,3 +1,4 @@
+import { projectBoundedMovieStream } from "./bounded-movie-projection.js";
 import {
   maxPrivateSonarrCalendarBytes,
   privateSonarrCalendarPath,
@@ -67,6 +68,14 @@ type Channel = Readonly<{
   ) => Promise<
     Readonly<{ status: number; contentType: string; body: Uint8Array }>
   >;
+  exchangeMovieStream?: <T>(
+    request: StatusRequest,
+    signal: AbortSignal,
+    receive: (
+      chunks: AsyncIterable<Uint8Array>,
+      contentType: string,
+    ) => Promise<T>,
+  ) => Promise<T>;
   close: () => void;
 }>;
 
@@ -125,6 +134,10 @@ function createVerifiedRead<T>(
   project: (kind: ArrKind, bytes: Uint8Array) => T,
   maxBytes = maxArrStatusBytes,
   sizeLimit?: T,
+  streamMovies?: (
+    chunks: AsyncIterable<Uint8Array>,
+    signal: AbortSignal,
+  ) => Promise<T>,
 ) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000)
     throw new Error("Invalid Arr status deadline");
@@ -140,6 +153,11 @@ function createVerifiedRead<T>(
     let key: Buffer | null = null;
     try {
       signal.throwIfAborted();
+      if (
+        streamMovies &&
+        (!permission || kind !== "Radarr" || endpoint !== "/api/v3/movie")
+      )
+        return { state: "read-denied" };
       if (permission && !(await permission.canContinue()))
         return { state: "read-denied" };
       signal.throwIfAborted();
@@ -172,19 +190,32 @@ function createVerifiedRead<T>(
         return { state: "read-denied" };
       if (!verified()) return { state: "peer-denied" };
       if (key === null || !validKey(key)) return { state: "key-unavailable" };
-      const response = await connected.exchange(
-        Object.freeze({
-          method: "GET",
-          authority: plan.authority,
-          path: plan.basePath + endpoint,
-          headers: Object.freeze({
-            Accept: "application/json",
-            "X-Api-Key": key.toString("ascii"),
-          }),
+      const request: StatusRequest = Object.freeze({
+        method: "GET",
+        authority: plan.authority,
+        path: plan.basePath + endpoint,
+        headers: Object.freeze({
+          Accept: "application/json",
+          "X-Api-Key": key.toString("ascii"),
         }),
-        maxBytes,
-        signal,
-      );
+      });
+      if (streamMovies) {
+        if (!connected.exchangeMovieStream) return { state: "read-denied" };
+        const projected = await connected.exchangeMovieStream(
+          request,
+          signal,
+          (chunks, contentType) => {
+            if (!acceptsArrStatusContentType(contentType))
+              throw new Error("Unexpected content type");
+            return streamMovies(chunks, signal);
+          },
+        );
+        if (!permission || !(await permission.canContinue()))
+          return { state: "read-denied" };
+        signal.throwIfAborted();
+        return projected;
+      }
+      const response = await connected.exchange(request, maxBytes, signal);
       if (permission && !(await permission.canContinue()))
         return { state: "read-denied" };
       signal.throwIfAborted();
@@ -462,6 +493,30 @@ const privateMovieRow = privateCatalogueRow
       };
     },
   );
+
+/** Internal opt-in; regular Web and MCP readers are unchanged. */
+export function createVerifiedRadarrStreamProbe(options: Options) {
+  return createVerifiedRead(
+    options,
+    "/api/v3/movie",
+    (): never => {
+      throw new Error("Streaming channel required");
+    },
+    maxPrivateCatalogueBytes,
+    undefined,
+    async (chunks, signal) => ({
+      state: "movies-streamed" as const,
+      movies: await projectBoundedMovieStream(
+        chunks,
+        (value) => {
+          const row = privateMovieRow.safeParse(value);
+          return row.success ? row.data : null;
+        },
+        signal,
+      ),
+    }),
+  );
+}
 
 function readBoundedCatalogue<T extends { id: number }>(
   row: z.ZodType<T>,

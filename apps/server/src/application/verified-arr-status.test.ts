@@ -9,6 +9,7 @@ import {
   createVerifiedArrReferences,
   createVerifiedArrStatus,
   createVerifiedPrivateWebCatalogue,
+  createVerifiedRadarrStreamProbe,
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateSonarrEpisodeReader,
 } from "./verified-arr-status.js";
@@ -1021,3 +1022,64 @@ test("50,000 synthetic episodes can be exercised as 100 independent requested se
     exchanges: 100,
   });
 });
+
+test.each(["granted", "revoked", "aborted", "wrong-content"] as const)(
+  "retains a streamed catalogue only after final admission: %s",
+  async (mode) => {
+    const f = fixture();
+    const ctrl = new AbortController();
+    let allowed = true;
+    const read = createVerifiedRadarrStreamProbe({
+      ...f,
+      connect: async () => ({
+        ...(await f.connect()),
+        async exchangeMovieStream(request, actualSignal, accept) {
+          expect(actualSignal.aborted).toBe(false);
+          expect(request.path).toBe("/arr/api/v3/movie");
+          const stream = (async function* () {
+            yield Buffer.from(
+              '[{"id":1,"title":"Fixture","year":2024,"monitored":true,"hasFile":false}',
+            );
+            if (mode === "revoked") allowed = false;
+            if (mode === "aborted") ctrl.abort();
+            yield Buffer.from("]");
+          })();
+          return accept(
+            stream,
+            mode === "wrong-content" ? "text/html" : "application/json",
+          );
+        },
+      }),
+    });
+    const permit = { signal: ctrl.signal, canContinue: async () => allowed };
+    expect(await read(input, permit)).toEqual({ state: "read-denied" });
+    expect(f.connect).not.toHaveBeenCalled();
+    const result = await read({ ...input, kind: "Radarr" }, permit);
+    expect(result).toEqual(
+      mode === "granted"
+        ? {
+            state: "movies-streamed",
+            movies: [
+              {
+                id: 1,
+                title: "Fixture",
+                year: 2024,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          }
+        : {
+            state:
+              mode === "aborted"
+                ? "timeout"
+                : mode === "revoked"
+                  ? "read-denied"
+                  : "unavailable",
+          },
+    );
+    expect(f.exchange).not.toHaveBeenCalled();
+    expect(f.close).toHaveBeenCalledTimes(1);
+    expect(f.key.every((octet) => octet === 0)).toBe(true);
+  },
+);

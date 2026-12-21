@@ -98,77 +98,104 @@ export function createLocalVerifiedArrChannel(authorityCertificate?: string) {
         socket.destroy();
       };
       let used = false;
+      async function exchangeOnce<T>(
+        input: Read,
+        readSignal: AbortSignal,
+        receive: (response: IncomingMessage) => Promise<T>,
+      ): Promise<T> {
+        if (
+          used ||
+          input.method !== "GET" ||
+          !input.path.startsWith("/") ||
+          input.path.startsWith("//") ||
+          !observe().tls.authorized
+        )
+          throw unavailable();
+        used = true;
+        readSignal.throwIfAborted();
+        try {
+          return await new Promise<T>((resolve, reject) => {
+            const outgoing = request(
+              {
+                host: address,
+                port,
+                method: "GET",
+                path: input.path,
+                agent,
+                maxHeaderSize: 16_384,
+                headers: {
+                  Accept: input.headers.Accept,
+                  "X-Api-Key": input.headers["X-Api-Key"],
+                  Host: input.authority,
+                  Connection: "close",
+                },
+                signal: AbortSignal.any([signal, readSignal]),
+              },
+              (response) => {
+                void receive(response).then(resolve, (error: unknown) => {
+                  reject(error);
+                  response.destroy();
+                });
+              },
+            );
+            outgoing.on("error", () => reject(unavailable()));
+            outgoing.end();
+          });
+        } catch (error) {
+          if (error instanceof ArrReadBodyLimit) throw error;
+          throw unavailable();
+        } finally {
+          close();
+        }
+      }
+
       return {
         peer: observe,
         close,
         async exchange(input: Read, maxBytes: number, readSignal: AbortSignal) {
           if (
-            used ||
-            input.method !== "GET" ||
-            !input.path.startsWith("/") ||
-            input.path.startsWith("//") ||
             !Number.isSafeInteger(maxBytes) ||
             maxBytes < 1 ||
-            maxBytes > 1024 * 1024 ||
-            !observe().tls.authorized
+            maxBytes > 1024 * 1024
           )
             throw unavailable();
-          used = true;
-          readSignal.throwIfAborted();
-          try {
-            return await new Promise<
-              Readonly<{
-                status: number;
-                contentType: string;
-                body: Uint8Array;
-              }>
-            >((resolve, reject) => {
-              const outgoing = request(
-                {
-                  host: address,
-                  port,
-                  method: "GET",
-                  path: input.path,
-                  agent,
-                  maxHeaderSize: 16_384,
-                  headers: {
-                    Accept: input.headers.Accept,
-                    "X-Api-Key": input.headers["X-Api-Key"],
-                    Host: input.authority,
-                    Connection: "close",
-                  },
-                  signal: AbortSignal.any([signal, readSignal]),
-                },
-                (response) => {
-                  const status = response.statusCode ?? 0;
-                  const contentType = response.headers["content-type"] ?? "";
-                  if (status !== 200) {
-                    response.destroy();
-                    resolve({ status, contentType, body: Buffer.alloc(0) });
-                    return;
-                  }
-                  void boundedBody(response, maxBytes).then(
-                    (body) => resolve({ status, contentType, body }),
-                    (error: unknown) => {
-                      reject(
-                        error instanceof ArrReadBodyLimit
-                          ? error
-                          : unavailable(),
-                      );
-                      response.destroy();
-                    },
-                  );
-                },
-              );
-              outgoing.on("error", () => reject(unavailable()));
-              outgoing.end();
-            });
-          } catch (error) {
-            if (error instanceof ArrReadBodyLimit) throw error;
+          return exchangeOnce(input, readSignal, async (response) => {
+            const status = response.statusCode ?? 0;
+            const contentType = response.headers["content-type"] ?? "";
+            if (status !== 200) {
+              response.destroy();
+              return { status, contentType, body: Buffer.alloc(0) };
+            }
+            return {
+              status,
+              contentType,
+              body: await boundedBody(response, maxBytes),
+            };
+          });
+        },
+        async exchangeMovieStream<T>(
+          input: Read,
+          readSignal: AbortSignal,
+          receive: (
+            chunks: AsyncIterable<Uint8Array>,
+            contentType: string,
+          ) => Promise<T>,
+        ): Promise<T> {
+          // No caller URL, query, dot segment, alternative path or fallback.
+          if (
+            !/^(?:\/[a-zA-Z0-9._~-]+)*\/api\/v3\/movie$/u.test(input.path) ||
+            input.path.split("/").some((part) => part === "." || part === "..")
+          )
             throw unavailable();
-          } finally {
-            close();
-          }
+          return exchangeOnce(input, readSignal, async (response) => {
+            if (response.statusCode !== 200) throw unavailable();
+            const result = await receive(
+              response as AsyncIterable<Buffer>,
+              response.headers["content-type"] ?? "",
+            );
+            if (!response.complete) throw unavailable();
+            return result;
+          });
         },
       };
     } catch {

@@ -5,6 +5,7 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { projectBoundedMovieStream } from "../application/bounded-movie-projection.js";
 import {
   ArrReadBodyLimit,
   createLocalVerifiedArrChannel,
@@ -50,6 +51,24 @@ test("only an independently trusted TLS peer receives one bounded read", async (
       seen.push(req.url ?? "");
       expect(req.headers["x-api-key"]).toBe("fixture-only-key");
       switch (req.url) {
+        case "/fixture/api/v3/movie":
+          res
+            .writeHead(200, { "content-type": "application/json" })
+            .end(
+              JSON.stringify(
+                Array.from({ length: 10_000 }, (_, i) => ({
+                  id: i + 1,
+                  title: "x".repeat(150),
+                })),
+              ),
+            );
+          break;
+        case "/cancel/api/v3/movie":
+          res
+            .writeHead(200, { "content-type": "application/json" })
+            .write('[{"id":1},');
+          break;
+        case "/redirect/api/v3/movie":
         case "/redirect":
           res.writeHead(302, { location: "/must-not-read" }).end();
           break;
@@ -150,7 +169,85 @@ test("only an independently trusted TLS peer receives one bounded read", async (
         bounded.close();
       }
     }
-    expect(seen).toEqual(["/good", "/redirect", "/oversized", "/stream"]);
+    const movies = await open(target, deadline());
+    const movieInput = { ...input, path: "/fixture/api/v3/movie" };
+    const project = (row: unknown) =>
+      row &&
+      typeof row === "object" &&
+      "id" in row &&
+      typeof row.id === "number"
+        ? { id: row.id }
+        : null;
+    const controller = new AbortController();
+    const receive = (chunks: AsyncIterable<Uint8Array>, type: string) => {
+      expect(type).toBe("application/json");
+      return projectBoundedMovieStream(chunks, project, controller.signal);
+    };
+    try {
+      for (const path of ["/other", "/../api/v3/movie", "/api/v3/movie?id=3"]) {
+        await expect(
+          movies.exchangeMovieStream({ ...input, path }, deadline(), receive),
+        ).rejects.toThrow();
+      }
+      const result = await movies.exchangeMovieStream(
+        movieInput,
+        deadline(),
+        receive,
+      );
+      expect(result).toHaveLength(10_000);
+      expect(result.at(-1)).toEqual({ id: 10_000 });
+      await expect(
+        movies.exchange(movieInput, 32, deadline()),
+      ).rejects.toThrow();
+    } finally {
+      movies.close();
+    }
+    const limited = await open(target, deadline());
+    try {
+      await expect(
+        limited.exchange(movieInput, 1024 * 1024, deadline()),
+      ).rejects.toBeInstanceOf(ArrReadBodyLimit);
+    } finally {
+      limited.close();
+    }
+    const noRedirect = await open(target, deadline());
+    try {
+      await expect(
+        noRedirect.exchangeMovieStream(
+          { ...input, path: "/redirect/api/v3/movie" },
+          deadline(),
+          receive,
+        ),
+      ).rejects.toThrow();
+    } finally {
+      noRedirect.close();
+    }
+    const cancelled = await open(target, deadline());
+    try {
+      await expect(
+        cancelled.exchangeMovieStream(
+          { ...input, path: "/cancel/api/v3/movie" },
+          controller.signal,
+          async (chunks) => {
+            for await (const _chunk of chunks) {
+              controller.abort();
+            }
+          },
+        ),
+      ).rejects.toThrow();
+    } finally {
+      cancelled.close();
+    }
+    expect(seen).toEqual([
+      "/good",
+      "/redirect",
+      "/oversized",
+      "/stream",
+      "/fixture/api/v3/movie",
+      "/fixture/api/v3/movie",
+      "/redirect/api/v3/movie",
+      "/cancel/api/v3/movie",
+    ]);
   } finally {
     if (server) {
       const openServer = server;
