@@ -30,6 +30,20 @@ test("the dedicated local resource never registers demo, write, or download tool
       };
     if (badReply === "throw")
       throw new Error("never serialize upstream context");
+    if ("extendedRadarr" in query && query.extendedRadarr === true)
+      return {
+        state: "observed" as const,
+        kind: "radarr" as const,
+        page: 500,
+        totalMatches: 10_000,
+        nextPage: null,
+        rows: Array.from({ length: 20 }, (_, i) => ({
+          title: "Movie " + (9981 + i),
+          year: 2026,
+          monitored: true,
+          files: "reported" as const,
+        })),
+      };
     return {
       ...(badReply === "metadata"
         ? { internal: "never return vendor metadata" }
@@ -168,6 +182,32 @@ test("the dedicated local resource never registers demo, write, or download tool
     arguments: { source },
   };
   try {
+    const extended = await result("tools/call", {
+      ...choice,
+      arguments: { source, page: 500, extendedRadarr: true },
+    });
+    expect(extended).toMatchObject({
+      result: {
+        structuredContent: {
+          kind: "radarr",
+          page: 500,
+          totalMatches: 10_000,
+          nextPage: null,
+        },
+      },
+    });
+    expect(
+      (extended as { result: { structuredContent: { rows: unknown[] } } })
+        .result.structuredContent.rows,
+    ).toHaveLength(20);
+    const calls = readPage.mock.calls.length;
+    await result("tools/call", { ...choice, arguments: { source, page: 500 } });
+    await result("tools/call", {
+      ...choice,
+      arguments: { source, page: 501, extendedRadarr: true },
+    });
+    expect(readPage).toHaveBeenCalledTimes(calls);
+    readPage.mockClear();
     const metadata = await endpoint.fetch(
       new Request(origin + "/.well-known/oauth-protected-resource/mcp"),
     );

@@ -104,3 +104,12 @@ publication exposes no projected rows, and that stopping Radarr leaves a
 partial result with Sonarr still observed. Only aggregated counts are printed.
 This is isolated fixture evidence, not a Web/MCP page-limit change or a test of
 a personal server.
+
+For the local administrator MCP trial, `read_local_arr_catalogue_page` accepts
+`extendedRadarr: true` for one explicitly approved Radarr source. The projection
+uses the verified stream once, filters before counting and paging, and returns
+at most 20 titles. At full size page 500 is the last page. Consent and the
+stored source revision are checked again before returning the page. Unavailable
+or rejected reads are not empty results. The Web view, Sonarr, and the mixed
+catalogue and agenda keep their previous limits and do not use this option.
+No operation is added to the source other than its existing read-only GETs.

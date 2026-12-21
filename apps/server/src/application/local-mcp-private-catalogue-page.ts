@@ -6,7 +6,10 @@ import {
 } from "./private-movie-release-dates.js";
 import { z } from "zod";
 import { privateEpisodeRef } from "./local-mcp-private-episode-page.js";
-import { maxPrivateCatalogueRows } from "./private-arr-catalogue-limits.js";
+import {
+  maxPrivateCatalogueRows,
+  maxStreamedRadarrCatalogueRows,
+} from "./private-arr-catalogue-limits.js";
 import { parsePrivateCatalogueIdentity } from "./private-catalogue-identity.js";
 
 const pageSize = 20;
@@ -35,6 +38,19 @@ export const privateCataloguePageInput = z.strictObject({
     .max(Math.ceil(maxPrivateCatalogueRows / pageSize))
     .default(1),
 });
+const maxOrdinaryPage = Math.ceil(maxPrivateCatalogueRows / pageSize);
+export const privateSingleCataloguePageInput = privateCataloguePageInput
+  .extend({
+    extendedRadarr: z.literal(true).optional(),
+    page: z
+      .int()
+      .min(1)
+      .max(Math.ceil(maxStreamedRadarrCatalogueRows / pageSize))
+      .default(1),
+  })
+  .refine(({ extendedRadarr, page, includeEpisodeRefs }) =>
+    extendedRadarr ? !includeEpisodeRefs : page <= maxOrdinaryPage,
+  );
 const pageRow = z.strictObject({
   title: z.string(),
   year: z.int(),
@@ -43,34 +59,42 @@ const pageRow = z.strictObject({
   episodeRef: privateEpisodeRef.optional(),
   releaseDates: privateMovieReleaseDates.optional(),
 });
-export const privateCataloguePageOutput = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("unavailable"),
-    reason: z.literal("catalogue-too-large").optional(),
-  }),
-  z.strictObject({
-    state: z.literal("observed"),
-    kind: z.literal(["sonarr", "radarr"]),
-    page: z.int().positive(),
-    totalMatches: z.int().min(0).max(maxPrivateCatalogueRows),
-    nextPage: z.int().positive().nullable(),
-    rows: z.array(pageRow).max(pageSize),
-    fileCounts: z
-      .strictObject({
-        reported: z.int().min(0).max(maxPrivateCatalogueRows),
-        none: z.int().min(0).max(maxPrivateCatalogueRows),
-        unknown: z.int().min(0).max(maxPrivateCatalogueRows),
-      })
-      .optional(),
-    releaseCoverage: z
-      .strictObject({
-        considered: z.int().min(0).max(maxPrivateCatalogueRows),
-        outside: z.int().min(0).max(maxPrivateCatalogueRows),
-        missing: z.int().min(0).max(maxPrivateCatalogueRows),
-      })
-      .optional(),
-  }),
-]);
+const cataloguePageOutput = (countLimit: number) =>
+  z.discriminatedUnion("state", [
+    z.strictObject({
+      state: z.literal("unavailable"),
+      reason: z.literal("catalogue-too-large").optional(),
+    }),
+    z.strictObject({
+      state: z.literal("observed"),
+      kind: z.literal(["sonarr", "radarr"]),
+      page: z.int().positive(),
+      totalMatches: z.int().min(0).max(countLimit),
+      nextPage: z.int().positive().nullable(),
+      rows: z.array(pageRow).max(pageSize),
+      fileCounts: z
+        .strictObject({
+          reported: z.int().min(0).max(countLimit),
+          none: z.int().min(0).max(countLimit),
+          unknown: z.int().min(0).max(countLimit),
+        })
+        .optional(),
+      releaseCoverage: z
+        .strictObject({
+          considered: z.int().min(0).max(countLimit),
+          outside: z.int().min(0).max(countLimit),
+          missing: z.int().min(0).max(countLimit),
+        })
+        .optional(),
+    }),
+  ]);
+
+export const privateCataloguePageOutput = cataloguePageOutput(
+  maxPrivateCatalogueRows,
+);
+export const privateSingleCataloguePageOutput = cataloguePageOutput(
+  maxStreamedRadarrCatalogueRows,
+);
 
 type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
   id: number;

@@ -22,6 +22,7 @@ import {
 } from "./local-mcp-private-episode-page.js";
 import {
   privateCataloguePageInput,
+  privateSingleCataloguePageInput,
   projectPrivateCataloguePage,
 } from "./local-mcp-private-catalogue-page.js";
 import { fixtureSeriesRehearsalRead } from "./fixture-series-rehearsal.js";
@@ -195,10 +196,16 @@ export function createLocalMcpApprovedCataloguePage(
   options: Parameters<typeof createPrivateArrDraftInspection>[0] & {
     oauth: FixtureReadOptions["oauth"];
     enableEpisodePages?: boolean;
+    enableBoundedRadarrCatalogue?: boolean;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
   const inspect = createPrivateArrDraftInspection(options, "private-web");
+  const inspectPaged = options.enableBoundedRadarrCatalogue
+    ? createPrivateArrDraftInspection(options, "private-web", {
+        streamRadarr: true,
+      })
+    : inspect;
   const refs = new Map<
     string,
     {
@@ -243,8 +250,12 @@ export function createLocalMcpApprovedCataloguePage(
     return ref;
   }
   const readPage = (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
-    const query = privateCataloguePageInput.safeParse(input);
-    if (!query.success) return Promise.resolve(null);
+    const query = privateSingleCataloguePageInput.safeParse(input);
+    if (
+      !query.success ||
+      (query.data.extendedRadarr && !options.enableBoundedRadarrCatalogue)
+    )
+      return Promise.resolve(null);
     const scope =
       options.enableEpisodePages && query.data.includeEpisodeRefs
         ? scopeFor(auth)
@@ -254,10 +265,14 @@ export function createLocalMcpApprovedCataloguePage(
       query.data.source,
       signal,
       async (actor, permission) => {
-        const result = await inspect(actor, query.data.source, {
-          ...permission,
-          ...(scope ? { selectionScope: scope } : {}),
-        });
+        const { extendedRadarr } = query.data;
+        const read = extendedRadarr ? inspectPaged : inspect;
+        const result = await read(
+          actor,
+          query.data.source,
+          { ...permission, ...(scope ? { selectionScope: scope } : {}) },
+          extendedRadarr ? "Radarr" : undefined,
+        );
         if (result.state === "available")
           return projectPrivateCataloguePage(result, query.data, (id) => {
             const selection = result.episodeSelections?.[id];
@@ -606,6 +621,7 @@ export function createLocalMcpAdminConsentCatalogue(
   inspection: Parameters<typeof createPrivateArrDraftInspection>[0],
   draftIds: readonly string[],
   revalidate: FixtureReadOptions["oauth"]["revalidate"],
+  enableBoundedRadarrCatalogue = false,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -649,6 +665,7 @@ export function createLocalMcpAdminConsentCatalogue(
     ...inspection,
     oauth: { readConsent: consent.read, revalidate },
     enableEpisodePages: true,
+    enableBoundedRadarrCatalogue,
   });
   return { consent, readPage, readScope };
 }

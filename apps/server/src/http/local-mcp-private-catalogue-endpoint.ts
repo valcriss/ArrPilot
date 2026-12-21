@@ -25,8 +25,9 @@ import {
   type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
 import {
-  privateCataloguePageInput,
+  privateSingleCataloguePageInput,
   privateCataloguePageOutput,
+  privateSingleCataloguePageOutput,
 } from "../application/local-mcp-private-catalogue-page.js";
 import {
   privateEpisodePageInput,
@@ -55,9 +56,9 @@ export function registerLocalPrivateCataloguePageTool(
     "read_local_arr_catalogue_page",
     {
       description:
-        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
-      inputSchema: privateCataloguePageInput,
-      outputSchema: privateCataloguePageOutput,
+        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot. Set extendedRadarr=true only for an approved Radarr source in the local administrator trial to page a bounded library of up to 10,000 films; it does not increase the 20-title response size. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
+      inputSchema: privateSingleCataloguePageInput,
+      outputSchema: privateSingleCataloguePageOutput,
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -76,7 +77,11 @@ export function registerLocalPrivateCataloguePageTool(
       } catch {
         // Never send upstream errors, credential values or internal context.
       }
-      const output = privateCataloguePageOutput.safeParse(result);
+      const output = (
+        input.extendedRadarr
+          ? privateSingleCataloguePageOutput
+          : privateCataloguePageOutput
+      ).safeParse(result);
       if (!output.success || signal.aborted)
         return {
           isError: true,

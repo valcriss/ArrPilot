@@ -21,6 +21,7 @@ import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-cha
 import {
   createVerifiedArrFixtureCatalogue,
   createVerifiedPrivateWebCatalogue,
+  createVerifiedRadarrStreamProbe,
   createVerifiedArrFixtureReferences,
   createVerifiedArrFixtureRegistration,
   createVerifiedArrFixturePresence,
@@ -153,6 +154,7 @@ function createPrivateRead({
 export function createPrivateArrDraftInspection(
   options: PrivateReadOptions,
   contract: "fixture" | "private-web" = "fixture",
+  optionsForPagedCatalogue: { streamRadarr?: boolean } = {},
 ) {
   const withDraft = createPrivateRead(options);
   const proofKey = randomBytes(32);
@@ -232,11 +234,24 @@ export function createPrivateArrDraftInspection(
             ? { reason }
             : null;
         }
-        const catalogue = await (
-          contract === "private-web"
-            ? createVerifiedPrivateWebCatalogue(read)
-            : createVerifiedArrFixtureCatalogue(read)
-        )(input, permit);
+        const catalogue = await (async () => {
+          if (contract !== "private-web")
+            return createVerifiedArrFixtureCatalogue(read)(input, permit);
+          if (!optionsForPagedCatalogue.streamRadarr || input.kind !== "Radarr")
+            return createVerifiedPrivateWebCatalogue(read)(input, permit);
+          // Only a paged consumer may select this once for a verified private
+          // source. Never retry a rejected stream using the buffered reader.
+          const streamed = await createVerifiedRadarrStreamProbe(read)(
+            input,
+            permit,
+          );
+          return streamed.state === "movies-streamed"
+            ? ({
+                kind: "radarr",
+                library: { movies: streamed.movies },
+              } as const)
+            : null;
+        })();
         if (catalogue && "state" in catalogue)
           return { reason: catalogue.state };
         if (catalogue === null)

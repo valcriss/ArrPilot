@@ -67,6 +67,7 @@ export async function startLocalPrivateMcpTrial(
     inspection,
     trial.sourceIds,
     ({ token }) => runtime?.revalidate(token) ?? Promise.resolve(null),
+    true,
   );
   try {
     const readScope = async (id: string) =>
