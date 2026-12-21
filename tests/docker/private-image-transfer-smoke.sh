@@ -325,7 +325,7 @@ console.log("The extracted kit produced a safe before-read report from receiver 
 JS
 if [[ -n "${ARRPILOT_PRODUCER_PREFLIGHT:-}" ]]; then
   python3 "$scratch/received-kit/arrpilot-local.py" review-first-reads \
-    --producer "$ARRPILOT_PRODUCER_PREFLIGHT" \
+    --producer "$ARRPILOT_PRODUCER_PREFLIGHT" --check-local-kit \
     --installation "$scratch/initial-status.json" \
     --transfer "$scratch/next-blocked.json" > "$scratch/paired-review.json"
   node --input-type=module - "$scratch/early-review.json" "$scratch/paired-review.json" "$platform" <<'JS'
@@ -336,6 +336,7 @@ assert.deepEqual(paired, {
   ...baseline,
   producer: {platform: process.argv[4], state: "preflight-only"},
   handoffComparison: {state: "matching-metadata-only", mismatches: []},
+  localKitComparison: {files: "match-local-manifest", transferRevision: "matches"},
 });
 JS
 fi

@@ -94,6 +94,50 @@ class PrivateReadKit(unittest.TestCase):
                                 {"state": "observed", "rowCount": 0, "hasNextPage": False})
                     self.assertEqual(summary["sources"][kind], expected)
 
+    def test_review_compares_current_extracted_directory_to_receiver(self):
+        older_revision = "b2" * 20
+        for archive, directory, revision in (
+            ("current.zip", "current", REVISION), ("older.zip", "older", older_revision),
+        ):
+            self.assertEqual(self.package(archive, revision).returncode, 0)
+            self.assertEqual(self.extract(archive, directory, revision).returncode, 0)
+        receiver = self.work / "private-receiver.json"
+        receiver.write_text(json.dumps({
+            "status": "private-kit-preflight-passed", "platform": "linux/arm64",
+            "revision": REVISION, "next": "resume-extracted",
+        }))
+
+        def run(directory, *args):
+            return subprocess.run(
+                [sys.executable, str(self.work / directory / "arrpilot-local.py"),
+                 "review-first-reads", "--check-local-kit", *args],
+                cwd=self.work / "older", env={"PATH": ""}, capture_output=True, timeout=5,
+            )
+
+        missing = run("current")
+        self.assertEqual(missing.returncode, 2)
+        self.assertEqual(missing.stdout, b"")
+        for directory, status, next_check in (
+            ("current", "matches", "verify-transferred-kit-resume"),
+            ("older", "mismatch", "verify-local-kit-revision"),
+        ):
+            with self.subTest(directory=directory):
+                result = run(directory, "--transfer", str(receiver))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = json.loads(result.stdout)
+                self.assertEqual(summary["nextCheck"], next_check)
+                self.assertEqual(summary["localKitComparison"], {
+                    "files": "match-local-manifest", "transferRevision": status,
+                })
+                self.assertIn("same-installation", summary["notChecked"])
+                self.assertNotIn(REVISION.encode(), result.stdout)
+                self.assertNotIn(older_revision.encode(), result.stdout)
+        (self.work / "current" / "README.md").write_text("modified")
+        edited = run("current", "--transfer", str(receiver))
+        self.assertEqual(edited.returncode, 2)
+        self.assertEqual(edited.stdout, b"")
+        self.assertNotIn(str(self.work).encode(), edited.stderr)
+
     def test_review_compares_producer_and_receiver_before_installation(self):
         self.assertEqual(self.package("kit.zip").returncode, 0)
         self.assertEqual(self.extract("kit.zip", "received").returncode, 0)
