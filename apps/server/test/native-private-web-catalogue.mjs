@@ -163,6 +163,31 @@ export async function rehearseNativeWebCatalogue(
     assert.equal(list.items.length, 2);
     assert.equal(list.privateReadAvailable, true);
 
+    for (const kind of ["Sonarr", "Radarr"]) {
+      await page
+        .getByRole("checkbox", {
+          name:
+            "Sélectionner pour la lecture groupée : " +
+            kind +
+            " natif de recette",
+        })
+        .check();
+    }
+    const group = page.getByRole("region", {
+      name: "Lecture groupée des sources privées",
+    });
+    await group
+      .getByRole("button", {
+        name: "Vérifier les approbations sélectionnées",
+      })
+      .click();
+    await expect(
+      group.getByText(
+        "2 / 2 approbations vérifiées. Aucune source contactée.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+
     const seriesRow = page.getByRole("listitem").filter({
       hasText: "Sonarr natif de recette",
     });

@@ -4386,8 +4386,8 @@ function attachPrivateRead(row, item, group) {
       group?.sync();
     }
   }
-  check.addEventListener("click", async () => {
-    if (check.disabled || !row.isConnected || !csrf) return;
+  async function verifyApproval() {
+    if (busy || !row.isConnected || !csrf || group?.blocked()) return false;
     busy = true;
     sync();
     group?.sync();
@@ -4398,32 +4398,39 @@ function attachPrivateRead(row, item, group) {
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
         body: JSON.stringify({ draftId: item.id, checkApproval: true }),
       });
-      if (!row.isConnected || group?.blocked()) return;
+      if (!row.isConnected || group?.blocked()) return false;
       if (response.status === 401 || response.status === 403) {
         group?.sessionUnavailable();
         display({ state: "session-unavailable" });
-        return;
+        return false;
       }
       const result = response.ok ? await response.json() : null;
-      if (!row.isConnected || group?.blocked()) return;
+      if (!row.isConnected || group?.blocked()) return false;
       if (result?.state === "not-approved" || result?.state === "draft-changed") {
         group?.invalidate();
+        radarrPage?.reset();
         catalogue.clear();
         output.textContent = "";
         approvalStatus.textContent = privateReadMessage(result);
-        return;
+        return false;
       }
-      approvalStatus.textContent = result?.state === "approval-matched"
+      const matched = result?.state === "approval-matched";
+      approvalStatus.textContent = matched
         ? "Approbation locale vérifiée. Cette vérification ne contacte pas la source."
         : "Approbation locale non vérifiée. Réessaie.";
+      return matched;
     } catch {
       if (row.isConnected && !group?.blocked())
         approvalStatus.textContent = "Approbation locale non vérifiée. Réessaie.";
+      return false;
     } finally {
       busy = false;
       sync();
       group?.sync();
     }
+  }
+  check.addEventListener("click", () => {
+    if (!check.disabled) void verifyApproval();
   });
   button.addEventListener("click", async () => {
     if (button.disabled) return;
@@ -4433,7 +4440,7 @@ function attachPrivateRead(row, item, group) {
     display(result);
   });
   const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group) : null;
-  group?.add(row, item, { read, prepare: (expired) => {
+  group?.add(row, item, { read, verifyApproval, prepare: (expired) => {
     radarrPage?.reset();
     prepare(expired);
   }, display: (result) => {
@@ -4731,6 +4738,12 @@ function makePrivateReadGroup() {
   const minSources = 2, maxSources = 4, concurrency = 2, observationMs = 5 * 60_000;
   hint.textContent = "Sélectionne de deux à quatre brouillons. Chaque approbation est vérifiée séparément.";
   const selectedCount = document.createElement("p");
+  const verify = document.createElement("button");
+  verify.type = "button";
+  verify.textContent = "Vérifier les approbations sélectionnées";
+  verify.disabled = true;
+  const verificationStatus = document.createElement("p");
+  verificationStatus.setAttribute("role", "status");
   const go = document.createElement("button");
   go.type = "button";
   go.textContent = "Lire les sources sélectionnées";
@@ -4770,13 +4783,14 @@ function makePrivateReadGroup() {
     }
     return true;
   }, sessionUnavailable);
-  section.append(hint, selectedCount, go, retry, status, reports, catalogue.panel);
+  section.append(hint, selectedCount, verify, go, verificationStatus, retry, status, reports, catalogue.panel);
   const items = [];
   let running = false;
   let blocked = false;
   let observation = null;
   let expiration;
   function invalidate() {
+    verificationStatus.textContent = "";
     clearTimeout(expiration);
     observation = null;
     retry.hidden = true;
@@ -4812,6 +4826,7 @@ function makePrivateReadGroup() {
     selectedCount.textContent = current.length + " / " + Math.min(maxSources, items.length) + " sources sélectionnées.";
     const busy = items.some(({ control }) => control.busy());
     go.disabled = blocked || running || current.length < minSources || current.length > maxSources || busy;
+    verify.disabled = go.disabled;
     retry.hidden = blocked || observation === null || !isFresh(observation) ||
       !observation.items.some((entry) => canRetry(observation.results.get(entry)));
     retry.disabled = running || busy;
@@ -4887,6 +4902,27 @@ function makePrivateReadGroup() {
       sync();
     }
   }
+  verify.addEventListener("click", async () => {
+    if (verify.disabled || !section.isConnected) return;
+    const current = selected();
+    running = true;
+    verificationStatus.textContent = "Vérification locale en cours…";
+    sync();
+    try {
+      let matched = 0;
+      for (let offset = 0; offset < current.length; offset += concurrency) {
+        const batch = current.slice(offset, offset + concurrency);
+        const results = await Promise.all(batch.map(({ control }) => control.verifyApproval()));
+        if (!section.isConnected || blocked) return;
+        matched += results.filter(Boolean).length;
+      }
+      verificationStatus.textContent = matched + " / " + current.length +
+        " approbations vérifiées. Aucune source contactée.";
+    } finally {
+      running = false;
+      sync();
+    }
+  });
   go.addEventListener("click", async () => {
     if (go.disabled || !section.isConnected) return;
     const current = selected();

@@ -436,8 +436,11 @@ volumineux » dans le Web et dans le client MCP local, sans afficher
 de catalogue tronqué ni le considérer comme vide. Les autres sources
 accessibles restent lisibles.
 Pour les lire ensemble, sélectionne de deux à quatre brouillons, chacun avec
-son approbation, et clique sur **Lire les sources sélectionnées**. La
-sélection seule ne lance rien ; deux lectures au plus sont faites en
+son approbation. **Vérifier les approbations sélectionnées** indique
+combien correspondent, avec le détail sur chaque brouillon. Cette vérification
+ne contacte ni Sonarr ni Radarr ; elle ne garantit pas la disponibilité
+de leur catalogue. Clique ensuite sur **Lire les sources sélectionnées**.
+La sélection seule ne lance rien ; deux lectures au plus sont faites en
 parallèle. La vue regroupe les copies dont l’identité TVDB (série) ou TMDB
 (film) est confirmée, garde leur provenance et leurs états, et ne fusionne
 pas les homonymes. Si Radarr fournit le fichier correspondant, elle affiche
