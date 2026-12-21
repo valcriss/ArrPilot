@@ -1266,6 +1266,25 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     rows: [],
     observedAt: 1797339815012,
   }));
+  let revokeOnMoviePage = false;
+  const moviePage = vi.fn(async () => {
+    if (revokeOnMoviePage) stillActive = false;
+    return {
+      state: "observed" as const,
+      kind: "radarr" as const,
+      page: 500,
+      totalMatches: 10_000,
+      nextPage: null,
+      rows: [
+        {
+          title: "Test",
+          year: 2026,
+          monitored: true,
+          files: "reported" as const,
+        },
+      ],
+    };
+  });
   let exportAvailable = true;
   let revokeOnExport = false;
   const exportAgenda = vi.fn(async () => {
@@ -1308,6 +1327,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       privateSourceSetup: true,
       previewPrivateDestination: destination,
       inspectPrivateDraft: Object.assign(inspect, {
+        inspectRadarrPage: moviePage,
         checkApproval: approvalCheck,
         reviewObservations: review,
         inspectSonarrEpisodes: episodes,
@@ -1333,6 +1353,58 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     ).json();
     expect(data.privateReadAvailable).toBe(true);
     const authorized = { cookie, "x-arrpilot-csrf": data.csrf };
+    const sendMoviePage = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-radarr-page", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    const movieInput = { source: draftId, page: 500 };
+    expect((await sendMoviePage(movieInput, {})).status).toBe(401);
+    expect((await sendMoviePage(movieInput, { cookie })).status).toBe(403);
+    expect(
+      (
+        await sendMoviePage(movieInput, {
+          ...authorized,
+          origin: "https://example.invalid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await sendMoviePage({ ...movieInput, page: 501 }, authorized)).status,
+    ).toBe(400);
+    expect(
+      (
+        await sendMoviePage(
+          { ...movieInput, url: "https://example.invalid" },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
+    stillAdmin = false;
+    expect((await sendMoviePage(movieInput, authorized)).status).toBe(403);
+    expect(moviePage).not.toHaveBeenCalled();
+    stillAdmin = true;
+    const movies = await sendMoviePage(movieInput, authorized);
+    expect(movies.status).toBe(200);
+    expect(movies.headers.get("cache-control")).toBe("no-store");
+    expect(await movies.json()).toMatchObject({
+      state: "observed",
+      kind: "radarr",
+      totalMatches: 10_000,
+      page: 500,
+    });
+    expect(moviePage).toHaveBeenLastCalledWith(
+      "admin",
+      movieInput,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    revokeOnMoviePage = true;
+    const removed = await sendMoviePage(movieInput, authorized);
+    expect(removed.status).toBe(403);
+    expect(await removed.text()).not.toContain("totalMatches");
+    revokeOnMoviePage = false;
+    stillActive = true;
     expect(
       (await send({ draftId, url: "https://another.invalid/" }, authorized))
         .status,

@@ -103,6 +103,10 @@ import {
   privateAdditionReferenceQuery,
   type createPrivateArrDraftAddition,
 } from "../application/private-arr-draft-addition.js";
+import {
+  privateWebRadarrPageInput,
+  privateSingleCataloguePageOutput,
+} from "../application/local-mcp-private-catalogue-page.js";
 import type { createPrivateArrDraftInspection } from "../application/private-arr-draft-inspection.js";
 import {
   localArrDiagnosticsPath,
@@ -309,6 +313,7 @@ import {
   localArrDraftPagePolicy,
   privateSourceSetupPage,
   privateArrDraftReadPath,
+  privateWebRadarrPagePath,
   privateArrDraftEpisodesPath,
   privateArrDraftMixedAgendaPath,
   privateArrDraftMixedAgendaExportPath,
@@ -2726,6 +2731,70 @@ export function createLocalWebLoginRoutes(
           return output.success && !signal.aborted
             ? reply(response, 200, undefined, output.data)
             : reply(response, 404);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
+        drafts !== undefined &&
+        inspectPrivateDraft &&
+        request.url === privateWebRadarrPagePath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          512,
+          privateWebRadarrPageInput,
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            (await resolveSession(token))?.userId === session.userId &&
+            (await drafts.list(session.userId)) !== null;
+          const result = await inspectPrivateDraft.inspectRadarrPage(
+            session.userId,
+            input.value,
+            { signal: stop.signal, stillSignedIn },
+          );
+          if (response.destroyed || stop.signal.aborted) return;
+          if (!(await stillSignedIn())) return reply(response, 403);
+          if (response.destroyed || stop.signal.aborted) return;
+          const output = privateSingleCataloguePageOutput.safeParse(result);
+          if (
+            output.success &&
+            (output.data.state === "unavailable" ||
+              (output.data.kind === "radarr" &&
+                output.data.page === input.value.page))
+          )
+            return reply(response, 200, undefined, output.data);
+          return reply(response, 404);
         } finally {
           activeEpisodeReaders.delete(session.userId);
           response.off("close", abort);

@@ -17,6 +17,8 @@ import {
   privateCatalogueIdentityPrefix,
 } from "../application/private-catalogue-identity.js";
 
+export const privateWebRadarrPagePath =
+  "/api/v1/demo/instance-drafts/private-radarr-page";
 export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
 export const privateArrDraftSonarrCalendarPath =
@@ -4111,6 +4113,110 @@ function attachPrivateSonarrCalendar(row, item) {
     }
   });
 }
+function makePrivateRadarrPagePanel(row, item, group) {
+  const panel = document.createElement("details");
+  const french = fixtureLocale() === "fr";
+  const label = (fr, en) => french ? fr : en;
+  const summary = document.createElement("summary");
+  summary.textContent = label("Parcourir le catalogue Radarr", "Browse Radarr catalogue");
+  const form = document.createElement("form");
+  const field = document.createElement("label");
+  const filter = document.createElement("input");
+  filter.type = "search";
+  filter.maxLength = 100;
+  field.append(label("Titre ou identifiant TMDB ", "Title or TMDB ID "), filter);
+  const search = document.createElement("button");
+  search.type = "submit";
+  search.textContent = label("Rechercher", "Search");
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const list = document.createElement("ul");
+  const previous = document.createElement("button");
+  previous.type = "button";
+  previous.textContent = label("Page précédente", "Previous page");
+  const next = document.createElement("button");
+  next.type = "button";
+  next.textContent = label("Page suivante", "Next page");
+  let active;
+  let expiration;
+  let page = 1;
+  let nextPage = null;
+  function reset() {
+    active?.abort();
+    active = undefined;
+    clearTimeout(expiration);
+    list.replaceChildren();
+    previous.disabled = next.disabled = true;
+    search.disabled = false;
+    page = 1;
+    nextPage = null;
+    status.textContent = "";
+  }
+  async function load(requestedPage) {
+    if (!csrf || !row.isConnected || group?.blocked() || !panel.open) return;
+    reset();
+    const controller = new AbortController();
+    active = controller;
+    search.disabled = true;
+    const current = () => active === controller && row.isConnected &&
+      !group?.blocked() && panel.open && !controller.signal.aborted;
+    status.textContent = label("Chargement…", "Loading…");
+    const unavailable = () => {
+      if (current()) status.textContent = label("Catalogue indisponible.", "Catalogue unavailable.");
+    };
+    try {
+      const title = filter.value.trim();
+      const response = await fetch("${privateWebRadarrPagePath}", {
+        method: "POST", cache: "no-store", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({source: item.id, page: requestedPage, ...(title ? {title} : {})}),
+      });
+      if (!current()) return;
+      if (response.status === 401 || response.status === 403) {
+        group?.sessionUnavailable();
+        reset();
+        status.textContent = label("Accès à vérifier de nouveau.", "Check access again.");
+        return;
+      }
+      if (!response.ok) return unavailable();
+      const data = await response.json();
+      if (!current()) return;
+      if (data.state !== "observed" || data.kind !== "radarr" ||
+          data.page !== requestedPage || !Number.isSafeInteger(data.totalMatches) ||
+          !Array.isArray(data.rows) || data.rows.length > 20 ||
+          (data.nextPage !== null && data.nextPage !== requestedPage + 1)) return unavailable();
+      page = data.page;
+      nextPage = data.nextPage;
+      status.textContent = data.totalMatches === 0
+        ? label("Aucun film ne correspond.", "No matching films.")
+        : label("Page ", "Page ") + page + " · " + data.totalMatches + label(" films", " films");
+      for (const film of data.rows) {
+        const li = document.createElement("li");
+        li.textContent = film.title + (film.year > 0 ? " (" + film.year + ")" : "");
+        list.append(li);
+      }
+      previous.disabled = page <= 1;
+      next.disabled = nextPage === null;
+      expiration = setTimeout(reset, 60_000);
+    } catch {
+      unavailable();
+    } finally {
+      if (active === controller) {
+        active = undefined;
+        search.disabled = false;
+      }
+    }
+  }
+  form.addEventListener("submit", (event) => { event.preventDefault(); void load(1); });
+  filter.addEventListener("input", reset);
+  panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
+  previous.addEventListener("click", () => { if (page > 1) void load(page - 1); });
+  next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
+  form.append(field, " ", search);
+  panel.append(summary, form, status, list, previous, " ", next);
+  reset();
+  return { panel, reset };
+}
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -4227,8 +4333,16 @@ function attachPrivateRead(row, item, group) {
     if (result.state === "session-unavailable") group?.sessionUnavailable();
     display(result);
   });
-  group?.add(row, item, { read, prepare, display, sync, busy: () => busy });
+  const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group) : null;
+  group?.add(row, item, { read, prepare: (expired) => {
+    radarrPage?.reset();
+    prepare(expired);
+  }, display: (result) => {
+    if (result.state === "session-unavailable") radarrPage?.reset();
+    display(result);
+  }, sync, busy: () => busy });
   row.append(check, " ", button, approvalStatus, output, catalogue.panel, makePrivateDestinationPanel(item, group));
+  if (radarrPage) row.append(radarrPage.panel);
 }
 function makePrivateMixedAgenda(items) {
   const locale = fixtureLocale();

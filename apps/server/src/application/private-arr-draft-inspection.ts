@@ -14,6 +14,10 @@ import {
   privateMixedAgendaExportEntries,
   projectPrivateMixedAgenda,
 } from "./private-mixed-agenda.js";
+import {
+  privateWebRadarrPageInput,
+  projectPrivateCataloguePage,
+} from "./local-mcp-private-catalogue-page.js";
 import { serializePrivateMixedAgendaIcs } from "./private-mixed-agenda-ics.js";
 import { privateSonarrCalendarWindow } from "./private-sonarr-calendar.js";
 import { isPrivateSonarrSeriesId } from "./private-sonarr-episodes.js";
@@ -573,7 +577,40 @@ export function createPrivateArrDraftInspection(
       : result;
   }
 
+  async function inspectRadarrPage(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateWebRadarrPageInput.safeParse(request);
+    if (contract !== "private-web" || !query.success)
+      return { state: "not-approved" } as const;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      async (read, input, permit) => {
+        if (input.kind !== "Radarr") return null;
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const catalogue = await createVerifiedRadarrStreamProbe(read)(
+          input,
+          permit,
+        );
+        if (catalogue.state !== "movies-streamed") return null;
+        return projectPrivateCataloguePage(
+          { kind: "radarr", library: { movies: catalogue.movies } },
+          { ...query.data, includeFileCounts: true },
+        );
+      },
+    );
+    // No browser-visible page is issued until withDraft revalidates the
+    // exact source binding and live session after projection.
+    return result.state === "available" ? result.value : result;
+  }
+
   return Object.assign(inspect, {
+    inspectRadarrPage,
     checkApproval,
     reviewObservations,
     inspectSonarrEpisodes,

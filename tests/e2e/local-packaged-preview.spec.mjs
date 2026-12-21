@@ -426,6 +426,77 @@ test("the private setup saves disabled drafts after two factors and never reveal
     });
     await expect(readSource).toBeVisible();
     expect(calls).toBe(0);
+    const pageRequests = [];
+    let pageUnavailable = false;
+    await page.route(
+      "**/instance-drafts/private-radarr-page",
+      async (route) => {
+        const input = route.request().postDataJSON();
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+        pageRequests.push(input);
+        if (pageUnavailable) return route.fulfill({ status: 404 });
+        return route.fulfill({
+          json: {
+            state: "observed",
+            kind: "radarr",
+            page: input.page,
+            totalMatches: 10_000,
+            nextPage: input.page + 1,
+            rows: Array.from({ length: 20 }, (_, i) => ({
+              title: "Film paginé " + (20 * (input.page - 1) + i + 1),
+              year: 2026,
+              monitored: true,
+              files: "reported",
+            })),
+          },
+        });
+      },
+    );
+    const radarrPage = movieRow.locator("details").filter({
+      has: page.getByText("Parcourir le catalogue Radarr", { exact: true }),
+    });
+    await radarrPage
+      .getByText("Parcourir le catalogue Radarr", { exact: true })
+      .click();
+    await expect(
+      seriesRow.getByText("Parcourir le catalogue Radarr"),
+    ).toHaveCount(0);
+    await radarrPage
+      .getByRole("button", { name: "Rechercher", exact: true })
+      .click();
+    await expect(radarrPage.getByRole("listitem")).toHaveCount(20);
+    await expect(
+      radarrPage.getByText("Film paginé 1 (2026)", { exact: true }),
+    ).toBeVisible();
+    await radarrPage.getByRole("button", { name: "Page suivante" }).click();
+    await expect(
+      radarrPage.getByText("Film paginé 21 (2026)", { exact: true }),
+    ).toBeVisible();
+    await expect(radarrPage.getByRole("listitem")).toHaveCount(20);
+    await radarrPage
+      .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
+      .fill("tmdb:123");
+    await expect(radarrPage.getByRole("listitem")).toHaveCount(0);
+    pageUnavailable = true;
+    await radarrPage
+      .getByRole("button", { name: "Rechercher", exact: true })
+      .click();
+    await expect(
+      radarrPage.getByText("Catalogue indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      radarrPage.getByRole("button", { name: "Page suivante" }),
+    ).toBeDisabled();
+    expect(pageRequests.map(({ page, title }) => [page, title])).toEqual([
+      [1, undefined],
+      [2, undefined],
+      [1, "tmdb:123"],
+    ]);
+    await radarrPage
+      .getByText("Parcourir le catalogue Radarr", { exact: true })
+      .click();
+    await page.unroute("**/instance-drafts/private-radarr-page");
     const destinationCalls = [];
     const profile = { id: 11, name: "Profil de test" };
     const folder = { id: 21, path: "/dossier-test" };
