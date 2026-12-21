@@ -135,8 +135,10 @@ def rehearsal(native_root):
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="arrpilot-verified-native-")))
         sources, fixtures, authority, counts = {}, [], [], {}
         for kind, (name, *_rest) in FIXTURE.KINDS.items():
-            data = root / (kind + "-data")
-            data.mkdir(mode=0o700)
+            # The seeder checks this exact disposable-directory prefix.
+            data = Path(stack.enter_context(tempfile.TemporaryDirectory(
+                dir=root, prefix="arrpilot-native-" + kind + "-",
+            )))
             with stage(kind + "-bootstrap"):
                 source = FIXTURE.NativeSource(kind, native_root / name / name / name,
                                               secrets.token_urlsafe(24), data, "v1-load")
