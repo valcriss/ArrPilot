@@ -28,6 +28,7 @@ import {
   createVerifiedPrivateCatalogueRows,
   createVerifiedPrivateSonarrEpisodeReader,
   createVerifiedPrivateSonarrCalendarReader,
+  type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
 type Store = Pick<
@@ -48,7 +49,7 @@ type PrivateReadOptions = {
   approval: ReturnType<typeof parsePrivateArrApproval>;
   store: Store;
   openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
-  connect?: ReturnType<typeof createLocalVerifiedArrChannel>;
+  connect?: VerifiedArrConnect;
 };
 
 type ReadOptions = Parameters<typeof createVerifiedArrStatus>[0];

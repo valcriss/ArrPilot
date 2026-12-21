@@ -79,12 +79,18 @@ type Channel = Readonly<{
   close: () => void;
 }>;
 
+/** Trusted connector; the dedicated streaming capability is optional. */
+export type VerifiedArrConnect = (
+  target: DialTarget,
+  signal: AbortSignal,
+) => Promise<Channel>;
+
 type Options = Readonly<{
   admit: Admit;
   /** Trusted adapter. Complete handshake and validate the certificate before
    * returning. Never resolve a name again, proxy a request or write HTTP here.
    */
-  connect: (target: DialTarget, signal: AbortSignal) => Promise<Channel>;
+  connect: VerifiedArrConnect;
   /** Returns a uniquely owned mutable buffer, released after this operation. */
   readKey: (instanceId: string, signal: AbortSignal) => Promise<Buffer | null>;
   timeoutMs?: number;

@@ -50,7 +50,7 @@ import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
-import type { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
+import type { VerifiedArrConnect } from "./verified-arr-status.js";
 import { createLocalMcpOAuthReadBinding } from "./local-mcp-oauth-account-library.js";
 import {
   createPrivateArrDraftAddition,
@@ -110,7 +110,7 @@ export function createLocalMcpPrivateArrFixtureScope(
 }
 
 type FixtureReadOptions = FixtureSourceOptions & {
-  connect?: ReturnType<typeof createLocalVerifiedArrChannel>;
+  connect?: VerifiedArrConnect;
   oauth: Parameters<typeof createLocalMcpOAuthReadBinding>[0];
 };
 
