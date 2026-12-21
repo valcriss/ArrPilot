@@ -335,7 +335,44 @@ private_docker_web() (
       "$local_name" node --input-type=module -e "$(cat "$here/admin-journey.mjs")"
   }
 
+  verify_readless_trial_stage() {
+    local expected_container=$1 expected_next=$2 expected_check=$3
+    local project_filter="label=com.docker.compose.project=$project"
+    local before_containers before_volume
+    before_containers=$(docker ps -a --filter "$project_filter" --format '{{.ID}}:{{.State}}')
+    before_volume=$(volumes)
+    "${launcher[@]}" status --json > "$scratch/transition-status.json"
+    python3 "$source_dir/arrpilot-local.py" review-first-reads \
+      --installation "$scratch/transition-status.json" > "$scratch/transition-review.json"
+    node --input-type=module - "$scratch/transition-review.json" \
+      "$expected_container" "$expected_next" "$expected_check" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const [, , path, container, next, nextCheck] = process.argv;
+const review = JSON.parse(readFileSync(path, "utf8"));
+assert.equal(review.stage, "before-source-reads");
+assert.equal(review.nextCheck, nextCheck);
+assert.equal(review.installation.volume, "recognized");
+assert.equal(review.installation.container, container);
+assert.equal(review.installation.next, next);
+assert.deepEqual(review.sources, {
+  sonarr: { state: "not-supplied" },
+  radarr: { state: "not-supplied" },
+});
+assert.ok(review.notChecked.includes("web"));
+assert.ok(!("nextRead" in review));
+JS
+    test "$(docker ps -a --filter "$project_filter" --format '{{.ID}}:{{.State}}')" = "$before_containers"
+    test "$(volumes)" = "$before_volume"
+    test ! -s "$fixture/sonarr-calls"
+    test ! -s "$fixture/radarr-calls"
+    echo "The extracted kit recommended $expected_check without changing Docker or reading sources."
+  }
+
   start_private setup
+  verify_readless_trial_stage running use-active-session verify-web-first-reads
+  setup_volume_metadata=$(docker volume inspect --format '{{.Name}}:{{.CreatedAt}}' "$volume")
+  test -n "$setup_volume_metadata"
   test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/arrpilot-key"}}{{.Type}}:{{.RW}}{{end}}{{end}}' "$local_name")" = "bind:false"
   (umask 077; private_client private-docker-drafts < "$fixture/manifest.json" > "$fixture/expected-approvals.json")
   test ! -s "$fixture/sonarr-calls"
@@ -351,6 +388,7 @@ private_docker_web() (
   mapfile -t draft_list <<< "$draft_ids"
   test "${#draft_list[@]}" = 2
   stop_private
+  verify_readless_trial_stage not-running resume-existing-trial verify-existing-installation
   echo "Private Docker Web accepted TOTP and saved both drafts without enabling source reads or MCP."
   echo "Private Docker Web used the preloaded runtime and same operator volume, with host loopback only and nothing left listening after stop."
 
@@ -765,6 +803,8 @@ private_docker_web() (
     echo "The extracted kit granted separate MCP catalogue reads over TLS to pinned Sonarr and Radarr; no other source was read."
   fi
   start_private read --approvals "$fixture/approvals.json" --ca "$fixture/trusted.pem"
+  test "$(docker volume inspect --format '{{.Name}}:{{.CreatedAt}}' "$volume")" = "$setup_volume_metadata"
+  verify_readless_trial_stage running use-active-session verify-web-first-reads
   "${launcher[@]}" status > "$scratch/private-status.out"
   grep -Fq 'Projet : conteneur en cours d’exécution.' "$scratch/private-status.out"
   grep -Fq 'Non vérifiés : montage effectif' "$scratch/private-status.out"

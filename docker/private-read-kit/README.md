@@ -600,7 +600,12 @@ lancée par le kit. Si les architectures diffèrent
 diagnostics. Une destination déjà occupée
 (`inspect-transfer-destination`) est prioritaire sur le démarrage :
 inspecte le dossier sans l’effacer ni l’écraser. Sinon, le bilan reprend
-l’étape d’installation observée (nouvelle, reprise ou Web déjà démarré).
+l’étape d’installation observée. Si le volume existe mais que le service
+est arrêté (`verify-existing-installation`), vérifie le volume existant
+avant de redémarrer, plutôt que de réinitialiser. Si le service tourne
+(`verify-web-first-reads`), ouvre la session Web locale et vérifie chaque
+source. Un conteneur démarré ne confirme ni la connexion Web ni l’accès
+à Sonarr ou à Radarr.
 Avec un seul diagnostic de transfert, il oriente vers la réception, la
 reprise ou le diagnostic local. Des architectures identiques ne prouvent
 pas que les deux diagnostics viennent du même essai.
@@ -858,6 +863,9 @@ the same installation or Web access. Before either catalogue read, use
 `review-first-reads --installation installation.json` or
 `review-first-reads --transfer transfert.json` with the corresponding
 status or preflight summary. Neither source is counted as read.
+`verify-existing-installation` points to the existing volume, not a clean
+initialization. `verify-web-first-reads` points to the local Web session;
+a running container does not confirm Web login or source access.
 For the controlled negative check
 (ask for one source, grant only the other), use `--check-hidden-source`
 without catalogue result options and save stdout to `hidden.json`.
