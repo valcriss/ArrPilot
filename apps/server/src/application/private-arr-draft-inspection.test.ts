@@ -1,3 +1,4 @@
+import { createPrivateAgendaSubscriptionRehearsal } from "./private-agenda-subscription-rehearsal.js";
 import { DatabaseSync } from "node:sqlite";
 import { createSqliteFixtureRehearsalCatalogue } from "../infrastructure/fixture-rehearsal-catalogue-sqlite.js";
 import { expect, test, vi } from "vitest";
@@ -1882,6 +1883,33 @@ test("private mixed agenda rechecks the first draft after reading the second", a
     "/private/api/v3/movie",
   ]);
   expect(rejectedConcurrentBindings).toBe(0);
+  const rehearsal = createPrivateAgendaSubscriptionRehearsal({
+    collect: inspect.collectMixedAgendaSubscription,
+    resolvePermission: async (owner, pair) =>
+      owner === "admin" && pair.sonarr === draftId && pair.radarr === radarrId
+        ? sonarr.permission
+        : null,
+    clock: () => Date.UTC(2027, 0, 2),
+  });
+  const request = {
+    sonarr: draftId,
+    radarr: radarrId,
+    horizon: 90,
+    lifetimeDays: 2,
+  };
+  expect(await rehearsal.issue("other", request)).toBeNull();
+  const issued = (await rehearsal.issue("admin", request))!;
+  const ics = await rehearsal.render(issued.secret);
+  expect(ics).toContain("DTSTART:20270102T180000Z");
+  expect(ics).toContain("DTSTART;VALUE=DATE:20270102");
+  for (const hidden of [issued.secret, draftId, radarrId])
+    expect(ics).not.toContain(hidden);
+  expect(sonarr.paths.splice(2)).toHaveLength(3);
+  expect(radarr.paths.splice(4)).toHaveLength(2);
+  expect(rehearsal.revoke("admin", issued.id)).toBe(true);
+  expect(await rehearsal.render(issued.secret)).toBeNull();
+  expect(sonarr.paths).toHaveLength(2);
+  expect(radarr.paths).toHaveLength(4);
   sonarr.onRead.callback = radarr.mutate;
   expect(
     await inspect.collectMixedAgendaSubscription(

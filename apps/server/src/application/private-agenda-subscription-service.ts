@@ -53,6 +53,7 @@ export function createPrivateAgendaSubscriptionService<Calendar>({
     owner: string,
     selection: Selection,
     signal: AbortSignal,
+    asOf: Date,
   ) => Promise<Calendar | null>;
   clock?: () => number;
 }>) {
@@ -180,6 +181,7 @@ export function createPrivateAgendaSubscriptionService<Calendar>({
           feed.owner,
           { ...feed.selection },
           feed.lifecycle.signal,
+          new Date(highWater),
         );
         if (
           calendar === null ||
