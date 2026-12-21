@@ -151,7 +151,7 @@ def rehearsal(native_root):
                     ids = {row["id"] for row in json.loads(body)}
                     if len(ids) != 100 or any(type(value) is not int or value < 1 for value in ids):
                         raise ValueError("Invalid native series identities")
-                paths = {path, *(f"/api/v3/episode?seriesId={value}" for value in ids)}
+                paths = {"/api/v3/system/status", path, *(f"/api/v3/episode?seriesId={value}" for value in ids)}
             else:
                 paths = {"/api/v3/movie", "/api/v3/system/status"}
             with stage(kind + "-tls-relay"):
@@ -174,19 +174,22 @@ def rehearsal(native_root):
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
         if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 2:
             raise ValueError("Unexpected verified native request counts")
-        web_reads = 0
+        web_radarr_reads = web_sonarr_reads = 0
         if os.environ.get("ARRPILOT_NATIVE_WEB_REHEARSAL") == "1":
             with stage("verified-web"):
                 run("web")
-            web_reads = 4
-            if (counts.get("/api/v3/movie") != 5 + web_reads
-                    or counts.get("/api/v3/system/status") != 2 + web_reads):
+            web_radarr_reads, web_sonarr_reads = 4, 1
+            if (counts.get("/api/v3/movie") != 5 + web_radarr_reads
+                    or counts.get("/api/v3/series") != 1 + web_sonarr_reads
+                    or counts.get("/api/v3/system/status") != 2 + web_radarr_reads + web_sonarr_reads):
                 raise ValueError("Unexpected verified native Web request counts")
         with stage("radarr-stop"):
             sources["radarr"].stop()
         with stage("verified-partial"):
             run("radarr-offline")
-        if counts.get("/api/v3/series") != 2 or counts.get("/api/v3/movie") != 6 + web_reads or counts.get("/api/v3/system/status") != 2 + web_reads:
+        if (counts.get("/api/v3/series") != 2 + web_sonarr_reads
+                or counts.get("/api/v3/movie") != 6 + web_radarr_reads
+                or counts.get("/api/v3/system/status") != 2 + web_radarr_reads + web_sonarr_reads):
             raise ValueError("Unexpected partial native request counts")
 
 
