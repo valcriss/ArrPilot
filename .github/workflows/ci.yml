@@ -135,6 +135,7 @@ jobs:
           destination="$RUNNER_TEMP/arrpilot-native-producer"
           bash docker/build-private-read-images.sh --check-export "$destination" \
             --revision "$revision" arrpilot-local:smoke arrpilot-local:init |
+            tee "$RUNNER_TEMP/arrpilot-native-producer-preflight.json" |
             jq -e --arg revision "$revision" --arg platform "$NATIVE_PLATFORM" '
               . == {status:"producer-preflight-only",revision:$revision,platform:$platform,built:false,exported:false}
             '
@@ -208,6 +209,7 @@ jobs:
         env:
           ARRPILOT_PINNED_NATIVE_ROOT: ${{ runner.temp }}/arrpilot-native-transfer
           ARRPILOT_PRIVATE_PRODUCER: ${{ runner.temp }}/arrpilot-native-producer
+          ARRPILOT_PRODUCER_PREFLIGHT: ${{ runner.temp }}/arrpilot-native-producer-preflight.json
           ARRPILOT_CANDIDATE_EVIDENCE: ${{ runner.temp }}/arrpilot-private-candidate.json
           ARRPILOT_SAVED_OCI_EVIDENCE: ${{ runner.temp }}/arrpilot-saved-oci.json
         run: bash tests/docker/private-image-transfer-smoke.sh "linux/${{ matrix.arch }}"
