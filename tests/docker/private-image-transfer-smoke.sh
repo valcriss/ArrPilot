@@ -264,6 +264,22 @@ console.log("Private kit initial status verified without starting services.");
 JS
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
+python3 "$scratch/received-kit/arrpilot-local.py" review-first-reads \
+  --installation "$scratch/initial-status.json" > "$scratch/initial-review.json"
+node --input-type=module - "$scratch/initial-review.json" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const review = JSON.parse(readFileSync(process.argv[2], "utf8"));
+assert.equal(review.stage, "before-source-reads");
+assert.equal(review.nextCheck, "verify-first-installation");
+assert.deepEqual(review.sources, {
+  sonarr: {state: "not-supplied"}, radarr: {state: "not-supplied"},
+});
+assert.ok(!("nextRead" in review));
+console.log("The extracted kit identified the first installation as the next check without initializing it.");
+JS
+test -z "$(docker container ls --all --quiet)"
+test -z "$(docker volume ls --quiet)"
 echo "The isolated receiver prepared the transferred kit environment without copying image tags or starting Docker resources."
 # Model an interrupted load on this disposable receiver only: the
 # exact server image is already present, and the initializer is absent.
@@ -298,7 +314,7 @@ import { readFileSync } from "node:fs";
 const review = JSON.parse(readFileSync(process.argv[2], "utf8"));
 assert.deepEqual(review, {
   schemaVersion: 1, mode: "first-read-review", evidence: "supplied-summaries-only",
-  stage: "before-source-reads",
+  stage: "before-source-reads", nextCheck: "inspect-transfer-destination",
   sources: {sonarr: {state: "not-supplied"}, radarr: {state: "not-supplied"}},
   installation: {architecture: process.argv[3], volume: "missing",
     container: "not-running", next: "initialize-new-trial"},

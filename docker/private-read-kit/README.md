@@ -594,8 +594,16 @@ lancer `review-first-reads --installation installation.json` (ou
 `review-first-reads --transfer transfert.json`) sans fournir de catalogue.
 Tu peux joindre les deux diagnostics. Le bilan indique
 `stage: before-source-reads` et marque les deux sources `not-supplied`.
-Il conserve les étapes indiquées par les diagnostics, sans confirmer
-qu’ils viennent de la même installation. Il ne lance aucune action.
+Le champ `nextCheck` indique le premier point à vérifier, pas une action
+lancée par le kit. Si les architectures diffèrent
+(`verify-diagnostic-platforms`), vérifie d’abord que tu compares les bons
+diagnostics. Une destination déjà occupée
+(`inspect-transfer-destination`) est prioritaire sur le démarrage :
+inspecte le dossier sans l’effacer ni l’écraser. Sinon, le bilan reprend
+l’étape d’installation observée (nouvelle, reprise ou Web déjà démarré).
+Avec un seul diagnostic de transfert, il oriente vers la réception, la
+reprise ou le diagnostic local. Des architectures identiques ne prouvent
+pas que les deux diagnostics viennent du même essai.
 
 Ajoute `--hidden-source source-masquee.json` pour joindre ce résultat au
 bilan. Ne partage ni le terminal ni les liens : le bilan indique
