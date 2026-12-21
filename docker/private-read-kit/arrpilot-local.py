@@ -681,7 +681,9 @@ def next_first_trial_check(report):
     }[transfer["next"]]
 
 
-def review_first_reads(args):
+def review_first_reads(args, root):
+    if args.check_local_kit and args.transfer is None:
+        raise Refused("Bilan : --check-local-kit requiert le JSON de réception (--transfer).")
     before_reads = args.sonarr is None and args.radarr is None
     if before_reads and args.transfer is None and args.installation is None and args.producer is None:
         raise Refused("Bilan : fournis une synthèse Sonarr/Radarr, de fabrication, de transfert ou d’installation.")
@@ -717,6 +719,18 @@ def review_first_reads(args):
             }
             if mismatches:
                 handoff_mismatch = "verify-producer-and-transfer-metadata"
+    if args.check_local_kit:
+        try:
+            local_revision = verified_revision(root)
+        except (OSError, UnicodeError, Refused):
+            raise Refused("Bilan : les fichiers du kit local ne correspondent pas à leur manifeste.") from None
+        matches_transfer = local_revision == transfer_revision
+        report["localKitComparison"] = {
+            "files": "match-local-manifest",
+            "transferRevision": "matches" if matches_transfer else "mismatch",
+        }
+        if not matches_transfer and handoff_mismatch is None:
+            handoff_mismatch = "verify-local-kit-revision"
     if args.hidden_source is not None:
         report["hiddenSource"] = first_trial_hidden_source(args.hidden_source)
         report["notChecked"].remove("denied-source")
@@ -740,6 +754,8 @@ def main():
         parser.add_argument("--radarr", help="Synthèse de la première lecture Radarr.")
         parser.add_argument("--producer", help="JSON optionnel de --check-export.")
         parser.add_argument("--transfer", help="JSON optionnel de preflight-private-kit.")
+        parser.add_argument("--check-local-kit", action="store_true",
+                            help="Compare ce kit extrait au JSON de réception, sans Docker.")
         parser.add_argument("--hidden-source", help="JSON optionnel de --check-hidden-source.")
         parser.add_argument("--installation", help="JSON optionnel de status --json.")
     elif checking:
@@ -764,7 +780,7 @@ def main():
                             help="Synthèse sans chemins ni identifiants (status uniquement).")
     try:
         if reviewing:
-            review_first_reads(parser.parse_args(sys.argv[2:]))
+            review_first_reads(parser.parse_args(sys.argv[2:]), root)
         elif checking:
             check_files(parser.parse_args(sys.argv[2:]), root)
         elif prepare:

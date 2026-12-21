@@ -606,6 +606,15 @@ fichier de fabrication, `prepare-private-export` indique l’étape à
 préparer, sans lancer l’export. Le bilan ne réaffiche ni les révisions ni
 les chemins.
 
+Depuis le dossier extrait que tu comptes utiliser, ajoute
+`--check-local-kit` à `review-first-reads --transfer transfert.json`.
+Le bilan contrôle les fichiers du dossier par rapport à leur manifeste
+local et compare sa révision à celle du diagnostic de réception. Si
+elles diffèrent, `verify-local-kit-revision` demande de vérifier le
+dossier avant tout démarrage. Ce contrôle n’ouvre pas Docker, ne lit pas
+le fichier `.env` et ne remplace pas la vérification des empreintes
+reçues séparément. Il ne prouve pas l’origine des fichiers.
+
 Pour joindre le diagnostic local au même bilan, conserve d’abord
 `arr status --json > installation.json`, puis ajoute
 `--installation installation.json` à la commande ci-dessus. Seuls
