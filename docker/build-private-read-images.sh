@@ -11,9 +11,11 @@ case "$(uname -m)" in
 esac
 export_to=
 expected_revision=
-if [[ "${1:-}" == --export-to ]]; then
+check_only=false
+if [[ "${1:-}" == --check-export || "${1:-}" == --export-to ]]; then
+  [[ "$1" != --check-export ]] || check_only=true
   (( $# >= 4 )) && [[ -n "$2" && "$3" == --revision ]] ||
-    fail "Use --export-to <new-directory> --revision <full-commit> before any image aliases."
+    fail "Use --export-to or --check-export with <new-directory> --revision <full-commit> before any image aliases."
   export_to=$2
   expected_revision=$4
   shift 4
@@ -37,15 +39,17 @@ for ref in "$server" "$initializer"; do
 done
 [[ "$server" != "$initializer" ]] || fail "Select two different image references."
 unset DOCKER_DEFAULT_PLATFORM
+command -v docker >/dev/null || fail "Install a native Linux Docker CLI and Engine first."
 if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
-  socket=$(docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}')
+  socket=$(docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || fail "The selected Docker context is unavailable."
 elif [[ -n "${DOCKER_HOST:-}" ]]; then
   socket=$DOCKER_HOST
 else
-  socket=$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')
+  context=$(docker context show 2>/dev/null) || fail "The current Docker context is unavailable."
+  socket=$(docker context inspect "$context" --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || fail "The current Docker context is unavailable."
 fi
 [[ "$socket" == unix:///* ]] || fail "Refusing a non-local Docker endpoint."
-engine=$(docker info --format '{{.OSType}}/{{.Architecture}}')
+engine=$(docker info --format '{{.OSType}}/{{.Architecture}}' 2>/dev/null) || fail "The local Docker Engine is not reachable with the current permissions."
 [[ "$engine" == "linux/$arch" || "$engine" == "linux/$(uname -m)" ]] ||
   fail "Docker Engine is not running the host Linux architecture."
 
@@ -64,12 +68,16 @@ if [[ -n "$export_to" ]]; then
       fail "Restore the committed private kit tools before exporting."
   done
 fi
-images=$(docker image ls --format '{{.Repository}}:{{.Tag}}')
+images=$(docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null) || fail "The local Docker Engine did not return the image inventory."
 for ref in "$server" "$initializer"; do
   if grep -Fqx -- "$ref" <<< "$images"; then
     fail "A requested local tag already exists; choose a fresh pair. No tag will be replaced."
   fi
 done
+if "$check_only"; then
+  printf '{"status":"producer-preflight-only","revision":"%s","platform":"linux/%s","built":false,"exported":false}\n' "$revision" "$arch"
+  exit 0
+fi
 build=(docker build)
 context=("$scratch")
 if [[ "${ARRPILOT_CI_NODE_MIRROR:-}" == public-ecr ]]; then

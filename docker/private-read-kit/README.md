@@ -106,6 +106,19 @@ bash docker/build-private-read-images.sh --export-to /chemin/prive/transfert \
   --revision "$revision"
 ```
 
+Avant de proposer une machine de construction, rejoue les contrôles du
+producteur sans construire les images ni créer le dossier de transfert :
+
+```sh
+bash docker/build-private-read-images.sh --check-export /chemin/prive/transfert \
+  --revision "$revision"
+```
+
+Le JSON `producer-preflight-only` confirme la révision, le moteur Docker
+Linux local de la bonne architecture et l’absence de conflit sur les
+tags ou le dossier. Il ne valide ni le build ni le kit : les champs
+`built` et `exported` restent à `false`. Le moteur n’est pas modifié.
+
 La commande vérifie la révision du checkout avant de construire et
 imprime uniquement le reçu JSON sur la sortie standard. Le dossier doit
 être neuf. Garde le reçu à part ; ni publication ni démarrage n’ont lieu.
@@ -1002,3 +1015,7 @@ a loopback host port, immutable image reference, mounts, declared secret
 files, and rejection of a public wildcard bind. It is not a production
 Compose file or proof of readiness, and it does not cover shared proxy
 networks.
+
+**Producer preflight:** Run the same command with `--check-export` instead
+of `--export-to` to validate the native Linux engine, checkout and fresh
+destination before building. It does not create images or export files.

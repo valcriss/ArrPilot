@@ -856,6 +856,8 @@ class PrivateReadBuild(unittest.TestCase):
 import os, pathlib, sys
 args = sys.argv[1:]
 if args[0] == "info":
+    if os.environ.get("TEST_ENGINE_FAILURE") == "1":
+        sys.exit("private-engine-diagnostic")
     print("linux/" + os.uname().machine)
 elif args[:2] == ["image", "ls"]:
     print(os.environ.get("TEST_IMAGE_EXISTS", ""))
@@ -906,6 +908,46 @@ else:
             result = self.invoke(**overrides)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertFalse(self.log.exists())
+
+    def test_producer_preflight_checks_export_without_building_or_creating_target(self):
+        target = self.work / "private export"
+        revision = self.env["TEST_REVISION"]
+        result = self.invoke("--check-export", str(target), "--revision", revision)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["status"], "producer-preflight-only")
+        self.assertEqual(receipt["revision"], revision)
+        self.assertIn(receipt["platform"], ("linux/amd64", "linux/arm64"))
+        self.assertFalse(receipt["built"])
+        self.assertFalse(receipt["exported"])
+        self.assertFalse(target.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_producer_preflight_refuses_inaccessible_engine_without_revealing_diagnostic(self):
+        target = self.work / "private export"
+        result = self.invoke("--check-export", str(target), "--revision", self.env["TEST_REVISION"],
+                             TEST_ENGINE_FAILURE="1")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"local Docker Engine is not reachable", result.stderr)
+        self.assertNotIn(b"private-engine-diagnostic", result.stderr)
+        self.assertFalse(target.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_producer_preflight_refuses_wrong_revision_remote_engine_and_existing_image(self):
+        revision = self.env["TEST_REVISION"]
+        target = self.work / "private export"
+        for expected, overrides in [
+            ("0" * 40, {}),
+            (revision, {"DOCKER_HOST": "ssh://example.invalid"}),
+            (revision, {"TEST_IMAGE_EXISTS": "arrpilot-local:init"}),
+        ]:
+            with self.subTest(expected=expected, overrides=overrides):
+                result = self.invoke("--check-export", str(target), "--revision", expected, **overrides)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+                self.assertFalse(self.log.exists())
+                self.assertFalse(target.exists())
 
     def test_build_export_keeps_receipt_separate_and_passes_exact_snapshot(self):
         node = self.work / "node"
