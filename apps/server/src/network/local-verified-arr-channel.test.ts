@@ -227,7 +227,8 @@ test("only an independently trusted TLS peer receives one bounded read", async (
           { ...input, path: "/cancel/api/v3/movie" },
           controller.signal,
           async (chunks) => {
-            for await (const _chunk of chunks) {
+            for await (const chunk of chunks) {
+              expect(chunk.byteLength).toBeGreaterThan(0);
               controller.abort();
             }
           },
