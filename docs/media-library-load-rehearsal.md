@@ -121,3 +121,12 @@ replace the separate OAuth issuance/PKCE tests. It checks refusal before
 consent and after removal, page 500 of the 10,000 films with 20 returned rows,
 and an exact TMDB filter returning one row. The relay checks exact GET counts
 so denied SDK calls cannot fall back to an upstream read.
+
+The private Web source setup also has a separate Radarr catalogue browser.
+It requests a fresh server page for one selected Radarr source and filters
+by title or exact TMDB identity before returning at most 20 titles. This
+path requires a current administrator session, matching Origin and CSRF
+value, and an approved source revision. It does not expose an observation
+token or enable actions. Leaving the view, changing the filter, a failed
+read, or local expiration clears the displayed rows. Existing mixed,
+Sonarr and source-approval workflows keep their previous behavior.

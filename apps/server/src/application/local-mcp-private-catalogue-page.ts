@@ -51,6 +51,23 @@ export const privateSingleCataloguePageInput = privateCataloguePageInput
   .refine(({ extendedRadarr, page, includeEpisodeRefs }) =>
     extendedRadarr ? !includeEpisodeRefs : page <= maxOrdinaryPage,
   );
+// The private browser route supplies only these filters for its Radarr page.
+export const privateWebRadarrPageInput = privateCataloguePageInput
+  .pick({
+    source: true,
+    title: true,
+    year: true,
+    monitoring: true,
+    fileState: true,
+  })
+  .extend({
+    page: z
+      .int()
+      .min(1)
+      .max(Math.ceil(maxStreamedRadarrCatalogueRows / pageSize))
+      .default(1),
+  });
+
 const pageRow = z.strictObject({
   title: z.string(),
   year: z.int(),
