@@ -151,8 +151,24 @@ class PrivateReadKit(unittest.TestCase):
         only_transfer = run_review("--transfer", transfer.name)
         self.assertEqual(only_transfer.returncode, 0, only_transfer.stderr)
         self.assertEqual(json.loads(only_transfer.stdout), dict(before_reads,
+            nextCheck="inspect-transfer-destination",
             transfer={"platform": "linux/arm64", "next": "destination-occupied"}))
         self.assertNotIn(REVISION.encode(), only_transfer.stdout)
+        for state, check in (
+            ("receive-new", "verify-transfer-reception"),
+            ("resume-extracted", "verify-transferred-kit-resume"),
+            (None, "collect-installation-status"),
+        ):
+            receipt = dict(transfer_receipt)
+            if state is None:
+                del receipt["next"]
+            else:
+                receipt["next"] = state
+            transfer.write_text(json.dumps(receipt))
+            with self.subTest(transfer=state):
+                result = run_review("--transfer", transfer.name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["nextCheck"], check)
         for bad in (dict(transfer_receipt, destination="private"),
                     dict(transfer_receipt, next=None), dict(transfer_receipt, platform="Linux"),
                     dict(transfer_receipt, revision="private")):
@@ -176,10 +192,10 @@ class PrivateReadKit(unittest.TestCase):
             "architecture": "amd64", "volume": "recognized", "container": "running",
             "next": "use-active-session",
         }))
-        for volume, container, next_step in (
-            ("missing", "not-running", "initialize-new-trial"),
-            ("recognized", "not-running", "resume-existing-trial"),
-            ("recognized", "running", "use-active-session"),
+        for volume, container, next_step, check in (
+            ("missing", "not-running", "initialize-new-trial", "verify-first-installation"),
+            ("recognized", "not-running", "resume-existing-trial", "verify-existing-installation"),
+            ("recognized", "running", "use-active-session", "verify-web-first-reads"),
         ):
             with self.subTest(stage=next_step):
                 installation.write_text(json.dumps(dict(
@@ -187,10 +203,23 @@ class PrivateReadKit(unittest.TestCase):
                 )))
                 result = run_review("--installation", installation.name)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout), dict(before_reads, installation={
-                    "architecture": "amd64", "volume": volume,
-                    "container": container, "next": next_step,
-                }))
+                self.assertEqual(json.loads(result.stdout), dict(
+                    before_reads, nextCheck=check, installation={
+                        "architecture": "amd64", "volume": volume,
+                        "container": container, "next": next_step,
+                    },
+                ))
+        for platform, next_step, check in (
+            ("linux/arm64", "destination-occupied", "verify-diagnostic-platforms"),
+            ("linux/amd64", "destination-occupied", "inspect-transfer-destination"),
+            ("linux/amd64", "resume-extracted", "verify-web-first-reads"),
+        ):
+            transfer.write_text(json.dumps(dict(transfer_receipt, platform=platform, next=next_step)))
+            with self.subTest(platform=platform, transfer=next_step):
+                result = run_review("--installation", installation.name, "--transfer", transfer.name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["nextCheck"], check)
+                self.assertNotIn(REVISION.encode(), result.stdout)
         hidden = self.work / "private-hidden.json"
         receipt = {"schemaVersion": 1, "mode": "hidden-source-check", "state": "not-visible"}
         hidden.write_text(json.dumps(receipt))

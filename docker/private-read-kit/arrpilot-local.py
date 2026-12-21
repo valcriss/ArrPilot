@@ -641,6 +641,27 @@ def first_trial_transfer(path):
         raise Refused(message) from None
 
 
+def next_first_trial_check(report):
+    transfer = report.get("transfer")
+    installation = report.get("installation")
+    if (transfer and installation
+            and transfer["platform"] != "linux/" + installation["architecture"]):
+        return "verify-diagnostic-platforms"
+    if transfer and transfer["next"] == "destination-occupied":
+        return "inspect-transfer-destination"
+    if installation:
+        return {
+            "initialize-new-trial": "verify-first-installation",
+            "resume-existing-trial": "verify-existing-installation",
+            "use-active-session": "verify-web-first-reads",
+        }[installation["next"]]
+    return {
+        "receive-new": "verify-transfer-reception",
+        "resume-extracted": "verify-transferred-kit-resume",
+        "not-checked": "collect-installation-status",
+    }[transfer["next"]]
+
+
 def review_first_reads(args):
     before_reads = args.sonarr is None and args.radarr is None
     if before_reads and args.transfer is None and args.installation is None:
@@ -666,6 +687,8 @@ def review_first_reads(args):
         report["hiddenSource"] = first_trial_hidden_source(args.hidden_source)
         report["notChecked"].remove("denied-source")
         report["notChecked"].append("hidden-source-cause")
+    if before_reads:
+        report["nextCheck"] = next_first_trial_check(report)
     print(json.dumps(report, sort_keys=True))
 
 
