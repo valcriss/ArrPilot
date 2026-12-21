@@ -126,6 +126,19 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Verify the native producer without building or exporting
+        env:
+          NATIVE_PLATFORM: linux/${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse --verify HEAD)
+          destination="$RUNNER_TEMP/arrpilot-native-producer"
+          bash docker/build-private-read-images.sh --check-export "$destination" \
+            --revision "$revision" arrpilot-local:smoke arrpilot-local:init |
+            jq -e --arg revision "$revision" --arg platform "$NATIVE_PLATFORM" '
+              . == {status:"producer-preflight-only",revision:$revision,platform:$platform,built:false,exported:false}
+            '
+          test ! -e "$destination"
       - name: Build and export the private trial pair on the ephemeral runner
         env:
           ARRPILOT_CI_NODE_MIRROR: public-ecr
