@@ -2181,3 +2181,103 @@ test("work view groups two consented Radarr copies but drops a changed observati
     catalogue.consent.close();
   }
 });
+
+test("the approved extended Radarr page filters the full bounded stream without publishing bulk rows or stale access", async () => {
+  const f = fixture("radarr");
+  let active = true;
+  let revokeDuringRead = false;
+  let movieRequests = 0;
+  const auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "local-grant" },
+  };
+  const connect: import("./verified-arr-status.js").VerifiedArrConnect =
+    async () => ({
+      ...(await f.connect()),
+      async exchangeMovieStream(request, signal, receive) {
+        expect(request.path).toBe("/private/api/v3/movie");
+        expect(request.headers["X-Api-Key"]).toBe(key);
+        movieRequests++;
+        return receive(
+          (async function* () {
+            yield Buffer.from("[");
+            for (let i = 1; i <= 10_000; i++) {
+              signal.throwIfAborted();
+              if (revokeDuringRead && i === 501) active = false;
+              yield Buffer.from(
+                (i === 1 ? "" : ",") +
+                  JSON.stringify({
+                    id: i,
+                    title: "Film " + String(i).padStart(5, "0"),
+                    year: i % 2 ? 2026 : 2027,
+                    monitored: true,
+                    hasFile: true,
+                    unprojected: "x".repeat(140),
+                  }),
+              );
+            }
+            yield Buffer.from("]");
+          })(),
+          "application/json",
+        );
+      },
+    });
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    { ...f.options, connect },
+    [draftId],
+    async () => (active ? auth : null),
+    true,
+  );
+  const { signal } = f.permission;
+  const read = catalogue.readPage;
+  const query = { source: draftId, extendedRadarr: true, page: 500 };
+  expect(await read(auth, query, signal)).toBeNull();
+  expect(movieRequests).toBe(0);
+  expect(f.paths).toEqual([]);
+  expect(
+    await catalogue.consent.activate({
+      id: "local-grant",
+      accountId: "admin",
+      clientId: "test-client",
+      sources: [draftId],
+      stillSignedIn: async () => active,
+    }),
+  ).toBe(true);
+  expect(await read(auth, { source: draftId, page: 500 }, signal)).toBeNull();
+  expect(movieRequests).toBe(0);
+  const last = await read(auth, query, signal);
+  expect(last).toMatchObject({
+    state: "observed",
+    kind: "radarr",
+    totalMatches: 10_000,
+    page: 500,
+    nextPage: null,
+  });
+  expect(last?.state === "observed" && last.rows).toHaveLength(20);
+  expect(last?.state === "observed" && last.rows.at(-1)?.title).toBe(
+    "Film 10000",
+  );
+  const filtered = await read(
+    auth,
+    { ...query, year: 2027, page: 250 },
+    signal,
+  );
+  expect(filtered).toMatchObject({
+    state: "observed",
+    totalMatches: 5000,
+    page: 250,
+    nextPage: null,
+  });
+  expect(
+    filtered?.state === "observed" &&
+      filtered.rows.every(({ year }) => year === 2027),
+  ).toBe(true);
+  revokeDuringRead = true;
+  expect(await read(auth, query, signal)).toBeNull();
+  expect(movieRequests).toBe(3);
+  expect(f.paths).toEqual(Array(3).fill("/private/api/v3/system/status"));
+});

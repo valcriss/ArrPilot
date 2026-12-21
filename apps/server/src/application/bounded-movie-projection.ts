@@ -1,6 +1,7 @@
+import { maxStreamedRadarrCatalogueRows } from "./private-arr-catalogue-limits.js";
+
 const maxBytes = 32 * 1024 * 1024;
 const maxRowBytes = 64 * 1024;
-const maxRows = 10_000;
 const maxDepth = 32;
 
 const invalid = () => new Error("Invalid bounded catalogue stream");
@@ -72,7 +73,7 @@ export async function projectBoundedMovieStream<T extends { id: number }>(
         continue;
       if (state === "array" && byte === 0x5b) state = "first";
       else if ((state === "first" || state === "item") && byte === 0x7b) {
-        if (rows.length === maxRows) throw exceeded();
+        if (rows.length === maxStreamedRadarrCatalogueRows) throw exceeded();
         row[length++] = byte;
         stack.push(0x7d);
         state = "object";
