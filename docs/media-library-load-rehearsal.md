@@ -25,7 +25,10 @@ Le job Docker Linux prépare un profil séparé avec les versions natives
 épinglées, dans un espace réseau limité à la boucle locale et sous un
 compte non privilégié. Il conserve le test habituel à 512 titres intact.
 La sonde vérifie le comptage du jeu synthétique, lit la liste des séries
-et demande les épisodes de trois séries (première, médiane, dernière).
+et demande séparément les épisodes des 100 séries. Chaque réponse doit
+couvrir exactement cinq saisons de 100 épisodes, sans doublon. Le bilan
+agrège les 50 000 lignes et les octets, avec trois mesures de taille
+(première, médiane, dernière) pour rendre le résultat comparable.
 Côté films, elle compte les lignes si la réponse tient sous 1 Mio ; sinon
 elle s’arrête au premier octet au-delà de cette limite. La sortie ne
 contient que les tailles, les comptages et le statut, ni chemin, ni
