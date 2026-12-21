@@ -12,6 +12,8 @@ import { projectPrivateMixedCatalogue } from "../../apps/server/dist/application
 import { createArrPrivateTargetPolicy } from "../../apps/server/dist/network/arr-private-target.js";
 import { createLocalVerifiedArrChannel } from "../../apps/server/dist/network/local-verified-arr-channel.js";
 
+import { rehearseNativeCatalogueSdk } from "../../apps/server/test/native-private-catalogue-sdk.mjs";
+
 const { fixtures, authority, mode } = JSON.parse(readFileSync(0, "utf8"));
 assert.ok(mode === "full" || mode === "radarr-offline");
 const sources = fixtures.map(({ kind, baseUrl, address }, index) => ({
@@ -96,6 +98,11 @@ if (mode === "radarr-offline") {
       series.library.series[0].id,
     ),
     null,
+  );
+  console.log(
+    JSON.stringify(
+      await rehearseNativeCatalogueSdk(fixtures[1], radarr, options),
+    ),
   );
   console.log(
     JSON.stringify({

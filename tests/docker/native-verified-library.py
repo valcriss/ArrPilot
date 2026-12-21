@@ -44,7 +44,7 @@ def relay(stack, root, kind, native, paths, counts):
                 self.empty(404)
                 return
             counts[self.path] = counts.get(self.path, 0) + 1
-            if kind == "sonarr":
+            if kind == "sonarr" or self.path == "/api/v3/system/status":
                 try:
                     state, payload = native.bounded_response(self.path, timeout=10)
                 except (OSError, HTTPException):
@@ -153,7 +153,7 @@ def rehearsal(native_root):
                         raise ValueError("Invalid native series identities")
                 paths = {path, *(f"/api/v3/episode?seriesId={value}" for value in ids)}
             else:
-                paths = {"/api/v3/movie"}
+                paths = {"/api/v3/movie", "/api/v3/system/status"}
             with stage(kind + "-tls-relay"):
                 fixture, ca = relay(stack, root, kind, source, paths, counts)
             fixtures.append(fixture)
@@ -169,13 +169,13 @@ def rehearsal(native_root):
         with stage("verified-full"):
             run("full")
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
-        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 3:
+        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 2:
             raise ValueError("Unexpected verified native request counts")
         with stage("radarr-stop"):
             sources["radarr"].stop()
         with stage("verified-partial"):
             run("radarr-offline")
-        if counts.get("/api/v3/series") != 2 or counts.get("/api/v3/movie") != 4:
+        if counts.get("/api/v3/series") != 2 or counts.get("/api/v3/movie") != 6 or counts.get("/api/v3/system/status") != 2:
             raise ValueError("Unexpected partial native request counts")
 
 
