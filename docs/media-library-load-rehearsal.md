@@ -70,3 +70,18 @@ la fois. Elle impose 32 Mio au total, 64 Kio par objet, 10 000 lignes et
 la taille maximale d'une ligne sont publiés, après validation de la fin
 du flux. Aucun plafond Web/MCP n'est modifié. Ce test n'établit ni la
 mémoire maximale du serveur Radarr ni les performances du produit.
+
+### Recette mixte interne
+
+La recette synthétique `private-mixed-catalogue-load.test.ts` relie
+l'admission des sources, les lecteurs et la projection mixte. Les
+transports sont simulés : elle ne remplace pas un essai du produit
+déployé sur des sources natives.
+
+Elle vérifie une page interne de fin sur 10 000 films, sans changer
+le schéma de pagination Web/MCP. Une source inaccessible ou dont
+l'autorisation est révoquée ne fournit ni lignes ni comptage, et
+l'autre source conserve son résultat. La liste mixte ne fait pas de
+lecture d'épisodes implicite. La recette ouvre ensuite les 100 séries
+une par une et contrôle 50 000 épisodes, dont 10 000 aux états de
+fichier inconnus. Une autorisation retirée bloque les lectures suivantes.
