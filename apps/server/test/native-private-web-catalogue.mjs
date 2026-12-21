@@ -65,9 +65,25 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
           stdio: ["ignore", "pipe", "ignore"],
         },
       );
-      const [buffer] = await once(server.stdout, "data", {
-        signal: AbortSignal.timeout(8000),
-      });
+      const phase = approved ? "approved" : "setup";
+      const [buffer] = await Promise.race([
+        once(server.stdout, "data", {
+          signal: AbortSignal.timeout(8000),
+        }).catch((cause) => {
+          throw new Error("Packaged Web " + phase + " startup timed out", {
+            cause,
+          });
+        }),
+        once(server, "close").then(([status, signal]) => {
+          throw new Error(
+            "Packaged Web " +
+              phase +
+              " exited before readiness (" +
+              (signal ?? status) +
+              ")",
+          );
+        }),
+      ]);
       const origin = buffer.toString().trim();
       assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
       return origin;

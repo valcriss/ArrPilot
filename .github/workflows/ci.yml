@@ -158,9 +158,12 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec turbo run build --filter=@arrpilot/server...
-      - name: Install Chromium for the AMD64 native Web rehearsal
+      - name: Build the packaged Web assets and install Chromium on AMD64
         if: matrix.arch == 'amd64'
-        run: pnpm exec playwright install --with-deps chromium --only-shell
+        run: |
+          pnpm exec turbo run build --filter=@arrpilot/web...
+          test -s apps/web/dist/index.html
+          pnpm exec playwright install --with-deps chromium --only-shell
       - name: Verify native library reads over the isolated TLS channel
         timeout-minutes: 7
         env:
