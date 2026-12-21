@@ -647,6 +647,39 @@ export function createPrivateArrDraftInspection(
     });
   }
 
+  /** Verify both current approved bindings without opening a network connection.
+   * The existing database reader checks the active account and its access. */
+  async function checkMixedAgendaSubscriptionAccess(
+    actor: string,
+    pair: Readonly<{ sonarr: string; radarr: string }>,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (
+      contract !== "private-web" ||
+      pair.sonarr === pair.radarr ||
+      signal.aborted
+    )
+      return false;
+    const permission: Permission = {
+      signal,
+      stillSignedIn: async () => !signal.aborted,
+    };
+    const sonarr = await withDraft(
+      actor,
+      pair.sonarr,
+      permission,
+      async (_read, input) => (input.kind === "Sonarr" ? true : null),
+    );
+    if (sonarr.state !== "available" || signal.aborted) return false;
+    const radarr = await withDraft(
+      actor,
+      pair.radarr,
+      permission,
+      async (_read, input) => (input.kind === "Radarr" ? true : null),
+    );
+    return radarr.state === "available" && !signal.aborted;
+  }
+
   async function checkApproval(
     actor: string,
     draftId: string,
@@ -705,6 +738,7 @@ export function createPrivateArrDraftInspection(
     inspectMixedAgenda,
     exportMixedAgenda,
     collectMixedAgendaSubscription,
+    checkMixedAgendaSubscriptionAccess,
   });
 }
 
