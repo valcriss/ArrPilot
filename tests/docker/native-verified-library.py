@@ -160,8 +160,11 @@ def rehearsal(native_root):
             authority.append(ca)
 
         def run(mode):
+            script = Path(__file__).with_suffix(".mjs")
+            if mode == "web":
+                script = script.resolve().parents[2] / "apps/server/test/native-private-web-catalogue.mjs"
             subprocess.run(
-                ["node", str(Path(__file__).with_suffix(".mjs"))],
+                ["node", str(script)],
                 input=json.dumps({"mode": mode, "fixtures": fixtures, "authority": "".join(authority)}),
                 text=True, check=True, timeout=115,
             )
@@ -171,11 +174,19 @@ def rehearsal(native_root):
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
         if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 2:
             raise ValueError("Unexpected verified native request counts")
+        web_reads = 0
+        if os.environ.get("ARRPILOT_NATIVE_WEB_REHEARSAL") == "1":
+            with stage("verified-web"):
+                run("web")
+            web_reads = 4
+            if (counts.get("/api/v3/movie") != 5 + web_reads
+                    or counts.get("/api/v3/system/status") != 2 + web_reads):
+                raise ValueError("Unexpected verified native Web request counts")
         with stage("radarr-stop"):
             sources["radarr"].stop()
         with stage("verified-partial"):
             run("radarr-offline")
-        if counts.get("/api/v3/series") != 2 or counts.get("/api/v3/movie") != 6 or counts.get("/api/v3/system/status") != 2:
+        if counts.get("/api/v3/series") != 2 or counts.get("/api/v3/movie") != 6 + web_reads or counts.get("/api/v3/system/status") != 2 + web_reads:
             raise ValueError("Unexpected partial native request counts")
 
 

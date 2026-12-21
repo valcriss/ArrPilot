@@ -158,8 +158,13 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec turbo run build --filter=@arrpilot/server...
+      - name: Install Chromium for the AMD64 native Web rehearsal
+        if: matrix.arch == 'amd64'
+        run: pnpm exec playwright install --with-deps chromium --only-shell
       - name: Verify native library reads over the isolated TLS channel
-        timeout-minutes: 5
+        timeout-minutes: 7
+        env:
+          NATIVE_REHEARSAL_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           sudo -n unshare --net -- /bin/bash -euc '
@@ -169,11 +174,19 @@ jobs:
             run_uid="$1"
             run_gid="$2"
             node_path="$3"
-            shift 3
+            arch="$4"
+            browser_path="$5"
+            shift 5
+            case "$arch" in
+              amd64) web=1 ;;
+              arm64) web=0 ;;
+              *) exit 2 ;;
+            esac
             exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs \
-              env -i PATH="$node_path:/usr/bin:/bin" LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 "$@"
-          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" \
-            /usr/bin/python3 tests/docker/native-verified-library.py \
+              env -i PATH="$node_path:/usr/bin:/bin" LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+              PLAYWRIGHT_BROWSERS_PATH="$browser_path" ARRPILOT_NATIVE_WEB_REHEARSAL="$web" "$@"
+          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$NATIVE_REHEARSAL_ARCH" \
+            "$HOME/.cache/ms-playwright" /usr/bin/python3 tests/docker/native-verified-library.py \
             "$RUNNER_TEMP/arrpilot-native-transfer"
       - name: Verify offline delivery and private read on a fresh Docker Engine
         env:
