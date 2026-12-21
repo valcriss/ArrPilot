@@ -1334,7 +1334,6 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         inspectSonarrCalendar: calendar,
         inspectMixedAgenda: agenda,
         exportMixedAgenda: exportAgenda,
-        collectMixedAgendaSubscription: vi.fn(async () => null),
       }),
     });
     const drafts = "/api/v1/demo/instance-drafts";

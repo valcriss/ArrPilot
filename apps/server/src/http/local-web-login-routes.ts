@@ -330,6 +330,23 @@ type Login = Pick<
   "beginBrowser" | "completeBrowser" | "cancelBrowser"
 >;
 
+type PrivateDraftInspection = ReturnType<
+  typeof createPrivateArrDraftInspection
+>;
+type LocalPrivateDraftInspection = ((
+  ...args: Parameters<PrivateDraftInspection>
+) => ReturnType<PrivateDraftInspection>) &
+  Pick<
+    PrivateDraftInspection,
+    | "checkApproval"
+    | "exportMixedAgenda"
+    | "inspectMixedAgenda"
+    | "inspectRadarrPage"
+    | "inspectSonarrCalendar"
+    | "inspectSonarrEpisodes"
+    | "reviewObservations"
+  >;
+
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
 const status = "/api/v1/demo/session";
@@ -766,7 +783,7 @@ export function createLocalWebLoginRoutes(
     previewPrivateDestination?: ReturnType<
       typeof createApprovedPrivateArrDestinationPreview
     >;
-    inspectPrivateDraft?: ReturnType<typeof createPrivateArrDraftInspection>;
+    inspectPrivateDraft?: LocalPrivateDraftInspection;
     drafts?: Readonly<{
       list: (userId: string) => Promise<ArrDraftList | null>;
       rename?: (
