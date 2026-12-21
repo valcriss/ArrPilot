@@ -442,7 +442,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
             kind: "radarr",
             page: input.page,
             totalMatches: 10_000,
-            nextPage: input.page + 1,
+            nextPage: input.page === 500 ? null : input.page + 1,
             rows: Array.from({ length: 20 }, (_, i) => ({
               title: "Film paginé " + (20 * (input.page - 1) + i + 1),
               year: 2026,
@@ -474,6 +474,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
       radarrPage.getByText("Film paginé 21 (2026)", { exact: true }),
     ).toBeVisible();
     await expect(radarrPage.getByRole("listitem")).toHaveCount(20);
+    const targetPage = radarrPage.getByRole("spinbutton", {
+      name: "Numéro de page",
+    });
+    const direct = radarrPage.getByRole("button", { name: "Aller à la page" });
+    await expect(targetPage).toHaveAttribute("max", "500");
+    await targetPage.fill("501");
+    await direct.click();
+    expect(pageRequests).toHaveLength(2);
+    await targetPage.fill("500");
+    await direct.click();
+    await expect(radarrPage.getByText("Page 500 · 10000 films")).toBeVisible();
+    await expect(
+      radarrPage.getByRole("button", { name: "Page suivante" }),
+    ).toBeDisabled();
+    await radarrPage.getByRole("spinbutton", { name: "Année" }).fill("2026");
+    await radarrPage
+      .getByRole("combobox", { name: "Suivi" })
+      .selectOption("unmonitored");
+    await radarrPage
+      .getByRole("combobox", { name: "État du fichier" })
+      .selectOption("unknown");
+    await expect(targetPage).toBeDisabled();
     await radarrPage
       .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
       .fill("tmdb:123");
@@ -491,8 +513,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
     expect(pageRequests.map(({ page, title }) => [page, title])).toEqual([
       [1, undefined],
       [2, undefined],
+      [500, undefined],
       [1, "tmdb:123"],
     ]);
+    expect(pageRequests.at(-1)).toMatchObject({
+      year: 2026,
+      monitoring: "unmonitored",
+      fileState: "unknown",
+    });
     await radarrPage
       .getByText("Parcourir le catalogue Radarr", { exact: true })
       .click();

@@ -182,20 +182,30 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
     await section.getByRole("button", { name: "Page suivante" }).click();
     await check("Page 2 · 10000 films", 20);
     assert.notEqual(await rows.first().textContent(), first);
-    const last = await read(origin, list.csrf, 500);
-    assert.equal(last.status(), 200);
-    const body = await last.json();
-    assert.equal(body.totalMatches, 10_000);
-    assert.equal(body.page, 500);
-    assert.equal(body.nextPage, null);
-    assert.equal(body.rows.length, 20);
+    const target = section.getByRole("spinbutton", { name: "Numéro de page" });
+    await expect(target).toHaveAttribute("max", "500");
+    await target.fill("500");
+    await section.getByRole("button", { name: "Aller à la page" }).click();
+    await check("Page 500 · 10000 films", 20);
+    await expect(
+      section.getByRole("button", { name: "Page suivante" }),
+    ).toBeDisabled();
 
     await section
       .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
-      .fill("tmdb:2000012000");
+      .fill("tmdb:2000002002");
+    await section
+      .getByRole("combobox", { name: "Suivi" })
+      .selectOption("unmonitored");
+    await section
+      .getByRole("combobox", { name: "État du fichier" })
+      .selectOption("reported");
+    await expect(target).toBeDisabled();
     await expect(rows).toHaveCount(0);
     await search.click();
     await check("Page 1 · 1 films", 1);
+    await expect(rows.first()).toContainText("Film fictif 2");
+    await expect(target).toBeDisabled();
     assert.ok(!(await page.content()).includes(radarr.key));
 
     await context.clearCookies();

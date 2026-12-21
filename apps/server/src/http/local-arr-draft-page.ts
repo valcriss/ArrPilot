@@ -4125,6 +4125,40 @@ function makePrivateRadarrPagePanel(row, item, group) {
   filter.type = "search";
   filter.maxLength = 100;
   field.append(label("Titre ou identifiant TMDB ", "Title or TMDB ID "), filter);
+  function numberField(fr, en, max) {
+    const field = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.max = String(max);
+    input.step = "1";
+    field.append(label(fr, en) + " ", input);
+    return { field, input };
+  }
+  function selectField(fr, en, options) {
+    const field = document.createElement("label");
+    const input = document.createElement("select");
+    for (const [value, frText, enText] of options) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label(frText, enText);
+      input.append(option);
+    }
+    field.append(label(fr, en) + " ", input);
+    return { field, input };
+  }
+  const year = numberField("Année", "Year", 9999);
+  const monitoring = selectField("Suivi", "Monitoring", [
+    ["", "Tous les films", "All movies"],
+    ["monitored", "Suivis", "Monitored"],
+    ["unmonitored", "Non suivis", "Unmonitored"],
+  ]);
+  const file = selectField("État du fichier", "File status", [
+    ["", "Tous les états", "All states"],
+    ["reported", "Fichier signalé", "File reported"],
+    ["none", "Aucun fichier signalé", "No file reported"],
+    ["unknown", "État inconnu", "Unknown status"],
+  ]);
   const search = document.createElement("button");
   search.type = "submit";
   search.textContent = label("Rechercher", "Search");
@@ -4137,6 +4171,13 @@ function makePrivateRadarrPagePanel(row, item, group) {
   const next = document.createElement("button");
   next.type = "button";
   next.textContent = label("Page suivante", "Next page");
+  const jumpForm = document.createElement("form");
+  const target = numberField("Numéro de page", "Page number", 1);
+  target.input.required = true;
+  const jump = document.createElement("button");
+  jump.type = "submit";
+  jump.textContent = label("Aller à la page", "Go to page");
+  let pages = 0;
   let active;
   let expiration;
   let page = 1;
@@ -4147,13 +4188,17 @@ function makePrivateRadarrPagePanel(row, item, group) {
     clearTimeout(expiration);
     list.replaceChildren();
     previous.disabled = next.disabled = true;
+    target.input.disabled = jump.disabled = true;
+    target.input.value = "";
+    target.input.max = "1";
+    pages = 0;
     search.disabled = false;
     page = 1;
     nextPage = null;
     status.textContent = "";
   }
   async function load(requestedPage) {
-    if (!csrf || !row.isConnected || group?.blocked() || !panel.open) return;
+    if (!csrf || !row.isConnected || group?.blocked() || !panel.open || !form.checkValidity()) return;
     reset();
     const controller = new AbortController();
     active = controller;
@@ -4169,7 +4214,14 @@ function makePrivateRadarrPagePanel(row, item, group) {
       const response = await fetch("${privateWebRadarrPagePath}", {
         method: "POST", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify({source: item.id, page: requestedPage, ...(title ? {title} : {})}),
+        body: JSON.stringify({
+          source: item.id,
+          page: requestedPage,
+          ...(title ? {title} : {}),
+          ...(year.input.value ? {year: year.input.valueAsNumber} : {}),
+          ...(monitoring.input.value ? {monitoring: monitoring.input.value} : {}),
+          ...(file.input.value ? {fileState: file.input.value} : {}),
+        }),
       });
       if (!current()) return;
       if (response.status === 401 || response.status === 403) {
@@ -4183,6 +4235,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
       if (!current()) return;
       if (data.state !== "observed" || data.kind !== "radarr" ||
           data.page !== requestedPage || !Number.isSafeInteger(data.totalMatches) ||
+          data.totalMatches < 0 ||
           !Array.isArray(data.rows) || data.rows.length > 20 ||
           (data.nextPage !== null && data.nextPage !== requestedPage + 1)) return unavailable();
       page = data.page;
@@ -4195,8 +4248,20 @@ function makePrivateRadarrPagePanel(row, item, group) {
         li.textContent = film.title + (film.year > 0 ? " (" + film.year + ")" : "");
         list.append(li);
       }
-      previous.disabled = page <= 1;
+      pages = Math.ceil(data.totalMatches / 20);
+      if (page > pages && pages > 0) {
+        status.textContent = label(
+          "Le catalogue a changé. Choisis une page entre 1 et ",
+          "The catalogue changed. Choose a page between 1 and ",
+        ) + pages + ".";
+      }
+      previous.disabled = page <= 1 || pages === 0;
       next.disabled = nextPage === null;
+      if (pages > 1 || page > pages && pages > 0) {
+        target.input.max = String(pages);
+        target.input.value = String(Math.min(page, pages));
+        target.input.disabled = jump.disabled = false;
+      }
       expiration = setTimeout(reset, 60_000);
     } catch {
       unavailable();
@@ -4209,11 +4274,22 @@ function makePrivateRadarrPagePanel(row, item, group) {
   }
   form.addEventListener("submit", (event) => { event.preventDefault(); void load(1); });
   filter.addEventListener("input", reset);
+  year.input.addEventListener("input", reset);
+  monitoring.input.addEventListener("change", reset);
+  file.input.addEventListener("change", reset);
+  jumpForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const requested = target.input.valueAsNumber;
+    if (Number.isSafeInteger(requested) && requested >= 1 && requested <= pages) void load(requested);
+  });
   panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
-  previous.addEventListener("click", () => { if (page > 1) void load(page - 1); });
+  previous.addEventListener("click", () => {
+    if (page > 1 && pages > 0) void load(Math.min(page - 1, pages));
+  });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
-  form.append(field, " ", search);
-  panel.append(summary, form, status, list, previous, " ", next);
+  form.append(field, " ", year.field, " ", monitoring.field, " ", file.field, " ", search);
+  jumpForm.append(target.field, " ", jump);
+  panel.append(summary, form, status, list, previous, " ", next, jumpForm);
   reset();
   return { panel, reset };
 }
