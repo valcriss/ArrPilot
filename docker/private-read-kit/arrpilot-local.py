@@ -642,8 +642,9 @@ def first_trial_transfer(path):
 
 
 def review_first_reads(args):
-    if args.sonarr is None and args.radarr is None:
-        raise Refused("Bilan : fournis au moins une synthèse Sonarr ou Radarr.")
+    before_reads = args.sonarr is None and args.radarr is None
+    if before_reads and args.transfer is None and args.installation is None:
+        raise Refused("Bilan : fournis une synthèse Sonarr/Radarr, de transfert ou d’installation.")
     report = {
         "schemaVersion": 1,
         "mode": "first-read-review",
@@ -653,7 +654,9 @@ def review_first_reads(args):
                     for kind, path in (("sonarr", args.sonarr), ("radarr", args.radarr))},
         "notChecked": ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
     }
-    if args.sonarr is None or args.radarr is None:
+    if before_reads:
+        report["stage"] = "before-source-reads"
+    elif args.sonarr is None or args.radarr is None:
         report["nextRead"] = "sonarr" if args.sonarr is None else "radarr"
     if args.installation is not None:
         report["installation"] = first_trial_installation(args.installation)

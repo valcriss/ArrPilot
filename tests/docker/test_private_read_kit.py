@@ -145,11 +145,19 @@ class PrivateReadKit(unittest.TestCase):
             "platform": "linux/arm64", "next": "destination-occupied",
         })
         self.assertNotIn(REVISION.encode(), transferred.stdout)
+        before_reads = dict(report, stage="before-source-reads", sources={
+            "sonarr": {"state": "not-supplied"}, "radarr": {"state": "not-supplied"},
+        })
+        only_transfer = run_review("--transfer", transfer.name)
+        self.assertEqual(only_transfer.returncode, 0, only_transfer.stderr)
+        self.assertEqual(json.loads(only_transfer.stdout), dict(before_reads,
+            transfer={"platform": "linux/arm64", "next": "destination-occupied"}))
+        self.assertNotIn(REVISION.encode(), only_transfer.stdout)
         for bad in (dict(transfer_receipt, destination="private"),
                     dict(transfer_receipt, next=None), dict(transfer_receipt, platform="Linux"),
                     dict(transfer_receipt, revision="private")):
             transfer.write_text(json.dumps(bad))
-            refused_transfer = review("--transfer", transfer.name)
+            refused_transfer = run_review("--transfer", transfer.name)
             self.assertEqual(refused_transfer.returncode, 2)
             self.assertEqual(refused_transfer.stdout, b"")
             self.assertNotIn(b"private-transfer", refused_transfer.stderr)
@@ -168,9 +176,27 @@ class PrivateReadKit(unittest.TestCase):
             "architecture": "amd64", "volume": "recognized", "container": "running",
             "next": "use-active-session",
         }))
+        for volume, container, next_step in (
+            ("missing", "not-running", "initialize-new-trial"),
+            ("recognized", "not-running", "resume-existing-trial"),
+            ("recognized", "running", "use-active-session"),
+        ):
+            with self.subTest(stage=next_step):
+                installation.write_text(json.dumps(dict(
+                    status, volume=volume, container=container, next=next_step,
+                )))
+                result = run_review("--installation", installation.name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), dict(before_reads, installation={
+                    "architecture": "amd64", "volume": volume,
+                    "container": container, "next": next_step,
+                }))
         hidden = self.work / "private-hidden.json"
         receipt = {"schemaVersion": 1, "mode": "hidden-source-check", "state": "not-visible"}
         hidden.write_text(json.dumps(receipt))
+        only_hidden = run_review("--hidden-source", hidden.name)
+        self.assertEqual(only_hidden.returncode, 2)
+        self.assertEqual(only_hidden.stdout, b"")
         with_hidden = review("--hidden-source", hidden.name)
         self.assertEqual(with_hidden.returncode, 0, with_hidden.stderr)
         self.assertEqual(json.loads(with_hidden.stdout), dict(
@@ -194,7 +220,7 @@ class PrivateReadKit(unittest.TestCase):
             dict(status, next=[]), dict(status, volume=[]),
         ):
             installation.write_text(json.dumps(invalid_status))
-            invalid = review("--installation", installation.name)
+            invalid = run_review("--installation", installation.name)
             self.assertEqual(invalid.returncode, 2)
             self.assertEqual(invalid.stdout, b"")
             self.assertNotIn(b"never-show-this", invalid.stderr)
