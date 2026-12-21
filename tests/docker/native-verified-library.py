@@ -118,28 +118,42 @@ def relay(stack, root, kind, native, paths, counts):
     }, ca.decode("ascii")
 
 
+@contextlib.contextmanager
+def stage(label):
+    """Report only the fixture phase, never commands, paths or credentials."""
+    try:
+        yield
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        print(f"Native library phase {label}: {type(error).__name__}.", file=sys.stderr)
+        raise
+
+
 def rehearsal(native_root):
-    FIXTURE.require_isolated()
+    with stage("namespace"):
+        FIXTURE.require_isolated()
     with contextlib.ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="arrpilot-verified-native-")))
         sources, fixtures, authority, counts = {}, [], [], {}
         for kind, (name, *_rest) in FIXTURE.KINDS.items():
             data = root / (kind + "-data")
             data.mkdir(mode=0o700)
-            source = FIXTURE.NativeSource(kind, native_root / name / name / name,
-                                          secrets.token_urlsafe(24), data, "v1-load")
+            with stage(kind + "-bootstrap"):
+                source = FIXTURE.NativeSource(kind, native_root / name / name / name,
+                                              secrets.token_urlsafe(24), data, "v1-load")
             sources[kind] = source
             stack.callback(source.finish)
             if kind == "sonarr":
                 path = "/api/v3/series"
-                body = source.bounded_response(path, timeout=10)[1]
-                ids = {row["id"] for row in json.loads(body)}
-                if len(ids) != 100 or any(type(value) is not int or value < 1 for value in ids):
-                    raise ValueError("Invalid native series identities")
+                with stage("sonarr-discover-series"):
+                    body = source.bounded_response(path, timeout=10)[1]
+                    ids = {row["id"] for row in json.loads(body)}
+                    if len(ids) != 100 or any(type(value) is not int or value < 1 for value in ids):
+                        raise ValueError("Invalid native series identities")
                 paths = {path, *(f"/api/v3/episode?seriesId={value}" for value in ids)}
             else:
                 paths = {"/api/v3/movie"}
-            fixture, ca = relay(stack, root, kind, source, paths, counts)
+            with stage(kind + "-tls-relay"):
+                fixture, ca = relay(stack, root, kind, source, paths, counts)
             fixtures.append(fixture)
             authority.append(ca)
 
@@ -150,12 +164,15 @@ def rehearsal(native_root):
                 text=True, check=True, timeout=115,
             )
 
-        run("full")
+        with stage("verified-full"):
+            run("full")
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
         if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 3:
             raise ValueError("Unexpected verified native request counts")
-        sources["radarr"].stop()
-        run("radarr-offline")
+        with stage("radarr-stop"):
+            sources["radarr"].stop()
+        with stage("verified-partial"):
+            run("radarr-offline")
         if counts.get("/api/v3/series") != 2 or counts.get("/api/v3/movie") != 4:
             raise ValueError("Unexpected partial native request counts")
 
@@ -163,6 +180,7 @@ def rehearsal(native_root):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        rehearsal(Path(sys.argv[1]).resolve(strict=True))
+        with stage("rehearsal"):
+            rehearsal(Path(sys.argv[1]).resolve(strict=True))
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         sys.exit("Verified native-library rehearsal failed.")
