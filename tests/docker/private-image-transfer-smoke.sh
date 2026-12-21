@@ -287,6 +287,28 @@ node -e '
     assert.deepEqual(Object.keys(result).sort(), ["next", "platform", "revision", "status"]);
   }
 ' "$scratch/next-receive.json" "$scratch/next-resume.json" "$scratch/next-blocked.json"
+# The extracted kit can prepare an anonymized report before any source
+# or account exists. Reuse real receiver receipts, including a refusal.
+python3 "$scratch/received-kit/arrpilot-local.py" review-first-reads \
+  --installation "$scratch/initial-status.json" \
+  --transfer "$scratch/next-blocked.json" > "$scratch/early-review.json"
+node --input-type=module - "$scratch/early-review.json" "${platform#linux/}" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const review = JSON.parse(readFileSync(process.argv[2], "utf8"));
+assert.deepEqual(review, {
+  schemaVersion: 1, mode: "first-read-review", evidence: "supplied-summaries-only",
+  stage: "before-source-reads",
+  sources: {sonarr: {state: "not-supplied"}, radarr: {state: "not-supplied"}},
+  installation: {architecture: process.argv[3], volume: "missing",
+    container: "not-running", next: "initialize-new-trial"},
+  transfer: {platform: "linux/" + process.argv[3], next: "destination-occupied"},
+  notChecked: ["same-installation", "web", "denied-source", "docker-desktop", "external-clients"],
+});
+console.log("The extracted kit produced a safe before-read report from receiver status and refused transfer without starting Docker resources.");
+JS
+test -z "$(docker container ls --all --quiet)"
+test -z "$(docker volume ls --quiet)"
 test ! -e "$scratch/uncreated-kit"
 test ! -e "$scratch/validated-config/.env"
 if node "$tool" resume-private-kit "$bundle" "$sha" "$kit_sha" "$scratch/received-kit" >/dev/null 2>&1; then

@@ -589,6 +589,14 @@ l’architecture, l’état du projet et l’étape proposée sont repris. Le
 bilan n’ouvre ni Docker ni les sources et ne prouve pas que les fichiers
 viennent du même essai.
 
+Si l’essai s’arrête avant toute lecture Sonarr ou Radarr, tu peux aussi
+lancer `review-first-reads --installation installation.json` (ou
+`review-first-reads --transfer transfert.json`) sans fournir de catalogue.
+Tu peux joindre les deux diagnostics. Le bilan indique
+`stage: before-source-reads` et marque les deux sources `not-supplied`.
+Il conserve les étapes indiquées par les diagnostics, sans confirmer
+qu’ils viennent de la même installation. Il ne lance aucune action.
+
 Ajoute `--hidden-source source-masquee.json` pour joindre ce résultat au
 bilan. Ne partage ni le terminal ni les liens : le bilan indique
 `hiddenSource.state: not-visible` et garde la cause non confirmée.
@@ -838,7 +846,11 @@ the two first-page catalogue commands (`--summary --expect-kind sonarr`
 and `--summary --expect-kind radarr`) and leave consent links on stderr.
 Run `python3 arrpilot-local.py review-first-reads --sonarr sonarr.json
 --radarr radarr.json` to combine both summaries offline. It cannot confirm
-the same installation or Web access. For the controlled negative check
+the same installation or Web access. Before either catalogue read, use
+`review-first-reads --installation installation.json` or
+`review-first-reads --transfer transfert.json` with the corresponding
+status or preflight summary. Neither source is counted as read.
+For the controlled negative check
 (ask for one source, grant only the other), use `--check-hidden-source`
 without catalogue result options and save stdout to `hidden.json`.
 Exit status remains 2. Optionally add `--hidden-source hidden.json`
