@@ -4164,7 +4164,24 @@ function makePrivateRadarrPagePanel(row, item, group) {
   search.textContent = label("Rechercher", "Search");
   const status = document.createElement("p");
   status.setAttribute("role", "status");
+  const fileSummary = document.createElement("p");
+  fileSummary.setAttribute("role", "status");
   const list = document.createElement("ul");
+  function fileLabel(state) {
+    if (state === "reported") return label("Fichier signalé par Radarr", "File reported by Radarr");
+    if (state === "none") return label("Aucun fichier signalé par Radarr", "No file reported by Radarr");
+    return label("État du fichier inconnu", "Unknown file status");
+  }
+  function showFileSummary(counts, total) {
+    if (!counts || total === 0) return;
+    const values = [counts.reported, counts.none, counts.unknown];
+    if (values.some((count) => !Number.isSafeInteger(count) || count < 0 || count > total) ||
+        values.reduce((sum, count) => sum + count, 0) !== total) return;
+    fileSummary.textContent =
+      label("Fichiers pour l’ensemble des résultats : signalés ", "Files across all results: reported ") +
+      values[0] + label(" · non signalés ", " · not reported ") +
+      values[1] + label(" · état inconnu ", " · unknown ") + values[2];
+  }
   const previous = document.createElement("button");
   previous.type = "button";
   previous.textContent = label("Page précédente", "Previous page");
@@ -4187,6 +4204,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
     active = undefined;
     clearTimeout(expiration);
     list.replaceChildren();
+    fileSummary.textContent = "";
     previous.disabled = next.disabled = true;
     target.input.disabled = jump.disabled = true;
     target.input.value = "";
@@ -4243,9 +4261,14 @@ function makePrivateRadarrPagePanel(row, item, group) {
       status.textContent = data.totalMatches === 0
         ? label("Aucun film ne correspond.", "No matching films.")
         : label("Page ", "Page ") + page + " · " + data.totalMatches + label(" films", " films");
+      showFileSummary(data.fileCounts, data.totalMatches);
       for (const film of data.rows) {
         const li = document.createElement("li");
-        li.textContent = film.title + (film.year > 0 ? " (" + film.year + ")" : "");
+        const title = document.createElement("span");
+        const fileStatus = document.createElement("small");
+        title.textContent = film.title + (film.year > 0 ? " (" + film.year + ")" : "");
+        fileStatus.textContent = fileLabel(film.files);
+        li.append(title, " · ", fileStatus);
         list.append(li);
       }
       pages = Math.ceil(data.totalMatches / 20);
@@ -4289,7 +4312,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
   form.append(field, " ", year.field, " ", monitoring.field, " ", file.field, " ", search);
   jumpForm.append(target.field, " ", jump);
-  panel.append(summary, form, status, list, previous, " ", next, jumpForm);
+  panel.append(summary, form, status, fileSummary, list, previous, " ", next, jumpForm);
   reset();
   return { panel, reset };
 }

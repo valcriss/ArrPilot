@@ -442,12 +442,13 @@ test("the private setup saves disabled drafts after two factors and never reveal
             kind: "radarr",
             page: input.page,
             totalMatches: 10_000,
+            fileCounts: { reported: 800, none: 8_000, unknown: 1_200 },
             nextPage: input.page === 500 ? null : input.page + 1,
             rows: Array.from({ length: 20 }, (_, i) => ({
               title: "Film paginé " + (20 * (input.page - 1) + i + 1),
               year: 2026,
               monitored: true,
-              files: "reported",
+              files: ["reported", "none", "unknown"][i % 3],
             })),
           },
         });
@@ -469,6 +470,23 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       radarrPage.getByText("Film paginé 1 (2026)", { exact: true }),
     ).toBeVisible();
+    const fileSummary = radarrPage.getByText(
+      "Fichiers pour l’ensemble des résultats : signalés 800 · non signalés 8000 · état inconnu 1200",
+      { exact: true },
+    );
+    await expect(fileSummary).toBeVisible();
+    for (const [index, status] of [
+      [0, "Fichier signalé par Radarr"],
+      [1, "Aucun fichier signalé par Radarr"],
+      [2, "État du fichier inconnu"],
+    ]) {
+      await expect(
+        radarrPage
+          .getByRole("listitem")
+          .nth(index)
+          .getByText(status, { exact: true }),
+      ).toBeVisible();
+    }
     await radarrPage.getByRole("button", { name: "Page suivante" }).click();
     await expect(
       radarrPage.getByText("Film paginé 21 (2026)", { exact: true }),
@@ -496,6 +514,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByRole("combobox", { name: "État du fichier" })
       .selectOption("unknown");
     await expect(targetPage).toBeDisabled();
+    await expect(fileSummary).toHaveCount(0);
     await radarrPage
       .getByRole("searchbox", { name: "Titre ou identifiant TMDB" })
       .fill("tmdb:123");

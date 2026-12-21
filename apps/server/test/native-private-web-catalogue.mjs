@@ -188,6 +188,11 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
     await section.getByRole("button", { name: "Aller à la page" }).click();
     await check("Page 500 · 10000 films", 20);
     await expect(
+      rows
+        .first()
+        .getByText("Aucun fichier signalé par Radarr", { exact: true }),
+    ).toBeVisible();
+    await expect(
       section.getByRole("button", { name: "Page suivante" }),
     ).toBeDisabled();
 
@@ -205,11 +210,20 @@ export async function rehearseNativeWebCatalogue(radarr, authority) {
     await search.click();
     await check("Page 1 · 1 films", 1);
     await expect(rows.first()).toContainText("Film fictif 2");
+    await expect(
+      rows.first().getByText("Fichier signalé par Radarr", { exact: true }),
+    ).toBeVisible();
+    const fileSummary = section.getByText(
+      "Fichiers pour l’ensemble des résultats : signalés 1 · non signalés 0 · état inconnu 0",
+      { exact: true },
+    );
+    await expect(fileSummary).toBeVisible();
     await expect(target).toBeDisabled();
     assert.ok(!(await page.content()).includes(radarr.key));
 
     await context.clearCookies();
     await search.click();
+    await expect(fileSummary).toHaveCount(0);
     await expect(rows).toHaveCount(0);
     await expect(
       section.getByText("Accès à vérifier de nouveau.", { exact: true }),
