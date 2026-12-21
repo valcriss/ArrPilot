@@ -394,17 +394,35 @@ def probe_native_library(root):
             raise ValueError("Unexpected native series identities.")
         result["seriesBytes"] = len(series_raw)
         sample = []
-        for series_id in (ids[0], ids[len(ids) // 2], ids[-1]):
+        sample_ids = {ids[0], ids[len(ids) // 2], ids[-1]}
+        episode_reads = episode_rows = episode_bytes = episode_largest = 0
+        cutoff = time.monotonic() + 80
+        for series_id in ids:
+            if time.monotonic() >= cutoff:
+                raise TimeoutError("Native episode rehearsal exceeded its deadline.")
             status, body = sources["sonarr"].bounded_response(
                 "/api/v3/episode?seriesId=" + str(series_id), timeout=15)
             if status != "observed":
-                raise ValueError("A sampled native series could not be observed.")
+                raise ValueError("A native series could not be observed.")
             episodes = json.loads(body)
             if (not isinstance(episodes, list) or len(episodes) != 500
                     or any(row.get("seriesId") != series_id for row in episodes)):
-                raise ValueError("Native episode sample differs from the seed.")
-            sample.append({"rows": len(episodes), "bytes": len(body)})
+                raise ValueError("Native episode list differs from the seed.")
+            pairs = {(row.get("seasonNumber"), row.get("episodeNumber")) for row in episodes}
+            if pairs != {(season, number) for season in range(1, 6)
+                         for number in range(1, 101)}:
+                raise ValueError("Native episode identities differ from the seed.")
+            episode_reads += 1
+            episode_rows += len(episodes)
+            episode_bytes += len(body)
+            episode_largest = max(episode_largest, len(body))
+            if series_id in sample_ids:
+                sample.append({"rows": len(episodes), "bytes": len(body)})
+        if time.monotonic() >= cutoff:
+            raise TimeoutError("Native episode rehearsal exceeded its deadline.")
         result["episodeSamples"] = sample
+        result["episodeReads"] = {"requests": episode_reads, "rows": episode_rows,
+                                  "bytes": episode_bytes, "maxResponseBytes": episode_largest}
         status, films = sources["radarr"].bounded_response("/api/v3/movie", timeout=15)
         if status == "unavailable":
             raise ValueError("The native film source did not return JSON.")

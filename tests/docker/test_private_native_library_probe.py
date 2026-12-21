@@ -11,7 +11,7 @@ SPEC.loader.exec_module(PROBE)
 
 
 class PrivateNativeLibraryProbe(unittest.TestCase):
-    def probe(self, movie_state, bad_episode=False, stream_rows=10_000):
+    def probe(self, movie_state, bad_episode=False, stream_rows=10_000, wrong_pair=False):
         calls = []
         closed = []
 
@@ -36,7 +36,11 @@ class PrivateNativeLibraryProbe(unittest.TestCase):
                 if path == "/api/v3/series":
                     return "observed", json.dumps([{"id": i} for i in range(100, 0, -1)]).encode()
                 series_id = int(path.split("=")[-1]) + int(bad_episode)
-                return "observed", json.dumps([{"seriesId": series_id}] * 500).encode()
+                rows = [{"seriesId": series_id, "seasonNumber": i // 100 + 1,
+                         "episodeNumber": i % 100 + 1} for i in range(500)]
+                if wrong_pair and series_id == 100:
+                    rows[-1] = rows[0]
+                return "observed", json.dumps(rows).encode()
 
         with patch.object(PROBE, "require_isolated") as guard, patch.object(
             PROBE, "NativeSource", FakeSource
@@ -48,7 +52,7 @@ class PrivateNativeLibraryProbe(unittest.TestCase):
                 self.assertEqual(closed, ["radarr", "sonarr"])
         return result, calls
 
-    def test_samples_three_series_and_never_uses_an_unbounded_film_body(self):
+    def test_reads_all_series_and_never_uses_an_unbounded_film_body(self):
         for state in ("over-byte-limit", "observed"):
             result, calls = self.probe(state)
             self.assertEqual(result["filmSourceRead"], state)
@@ -58,11 +62,13 @@ class PrivateNativeLibraryProbe(unittest.TestCase):
             self.assertEqual(("filmResponseBytes" in result), state == "observed")
             self.assertEqual(calls, [
                 ("sonarr", "/api/v3/series", 15),
-                ("sonarr", "/api/v3/episode?seriesId=1", 15),
-                ("sonarr", "/api/v3/episode?seriesId=51", 15),
-                ("sonarr", "/api/v3/episode?seriesId=100", 15),
+                *(("sonarr", "/api/v3/episode?seriesId=" + str(i), 15)
+                  for i in range(1, 101)),
                 ("radarr", "/api/v3/movie", 15),
             ])
+            episode_reads = result["episodeReads"]
+            self.assertEqual((episode_reads["requests"], episode_reads["rows"]), (100, 50_000))
+            self.assertGreater(episode_reads["bytes"], episode_reads["maxResponseBytes"])
             self.assertEqual(("filmStream" in result), state == "over-byte-limit")
             self.assertNotIn("seriesId", json.dumps(result))
 
@@ -74,3 +80,7 @@ class PrivateNativeLibraryProbe(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self.probe("over-byte-limit", stream_rows=9_999)
+
+
+        with self.assertRaises(ValueError):
+            self.probe("over-byte-limit", wrong_pair=True)
