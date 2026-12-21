@@ -1,0 +1,162 @@
+/** Invoked by the loopback-only native rehearsal; issuer is a test double. */
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createHash, randomBytes } from "node:crypto";
+import { URL } from "node:url";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
+import { createLocalMcpPrivateCatalogueEndpoint } from "../dist/http/local-mcp-private-catalogue-endpoint.js";
+import { startLocalMcpPrivateCatalogueListener } from "../dist/http/local-mcp-private-catalogue-listener.js";
+
+export async function rehearseNativeCatalogueSdk(
+  fixture,
+  radarr,
+  { admit, connect },
+) {
+  const accountId = "fixture-admin";
+  const clientId = "arrpilot-native-sdk";
+  const consentId = "fixture-consent";
+  const revision = "native-fixture-revision";
+  const token = randomBytes(32).toString("base64url");
+  const source = radarr.instanceId;
+  const digest = createHash("sha256").update(fixture.key).digest();
+  const approval = {
+    admit,
+    find(id) {
+      return id === source
+        ? {
+            draftId: source,
+            baseUrl: radarr.storedBaseUrl,
+            address: radarr.addresses[0],
+            keySha256: digest.toString("hex"),
+          }
+        : null;
+    },
+  };
+  const bindingMatches = (owner, id, url, candidate) =>
+    owner === accountId &&
+    id === source &&
+    url === radarr.storedBaseUrl &&
+    digest.equals(candidate);
+  const store = {
+    async readPrivateArrDraftBinding(owner, id, url, candidate) {
+      return bindingMatches(owner, id, url, candidate)
+        ? { id, kind: "radarr", baseUrl: url, revision }
+        : null;
+    },
+    async readApprovedArrDraftKey(
+      owner,
+      id,
+      url,
+      candidate,
+      open,
+      observedRevision,
+    ) {
+      assert.equal(typeof open, "function");
+      return bindingMatches(owner, id, url, candidate) &&
+        observedRevision === revision
+        ? Buffer.from(fixture.key)
+        : null;
+    },
+  };
+  let auth;
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    { approval, store, connect, openEnvelope: () => null },
+    [source],
+    async ({ token: presented }) => (presented === token ? auth : null),
+    true,
+  );
+  const client = new Client({ name: clientId, version: "1.0.0" });
+  let listener;
+  try {
+    listener = await startLocalMcpPrivateCatalogueListener((resourceOrigin) => {
+      auth = {
+        token,
+        clientId,
+        resource: new URL("/mcp", resourceOrigin),
+        scopes: ["library:read"],
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+        extra: { accountId, consentId },
+      };
+      return createLocalMcpPrivateCatalogueEndpoint({
+        resourceOrigin,
+        issuer: resourceOrigin,
+        verifier: {
+          async verifyAccessToken(presented) {
+            if (presented !== token)
+              throw new OAuthError(
+                OAuthErrorCode.InvalidToken,
+                "Invalid fixture token",
+              );
+            return auth;
+          },
+        },
+        readPage: catalogue.readPage,
+      });
+    });
+    await client.connect(
+      new StreamableHTTPClientTransport(auth.resource, {
+        authProvider: { token: async () => token },
+      }),
+    );
+    const call = (extra) =>
+      client.callTool({
+        name: "read_local_arr_catalogue_page",
+        arguments: { source, extendedRadarr: true, page: 500, ...extra },
+      });
+    const checkDenied = async () => {
+      const result = await call();
+      assert.equal(result.isError, true);
+      assert.ok(
+        !result.structuredContent,
+        "Denied SDK read returned structured data",
+      );
+    };
+    await checkDenied();
+    assert.equal(
+      await catalogue.consent.activate({
+        id: consentId,
+        accountId,
+        clientId,
+        sources: [source],
+        stillSignedIn: async () => true,
+      }),
+      true,
+    );
+    const page = (await call()).structuredContent;
+    assert.equal(page?.kind, "radarr");
+    assert.equal(page.totalMatches, 10_000);
+    assert.equal(page.page, 500);
+    assert.equal(page.nextPage, null);
+    assert.equal(page.rows.length, 20);
+    const filtered = (await call({ title: "tmdb:2000012000", page: 1 }))
+      .structuredContent;
+    assert.equal(filtered?.totalMatches, 1);
+    assert.equal(filtered.rows.length, 1);
+    assert.equal(filtered.nextPage, null);
+    assert.equal(
+      catalogue.consent.revokeSource(accountId, consentId, source),
+      true,
+    );
+    await checkDenied();
+    return {
+      sdkRadarr: "verified",
+      total: page.totalMatches,
+      page: page.page,
+      rows: page.rows.length,
+      filtered: filtered.totalMatches,
+      revoked: "denied",
+    };
+  } finally {
+    catalogue.consent.close();
+    try {
+      await client.close();
+    } finally {
+      await listener?.close();
+    }
+  }
+}

@@ -113,3 +113,11 @@ stored source revision are checked again before returning the page. Unavailable
 or rejected reads are not empty results. The Web view, Sonarr, and the mixed
 catalogue and agenda keep their previous limits and do not use this option.
 No operation is added to the source other than its existing read-only GETs.
+
+The Linux native rehearsal additionally drives the actual loopback MCP endpoint
+with the official SDK and the same pinned Radarr source over verified TLS. A
+fixture token verifier isolates consent and read behavior; this check does not
+replace the separate OAuth issuance/PKCE tests. It checks refusal before
+consent and after removal, page 500 of the 10,000 films with 20 returned rows,
+and an exact TMDB filter returning one row. The relay checks exact GET counts
+so denied SDK calls cannot fall back to an upstream read.
