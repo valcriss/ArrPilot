@@ -21,7 +21,7 @@ FIXTURE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(FIXTURE)
 
 
-def relay(stack, root, kind, native, paths, counts):
+def relay(stack, root, kind, native, paths, counts, web_pause):
     identity = f"{kind}-load.fixture.invalid"
     tls, ca = FIXTURE.certificates(root / kind, identity)
 
@@ -44,6 +44,10 @@ def relay(stack, root, kind, native, paths, counts):
                 self.empty(404)
                 return
             counts[self.path] = counts.get(self.path, 0) + 1
+            if kind == "radarr" and web_pause.is_file():
+                counts["web-radarr-paused"] = counts.get("web-radarr-paused", 0) + 1
+                self.empty(503)
+                return
             if kind == "sonarr" or self.path == "/api/v3/system/status":
                 try:
                     state, payload = native.bounded_response(self.path, timeout=10)
@@ -134,6 +138,7 @@ def rehearsal(native_root):
     with contextlib.ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="arrpilot-verified-native-")))
         sources, fixtures, authority, counts = {}, [], [], {}
+        web_pause = root / "radarr-paused"
         for kind, (name, *_rest) in FIXTURE.KINDS.items():
             # The seeder checks this exact disposable-directory prefix.
             data = Path(stack.enter_context(tempfile.TemporaryDirectory(
@@ -155,7 +160,7 @@ def rehearsal(native_root):
             else:
                 paths = {"/api/v3/movie", "/api/v3/system/status"}
             with stage(kind + "-tls-relay"):
-                fixture, ca = relay(stack, root, kind, source, paths, counts)
+                fixture, ca = relay(stack, root, kind, source, paths, counts, web_pause)
             fixtures.append(fixture)
             authority.append(ca)
 
@@ -163,9 +168,12 @@ def rehearsal(native_root):
             script = Path(__file__).with_suffix(".mjs")
             if mode == "web":
                 script = script.resolve().parents[2] / "apps/server/test/native-private-web-catalogue.mjs"
+            inputs = {"mode": mode, "fixtures": fixtures, "authority": "".join(authority)}
+            if mode == "web":
+                inputs["radarrPauseFile"] = str(web_pause)
             subprocess.run(
                 ["node", str(script)],
-                input=json.dumps({"mode": mode, "fixtures": fixtures, "authority": "".join(authority)}),
+                input=json.dumps(inputs),
                 text=True, check=True, timeout=115,
             )
 
@@ -174,14 +182,16 @@ def rehearsal(native_root):
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
         if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 2:
             raise ValueError("Unexpected verified native request counts")
-        web_radarr_reads = web_sonarr_reads = 0
+        web_radarr_reads = web_sonarr_reads = web_radarr_paused = 0
         if os.environ.get("ARRPILOT_NATIVE_WEB_REHEARSAL") == "1":
             with stage("verified-web"):
                 run("web")
-            web_radarr_reads, web_sonarr_reads = 4, 1
+            web_radarr_reads, web_sonarr_reads, web_radarr_paused = 5, 1, 1
+            if web_pause.exists() or counts.get("web-radarr-paused") != web_radarr_paused:
+                raise ValueError("Unexpected disposable Radarr outage count")
             if (counts.get("/api/v3/movie") != 5 + web_radarr_reads
                     or counts.get("/api/v3/series") != 1 + web_sonarr_reads
-                    or counts.get("/api/v3/system/status") != 2 + web_radarr_reads + web_sonarr_reads):
+                    or counts.get("/api/v3/system/status") != 2 + web_radarr_reads + web_sonarr_reads + web_radarr_paused):
                 raise ValueError("Unexpected verified native Web request counts")
         with stage("radarr-stop"):
             sources["radarr"].stop()
@@ -189,7 +199,7 @@ def rehearsal(native_root):
             run("radarr-offline")
         if (counts.get("/api/v3/series") != 2 + web_sonarr_reads
                 or counts.get("/api/v3/movie") != 6 + web_radarr_reads
-                or counts.get("/api/v3/system/status") != 2 + web_radarr_reads + web_sonarr_reads):
+                or counts.get("/api/v3/system/status") != 2 + web_radarr_reads + web_sonarr_reads + web_radarr_paused):
             raise ValueError("Unexpected partial native request counts")
 
 
