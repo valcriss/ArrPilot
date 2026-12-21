@@ -1,0 +1,188 @@
+"""Disposable native-library rehearsal through the verified ArrPilot reader."""
+import contextlib
+import hmac
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+SPEC = importlib.util.spec_from_file_location(
+    "private_https_sources", Path(__file__).with_name("private-https-sources.py"),
+)
+FIXTURE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(FIXTURE)
+
+
+def relay(stack, root, kind, native, paths, counts):
+    identity = f"{kind}-load.fixture.invalid"
+    tls, ca = FIXTURE.certificates(root / kind, identity)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_):
+            pass
+
+        def empty(self, status):
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            self.close_connection = True
+            if (self.path not in paths
+                    or not hmac.compare_digest(
+                        self.headers.get("X-Api-Key", "").encode(), native.key.encode())):
+                self.empty(404)
+                return
+            counts[self.path] = counts.get(self.path, 0) + 1
+            if kind == "sonarr":
+                try:
+                    state, payload = native.bounded_response(self.path, timeout=10)
+                except (OSError, HTTPException):
+                    state, payload = "unavailable", None
+                if state != "observed":
+                    self.empty(503)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            self.stream_movies()
+
+        def stream_movies(self):
+            connection = HTTPConnection("127.0.0.1", native.port, timeout=5)
+            started = False
+            try:
+                connection.request("GET", "/compat/api/v3/movie", headers={
+                    "X-Api-Key": native.key, "Accept": "application/json",
+                })
+                with connection.getresponse() as response:
+                    if response.status != 200 or response.headers.get_content_type() != "application/json":
+                        self.empty(503)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    started = True
+                    total = 0
+                    deadline = time.monotonic() + 12
+                    while chunk := response.read1(64 * 1024):
+                        total += len(chunk)
+                        if total > 32 * 1024 * 1024 or time.monotonic() > deadline:
+                            return
+                        self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                    if response.length in (None, 0):
+                        self.wfile.write(b"0\r\n\r\n")
+            except (OSError, HTTPException):
+                if not started:
+                    self.empty(503)
+            finally:
+                connection.close()
+
+    class Server(ThreadingHTTPServer):
+        def get_request(self):
+            raw, peer = super().get_request()
+            raw.settimeout(4)
+            try:
+                if peer[0] != FIXTURE.ADDRESS:
+                    raise OSError("Non-local test client")
+                return tls.wrap_socket(raw, server_side=True), peer
+            except OSError:
+                raw.close()
+                raise
+
+        def handle_error(self, *_):
+            pass
+
+    server = FIXTURE.bind_fixture_listener(Server, FIXTURE.ADDRESS, Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stack.callback(server.server_close)
+    stack.callback(server.shutdown)
+    return {
+        "kind": FIXTURE.KINDS[kind][0],
+        "baseUrl": f"https://{identity}:{server.server_port}/",
+        "address": FIXTURE.ADDRESS,
+        "key": native.key,
+    }, ca.decode("ascii")
+
+
+@contextlib.contextmanager
+def stage(label):
+    """Report only the fixture phase, never commands, paths or credentials."""
+    try:
+        yield
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        print(f"Native library phase {label}: {type(error).__name__}.", file=sys.stderr)
+        raise
+
+
+def rehearsal(native_root):
+    with stage("namespace"):
+        FIXTURE.require_isolated()
+    with contextlib.ExitStack() as stack:
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="arrpilot-verified-native-")))
+        sources, fixtures, authority, counts = {}, [], [], {}
+        for kind, (name, *_rest) in FIXTURE.KINDS.items():
+            # The seeder checks this exact disposable-directory prefix.
+            data = Path(stack.enter_context(tempfile.TemporaryDirectory(
+                dir=root, prefix="arrpilot-native-" + kind + "-",
+            )))
+            with stage(kind + "-bootstrap"):
+                source = FIXTURE.NativeSource(kind, native_root / name / name / name,
+                                              secrets.token_urlsafe(24), data, "v1-load")
+            sources[kind] = source
+            stack.callback(source.finish)
+            if kind == "sonarr":
+                path = "/api/v3/series"
+                with stage("sonarr-discover-series"):
+                    body = source.bounded_response(path, timeout=10)[1]
+                    ids = {row["id"] for row in json.loads(body)}
+                    if len(ids) != 100 or any(type(value) is not int or value < 1 for value in ids):
+                        raise ValueError("Invalid native series identities")
+                paths = {path, *(f"/api/v3/episode?seriesId={value}" for value in ids)}
+            else:
+                paths = {"/api/v3/movie"}
+            with stage(kind + "-tls-relay"):
+                fixture, ca = relay(stack, root, kind, source, paths, counts)
+            fixtures.append(fixture)
+            authority.append(ca)
+
+        def run(mode):
+            subprocess.run(
+                ["node", str(Path(__file__).with_suffix(".mjs"))],
+                input=json.dumps({"mode": mode, "fixtures": fixtures, "authority": "".join(authority)}),
+                text=True, check=True, timeout=115,
+            )
+
+        with stage("verified-full"):
+            run("full")
+        episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
+        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 3:
+            raise ValueError("Unexpected verified native request counts")
+        with stage("radarr-stop"):
+            sources["radarr"].stop()
+        with stage("verified-partial"):
+            run("radarr-offline")
+        if counts.get("/api/v3/series") != 2 or counts.get("/api/v3/movie") != 4:
+            raise ValueError("Unexpected partial native request counts")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        with stage("rehearsal"):
+            rehearsal(Path(sys.argv[1]).resolve(strict=True))
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        sys.exit("Verified native-library rehearsal failed.")

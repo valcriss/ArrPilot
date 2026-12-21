@@ -154,6 +154,27 @@ jobs:
             shift 3
             exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs               env -i PATH="$node_path:/usr/bin:/bin" LANG=C.UTF-8 "$@"
           ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"             /usr/bin/python3 tests/docker/private-https-sources.py --probe-native-library             "$RUNNER_TEMP/arrpilot-native-transfer"
+      - name: Build the verified reader for the native load rehearsal
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec turbo run build --filter=@arrpilot/server...
+      - name: Verify native library reads over the isolated TLS channel
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip address add 192.168.249.17/32 dev lo
+            run_uid="$1"
+            run_gid="$2"
+            node_path="$3"
+            shift 3
+            exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs \
+              env -i PATH="$node_path:/usr/bin:/bin" LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 "$@"
+          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" \
+            /usr/bin/python3 tests/docker/native-verified-library.py \
+            "$RUNNER_TEMP/arrpilot-native-transfer"
       - name: Verify offline delivery and private read on a fresh Docker Engine
         env:
           ARRPILOT_PINNED_NATIVE_ROOT: ${{ runner.temp }}/arrpilot-native-transfer
