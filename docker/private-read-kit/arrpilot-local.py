@@ -636,7 +636,24 @@ def first_trial_transfer(path):
                 or ("next" in row and row["next"] not in (
                     "receive-new", "resume-extracted", "destination-occupied"))):
             raise ValueError("invalid transfer summary")
-        return {"platform": row["platform"], "next": row.get("next", "not-checked")}
+        return {"platform": row["platform"], "next": row.get("next", "not-checked")}, row["revision"]
+    except (OSError, ValueError, RecursionError, TypeError, Refused):
+        raise Refused(message) from None
+
+
+def first_trial_producer(path):
+    message = "Fabrication : fournis uniquement le JSON de --check-export."
+    try:
+        raw = bounded_local_file(str(Path(path).absolute()), "Fabrication", 1024, False)
+        row = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_object)
+        if (type(row) is not dict or set(row) != {"status", "platform", "revision", "built", "exported"}
+                or row["status"] != "producer-preflight-only"
+                or row["platform"] not in ("linux/amd64", "linux/arm64")
+                or type(row["revision"]) is not str
+                or not re.fullmatch(r"[a-f0-9]{40}", row["revision"])
+                or row["built"] is not False or row["exported"] is not False):
+            raise ValueError("invalid producer summary")
+        return {"platform": row["platform"], "state": "preflight-only"}, row["revision"]
     except (OSError, ValueError, RecursionError, TypeError, Refused):
         raise Refused(message) from None
 
@@ -655,6 +672,8 @@ def next_first_trial_check(report):
             "resume-existing-trial": "verify-existing-installation",
             "use-active-session": "verify-web-first-reads",
         }[installation["next"]]
+    if not transfer:
+        return "prepare-private-export"
     return {
         "receive-new": "verify-transfer-reception",
         "resume-extracted": "verify-transferred-kit-resume",
@@ -664,8 +683,8 @@ def next_first_trial_check(report):
 
 def review_first_reads(args):
     before_reads = args.sonarr is None and args.radarr is None
-    if before_reads and args.transfer is None and args.installation is None:
-        raise Refused("Bilan : fournis une synthèse Sonarr/Radarr, de transfert ou d’installation.")
+    if before_reads and args.transfer is None and args.installation is None and args.producer is None:
+        raise Refused("Bilan : fournis une synthèse Sonarr/Radarr, de fabrication, de transfert ou d’installation.")
     report = {
         "schemaVersion": 1,
         "mode": "first-read-review",
@@ -681,13 +700,31 @@ def review_first_reads(args):
         report["nextRead"] = "sonarr" if args.sonarr is None else "radarr"
     if args.installation is not None:
         report["installation"] = first_trial_installation(args.installation)
+    handoff_mismatch = None
     if args.transfer is not None:
-        report["transfer"] = first_trial_transfer(args.transfer)
+        report["transfer"], transfer_revision = first_trial_transfer(args.transfer)
+    if args.producer is not None:
+        report["producer"], producer_revision = first_trial_producer(args.producer)
+        if args.transfer is not None:
+            mismatches = []
+            if producer_revision != transfer_revision:
+                mismatches.append("revision")
+            if report["producer"]["platform"] != report["transfer"]["platform"]:
+                mismatches.append("platform")
+            report["handoffComparison"] = {
+                "state": "mismatch" if mismatches else "matching-metadata-only",
+                "mismatches": mismatches,
+            }
+            if mismatches:
+                handoff_mismatch = "verify-producer-and-transfer-metadata"
     if args.hidden_source is not None:
         report["hiddenSource"] = first_trial_hidden_source(args.hidden_source)
         report["notChecked"].remove("denied-source")
         report["notChecked"].append("hidden-source-cause")
-    if before_reads:
+    if handoff_mismatch is not None:
+        report.pop("nextRead", None)
+        report["nextCheck"] = handoff_mismatch
+    elif before_reads:
         report["nextCheck"] = next_first_trial_check(report)
     print(json.dumps(report, sort_keys=True))
 
@@ -701,6 +738,7 @@ def main():
     if reviewing:
         parser.add_argument("--sonarr", help="Synthèse de la première lecture Sonarr.")
         parser.add_argument("--radarr", help="Synthèse de la première lecture Radarr.")
+        parser.add_argument("--producer", help="JSON optionnel de --check-export.")
         parser.add_argument("--transfer", help="JSON optionnel de preflight-private-kit.")
         parser.add_argument("--hidden-source", help="JSON optionnel de --check-hidden-source.")
         parser.add_argument("--installation", help="JSON optionnel de status --json.")

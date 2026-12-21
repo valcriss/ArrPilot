@@ -94,6 +94,60 @@ class PrivateReadKit(unittest.TestCase):
                                 {"state": "observed", "rowCount": 0, "hasNextPage": False})
                     self.assertEqual(summary["sources"][kind], expected)
 
+    def test_review_compares_producer_and_receiver_before_installation(self):
+        self.assertEqual(self.package("kit.zip").returncode, 0)
+        self.assertEqual(self.extract("kit.zip", "received").returncode, 0)
+        producer = self.work / "private-producer.json"
+        transfer = self.work / "private-receiver.json"
+        receipt = {"status": "producer-preflight-only", "platform": "linux/arm64",
+                   "revision": REVISION, "built": False, "exported": False}
+        producer.write_text(json.dumps(receipt))
+
+        def run(*extra):
+            return subprocess.run(
+                [sys.executable, str(self.work / "received/arrpilot-local.py"),
+                 "review-first-reads", "--producer", str(producer), *extra],
+                cwd=self.work, env={"PATH": ""}, capture_output=True, timeout=5,
+            )
+
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["nextCheck"], "prepare-private-export")
+        self.assertEqual(summary["producer"], {"platform": "linux/arm64", "state": "preflight-only"})
+        self.assertEqual(set(v["state"] for v in summary["sources"].values()), {"not-supplied"})
+        receiver = {"status": "private-kit-preflight-passed", "platform": receipt["platform"],
+                    "revision": REVISION, "next": "destination-occupied"}
+        for platform, revision, mismatches in (
+            ("linux/arm64", REVISION, []),
+            ("linux/amd64", REVISION, ["platform"]),
+            ("linux/arm64", "e" * 40, ["revision"]),
+            ("linux/amd64", "e" * 40, ["revision", "platform"]),
+        ):
+            with self.subTest(platform=platform, mismatches=mismatches):
+                transfer.write_text(json.dumps(dict(receiver, platform=platform, revision=revision)))
+                result = run("--transfer", str(transfer))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = json.loads(result.stdout)
+                self.assertEqual(summary["handoffComparison"], {
+                    "state": "mismatch" if mismatches else "matching-metadata-only",
+                    "mismatches": mismatches,
+                })
+                self.assertEqual(summary["nextCheck"], "verify-producer-and-transfer-metadata"
+                                 if mismatches else "inspect-transfer-destination")
+                self.assertNotIn(revision.encode(), result.stdout)
+                self.assertNotIn(REVISION.encode(), result.stdout)
+                self.assertNotIn(str(transfer).encode(), result.stdout)
+
+        for bad in (dict(receipt, exported=True), dict(receipt, built=0),
+                    dict(receipt, destination="/private/path"), dict(receipt, revision="bad")):
+            producer.write_text(json.dumps(bad))
+            result = run()
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(b"--check-export", result.stderr)
+            self.assertNotIn(b"/private/path", result.stderr)
+
     def test_review_first_reads_works_from_extracted_kit_without_docker(self):
         self.assertEqual(self.package("kit.zip").returncode, 0)
         self.assertEqual(self.extract("kit.zip", "received").returncode, 0)

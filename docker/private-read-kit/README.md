@@ -595,6 +595,17 @@ la plateforme et le résultat du contrôle de destination, pas la révision
 ni les chemins. C’est une observation passée : ce n’est ni une autorisation
 d’import ni une preuve que les lectures viennent de ce transfert.
 
+Pour rapprocher les contrôles côté fabrication et réception, utilise
+`review-first-reads --producer fabrication.json --transfer transfert.json`.
+Le premier fichier est le JSON de `--check-export`, sans construction ni
+export. Si les révisions ou les plateformes diffèrent, le bilan indique
+`verify-producer-and-transfer-metadata` avant tout autre conseil. Sinon,
+`matching-metadata-only` compare uniquement ces deux champs : cela ne
+prouve pas que le transfert a été produit par ce contrôle. Avec le seul
+fichier de fabrication, `prepare-private-export` indique l’étape à
+préparer, sans lancer l’export. Le bilan ne réaffiche ni les révisions ni
+les chemins.
+
 Pour joindre le diagnostic local au même bilan, conserve d’abord
 `arr status --json > installation.json`, puis ajoute
 `--installation installation.json` à la commande ci-dessus. Seuls

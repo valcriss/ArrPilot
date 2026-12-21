@@ -323,6 +323,22 @@ assert.deepEqual(review, {
 });
 console.log("The extracted kit produced a safe before-read report from receiver status and refused transfer without starting Docker resources.");
 JS
+if [[ -n "${ARRPILOT_PRODUCER_PREFLIGHT:-}" ]]; then
+  python3 "$scratch/received-kit/arrpilot-local.py" review-first-reads \
+    --producer "$ARRPILOT_PRODUCER_PREFLIGHT" \
+    --installation "$scratch/initial-status.json" \
+    --transfer "$scratch/next-blocked.json" > "$scratch/paired-review.json"
+  node --input-type=module - "$scratch/early-review.json" "$scratch/paired-review.json" "$platform" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const [baseline, paired] = process.argv.slice(2, 4).map(path => JSON.parse(readFileSync(path, "utf8")));
+assert.deepEqual(paired, {
+  ...baseline,
+  producer: {platform: process.argv[4], state: "preflight-only"},
+  handoffComparison: {state: "matching-metadata-only", mismatches: []},
+});
+JS
+fi
 test -z "$(docker container ls --all --quiet)"
 test -z "$(docker volume ls --quiet)"
 test ! -e "$scratch/uncreated-kit"
