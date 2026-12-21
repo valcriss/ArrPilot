@@ -88,3 +88,19 @@ l'autre source conserve son résultat. La liste mixte ne fait pas de
 lecture d'épisodes implicite. La recette ouvre ensuite les 100 séries
 une par une et contrôle 50 000 épisodes, dont 10 000 aux états de
 fichier inconnus. Une autorisation retirée bloque les lectures suivantes.
+
+### Native sources through the verified reader
+
+The isolated Linux matrix additionally routes the pinned, disposable Sonarr and
+Radarr datasets through the compiled ArrPilot reader over real TLS. The relay
+accepts only the fixture's exact authenticated GET routes and streams Radarr
+with bounded chunks. It does not expose a product endpoint or alter the
+ordinary transport's 1 MiB limit.
+
+The rehearsal checks 100 series, 100 independent episode reads (50,000 rows)
+and the final internal page of 10,000 films. It checks that the ordinary
+buffered Radarr read still reports its limit, that permission revoked before
+publication exposes no projected rows, and that stopping Radarr leaves a
+partial result with Sonarr still observed. Only aggregated counts are printed.
+This is isolated fixture evidence, not a Web/MCP page-limit change or a test of
+a personal server.
