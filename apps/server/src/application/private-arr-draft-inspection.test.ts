@@ -1,3 +1,7 @@
+import {
+  createLocalWebLoginRoutes,
+  localPrivateCalendarRehearsalPath,
+} from "../http/local-web-login-routes.js";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -1776,28 +1780,15 @@ test("the MCP Sonarr calendar pages only the explicitly consented source and doe
   }
 });
 
-// Disposable HTTP consumer contract. This listener is never started by ArrPilot.
+// Disposable listener using the actual local Web router, with no startup wiring.
 async function withAgendaFixtureHttp(
   render: (secret: string) => Promise<string | null>,
   useClient: (read: (secret: string) => Promise<Response>) => Promise<void>,
 ) {
-  const server = createServer((request, response) => {
-    const match = /^\/fixture\/([A-Za-z0-9_-]{43})\.ics$/u.exec(
-      request.url ?? "",
-    );
-    const secret = request.method === "GET" ? match?.[1] : undefined;
-    const send = (calendar: string | null) => {
-      response.setHeader("cache-control", "no-store");
-      if (calendar === null) {
-        response.writeHead(404).end();
-      } else {
-        response.setHeader("content-type", "text/calendar; charset=utf-8");
-        response.writeHead(200).end(calendar);
-      }
-    };
-    if (secret === undefined) send(null);
-    else void render(secret).then(send, () => send(null));
-  });
+  let routes: ReturnType<typeof createLocalWebLoginRoutes>;
+  const server = createServer(
+    (request, response) => void routes(request, response),
+  );
   const ready = once(server, "listening");
   server.listen(0, "127.0.0.1");
   try {
@@ -1805,8 +1796,37 @@ async function withAgendaFixtureHttp(
     const local = server.address();
     if (!local || typeof local === "string")
       throw new Error("Missing test listener");
+    const options = {
+      port: local.port,
+      login: {
+        beginBrowser: async () => null,
+        completeBrowser: async () => null,
+        cancelBrowser: async () => {},
+      },
+      resolveSession: async () => null,
+    };
+    const url = `http://127.0.0.1:${local.port}${localPrivateCalendarRehearsalPath}`;
+    const bearer = { authorization: `Bearer ${"a".repeat(43)}` };
+    routes = createLocalWebLoginRoutes(options);
+    expect((await fetch(url, { headers: bearer })).status).toBe(404);
+    routes = createLocalWebLoginRoutes({
+      ...options,
+      privateCalendarRehearsal: { render },
+    });
+    expect((await fetch(url)).status).toBe(404);
+    expect((await fetch(url, { method: "POST", headers: bearer })).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await fetch(url, {
+          headers: { ...bearer, origin: "http://other.invalid" },
+        })
+      ).status,
+    ).toBe(403);
     await useClient((secret) =>
-      fetch(`http://127.0.0.1:${local.port}/fixture/${secret}.ics`, {
+      fetch(url, {
+        headers: { authorization: `Bearer ${secret}` },
         redirect: "error",
       }),
     );
