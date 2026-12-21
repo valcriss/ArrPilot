@@ -1,5 +1,11 @@
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createPrivateAgendaSubscriptionRehearsal } from "./private-agenda-subscription-rehearsal.js";
 import { DatabaseSync } from "node:sqlite";
+import { createSqlitePrivateAgendaSubscriptionStore } from "../infrastructure/private-agenda-subscription-sqlite.js";
 import { createSqliteFixtureRehearsalCatalogue } from "../infrastructure/fixture-rehearsal-catalogue-sqlite.js";
 import { expect, test, vi } from "vitest";
 import {
@@ -1770,6 +1776,48 @@ test("the MCP Sonarr calendar pages only the explicitly consented source and doe
   }
 });
 
+// Disposable HTTP consumer contract. This listener is never started by ArrPilot.
+async function withAgendaFixtureHttp(
+  render: (secret: string) => Promise<string | null>,
+  useClient: (read: (secret: string) => Promise<Response>) => Promise<void>,
+) {
+  const server = createServer((request, response) => {
+    const match = /^\/fixture\/([A-Za-z0-9_-]{43})\.ics$/u.exec(
+      request.url ?? "",
+    );
+    const secret = request.method === "GET" ? match?.[1] : undefined;
+    const send = (calendar: string | null) => {
+      response.setHeader("cache-control", "no-store");
+      if (calendar === null) {
+        response.writeHead(404).end();
+      } else {
+        response.setHeader("content-type", "text/calendar; charset=utf-8");
+        response.writeHead(200).end(calendar);
+      }
+    };
+    if (secret === undefined) send(null);
+    else void render(secret).then(send, () => send(null));
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await ready;
+    const local = server.address();
+    if (!local || typeof local === "string")
+      throw new Error("Missing test listener");
+    await useClient((secret) =>
+      fetch(`http://127.0.0.1:${local.port}/fixture/${secret}.ics`, {
+        redirect: "error",
+      }),
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+      server.closeAllConnections();
+    });
+  }
+}
+
 test("private mixed agenda rechecks the first draft after reading the second", async () => {
   const radarrId = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
   const radarrHost = "radarr.fixture.invalid";
@@ -1883,33 +1931,85 @@ test("private mixed agenda rechecks the first draft after reading the second", a
     "/private/api/v3/movie",
   ]);
   expect(rejectedConcurrentBindings).toBe(0);
-  const rehearsal = createPrivateAgendaSubscriptionRehearsal({
-    collect: inspect.collectMixedAgendaSubscription,
-    resolvePermission: async (owner, pair) =>
-      owner === "admin" && pair.sonarr === draftId && pair.radarr === radarrId
-        ? sonarr.permission
-        : null,
-    clock: () => Date.UTC(2027, 0, 2),
-  });
+  const directory = mkdtempSync(join(tmpdir(), "arrpilot-calendar-reader-"));
+  const file = join(directory, "fixture.sqlite");
+  let connection = new DatabaseSync(file);
+  let rights = true;
+  const rehearsal = () =>
+    createPrivateAgendaSubscriptionRehearsal({
+      collect: inspect.collectMixedAgendaSubscription,
+      resolvePermission: async (owner, pair) =>
+        rights &&
+        owner === "admin" &&
+        pair.sonarr === draftId &&
+        pair.radarr === radarrId
+          ? sonarr.permission
+          : null,
+      clock: () => Date.UTC(2027, 0, 2),
+      store: createSqlitePrivateAgendaSubscriptionStore(connection),
+    });
   const request = {
     sonarr: draftId,
     radarr: radarrId,
     horizon: 90,
     lifetimeDays: 2,
   };
-  expect(await rehearsal.issue("other", request)).toBeNull();
-  const issued = (await rehearsal.issue("admin", request))!;
-  const ics = await rehearsal.render(issued.secret);
-  expect(ics).toContain("DTSTART:20270102T180000Z");
-  expect(ics).toContain("DTSTART;VALUE=DATE:20270102");
-  for (const hidden of [issued.secret, draftId, radarrId])
-    expect(ics).not.toContain(hidden);
-  expect(sonarr.paths.splice(2)).toHaveLength(3);
-  expect(radarr.paths.splice(4)).toHaveLength(2);
-  expect(rehearsal.revoke("admin", issued.id)).toBe(true);
-  expect(await rehearsal.render(issued.secret)).toBeNull();
-  expect(sonarr.paths).toHaveLength(2);
-  expect(radarr.paths).toHaveLength(4);
+  try {
+    const before = rehearsal();
+    expect(await before.issue("other", request)).toBeNull();
+    const issued = (await before.issue("admin", request))!;
+    await withAgendaFixtureHttp(before.render, async (read) => {
+      const feed = await read(issued.secret);
+      expect(feed.status).toBe(200);
+      expect(feed.headers.get("content-type")).toBe(
+        "text/calendar; charset=utf-8",
+      );
+      expect(feed.headers.get("cache-control")).toBe("no-store");
+      const ics = await feed.text();
+      expect(ics.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+      expect(ics).toContain("DTSTART:20270102T180000Z");
+      expect(ics).toContain("DTSTART;VALUE=DATE:20270102");
+      for (const hidden of [issued.secret, draftId, radarrId, key])
+        expect(ics.includes(hidden)).toBe(false);
+    });
+    expect(sonarr.paths.splice(2)).toHaveLength(3);
+    expect(radarr.paths.splice(4)).toHaveLength(2);
+    connection.close();
+    connection = new DatabaseSync(file);
+    const after = rehearsal();
+    await withAgendaFixtureHttp(after.render, async (read) => {
+      const old = await read(issued.secret);
+      expect(old.status).toBe(200);
+      const oldText = await old.text();
+      const replacement = (await after.rotate("admin", issued.id))!;
+      const stale = await read(issued.secret);
+      expect(stale.status).toBe(404);
+      expect(stale.headers.get("cache-control")).toBe("no-store");
+      expect(await stale.text()).toBe("");
+      const fresh = await read(replacement.secret);
+      expect(fresh.status).toBe(200);
+      // The fake clock and source data are unchanged; event identifiers remain stable.
+      expect(await fresh.text()).toBe(oldText);
+      const sonarrReads = sonarr.paths.length;
+      const radarrReads = radarr.paths.length;
+      rights = false;
+      const forbidden = await read(replacement.secret);
+      expect(forbidden.status).toBe(404);
+      expect(await forbidden.text()).toBe("");
+      rights = true;
+      expect(after.revoke("admin", issued.id)).toBe(true);
+      const revoked = await read(replacement.secret);
+      expect(revoked.status).toBe(404);
+      expect(await revoked.text()).toBe("");
+      expect(sonarr.paths).toHaveLength(sonarrReads);
+      expect(radarr.paths).toHaveLength(radarrReads);
+    });
+    expect(sonarr.paths.splice(2)).toHaveLength(6);
+    expect(radarr.paths.splice(4)).toHaveLength(4);
+  } finally {
+    connection.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
   sonarr.onRead.callback = radarr.mutate;
   expect(
     await inspect.collectMixedAgendaSubscription(
