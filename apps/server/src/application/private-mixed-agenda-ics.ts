@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import type { privateMixedAgendaExportEntries } from "./private-mixed-agenda.js";
 
-type Entries = NonNullable<ReturnType<typeof privateMixedAgendaExportEntries>>;
+type Entries = Readonly<
+  NonNullable<ReturnType<typeof privateMixedAgendaExportEntries>>
+>;
 const utf8 = new TextEncoder();
 const releaseLabels = {
   theatricalOn: "Cinema",
