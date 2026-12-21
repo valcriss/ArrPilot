@@ -10,3 +10,5 @@ overrides:
   "@prisma/adapter-better-sqlite3@7.10.1>better-sqlite3": 12.11.1
   # Temporary: remove when the pinned Prisma config no longer needs GHSA-7589-6fvf-x4pw's fix.
   "@prisma/config@7.10.1>effect": 3.22.1
+  # Temporary: remove when Prisma's bundled mysql2 constraint includes the GHSA-f763-mv98-7rv9 fix.
+  "prisma@7.10.1>mysql2": 3.25.0
