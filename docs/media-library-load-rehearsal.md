@@ -19,6 +19,21 @@ la recette ; le parcours privé actuel ne valide pas cette capacité.
   utilise un transport simulé ; il ne valide ni les performances du
   système complet ni une lecture globale de toutes les séries.
 
+## Sonde des sources natives
+
+Le job Docker Linux prépare un profil séparé avec les versions natives
+épinglées, dans un espace réseau limité à la boucle locale et sous un
+compte non privilégié. Il conserve le test habituel à 512 titres intact.
+La sonde vérifie le comptage du jeu synthétique, lit la liste des séries
+et demande les épisodes de trois séries (première, médiane, dernière).
+Côté films, elle compte les lignes si la réponse tient sous 1 Mio ; sinon
+elle s’arrête au premier octet au-delà de cette limite. La sortie ne
+contient que les tailles, les comptages et le statut, ni chemin, ni
+titre, ni clé. Elle ne modifie aucun plafond de lecture d’ArrPilot.
+
+C’est une mesure des sources, pas un test complet ArrPilot ou un
+engagement de performances à cette taille.
+
 ## Recette à construire
 
 1. Générer des fixtures reproductibles isolées : 10 000 films, 100 séries

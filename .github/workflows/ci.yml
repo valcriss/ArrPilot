@@ -140,6 +140,20 @@ jobs:
         run: bash tests/docker/smoke.sh arrpilot-local:smoke arrpilot-local:init
       - name: Fetch the pinned official Arr binaries for this architecture
         run: bash tests/docker/fetch-pinned-native-arr.sh "$RUNNER_TEMP/arrpilot-native-transfer"
+      - name: Probe native source capacity with the isolated load fixture
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          node --test tests/docker/native-library-load-plan.test.mjs
+          sudo -n unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            run_uid="$1"
+            run_gid="$2"
+            node_path="$3"
+            shift 3
+            exec setpriv --reuid "$run_uid" --regid "$run_gid" --clear-groups --no-new-privs               env -i PATH="$node_path:/usr/bin:/bin" LANG=C.UTF-8 "$@"
+          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"             /usr/bin/python3 tests/docker/private-https-sources.py --probe-native-library             "$RUNNER_TEMP/arrpilot-native-transfer"
       - name: Verify offline delivery and private read on a fresh Docker Engine
         env:
           ARRPILOT_PINNED_NATIVE_ROOT: ${{ runner.temp }}/arrpilot-native-transfer
