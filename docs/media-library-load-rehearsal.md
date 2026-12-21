@@ -59,3 +59,14 @@ engagement de performances à cette taille.
 
 Ne pas fermer AC-08-04 tant que ce parcours n’a pas été démontré à
 la taille cible, avec les échecs partiels et la révocation.
+
+### Lecture progressive de contrôle côté Radarr
+
+Le contrôleur épinglé Radarr 7.0.3.10918 ne propose pas de pagination sur
+`GET /api/v3/movie`. Si la réponse native dépasse 1 Mio, la sonde de test
+relance cette lecture sur la même base jetable et valide un objet JSON à
+la fois. Elle impose 32 Mio au total, 64 Kio par objet, 10 000 lignes et
+32 niveaux d'imbrication. Seuls le nombre de lignes, le volume total et
+la taille maximale d'une ligne sont publiés, après validation de la fin
+du flux. Aucun plafond Web/MCP n'est modifié. Ce test n'établit ni la
+mémoire maximale du serveur Radarr ni les performances du produit.

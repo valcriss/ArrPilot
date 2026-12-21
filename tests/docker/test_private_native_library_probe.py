@@ -11,7 +11,7 @@ SPEC.loader.exec_module(PROBE)
 
 
 class PrivateNativeLibraryProbe(unittest.TestCase):
-    def probe(self, movie_state, bad_episode=False):
+    def probe(self, movie_state, bad_episode=False, stream_rows=10_000):
         calls = []
         closed = []
 
@@ -23,6 +23,11 @@ class PrivateNativeLibraryProbe(unittest.TestCase):
 
             def finish(self):
                 closed.append(self.kind)
+
+            def count_load_movies(self):
+                if self.kind != "radarr":
+                    raise AssertionError("Wrong source")
+                return {"rows": stream_rows, "bytes": 1_234_567, "maxRowBytes": 123}
 
             def bounded_response(self, path, *, timeout):
                 calls.append((self.kind, path, timeout))
@@ -58,6 +63,7 @@ class PrivateNativeLibraryProbe(unittest.TestCase):
                 ("sonarr", "/api/v3/episode?seriesId=100", 15),
                 ("radarr", "/api/v3/movie", 15),
             ])
+            self.assertEqual(("filmStream" in result), state == "over-byte-limit")
             self.assertNotIn("seriesId", json.dumps(result))
 
     def test_missing_film_response_or_foreign_episode_is_not_load_evidence(self):
@@ -65,3 +71,6 @@ class PrivateNativeLibraryProbe(unittest.TestCase):
             self.probe("unavailable")
         with self.assertRaises(ValueError):
             self.probe("over-byte-limit", bad_episode=True)
+
+        with self.assertRaises(ValueError):
+            self.probe("over-byte-limit", stream_rows=9_999)

@@ -18,6 +18,8 @@ import threading
 import time
 import tempfile
 
+from native_movie_stream import count_movie_stream
+
 ADDRESS = "192.168.249.17"
 KINDS = {
     "sonarr": ("Sonarr", "4.0.20.3014", "series", 31),
@@ -125,6 +127,23 @@ class NativeSource:
                 if len(payload) > 1024 * 1024:
                     return "over-byte-limit", None
                 return "observed", payload
+        finally:
+            connection.close()
+
+    def count_load_movies(self):
+        if self.kind != "radarr":
+            raise ValueError("Film load stream requires a Radarr fixture.")
+        require_isolated()
+        deadline = time.monotonic() + 40
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request("GET", "/compat/api/v3/movie", headers={
+                "X-Api-Key": self.key, "Accept": "application/json",
+            })
+            with connection.getresponse() as response:
+                if response.status != 200 or response.headers.get_content_type() != "application/json":
+                    raise ValueError("Native film stream did not return JSON.")
+                return count_movie_stream(response.read1, deadline=deadline)
         finally:
             connection.close()
 
@@ -395,6 +414,11 @@ def probe_native_library(root):
             if not isinstance(records, list) or len(records) != 10_000:
                 raise ValueError("Unexpected native film count.")
             result["filmResponseBytes"] = len(films)
+        elif status == "over-byte-limit":
+            metrics = sources["radarr"].count_load_movies()
+            if metrics["rows"] != 10_000 or metrics["bytes"] <= 1024 * 1024:
+                raise ValueError("Incomplete streamed native film evidence.")
+            result["filmStream"] = metrics
         return result
 
 
