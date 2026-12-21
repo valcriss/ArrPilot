@@ -89,14 +89,14 @@ validation complète du [chapitre calendrier](specifications/09-calendar.md#vali
 
 ## Recette locale de l’abonnement privé
 
-Ce contrôle complète les preuves de la démo pour CAL-006 / AC-09-02. Il compose le vrai collecteur privé Sonarr/Radarr, le sérialiseur iCal et une base SQLite temporaire. Un client HTTP télécharge le calendrier via un port éphémère sur `127.0.0.1`, avec des sources fictives. Après fermeture et réouverture de la base, le client retrouve les mêmes événements ; la rotation invalide l’ancien lien et le retrait des droits ou la révocation ne renvoient ni calendrier partiel ni nouvelle lecture des sources.
+Ce contrôle complète les preuves de la démo pour CAL-006 / AC-09-02. Il compose le vrai collecteur privé Sonarr/Radarr, le sérialiseur iCal et une base SQLite temporaire. Un client HTTP télécharge le calendrier via le vrai routeur Web local sur un port éphémère `127.0.0.1`, avec des sources fictives. Le jeton est transmis par en-tête, jamais par URL. Sans injection explicite du service, la route reste désactivée. Après fermeture et réouverture de la base, le client retrouve les mêmes événements ; la rotation invalide l’ancien lien et le retrait des droits ou la révocation ne renvoient ni calendrier partiel ni nouvelle lecture des sources.
 
 ```sh
 pnpm exec vitest run apps/server/src/application/private-arr-draft-inspection.test.ts
 ```
 
-Le port et le lien ne vivent que pendant le test. Aucune route ArrPilot, base utilisateur, migration, configuration d’un client agenda ni publication n’est incluse. Le futur flux devra également être vérifié avec l’authentification, la configuration et les logs réels de l’application.
+Le port et le lien ne vivent que pendant le test. Le démarrage normal n’active pas cette route de recette. Aucune base utilisateur, migration, configuration d’un client agenda ni publication n’est incluse. Le futur flux devra également être vérifié avec l’authentification, la configuration et les logs réels de l’application.
 
 ### Private subscription rehearsal (English)
 
-The same command exercises the private collector, iCal serializer and a disposable SQLite database through a test-only loopback HTTP listener with fictional sources. It verifies stable events after reopening the database, rejects the old link after rotation, and serves no calendar or source reads after losing permission or revoking the subscription. No production endpoint, user database, migration, calendar-client setup or deployment is included.
+The same command exercises the private collector, iCal serializer and a disposable SQLite database through the local Web router on a test-only loopback listener with fictional sources. The credential stays in an authorization header and the route is disabled without explicit service injection. It verifies stable events after reopening the database, rejects the old link after rotation, and serves no calendar or source reads after losing permission or revoking the subscription. No production endpoint, user database, migration, calendar-client setup or deployment is included.

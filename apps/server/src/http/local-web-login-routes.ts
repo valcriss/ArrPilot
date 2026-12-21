@@ -354,6 +354,8 @@ const revokeOAuthGrantInput = z.strictObject({
 });
 const calendarFeedsPath = "/api/v1/demo/library/calendar-feeds";
 const calendarFeedPath = "/api/v1/demo/library/calendar-feed.ics";
+export const localPrivateCalendarRehearsalPath =
+  "/api/v1/local/private-calendar-rehearsal.ics";
 const calendarFeedAction = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("issue"),
@@ -853,6 +855,10 @@ export function createLocalWebLoginRoutes(
     ) => Promise<DemoComparison[] | "unavailable" | null>;
     observationReadState?: ReturnType<typeof createDemoObservationReadState>;
     calendarFeeds?: ReturnType<typeof createDemoPrivateCalendarFeeds>;
+    /** Explicitly injected by an isolated rehearsal, never enabled by startup. */
+    privateCalendarRehearsal?: Readonly<{
+      render: (secret: string) => Promise<string | null>;
+    }>;
     readCalendar?: (userId: string) => Promise<DemoCalendar | null>;
     readMissingFilms?: (userId: string) => Promise<DemoMissingFilms | null>;
     simulateEpisodeRelease?: (
@@ -1012,6 +1018,7 @@ export function createLocalWebLoginRoutes(
     readMissingFilms,
     readCalendar,
     calendarFeeds,
+    privateCalendarRehearsal,
     digestPreferences,
     observationReadState,
     readComparisonHistory,
@@ -1145,6 +1152,7 @@ export function createLocalWebLoginRoutes(
           .digest("base64url");
   let probeRunning = false;
   let mcpCheckRunning = false;
+  let privateCalendarReads = 0;
   const csrfFor = (token: string) =>
     csrfKey === null
       ? null
@@ -1434,6 +1442,33 @@ export function createLocalWebLoginRoutes(
         return data === null
           ? reply(response, 403)
           : reply(response, 200, undefined, { ...data, csrf });
+      }
+      if (request.url === localPrivateCalendarRehearsalPath) {
+        if (!privateCalendarRehearsal || request.method !== "GET")
+          return reply(response, 404);
+        const origin = request.headers.origin;
+        if (origin !== undefined && origin !== "http://" + authority)
+          return reply(response, 403);
+        const secret = readCalendarBearer(request.rawHeaders);
+        if (secret === null) return reply(response, 404);
+        // Keep this test transport bounded even if its collector responds slowly.
+        if (privateCalendarReads >= 4) return reply(response, 503);
+        privateCalendarReads += 1;
+        try {
+          const calendar = await privateCalendarRehearsal.render(secret);
+          if (response.destroyed || response.headersSent) return;
+          if (calendar === null) return reply(response, 404);
+          return response
+            .writeHead(200, {
+              ...security,
+              Connection: "close",
+              "Content-Type": "text/calendar; charset=utf-8",
+              "Content-Length": Buffer.byteLength(calendar, "utf8"),
+            })
+            .end(calendar);
+        } finally {
+          privateCalendarReads -= 1;
+        }
       }
       if (calendarFeeds && request.url === calendarFeedPath) {
         if (request.method !== "GET") return reply(response, 404);
