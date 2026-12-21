@@ -1863,6 +1863,8 @@ test("private mixed agenda rechecks the first draft after reading the second", a
     ],
   });
   // Startup database operations reject overlap rather than queuing it.
+  let accountActive = true;
+  let deniedSource: string | null = null;
   let bindingInFlight = false;
   let rejectedConcurrentBindings = 0;
   const inspect = createPrivateArrDraftInspection(
@@ -1870,7 +1872,9 @@ test("private mixed agenda rechecks the first draft after reading the second", a
       ...sonarr.options,
       approval: shares,
       store: {
-        readPrivateArrDraftBinding: async (_actor, id) => {
+        readPrivateArrDraftBinding: async (actor, id) => {
+          if (!accountActive || actor !== "admin" || id === deniedSource)
+            return null;
           if (bindingInFlight) {
             rejectedConcurrentBindings += 1;
             return null;
@@ -1954,17 +1958,9 @@ test("private mixed agenda rechecks the first draft after reading the second", a
   const directory = mkdtempSync(join(tmpdir(), "arrpilot-calendar-reader-"));
   const file = join(directory, "fixture.sqlite");
   let connection = new DatabaseSync(file);
-  let rights = true;
   const rehearsal = () =>
     createPrivateAgendaSubscriptionRehearsal({
-      collect: inspect.collectMixedAgendaSubscription,
-      resolvePermission: async (owner, pair) =>
-        rights &&
-        owner === "admin" &&
-        pair.sonarr === draftId &&
-        pair.radarr === radarrId
-          ? sonarr.permission
-          : null,
+      inspection: inspect,
       clock: () => Date.UTC(2027, 0, 2),
       store: createSqlitePrivateAgendaSubscriptionStore(connection),
     });
@@ -1977,6 +1973,13 @@ test("private mixed agenda rechecks the first draft after reading the second", a
   try {
     const before = rehearsal();
     expect(await before.issue("other", request)).toBeNull();
+    expect(
+      await before.issue("admin", {
+        ...request,
+        sonarr: radarrId,
+        radarr: draftId,
+      }),
+    ).toBeNull();
     const issued = (await before.issue("admin", request))!;
     await withAgendaFixtureHttp(before.render, async (read) => {
       const feed = await read(issued.secret);
@@ -2012,11 +2015,20 @@ test("private mixed agenda rechecks the first draft after reading the second", a
       expect(await fresh.text()).toBe(oldText);
       const sonarrReads = sonarr.paths.length;
       const radarrReads = radarr.paths.length;
-      rights = false;
-      const forbidden = await read(replacement.secret);
-      expect(forbidden.status).toBe(404);
-      expect(await forbidden.text()).toBe("");
-      rights = true;
+      for (const id of [draftId, radarrId]) {
+        deniedSource = id;
+        const forbidden = await read(replacement.secret);
+        expect(forbidden.status).toBe(404);
+        expect(await forbidden.text()).toBe("");
+        expect(await after.rotate("admin", issued.id)).toBeNull();
+      }
+      deniedSource = null;
+      accountActive = false;
+      const disabled = await read(replacement.secret);
+      expect(disabled.status).toBe(404);
+      expect(await disabled.text()).toBe("");
+      expect(await after.list("admin")).toEqual([]);
+      accountActive = true;
       expect(after.revoke("admin", issued.id)).toBe(true);
       const revoked = await read(replacement.secret);
       expect(revoked.status).toBe(404);

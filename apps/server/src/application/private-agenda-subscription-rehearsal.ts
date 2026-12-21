@@ -3,51 +3,41 @@ import type { PrivateAgendaSubscriptionStore } from "./private-agenda-subscripti
 import type { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
 import { serializePrivateMixedAgendaIcs } from "./private-mixed-agenda-ics.js";
 
-type Collect = ReturnType<
-  typeof createPrivateArrDraftInspection
->["collectMixedAgendaSubscription"];
-type Permission = Parameters<Collect>[1]["sonarr"]["permission"];
-type Pair = Readonly<{ sonarr: string; radarr: string }>;
+type Inspection = Pick<
+  ReturnType<typeof createPrivateArrDraftInspection>,
+  "collectMixedAgendaSubscription" | "checkMixedAgendaSubscriptionAccess"
+>;
+type Permission = Parameters<
+  Inspection["collectMixedAgendaSubscription"]
+>[1]["sonarr"]["permission"];
 
-/** Testable private composition only. Callers must resolve a live,
- * account-bound permission for the exact pair; no route uses this factory. */
+/** Local rehearsal only. The subscription identifies its owner, but access
+ * comes from the current database-backed bindings, never from a browser session. */
 export function createPrivateAgendaSubscriptionRehearsal({
-  collect,
-  resolvePermission,
+  inspection,
   clock,
   store,
 }: Readonly<{
-  collect: Collect;
-  resolvePermission: (owner: string, pair: Pair) => Promise<Permission | null>;
+  inspection: Inspection;
   clock?: () => number;
   store?: PrivateAgendaSubscriptionStore;
 }>) {
-  async function permit(owner: string, { sonarr, radarr }: Pair) {
-    const permission = await resolvePermission(owner, { sonarr, radarr });
-    if (
-      !permission ||
-      permission.signal.aborted ||
-      !(await permission.stillSignedIn()) ||
-      permission.signal.aborted
-    )
-      return null;
-    return permission;
-  }
-
   return createPrivateAgendaSubscriptionService({
     ...(clock ? { clock } : {}),
     ...(store ? { store } : {}),
-    ownerAllowed: async (owner, pair) => (await permit(owner, pair)) !== null,
-    readCalendar: async (owner, selection, lifecycle, asOf) => {
-      const current = await permit(owner, selection);
-      if (!current || lifecycle.aborted) return null;
-      const signal = AbortSignal.any([current.signal, lifecycle]);
+    ownerAllowed: (owner, pair) =>
+      inspection.checkMixedAgendaSubscriptionAccess(
+        owner,
+        pair,
+        AbortSignal.timeout(6000),
+      ),
+    readCalendar: async (owner, selection, signal, asOf) => {
+      if (signal.aborted) return null;
       const permission: Permission = {
         signal,
-        stillSignedIn: async () =>
-          !signal.aborted && (await current.stillSignedIn()) && !signal.aborted,
+        stillSignedIn: async () => !signal.aborted,
       };
-      const entries = await collect(
+      const entries = await inspection.collectMixedAgendaSubscription(
         owner,
         {
           sonarr: { id: selection.sonarr, permission },
