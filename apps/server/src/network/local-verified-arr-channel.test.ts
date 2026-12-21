@@ -52,16 +52,14 @@ test("only an independently trusted TLS peer receives one bounded read", async (
       expect(req.headers["x-api-key"]).toBe("fixture-only-key");
       switch (req.url) {
         case "/fixture/api/v3/movie":
-          res
-            .writeHead(200, { "content-type": "application/json" })
-            .end(
-              JSON.stringify(
-                Array.from({ length: 10_000 }, (_, i) => ({
-                  id: i + 1,
-                  title: "x".repeat(150),
-                })),
-              ),
-            );
+          res.writeHead(200, { "content-type": "application/json" }).end(
+            JSON.stringify(
+              Array.from({ length: 10_000 }, (_, i) => ({
+                id: i + 1,
+                title: "x".repeat(150),
+              })),
+            ),
+          );
           break;
         case "/cancel/api/v3/movie":
           res
