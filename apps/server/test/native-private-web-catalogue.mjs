@@ -483,6 +483,57 @@ export async function rehearseNativeWebCatalogue(
       await expect(
         evidence.getByText("Fichier signalé par Arr", { exact: false }),
       ).toHaveCount(0);
+      const releases = sourceRow.locator("details").filter({
+        has: page.getByText("Recherche interactive de releases", {
+          exact: true,
+        }),
+      });
+      await releases
+        .getByText("Recherche interactive de releases", { exact: true })
+        .click();
+      const target = sourceFixture.releaseTarget;
+      if (target.kind === "film") {
+        await releases
+          .getByLabel("Identifiant natif du film")
+          .fill(String(target.movieId));
+      } else {
+        await releases
+          .getByLabel("Identifiant natif de la série")
+          .fill(String(target.seriesId));
+        await releases
+          .getByLabel("Saison", { exact: true })
+          .fill(String(target.seasonNumber));
+        await releases
+          .getByLabel("Épisode", { exact: true })
+          .fill(String(target.episodeNumber));
+      }
+      const releaseResponse = () =>
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              draftsPath + "/private-release-search" &&
+            response.request().method() === "POST",
+        );
+      const firstRelease = releaseResponse();
+      await releases
+        .getByRole("button", { name: "Rechercher les releases" })
+        .click();
+      const nativeRelease = await (await firstRelease).json();
+      assert.equal(nativeRelease.status, "empty");
+      assert.deepEqual(nativeRelease.target, target);
+      assert.equal(nativeRelease.feedHealth, "unverified");
+      await expect(releases.getByRole("status")).toHaveText(
+        "Aucune ligne renvoyée par Arr ; état des indexeurs non confirmé.",
+      );
+      const nextRelease = releaseResponse();
+      await releases.getByLabel("Résultats affichés").selectOption("all");
+      const cachedRelease = await (await nextRelease).json();
+      assert.equal(cachedRelease.status, "empty");
+      assert.equal(cachedRelease.sessionId, nativeRelease.sessionId);
+      assert.equal(cachedRelease.observedAt, nativeRelease.observedAt);
+      await expect(releases.getByRole("status")).toHaveText(
+        "Aucune ligne renvoyée par Arr ; état des indexeurs non confirmé.",
+      );
     }
     const rendered = await page.content();
     assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));

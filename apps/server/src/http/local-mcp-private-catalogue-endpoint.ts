@@ -1,4 +1,10 @@
 import {
+  privateReleaseSearchInput,
+  privateReleasePageOutput,
+  matchesPrivateReleasePage,
+  privateReleaseSearchTimeoutMs,
+} from "../application/private-arr-release-search.js";
+import {
   privateMediaEvidenceInput,
   privateMediaEvidenceOutput,
   matchesPrivateMediaEvidence,
@@ -65,6 +71,7 @@ type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadHistory = PrivateCatalogue["readHistory"];
 type ReadMediaEvidence = PrivateCatalogue["readMediaEvidence"];
+type ReadReleases = PrivateCatalogue["readReleases"];
 type ReadQueue = PrivateCatalogue["readQueue"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
@@ -178,6 +185,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
   readMediaEvidence?: ReadMediaEvidence;
+  readReleases?: ReadReleases;
   readQueuePair?: ReadQueuePair;
 }) {
   const transport = createMcpHandler(
@@ -573,6 +581,55 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 isError: true,
                 content: [{ type: "text", text: "Media not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readReleases = options.readReleases;
+      if (readReleases)
+        server.registerTool(
+          "search_local_arr_release_page",
+          {
+            description:
+              "Explicit interactive release search for one already-visible native film or exact series/season/episode on one approved local Sonarr/Radarr source. With no sessionId this may cause Arr to query its configured indexers. No direct indexer access, command, grab, download or monitoring change. Provide source and target {kind:film,movieId,tmdbId?} or {kind:episode,seriesId,seasonNumber,episodeNumber,episodeId?}. Verified native metadata only, no GUIDs/links/raw rejection messages. Compatible filter excludes packs; rejected and pack views are explicit. A native empty result is not proof of indexer health. A returned sessionId permits read-only pagination/filtering of that bounded observation, for up to 15 minutes within still-authorized exact binding and grant; no new search for a cached page. A new search requires omitting sessionId. This is not a selection or download token.",
+            inputSchema: privateReleaseSearchInput,
+            outputSchema: privateReleasePageOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(
+                input.sessionId === undefined
+                  ? privateReleaseSearchTimeoutMs
+                  : 6000,
+              ),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadReleases>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readReleases(authInfo, input, signal);
+            } catch {
+              /* no upstream error details */
+            }
+            const output = privateReleasePageOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesPrivateReleasePage(output.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Release observation not visible." },
+                ],
               };
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],

@@ -1,3 +1,11 @@
+import {
+  acquirePrivateReleaseSearch,
+  createPrivateReleasePages,
+  privateReleaseSearchInput,
+  privateReleasePageOutput,
+  matchesPrivateReleasePage,
+  privateReleaseSearchTimeoutMs,
+} from "./private-arr-release-search.js";
 import { createQueueComparison } from "./private-arr-queue-comparison.js";
 import { createPrivateTransferLinker } from "./private-arr-transfer-links.js";
 import {
@@ -53,6 +61,8 @@ import {
   createVerifiedPrivateQueueReader,
   createVerifiedPrivateHistoryReader,
   createVerifiedPrivateMediaEvidenceReader,
+  createVerifiedPrivateReleaseTargetReader,
+  createVerifiedPrivateReleaseReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
@@ -100,10 +110,13 @@ function createPrivateRead({
       permit: ReadAdmission,
       revision: string,
     ) => Promise<T | null>,
+    budget: "standard" | "interactive-release" = "standard",
   ) => {
     const selected = approval.find(draftId);
     if (selected === null) return { state: "not-approved" } as const;
-    const deadline = AbortSignal.timeout(6000);
+    const deadline = AbortSignal.timeout(
+      budget === "interactive-release" ? privateReleaseSearchTimeoutMs : 6000,
+    );
     const signal = AbortSignal.any([permission.signal, deadline]);
     const digest = Buffer.from(selected.keySha256, "hex");
     try {
@@ -185,6 +198,7 @@ export function createPrivateArrDraftInspection(
 ) {
   const withDraft = createPrivateRead(options);
   const proofKey = randomBytes(32);
+  const releasePages = createPrivateReleasePages();
   const queueComparison = createQueueComparison(
     optionsForPagedCatalogue.queueComparisonClock,
   );
@@ -719,6 +733,64 @@ export function createPrivateArrDraftInspection(
       : result;
   }
 
+  async function inspectReleases(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateReleaseSearchInput.safeParse(request),
+      scope = permission.selectionScope;
+    if (contract !== "private-web" || !query.success || !scope)
+      return { status: "unavailable" } as const;
+    const input = query.data;
+    const result = await withDraft(
+      actor,
+      input.source,
+      permission,
+      async (read, approved, permit, revision) => {
+        if ((approved.kind === "Radarr") !== (input.target.kind === "film"))
+          return null;
+        if (input.sessionId !== undefined)
+          return releasePages.read(input, actor, scope, revision);
+        const release = acquirePrivateReleaseSearch(actor, input.source);
+        if (release === null) return { status: "busy" } as const;
+        try {
+          const status = await createVerifiedArrStatus(read)(approved, permit);
+          if (status.state !== "reachable") return null;
+          const target = await createVerifiedPrivateReleaseTargetReader(read)(
+            approved,
+            permit,
+            input.target,
+          );
+          if (target === null || !(await permit.canContinue())) return null;
+          const observation = await createVerifiedPrivateReleaseReader(read)(
+            approved,
+            permit,
+            target,
+          );
+          if (observation === null || !(await permit.canContinue()))
+            return null;
+          return releasePages.save(
+            input,
+            actor,
+            scope,
+            revision,
+            target,
+            observation,
+          );
+        } finally {
+          release();
+        }
+      },
+      input.sessionId === undefined ? "interactive-release" : "standard",
+    );
+    if (result.state !== "available") return { status: "unavailable" } as const;
+    const output = privateReleasePageOutput.safeParse(result.value);
+    return output.success && matchesPrivateReleasePage(output.data, input)
+      ? output.data
+      : ({ status: "unavailable" } as const);
+  }
+
   async function inspectMediaEvidence(
     actor: string,
     request: unknown,
@@ -1002,6 +1074,7 @@ export function createPrivateArrDraftInspection(
     inspectQueue,
     inspectHistory,
     inspectMediaEvidence,
+    inspectReleases,
     inspectQueuePair,
     checkApproval,
     reviewObservations,

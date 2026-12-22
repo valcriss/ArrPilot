@@ -1247,3 +1247,24 @@ is client-held, not a credential or durable server observation. Rate and
 remaining time are estimates from two samples, possible stagnation only
 means no net movement across the two-hour interval. The local five-minute
 OAuth trial does not establish a two-hour risk; no consent extension.
+
+### Interactive release search / Recherche interactive de releases
+
+The approved source's **Interactive release search** panel and private MCP
+`search_local_arr_release_page` tool search explicitly by native movie ID or
+series/season/episode. Arr may consult its configured indexers; ArrPilot does
+not call indexers or download clients directly, grab releases or change
+monitoring. The default compatible view excludes packs and rejected/unverified
+rows; filters and pages reuse a bounded redacted session (up to 15 minutes,
+subject to the shorter verified Web/OAuth access lifetime). Empty results do
+not prove indexer health; the session is not a download token.
+
+Le panneau **Recherche interactive de releases** de la source approuvée et
+l'outil MCP privé recherchent explicitement par identifiant natif du film ou
+série/saison/épisode. Arr peut interroger ses indexeurs configurés, mais
+ArrPilot n'appelle pas directement les indexeurs/clients et ne lance aucun
+téléchargement ni changement de surveillance. Le filtre compatible exclut les
+packs et les lignes rejetées/non confirmées. Pagination et filtres réutilisent
+une observation limitée et expurgée (15 min maximum, selon la durée plus courte
+des droits Web/OAuth). Un résultat vide ne confirme pas la santé des indexeurs.
+La session ne permet pas de sélectionner une release pour téléchargement.

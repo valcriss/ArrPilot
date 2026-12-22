@@ -82,9 +82,11 @@ function fixture(
     records: [] as unknown[],
   };
   const movies = { rows: [] as unknown[] };
+  const releases = { rows: [] as unknown[] };
   const selectedMedia = {
     value: {
       id: 8,
+      tmdbId: 401,
       title: "Média fictif",
       hasFile: true,
       statistics: { episodeFileCount: 2 },
@@ -133,38 +135,40 @@ function fixture(
           }
         : /\/api\/v3\/(movie|series)\/\d+$/.test(path)
           ? selectedMedia.value
-          : path.includes("/history?")
-            ? history
-            : path.includes("/queue?")
-              ? queue
-              : path.includes("/calendar?")
-                ? calendar.rows
-                : path.endsWith("/qualityprofile")
-                  ? [{ id: 5, name: "Profil privé" }]
-                  : path.endsWith("/rootfolder")
-                    ? [{ id: 6, path: "/test" }]
-                    : kind === "sonarr"
-                      ? path.endsWith("/episode?seriesId=8")
-                        ? [
-                            {
-                              id: 91,
-                              seriesId: 8,
-                              seasonNumber: 1,
-                              episodeNumber: 1,
-                              hasFile: true,
-                              path: "/not-for-display",
-                            },
-                          ]
-                        : [
-                            {
-                              id: 8,
-                              title: externalTitle,
-                              year: 2026,
-                              monitored: true,
-                              tvdbId: 401,
-                            },
-                          ]
-                      : movies.rows;
+          : path.includes("/release?")
+            ? releases.rows
+            : path.includes("/history?")
+              ? history
+              : path.includes("/queue?")
+                ? queue
+                : path.includes("/calendar?")
+                  ? calendar.rows
+                  : path.endsWith("/qualityprofile")
+                    ? [{ id: 5, name: "Profil privé" }]
+                    : path.endsWith("/rootfolder")
+                      ? [{ id: 6, path: "/test" }]
+                      : kind === "sonarr"
+                        ? path.endsWith("/episode?seriesId=8")
+                          ? [
+                              {
+                                id: 91,
+                                seriesId: 8,
+                                seasonNumber: 1,
+                                episodeNumber: 1,
+                                hasFile: true,
+                                path: "/not-for-display",
+                              },
+                            ]
+                          : [
+                              {
+                                id: 8,
+                                title: externalTitle,
+                                year: 2026,
+                                monitored: true,
+                                tvdbId: 401,
+                              },
+                            ]
+                        : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -221,6 +225,7 @@ function fixture(
     queue,
     history,
     movies,
+    releases,
     selectedMedia,
     failure,
   };
@@ -3384,4 +3389,189 @@ test("MCP queue comparison remains bound to verified grant across refreshed toke
     catalogue.consent.close();
     vi.useRealTimers();
   }
+});
+
+test("private interactive release search is explicit and caches only within the still approved scope", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    const target =
+      kind === "radarr"
+        ? { kind: "film", movieId: 8, tmdbId: 401 }
+        : {
+            kind: "episode",
+            seriesId: 8,
+            seasonNumber: 1,
+            episodeNumber: 1,
+            episodeId: 91,
+          };
+    const request = { source: draftId, target };
+    expect(
+      await inspect.inspectReleases("admin", request, f.permission),
+    ).toEqual({ status: "unavailable" });
+    expect(f.paths).toEqual([]);
+    const permission = { ...f.permission, selectionScope: "verified-session" };
+    f.releases.rows = [
+      {
+        approved: true,
+        rejected: false,
+        temporarilyRejected: false,
+        downloadAllowed: true,
+        title: "Fixture 1080p",
+        ...(kind === "radarr"
+          ? { mappedMovieId: 8, tmdbId: 401 }
+          : {
+              mappedSeriesId: 8,
+              mappedSeasonNumber: 1,
+              mappedEpisodeNumbers: [1],
+              fullSeason: false,
+            }),
+      },
+    ];
+    const page = await inspect.inspectReleases("admin", request, permission);
+    expect(page).toMatchObject({
+      status: "observed",
+      compatible: 1,
+      rows: [{ title: "Fixture 1080p" }],
+      feedHealth: "unverified",
+    });
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      kind === "radarr"
+        ? "/private/api/v3/movie/8"
+        : "/private/api/v3/episode?seriesId=8",
+      kind === "radarr"
+        ? "/private/api/v3/release?movieId=8"
+        : "/private/api/v3/release?episodeId=91",
+    ]);
+    if (page.status !== "observed")
+      throw new Error("Expected observed release page");
+    expect(
+      await inspect.inspectReleases(
+        "admin",
+        { ...request, sessionId: page.sessionId, filter: "all" },
+        permission,
+      ),
+    ).toMatchObject({
+      sessionId: page.sessionId,
+      observedAt: page.observedAt,
+      filter: "all",
+    });
+    expect(f.paths).toHaveLength(3);
+    expect(
+      await inspect.inspectReleases(
+        "admin",
+        { ...request, sessionId: page.sessionId },
+        { ...permission, selectionScope: "other" },
+      ),
+    ).toEqual({ status: "unavailable" });
+    f.mutate();
+    expect(
+      await inspect.inspectReleases(
+        "admin",
+        { ...request, sessionId: page.sessionId },
+        permission,
+      ),
+    ).toEqual({ status: "unavailable" });
+    expect(f.paths).toHaveLength(3);
+    expect(f.issued.every((copy) => copy.every((byte) => byte === 0))).toBe(
+      true,
+    );
+  }
+});
+
+test("MCP interactive search retains only a verified grant-bound observation", async () => {
+  const f = fixture("radarr");
+  let auth = {
+    token: "mock-initial",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "release-observation" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+  );
+  const read = (input: unknown) =>
+    catalogue.readPage.readReleases(auth, input, f.permission.signal);
+  const query = { source: draftId, target: { kind: "film", movieId: 8 } };
+  try {
+    expect(await read(query)).toBeNull();
+    expect(f.paths).toEqual([]);
+    expect(
+      await catalogue.consent.activate({
+        id: auth.extra.consentId,
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    const page = await read(query);
+    if (page?.status !== "empty") throw Error("Expected empty observation");
+    expect(page.feedHealth).toBe("unverified");
+    expect(f.paths).toHaveLength(3);
+    const cached = { ...query, sessionId: page.sessionId, filter: "all" };
+    auth = { ...auth, token: "mock-refreshed" };
+    expect(await read(cached)).toMatchObject({
+      status: "empty",
+      observedAt: page.observedAt,
+      sessionId: page.sessionId,
+    });
+    expect(f.paths).toHaveLength(3);
+    expect(
+      catalogue.consent.revokeSource("admin", auth.extra.consentId, draftId),
+    ).toBe(true);
+    expect(await read(cached)).toBeNull();
+    auth = {
+      ...auth,
+      token: "mock-new",
+      extra: { ...auth.extra, consentId: "release-observation-2" },
+    };
+    expect(
+      await catalogue.consent.activate({
+        id: auth.extra.consentId,
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    expect(await read(cached)).toEqual({ status: "unavailable" });
+    expect(f.paths).toHaveLength(3);
+  } finally {
+    catalogue.consent.close();
+  }
+});
+
+test("native search never follows a mismatched target or publishes after binding changes", async () => {
+  const f = fixture("radarr");
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  const permission = { ...f.permission, selectionScope: "verified-session" };
+  const query = {
+    source: draftId,
+    target: { kind: "film", movieId: 8, tmdbId: 401 },
+  };
+  expect(
+    await inspect.inspectReleases(
+      "admin",
+      { ...query, target: { ...query.target, tmdbId: 402 } },
+      permission,
+    ),
+  ).toEqual({ status: "unavailable" });
+  expect(f.paths).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+  ]);
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/release?")) f.mutate();
+  };
+  expect(await inspect.inspectReleases("admin", query, permission)).toEqual({
+    status: "unavailable",
+  });
+  expect(f.paths).toHaveLength(5);
+  expect(f.issued.every((copy) => copy.every((byte) => byte === 0))).toBe(true);
 });

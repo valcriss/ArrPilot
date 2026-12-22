@@ -1,4 +1,9 @@
 import {
+  privateReleaseSearchInput,
+  privateReleasePageOutput,
+  matchesPrivateReleasePage,
+} from "./private-arr-release-search.js";
+import {
   privateMediaEvidenceInput,
   privateMediaEvidenceOutput,
   matchesPrivateMediaEvidence,
@@ -787,6 +792,42 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readReleases(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateReleaseSearchInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        const scope = createHash("sha256")
+          .update(
+            JSON.stringify([
+              "mcp-private-release-search-v1",
+              auth.clientId,
+              auth.resource?.href,
+              auth.extra?.["accountId"],
+              auth.extra?.["consentId"],
+            ]),
+          )
+          .digest("base64url");
+        const result = await inspect.inspectReleases(actor, query.data, {
+          ...permission,
+          selectionScope: scope,
+        });
+        const output = privateReleasePageOutput.safeParse(result);
+        return output.success &&
+          matchesPrivateReleasePage(output.data, query.data)
+          ? output.data
+          : null;
+      },
+    );
+  }
+
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -824,6 +865,7 @@ export function createLocalMcpApprovedCataloguePage(
     readQueue,
     readHistory,
     readMediaEvidence,
+    readReleases,
     readQueuePair,
   });
 }

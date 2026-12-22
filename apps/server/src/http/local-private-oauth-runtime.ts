@@ -77,6 +77,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readQueue?: NonNullable<Endpoint["readQueue"]>;
   readHistory?: NonNullable<Endpoint["readHistory"]>;
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
+  readReleases?: NonNullable<Endpoint["readReleases"]>;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
 };
 
@@ -209,6 +210,7 @@ export async function startLocalPrivateOAuthRuntime(
       ...(options.readMediaEvidence
         ? { readMediaEvidence: options.readMediaEvidence }
         : {}),
+      ...(options.readReleases ? { readReleases: options.readReleases } : {}),
       ...(options.readQueuePair
         ? { readQueuePair: options.readQueuePair }
         : {}),
