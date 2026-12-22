@@ -1489,6 +1489,22 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       kind: "sonarr",
       totalRecords: 0,
     });
+    expect(
+      (
+        await sendQueue(
+          { ...queueInput, filters: { nativeStatus: "paused" } },
+          authorized,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await sendQueue(
+          { ...queueInput, filters: { protocol: "http" } },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
     const sendPair = (body: unknown, headers: Record<string, string>) =>
       fetch(origin + drafts + "/private-queue-pair", {
         method: "POST",
@@ -1512,6 +1528,14 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       reportedEntries: 0,
       observedSources: 1,
     });
+    expect(
+      (
+        await sendPair(
+          { ...pairInput, filters: { protocol: "torrent" } },
+          authorized,
+        )
+      ).status,
+    ).toBe(404);
     const sendHistory = (body: unknown, headers: Record<string, string>) =>
       fetch(origin + drafts + "/private-history", {
         method: "POST",
@@ -1531,6 +1555,22 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       kind: "radarr",
       fileEvidence: "not-checked",
     });
+    expect(
+      (
+        await sendHistory(
+          { ...queueInput, filters: { event: "ignored-recorded" } },
+          authorized,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await sendHistory(
+          { ...queueInput, filters: { event: "bogus" } },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
     const sendEvidence = (body: unknown, headers: Record<string, string>) =>
       fetch(origin + drafts + "/private-media-evidence", {
         method: "POST",

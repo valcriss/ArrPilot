@@ -3,6 +3,7 @@ import {
   privateHistoryInput,
   privateHistoryOutput,
   projectPrivateHistory,
+  historyNativeEventType,
 } from "./private-arr-history.js";
 
 function page(records: unknown[], number = 1, total = records.length) {
@@ -213,6 +214,84 @@ test("the output contract rejects fabricated page event counts or date coverage"
         ...result.pageSummary,
         events: { ...result.pageSummary.events, "grab-recorded": 0 },
       },
+    }).success,
+  ).toBe(false);
+});
+
+test("history filters use the exact source's event code and reject mismatched rows", () => {
+  expect(historyNativeEventType("Sonarr", "file-removal-recorded")).toBe(5);
+  expect(historyNativeEventType("Radarr", "file-removal-recorded")).toBe(6);
+  expect(historyNativeEventType("Sonarr", "file-rename-recorded")).toBe(6);
+  expect(historyNativeEventType("Radarr", "file-rename-recorded")).toBe(8);
+  expect(historyNativeEventType("Sonarr", "ignored-recorded")).toBe(7);
+  expect(historyNativeEventType("Radarr", "ignored-recorded")).toBe(9);
+  expect(historyNativeEventType("Sonarr", "folder-import-recorded")).toBe(2);
+  expect(historyNativeEventType("Radarr", "folder-import-recorded")).toBe(7);
+  expect(
+    projectPrivateHistory(
+      "Radarr",
+      1,
+      page([{ id: 1, eventType: "episodeFileDeleted" }]),
+      new Date(),
+      undefined,
+      { event: "file-removal-recorded" },
+    ),
+  ).toEqual({ state: "unavailable" });
+  const filters = { event: "ignored-recorded" } as const;
+  expect(
+    projectPrivateHistory(
+      "Sonarr",
+      2,
+      page([{ id: 1, eventType: "downloadIgnored" }], 2, 26),
+      new Date(),
+      undefined,
+      filters,
+    ),
+  ).toMatchObject({
+    state: "observed",
+    page: 2,
+    totalRecords: 26,
+    appliedFilters: filters,
+    pageSummary: { entries: 1 },
+  });
+  expect(
+    projectPrivateHistory(
+      "Sonarr",
+      1,
+      page([{ id: 1, eventType: "downloadIgnored" }]),
+      new Date(),
+      undefined,
+      filters,
+    ),
+  ).toMatchObject({ state: "observed", appliedFilters: filters });
+  expect(
+    projectPrivateHistory(
+      "Radarr",
+      1,
+      page([]),
+      new Date(),
+      undefined,
+      filters,
+    ),
+  ).toMatchObject({
+    state: "observed",
+    appliedFilters: filters,
+    totalRecords: 0,
+  });
+  expect(
+    projectPrivateHistory(
+      "Radarr",
+      1,
+      page([{ id: 1, eventType: "downloadFailed" }]),
+      new Date(),
+      undefined,
+      filters,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    privateHistoryInput.safeParse({
+      source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+      filters: { event: "unknown" },
     }).success,
   ).toBe(false);
 });

@@ -6,10 +6,12 @@ import {
 import {
   privateHistoryInput,
   privateHistoryOutput,
+  matchesPrivateHistoryPage,
 } from "../application/private-arr-history.js";
 import {
   privateQueueInput,
   privateQueueOutput,
+  matchesPrivateQueuePage,
   privateQueuePairInput,
   privateQueuePairOutput,
 } from "../application/private-arr-queue.js";
@@ -2936,10 +2938,16 @@ export function createLocalWebLoginRoutes(
           if (
             output.success &&
             !signal.aborted &&
-            (output.data.first.state !== "observed" ||
-              output.data.first.page === input.value.firstPage) &&
-            (output.data.second.state !== "observed" ||
-              output.data.second.page === input.value.secondPage)
+            matchesPrivateQueuePage(
+              output.data.first,
+              input.value.firstPage,
+              input.value.filters,
+            ) &&
+            matchesPrivateQueuePage(
+              output.data.second,
+              input.value.secondPage,
+              input.value.filters,
+            )
           )
             return reply(response, 200, undefined, output.data);
           return reply(response, 404);
@@ -2968,7 +2976,11 @@ export function createLocalWebLoginRoutes(
           return reply(response, 403);
         const isQueue = request.url === privateWebQueuePath;
         const isHistory = request.url === privateWebHistoryPath;
-        const input = await readBoundedLocalJson(
+        const input = await readBoundedLocalJson<
+          | z.infer<typeof privateQueueInput>
+          | z.infer<typeof privateHistoryInput>
+          | z.infer<typeof privateWebRadarrPageInput>
+        >(
           request.rawHeaders,
           request,
           512,
@@ -3011,17 +3023,37 @@ export function createLocalWebLoginRoutes(
           if (response.destroyed || stop.signal.aborted) return;
           if (!(await stillSignedIn())) return reply(response, 403);
           if (response.destroyed || stop.signal.aborted) return;
-          const output = (
-            isHistory
-              ? privateHistoryOutput
-              : isQueue
-                ? privateQueueOutput
-                : privateSingleCataloguePageOutput
-          ).safeParse(result);
+          if (isHistory) {
+            const query = privateHistoryInput.safeParse(input.value),
+              output = privateHistoryOutput.safeParse(result);
+            return query.success &&
+              output.success &&
+              matchesPrivateHistoryPage(
+                output.data,
+                query.data.page,
+                query.data.filters,
+              )
+              ? reply(response, 200, undefined, output.data)
+              : reply(response, 404);
+          }
+          if (isQueue) {
+            const query = privateQueueInput.safeParse(input.value),
+              output = privateQueueOutput.safeParse(result);
+            return query.success &&
+              output.success &&
+              matchesPrivateQueuePage(
+                output.data,
+                query.data.page,
+                query.data.filters,
+              )
+              ? reply(response, 200, undefined, output.data)
+              : reply(response, 404);
+          }
+          const output = privateSingleCataloguePageOutput.safeParse(result);
           if (
             output.success &&
             (output.data.state === "unavailable" ||
-              ((isQueue || isHistory || output.data.kind === "radarr") &&
+              (output.data.kind === "radarr" &&
                 output.data.page === input.value.page))
           )
             return reply(response, 200, undefined, output.data);

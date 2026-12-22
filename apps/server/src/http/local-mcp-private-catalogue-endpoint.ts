@@ -6,10 +6,12 @@ import {
 import {
   privateHistoryInput,
   privateHistoryOutput,
+  matchesPrivateHistoryPage,
 } from "../application/private-arr-history.js";
 import {
   privateQueueInput,
   privateQueueOutput,
+  matchesPrivateQueuePage,
   privateQueuePairInput,
   privateQueuePairOutput,
 } from "../application/private-arr-queue.js";
@@ -398,7 +400,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_download_queue",
           {
             description:
-              "Read a fresh native queue page from one explicitly approved Sonarr or Radarr source. Rows are native reports, not a confirmed transfer or file. Telemetry uses allowlisted native states, attention, protocol, quality, addition time and a future native completion estimate only for coherent active downloads; other estimates are unknown. Page summaries count only returned entries, not unique transfers or whole-queue totals, and volumes cover known values only. At most 25 entries per page and 100 pages. No direct download-client access, commands, deletion, or writes. A missing queue entry is not evidence of success or failure.",
+              "Read a fresh native queue page from one explicitly approved Sonarr or Radarr source. Rows are native reports, not a confirmed transfer or file. Telemetry uses allowlisted native states, attention, protocol, quality, addition time and a future native completion estimate only for coherent active downloads; other estimates are unknown. Optional filters.nativeStatus and filters.protocol are applied by the native source before pagination, not by normalized state. Page summaries count only returned entries, not unique transfers or whole-queue totals, and volumes cover known values only. At most 25 entries per page and 100 pages. No direct download-client access, commands, deletion, or writes. A missing queue entry is not evidence of success or failure.",
             inputSchema: privateQueueInput,
             outputSchema: privateQueueOutput,
             annotations: {
@@ -423,8 +425,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             if (
               !output.success ||
               signal.aborted ||
-              (output.data.state === "observed" &&
-                output.data.page !== input.page)
+              !matchesPrivateQueuePage(output.data, input.page, input.filters)
             )
               return {
                 isError: true,
@@ -442,7 +443,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_download_queues",
           {
             description:
-              "Consult two exact selected Sonarr or Radarr source queues with independent consent and independent page numbers. Keep the two source observations separate. A partial response counts only observed entries; the reported count is not unique transfers. Each side has its own telemetry and page-only summary. No download-client access, commands or writes.",
+              "Consult two exact selected Sonarr or Radarr source queues with independent consent and independent page numbers. Keep the two source observations separate. A partial response counts only observed entries; the reported count is not unique transfers. Optional filters.nativeStatus and filters.protocol narrow both selected native sources before pagination. Each side has its own telemetry and page-only summary. No download-client access, commands or writes.",
             inputSchema: privateQueuePairInput,
             outputSchema: privateQueuePairOutput,
             annotations: {
@@ -467,10 +468,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             if (
               !output.success ||
               signal.aborted ||
-              (output.data.first.state === "observed" &&
-                output.data.first.page !== input.firstPage) ||
-              (output.data.second.state === "observed" &&
-                output.data.second.page !== input.secondPage)
+              !matchesPrivateQueuePage(
+                output.data.first,
+                input.firstPage,
+                input.filters,
+              ) ||
+              !matchesPrivateQueuePage(
+                output.data.second,
+                input.secondPage,
+                input.filters,
+              )
             )
               return {
                 isError: true,
@@ -488,7 +495,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_download_history",
           {
             description:
-              "Read one fresh page of native Sonarr or Radarr history for one explicitly approved source. Events record what Arr reported, not current file availability or correlation with an ArrPilot command. Up to 25 entries per page and 100 pages. Page event counts and observed date range cover only the current page, not a success rate. Media names only if nested native metadata matches the event media IDs; paths, download IDs and raw messages are omitted. No client access or writes.",
+              "Read one fresh page of native Sonarr or Radarr history for one explicitly approved source. Events record what Arr reported, not current file availability or correlation with an ArrPilot command. Up to 25 entries per page and 100 pages. Optional filters.event narrows the native source by event type before pagination. Page event counts and observed date range cover only the current page, not a success rate. Media names only if nested native metadata matches the event media IDs; paths, download IDs and raw messages are omitted. No client access or writes.",
             inputSchema: privateHistoryInput,
             outputSchema: privateHistoryOutput,
             annotations: {
@@ -513,8 +520,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             if (
               !output.success ||
               signal.aborted ||
-              (output.data.state === "observed" &&
-                output.data.page !== input.page)
+              !matchesPrivateHistoryPage(output.data, input.page, input.filters)
             )
               return {
                 isError: true,
@@ -532,7 +538,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_media_download_evidence",
           {
             description:
-              "Read a current declared film or series file state and independent, native filtered queue and history pages for one exact local media ID on one explicitly approved source. Use source-native IDs, not TMDB/TVDB. Partial results distinguish unavailable pages from empty pages; queue telemetry and history statistics cover only the respective native pages. The link is only the same media on the same source, not a correlation of transfers or commands; no disk check, client access or writes.",
+              "Read a current declared film or series file state and independent, native filtered queue and history pages for one exact local media ID on one explicitly approved source. Use source-native IDs, not TMDB/TVDB. Partial results distinguish unavailable pages from empty pages; Optional queueFilters.nativeStatus/queueFilters.protocol and historyFilters.event are native pre-pagination filters; queue telemetry and history statistics cover only the respective native pages. The link is only the same media on the same source, not a correlation of transfers or commands; no disk check, client access or writes.",
             inputSchema: privateMediaEvidenceInput,
             outputSchema: privateMediaEvidenceOutput,
             annotations: {

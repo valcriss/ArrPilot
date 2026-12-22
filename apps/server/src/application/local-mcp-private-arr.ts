@@ -6,12 +6,14 @@ import {
 import {
   privateHistoryInput,
   privateHistoryOutput,
+  matchesPrivateHistoryPage,
 } from "./private-arr-history.js";
 import {
   privateQueueInput,
   privateQueueOutput,
   privateQueuePairInput,
   projectPrivateQueuePair,
+  matchesPrivateQueuePage,
 } from "./private-arr-queue.js";
 import {
   privateWorkCatalogueRequest,
@@ -643,8 +645,20 @@ export function createLocalMcpApprovedCataloguePage(
       )
         return null;
       return projectPrivateQueuePair(
-        restriction?.has(firstSource) ? result.first : { state: "unavailable" },
-        restriction?.has(secondSource)
+        restriction?.has(firstSource) &&
+          matchesPrivateQueuePage(
+            result.first,
+            query.data.firstPage,
+            query.data.filters,
+          )
+          ? result.first
+          : { state: "unavailable" },
+        restriction?.has(secondSource) &&
+          matchesPrivateQueuePage(
+            result.second,
+            query.data.secondPage,
+            query.data.filters,
+          )
           ? result.second
           : { state: "unavailable" },
       );
@@ -706,7 +720,14 @@ export function createLocalMcpApprovedCataloguePage(
             permission,
           );
           const output = privateHistoryOutput.safeParse(result);
-          return output.success ? output.data : null;
+          return output.success &&
+            matchesPrivateHistoryPage(
+              output.data,
+              query.data.page,
+              query.data.filters,
+            )
+            ? output.data
+            : null;
         } finally {
           activeScopes.delete(actor);
         }
@@ -735,7 +756,14 @@ export function createLocalMcpApprovedCataloguePage(
             permission,
           );
           const output = privateQueueOutput.safeParse(result);
-          return output.success ? output.data : null;
+          return output.success &&
+            matchesPrivateQueuePage(
+              output.data,
+              query.data.page,
+              query.data.filters,
+            )
+            ? output.data
+            : null;
         } finally {
           activeScopes.delete(actor);
         }

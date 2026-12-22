@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { privateQueueInput, privateQueueOutput } from "./private-arr-queue.js";
+import {
+  privateQueueInput,
+  privateQueueOutput,
+  matchesPrivateQueuePage,
+} from "./private-arr-queue.js";
 import {
   privateHistoryInput,
   privateHistoryOutput,
+  matchesPrivateHistoryPage,
 } from "./private-arr-history.js";
 
 export const privateMediaNativeId = z.int().positive().max(2_147_483_647);
@@ -13,6 +18,8 @@ export const privateMediaEvidenceInput = z.strictObject({
   nativeId: privateMediaNativeId,
   queuePage: privateQueueInput.shape.page,
   historyPage: privateHistoryInput.shape.page,
+  queueFilters: privateQueueInput.shape.filters,
+  historyFilters: privateHistoryInput.shape.filters,
 });
 
 const media = z.strictObject({
@@ -103,9 +110,11 @@ export function matchesPrivateMediaEvidence(
     value.source === input.source &&
     value.media.kind === input.kind &&
     value.media.nativeId === input.nativeId &&
-    (value.queue.state !== "observed" ||
-      value.queue.page === input.queuePage) &&
-    (value.history.state !== "observed" ||
-      value.history.page === input.historyPage)
+    matchesPrivateQueuePage(value.queue, input.queuePage, input.queueFilters) &&
+    matchesPrivateHistoryPage(
+      value.history,
+      input.historyPage,
+      input.historyFilters,
+    )
   );
 }
