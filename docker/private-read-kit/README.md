@@ -442,6 +442,12 @@ ne contacte ni Sonarr ni Radarr ; elle ne garantit pas la disponibilité
 de leur catalogue. Chaque approbation vérifiée propose un raccourci vers le
 bouton de lecture Sonarr ou le formulaire paginé Radarr, sans lancer de
 requête. La lecture ou la recherche suivante vérifie de nouveau l’accès.
+Dans le catalogue paginé Radarr, tu peux filtrer sur une période de sortie
+inclusive de 1 à 366 jours et choisir cinéma, numérique ou disque. Le
+bilan distingue les films dans la période, hors période ou qui n’ont
+pas de date connue pour le type choisi. Les dates affichées sont celles
+signalées par Radarr, pas une preuve de présence du fichier.
+
 Pour une vue commune de catalogues qui tiennent dans la limite ci-dessus,
 clique sur **Lire les sources sélectionnées**.
 La sélection seule ne lance rien ; deux lectures au plus sont faites en

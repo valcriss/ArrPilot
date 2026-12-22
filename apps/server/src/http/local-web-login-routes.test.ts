@@ -1359,7 +1359,15 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         headers: { "content-type": "application/json", origin, ...headers },
         body: JSON.stringify(body),
       });
-    const movieInput = { source: draftId, page: 500 };
+    const movieInput = {
+      source: draftId,
+      page: 500,
+      releaseWindow: {
+        from: "2026-12-30",
+        to: "2027-01-02",
+        kind: "digitalOn",
+      },
+    };
     expect((await sendMoviePage(movieInput, {})).status).toBe(401);
     expect((await sendMoviePage(movieInput, { cookie })).status).toBe(403);
     expect(
@@ -1377,6 +1385,17 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       (
         await sendMoviePage(
           { ...movieInput, url: "https://example.invalid" },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await sendMoviePage(
+          {
+            ...movieInput,
+            releaseWindow: { from: "2026-12-30", to: "2026-12-29" },
+          },
           authorized,
         )
       ).status,

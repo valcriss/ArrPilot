@@ -4159,6 +4159,28 @@ function makePrivateRadarrPagePanel(row, item, group) {
     ["none", "Aucun fichier signalé", "No file reported"],
     ["unknown", "État inconnu", "Unknown status"],
   ]);
+  function dateField(fr, en) {
+    const field = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "date";
+    input.min = "0001-01-01";
+    input.max = "9999-12-31";
+    field.append(label(fr, en), " ", input);
+    return { field, input };
+  }
+  const from = dateField("Début de période", "Period start");
+  const to = dateField("Fin de période", "Period end");
+  const release = selectField("Type de sortie", "Release type", [
+    ["", "Toutes les sorties", "All releases"],
+    ["theatricalOn", "Cinéma", "Theatrical"],
+    ["digitalOn", "Numérique", "Digital"],
+    ["physicalOn", "Disque", "Physical"],
+  ]);
+  const releaseLabels = {
+    theatricalOn: label("Cinéma", "Theatrical"),
+    digitalOn: label("Numérique", "Digital"),
+    physicalOn: label("Disque", "Physical"),
+  };
   const search = document.createElement("button");
   search.type = "submit";
   search.textContent = label("Rechercher", "Search");
@@ -4166,7 +4188,20 @@ function makePrivateRadarrPagePanel(row, item, group) {
   status.setAttribute("role", "status");
   const fileSummary = document.createElement("p");
   fileSummary.setAttribute("role", "status");
+  const releaseSummary = document.createElement("p");
+  releaseSummary.setAttribute("role", "status");
   const list = document.createElement("ul");
+  function showReleaseSummary(counts, total) {
+    if (!counts) return;
+    const { considered, outside, missing } = counts;
+    if ([considered, outside, missing].some((n) => !Number.isSafeInteger(n) || n < 0 || n > 10000) ||
+        total + outside + missing !== considered) return;
+    releaseSummary.textContent =
+      label("Pour cette période : ", "For this period: ") +
+      total + label(" dans la période · ", " within range · ") +
+      outside + label(" hors période · ", " outside range · ") +
+      missing + label(" sans date de sortie connue", " with unknown release date");
+  }
   function fileLabel(state) {
     if (state === "reported") return label("Fichier signalé par Radarr", "File reported by Radarr");
     if (state === "none") return label("Aucun fichier signalé par Radarr", "No file reported by Radarr");
@@ -4205,6 +4240,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
     clearTimeout(expiration);
     list.replaceChildren();
     fileSummary.textContent = "";
+    releaseSummary.textContent = "";
     previous.disabled = next.disabled = true;
     target.input.disabled = jump.disabled = true;
     target.input.value = "";
@@ -4218,6 +4254,16 @@ function makePrivateRadarrPagePanel(row, item, group) {
   async function load(requestedPage) {
     if (!csrf || !row.isConnected || group?.blocked() || !panel.open || !form.checkValidity()) return;
     reset();
+    const hasPeriod = Boolean(from.input.value || to.input.value || release.input.value);
+    const start = from.input.valueAsNumber, end = to.input.valueAsNumber;
+    if (hasPeriod && (!Number.isFinite(start) || !Number.isFinite(end) ||
+        start > end || end - start >= 366 * 86400000)) {
+      status.textContent = label(
+        "Choisis une période chronologique de 1 à 366 jours.",
+        "Choose an ordered period of 1 to 366 days.",
+      );
+      return;
+    }
     const controller = new AbortController();
     active = controller;
     search.disabled = true;
@@ -4239,6 +4285,10 @@ function makePrivateRadarrPagePanel(row, item, group) {
           ...(year.input.value ? {year: year.input.valueAsNumber} : {}),
           ...(monitoring.input.value ? {monitoring: monitoring.input.value} : {}),
           ...(file.input.value ? {fileState: file.input.value} : {}),
+          ...(hasPeriod ? {releaseWindow: {
+            from: from.input.value, to: to.input.value,
+            ...(release.input.value ? {kind: release.input.value} : {}),
+          }} : {}),
         }),
       });
       if (!current()) return;
@@ -4262,6 +4312,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
         ? label("Aucun film ne correspond.", "No matching films.")
         : label("Page ", "Page ") + page + " · " + data.totalMatches + label(" films", " films");
       showFileSummary(data.fileCounts, data.totalMatches);
+      if (hasPeriod) showReleaseSummary(data.releaseCoverage, data.totalMatches);
       for (const film of data.rows) {
         const li = document.createElement("li");
         const title = document.createElement("span");
@@ -4269,6 +4320,14 @@ function makePrivateRadarrPagePanel(row, item, group) {
         title.textContent = film.title + (film.year > 0 ? " (" + film.year + ")" : "");
         fileStatus.textContent = fileLabel(film.files);
         li.append(title, " · ", fileStatus);
+        for (const [kind, caption] of Object.entries(releaseLabels)) {
+          const day = film.releaseDates?.[kind];
+          if (typeof day !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day)) continue;
+          const time = document.createElement("time");
+          time.dateTime = day;
+          time.textContent = day;
+          li.append(" · " + caption + " : ", time);
+        }
         list.append(li);
       }
       pages = Math.ceil(data.totalMatches / 20);
@@ -4300,6 +4359,9 @@ function makePrivateRadarrPagePanel(row, item, group) {
   year.input.addEventListener("input", reset);
   monitoring.input.addEventListener("change", reset);
   file.input.addEventListener("change", reset);
+  from.input.addEventListener("input", reset);
+  to.input.addEventListener("input", reset);
+  release.input.addEventListener("change", reset);
   jumpForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const requested = target.input.valueAsNumber;
@@ -4310,9 +4372,10 @@ function makePrivateRadarrPagePanel(row, item, group) {
     if (page > 1 && pages > 0) void load(Math.min(page - 1, pages));
   });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
-  form.append(field, " ", year.field, " ", monitoring.field, " ", file.field, " ", search);
+  form.append(field, " ", year.field, " ", monitoring.field, " ", file.field,
+    " ", from.field, " ", to.field, " ", release.field, " ", search);
   jumpForm.append(target.field, " ", jump);
-  panel.append(summary, form, status, fileSummary, list, previous, " ", next, jumpForm);
+  panel.append(summary, form, status, fileSummary, releaseSummary, list, previous, " ", next, jumpForm);
   reset();
   return { panel, reset, show: () => { panel.open = true; search.focus(); } };
 }
