@@ -1,6 +1,8 @@
 import {
   privateQueueInput,
   privateQueueOutput,
+  privateQueuePairInput,
+  privateQueuePairOutput,
 } from "../application/private-arr-queue.js";
 import {
   privateWorkCatalogueOutput,
@@ -49,6 +51,7 @@ type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
 type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
 type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
+type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadQueue = PrivateCatalogue["readQueue"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
@@ -160,6 +163,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readWorkCatalogue?: ReadWorkCatalogue;
   readDestination?: ReadDestination;
   readQueue?: ReadQueue;
+  readQueuePair?: ReadQueuePair;
 }) {
   const transport = createMcpHandler(
     ({ authInfo }) => {
@@ -408,6 +412,52 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               signal.aborted ||
               (output.data.state === "observed" &&
                 output.data.page !== input.page)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readQueuePair = options.readQueuePair;
+      if (readQueuePair)
+        server.registerTool(
+          "read_local_arr_download_queues",
+          {
+            description:
+              "Consult two exact selected Sonarr or Radarr source queues with independent consent and independent page numbers. Keep the two source observations separate. A partial response counts only observed entries; the reported count is not unique transfers. No download-client access, commands or writes.",
+            inputSchema: privateQueuePairInput,
+            outputSchema: privateQueuePairOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadQueuePair>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readQueuePair(authInfo, input, signal);
+            } catch {
+              /* Do not relay upstream errors. */
+            }
+            const output = privateQueuePairOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              (output.data.first.state === "observed" &&
+                output.data.first.page !== input.firstPage) ||
+              (output.data.second.state === "observed" &&
+                output.data.second.page !== input.secondPage)
             )
               return {
                 isError: true,

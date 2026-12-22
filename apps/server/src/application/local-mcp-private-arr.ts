@@ -1,4 +1,9 @@
-import { privateQueueInput, privateQueueOutput } from "./private-arr-queue.js";
+import {
+  privateQueueInput,
+  privateQueueOutput,
+  privateQueuePairInput,
+  projectPrivateQueuePair,
+} from "./private-arr-queue.js";
 import {
   privateWorkCatalogueRequest,
   projectObservedWorkCatalogue,
@@ -589,6 +594,56 @@ export function createLocalMcpApprovedCataloguePage(
   }
   const previewDestination =
     createApprovedPrivateArrDestinationPreview(options);
+  async function readQueuePair(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateQueuePairInput.safeParse(input);
+    if (!query.success || signal.aborted) return null;
+    const binding = bindAgenda(auth);
+    if (binding === null) return null;
+    const { firstSource, secondSource } = query.data;
+    const allowed = await binding.readRestriction();
+    if (
+      signal.aborted ||
+      !(allowed?.has(firstSource) || allowed?.has(secondSource))
+    )
+      return null;
+    const actor = binding.accountId;
+    if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+    activeScopes.add(actor);
+    try {
+      const permission = (source: string) => ({
+        signal,
+        stillSignedIn: async () =>
+          !signal.aborted &&
+          (await binding.readRestriction())?.has(source) === true &&
+          !signal.aborted,
+      });
+      const result = await inspect.inspectQueuePair(
+        actor,
+        query.data,
+        permission,
+      );
+      const restriction = await binding.readRestriction();
+      if (
+        !result ||
+        signal.aborted ||
+        !(restriction?.has(firstSource) || restriction?.has(secondSource))
+      )
+        return null;
+      return projectPrivateQueuePair(
+        restriction?.has(firstSource) ? result.first : { state: "unavailable" },
+        restriction?.has(secondSource)
+          ? result.second
+          : { state: "unavailable" },
+      );
+    } finally {
+      activeScopes.delete(actor);
+    }
+  }
+
   async function readQueue(
     auth: AuthInfo,
     input: unknown,
@@ -653,6 +708,7 @@ export function createLocalMcpApprovedCataloguePage(
     readWorkCatalogue,
     readDestination,
     readQueue,
+    readQueuePair,
   });
 }
 

@@ -1,4 +1,9 @@
-import { privateQueueInput } from "./private-arr-queue.js";
+import {
+  privateQueueInput,
+  privateQueuePairInput,
+  privateQueueOutput,
+  projectPrivateQueuePair,
+} from "./private-arr-queue.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { z } from "zod";
@@ -699,7 +704,7 @@ export function createPrivateArrDraftInspection(
       : result;
   }
 
-  async function inspectQueue(
+  async function observeQueue(
     actor: string,
     request: unknown,
     permission: Permission,
@@ -707,11 +712,11 @@ export function createPrivateArrDraftInspection(
     const query = privateQueueInput.safeParse(request);
     if (contract !== "private-web" || !query.success)
       return { state: "not-approved" } as const;
-    const result = await withDraft(
+    return withDraft(
       actor,
       query.data.source,
       permission,
-      async (read, input, permit) => {
+      async (read, input, permit, revision) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
         const queue = await createVerifiedPrivateQueueReader(read)(
@@ -719,10 +724,76 @@ export function createPrivateArrDraftInspection(
           permit,
           query.data.page,
         );
-        return queue.state === "observed" ? queue : null;
+        if (queue.state !== "observed") return null;
+        const issued = Date.now();
+        return {
+          queue,
+          observation:
+            issued +
+            "." +
+            sign(actor, query.data.source, revision, issued).toString("hex"),
+        };
       },
     );
-    return result.state === "available" ? result.value : result;
+  }
+
+  async function inspectQueue(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const result = await observeQueue(actor, request, permission);
+    return result.state === "available" ? result.value.queue : result;
+  }
+
+  async function inspectQueuePair(
+    actor: string,
+    request: unknown,
+    permission: (source: string) => Permission,
+  ) {
+    const query = privateQueuePairInput.safeParse(request);
+    if (contract !== "private-web" || !query.success) return null;
+    const { firstSource, secondSource, firstPage, secondPage } = query.data;
+    const firstPermission = permission(firstSource);
+    const secondPermission = permission(secondSource);
+    const unavailable = { state: "unavailable" } as const;
+    const first = (await firstPermission.stillSignedIn())
+      ? await observeQueue(
+          actor,
+          { source: firstSource, page: firstPage },
+          firstPermission,
+        )
+      : unavailable;
+    const second = (await secondPermission.stillSignedIn())
+      ? await observeQueue(
+          actor,
+          { source: secondSource, page: secondPage },
+          secondPermission,
+        )
+      : unavailable;
+    const project = async (
+      id: string,
+      result: typeof first,
+      permit: Permission,
+    ) => {
+      if (
+        result.state !== "available" ||
+        !(await reviewObservations(
+          actor,
+          [{ draftId: id, observation: result.value.observation }],
+          permit,
+        ))
+      )
+        return unavailable;
+      const safe = privateQueueOutput.safeParse(result.value.queue);
+      return safe.success ? safe.data : unavailable;
+    };
+    const left = await project(firstSource, first, firstPermission);
+    const right = await project(secondSource, second, secondPermission);
+    return projectPrivateQueuePair(
+      (await firstPermission.stillSignedIn()) ? left : unavailable,
+      (await secondPermission.stillSignedIn()) ? right : unavailable,
+    );
   }
 
   async function inspectRadarrPage(
@@ -766,6 +837,7 @@ export function createPrivateArrDraftInspection(
   return Object.assign(inspect, {
     inspectRadarrPage,
     inspectQueue,
+    inspectQueuePair,
     checkApproval,
     reviewObservations,
     inspectSonarrEpisodes,

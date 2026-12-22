@@ -681,6 +681,96 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByText("File de téléchargement", { exact: true })
       .click();
     await page.unroute("**/instance-drafts/private-queue");
+    let pairReads = 0;
+    await page.route("**/instance-drafts/private-queue-pair", async (route) => {
+      pairReads++;
+      const input = route.request().postDataJSON();
+      expect(input.firstSource).not.toBe(input.secondSource);
+      expect(input.firstPage).toBe(1);
+      expect(input.secondPage).toBe(1);
+      const left = {
+        state: "observed",
+        kind: "sonarr",
+        page: 1,
+        totalRecords: 1,
+        nextPage: null,
+        beyondPageLimit: false,
+        observedAt: "2026-01-01T00:00:00.000Z",
+        rows: [
+          {
+            queueId: 1,
+            label: "Transfert partagé",
+            state: "queued",
+            progress: null,
+            sizeBytes: null,
+            remainingBytes: null,
+          },
+        ],
+      };
+      const right = { ...left, kind: "radarr" };
+      return route.fulfill({
+        json:
+          pairReads === 1
+            ? {
+                state: "observed",
+                first: left,
+                second: right,
+                reportedEntries: 2,
+                observedSources: 2,
+                identity: "per-source-not-deduplicated",
+              }
+            : {
+                state: "partial",
+                first: left,
+                second: { state: "unavailable" },
+                reportedEntries: 1,
+                observedSources: 1,
+                identity: "per-source-not-deduplicated",
+              },
+      });
+    });
+    const pair = page.getByRole("region", {
+      name: "Files de téléchargement sélectionnées",
+    });
+    const readQueues = pair.getByRole("button", {
+      name: "Lire les deux files",
+    });
+    await expect(readQueues).toBeDisabled();
+    await pair
+      .getByRole("combobox", { name: "Première source" })
+      .selectOption({ label: "Sonarr de recette (Sonarr)" });
+    await pair
+      .getByRole("combobox", { name: "Deuxième source" })
+      .selectOption({ label: "Radarr de recette (Radarr)" });
+    expect(pairReads).toBe(0);
+    await readQueues.click();
+    await expect(
+      pair.getByText(
+        "2 / 2 sources lues · 2 entrées signalées (non dédupliquées).",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      pair.getByText("Transfert partagé", { exact: true }),
+    ).toHaveCount(2);
+    await readQueues.click();
+    await expect(
+      pair.getByText(
+        "1 / 2 sources lues · 1 entrée signalée (non dédupliquée).",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      pair.getByText("Transfert partagé", { exact: true }),
+    ).toHaveCount(1);
+    await pair
+      .getByRole("combobox", { name: "Deuxième source" })
+      .selectOption("");
+    await expect(
+      pair.getByText("Transfert partagé", { exact: true }),
+    ).toHaveCount(0);
+    await expect(readQueues).toBeDisabled();
+    await page.unroute("**/instance-drafts/private-queue-pair");
 
     const destinationCalls = [];
     const profile = { id: 11, name: "Profil de test" };
