@@ -1116,10 +1116,22 @@ class CiNodeMirror(unittest.TestCase):
                 "\nFROM node:", "\nFROM public.ecr.aws/docker/library/node:", 1
             ))
             self.assertFalse(Path((work / "recipe.path").read_text().strip()).exists())
+            # The exact prior Bookworm fixture remains usable for schema-boundary
+            # tests; a mixed or unapproved reference is never silently rewritten.
+            current_line = next(line for line in recipe.splitlines(keepends=True)
+                                if line.startswith("FROM node:"))
+            historical_line = ("FROM node:24.22.3-bookworm-slim@sha256:"
+                               "873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS base\n")
+            historical = recipe.replace(current_line, historical_line, 1)
+            source.write_text(historical)
+            result = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result_file.read_text(), historical.replace(
+                "\nFROM node:", "\nFROM public.ecr.aws/docker/library/node:", 1
+            ))
             result_file.unlink()
-            for rejected in (recipe.replace("bookworm-slim", "trixie-slim"),
-                             recipe + next(line for line in recipe.splitlines(keepends=True)
-                                           if line.startswith("FROM node:"))):
+            for rejected in (recipe.replace("alpine3.24", "trixie-slim"),
+                             recipe + current_line, recipe + historical_line):
                 source.write_text(rejected)
                 result = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 2, result.stderr)

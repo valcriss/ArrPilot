@@ -130,6 +130,12 @@ importers:
         specifier: 7.10.1
         version: 7.10.1(@types/node@24.19.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(better-sqlite3@12.11.1)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)
 
+  packages/maintenance:
+    dependencies:
+      prisma:
+        specifier: 7.10.1
+        version: 7.10.1(@types/node@24.19.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(better-sqlite3@12.11.1)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)
+
   packages/security: {}
 
   packages/ui:

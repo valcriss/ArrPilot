@@ -6,8 +6,20 @@ set -euo pipefail
 context=$1
 shift
 source="$context/Dockerfile"
-pin='node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530'
-if [[ $(grep -Fxc -- "FROM $pin AS base" "$source") != 1 ]]; then
+# The previous schema-boundary fixture still uses its historical Bookworm
+# image. This is a fixed allowlist, not a way to rewrite arbitrary tags.
+approved_pins=(
+  'node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5'
+  'node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530'
+)
+pin=
+for candidate in "${approved_pins[@]}"; do
+  if [[ $(grep -Fxc -- "FROM $candidate AS base" "$source") == 1 ]]; then
+    [[ -z "$pin" ]] || exit 2
+    pin=$candidate
+  fi
+done
+if [[ -z "$pin" || $(grep -c '^FROM node:' "$source") != 1 ]]; then
   printf '%s\n' 'Cannot use the CI mirror: the approved base image pin does not match exactly once.' >&2
   exit 2
 fi

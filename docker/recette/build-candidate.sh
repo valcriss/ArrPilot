@@ -39,14 +39,7 @@ curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 --max-time 180 \
 printf '%s  %s\n' "$scanner_sha" "$scratch/$scanner" | sha256sum --check
 tar -xzf "$scratch/$scanner" -C "$scratch" trivy
 "$scratch/trivy" --version
-for role in runtime initializer; do
-  if [[ "$role" == runtime ]]; then image=$runtime; else image=$initializer; fi
-  # Conservative candidate gate: no exceptions; high without a fix requires review.
-  "$scratch/trivy" image --image-src docker --scanners vuln,secret --severity HIGH,CRITICAL \
-    --exit-code 1 --format json --output "$output/$role-scan.json" "$image"
-  "$scratch/trivy" image --image-src docker --format spdx-json \
-    --output "$output/$role-sbom.spdx.json" "$image"
-done
+bash docker/recette/scan-candidate-pair.sh "$scratch/trivy" "$output" "$runtime" "$initializer"
 # Same locally identified bytes that passed native tests and scans.
 docker save "$runtime" "$initializer" | gzip -1 > "$output/images.tar.gz"
 for role in runtime initializer; do

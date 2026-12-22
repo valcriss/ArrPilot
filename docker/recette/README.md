@@ -18,7 +18,14 @@ CI non réussie ou un dépôt différent. Il construit les images sur deux
 runners natifs, teste le runtime/initialiseur et le Compose, scanne les
 deux images avec Trivy (version et empreintes des binaires épinglées) et
 produit les SBOM SPDX. Toute vulnérabilité haute ou critique ou secret
-détecté bloque la publication ; les résultats de blocage sont conservés.
+détecté bloque la publication ; les rapports des deux images sont
+conservés même si l'une échoue. La base Node LTS Alpine est épinglée à
+un digest multiarchitecture et ses paquets de sécurité sont mis à jour
+depuis le dépôt stable signé. Les modules SQLite sont compilés nativement
+pour musl, et le moteur de migration Prisma est préparé avant l'exécution
+hors réseau. Ni le runtime ni l'initialiseur n'embarquent npm, pnpm ou les
+outils de compilation et de test ; seul l'initialiseur conserve la CLI
+Prisma. Les inventaires de paquets restent intacts pour les scans.
 Les archives compressées sont conservées un jour (rapports et SBOM 30 jours). Elles sont vérifiées par SHA-256, chargées sans
 reconstruction dans le job qui seul possède la permission packages write.
 Les manifestes distants doivent pointer vers les configs testées ; les
@@ -94,7 +101,14 @@ packages. The registry indexes bind the tested configs; existing tags
 must match before reuse. No latest, release tag or automatic publication.
 The final verified artifact requires anonymous pulls, provenance
 verification and an isolated Compose smoke on both native architectures.
-A partial publish is not a verified candidate.
+A partial publish is not a verified candidate. Both scan reports are
+retained even when either image is blocked. The Node LTS Alpine base is
+pinned by its multiarchitecture digest and security packages are updated
+from the signed stable repository. SQLite modules are built natively
+for musl and the Prisma migration engine is staged before offline use.
+Neither final image contains npm, pnpm or build/test tools; only the
+initializer retains the Prisma CLI. Package inventories remain intact
+for vulnerability scanning.
 
 Use `compose.yaml` with the two verified index digests and a fresh
 `arrpilot-recette` project. The stack initializes a dedicated SQLite

@@ -26,7 +26,7 @@ trap cleanup EXIT
 test "$(docker image inspect --format '{{.Config.User}}' "$image")" = 10001:10001
 test "$(docker image inspect --format '{{.Config.User}}' "$initializer")" = 10001:10001
 docker run --rm "${runtime[@]}" --entrypoint sh "$image" -ec '
-  for tool in git python3 g++ make pnpm; do
+  for tool in git python3 g++ make pnpm npm npx yarn corepack; do
     if command -v "$tool"; then exit 1; fi
   done
   for pkg in typescript vitest playwright storybook prisma; do
@@ -39,6 +39,18 @@ docker run --rm "${runtime[@]}" --entrypoint sh "$image" -ec '
   else
     test "$?" = 2
   fi
+'
+# The migration/maintenance image retains its pinned CLI, not the build toolchain.
+docker run --rm "${runtime[@]}" --entrypoint sh "$initializer" -ec '
+  for tool in git python3 g++ make pnpm npm npx yarn corepack; do
+    if command -v "$tool"; then exit 1; fi
+  done
+  test ! -d /usr/local/lib/node_modules
+  for pkg in typescript vitest playwright storybook; do
+    test -z "$(find /workspace/node_modules -type d -name "$pkg" -print -quit)"
+  done
+  test -n "$(find /workspace/node_modules -type d -name prisma -print -quit)"
+  node --input-type=module -e "import { createRequire } from \"node:module\"; createRequire(\"/workspace/packages/database/src/pinned-prisma-deploy.mjs\").resolve(\"prisma/build/index.js\")"
 '
 docker volume create "$volume" >/dev/null
 mount=(--mount "type=volume,source=$volume,target=/var/lib/arrpilot")
