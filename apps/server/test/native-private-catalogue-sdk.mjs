@@ -133,11 +133,14 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(page.page, 500);
     assert.equal(page.nextPage, null);
     assert.equal(page.rows.length, 20);
-    const filtered = (await call({ title: "tmdb:2000012000", page: 1 }))
-      .structuredContent;
+    const filtered = (
+      await call({ title: "tmdb:2000002002", page: 1, resolution: 2160 })
+    ).structuredContent;
     assert.equal(filtered?.totalMatches, 1);
     assert.equal(filtered.rows.length, 1);
     assert.equal(filtered.nextPage, null);
+    assert.equal(filtered.rows[0].files, "reported");
+    assert.equal(filtered.rows[0].reportedResolution, 2160);
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),
       true,

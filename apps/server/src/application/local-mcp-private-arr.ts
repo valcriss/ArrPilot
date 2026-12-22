@@ -274,12 +274,23 @@ export function createLocalMcpApprovedCataloguePage(
           extendedRadarr ? "Radarr" : undefined,
         );
         if (result.state === "available")
-          return projectPrivateCataloguePage(result, query.data, (id) => {
-            const selection = result.episodeSelections?.[id];
-            return scope && selection
-              ? issue(scope, query.data.source, id, selection)
-              : undefined;
-          });
+          return projectPrivateCataloguePage(
+            result,
+            {
+              ...query.data,
+              includeReportedResolution: Boolean(
+                extendedRadarr &&
+                (query.data.includeResolution ||
+                  query.data.resolution !== undefined),
+              ),
+            },
+            (id) => {
+              const selection = result.episodeSelections?.[id];
+              return scope && selection
+                ? issue(scope, query.data.source, id, selection)
+                : undefined;
+            },
+          );
         return result.state === "unavailable"
           ? {
               state: "unavailable" as const,
