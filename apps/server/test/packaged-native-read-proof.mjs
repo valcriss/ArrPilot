@@ -742,8 +742,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       });
       assert.equal(cached.observedAt, web.observedAt);
       assert.equal(cached.rows.length, web.total);
-      const a = cached.rows.find((r) => r.sizeBytes === 125000000),
-        b = cached.rows.find((r) => r.sizeBytes === 65000000);
+      const a = cached.rows.find((r) => r.sizeBytes === 525000000),
+        b = cached.rows.find((r) => r.sizeBytes === 265000000);
       assert.ok(
         a && b,
         "Both distinct native fixture releases must be projected",
@@ -762,7 +762,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         compareRanks: [a.rank, b.rank],
       });
       assert.equal(comparison.comparison.status, "observed");
-      assert.equal(comparison.comparison.difference.sizeBytes, -60000000);
+      assert.equal(comparison.comparison.difference.sizeBytes, -260000000);
       assert.equal(source.hits.length, cacheBefore);
       assert.equal(feed.stats().searches, cachedFeed);
       const token = await obtainToken([source.saved.id]);
@@ -813,8 +813,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           targetPath,
           releasePath,
         ]);
-        const rankA = mcp.rows.find((r) => r.sizeBytes === 125000000).rank,
-          rankB = mcp.rows.find((r) => r.sizeBytes === 65000000).rank;
+        const rankA = mcp.rows.find((r) => r.sizeBytes === 525000000).rank,
+          rankB = mcp.rows.find((r) => r.sizeBytes === 265000000).rank;
         const unchanged = source.hits.length,
           feedUnchanged = feed.stats().searches;
         const result = (
@@ -825,7 +825,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           })
         ).structuredContent;
         assert.equal(result.comparison.status, "observed");
-        assert.equal(result.comparison.difference.sizeBytes, -60000000);
+        assert.equal(result.comparison.difference.sizeBytes, -260000000);
         assert.equal(source.hits.length, unchanged);
         assert.equal(feed.stats().searches, feedUnchanged);
         assert.equal(
@@ -949,7 +949,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(webFile.fileComparison.file.sizeBytes, declared.sizeBytes);
         assert.equal(
           webFile.fileComparison.difference.sizeBytes,
-          125000000 - declared.sizeBytes,
+          525000000 - declared.sizeBytes,
         );
         assert.deepEqual(source.hits.slice(beforeWebFile), expectedReads);
         const beforeMcpFile = source.hits.length;
