@@ -221,6 +221,52 @@ export async function startArrHttpsDraftFixture(
             path: "/fixture/private-file-name",
           };
           break;
+        case basePath + "/api/v3/queue?page=1&pageSize=25&movieIds=21":
+        case basePath + "/api/v3/queue?page=1&pageSize=25&seriesIds=21":
+          if (
+            !releaseSearch ||
+            req.url !==
+              basePath +
+                "/api/v3/queue?page=1&pageSize=25&" +
+                (kind === "radarr" ? "movieIds=21" : "seriesIds=21")
+          )
+            return res.writeHead(404, headers).end();
+          payload = { page: 1, pageSize: 25, totalRecords: 0, records: [] };
+          break;
+        case basePath +
+          "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=21":
+        case basePath +
+          "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=21":
+          if (
+            !releaseSearch ||
+            req.url !==
+              basePath +
+                "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+                (kind === "radarr"
+                  ? "includeMovie=true&movieIds=21"
+                  : "includeSeries=true&includeEpisode=true&seriesIds=21")
+          )
+            return res.writeHead(404, headers).end();
+          payload = {
+            page: 1,
+            pageSize: 25,
+            totalRecords: 1,
+            records: [
+              {
+                id: 4,
+                ...(kind === "radarr"
+                  ? { movieId: 21 }
+                  : { seriesId: 21, episodeId: 34 }),
+                eventType: "grabbed",
+                data: {
+                  Protocol: "1",
+                  Guid: "https://private.invalid/guid-first",
+                  Indexer: "Fixture",
+                },
+              },
+            ],
+          };
+          break;
         case basePath + "/api/v3/release?movieId=21":
         case basePath + "/api/v3/release?episodeId=34": {
           if (
@@ -253,6 +299,8 @@ export async function startArrHttpsDraftFixture(
             title: "Fixture 1080p",
             guid: "https://private.invalid/guid-first",
             indexerId: 7,
+            indexer: "Fixture",
+            protocol: "usenet",
             rejections: [],
             size: 125,
             customFormatScore: 4,

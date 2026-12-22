@@ -541,3 +541,47 @@ A `revalidated` receipt is informational only: `duplicateCheck:
 not an execution capability, does not extend the viewing session, and no
 command or download is issued. An eventual grab must independently validate
 write authorization, duplicate evidence, exact selection and confirmation.
+
+#### Scoped selection receipt and bounded duplicate evidence
+
+A successful `prepareRank` now returns an opaque `preparationRef` and an
+indicative expiry, limited to five minutes and never beyond the original
+viewing session. At most ten references per session are retained in memory;
+a fresh explicit preparation of the same rank supersedes its old reference.
+Expiry, a different account/source/grant/revision/target, process restart or
+cache eviction makes a reference unavailable. The reference is not an
+authorization or a download capability.
+
+After the user explicitly confirms this exact selection, Web or MCP may pass
+`confirmPreparationRef` with the original session ID (not together with any
+action rank). ArrPilot rechecks admission and the target before and after the
+first native queue and history pages (25 records each). Sonarr pages are
+scoped to the series; matching evidence still requires the exact episode.
+The receipt identifies this filter. It does not re-search
+indexers. For a reported torrent v1 hash, a matching torrent download ID on
+the exact same media is evidence on the observed page. A prior native
+`grabbed` event may also contain the same GUID, indexer **name** and protocol;
+this is reported-reference evidence, not proof of the same indexer ID or
+of completed transfer. Both are conservative blockers. Unknown/missing
+identities, other media/episodes, other protocols and inconsistent fields do
+not establish a match. Usenet IDs are never inferred from release GUIDs.
+No raw GUID, hash, download ID, URL or internal fingerprint is returned.
+
+The pinned
+[Sonarr HistoryService](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/History/HistoryService.cs)
+and
+[Radarr HistoryService](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/History/HistoryService.cs)
+record GUID, indexer name and protocol on grabbed events.
+The pinned [Sonarr qBittorrent adapter](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Download/Clients/QBittorrent/QBittorrent.cs) uses a torrent hash as the native download ID.
+An equal hash is treated only as positive observed evidence, never assumed
+to exist for every client or protocol.
+
+The receipt distinguishes matching evidence from not-proven, reports the
+page counts and unavailable/truncated coverage, and records the explicit
+selection or its blocked status. It retains the earlier compatibility
+decision as historical evidence only. A matching receipt is replayed
+idempotently within the authorized session; concurrent confirmations of
+the same reference do not produce multiple receipts or native reads.
+This is session-local (not a durable command register); no Arr command is
+issued, execution remains unauthorized, and no absence of duplicates or
+write permission is asserted.

@@ -4357,7 +4357,7 @@ test("private interactive release search is explicit and pages reuse the scoped 
             source: input.source,
             target: {
               kind: "film",
-              movieId: cached === 5 ? 9 : 8,
+              movieId: cached === 7 ? 9 : 8,
               tmdbId: 401,
             },
             sessionId,
@@ -4384,8 +4384,41 @@ test("private interactive release search is explicit and pages reuse the scoped 
                     candidate: row(1, "approved", "Compatible fixture"),
                     currentRank: 2,
                     observedAt: "2026-01-01T00:02:00Z",
+                    preparationRef: "a1b2c3d4-e5f6-4a12-8b34-c5d6e7f8a9b0",
+                    expiresAt: "2026-01-01T00:07:00Z",
                     duplicateCheck: "not-proven",
                     execution: "not-authorized",
+                  },
+                }
+              : {}),
+            ...(input.confirmPreparationRef !== undefined
+              ? {
+                  confirmation: {
+                    status: "blocked-matching-evidence",
+                    preparationRef: input.confirmPreparationRef,
+                    receiptId: "a1b2c3d4-e5f6-4a12-8b34-c5d6e7f8a9b1",
+                    rank: 1,
+                    currentRank: 2,
+                    candidate: row(1, "approved", "Compatible fixture"),
+                    preparedAt: "2026-01-01T00:02:00Z",
+                    confirmedAt: "2026-01-01T00:03:00Z",
+                    decision: "earlier-observation",
+                    execution: "not-authorized",
+                    command: "not-sent",
+                    duplicateEvidence: {
+                      scope: "first-queue-and-history-pages",
+                      nativeFilter: "movie",
+                      result: "matching-evidence",
+                      queue: {
+                        state: "observed",
+                        observedAt: "2026-01-01T00:03:00Z",
+                        examined: 1,
+                        totalRecords: 1,
+                        more: false,
+                        matches: [{ rowId: 5, basis: "torrent-hash" }],
+                      },
+                      history: { state: "unavailable" },
+                    },
                   },
                 }
               : {}),
@@ -4529,13 +4562,45 @@ test("private interactive release search is explicit and pages reuse the scoped 
     ).toBeVisible();
     expect(cached).toBe(4);
     expect(searches).toBe(1);
+    const confirm = panel.getByRole("button", {
+      name: "Confirmer cette sélection (sans télécharger)",
+    });
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await expect(
+      panel.getByText("Sélection bloquée : indice de doublon natif.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(
+        "File (première page) : 1/1 lignes, correspondances : 1",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      panel.getByText("Historique (première page) : indisponible", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(cached).toBe(5);
+    await confirm.click();
+    await expect(
+      panel.getByText(
+        "Reçu de session : a1b2c3d4-e5f6-4a12-8b34-c5d6e7f8a9b1",
+        {
+          exact: false,
+        },
+      ),
+    ).toBeVisible();
+    expect(cached).toBe(6);
     await panel.getByLabel("Résultats affichés").selectOption("compatible");
     await expect(panel.getByRole("status")).toContainText(
       "Observation indisponible",
     );
     await expect(panel.getByRole("listitem")).toHaveCount(0);
     expect(searches).toBe(1);
-    expect(cached).toBe(5);
+    expect(cached).toBe(7);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

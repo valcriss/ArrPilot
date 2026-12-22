@@ -1317,3 +1317,21 @@ similaire. Si le résultat a disparu, changé ou est ambigu, il ne propose
 pas de substitution. Une préparation réussie n'autorise aucun
 téléchargement : les droits, la confirmation et les doublons restent à
 vérifier.
+
+**Confirm this selection / Confirmer cette sélection :** after the user
+explicitly selects the prepared result, use the button or
+`confirmPreparationRef` plus the original session ID. The reference is
+ephemeral (up to five minutes, and never beyond the viewing session).
+The kit reads the first queue/history pages and returns a session receipt,
+including whether a matching native reference was observed. A matching
+reference blocks the selection; no match is not proof of no duplicate.
+Repeated calls for the same valid reference reuse its receipt. This is
+not an Arr command, durable command history, or permission to download.
+
+Après une préparation valide, confirmer explicitement le résultat exact.
+Le reçu de session affiche les pages de file et d'historique effectivement
+consultées, voire indisponibles, et les correspondances natives éventuelles.
+Une correspondance bloque la sélection ; l'absence de correspondance ne
+prouve pas l'absence de doublon. La référence expire au plus tard dans
+cinq minutes, sans prolonger l'observation. Aucun téléchargement, aucune
+commande envoyée.

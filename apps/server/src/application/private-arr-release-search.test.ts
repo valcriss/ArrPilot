@@ -621,6 +621,9 @@ test("preparation matches unique private native identities, not title or rank", 
   expect(complete([{ ...a, size: 1025 }])).toMatchObject({
     preparation: { status: "changed" },
   });
+  expect(complete([{ ...a, infoHash: "a".repeat(40) }])).toMatchObject({
+    preparation: { status: "changed" },
+  });
   expect(complete([{ ...a, mappedMovieId: 9 }])).toMatchObject({
     preparation: { status: "changed" },
   });
@@ -707,4 +710,207 @@ test("ineligible or ambiguous prior evidence and mismapped exact episodes cannot
   expect(start([{ ...native, indexerId: 0 }])).toBe("identity-unverified");
   expect(start([native, native])).toBe("ambiguous");
   expect(start([native, { ...native, indexerId: 6 }])).toBe("ready");
+});
+
+test("preparation references are short lived, scoped, superseded and receipts stay local", () => {
+  let now = 0;
+  const pages = createPrivateReleasePages(() => now);
+  const raw = { ...release, indexerId: 7 };
+  const page = pages.save(
+    input,
+    "owner",
+    "grant",
+    "revision",
+    film,
+    projectPrivateReleaseObservation(film, [raw])!,
+  );
+  if (page.status !== "observed") throw Error("page");
+  const prepare = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: page.sessionId,
+    prepareRank: 1,
+  });
+  const ready = pages.readPreparation(prepare, "owner", "grant", "revision");
+  if (ready?.status !== "ready") throw Error("ready");
+  const fresh = () =>
+    pages.completePreparation(
+      prepare,
+      "owner",
+      "grant",
+      "revision",
+      ready.candidate,
+      projectPrivateReleaseObservation(film, [raw])!,
+    );
+  const first = fresh();
+  if (
+    first.status !== "observed" ||
+    first.preparation?.status !== "revalidated"
+  )
+    throw Error("preparation");
+  const confirm = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: page.sessionId,
+    confirmPreparationRef: first.preparation.preparationRef,
+  });
+  expect(
+    privateReleaseSearchInput.safeParse({
+      ...input,
+      confirmPreparationRef: first.preparation.preparationRef,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateReleaseSearchInput.safeParse({ ...confirm, prepareRank: 1 }).success,
+  ).toBe(false);
+  expect(
+    pages.readConfirmation(confirm, "other", "grant", "revision"),
+  ).toBeNull();
+  expect(
+    pages.readConfirmation(confirm, "owner", "other", "revision"),
+  ).toBeNull();
+  expect(pages.readConfirmation(confirm, "owner", "grant", "other")).toBeNull();
+  const selected = pages.readConfirmation(
+    confirm,
+    "owner",
+    "grant",
+    "revision",
+  )!;
+  expect(selected.prepared.receipt).toBeUndefined();
+  const evidence = {
+    scope: "first-queue-and-history-pages",
+    nativeFilter: "movie",
+    queue: { state: "unavailable" },
+    history: { state: "unavailable" },
+    result: "not-proven",
+  } as const;
+  expect(
+    pages.completeConfirmation(
+      confirm,
+      "owner",
+      "grant",
+      "revision",
+      selected.prepared,
+      evidence,
+    ),
+  ).toEqual({ status: "unavailable" });
+  selected.prepared.running = true;
+  const receipt = pages.completeConfirmation(
+    confirm,
+    "owner",
+    "grant",
+    "revision",
+    selected.prepared,
+    evidence,
+  );
+  expect(receipt).toMatchObject({
+    confirmation: {
+      status: "selection-recorded",
+      command: "not-sent",
+      execution: "not-authorized",
+      duplicateEvidence: { result: "not-proven" },
+    },
+  });
+  expect(privateReleasePageOutput.safeParse(receipt).success).toBe(true);
+  expect(
+    matchesPrivateReleasePage(privateReleasePageOutput.parse(receipt), confirm),
+  ).toBe(true);
+  expect(
+    pages.completeConfirmation(
+      confirm,
+      "owner",
+      "grant",
+      "revision",
+      selected.prepared,
+      evidence,
+    ),
+  ).toEqual(receipt);
+  selected.prepared.running = false;
+  expect(
+    pages.readConfirmation(confirm, "owner", "grant", "revision")?.prepared
+      .receipt,
+  ).toEqual(selected.prepared.receipt);
+  const second = fresh();
+  if (
+    second.status !== "observed" ||
+    second.preparation?.status !== "revalidated"
+  )
+    throw Error("new preparation");
+  expect(
+    pages.readConfirmation(confirm, "owner", "grant", "revision"),
+  ).toBeNull();
+  const confirm2 = {
+    ...confirm,
+    confirmPreparationRef: second.preparation.preparationRef,
+  };
+  now = 5 * 60_000;
+  expect(
+    pages.readConfirmation(confirm2, "owner", "grant", "revision"),
+  ).toBeNull();
+  // Original session remains available without extending the reference's TTL.
+  expect(
+    pages.read(
+      { ...input, sessionId: page.sessionId },
+      "owner",
+      "grant",
+      "revision",
+    ).status,
+  ).toBe("observed");
+});
+
+test("preparation reference never outlives the original observation and a restart cannot restore it", () => {
+  let now = 0;
+  const pages = createPrivateReleasePages(() => now);
+  const a = { ...release, indexerId: 3 };
+  const page = pages.save(
+    input,
+    "a",
+    "scope",
+    "r",
+    film,
+    projectPrivateReleaseObservation(film, [a])!,
+  );
+  if (page.status !== "observed") throw Error("page");
+  now = 14 * 60_000;
+  const prepare = { ...input, sessionId: page.sessionId, prepareRank: 1 };
+  const selected = pages.readPreparation(prepare, "a", "scope", "r");
+  if (selected?.status !== "ready") throw Error("selection");
+  const ready = pages.completePreparation(
+    prepare,
+    "a",
+    "scope",
+    "r",
+    selected.candidate,
+    projectPrivateReleaseObservation(film, [a])!,
+  );
+  if (
+    ready.status !== "observed" ||
+    ready.preparation?.status !== "revalidated"
+  )
+    throw Error("preparation");
+  expect(
+    Date.parse(ready.preparation.expiresAt) -
+      Date.parse(ready.preparation.observedAt),
+  ).toBeLessThanOrEqual(60_100);
+  const confirm = {
+    ...input,
+    sessionId: page.sessionId,
+    confirmPreparationRef: ready.preparation.preparationRef,
+  };
+  expect(
+    createPrivateReleasePages(() => now).readConfirmation(
+      confirm,
+      "a",
+      "scope",
+      "r",
+    ),
+  ).toBeNull();
+  expect(
+    pages.readConfirmation(
+      { ...confirm, target: { ...film, tmdbId: 999 } },
+      "a",
+      "scope",
+      "r",
+    ),
+  ).toBeNull();
+  now = 15 * 60_000;
+  expect(pages.readConfirmation(confirm, "a", "scope", "r")).toBeNull();
 });

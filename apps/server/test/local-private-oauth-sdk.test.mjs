@@ -433,6 +433,32 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       "ineligible",
     );
     assert.equal(r.countReads().received, beforePrepare + 4);
+    const confirmationInput = {
+      ...movieInput,
+      sessionId: movieReleases.sessionId,
+      confirmPreparationRef: prepared.preparation.preparationRef,
+    };
+    const beforeConfirm = r.countReads().received;
+    const confirmed = (
+      await sdk.callTool({ name: releaseTool, arguments: confirmationInput })
+    ).structuredContent;
+    assert.equal(confirmed.confirmation.status, "blocked-matching-evidence");
+    assert.equal(confirmed.confirmation.command, "not-sent");
+    assert.equal(
+      confirmed.confirmation.duplicateEvidence.history.matches[0].basis,
+      "reported-reference",
+    );
+    assert.doesNotMatch(
+      JSON.stringify(confirmed),
+      /private.invalid|guid-first|indexerId/u,
+    );
+    assert.equal(r.countReads().received, beforeConfirm + 5);
+    assert.deepEqual(
+      (await sdk.callTool({ name: releaseTool, arguments: confirmationInput }))
+        .structuredContent,
+      confirmed,
+    );
+    assert.equal(r.countReads().received, beforeConfirm + 5);
     const movieFileInput = {
       ...movieInput,
       sessionId: movieReleases.sessionId,
@@ -539,6 +565,25 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
     assert.equal(episodePrepare.preparation.status, "revalidated");
     assert.equal(episodePrepare.preparation.execution, "not-authorized");
     assert.equal(s.countReads().received, initialSonarrReads + 4);
+    const confirmedEpisode = (
+      await seriesSdk.callTool({
+        name: releaseTool,
+        arguments: {
+          ...episodeReleaseInput,
+          sessionId: episodeRelease.sessionId,
+          confirmPreparationRef: episodePrepare.preparation.preparationRef,
+        },
+      })
+    ).structuredContent;
+    assert.equal(
+      confirmedEpisode.confirmation.status,
+      "blocked-matching-evidence",
+    );
+    assert.equal(
+      confirmedEpisode.confirmation.duplicateEvidence.history.matches[0].basis,
+      "reported-reference",
+    );
+    assert.equal(s.countReads().received, initialSonarrReads + 9);
     s.setCurrentFile(true);
     const episodeFileInput = {
       ...episodeReleaseInput,
@@ -554,7 +599,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
     assert.equal(episodeFile.fileComparison.status, "observed");
     assert.equal(episodeFile.fileComparison.file.fileId, 71);
     assert.equal(episodeFile.fileComparison.difference.sizeBytes, 45);
-    assert.equal(s.countReads().received, initialSonarrReads + 8);
+    assert.equal(s.countReads().received, initialSonarrReads + 13);
     assert.equal(
       (
         await seriesSdk.callTool({
@@ -564,7 +609,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       ).structuredContent.fileComparison.status,
       "pack",
     );
-    assert.equal(s.countReads().received, initialSonarrReads + 8);
+    assert.equal(s.countReads().received, initialSonarrReads + 13);
     s.setCurrentFile(false);
     const episodeTool = "list_local_sonarr_episodes";
     const choices = await seriesSdk.callTool({
