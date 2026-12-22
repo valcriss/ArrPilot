@@ -1,0 +1,254 @@
+name: Publish isolated candidate
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact protected main commit SHA with green push CI
+        required: true
+        type: string
+      ci_run_id:
+        description: Successful main push CI run for that commit
+        required: true
+        type: string
+
+# Never publish on a PR, merge, or schedule. Only this manual dispatch.
+permissions: {}
+concurrency:
+  group: arrpilot-candidate-publication
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the exact protected main CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      revision: ${{ steps.commit.outputs.revision }}
+    steps:
+      - id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = valcriss/ArrPilot
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ && "$CI_RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          test "$REVISION" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" |
+            jq -e --arg rev "$REVISION" '.protected==true and .commit.sha==$rev'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" |
+            jq -e --arg rev "$REVISION" --arg repo "$GITHUB_REPOSITORY" '
+              .head_sha==$rev and .head_branch=="main" and .event=="push"
+              and .repository.full_name==$repo and .head_repository.full_name==$repo
+              and .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/jobs?filter=latest&per_page=100" |
+            jq -e '[.jobs[]|select(.name=="ci-gate" and .status=="completed" and .conclusion=="success")]|length==1'
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+
+  native:
+    name: Build, test and scan candidate (${{ matrix.arch }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+      - name: Native smoke, candidate Compose and scan exact images
+        env:
+          REVISION: ${{ needs.verify.outputs.revision }}
+          ARCH: ${{ matrix.arch }}
+        run: bash docker/recette/build-candidate.sh "$REVISION" "$ARCH" "$RUNNER_TEMP/candidate"
+      - name: Retain scan diagnostics if the lane is blocked
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-scan-blocked-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/*-scan.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Retain scan and SBOM evidence separately
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-security-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/*-scan.json
+            ${{ runner.temp }}/candidate/*-sbom.spdx.json
+            ${{ runner.temp }}/candidate/evidence.json
+            ${{ runner.temp }}/candidate/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+      - name: Preserve the tested candidate bytes and evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Publish the verified candidate pair
+    needs: [verify, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      runtime_digest: ${{ steps.publish.outputs.runtime_digest }}
+      initializer_digest: ${{ steps.publish.outputs.initializer_digest }}
+      amd64_runtime_config: ${{ steps.publish.outputs.amd64_runtime_config }}
+      arm64_runtime_config: ${{ steps.publish.outputs.arm64_runtime_config }}
+      amd64_init_config: ${{ steps.publish.outputs.amd64_init_config }}
+      arm64_init_config: ${{ steps.publish.outputs.arm64_init_config }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: "candidate-{amd64,arm64}-*"
+          path: ${{ runner.temp }}/native
+          digest-mismatch: error
+      - id: publish
+        env:
+          REVISION: ${{ needs.verify.outputs.revision }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry-config"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          bash docker/recette/publish-candidate.sh "$REVISION" "$RUNNER_TEMP/native" "$RUNNER_TEMP/published" |
+            tee "$RUNNER_TEMP/publish.log"
+          jq -er '"runtime_digest="+.runtimeDigest+"\ninitializer_digest="+.initializerDigest
+            +"\namd64_runtime_config="+.tested.amd64.runtimeConfig+"\narm64_runtime_config="+.tested.arm64.runtimeConfig
+            +"\namd64_init_config="+.tested.amd64.initializerConfig+"\narm64_init_config="+.tested.arm64.initializerConfig' \
+            "$RUNNER_TEMP/published/candidate.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-publication-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/published/candidate.json
+          if-no-files-found: error
+          retention-days: 30
+
+  attest:
+    name: Attest the published candidate index digests
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/valcriss/arrpilot-candidate
+          subject-digest: ${{ needs.publish.outputs.runtime_digest }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/valcriss/arrpilot-initializer-candidate
+          subject-digest: ${{ needs.publish.outputs.initializer_digest }}
+
+  pull:
+    name: Anonymous pull and isolated installation (${{ matrix.arch }})
+    needs: [verify, publish, attest]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+      - name: Pull candidate by exact index digest without credentials
+        env:
+          RUNTIME_DIGEST: ${{ needs.publish.outputs.runtime_digest }}
+          INIT_DIGEST: ${{ needs.publish.outputs.initializer_digest }}
+          ARCH: ${{ matrix.arch }}
+          EXPECTED_RUNTIME: ${{ matrix.arch == 'amd64' && needs.publish.outputs.amd64_runtime_config || needs.publish.outputs.arm64_runtime_config }}
+          EXPECTED_INIT: ${{ matrix.arch == 'amd64' && needs.publish.outputs.amd64_init_config || needs.publish.outputs.arm64_init_config }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNTIME_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$INIT_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          export DOCKER_CONFIG="$RUNNER_TEMP/anonymous-docker"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          r="ghcr.io/valcriss/arrpilot-candidate@$RUNTIME_DIGEST"
+          i="ghcr.io/valcriss/arrpilot-initializer-candidate@$INIT_DIGEST"
+          docker pull --platform "linux/$ARCH" "$r"
+          docker pull --platform "linux/$ARCH" "$i"
+          [[ "$(docker image inspect --format '{{.Id}}' "$r")" == "$EXPECTED_RUNTIME" ]]
+          [[ "$(docker image inspect --format '{{.Id}}' "$i")" == "$EXPECTED_INIT" ]]
+          gh attestation verify "oci://$r" --repo valcriss/ArrPilot
+          gh attestation verify "oci://$i" --repo valcriss/ArrPilot
+          unset GH_TOKEN
+          docker tag "$r" arrpilot-local:published-candidate-runtime
+          docker tag "$i" arrpilot-local:published-candidate-init
+          bash tests/docker/candidate-compose-smoke.sh arrpilot-local:published-candidate-runtime arrpilot-local:published-candidate-init
+
+  verified:
+    name: Retain the verified isolated deployment candidate
+    needs: [verify, publish, attest, pull]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: "candidate-publication-*"
+          path: ${{ runner.temp }}/published
+          digest-mismatch: error
+      - name: Confirm both native public pulls, smoke and attestations passed
+        env:
+          REVISION: ${{ needs.verify.outputs.revision }}
+          RUNTIME_DIGEST: ${{ needs.publish.outputs.runtime_digest }}
+          INIT_DIGEST: ${{ needs.publish.outputs.initializer_digest }}
+        run: |
+          set -euo pipefail
+          latest=$(find "$RUNNER_TEMP/published" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
+            grep -E '^candidate-publication-[1-9][0-9]*$' | sort -V | tail -1)
+          [[ -n "$latest" && "${latest##*-}" -le "$GITHUB_RUN_ATTEMPT" ]]
+          note="$RUNNER_TEMP/published/$latest/candidate.json"
+          jq -e --arg rev "$REVISION" --arg run "$GITHUB_RUN_ID" --arg r "$RUNTIME_DIGEST" --arg i "$INIT_DIGEST" '
+            .revision==$rev and .runId==$run and .runtimeDigest==$r and .initializerDigest==$i and
+            .status=="candidate-published-verification-pending" and .releaseReady==false' "$note" >/dev/null
+          jq '.status="isolated-candidate-verified" | .verified={nativePlatforms:["linux/amd64","linux/arm64"],anonymousPull:true,attestations:true,isolatedCompose:true,publicIngress:false,userLogin:false,productionReady:false}' \
+            "$note" > "$RUNNER_TEMP/candidate-verified.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: isolated-candidate-verified-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-verified.json
+          if-no-files-found: error
+          retention-days: 30
