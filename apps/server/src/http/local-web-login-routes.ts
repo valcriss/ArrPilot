@@ -1,4 +1,8 @@
 import {
+  privateHistoryInput,
+  privateHistoryOutput,
+} from "../application/private-arr-history.js";
+import {
   privateQueueInput,
   privateQueueOutput,
   privateQueuePairInput,
@@ -321,6 +325,7 @@ import {
   privateArrDraftReadPath,
   privateWebRadarrPagePath,
   privateWebQueuePath,
+  privateWebHistoryPath,
   privateWebQueuePairPath,
   privateArrDraftEpisodesPath,
   privateArrDraftMixedAgendaPath,
@@ -351,6 +356,7 @@ type LocalPrivateDraftInspection = ((
     | "inspectMixedAgenda"
     | "inspectRadarrPage"
     | "inspectQueue"
+    | "inspectHistory"
     | "inspectQueuePair"
     | "inspectSonarrCalendar"
     | "inspectSonarrEpisodes"
@@ -2873,7 +2879,8 @@ export function createLocalWebLoginRoutes(
         drafts !== undefined &&
         inspectPrivateDraft &&
         (request.url === privateWebRadarrPagePath ||
-          request.url === privateWebQueuePath)
+          request.url === privateWebQueuePath ||
+          request.url === privateWebHistoryPath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
@@ -2886,11 +2893,16 @@ export function createLocalWebLoginRoutes(
         )
           return reply(response, 403);
         const isQueue = request.url === privateWebQueuePath;
+        const isHistory = request.url === privateWebHistoryPath;
         const input = await readBoundedLocalJson(
           request.rawHeaders,
           request,
           512,
-          isQueue ? privateQueueInput : privateWebRadarrPageInput,
+          isHistory
+            ? privateHistoryInput
+            : isQueue
+              ? privateQueueInput
+              : privateWebRadarrPageInput,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         if (response.destroyed) return;
@@ -2913,9 +2925,11 @@ export function createLocalWebLoginRoutes(
             (await resolveSession(token))?.userId === session.userId &&
             (await drafts.list(session.userId)) !== null;
           const result = await (
-            isQueue
-              ? inspectPrivateDraft.inspectQueue
-              : inspectPrivateDraft.inspectRadarrPage
+            isHistory
+              ? inspectPrivateDraft.inspectHistory
+              : isQueue
+                ? inspectPrivateDraft.inspectQueue
+                : inspectPrivateDraft.inspectRadarrPage
           )(session.userId, input.value, {
             signal: stop.signal,
             stillSignedIn,
@@ -2924,12 +2938,16 @@ export function createLocalWebLoginRoutes(
           if (!(await stillSignedIn())) return reply(response, 403);
           if (response.destroyed || stop.signal.aborted) return;
           const output = (
-            isQueue ? privateQueueOutput : privateSingleCataloguePageOutput
+            isHistory
+              ? privateHistoryOutput
+              : isQueue
+                ? privateQueueOutput
+                : privateSingleCataloguePageOutput
           ).safeParse(result);
           if (
             output.success &&
             (output.data.state === "unavailable" ||
-              ((isQueue || output.data.kind === "radarr") &&
+              ((isQueue || isHistory || output.data.kind === "radarr") &&
                 output.data.page === input.value.page))
           )
             return reply(response, 200, undefined, output.data);

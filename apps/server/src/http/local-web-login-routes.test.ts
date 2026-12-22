@@ -1285,6 +1285,18 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     observedSources: 1,
     identity: "per-source-not-deduplicated" as const,
   }));
+  const historyPage = vi.fn(async () => ({
+    state: "observed" as const,
+    kind: "radarr" as const,
+    page: 1,
+    totalRecords: 0,
+    nextPage: null,
+    beyondPageLimit: false,
+    observedAt: "2026-01-01T00:00:00.000Z",
+    fileEvidence: "not-checked" as const,
+    receiptCorrelation: "not-established" as const,
+    rows: [],
+  }));
   const moviePage = vi.fn(async () => {
     if (revokeOnMoviePage) stillActive = false;
     return {
@@ -1347,6 +1359,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       inspectPrivateDraft: Object.assign(inspect, {
         inspectRadarrPage: moviePage,
         inspectQueue: queuePage,
+        inspectHistory: historyPage,
         inspectQueuePair: queuePair,
         checkApproval: approvalCheck,
         reviewObservations: review,
@@ -1480,6 +1493,25 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       state: "partial",
       reportedEntries: 0,
       observedSources: 1,
+    });
+    const sendHistory = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-history", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await sendHistory(queueInput, { cookie })).status).toBe(403);
+    expect(
+      (await sendHistory({ ...queueInput, downloadId: "x" }, authorized))
+        .status,
+    ).toBe(400);
+    expect(historyPage).not.toHaveBeenCalled();
+    const history = await sendHistory(queueInput, authorized);
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({
+      state: "observed",
+      kind: "radarr",
+      fileEvidence: "not-checked",
     });
     revokeOnMoviePage = true;
     const removed = await sendMoviePage(movieInput, authorized);

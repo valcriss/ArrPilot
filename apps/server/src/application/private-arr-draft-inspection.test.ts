@@ -75,6 +75,12 @@ function fixture(
     totalRecords: 0,
     records: [] as unknown[],
   };
+  const history = {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 0,
+    records: [] as unknown[],
+  };
   const movies = { rows: [] as unknown[] };
   const failure = {
     statusCode: 0,
@@ -115,36 +121,38 @@ function fixture(
                 : "Radarr",
             version: "7.0.3.10918",
           }
-        : path.includes("/queue?")
-          ? queue
-          : path.includes("/calendar?")
-            ? calendar.rows
-            : path.endsWith("/qualityprofile")
-              ? [{ id: 5, name: "Profil privé" }]
-              : path.endsWith("/rootfolder")
-                ? [{ id: 6, path: "/test" }]
-                : kind === "sonarr"
-                  ? path.endsWith("/episode?seriesId=8")
-                    ? [
-                        {
-                          id: 91,
-                          seriesId: 8,
-                          seasonNumber: 1,
-                          episodeNumber: 1,
-                          hasFile: true,
-                          path: "/not-for-display",
-                        },
-                      ]
-                    : [
-                        {
-                          id: 8,
-                          title: externalTitle,
-                          year: 2026,
-                          monitored: true,
-                          tvdbId: 401,
-                        },
-                      ]
-                  : movies.rows;
+        : path.includes("/history?")
+          ? history
+          : path.includes("/queue?")
+            ? queue
+            : path.includes("/calendar?")
+              ? calendar.rows
+              : path.endsWith("/qualityprofile")
+                ? [{ id: 5, name: "Profil privé" }]
+                : path.endsWith("/rootfolder")
+                  ? [{ id: 6, path: "/test" }]
+                  : kind === "sonarr"
+                    ? path.endsWith("/episode?seriesId=8")
+                      ? [
+                          {
+                            id: 91,
+                            seriesId: 8,
+                            seasonNumber: 1,
+                            episodeNumber: 1,
+                            hasFile: true,
+                            path: "/not-for-display",
+                          },
+                        ]
+                      : [
+                          {
+                            id: 8,
+                            title: externalTitle,
+                            year: 2026,
+                            monitored: true,
+                            tvdbId: 401,
+                          },
+                        ]
+                    : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -199,6 +207,7 @@ function fixture(
     onRead,
     calendar,
     queue,
+    history,
     movies,
     failure,
   };
@@ -2626,5 +2635,59 @@ test("an independently approved queue pair drops a revoked first observation", a
     expect(await read(auth, query, signal)).toBeNull();
   } finally {
     catalogue.consent.close();
+  }
+});
+
+test("approved native history does not leak raw details and revalidates the draft", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    f.history.totalRecords = 1;
+    f.history.records = [
+      {
+        id: 1,
+        eventType: "downloadFolderImported",
+        movieId: 2,
+        movie: { id: 2, title: "Film" },
+        seriesId: 8,
+        episodeId: 9,
+        series: { id: 8, title: "Série" },
+        episode: { id: 9, title: "Épisode" },
+        sourceTitle: "/private/source",
+        downloadId: "secret-id",
+        data: { path: "/private/path" },
+      },
+    ];
+    const query = { source: draftId, page: 1 };
+    expect(
+      await inspect.inspectHistory(
+        "admin",
+        { ...query, path: "/history/failed" },
+        f.permission,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(f.paths).toEqual([]);
+    const answer = await inspect.inspectHistory("admin", query, f.permission);
+    expect(answer).toMatchObject({
+      state: "observed",
+      kind,
+      totalRecords: 1,
+      rows: [{ event: "import-recorded" }],
+    });
+    expect(JSON.stringify(answer)).not.toContain("secret-id");
+    expect(JSON.stringify(answer)).not.toContain("/private/");
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+        (kind === "sonarr"
+          ? "includeSeries=true&includeEpisode=true"
+          : "includeMovie=true"),
+    ]);
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/history?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectHistory("admin", query, f.permission),
+    ).not.toHaveProperty("rows");
   }
 });

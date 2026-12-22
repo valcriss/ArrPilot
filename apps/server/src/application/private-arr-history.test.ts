@@ -1,0 +1,160 @@
+import { expect, test } from "vitest";
+import {
+  privateHistoryInput,
+  privateHistoryOutput,
+  projectPrivateHistory,
+} from "./private-arr-history.js";
+
+function page(records: unknown[], number = 1, total = records.length) {
+  return { page: number, pageSize: 25, totalRecords: total, records };
+}
+test("history omits sourceTitle, native messages, download IDs and inconsistent media metadata", () => {
+  const answer = projectPrivateHistory(
+    "Radarr",
+    1,
+    page([
+      {
+        id: 1,
+        movieId: 5,
+        movie: { id: 5, title: "Film", path: "/private" },
+        eventType: "grabbed",
+        date: "2026-01-02T12:00:00+01:00",
+        sourceTitle: "/secret/path",
+        downloadId: "secret-id",
+        data: { path: "/path" },
+      },
+      {
+        id: 2,
+        movieId: 5,
+        movie: { id: 6, title: "Wrong movie" },
+        eventType: "downloadFolderImported",
+        date: "bad",
+        quality: { quality: { resolution: 2160 } },
+      },
+      { id: 3, movieId: 5, eventType: "downloadFailed" },
+      { id: 4, eventType: "movieFileDeleted" },
+      { id: 5, eventType: "movieFileRenamed" },
+      { id: 6, eventType: "movieFolderImported" },
+      { id: 7, eventType: "downloadIgnored" },
+      { id: 8, eventType: "arbitrary private text" },
+    ]),
+    new Date("2026-01-03T00:00:00Z"),
+  );
+  expect(privateHistoryOutput.parse(answer)).toMatchObject({
+    state: "observed",
+    kind: "radarr",
+    totalRecords: 8,
+    fileEvidence: "not-checked",
+    receiptCorrelation: "not-established",
+    rows: [
+      {
+        eventId: 1,
+        event: "grab-recorded",
+        occurredAt: "2026-01-02T11:00:00.000Z",
+        media: { movieId: 5, title: "Film" },
+      },
+      {
+        eventId: 2,
+        event: "import-recorded",
+        occurredAt: null,
+        media: { movieId: 5, title: null },
+        reportedResolution: 2160,
+      },
+      { event: "failure-recorded" },
+      { event: "file-removal-recorded" },
+      { event: "file-rename-recorded" },
+      { event: "folder-import-recorded" },
+      { event: "ignored-recorded" },
+      { event: "unknown" },
+    ],
+  });
+  for (const hidden of [
+    "/private",
+    "/secret/path",
+    "secret-id",
+    "/path",
+    "Wrong movie",
+    "arbitrary private text",
+  ])
+    expect(JSON.stringify(answer)).not.toContain(hidden);
+});
+test("Sonarr identifies only the matching series and episode, not path or import evidence", () => {
+  const answer = projectPrivateHistory(
+    "Sonarr",
+    1,
+    page([
+      {
+        id: 1,
+        seriesId: 8,
+        episodeId: 9,
+        series: { id: 8, title: "Série" },
+        episode: { id: 9, title: "Épisode", path: "/private" },
+        eventType: "episodeFileDeleted",
+      },
+      {
+        id: 2,
+        seriesId: 8,
+        episodeId: 10,
+        series: { id: 7, title: "wrong" },
+        episode: { id: 11, title: "wrong" },
+        eventType: "seriesFolderImported",
+      },
+    ]),
+  );
+  expect(answer).toMatchObject({
+    state: "observed",
+    kind: "sonarr",
+    fileEvidence: "not-checked",
+    rows: [
+      {
+        event: "file-removal-recorded",
+        media: {
+          kind: "episode",
+          seriesId: 8,
+          episodeId: 9,
+          seriesTitle: "Série",
+          episodeTitle: "Épisode",
+        },
+      },
+      {
+        event: "folder-import-recorded",
+        media: {
+          seriesId: 8,
+          episodeId: 10,
+          seriesTitle: null,
+          episodeTitle: null,
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(answer)).not.toContain("wrong");
+});
+test("history pagination rejects inconsistent and duplicate rows, and states its bound", () => {
+  expect(projectPrivateHistory("Radarr", 1, page([]))).toMatchObject({
+    state: "observed",
+    totalRecords: 0,
+  });
+  expect(projectPrivateHistory("Radarr", 1, page([{ id: 1 }], 1, 2))).toEqual({
+    state: "unavailable",
+  });
+  expect(
+    projectPrivateHistory("Radarr", 1, page([{ id: 1 }, { id: 1 }])),
+  ).toEqual({ state: "unavailable" });
+  expect(projectPrivateHistory("Radarr", 1, page([], 2))).toEqual({
+    state: "unavailable",
+  });
+  const rows = Array.from({ length: 25 }, (_, i) => ({ id: i + 1 }));
+  expect(projectPrivateHistory("Radarr", 1, page(rows, 1, 2501))).toMatchObject(
+    { nextPage: 2, beyondPageLimit: true },
+  );
+  expect(
+    projectPrivateHistory("Radarr", 100, page(rows, 100, 2501)),
+  ).toMatchObject({ nextPage: null, beyondPageLimit: true });
+  const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+  expect(privateHistoryInput.safeParse({ source, page: 101 }).success).toBe(
+    false,
+  );
+  expect(
+    privateHistoryInput.safeParse({ source, downloadId: "untrusted" }).success,
+  ).toBe(false);
+});

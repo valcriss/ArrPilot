@@ -1,3 +1,4 @@
+import { privateHistoryInput } from "./private-arr-history.js";
 import {
   privateQueueInput,
   privateQueuePairInput,
@@ -44,6 +45,7 @@ import {
   createVerifiedPrivateSonarrEpisodeReader,
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateQueueReader,
+  createVerifiedPrivateHistoryReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
@@ -704,6 +706,32 @@ export function createPrivateArrDraftInspection(
       : result;
   }
 
+  async function inspectHistory(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateHistoryInput.safeParse(request);
+    if (contract !== "private-web" || !query.success)
+      return { state: "not-approved" } as const;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      async (read, input, permit) => {
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const history = await createVerifiedPrivateHistoryReader(read)(
+          input,
+          permit,
+          query.data.page,
+        );
+        return history.state === "observed" ? history : null;
+      },
+    );
+    return result.state === "available" ? result.value : result;
+  }
+
   async function observeQueue(
     actor: string,
     request: unknown,
@@ -837,6 +865,7 @@ export function createPrivateArrDraftInspection(
   return Object.assign(inspect, {
     inspectRadarrPage,
     inspectQueue,
+    inspectHistory,
     inspectQueuePair,
     checkApproval,
     reviewObservations,

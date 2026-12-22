@@ -19,6 +19,8 @@ import {
 
 export const privateWebQueuePairPath =
   "/api/v1/demo/instance-drafts/private-queue-pair";
+export const privateWebHistoryPath =
+  "/api/v1/demo/instance-drafts/private-history";
 export const privateWebQueuePath = "/api/v1/demo/instance-drafts/private-queue";
 export const privateWebRadarrPagePath =
   "/api/v1/demo/instance-drafts/private-radarr-page";
@@ -4667,6 +4669,96 @@ function makePrivateQueuePanel(row, item, group) {
   return { panel, reset };
 }
 
+function makePrivateHistoryPanel(row, item, group) {
+  const panel = document.createElement("details");
+  const french = fixtureLocale() === "fr";
+  const label = (fr,en) => french?fr:en;
+  const summary=document.createElement("summary");
+  summary.textContent=label("Historique des téléchargements","Download history");
+  const hint=document.createElement("p");
+  hint.textContent=label("Événements natifs signalés par Arr, sans preuve de fichier actuel ni lien établi avec une commande ArrPilot.",
+    "Native events reported by Arr, not proof of a current file or correlation with an ArrPilot command.");
+  const search=document.createElement("button"); search.type="button"; search.textContent=label("Lire l’historique","Read history");
+  const status=document.createElement("p"); status.setAttribute("role","status");
+  const list=document.createElement("ul");
+  const previous=document.createElement("button");previous.type="button";previous.textContent=label("Page précédente","Previous page");
+  const next=document.createElement("button");next.type="button";next.textContent=label("Page suivante","Next page");
+  const events={
+    "grab-recorded":label("Demande de téléchargement enregistrée","Grab recorded"),
+    "import-recorded":label("Importation enregistrée","Import recorded"),
+    "failure-recorded":label("Échec enregistré","Failure recorded"),
+    "ignored-recorded":label("Téléchargement ignoré signalé","Download ignored recorded"),
+    "file-removal-recorded":label("Suppression de fichier enregistrée","File removal recorded"),
+    "file-rename-recorded":label("Renommage enregistré","Rename recorded"),
+    "folder-import-recorded":label("Importation de dossier enregistrée","Folder import recorded"),
+    unknown:label("Événement inconnu","Unknown event"),
+  };
+  let active, expiry, page=1, nextPage=null;
+  function reset(){
+    active?.abort();active=undefined;clearTimeout(expiry);list.replaceChildren();status.textContent="";
+    previous.disabled=next.disabled=true;search.disabled=group?.blocked()??false;page=1;nextPage=null;
+  }
+  function time(value){
+    const datetime=new Date(typeof value==="string"?value:"invalid");
+    if(!Number.isFinite(datetime.getTime()))return label("Date inconnue","Unknown date");
+    const node=document.createElement("time");node.dateTime=datetime.toISOString();
+    node.textContent=new Intl.DateTimeFormat(french?"fr-FR":"en",{dateStyle:"short",timeStyle:"medium",timeZone:"UTC"}).format(datetime)+" UTC";
+    return node;
+  }
+  const id=(value)=>Number.isSafeInteger(value)&&value>0?String(value):"?";
+  function mediaName(media){
+    if(media?.kind==="movie")return typeof media.title==="string"?media.title:label("Film #","Movie #")+id(media.movieId);
+    if(media?.kind==="episode")return (typeof media.seriesTitle==="string"?media.seriesTitle:label("Série #","Series #")+id(media.seriesId))+
+      " · "+(typeof media.episodeTitle==="string"?media.episodeTitle:label("Épisode #","Episode #")+id(media.episodeId));
+    return label("Média inconnu","Unknown media");
+  }
+  async function load(requestedPage){
+    if(!csrf||!row.isConnected||group?.blocked()||!panel.open)return;
+    reset();const controller=new AbortController();active=controller;search.disabled=true;
+    status.textContent=label("Lecture en cours…","Reading…");
+    const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
+    const unavailable=()=>{if(current())status.textContent=label("Historique indisponible.","History unavailable.");};
+    try {
+      const response=await fetch("${privateWebHistoryPath}",{
+        method:"POST",cache:"no-store",signal:controller.signal,
+        headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},
+        body:JSON.stringify({source:item.id,page:requestedPage}),
+      });
+      if(!current())return;
+      if(response.status===401||response.status===403){group?.sessionUnavailable();reset();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}
+      if(!response.ok)return unavailable();
+      const data=await response.json();
+      if(!current())return;
+      if(data.state!=="observed"||data.kind!==item.kind||data.page!==requestedPage||
+         !Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||
+         !Array.isArray(data.rows)||data.rows.length>25||
+         (data.nextPage!==null&&data.nextPage!==requestedPage+1))return unavailable();
+      page=requestedPage;nextPage=data.nextPage;
+      status.textContent=data.totalRecords===0?label("Aucun événement signalé.","No events reported."):
+        label("Page ","Page ")+page+" · "+data.totalRecords+label(" événements signalés"," reported events");
+      status.append(" · ",time(data.observedAt));
+      if(data.beyondPageLimit)status.append(" · "+label("Limite de 100 pages.","100-page limit."));
+      for(const entry of data.rows){
+        const li=document.createElement("li"),name=document.createElement("span");
+        name.textContent=mediaName(entry.media);
+        const event=Object.hasOwn(events,entry.event)?events[entry.event]:events.unknown;
+        li.append(time(entry.occurredAt)," · ",name," · ",event);
+        if([480,576,720,1080,2160].includes(entry.reportedResolution))
+          li.append(" · "+label("Résolution déclarée : ","Reported resolution: ")+entry.reportedResolution+"p");
+        list.append(li);
+      }
+      previous.disabled=page<=1;next.disabled=nextPage===null;expiry=setTimeout(reset,60000);
+    }catch{unavailable();}
+    finally{if(active===controller){active=undefined;search.disabled=false;}}
+  }
+  search.addEventListener("click",()=>void load(1));
+  previous.addEventListener("click",()=>{if(page>1)void load(page-1);});
+  next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage);});
+  panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
+  panel.append(summary,hint,search,status,list,previous," ",next);
+  reset();return {panel,reset};
+}
+
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -4761,6 +4853,7 @@ function attachPrivateRead(row, item, group) {
         group?.invalidate();
         radarrPage?.reset();
         queuePanel.reset();
+        historyPanel.reset();
         catalogue.clear();
         output.textContent = "";
         approvalStatus.textContent = privateReadMessage(result);
@@ -4793,6 +4886,7 @@ function attachPrivateRead(row, item, group) {
   });
   const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group) : null;
   const queuePanel = makePrivateQueuePanel(row, item, group);
+  const historyPanel = makePrivateHistoryPanel(row,item,group);
   group?.add(row, item, { read, verifyApproval, focusFirstRead: () => {
     if (!row.isConnected || group.blocked() || group.running()) return;
     if (radarrPage) radarrPage.show();
@@ -4801,12 +4895,12 @@ function attachPrivateRead(row, item, group) {
     radarrPage?.reset();
     prepare(expired);
   }, display: (result) => {
-    if (result.state === "session-unavailable") { radarrPage?.reset(); queuePanel.reset(); }
+    if (result.state === "session-unavailable") { radarrPage?.reset(); queuePanel.reset(); historyPanel.reset(); }
     display(result);
   }, sync, busy: () => busy });
   row.append(check, " ", button, approvalStatus, output, catalogue.panel, makePrivateDestinationPanel(item, group));
   if (radarrPage) row.append(radarrPage.panel);
-  row.append(queuePanel.panel);
+  row.append(queuePanel.panel, historyPanel.panel);
 }
 function makePrivateMixedAgenda(items) {
   const locale = fixtureLocale();

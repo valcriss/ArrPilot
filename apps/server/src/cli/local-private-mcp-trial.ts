@@ -95,6 +95,7 @@ export async function startLocalPrivateMcpTrial(
       readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
       readDestination: catalogue.readPage.readDestination,
       readQueue: catalogue.readPage.readQueue,
+      readHistory: catalogue.readPage.readHistory,
       readQueuePair: catalogue.readPage.readQueuePair,
       onPending(handle, response) {
         showConsentLink(webOrigin, handle, response);

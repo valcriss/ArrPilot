@@ -160,6 +160,8 @@ def rehearsal(native_root):
             else:
                 paths = {"/api/v3/movie", "/api/v3/system/status"}
             paths.add("/api/v3/queue?page=1&pageSize=25")
+            paths.add("/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+                      ("includeSeries=true&includeEpisode=true" if kind == "sonarr" else "includeMovie=true"))
             with stage(kind + "-tls-relay"):
                 fixture, ca = relay(stack, root, kind, source, paths, counts, web_pause)
             fixtures.append(fixture)
@@ -181,19 +183,20 @@ def rehearsal(native_root):
         with stage("verified-full"):
             run("full")
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
-        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 4 or counts.get("/api/v3/queue?page=1&pageSize=25") != 2:
+        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 5 or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 1:
             raise ValueError("Unexpected verified native request counts")
-        web_radarr_reads = web_sonarr_reads = web_radarr_paused = web_queue_reads = 0
+        web_radarr_reads = web_sonarr_reads = web_radarr_paused = web_queue_reads = web_history_reads = 0
         if os.environ.get("ARRPILOT_NATIVE_WEB_REHEARSAL") == "1":
             with stage("verified-web"):
                 run("web")
-            web_radarr_reads, web_sonarr_reads, web_radarr_paused, web_queue_reads = 5, 1, 2, 5
+            web_radarr_reads, web_sonarr_reads, web_radarr_paused, web_queue_reads, web_history_reads = 5, 1, 2, 5, 2
             if web_pause.exists() or counts.get("web-radarr-paused") != web_radarr_paused:
                 raise ValueError("Unexpected disposable Radarr outage count")
             if (counts.get("/api/v3/movie") != 5 + web_radarr_reads
                     or counts.get("/api/v3/series") != 1 + web_sonarr_reads
-                    or counts.get("/api/v3/system/status") != 4 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads
-                    or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 + web_queue_reads):
+                    or counts.get("/api/v3/system/status") != 5 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads
+                    or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 + web_queue_reads
+                    or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 1 + web_history_reads):
                 raise ValueError("Unexpected verified native Web request counts")
         with stage("radarr-stop"):
             sources["radarr"].stop()
@@ -201,8 +204,9 @@ def rehearsal(native_root):
             run("radarr-offline")
         if (counts.get("/api/v3/series") != 2 + web_sonarr_reads
                 or counts.get("/api/v3/movie") != 6 + web_radarr_reads
-                or counts.get("/api/v3/system/status") != 4 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads
-                    or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 + web_queue_reads):
+                or counts.get("/api/v3/system/status") != 5 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads
+                    or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 + web_queue_reads
+                    or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 1 + web_history_reads):
             raise ValueError("Unexpected partial native request counts")
 
 
