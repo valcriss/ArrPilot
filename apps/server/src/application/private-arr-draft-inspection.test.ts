@@ -83,12 +83,15 @@ function fixture(
   };
   const movies = { rows: [] as unknown[] };
   const releases = { rows: [] as unknown[] };
+  const episodeOverride = { value: null as unknown[] | null };
+  const currentFile = { value: null as unknown };
   const selectedMedia = {
     value: {
       id: 8,
       tmdbId: 401,
       title: "Média fictif",
       hasFile: true,
+      movieFileId: undefined as number | undefined,
       statistics: { episodeFileCount: 2 },
       path: "/not-for-display",
     },
@@ -135,40 +138,42 @@ function fixture(
           }
         : /\/api\/v3\/(movie|series)\/\d+$/.test(path)
           ? selectedMedia.value
-          : path.includes("/release?")
-            ? releases.rows
-            : path.includes("/history?")
-              ? history
-              : path.includes("/queue?")
-                ? queue
-                : path.includes("/calendar?")
-                  ? calendar.rows
-                  : path.endsWith("/qualityprofile")
-                    ? [{ id: 5, name: "Profil privé" }]
-                    : path.endsWith("/rootfolder")
-                      ? [{ id: 6, path: "/test" }]
-                      : kind === "sonarr"
-                        ? path.endsWith("/episode?seriesId=8")
-                          ? [
-                              {
-                                id: 91,
-                                seriesId: 8,
-                                seasonNumber: 1,
-                                episodeNumber: 1,
-                                hasFile: true,
-                                path: "/not-for-display",
-                              },
-                            ]
-                          : [
-                              {
-                                id: 8,
-                                title: externalTitle,
-                                year: 2026,
-                                monitored: true,
-                                tvdbId: 401,
-                              },
-                            ]
-                        : movies.rows;
+          : /\/api\/v3\/(moviefile|episodefile)\/\d+$/.test(path)
+            ? currentFile.value
+            : path.includes("/release?")
+              ? releases.rows
+              : path.includes("/history?")
+                ? history
+                : path.includes("/queue?")
+                  ? queue
+                  : path.includes("/calendar?")
+                    ? calendar.rows
+                    : path.endsWith("/qualityprofile")
+                      ? [{ id: 5, name: "Profil privé" }]
+                      : path.endsWith("/rootfolder")
+                        ? [{ id: 6, path: "/test" }]
+                        : kind === "sonarr"
+                          ? path.endsWith("/episode?seriesId=8")
+                            ? (episodeOverride.value ?? [
+                                {
+                                  id: 91,
+                                  seriesId: 8,
+                                  seasonNumber: 1,
+                                  episodeNumber: 1,
+                                  hasFile: true,
+                                  path: "/not-for-display",
+                                },
+                              ])
+                            : [
+                                {
+                                  id: 8,
+                                  title: externalTitle,
+                                  year: 2026,
+                                  monitored: true,
+                                  tvdbId: 401,
+                                },
+                              ]
+                          : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -227,6 +232,8 @@ function fixture(
     movies,
     releases,
     selectedMedia,
+    episodeOverride,
+    currentFile,
     failure,
   };
 }
@@ -3610,4 +3617,273 @@ test("native search never follows a mismatched target or publishes after binding
   });
   expect(f.paths).toHaveLength(5);
   expect(f.issued.every((copy) => copy.every((byte) => byte === 0))).toBe(true);
+});
+
+test("matches the current native file with a second media pointer, never exposes stale or foreign data", async () => {
+  const f = fixture("radarr"),
+    inspect = createPrivateArrDraftInspection(f.options, "private-web"),
+    permission = { ...f.permission, selectionScope: "session-current-file" };
+  const request = {
+    source: draftId,
+    target: { kind: "film", movieId: 8, tmdbId: 401 },
+  };
+  f.releases.rows = [
+    {
+      approved: true,
+      rejected: false,
+      temporarilyRejected: false,
+      downloadAllowed: true,
+      title: "Fixture 1080p",
+      mappedMovieId: 8,
+      tmdbId: 401,
+      size: 125,
+      customFormatScore: 4,
+      quality: { quality: { id: 5, name: "HDTV", resolution: 1080 } },
+      languages: [{ id: 1, name: "English" }],
+    },
+  ];
+  f.selectedMedia.value.movieFileId = 0;
+  f.selectedMedia.value.hasFile = false;
+  const page = await inspect.inspectReleases("admin", request, permission);
+  if (page.status !== "observed") throw Error("Expected observed release page");
+  const compare = { ...request, sessionId: page.sessionId, compareFileRank: 1 };
+  const baseline = f.paths.length;
+  expect(
+    await inspect.inspectReleases(
+      "admin",
+      { ...request, compareFileRank: 1 },
+      permission,
+    ),
+  ).toEqual({ status: "unavailable" });
+  expect(
+    await inspect.inspectReleases("admin", compare, {
+      ...permission,
+      selectionScope: "other",
+    }),
+  ).toEqual({ status: "unavailable" });
+  expect(
+    await inspect.inspectReleases(
+      "admin",
+      { ...compare, compareFileRank: 2 },
+      permission,
+    ),
+  ).toMatchObject({ fileComparison: { status: "rank-unavailable", rank: 2 } });
+  expect(f.paths).toHaveLength(baseline);
+  expect(
+    await inspect.inspectReleases("admin", compare, permission),
+  ).toMatchObject({ fileComparison: { status: "no-file", rank: 1 } });
+  expect(f.paths.slice(baseline)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+  ]);
+  f.selectedMedia.value.movieFileId = 71;
+  f.selectedMedia.value.hasFile = true;
+  f.currentFile.value = {
+    id: 71,
+    movieId: 8,
+    size: 65,
+    quality: { quality: { id: 4, name: "720p", resolution: 720 } },
+    customFormatScore: -3,
+    languages: [{ id: 2, name: "French" }],
+    mediaInfo: { resolution: "1280x720" },
+    path: "/secret/file.mkv",
+  };
+  const before = f.paths.length;
+  const compared = await inspect.inspectReleases("admin", compare, permission);
+  expect(compared).toMatchObject({
+    fileComparison: {
+      status: "observed",
+      rank: 1,
+      file: { fileId: 71, sizeBytes: 65, mediaResolution: "1280x720" },
+      difference: {
+        sizeBytes: 60,
+        customFormatScore: 7,
+        resolution: 360,
+        languagesOnlyInCandidate: ["English"],
+        languagesOnlyInFile: ["French"],
+      },
+    },
+  });
+  expect(JSON.stringify(compared)).not.toContain("/secret/");
+  expect(f.paths.slice(before)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/moviefile/71",
+    "/private/api/v3/movie/8",
+  ]);
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/moviefile/"))
+      f.selectedMedia.value.movieFileId = 72;
+  };
+  expect(
+    await inspect.inspectReleases("admin", compare, permission),
+  ).toMatchObject({ fileComparison: { status: "changed", rank: 1 } });
+  f.selectedMedia.value.movieFileId = 71;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/moviefile/"))
+      f.selectedMedia.value.movieFileId = undefined;
+  };
+  expect(
+    await inspect.inspectReleases("admin", compare, permission),
+  ).toMatchObject({ fileComparison: { status: "ambiguous", rank: 1 } });
+  f.selectedMedia.value.movieFileId = 71;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/moviefile/")) f.mutate();
+  };
+  expect(await inspect.inspectReleases("admin", compare, permission)).toEqual({
+    status: "unavailable",
+  });
+});
+
+test("refuses packs and shared episode files without equating their size to an episode", async () => {
+  const f = fixture("sonarr"),
+    inspect = createPrivateArrDraftInspection(f.options, "private-web"),
+    permission = { ...f.permission, selectionScope: "episode-current-file" };
+  const target = {
+    kind: "episode",
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    episodeId: 91,
+  };
+  const request = { source: draftId, target, filter: "all" };
+  const release = {
+    approved: true,
+    rejected: false,
+    temporarilyRejected: false,
+    downloadAllowed: true,
+    mappedSeriesId: 8,
+    mappedSeasonNumber: 1,
+    mappedEpisodeNumbers: [1],
+    fullSeason: false,
+    size: 125,
+  };
+  f.releases.rows = [
+    release,
+    { ...release, fullSeason: true, mappedEpisodeNumbers: [1, 2], size: 240 },
+  ];
+  f.episodeOverride.value = [
+    {
+      id: 91,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: true,
+      episodeFileId: 71,
+    },
+    {
+      id: 92,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      hasFile: true,
+      episodeFileId: 71,
+    },
+  ];
+  const page = await inspect.inspectReleases("admin", request, permission);
+  if (page.status !== "observed")
+    throw Error("Expected observed episode releases");
+  const before = f.paths.length;
+  expect(
+    await inspect.inspectReleases(
+      "admin",
+      { ...request, sessionId: page.sessionId, compareFileRank: 2 },
+      permission,
+    ),
+  ).toMatchObject({ fileComparison: { status: "pack", rank: 2 } });
+  expect(f.paths).toHaveLength(before);
+  expect(
+    await inspect.inspectReleases(
+      "admin",
+      { ...request, sessionId: page.sessionId, compareFileRank: 1 },
+      permission,
+    ),
+  ).toMatchObject({ fileComparison: { status: "shared-file", rank: 1 } });
+  expect(f.paths.slice(before)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/episode?seriesId=8",
+  ]);
+  f.episodeOverride.value = [
+    {
+      id: 91,
+      seriesId: 8,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      hasFile: true,
+      episodeFileId: 71,
+    },
+  ];
+  f.currentFile.value = { id: 71, seriesId: 9, seasonNumber: 1, size: 65 };
+  expect(
+    await inspect.inspectReleases(
+      "admin",
+      { ...request, sessionId: page.sessionId, compareFileRank: 1 },
+      permission,
+    ),
+  ).toMatchObject({ fileComparison: { status: "ambiguous", rank: 1 } });
+  f.currentFile.value = {
+    id: 71,
+    seriesId: 8,
+    seasonNumber: 1,
+    size: 65,
+    mediaInfo: { resolution: "1920x1080" },
+  };
+  const result = await inspect.inspectReleases(
+    "admin",
+    { ...request, sessionId: page.sessionId, compareFileRank: 1 },
+    permission,
+  );
+  expect(result).toMatchObject({
+    fileComparison: {
+      status: "observed",
+      file: { fileId: 71, mediaResolution: "1920x1080" },
+      difference: {
+        sizeBytes: 60,
+        customFormatScore: null,
+        resolution: null,
+        languagesOnlyInCandidate: null,
+        languagesOnlyInFile: null,
+      },
+    },
+  });
+});
+
+test("does not publish a file comparison after the release session expires during the native read", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  try {
+    const f = fixture("radarr"),
+      inspect = createPrivateArrDraftInspection(f.options, "private-web"),
+      permission = { ...f.permission, selectionScope: "short-observation" };
+    const query = { source: draftId, target: { kind: "film", movieId: 8 } };
+    f.selectedMedia.value.movieFileId = 71;
+    f.currentFile.value = { id: 71, movieId: 8, size: 65 };
+    f.releases.rows = [
+      {
+        approved: true,
+        rejected: false,
+        temporarilyRejected: false,
+        downloadAllowed: true,
+        mappedMovieId: 8,
+        tmdbId: 401,
+        size: 125,
+      },
+    ];
+    const page = await inspect.inspectReleases("admin", query, permission);
+    if (page.status !== "observed")
+      throw Error("Expected observed release page");
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/moviefile/"))
+        vi.advanceTimersByTime(15 * 60_000 + 1);
+    };
+    expect(
+      await inspect.inspectReleases(
+        "admin",
+        { ...query, sessionId: page.sessionId, compareFileRank: 1 },
+        permission,
+      ),
+    ).toEqual({ status: "unavailable" });
+    expect(f.paths).toHaveLength(7);
+  } finally {
+    vi.useRealTimers();
+  }
 });

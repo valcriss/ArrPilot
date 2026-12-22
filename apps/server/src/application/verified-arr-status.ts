@@ -1,4 +1,8 @@
 import {
+  resolveCurrentFilePointer,
+  projectCurrentFile,
+} from "./private-arr-current-file.js";
+import {
   maxPrivateReleaseBytes,
   privateReleaseSearchTimeoutMs,
   projectPrivateReleaseObservation,
@@ -174,6 +178,8 @@ type ArrReadPath =
   | HistoryReadPath
   | `/api/v3/movie/${number}`
   | `/api/v3/series/${number}`
+  | `/api/v3/moviefile/${number}`
+  | `/api/v3/episodefile/${number}`
   | `/api/v3/release?episodeId=${number}`
   | `/api/v3/release?movieId=${number}`;
 
@@ -505,6 +511,76 @@ export function createVerifiedPrivateReleaseReader(options: Options) {
       maxPrivateReleaseBytes,
     )(input, permit);
     return result.state === "release-observed" ? result.observation : null;
+  };
+}
+
+/** Resolve the current file by the exact verified native media coordinates.
+ * The file ID is derived only from the authorized Arr response; never from
+ * a Web/MCP input or an untrusted file path. */
+export function createVerifiedPrivateCurrentFileReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    target: IsolatedReleaseTarget,
+  ) => {
+    if (
+      !permit ||
+      !isolatedReleaseTarget.safeParse(target).success ||
+      (input.kind === "Radarr") !== (target.kind === "film")
+    )
+      return { state: "unavailable" } as const;
+    const targetPath: ArrReadPath =
+      target.kind === "film"
+        ? `/api/v3/movie/${target.movieId}`
+        : `/api/v3/episode?seriesId=${target.seriesId}`;
+    const pointerRead = createVerifiedRead(
+      options,
+      targetPath,
+      (_kind, body) => ({
+        state: "pointer" as const,
+        value: resolveCurrentFilePointer(
+          target,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      }),
+      maxPrivateReleaseBytes,
+    );
+    const before = await pointerRead(input, permit);
+    if (before.state !== "pointer") return { state: "unavailable" } as const;
+    if (before.value.state !== "present")
+      return { state: before.value.state } as const;
+    const fileId = before.value.fileId;
+    const filePath: ArrReadPath =
+      target.kind === "film"
+        ? `/api/v3/moviefile/${fileId}`
+        : `/api/v3/episodefile/${fileId}`;
+    const file = await createVerifiedRead(
+      options,
+      filePath,
+      (_kind, body) => ({
+        state: "file" as const,
+        value: projectCurrentFile(
+          target,
+          fileId,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      }),
+      maxPrivateReleaseBytes,
+    )(input, permit);
+    if (file.state !== "file") return { state: "unavailable" } as const;
+    if (file.value === null) return { state: "ambiguous" } as const;
+    const after = await pointerRead(input, permit);
+    if (after.state !== "pointer") return { state: "unavailable" } as const;
+    if (after.value.state === "ambiguous")
+      return { state: "ambiguous" } as const;
+    if (after.value.state !== "present" || after.value.fileId !== fileId)
+      return { state: "changed" } as const;
+    if (!(await permit.canContinue())) return { state: "unavailable" } as const;
+    return {
+      state: "observed",
+      file: file.value,
+      observedAt: new Date().toISOString(),
+    } as const;
   };
 }
 

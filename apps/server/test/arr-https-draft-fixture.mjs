@@ -72,6 +72,7 @@ export async function startArrHttpsDraftFixture(
   let trust = true;
   let revision = 0;
   let referenceScenario = "normal";
+  let currentFileDeclared = false;
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -157,6 +158,12 @@ export async function startArrHttpsDraftFixture(
                 airDateUtc: "2099-01-01T12:00:00Z",
               },
             );
+          if (releaseSearch && currentFileDeclared)
+            payload = payload.map((row) => ({
+              ...row,
+              hasFile: row.id === 34,
+              episodeFileId: row.id === 34 ? 71 : 0,
+            }));
           break;
         case basePath + "/api/v3/episode?seriesId=21&includeEpisodeFile=true":
           if (kind !== "sonarr") return res.writeHead(404, headers).end();
@@ -183,7 +190,36 @@ export async function startArrHttpsDraftFixture(
         case basePath + "/api/v3/movie/21":
           if (kind !== "radarr" || !releaseSearch)
             return res.writeHead(404, headers).end();
-          payload = rows[0];
+          payload = {
+            ...rows[0],
+            hasFile: currentFileDeclared,
+            movieFileId: currentFileDeclared ? 71 : 0,
+          };
+          break;
+        case basePath + "/api/v3/moviefile/71":
+        case basePath + "/api/v3/episodefile/71":
+          if (
+            !releaseSearch ||
+            !currentFileDeclared ||
+            req.url !==
+              basePath +
+                (kind === "radarr"
+                  ? "/api/v3/moviefile/71"
+                  : "/api/v3/episodefile/71")
+          )
+            return res.writeHead(404, headers).end();
+          payload = {
+            id: 71,
+            ...(kind === "radarr"
+              ? { movieId: 21 }
+              : { seriesId: 21, seasonNumber: 1 }),
+            size: 80,
+            quality: { quality: { id: 4, name: "720p", resolution: 720 } },
+            customFormatScore: -3,
+            languages: [{ id: 2, name: "French" }],
+            mediaInfo: { resolution: "1280x720" },
+            path: "/fixture/private-file-name",
+          };
           break;
         case basePath + "/api/v3/release?movieId=21":
         case basePath + "/api/v3/release?episodeId=34": {
@@ -412,6 +448,11 @@ export async function startArrHttpsDraftFixture(
         trust = value;
         revision += 1;
       }
+    },
+    setCurrentFile(value) {
+      if (!releaseSearch || typeof value !== "boolean")
+        throw Error("Invalid fixture file state");
+      currentFileDeclared = value;
     },
     countReads: () => ({ keyReads, received }),
     close: () =>

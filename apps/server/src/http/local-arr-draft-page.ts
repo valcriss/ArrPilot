@@ -5148,14 +5148,18 @@ function makePrivateReleaseSearchPanel(row,item,group){
   const comparison=document.createElement("section"),comparisonTitle=document.createElement("h4"),rankA=numberField("Premier rang natif","First native rank",1),rankB=numberField("Second rang natif","Second native rank",1),compare=document.createElement("button"),comparisonResult=document.createElement("div");
   comparisonTitle.textContent=label("Comparer deux releases de cette observation","Compare two releases from this observation");rankA.input.max=rankB.input.max="120";compare.type="button";compare.textContent=label("Comparer les rangs","Compare ranks");
   comparison.append(comparisonTitle,rankA.field," ",rankB.field," ",compare,comparisonResult);
+  const fileComparison=document.createElement("section"),fileTitle=document.createElement("h4"),fileRank=numberField("Rang à comparer au fichier","Rank to compare with file",1),fileButton=document.createElement("button"),fileResult=document.createElement("div");
+  fileTitle.textContent=label("Comparer au fichier actuel signalé par Arr","Compare with current file reported by Arr");fileRank.input.max="120";fileButton.type="button";fileButton.textContent=label("Comparer au fichier actuel","Compare with current file");
+  fileComparison.append(fileTitle,fileRank.field," ",fileButton,fileResult);
+  function wantedFileRank(){const value=number(fileRank.input,1);return value!==null&&value<=120?value:null;}
   function wantedRanks(){const a=number(rankA.input,1),b=number(rankB.input,1);return a!==null&&b!==null&&a<=120&&b<=120&&a!==b?[a,b]:null;}
   let active,session,sessionObservedAt,expiresAt,page=1,nextPage=null,expiry;
   const number=(input,min)=>input.value!==""&&Number.isSafeInteger(Number(input.value))&&Number(input.value)>=min&&Number(input.value)<=2147483647?Number(input.value):null;
   function target(){const id=number(media.input,1);if(id===null)return null;if(film)return {kind:"film",movieId:id};const s=number(season.input,0),e=number(episode.input,1);return s===null||e===null?null:{kind:"episode",seriesId:id,seasonNumber:s,episodeNumber:e};}
-  function sync(){const blocked=group?.blocked()??false;search.disabled=blocked||!!active||target()===null;prev.disabled=blocked||!!active||!session||page<=1;next.disabled=blocked||!!active||!session||nextPage===null;rankA.input.disabled=rankB.input.disabled=blocked||!!active||!session;compare.disabled=blocked||!!active||!session||!wantedRanks();}
-  function reset(){active?.abort();active=undefined;session=undefined;sessionObservedAt=undefined;expiresAt=undefined;clearTimeout(expiry);page=1;nextPage=null;status.textContent=counts.textContent="";list.replaceChildren();comparisonResult.replaceChildren();rankA.input.value=rankB.input.value="";sync();}
+  function sync(){const blocked=group?.blocked()??false;search.disabled=blocked||!!active||target()===null;prev.disabled=blocked||!!active||!session||page<=1;next.disabled=blocked||!!active||!session||nextPage===null;rankA.input.disabled=rankB.input.disabled=blocked||!!active||!session;compare.disabled=blocked||!!active||!session||!wantedRanks();fileRank.input.disabled=blocked||!!active||!session;fileButton.disabled=blocked||!!active||!session||wantedFileRank()===null;}
+  function reset(){active?.abort();active=undefined;session=undefined;sessionObservedAt=undefined;expiresAt=undefined;clearTimeout(expiry);page=1;nextPage=null;status.textContent=counts.textContent="";list.replaceChildren();comparisonResult.replaceChildren();fileResult.replaceChildren();rankA.input.value=rankB.input.value=fileRank.input.value="";sync();}
   function matchesTarget(data,wanted){return data?.kind===wanted.kind&&(film?data.movieId===wanted.movieId&&Number.isSafeInteger(data.tmdbId)&&data.tmdbId>0:data.seriesId===wanted.seriesId&&data.seasonNumber===wanted.seasonNumber&&data.episodeNumber===wanted.episodeNumber&&Number.isSafeInteger(data.episodeId)&&data.episodeId>0);}
-  function validPage(data,wanted,requestedPage,requestedFilter,previousSession,ranks){
+  function validPage(data,wanted,requestedPage,requestedFilter,previousSession,ranks,wantedFile){
     const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=120;
     if(!["observed","empty","partial"].includes(data?.status)||typeof data.observedAt!=="string"||!Number.isFinite(Date.parse(data.observedAt))||(previousSession&&data.observedAt!==sessionObservedAt)||data.source!==item.id||!matchesTarget(data.target,wanted)||data.feedHealth!=="unverified"||typeof data.sessionId!=="string"||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(data.sessionId)||(previousSession&&previousSession!==data.sessionId)||data.page!==requestedPage||data.pageSize!==10||data.filter!==requestedFilter||!Array.isArray(data.rows)||data.rows.length>10||![data.total,data.observedRows,data.compatible,data.rejected,data.packs,data.omitted].every(valid)||!Number.isSafeInteger(data.nativeRows)||data.nativeRows<0||data.nativeRows>1048576||data.truncated!==(data.nativeRows>120))return false;
     if(data.observedRows+data.omitted!==Math.min(data.nativeRows,120)||data.compatible+data.rejected>data.observedRows||data.compatible+data.packs>data.observedRows||data.total!==(requestedFilter==="compatible"?data.compatible:requestedFilter==="rejected"?data.rejected:requestedFilter==="pack"?data.packs:data.observedRows)||data.rows.length!==Math.min(10,Math.max(0,data.total-(requestedPage-1)*10))||data.nextPage!==(requestedPage*10<data.total?requestedPage+1:null)||data.status!==(data.nativeRows===0?"empty":data.truncated||data.omitted>0?"partial":"observed"))return false;
@@ -5168,6 +5172,23 @@ function makePrivateReleaseSearchPanel(row,item,group){
         if(!fields.every((field,i)=>{const a=c.first[field],b=c.second[field],delta=Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&Number.isSafeInteger(b-a)?b-a:null;return c.difference[keys[i]]===delta;}))return false;
       }
     }else if(c!==undefined)return false;
+    const fc=data.fileComparison;
+    if(wantedFile!==undefined){
+      if(!fc||fc.rank!==wantedFile||!["rank-unavailable","pack","shared-file","no-file","ambiguous","changed","unavailable","observed"].includes(fc.status))return false;
+      if(fc.status!=="rank-unavailable"){
+        const candidate=fc.candidate;
+        if(!candidate||candidate.rank!==wantedFile||candidate.rank>Math.min(data.nativeRows,120)||!["approved","rejected","temporary","unverified"].includes(candidate.decision)||(film?candidate.scope!=="film":!["episode","pack"].includes(candidate.scope))||(fc.status==="pack")!==(candidate.scope==="pack")||(film&&fc.status==="shared-file"))return false;
+        const shown=data.rows.find(r=>r.rank===wantedFile);if(shown&&JSON.stringify(shown)!==JSON.stringify(candidate))return false;
+      }
+      if(fc.status==="observed"){
+        const fields=["sizeBytes","customFormatScore","reportedResolution"],keys=["sizeBytes","customFormatScore","resolution"];
+        if(!fc.file||!Number.isSafeInteger(fc.file.fileId)||fc.file.fileId<1||!fc.difference||typeof fc.observedAt!=="string"||!Number.isFinite(Date.parse(fc.observedAt)))return false;
+        if(!fields.every((field,i)=>{const a=fc.file[field],b=fc.candidate[field],delta=Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&Number.isSafeInteger(b-a)?b-a:null;return fc.difference[keys[i]]===delta;}))return false;
+        const a=fc.candidate.languageNames,b=fc.file.languageNames,known=x=>Array.isArray(x)&&x.every(v=>typeof v==="string");
+        if(known(a)&&known(b)){if(JSON.stringify(fc.difference.languagesOnlyInCandidate)!==JSON.stringify(a.filter(v=>!b.includes(v)))||JSON.stringify(fc.difference.languagesOnlyInFile)!==JSON.stringify(b.filter(v=>!a.includes(v))))return false;}
+        else if(fc.difference.languagesOnlyInCandidate!==null||fc.difference.languagesOnlyInFile!==null)return false;
+      }
+    }else if(fc!==undefined)return false;
     return data.rows.every((r,i)=>Number.isSafeInteger(r?.rank)&&r.rank>0&&r.rank<=Math.min(data.nativeRows,120)&&(i===0||data.rows[i-1].rank<r.rank)&&["film","episode","pack"].includes(r.scope)&&["approved","rejected","temporary","unverified"].includes(r.decision)&&(film?r.scope==="film":r.scope!=="film")&&(requestedFilter==="compatible"?r.scope!=="pack"&&r.decision==="approved":requestedFilter==="rejected"?["rejected","temporary"].includes(r.decision):requestedFilter==="pack"?r.scope==="pack":true));
   }
   function render(data){
@@ -5225,20 +5246,52 @@ function makePrivateReleaseSearchPanel(row,item,group){
       delta.textContent=label("Second moins premier : taille (octets) ","Second minus first: size (bytes) ")+signed(compared.difference.sizeBytes)+label(" · score "," · score ")+signed(compared.difference.customFormatScore)+label(" · résolution (p) "," · resolution (p) ")+signed(compared.difference.resolution);
       comparisonResult.append(heading,items,delta);
     }
+    const fileCompared=data.fileComparison;
+    if(fileCompared){
+      const messages={
+        "rank-unavailable":label("Rang absent de cette observation.","Rank absent from this observation."),
+        pack:label("Pack plus large : pas de comparaison avec un fichier individuel.","Wider pack: no comparison with an individual file."),
+        "shared-file":label("Fichier partagé par plusieurs épisodes : comparaison individuelle indisponible.","File shared by multiple episodes: individual comparison unavailable."),
+        "no-file":label("Arr ne signale aucun fichier actuel pour ce média.","Arr reports no current file for this media."),
+        ambiguous:label("Identité du fichier non confirmée.","File identity unconfirmed."),
+        changed:label("Le fichier signalé a changé pendant la lecture. Refaire la comparaison.","The reported file changed during the read. Compare again."),
+        unavailable:label("Lecture actuelle du fichier indisponible.","Current file read unavailable.")
+      };
+      if(fileCompared.status!=="observed"){fileResult.textContent=messages[fileCompared.status];if(fileCompared.candidate){const items=document.createElement("ul");items.append(renderRow(fileCompared.candidate));fileResult.append(items);}}
+      else {
+        const heading=document.createElement("p"),items=document.createElement("ul"),file=document.createElement("p"),delta=document.createElement("p"),warning=document.createElement("p"),f=fileCompared.file;
+        heading.textContent=label("Release annoncée, comparée au fichier déclaré par Arr. Aucun accès au disque.","Reported release compared with the file declared by Arr. No disk access.")+" "+label("Lecture du fichier : ","File read: ")+fileCompared.observedAt;
+        items.append(renderRow(fileCompared.candidate));
+        file.append(label("Fichier déclaré : ","Reported file: ")+(f.qualityName??label("qualité inconnue","unknown quality")));
+        if([480,576,720,1080,2160].includes(f.reportedResolution))file.append(" · ",f.reportedResolution+"p");
+        if(typeof f.qualitySource==="string")file.append(" · ",f.qualitySource);
+        const size=privateNativeBytes(f.sizeBytes,label,french);if(size)file.append(" · ",size);
+        if(Number.isSafeInteger(f.customFormatScore))file.append(" · ",label("Score : ","Score: ")+f.customFormatScore);
+        if(Array.isArray(f.languageNames)&&f.languageNames.every(v=>typeof v==="string"))file.append(" · ",label("Langues signalées : ","Reported languages: ")+f.languageNames.join(", "));
+        if(typeof f.mediaResolution==="string")file.append(" · ",label("Résolution du média signalée : ","Reported media resolution: ")+f.mediaResolution);
+        const signed=v=>v===null?label("inconnu","unknown"):(v>0?"+":"")+String(v);
+        delta.textContent=label("Release moins fichier : taille (octets) ","Release minus file: size (bytes) ")+signed(fileCompared.difference.sizeBytes)+label(" · score "," · score ")+signed(fileCompared.difference.customFormatScore)+label(" · résolution qualité (p) "," · quality resolution (p) ")+signed(fileCompared.difference.resolution);
+        const langs=document.createElement("p");
+        const languageText=values=>values===null?label("inconnu","unknown"):values.length?values.join(", "):label("aucune","none");
+        langs.textContent=label("Langues seulement dans la release : ","Languages only in release: ")+languageText(fileCompared.difference.languagesOnlyInCandidate)+label(" · seulement dans le fichier : "," · only in file: ")+languageText(fileCompared.difference.languagesOnlyInFile);
+        warning.textContent=label("Une amélioration native peut remplacer le fichier existant. La décision de la release provient de la recherche précédente, pas d’une nouvelle autorisation.","A native upgrade may replace the existing file. The release decision comes from the earlier search, not new authorization.");
+        fileResult.append(heading,items,file,delta,langs,warning);
+      }
+    }
   }
-  async function load(requestedPage,again,ranks){
+  async function load(requestedPage,again,ranks,wantedFile){
     const wanted=target();if(!csrf||!row.isConnected||!panel.open||group?.blocked()||!wanted||(!again&&!session))return;
     if(!again&&(!Number.isFinite(expiresAt)||performance.now()>=expiresAt)){reset();return;}
-    const previousSession=again?undefined:session,requestedFilter=filter.value;active?.abort();clearTimeout(expiry);list.replaceChildren();comparisonResult.replaceChildren();counts.textContent="";if(again){rankA.input.value=rankB.input.value="";session=undefined;sessionObservedAt=undefined;expiresAt=undefined;page=1;nextPage=null;}
+    const previousSession=again?undefined:session,requestedFilter=filter.value;active?.abort();clearTimeout(expiry);list.replaceChildren();comparisonResult.replaceChildren();fileResult.replaceChildren();counts.textContent="";if(again){rankA.input.value=rankB.input.value=fileRank.input.value="";session=undefined;sessionObservedAt=undefined;expiresAt=undefined;page=1;nextPage=null;}
     const controller=new AbortController();active=controller;sync();status.textContent=again?label("Recherche interactive en cours…","Interactive search in progress…"):label("Chargement de l’observation…","Loading observation…");
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&JSON.stringify(target())===JSON.stringify(wanted)&&filter.value===requestedFilter&&!controller.signal.aborted;
     const unavailable=()=>{if(current()){session=undefined;nextPage=null;status.textContent=label("Observation indisponible. Relance explicitement une recherche si nécessaire.","Observation unavailable. Explicitly search again if needed.");}};
     try{
-      const response=await fetch("${privateWebReleaseSearchPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,target:wanted,page:requestedPage,pageSize:10,filter:requestedFilter,...(previousSession?{sessionId:previousSession}:{}),...(ranks?{compareRanks:ranks}:{})})});
+      const response=await fetch("${privateWebReleaseSearchPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,target:wanted,page:requestedPage,pageSize:10,filter:requestedFilter,...(previousSession?{sessionId:previousSession}:{}),...(ranks?{compareRanks:ranks}:{}),...(wantedFile!==undefined?{compareFileRank:wantedFile}:{})})});
       if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();reset();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}
       if(!response.ok)return unavailable();const data=await response.json();if(!current())return;
       if(data?.status==="busy"){session=undefined;nextPage=null;status.textContent=label("Limite de recherches simultanées atteinte.","Concurrent search limit reached.");return;}
-      if(!validPage(data,wanted,requestedPage,requestedFilter,previousSession,ranks))return unavailable();
+      if(!validPage(data,wanted,requestedPage,requestedFilter,previousSession,ranks,wantedFile))return unavailable();
       session=data.sessionId;sessionObservedAt=data.observedAt;page=data.page;nextPage=data.nextPage;if(again)expiresAt=performance.now()+15*60_000;
       status.textContent=data.status==="empty"?label("Aucune ligne renvoyée par Arr ; état des indexeurs non confirmé.","No rows returned by Arr; indexer health not confirmed."):label("Observation de recherche · page ","Search observation · page ")+page+" · "+data.total+label(" résultats filtrés · état des indexeurs non confirmé."," filtered results · indexer health not confirmed.");
       render(data);expiry=setTimeout(reset,Math.max(0,expiresAt-performance.now()));
@@ -5248,8 +5301,10 @@ function makePrivateReleaseSearchPanel(row,item,group){
   filter.addEventListener("change",()=>{if(session)void load(1,false);else reset();});
   for(const field of [rankA,rankB])field.input.addEventListener("input",()=>{comparisonResult.replaceChildren();sync();});
   compare.addEventListener("click",()=>{const ranks=wantedRanks();if(ranks)void load(page,false,ranks);});
+  fileRank.input.addEventListener("input",()=>{fileResult.replaceChildren();sync();});
+  fileButton.addEventListener("click",()=>{const rank=wantedFileRank();if(rank!==null)void load(page,false,undefined,rank);});
   search.addEventListener("click",()=>void load(1,true));prev.addEventListener("click",()=>{if(page>1)void load(page-1,false);});next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage,false);});panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(summary,hint,media.field,...(film?[]:[season.field,episode.field])," ",filterLabel," ",search,status,counts,list,prev," ",next,comparison);reset();
+  panel.append(summary,hint,media.field,...(film?[]:[season.field,episode.field])," ",filterLabel," ",search,status,counts,list,prev," ",next,comparison,fileComparison);reset();
   return {panel,reset,selectMedia(id){if(!Number.isSafeInteger(id)||id<1||id>2147483647)return;media.input.value=String(id);season.input.value=episode.input.value="";reset();}};
 }
 

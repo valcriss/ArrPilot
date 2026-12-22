@@ -127,6 +127,7 @@ async function seedSyntheticFileMetadata(data, movie) {
   );
   using database = new DatabaseSync(file);
   database.exec("BEGIN IMMEDIATE");
+  let fileId;
   try {
     assert.equal(
       database.prepare("SELECT COUNT(*) AS count FROM MovieFiles").get().count,
@@ -186,6 +187,7 @@ async function seedSyntheticFileMetadata(data, movie) {
     assert.equal(entry.changes, 1);
     const id = Number(entry.lastInsertRowid);
     assert.ok(Number.isSafeInteger(id) && id > 0);
+    fileId = id;
     assert.equal(
       database
         .prepare(
@@ -198,7 +200,109 @@ async function seedSyntheticFileMetadata(data, movie) {
   } finally {
     if (database.isTransaction) database.exec("ROLLBACK");
   }
-  return path;
+  return { path, fileId };
+}
+
+// Disposable Sonarr DB metadata only; no physical media is created.
+async function seedSyntheticEpisodeFileMetadata(data, target) {
+  const relativePath = "Fictional-metadata-only.mkv",
+    path = join(data, "fictional-series", relativePath);
+  await assert.rejects(lstat(path), { code: "ENOENT" });
+  const file = join(data, "sonarr.db"),
+    metadata = await lstat(file);
+  assert.ok(
+    metadata.isFile() &&
+      metadata.nlink === 1 &&
+      metadata.uid === process.getuid(),
+  );
+  using database = new DatabaseSync(file);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    assert.equal(
+      database.prepare("SELECT COUNT(*) AS count FROM EpisodeFiles").get()
+        .count,
+      0,
+    );
+    const episode = database
+      .prepare(
+        "SELECT SeriesId AS seriesId, SeasonNumber AS season, EpisodeNumber AS episode, EpisodeFileId AS fileId FROM Episodes WHERE Id=?",
+      )
+      .get(target.episodeId);
+    assert.deepEqual(
+      { ...episode },
+      {
+        seriesId: target.seriesId,
+        season: target.seasonNumber,
+        episode: target.episodeNumber,
+        fileId: 0,
+      },
+    );
+    const series = database
+      .prepare("SELECT Path AS path FROM Series WHERE Id=?")
+      .get(target.seriesId);
+    assert.equal(series.path, join(data, "fictional-series"));
+    const fields = {
+      SeriesId: target.seriesId,
+      SeasonNumber: target.seasonNumber,
+      RelativePath: relativePath,
+      Path: path,
+      Quality: JSON.stringify({
+        quality: 3,
+        revision: { version: 1, real: 0 },
+      }),
+      Size: 1024,
+      DateAdded: "2024-01-03T00:00:00Z",
+      MediaInfo: JSON.stringify({
+        width: 1920,
+        height: 1080,
+        audioLanguages: [],
+        subtitles: [],
+      }),
+      Languages: "[]",
+      IndexerFlags: 0,
+    };
+    const columns = new Set(
+      database
+        .prepare("PRAGMA table_info(EpisodeFiles)")
+        .all()
+        .map(({ name }) => name),
+    );
+    for (const required of [
+      "SeriesId",
+      "SeasonNumber",
+      "RelativePath",
+      "Quality",
+      "Size",
+      "DateAdded",
+      "MediaInfo",
+    ])
+      assert.ok(columns.has(required), "Missing fixture column " + required);
+    const names = Object.keys(fields).filter((name) => columns.has(name));
+    const inserted = database
+      .prepare(
+        "INSERT INTO EpisodeFiles (" +
+          names.join(", ") +
+          ") VALUES (" +
+          names.map(() => "?").join(", ") +
+          ")",
+      )
+      .run(...names.map((name) => fields[name]));
+    assert.equal(inserted.changes, 1);
+    const fileId = Number(inserted.lastInsertRowid);
+    assert.ok(Number.isSafeInteger(fileId) && fileId > 0);
+    assert.equal(
+      database
+        .prepare(
+          "UPDATE Episodes SET EpisodeFileId=? WHERE Id=? AND EpisodeFileId=0",
+        )
+        .run(fileId, target.episodeId).changes,
+      1,
+    );
+    database.exec("COMMIT");
+    return { path, fileId };
+  } finally {
+    if (database.isTransaction) database.exec("ROLLBACK");
+  }
 }
 
 const matrix = JSON.parse(
@@ -564,11 +668,27 @@ async function withVendor(kind, binary, version, run) {
         await waitForStatus(child, probe, version);
         return expected;
       },
+      addCurrentFileMetadata: async (target) => {
+        assert.ok(
+          releaseFeed,
+          "Only isolated release fixture can declare file metadata",
+        );
+        assert.equal(target.kind, kind === "sonarr" ? "episode" : "film");
+        await stopForSeeding();
+        const { path, fileId } =
+          kind === "sonarr"
+            ? await seedSyntheticEpisodeFileMetadata(data, target)
+            : await seedSyntheticFileMetadata(data, { id: target.movieId });
+        await startChild();
+        await waitForStatus(child, probe, version);
+        await assert.rejects(lstat(path), { code: "ENOENT" });
+        return { fileId, sizeBytes: 1024 };
+      },
       addFilmMetadata: async (movie) => {
         assert.equal(kind, "radarr");
         assert.equal(movie.hasFile, false);
         await stopForSeeding();
-        const path = await seedSyntheticFileMetadata(data, movie);
+        const { path } = await seedSyntheticFileMetadata(data, movie);
         await startChild();
         await waitForStatus(child, probe, version);
         await assert.rejects(lstat(path), { code: "ENOENT" });

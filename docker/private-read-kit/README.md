@@ -1284,3 +1284,19 @@ Les écarts signés (second moins premier) ne modifient ni l'ordre ni les
 décisions d'Arr. Langues, groupe, date et source signalés ne constituent pas
 une inspection du fichier. Les motifs de rejet statiques autorisés sont
 traduits avec l'original, les autres seulement comptés.
+
+**Compare with current file / Comparer au fichier actuel :**
+select a release rank from the same observation in Web, or use
+`compareFileRank` with its session ID in MCP (not together with
+`compareRanks`). ArrPilot explicitly reads the exact current Arr-declared
+file and rechecks the media's file association before returning metadata.
+It refuses to equate a wider pack or shared episode file to one episode.
+Size, quality resolution, native score and languages are informational;
+media-info resolution is shown separately. No disk access, download or
+new release search. The earlier release decision is not a new permission.
+
+Sélectionner un rang natif de la même observation : ArrPilot lit le fichier
+déclaré par Arr et revérifie son association au même média. Pack, fichier
+partagé, absent ou identité incertaine ne sont pas assimilés à un fichier
+unique. Les écarts ne constituent ni un contrôle du disque ni une décision
+de remplacement. Une amélioration native peut remplacer le fichier existant.

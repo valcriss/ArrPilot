@@ -5,6 +5,8 @@ import {
   privateReleasePageOutput,
   matchesPrivateReleasePage,
   privateReleaseSearchTimeoutMs,
+  compareCurrentFile,
+  type PrivateFileComparison,
 } from "./private-arr-release-search.js";
 import { createQueueComparison } from "./private-arr-queue-comparison.js";
 import { createPrivateTransferLinker } from "./private-arr-transfer-links.js";
@@ -62,6 +64,7 @@ import {
   createVerifiedPrivateHistoryReader,
   createVerifiedPrivateMediaEvidenceReader,
   createVerifiedPrivateReleaseTargetReader,
+  createVerifiedPrivateCurrentFileReader,
   createVerifiedPrivateReleaseReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
@@ -750,8 +753,91 @@ export function createPrivateArrDraftInspection(
       async (read, approved, permit, revision) => {
         if ((approved.kind === "Radarr") !== (input.target.kind === "film"))
           return null;
-        if (input.sessionId !== undefined)
-          return releasePages.read(input, actor, scope, revision);
+        if (input.sessionId !== undefined) {
+          if (input.compareFileRank === undefined)
+            return releasePages.read(input, actor, scope, revision);
+          const initial = releasePages.readFileCandidate(
+            input,
+            actor,
+            scope,
+            revision,
+          );
+          if (
+            initial === null ||
+            initial.page.status === "busy" ||
+            initial.page.status === "unavailable"
+          )
+            return null;
+          const rank = input.compareFileRank;
+          const candidate = initial.candidate;
+          if (candidate === undefined)
+            return {
+              ...initial.page,
+              fileComparison: { status: "rank-unavailable", rank } as const,
+            };
+          if (candidate.scope === "pack")
+            return {
+              ...initial.page,
+              fileComparison: { status: "pack", rank, candidate } as const,
+            };
+          // Bound explicit native file reads using the same account/source admission.
+          const release = acquirePrivateReleaseSearch(actor, input.source);
+          if (release === null) return { status: "busy" } as const;
+          try {
+            let compared: PrivateFileComparison = {
+              status: "unavailable",
+              rank,
+              candidate,
+            };
+            const status = await createVerifiedArrStatus(read)(
+              approved,
+              permit,
+            );
+            if (status.state === "reachable") {
+              const native = await createVerifiedPrivateCurrentFileReader(read)(
+                approved,
+                permit,
+                initial.target,
+              );
+              if (native.state === "observed")
+                compared = compareCurrentFile(
+                  candidate,
+                  native.file,
+                  native.observedAt,
+                );
+              else
+                compared = {
+                  status:
+                    native.state === "none"
+                      ? "no-file"
+                      : native.state === "shared"
+                        ? "shared-file"
+                        : native.state,
+                  rank,
+                  candidate,
+                };
+            }
+            // Never serve a file observation if the release session has expired or
+            // been evicted while the native file was being checked.
+            const current = releasePages.readFileCandidate(
+              input,
+              actor,
+              scope,
+              revision,
+            );
+            if (
+              !current ||
+              current.candidate !== candidate ||
+              current.page.status === "busy" ||
+              current.page.status === "unavailable" ||
+              !(await permit.canContinue())
+            )
+              return null;
+            return { ...current.page, fileComparison: compared };
+          } finally {
+            release();
+          }
+        }
         const release = acquirePrivateReleaseSearch(actor, input.source);
         if (release === null) return { status: "busy" } as const;
         try {

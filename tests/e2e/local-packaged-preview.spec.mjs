@@ -4357,7 +4357,7 @@ test("private interactive release search is explicit and pages reuse the scoped 
             source: input.source,
             target: {
               kind: "film",
-              movieId: cached === 3 ? 9 : 8,
+              movieId: cached === 4 ? 9 : 8,
               tmdbId: 401,
             },
             sessionId,
@@ -4376,6 +4376,36 @@ test("private interactive release search is explicit and pages reuse the scoped 
             truncated: false,
             nativeRows: 2,
             rows: visible,
+            ...(input.compareFileRank !== undefined
+              ? {
+                  fileComparison: {
+                    status: "observed",
+                    rank: input.compareFileRank,
+                    candidate: row(1, "approved", "Compatible fixture"),
+                    file: {
+                      fileId: 71,
+                      sizeBytes: 512,
+                      qualityId: 4,
+                      qualityName: "720p",
+                      qualitySource: null,
+                      reportedResolution: 720,
+                      customFormatScore: -3,
+                      customFormatNames: null,
+                      languageNames: null,
+                      mediaResolution: "1280x720",
+                    },
+                    observedAt: "2026-01-01T00:01:00Z",
+                    difference: {
+                      sizeBytes: 512,
+                      customFormatScore: 7,
+                      resolution: 360,
+                      languagesOnlyInCandidate: null,
+                      languagesOnlyInFile: null,
+                    },
+                  },
+                }
+              : {}),
+
             ...(input.compareRanks
               ? {
                   comparison: {
@@ -4439,13 +4469,38 @@ test("private interactive release search is explicit and pages reuse the scoped 
     ).toBeVisible();
     expect(cached).toBe(2);
     expect(searches).toBe(1);
+    const fileCompare = panel.getByRole("button", {
+      name: "Comparer au fichier actuel",
+    });
+    await expect(fileCompare).toBeDisabled();
+    await panel.getByLabel("Rang à comparer au fichier").fill("1");
+    await fileCompare.click();
+    await expect(
+      panel.getByText(
+        "Release moins fichier : taille (octets) +512 · score +7 · résolution qualité (p) +360",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      panel.getByText("Résolution du média signalée : 1280x720", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(
+        "Une amélioration native peut remplacer le fichier existant.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    expect(cached).toBe(3);
+    expect(searches).toBe(1);
     await panel.getByLabel("Résultats affichés").selectOption("compatible");
     await expect(panel.getByRole("status")).toContainText(
       "Observation indisponible",
     );
     await expect(panel.getByRole("listitem")).toHaveCount(0);
     expect(searches).toBe(1);
-    expect(cached).toBe(3);
+    expect(cached).toBe(4);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {
