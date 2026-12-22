@@ -312,3 +312,24 @@ References: [Sonarr queue](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/sr
 [Sonarr history](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryController.cs),
 [Radarr queue](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Queue/QueueController.cs),
 [Radarr history](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/History/HistoryController.cs).
+
+### Native queue telemetry and page-local statistics
+
+The pinned `QueueResource` exposes `Added`, `EstimatedCompletionTime`,
+`Size`, `Sizeleft`, `Protocol`, `Quality`, `Status`,
+`TrackedDownloadState` and `TrackedDownloadStatus`. Only known enums,
+resolution and coherent timestamps/sizes are used. Free-form status or
+error messages, client names, output paths and download IDs are omitted.
+A native ETA is retained only for an active transfer with positive coherent
+remaining bytes and a future date relative to observation. No throughput
+or stagnation is estimated from one reading.
+
+Page statistics are explicitly scoped to currently returned rows,
+not deduplicated; native total records remain separate. Known byte sums
+are bounded safe integers (overflow is unknown), and history counts/date
+range refer only to the current page; no success ratio is inferred.
+
+References: [Sonarr queue resource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Queue/QueueResource.cs),
+[Sonarr tracked states](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Download/TrackedDownloads/TrackedDownload.cs),
+[Radarr queue resource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Queue/QueueResource.cs),
+[Radarr tracked states](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Download/TrackedDownloads/TrackedDownload.cs).

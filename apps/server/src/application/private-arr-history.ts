@@ -17,6 +17,15 @@ const events = [
   "unknown",
 ] as const;
 type Event = (typeof events)[number];
+const pageCount = z.int().min(0).max(privateHistoryPageSize);
+const historyPageSummary = z.strictObject({
+  scope: z.literal("current-page-events"),
+  entries: pageCount,
+  events: z.record(z.enum(events), pageCount),
+  datedEntries: pageCount,
+  earliestOccurredAt: z.iso.datetime().nullable(),
+  latestOccurredAt: z.iso.datetime().nullable(),
+});
 export const privateHistoryInput = z.strictObject({
   source: z
     .string()
@@ -43,21 +52,36 @@ const historyRow = z.strictObject({
   ]),
   reportedResolution: z.literal([480, 576, 720, 1080, 2160]).nullable(),
 });
-export const privateHistoryOutput = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({
-    state: z.literal("observed"),
-    kind: z.enum(["sonarr", "radarr"]),
-    page: z.int().min(1).max(privateHistoryMaxPage),
-    totalRecords: z.int().min(0).max(2_147_483_647),
-    nextPage: z.int().positive().max(privateHistoryMaxPage).nullable(),
-    beyondPageLimit: z.boolean(),
-    observedAt: z.iso.datetime(),
-    fileEvidence: z.literal("not-checked"),
-    receiptCorrelation: z.literal("not-established"),
-    rows: z.array(historyRow).max(privateHistoryPageSize),
-  }),
-]);
+export const privateHistoryOutput = z
+  .discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("unavailable") }),
+    z.strictObject({
+      state: z.literal("observed"),
+      kind: z.enum(["sonarr", "radarr"]),
+      page: z.int().min(1).max(privateHistoryMaxPage),
+      totalRecords: z.int().min(0).max(2_147_483_647),
+      nextPage: z.int().positive().max(privateHistoryMaxPage).nullable(),
+      beyondPageLimit: z.boolean(),
+      observedAt: z.iso.datetime(),
+      fileEvidence: z.literal("not-checked"),
+      receiptCorrelation: z.literal("not-established"),
+      rows: z.array(historyRow).max(privateHistoryPageSize),
+      pageSummary: historyPageSummary.optional(),
+    }),
+  ])
+  .refine((value) => {
+    if (value.state !== "observed" || value.pageSummary === undefined)
+      return true;
+    const expected = summarizeHistoryPage(value.rows),
+      actual = value.pageSummary;
+    return (
+      actual.entries === expected.entries &&
+      actual.datedEntries === expected.datedEntries &&
+      actual.earliestOccurredAt === expected.earliestOccurredAt &&
+      actual.latestOccurredAt === expected.latestOccurredAt &&
+      events.every((event) => actual.events[event] === expected.events[event])
+    );
+  });
 const unavailable = { state: "unavailable" } as const;
 const nativePage = z.object({
   page: z.int().positive(),
@@ -106,6 +130,28 @@ function normalize(value?: string): Event {
     default:
       return "unknown";
   }
+}
+
+function summarizeHistoryPage(
+  rows: z.infer<typeof historyRow>[],
+): z.infer<typeof historyPageSummary> {
+  const counts = Object.fromEntries(
+    events.map((event) => [event, 0]),
+  ) as Record<Event, number>;
+  const dates: string[] = [];
+  for (const row of rows) {
+    counts[row.event]++;
+    if (row.occurredAt !== null) dates.push(row.occurredAt);
+  }
+  dates.sort();
+  return {
+    scope: "current-page-events",
+    entries: rows.length,
+    events: counts,
+    datedEntries: dates.length,
+    earliestOccurredAt: dates[0] ?? null,
+    latestOccurredAt: dates.at(-1) ?? null,
+  };
 }
 
 /** Native history records are observations, not proof of a current file or
@@ -208,5 +254,6 @@ export function projectPrivateHistory(
     fileEvidence: "not-checked",
     receiptCorrelation: "not-established",
     rows,
+    pageSummary: summarizeHistoryPage(rows),
   };
 }

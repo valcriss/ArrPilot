@@ -160,6 +160,17 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(queue.state, "observed");
     assert.equal(queue.totalRecords, 0);
     assert.deepEqual(queue.rows, []);
+    assert.equal(
+      queue.pageSummary.scope,
+      "current-page-entries-not-deduplicated",
+    );
+    assert.equal(queue.pageSummary.entries, 0);
+    assert.equal(queue.pageSummary.sizeBytes, null);
+    assert.equal(queue.pageSummary.remainingBytes, null);
+    assert.equal(
+      Object.values(queue.pageSummary.states).reduce((a, b) => a + b, 0),
+      0,
+    );
     const other =
       source === "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
         ? "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2"
@@ -184,6 +195,14 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(history.state, "observed");
     assert.equal(history.totalRecords, 0);
     assert.deepEqual(history.rows, []);
+    assert.equal(history.pageSummary.scope, "current-page-events");
+    assert.equal(history.pageSummary.entries, 0);
+    assert.equal(history.pageSummary.datedEntries, 0);
+    assert.equal(history.pageSummary.earliestOccurredAt, null);
+    assert.equal(
+      Object.values(history.pageSummary.events).reduce((a, b) => a + b, 0),
+      0,
+    );
     assert.equal(history.fileEvidence, "not-checked");
     assert.equal(filtered.rows[0].nativeId, fixture.evidenceId);
     const evidenceCall = () =>

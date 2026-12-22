@@ -4421,6 +4421,102 @@ function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence) {
   reset();
   return { panel, reset, show: () => { panel.open = true; search.focus(); } };
 }
+function privateQueueStateLabels(label) {
+  return {
+    queued:label("En attente","Queued"),delayed:label("Délai signalé","Delay reported"),downloading:label("Téléchargement signalé","Downloading reported"),
+    paused:label("En pause signalée","Paused reported"),"import-blocked":label("Importation bloquée signalée","Import blocked reported"),
+    "import-pending":label("Importation en attente","Import pending"),importing:label("Importation signalée","Importing reported"),
+    "import-reported":label("Importation signalée terminée","Import reported complete"),
+    "transfer-reported-complete":label("Transfert signalé terminé","Transfer reported complete"),
+    "failure-pending":label("Échec en attente signalé","Failure pending reported"),failure:label("Échec signalé","Failure reported"),
+    ignored:label("Téléchargement ignoré signalé","Download ignored reported"),
+    "client-unavailable":label("Client indisponible signalé","Client unavailable reported"),
+    warning:label("Avertissement signalé","Warning reported"),fallback:label("Repli signalé","Fallback reported"),
+    unknown:label("État inconnu","Unknown state"),
+  };
+}
+function privateHistoryEventLabels(label) {
+  return {
+    "grab-recorded":label("Demande de téléchargement enregistrée","Grab recorded"),
+    "import-recorded":label("Importation enregistrée","Import recorded"),
+    "failure-recorded":label("Échec enregistré","Failure recorded"),
+    "ignored-recorded":label("Téléchargement ignoré signalé","Download ignored recorded"),
+    "file-removal-recorded":label("Suppression de fichier enregistrée","File removal recorded"),
+    "file-rename-recorded":label("Renommage enregistré","Rename recorded"),
+    "folder-import-recorded":label("Importation de dossier enregistrée","Folder import recorded"),
+    unknown:label("Événement inconnu","Unknown event"),
+  };
+}
+function privateNativeBytes(n,label,french){
+  if(!Number.isSafeInteger(n)||n<0)return null;
+  const number=new Intl.NumberFormat(french?"fr-FR":"en",{maximumFractionDigits:2});
+  return n>=1024**3?number.format(n/1024**3)+label(" Gio"," GiB"):n>=1024**2?number.format(n/1024**2)+label(" Mio"," MiB"):number.format(n)+label(" octets"," bytes");
+}
+function privateNativeUtc(value,french){
+  if(typeof value!=="string")return null;
+  const date=new Date(value);
+  if(!Number.isFinite(date.getTime()))return null;
+  const time=document.createElement("time");time.dateTime=date.toISOString();
+  time.textContent=new Intl.DateTimeFormat(french?"fr-FR":"en",{dateStyle:"short",timeStyle:"medium",timeZone:"UTC"}).format(date)+" UTC";
+  return time;
+}
+function appendPrivateQueueObservation(li,entry,label,french){
+  const names=privateQueueStateLabels(label);
+  const title=document.createElement("span");
+  title.textContent=typeof entry.label==="string"?entry.label:label("Libellé inconnu","Unknown label");
+  const currentState=Object.hasOwn(names,entry.state)?names[entry.state]:names.unknown;
+  const progress=Number.isSafeInteger(entry.progress)&&entry.progress>=0&&entry.progress<=100?entry.progress+"%":label("Progression inconnue","Unknown progress");
+  li.append(title," · ",currentState," · ",progress);
+  const size=privateNativeBytes(entry.sizeBytes,label,french);
+  if(size!==null&&entry.sizeBytes>0){
+    li.append(" · "+label("Taille déclarée : ","Reported size: ")+size);
+    const remaining=privateNativeBytes(entry.remainingBytes,label,french);
+    if(remaining!==null&&entry.remainingBytes<=entry.sizeBytes)li.append(" · "+label("Restant : ","Remaining: ")+remaining);
+  }
+  const telemetry=entry.telemetry;if(!telemetry)return;
+  if(telemetry.protocol==="torrent"||telemetry.protocol==="usenet")li.append(" · "+(telemetry.protocol==="torrent"?"Torrent":"Usenet"));
+  if([480,576,720,1080,2160].includes(telemetry.reportedResolution))li.append(" · "+label("Résolution déclarée : ","Reported resolution: ")+telemetry.reportedResolution+"p");
+  const added=privateNativeUtc(telemetry.addedAt,french);
+  if(added)li.append(" · "+label("Ajout déclaré : ","Reported added: "),added);
+  const estimate=telemetry.estimateProvenance==="native"?privateNativeUtc(telemetry.estimatedCompletionAt,french):null;
+  if(estimate)li.append(" · "+label("Fin estimée par Arr : ","Arr estimated completion: "),estimate);
+  else li.append(" · "+label("Fin estimée inconnue","Unknown completion estimate"));
+  if(telemetry.attention==="warning"||telemetry.attention==="error")li.append(" · "+(telemetry.attention==="warning"?label("Avertissement natif","Native warning"):label("Erreur native","Native error")));
+  if(telemetry.nativeMessageReported===true)li.append(" · "+label("Message disponible dans Arr, non reproduit ici","Message available in Arr, not reproduced here"));
+}
+function appendPrivatePageSummary(target,data,isQueue,label,french){
+  target.textContent="";
+  const sum=data.pageSummary;
+  const scope=isQueue?"current-page-entries-not-deduplicated":"current-page-events";
+  if(!sum||sum.scope!==scope||!Number.isSafeInteger(sum.entries)||sum.entries<0||sum.entries!==data.rows.length)return;
+  const counts=isQueue?sum.states:sum.events;
+  const names=isQueue?privateQueueStateLabels(label):privateHistoryEventLabels(label);
+  if(!counts||typeof counts!=="object")return;
+  const parts=[];
+  let total=0;
+  for(const [key,name] of Object.entries(names)){
+    const count=counts[key];
+    if(!Number.isSafeInteger(count)||count<0||count>25)return;
+    total+=count;if(count)parts.push(name+" : "+count);
+  }
+  if(total!==sum.entries)return;
+  target.textContent=label("Sur cette page uniquement : ","On this page only: ")+sum.entries+
+    (isQueue?(sum.entries===1?label(" entrée (non dédupliquée)"," entry (not deduplicated)"):label(" entrées (non dédupliquées)"," entries (not deduplicated)")):
+      sum.entries===1?label(" événement"," event"):label(" événements"," events"))+
+    (parts.length?" · "+parts.join(" · "):"");
+  if(isQueue){
+    for(const [count,value,caption] of [[sum.sizeKnownEntries,sum.sizeBytes,label("Volume déclaré","Reported volume")],[sum.remainingKnownEntries,sum.remainingBytes,label("Restant déclaré","Reported remaining")]]){
+      if(!Number.isSafeInteger(count)||count<0||count>sum.entries)continue;
+      const size=privateNativeBytes(value,label,french);
+      target.append(" · "+caption+" : "+(size??label("inconnu","unknown"))+" ("+count+"/"+sum.entries+")");
+    }
+  }else if(Number.isSafeInteger(sum.datedEntries)&&sum.datedEntries>=0&&sum.datedEntries<=sum.entries){
+    const first=privateNativeUtc(sum.earliestOccurredAt,french),last=privateNativeUtc(sum.latestOccurredAt,french);
+    target.append(" · "+sum.datedEntries+"/"+sum.entries+label(" événements datés"," dated events"));
+    if(first&&last)target.append(" · "+label("Dates observées : ","Observed dates: "),first," — ",last);
+  }
+}
+
 function makePrivateQueuePairPanel(items, group) {
   const section = document.createElement("section");
   const french = fixtureLocale() === "fr";
@@ -4457,25 +4553,17 @@ function makePrivateQueuePairPanel(items, group) {
     panel.setAttribute("aria-label", label(fr,en));
     const title = document.createElement("h3"); title.textContent = panel.getAttribute("aria-label");
     const note = document.createElement("p"); note.setAttribute("role", "status");
+    const pageSummary = document.createElement("p");
     const rows = document.createElement("ul");
     const previous = document.createElement("button"); previous.type = "button";
     previous.textContent = label("Page précédente", "Previous page");
     const next = document.createElement("button"); next.type = "button";
     next.textContent = label("Page suivante", "Next page");
-    panel.append(title,note,rows,previous," ",next);
-    return {panel,note,rows,previous,next,page:1, nextPage:null};
+    panel.append(title,note,pageSummary,rows,previous," ",next);
+    return {panel,note,pageSummary,rows,previous,next,page:1, nextPage:null};
   }
   const left = side("File de la première source", "First source queue");
   const right = side("File de la deuxième source", "Second source queue");
-  const stateNames = {
-    queued: label("En attente", "Queued"), downloading: label("Téléchargement signalé", "Downloading reported"),
-    paused: label("En pause signalée", "Paused reported"),
-    "import-pending": label("Importation en attente", "Import pending"),
-    importing: label("Importation signalée", "Importing reported"),
-    "import-reported": label("Importation signalée terminée", "Import reported complete"),
-    "transfer-reported-complete": label("Transfert signalé terminé", "Transfer reported complete"),
-    failure: label("Échec signalé", "Failure reported"), unknown: label("État inconnu", "Unknown state"),
-  };
   let currentRequest, expiry;
   function valid() { return first.select.value && second.select.value &&
     first.select.value !== second.select.value && !group?.blocked(); }
@@ -4483,7 +4571,7 @@ function makePrivateQueuePairPanel(items, group) {
     currentRequest?.abort(); currentRequest = undefined; clearTimeout(expiry);
     status.textContent = "";
     for (const slot of [left,right]) {
-      slot.page = 1; slot.nextPage = null; slot.note.textContent = "";
+      slot.page = 1; slot.nextPage = null; slot.note.textContent = slot.pageSummary.textContent = "";
       slot.rows.replaceChildren(); slot.previous.disabled = slot.next.disabled = true;
     }
     read.disabled = !valid();
@@ -4509,15 +4597,9 @@ function makePrivateQueuePairPanel(items, group) {
       slot.note.append(" · ",time);
     }
     if (observation.beyondPageLimit) slot.note.append(" · " + label("Limite de 100 pages.", "100-page limit."));
-    for (const row of observation.rows) {
-      const li = document.createElement("li");
-      const title = document.createElement("span");
-      title.textContent = typeof row.label === "string" ? row.label : label("Libellé inconnu", "Unknown label");
-      const state = Object.hasOwn(stateNames,row.state) ? stateNames[row.state] : stateNames.unknown;
-      const progress = Number.isSafeInteger(row.progress) && row.progress >= 0 && row.progress <= 100
-        ? row.progress + "%" : label("Progression inconnue", "Unknown progress");
-      li.append(title," · ",state," · ",progress);
-      slot.rows.append(li);
+    appendPrivatePageSummary(slot.pageSummary,observation,true,label,french);
+    for(const row of observation.rows){
+      const li=document.createElement("li");appendPrivateQueueObservation(li,row,label,french);slot.rows.append(li);
     }
     slot.previous.disabled = expectedPage <= 1;
     slot.next.disabled = slot.nextPage === null;
@@ -4581,6 +4663,7 @@ function makePrivateQueuePanel(row, item, group) {
   search.textContent = label("Lire la file", "Read queue");
   const status = document.createElement("p");
   status.setAttribute("role", "status");
+  const pageSummary = document.createElement("p");
   const list = document.createElement("ul");
   const previous = document.createElement("button");
   previous.type = "button";
@@ -4588,22 +4671,13 @@ function makePrivateQueuePanel(row, item, group) {
   const next = document.createElement("button");
   next.type = "button";
   next.textContent = label("Page suivante", "Next page");
-  const states = {
-    queued: label("En attente", "Queued"), downloading: label("Téléchargement signalé", "Downloading reported"),
-    paused: label("En pause signalée", "Paused reported"),
-    "import-pending": label("Importation en attente", "Import pending"),
-    importing: label("Importation signalée", "Importing reported"),
-    "import-reported": label("Importation signalée terminée", "Import reported complete"),
-    "transfer-reported-complete": label("Transfert signalé terminé", "Transfer reported complete"),
-    failure: label("Échec signalé", "Failure reported"), unknown: label("État inconnu", "Unknown state"),
-  };
   let active, expiration, page = 1, nextPage = null;
   function reset() {
     active?.abort();
     active = undefined;
     clearTimeout(expiration);
     list.replaceChildren();
-    status.textContent = "";
+    status.textContent = pageSummary.textContent = "";
     previous.disabled = next.disabled = true;
     search.disabled = group?.blocked() ?? false;
     page = 1;
@@ -4656,25 +4730,9 @@ function makePrivateQueuePanel(row, item, group) {
         status.append(" · ", time);
       }
       if (data.beyondPageLimit) status.append(" · " + label("Au-delà de 100 pages : lecture limitée.", "Beyond 100 pages: bounded read."));
-      for (const entry of data.rows) {
-        const li = document.createElement("li");
-        const title = document.createElement("span");
-        title.textContent = typeof entry.label === "string" ? entry.label : label("Libellé inconnu", "Unknown label");
-        const progress = Number.isSafeInteger(entry.progress) && entry.progress >= 0 && entry.progress <= 100
-          ? entry.progress + "%" : label("Progression inconnue", "Unknown progress");
-        const state = Object.hasOwn(states, entry.state) ? states[entry.state] : states.unknown;
-        li.append(title, " · ", state, " · ", progress);
-        if (Number.isSafeInteger(entry.sizeBytes) && entry.sizeBytes > 0) {
-          const number = new Intl.NumberFormat(french ? "fr-FR" : "en", { maximumFractionDigits: 2 });
-          const units = (n) => n >= 1024 ** 3 ? number.format(n / 1024 ** 3) + label(" Gio", " GiB")
-            : n >= 1024 ** 2 ? number.format(n / 1024 ** 2) + label(" Mio", " MiB")
-            : number.format(n) + label(" octets", " bytes");
-          li.append(" · " + label("Taille déclarée : ", "Reported size: ") + units(entry.sizeBytes));
-          if (Number.isSafeInteger(entry.remainingBytes) && entry.remainingBytes >= 0 &&
-              entry.remainingBytes <= entry.sizeBytes)
-            li.append(" · " + label("Restant : ", "Remaining: ") + units(entry.remainingBytes));
-        }
-        list.append(li);
+      appendPrivatePageSummary(pageSummary,data,true,label,french);
+      for(const entry of data.rows){
+        const li=document.createElement("li");appendPrivateQueueObservation(li,entry,label,french);list.append(li);
       }
       previous.disabled = page <= 1;
       next.disabled = nextPage === null;
@@ -4686,7 +4744,7 @@ function makePrivateQueuePanel(row, item, group) {
   previous.addEventListener("click", () => { if (page > 1) void load(page - 1); });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
   panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
-  panel.append(summary, hint, search, status, list, previous, " ", next);
+  panel.append(summary, hint, search, status, pageSummary, list, previous, " ", next);
   reset();
   return { panel, reset };
 }
@@ -4702,22 +4760,14 @@ function makePrivateHistoryPanel(row, item, group) {
     "Native events reported by Arr, not proof of a current file or correlation with an ArrPilot command.");
   const search=document.createElement("button"); search.type="button"; search.textContent=label("Lire l’historique","Read history");
   const status=document.createElement("p"); status.setAttribute("role","status");
+  const pageSummary=document.createElement("p");
   const list=document.createElement("ul");
   const previous=document.createElement("button");previous.type="button";previous.textContent=label("Page précédente","Previous page");
   const next=document.createElement("button");next.type="button";next.textContent=label("Page suivante","Next page");
-  const events={
-    "grab-recorded":label("Demande de téléchargement enregistrée","Grab recorded"),
-    "import-recorded":label("Importation enregistrée","Import recorded"),
-    "failure-recorded":label("Échec enregistré","Failure recorded"),
-    "ignored-recorded":label("Téléchargement ignoré signalé","Download ignored recorded"),
-    "file-removal-recorded":label("Suppression de fichier enregistrée","File removal recorded"),
-    "file-rename-recorded":label("Renommage enregistré","Rename recorded"),
-    "folder-import-recorded":label("Importation de dossier enregistrée","Folder import recorded"),
-    unknown:label("Événement inconnu","Unknown event"),
-  };
+  const events=privateHistoryEventLabels(label);
   let active, expiry, page=1, nextPage=null;
   function reset(){
-    active?.abort();active=undefined;clearTimeout(expiry);list.replaceChildren();status.textContent="";
+    active?.abort();active=undefined;clearTimeout(expiry);list.replaceChildren();status.textContent=pageSummary.textContent="";
     previous.disabled=next.disabled=true;search.disabled=group?.blocked()??false;page=1;nextPage=null;
   }
   function time(value){
@@ -4760,6 +4810,7 @@ function makePrivateHistoryPanel(row, item, group) {
         label("Page ","Page ")+page+" · "+data.totalRecords+label(" événements signalés"," reported events");
       status.append(" · ",time(data.observedAt));
       if(data.beyondPageLimit)status.append(" · "+label("Limite de 100 pages.","100-page limit."));
+      appendPrivatePageSummary(pageSummary,data,false,label,french);
       for(const entry of data.rows){
         const li=document.createElement("li"),name=document.createElement("span");
         name.textContent=mediaName(entry.media);
@@ -4777,7 +4828,7 @@ function makePrivateHistoryPanel(row, item, group) {
   previous.addEventListener("click",()=>{if(page>1)void load(page-1);});
   next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage);});
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(summary,hint,search,status,list,previous," ",next);
+  panel.append(summary,hint,search,status,pageSummary,list,previous," ",next);
   reset();return {panel,reset};
 }
 
@@ -4799,17 +4850,17 @@ function makePrivateMediaEvidencePanel(row, item, group) {
   const valid=()=>Number.isSafeInteger(id())&&id()>0&&id()<=2147483647&&!group?.blocked();
   let active,expiry;
   function section(fr,en) {
-    const host=document.createElement("section"), h=document.createElement("h4"), state=document.createElement("p"), list=document.createElement("ul");
+    const host=document.createElement("section"), h=document.createElement("h4"), state=document.createElement("p"), pageSummary=document.createElement("p"), list=document.createElement("ul");
     h.textContent=label(fr,en);host.setAttribute("aria-label",h.textContent);
     const prev=document.createElement("button"),next=document.createElement("button");
     prev.type=next.type="button";prev.textContent=label("Page précédente","Previous page");next.textContent=label("Page suivante","Next page");
-    host.append(h,state,list,prev," ",next);
-    return {host,state,list,prev,next,page:1,nextPage:null};
+    host.append(h,state,pageSummary,list,prev," ",next);
+    return {host,state,pageSummary,list,prev,next,page:1,nextPage:null};
   }
   const queue=section("File du média","Media queue"), history=section("Historique du média","Media history");
   function reset(){
     active?.abort();active=undefined;clearTimeout(expiry);status.textContent=media.textContent="";
-    for(const part of [queue,history]){part.state.textContent="";part.list.replaceChildren();part.page=1;part.nextPage=null;part.prev.disabled=part.next.disabled=true;}
+    for(const part of [queue,history]){part.state.textContent=part.pageSummary.textContent="";part.list.replaceChildren();part.page=1;part.nextPage=null;part.prev.disabled=part.next.disabled=true;}
     read.disabled=!valid();
   }
   function time(value){
@@ -4819,8 +4870,7 @@ function makePrivateMediaEvidencePanel(row, item, group) {
     node.textContent=new Intl.DateTimeFormat(french?"fr-FR":"en",{dateStyle:"short",timeStyle:"medium",timeZone:"UTC"}).format(datetime)+" UTC";
     return node;
   }
-  const states={"queued":label("En attente","Queued"),"downloading":label("Téléchargement signalé","Downloading reported"),"paused":label("En pause signalée","Paused reported"),"import-pending":label("Importation en attente","Import pending"),"importing":label("Importation signalée","Importing reported"),"import-reported":label("Importation signalée terminée","Import reported complete"),"transfer-reported-complete":label("Transfert signalé terminé","Transfer reported complete"),"failure":label("Échec signalé","Failure reported"),"unknown":label("État inconnu","Unknown state")};
-  const events={"grab-recorded":label("Demande enregistrée","Grab recorded"),"import-recorded":label("Importation enregistrée","Import recorded"),"failure-recorded":label("Échec enregistré","Failure recorded"),"ignored-recorded":label("Ignoré signalé","Ignored recorded"),"file-removal-recorded":label("Suppression enregistrée","Removal recorded"),"file-rename-recorded":label("Renommage enregistré","Rename recorded"),"folder-import-recorded":label("Importation de dossier enregistrée","Folder import recorded"),unknown:label("Événement inconnu","Unknown event")};
+  const events=privateHistoryEventLabels(label);
   function render(part,data,requestedPage,isQueue) {
     if(data?.state!=="observed"||data.kind!==item.kind||data.page!==requestedPage||
       !Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||!Array.isArray(data.rows)||data.rows.length>25||
@@ -4832,12 +4882,11 @@ function makePrivateMediaEvidencePanel(row, item, group) {
       label("Page ","Page ")+part.page+" · "+data.totalRecords+label(" entrées signalées"," reported entries");
     part.state.append(" · ",time(data.observedAt));
     if(data.beyondPageLimit)part.state.append(" · "+label("Limite de 100 pages.","100-page limit."));
+    appendPrivatePageSummary(part.pageSummary,data,isQueue,label,french);
     for(const entry of data.rows){
       const li=document.createElement("li");
       if(isQueue){
-        const name=typeof entry.label==="string"?entry.label:label("Libellé inconnu","Unknown label");
-        li.textContent=name+" · "+(Object.hasOwn(states,entry.state)?states[entry.state]:states.unknown)+" · "+
-        (Number.isSafeInteger(entry.progress)&&entry.progress>=0&&entry.progress<=100?entry.progress+"%":label("Progression inconnue","Unknown progress"));
+        appendPrivateQueueObservation(li,entry,label,french);
       }else{
         const title=entry.media?.kind==="episode"&&typeof entry.media.episodeTitle==="string"?entry.media.episodeTitle:"";
         li.append(time(entry.occurredAt)," · ",Object.hasOwn(events,entry.event)?events[entry.event]:events.unknown,title?" · "+title:"");

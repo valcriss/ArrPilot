@@ -1144,3 +1144,27 @@ movie/series ID, and explicitly read. The MCP tool reports the declared file
 state and independently paged queue/history observations for the same
 source media only. It never asserts the same transfer, command, or disk
 availability; unavailable pages are separate from empty pages.
+
+### Progression, estimation et statistiques de la page
+
+La file affiche les états natifs normalisés, y compris importation bloquée,
+échec en attente, client indisponible et avertissement signalés. Le protocole,
+la résolution et la date d'ajout sont uniquement ceux déclarés par Arr.
+Une fin estimée est affichée si Arr fournit une date future cohérente pour
+un transfert actif avec une taille restante positive et valide ; sinon
+l'estimation est inconnue. Aucune vitesse ni stagnation n'est inférée à
+partir d'une seule lecture. Les messages du client ne sont pas reproduits,
+mais leur présence et la gravité déclarée sont signalées quand disponibles.
+
+Dans le Web et les réponses MCP de file, historique et suivi par média,
+les statistiques portent sur la **page courante uniquement** : nombre
+d'entrées par état ou d'événements par type, sommes des tailles déclarées
+avec le nombre de valeurs disponibles, dates extrêmes des événements datés.
+Les volumes inconnus ou non sommables restent inconnus. Le total de la
+source est distinct et les entrées ne sont pas dédupliquées entre sources.
+Aucun taux de réussite ni volume global n'est extrapolé d'une page.
+
+English: native queue telemetry uses explicit reported states, protocol,
+quality, added time and a coherent future native ETA only. Page statistics
+cover displayed entries/events and known byte values; they never imply
+whole-queue statistics, unique transfers, observed speed or success rates.

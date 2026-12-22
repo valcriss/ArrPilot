@@ -2513,6 +2513,10 @@ test("queue reads are bound to an exact approved source and rechecked after tran
         status: "downloading",
         size: 100,
         sizeleft: 80,
+        protocol: "usenet",
+        trackedDownloadStatus: "ok",
+        quality: { quality: { resolution: 1080 } },
+        estimatedCompletionTime: new Date(Date.now() + 60_000).toISOString(),
         downloadId: "private-token",
         outputPath: "/private/path",
         statusMessages: ["private-error"],
@@ -2532,7 +2536,27 @@ test("queue reads are bound to an exact approved source and rechecked after tran
       state: "observed",
       kind,
       totalRecords: 1,
-      rows: [{ state: "downloading", progress: 20 }],
+      rows: [
+        {
+          state: "downloading",
+          progress: 20,
+          telemetry: {
+            protocol: "usenet",
+            reportedResolution: 1080,
+            estimateProvenance: "native",
+            nativeMessageReported: true,
+          },
+        },
+      ],
+      pageSummary: {
+        scope: "current-page-entries-not-deduplicated",
+        entries: 1,
+        states: { downloading: 1 },
+        sizeKnownEntries: 1,
+        sizeBytes: 100,
+        remainingKnownEntries: 1,
+        remainingBytes: 80,
+      },
     });
     for (const secret of ["private-token", "/private/path", "private-error"])
       expect(JSON.stringify(answer)).not.toContain(secret);

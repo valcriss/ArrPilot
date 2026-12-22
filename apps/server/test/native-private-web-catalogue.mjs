@@ -304,6 +304,11 @@ export async function rehearseNativeWebCatalogue(
         /^\d{4}-\d{2}-\d{2}T.+Z$/,
       );
       await expect(queue.getByRole("listitem")).toHaveCount(0);
+      await expect(
+        queue.getByText("Sur cette page uniquement : 0 entrées", {
+          exact: false,
+        }),
+      ).toBeVisible();
     }
     const pair = page.getByRole("region", {
       name: "Files de téléchargement sélectionnées",
@@ -338,6 +343,11 @@ export async function rehearseNativeWebCatalogue(
         history.getByText("Aucun événement signalé.", { exact: false }),
       ).toBeVisible();
       await expect(history.getByRole("listitem")).toHaveCount(0);
+      await expect(
+        history.getByText("Sur cette page uniquement : 0 événements", {
+          exact: false,
+        }),
+      ).toBeVisible();
     }
     for (const [sourceRow, sourceFixture] of [
       [seriesRow, sonarr],
@@ -396,6 +406,16 @@ export async function rehearseNativeWebCatalogue(
       await expect(
         evidence.getByText("Aucune entrée signalée.", { exact: false }),
       ).toHaveCount(2);
+      await expect(
+        evidence.getByText("Sur cette page uniquement : 0 entrées", {
+          exact: false,
+        }),
+      ).toBeVisible();
+      await expect(
+        evidence.getByText("Sur cette page uniquement : 0 événements", {
+          exact: false,
+        }),
+      ).toBeVisible();
       await evidence.getByRole("spinbutton").fill("");
       await expect(
         evidence.getByText("Fichier signalé par Arr", { exact: false }),
