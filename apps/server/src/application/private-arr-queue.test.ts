@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import {
   privateQueueInput,
+  privateQueuePairInput,
+  privateQueuePairOutput,
+  projectPrivateQueuePair,
   privateQueueOutput,
   projectPrivateQueue,
 } from "./private-arr-queue.js";
@@ -90,6 +93,50 @@ test("bounded pages distinguish empty, incomplete, duplicate, and beyond-limit d
     privateQueueInput.safeParse({
       source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
       page: 101,
+    }).success,
+  ).toBe(false);
+});
+
+test("two-source counts are per observed source, never unique or falsely zero", () => {
+  const first = projectPrivateQueue(
+    "Sonarr",
+    1,
+    page([{ id: 1, title: "Same" }]),
+  );
+  const second = projectPrivateQueue(
+    "Radarr",
+    2,
+    page([{ id: 1, title: "Same" }], 2, 26),
+  );
+  const no = { state: "unavailable" } as const;
+  expect(
+    privateQueuePairOutput.parse(projectPrivateQueuePair(first, second)),
+  ).toMatchObject({
+    state: "observed",
+    observedSources: 2,
+    reportedEntries: 27,
+    first: { rows: [{ queueId: 1 }] },
+    second: { rows: [{ queueId: 1 }] },
+  });
+  expect(projectPrivateQueuePair(no, second)).toMatchObject({
+    state: "partial",
+    reportedEntries: 26,
+  });
+  expect(projectPrivateQueuePair(no, no)).toMatchObject({
+    state: "unavailable",
+    reportedEntries: null,
+  });
+  expect(
+    privateQueuePairOutput.safeParse({
+      ...projectPrivateQueuePair(no, no),
+      reportedEntries: 0,
+    }).success,
+  ).toBe(false);
+  const source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+  expect(
+    privateQueuePairInput.safeParse({
+      firstSource: source,
+      secondSource: source,
     }).success,
   ).toBe(false);
 });

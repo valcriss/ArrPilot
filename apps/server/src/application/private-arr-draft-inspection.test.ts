@@ -2526,3 +2526,105 @@ test("queue reads are bound to an exact approved source and rechecked after tran
     ).not.toHaveProperty("rows");
   }
 });
+
+test("an independently approved queue pair drops a revoked first observation", async () => {
+  const other = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
+  const host = "second.fixture.invalid",
+    addr = "192.168.10.12",
+    url = "https://" + host + "/private/";
+  const first = fixture("sonarr");
+  const second = fixture("radarr", {
+    draftId: other,
+    identity: host,
+    address: addr,
+    baseUrl: url,
+  });
+  const shares = parsePrivateArrApproval({
+    version: 1,
+    sources: [
+      { draftId, baseUrl, address, keySha256: "ab".repeat(32) },
+      {
+        draftId: other,
+        baseUrl: url,
+        address: addr,
+        keySha256: "ab".repeat(32),
+      },
+    ],
+  });
+  first.queue.totalRecords = second.queue.totalRecords = 1;
+  first.queue.records = [{ id: 8, title: "Same", status: "queued" }];
+  second.queue.records = [{ id: 8, title: "Same", status: "downloading" }];
+  let auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "first-only" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    {
+      ...first.options,
+      approval: shares,
+      store: {
+        readPrivateArrDraftBinding: async (_actor, id) =>
+          id === draftId ? first.binding() : second.binding(),
+        readApprovedArrDraftKey: async (_actor, id) =>
+          id === draftId ? first.readKey() : second.readKey(),
+      },
+      connect: async (target) =>
+        target.address === address ? first.connect() : second.connect(),
+    },
+    [draftId, other],
+    async () => auth,
+  );
+  const grant = {
+    id: "first-only",
+    clientId: auth.clientId,
+    accountId: "admin",
+    stillSignedIn: async () => true,
+  };
+  const query = { firstSource: draftId, secondSource: other };
+  const signal = first.permission.signal;
+  const read = catalogue.readPage.readQueuePair;
+  try {
+    expect(
+      await catalogue.consent.activate({ ...grant, sources: [draftId] }),
+    ).toBe(true);
+    expect(await read(auth, query, signal)).toMatchObject({
+      state: "partial",
+      reportedEntries: 1,
+      first: { state: "observed", kind: "sonarr" },
+      second: { state: "unavailable" },
+    });
+    expect(second.paths).toEqual([]);
+    auth = { ...auth, extra: { ...auth.extra, consentId: "both" } };
+    expect(
+      await catalogue.consent.activate({
+        ...grant,
+        id: "both",
+        sources: [draftId, other],
+      }),
+    ).toBe(true);
+    expect(await read(auth, query, signal)).toMatchObject({
+      state: "observed",
+      reportedEntries: 2,
+    });
+    second.onRead.callback = () => {
+      if (second.paths.at(-1)?.includes("/queue?")) first.mutate();
+    };
+    expect(await read(auth, query, signal)).toMatchObject({
+      state: "partial",
+      reportedEntries: 1,
+      first: { state: "unavailable" },
+      second: { state: "observed", kind: "radarr" },
+    });
+    expect(catalogue.consent.revokeSource("admin", "both", draftId)).toBe(
+      false,
+    );
+    expect(catalogue.consent.revokeSource("admin", "both", other)).toBe(true);
+    expect(await read(auth, query, signal)).toBeNull();
+  } finally {
+    catalogue.consent.close();
+  }
+});

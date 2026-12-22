@@ -46,8 +46,15 @@ résultats. Les pages sont des lectures distinctes, pas un instantané.
 
 Côté MCP, `read_local_arr_download_queue` reçoit le brouillon exact et
 une page de 1 à 100 (25 entrées maximum, limite signalée au-delà).
-L’autorisation reste distincte pour chaque source. Ce premier périmètre
-est consultatif, par instance, sans historique ni déduplication globale,
+L’autorisation reste distincte pour chaque source. La vue **Files de téléchargement sélectionnées** regroupe deux sources
+choisies explicitement et indique combien ont répondu. Une source en panne
+ou dont l’accès a été retiré ne compte pas comme vide. Les entrées sont
+conservées par source, même avec des identifiants ou libellés identiques ;
+le total n’est pas un nombre de téléchargements uniques. Les pages sont
+indépendantes, avec une nouvelle lecture des deux sources à chaque demande.
+Le même résultat est disponible via `read_local_arr_download_queues`
+(identifiants firstSource/secondSource, firstPage/secondPage facultatives).
+Ce périmètre reste consultatif, sans historique ni déduplication globale,
 connexion au client de téléchargement, modification ou suppression.
 
 ## Valider le premier essai local

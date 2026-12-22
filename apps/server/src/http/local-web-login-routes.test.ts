@@ -1277,6 +1277,14 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     observedAt: "2026-01-01T12:00:00.000Z",
     rows: [],
   }));
+  const queuePair = vi.fn(async () => ({
+    state: "partial" as const,
+    first: await queuePage(),
+    second: { state: "unavailable" as const },
+    reportedEntries: 0,
+    observedSources: 1,
+    identity: "per-source-not-deduplicated" as const,
+  }));
   const moviePage = vi.fn(async () => {
     if (revokeOnMoviePage) stillActive = false;
     return {
@@ -1339,6 +1347,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       inspectPrivateDraft: Object.assign(inspect, {
         inspectRadarrPage: moviePage,
         inspectQueue: queuePage,
+        inspectQueuePair: queuePair,
         checkApproval: approvalCheck,
         reviewObservations: review,
         inspectSonarrEpisodes: episodes,
@@ -1448,6 +1457,29 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       state: "observed",
       kind: "sonarr",
       totalRecords: 0,
+    });
+    const sendPair = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-queue-pair", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    const pairInput = {
+      firstSource: draftId,
+      secondSource: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2",
+    };
+    expect((await sendPair(pairInput, { cookie })).status).toBe(403);
+    expect(
+      (await sendPair({ ...pairInput, secondSource: draftId }, authorized))
+        .status,
+    ).toBe(400);
+    expect(queuePair).not.toHaveBeenCalled();
+    const pairResponse = await sendPair(pairInput, authorized);
+    expect(pairResponse.status).toBe(200);
+    expect(await pairResponse.json()).toMatchObject({
+      state: "partial",
+      reportedEntries: 0,
+      observedSources: 1,
     });
     revokeOnMoviePage = true;
     const removed = await sendMoviePage(movieInput, authorized);
