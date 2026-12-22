@@ -92,14 +92,14 @@ for role in runtime initializer; do
 done
 runtime_digest=$(cat "$scratch/runtime-index-digest")
 initializer_digest=$(cat "$scratch/initializer-index-digest")
-jq -n --arg revision "$revision" --arg run "$run" --arg tag "$tag" \
+jq -n --arg revision "$revision" --arg run "$run" --arg tag "$tag" --arg attempt "$attempt" \
   --arg runtime "$runtime_digest" --arg initializer "$initializer_digest" \
   --arg runtimeAmd64 "$(cat "$scratch/runtime-amd64-digest")" \
   --arg runtimeArm64 "$(cat "$scratch/runtime-arm64-digest")" \
   --arg initializerAmd64 "$(cat "$scratch/initializer-amd64-digest")" \
   --arg initializerArm64 "$(cat "$scratch/initializer-arm64-digest")" \
   --slurpfile amd64 "$scratch/amd64.json" --slurpfile arm64 "$scratch/arm64.json" \
-  '{schema:1,revision:$revision,runId:$run,tag:$tag,runtimeDigest:$runtime,initializerDigest:$initializer,
+  '{schema:1,revision:$revision,runId:$run,publicationAttempt:$attempt,tag:$tag,runtimeDigest:$runtime,initializerDigest:$initializer,
     runtimeNative:{amd64:$runtimeAmd64,arm64:$runtimeArm64},initializerNative:{amd64:$initializerAmd64,arm64:$initializerArm64},
     tested:{amd64:($amd64[0]|del(.directory)),arm64:($arm64[0]|del(.directory))},status:"candidate-published-verification-pending",releaseReady:false}' > "$out/candidate.json"
 printf 'runtime_digest=%s\ninitializer_digest=%s\n' "$runtime_digest" "$initializer_digest"
