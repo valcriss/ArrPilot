@@ -123,6 +123,15 @@ async function openRelay(kind, native, cleanup, target) {
   );
   return {
     hits,
+    allowCurrentFile(fileId) {
+      assert.ok(Number.isSafeInteger(fileId) && fileId > 0);
+      allowed.add(
+        "/api/v3/" +
+          (kind === "sonarr" ? "episodefile" : "moviefile") +
+          "/" +
+          fileId,
+      );
+    },
     ca,
     baseUrl: "https://" + identity + ":" + relay.address().port + "/",
   };
@@ -824,6 +833,102 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "unavailable",
         );
         assert.equal(source.hits.length, unchanged);
+        // Current-file comparison makes only bounded explicit native reads,
+        // never a fresh release search. No metadata is yet attached.
+        const emptyFileBefore = source.hits.length,
+          feedBeforeFile = feed.stats().searches;
+        const absent = (
+          await release({
+            ...input,
+            sessionId: mcp.sessionId,
+            compareFileRank: rankA,
+          })
+        ).structuredContent;
+        assert.equal(absent.fileComparison.status, "no-file");
+        assert.deepEqual(source.hits.slice(emptyFileBefore), [
+          "/api/v3/system/status",
+          targetPath,
+        ]);
+        assert.equal(feed.stats().searches, feedBeforeFile);
+        if (kind === "sonarr") {
+          const pack = mcp.rows.find((r) => r.scope === "pack");
+          const beforePack = source.hits.length;
+          assert.equal(
+            (
+              await release({
+                ...input,
+                sessionId: mcp.sessionId,
+                compareFileRank: pack.rank,
+              })
+            ).structuredContent.fileComparison.status,
+            "pack",
+          );
+          assert.equal(source.hits.length, beforePack);
+        }
+        // Insert synthetic file metadata offline in the disposable native DB.
+        // No media exists on disk. The still-active observation's candidate
+        // is not refreshed and its previous decision is not a new approval.
+        const declared = await natives[kind].addCurrentFileMetadata(
+          source.target,
+        );
+        source.allowCurrentFile(declared.fileId);
+        const filePath =
+          "/api/v3/" +
+          (kind === "sonarr" ? "episodefile" : "moviefile") +
+          "/" +
+          declared.fileId;
+        const expectedReads = [
+          "/api/v3/system/status",
+          targetPath,
+          filePath,
+          targetPath,
+        ];
+        const beforeWebFile = source.hits.length;
+        const webFile = await webRelease({
+          ...input,
+          sessionId: web.sessionId,
+          compareFileRank: a.rank,
+        });
+        assert.equal(webFile.fileComparison.status, "observed");
+        assert.equal(webFile.fileComparison.file.fileId, declared.fileId);
+        assert.equal(webFile.fileComparison.file.sizeBytes, declared.sizeBytes);
+        assert.equal(
+          webFile.fileComparison.difference.sizeBytes,
+          125000000 - declared.sizeBytes,
+        );
+        assert.deepEqual(source.hits.slice(beforeWebFile), expectedReads);
+        const beforeMcpFile = source.hits.length;
+        const mcpFile = (
+          await release({
+            ...input,
+            sessionId: mcp.sessionId,
+            compareFileRank: rankA,
+          })
+        ).structuredContent;
+        assert.equal(mcpFile.fileComparison.status, "observed");
+        assert.deepEqual(
+          mcpFile.fileComparison.file,
+          webFile.fileComparison.file,
+        );
+        assert.deepEqual(
+          mcpFile.fileComparison.difference,
+          webFile.fileComparison.difference,
+        );
+        assert.equal(
+          mcpFile.fileComparison.candidate.decision,
+          mcp.rows.find((row) => row.rank === rankA).decision,
+        );
+        assert.deepEqual(source.hits.slice(beforeMcpFile), expectedReads);
+        assert.equal(feed.stats().searches, feedBeforeFile);
+        assert.doesNotMatch(
+          JSON.stringify(mcpFile),
+          /Fictional-metadata-only|fictional-series|fictional-movie/u,
+        );
+        process.stdout.write(
+          "Verified current native file comparison for " +
+            kind +
+            " through Web and OAuth MCP: no-file then declared metadata, signed difference, exact repeated pointer, no new release search or disk read.\n",
+        );
       } finally {
         await client.close();
       }

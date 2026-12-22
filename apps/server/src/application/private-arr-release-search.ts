@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  privateCurrentFile,
+  type PrivateCurrentFile,
+} from "./private-arr-current-file.js";
+import {
   isolatedReleaseLookup,
   isolatedReleaseTarget,
   isolatedReleaseRow,
@@ -34,11 +38,16 @@ export const privateReleaseSearchInput = z
     filter: privateReleaseFilter.default("compatible"),
     sessionId: z.uuidv4().optional(),
     compareRanks: rankPair.optional(),
+    compareFileRank: count.min(1).optional(),
   })
   .refine(
     (value) =>
-      value.sessionId !== undefined ||
-      (value.page === 1 && value.compareRanks === undefined),
+      (value.compareRanks === undefined ||
+        value.compareFileRank === undefined) &&
+      (value.sessionId !== undefined ||
+        (value.page === 1 &&
+          value.compareRanks === undefined &&
+          value.compareFileRank === undefined)),
   );
 export type PrivateReleaseSearchInput = z.infer<
   typeof privateReleaseSearchInput
@@ -221,6 +230,96 @@ function coherentComparison(
   );
 }
 
+const fileDifference = z.strictObject({
+  sizeBytes: signed,
+  customFormatScore: signed,
+  resolution: signed,
+  languagesOnlyInCandidate: z.array(safeText(80)).max(32).nullable(),
+  languagesOnlyInFile: z.array(safeText(80)).max(32).nullable(),
+});
+const fileComparison = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("rank-unavailable"), rank: count.min(1) }),
+  z.strictObject({
+    status: z.enum([
+      "pack",
+      "shared-file",
+      "no-file",
+      "ambiguous",
+      "changed",
+      "unavailable",
+    ]),
+    rank: count.min(1),
+    candidate: row,
+  }),
+  z.strictObject({
+    status: z.literal("observed"),
+    rank: count.min(1),
+    candidate: row,
+    file: privateCurrentFile,
+    observedAt: z.iso.datetime(),
+    difference: fileDifference,
+  }),
+]);
+export type PrivateFileComparison = z.infer<typeof fileComparison>;
+export type PrivateReleaseRow = Row;
+export function compareCurrentFile(
+  candidate: Row,
+  file: PrivateCurrentFile,
+  observedAt: string,
+): PrivateFileComparison {
+  const values = difference(
+    {
+      ...candidate,
+      sizeBytes: file.sizeBytes,
+      customFormatScore: file.customFormatScore,
+      reportedResolution: file.reportedResolution,
+    },
+    candidate,
+  );
+  const a = candidate.languageNames ?? null,
+    b = file.languageNames;
+  return {
+    status: "observed",
+    rank: candidate.rank,
+    candidate,
+    file,
+    observedAt,
+    difference: {
+      ...values,
+      languagesOnlyInCandidate:
+        a === null || b === null ? null : a.filter((name) => !b.includes(name)),
+      languagesOnlyInFile:
+        a === null || b === null ? null : b.filter((name) => !a.includes(name)),
+    },
+  };
+}
+function coherentFileComparison(
+  c: PrivateFileComparison | undefined,
+  target: IsolatedReleaseTarget,
+  processed: number,
+  visible: Row[],
+) {
+  if (c === undefined || c.status === "rank-unavailable") return true;
+  if (
+    c.rank !== c.candidate.rank ||
+    c.rank > processed ||
+    !rowMatchesTarget(c.candidate, target)
+  )
+    return false;
+  const shown = visible.find((row) => row.rank === c.rank);
+  if (shown && JSON.stringify(shown) !== JSON.stringify(c.candidate))
+    return false;
+  if (c.status === "pack") return c.candidate.scope === "pack";
+  if (c.candidate.scope === "pack") return false;
+  if (c.status === "shared-file" && target.kind !== "episode") return false;
+  if (c.status !== "observed") return true;
+  const expected = compareCurrentFile(c.candidate, c.file, c.observedAt);
+  return (
+    expected.status === "observed" &&
+    JSON.stringify(expected.difference) === JSON.stringify(c.difference)
+  );
+}
+
 export const privateReleaseObservation = z.strictObject({
   status: z.enum(["empty", "observed", "partial"]),
   rows: z.array(row).max(120),
@@ -269,6 +368,7 @@ export const privateReleasePageOutput = z
       nativeRows: z.int().min(0).max(1_048_576),
       rows: z.array(row).max(30),
       comparison: comparison.optional(),
+      fileComparison: fileComparison.optional(),
     }),
   ])
   .refine((value) => {
@@ -321,7 +421,9 @@ export const privateReleasePageOutput = z
           (i === 0 || rows[i - 1]!.rank < r.rank) &&
           rowMatchesTarget(r, target),
       ) &&
-      coherentComparison(value.comparison, target, processed, rows)
+      coherentComparison(value.comparison, target, processed, rows) &&
+      coherentFileComparison(value.fileComparison, target, processed, rows) &&
+      !(value.comparison && value.fileComparison)
     );
   });
 export type PrivateReleasePageOutput = z.infer<typeof privateReleasePageOutput>;
@@ -504,6 +606,9 @@ export function matchesPrivateReleasePage(
         ? value.comparison === undefined
         : value.comparison?.ranks[0] === input.compareRanks[0] &&
           value.comparison.ranks[1] === input.compareRanks[1]) &&
+      (input.compareFileRank === undefined
+        ? value.fileComparison === undefined
+        : value.fileComparison?.rank === input.compareFileRank) &&
       (input.sessionId === undefined || value.sessionId === input.sessionId))
   );
 }
@@ -584,6 +689,24 @@ export function createPrivateReleasePages(
         : { comparison: compare(rows, input.compareRanks) }),
     };
   }
+  function find(
+    input: PrivateReleaseSearchInput,
+    actor: string,
+    scope: string,
+    revision: string,
+  ) {
+    sweep();
+    if (input.sessionId === undefined) return null;
+    const e = entries.get(input.sessionId);
+    return e &&
+      e.actor === actor &&
+      e.scope === scope &&
+      e.source === input.source &&
+      e.revision === revision &&
+      matchesReleaseLookup(e.target, input.target)
+      ? e
+      : null;
+  }
   return {
     read(
       input: PrivateReleaseSearchInput,
@@ -591,19 +714,31 @@ export function createPrivateReleasePages(
       scope: string,
       revision: string,
     ): PrivateReleasePageOutput {
-      sweep();
-      if (input.sessionId === undefined) return unavailable;
-      const e = entries.get(input.sessionId);
+      const e = find(input, actor, scope, revision);
+      return e && input.sessionId !== undefined
+        ? view(input.sessionId, e, input)
+        : unavailable;
+    },
+    readFileCandidate(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+    ) {
+      const e = find(input, actor, scope, revision);
       if (
         !e ||
-        e.actor !== actor ||
-        e.scope !== scope ||
-        e.source !== input.source ||
-        e.revision !== revision ||
-        !matchesReleaseLookup(e.target, input.target)
+        input.sessionId === undefined ||
+        input.compareFileRank === undefined
       )
-        return unavailable;
-      return view(input.sessionId, e, input);
+        return null;
+      return {
+        page: view(input.sessionId, e, input),
+        target: e.target,
+        candidate: e.observation.rows.find(
+          (r) => r.rank === input.compareFileRank,
+        ),
+      };
     },
     save(
       input: PrivateReleaseSearchInput,

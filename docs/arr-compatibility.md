@@ -478,3 +478,37 @@ uses the actual encrypted draft/approval binding, with Web 2FA and a
 separate OAuth PKCE SDK session; attempted crossed access and cached
 comparison are checked, and no transfer has content or is triggered. It
 does not exercise personal indexers, download clients or real media.
+
+#### Explicit comparison with the current declared file
+
+With a valid private release viewing session, Web or MCP may request
+`compareFileRank` for one native release rank (mutually exclusive with
+`compareRanks`). The earlier release decision is not refreshed and is not
+a grant to download. The read-only flow verifies the source and exact
+media identity, derives the numeric file ID ONLY from Arr's current movie
+or episode resource, checks the exact file resource, and re-reads the
+media pointer before showing any file data. The Sonarr series episode
+list also verifies that the file is referenced by only one episode.
+No local filesystem access, arbitrary URL, file path, direct indexer call
+or fresh interactive search is used. Missing/ambiguous/shared/changed
+file or wider pack is not equivalent to an observed individual-file
+comparison. A rank absent from the cached observation triggers no read.
+
+File metadata is declared by Arr, not independently verified on disk.
+Size, quality and quality-resolution, native custom-format score and
+languages are compared with the earlier observed candidate; signed
+differences are candidate minus file, unknown values remain null.
+File media-info resolution, when present, is separate from the quality
+label resolution. This only describes the observed file; a native
+upgrade may replace it, and an earlier candidate decision is not a new
+approval. The operation retains account/source quotas, revalidates the
+binding and session before and after the read, and does not extend the
+viewing-session lifetime.
+
+Pinned resource references:
+[Sonarr EpisodeResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeResource.cs),
+[EpisodeFileController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/EpisodeFiles/EpisodeFileController.cs),
+[EpisodeFileResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/EpisodeFiles/EpisodeFileResource.cs);
+[Radarr MovieResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieResource.cs),
+[MovieFileController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/MovieFiles/MovieFileController.cs)
+and [MovieFileResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/MovieFiles/MovieFileResource.cs).

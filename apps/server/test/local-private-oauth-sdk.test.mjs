@@ -406,6 +406,32 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       resolution: -360,
     });
     assert.equal(r.countReads().received, beforeCompare);
+    const movieFileInput = {
+      ...movieInput,
+      sessionId: movieReleases.sessionId,
+      compareFileRank: 1,
+    };
+    const beforeFile = r.countReads().received;
+    const absentFile = (
+      await sdk.callTool({ name: releaseTool, arguments: movieFileInput })
+    ).structuredContent;
+    assert.equal(absentFile.fileComparison.status, "no-file");
+    assert.equal(r.countReads().received, beforeFile + 2);
+    r.setCurrentFile(true);
+    const currentFile = (
+      await sdk.callTool({ name: releaseTool, arguments: movieFileInput })
+    ).structuredContent;
+    assert.equal(currentFile.fileComparison.status, "observed");
+    assert.deepEqual(currentFile.fileComparison.difference, {
+      sizeBytes: 45,
+      customFormatScore: 7,
+      resolution: 360,
+      languagesOnlyInCandidate: ["English"],
+      languagesOnlyInFile: ["French"],
+    });
+    assert.doesNotMatch(JSON.stringify(currentFile), /private-file-name/u);
+    assert.equal(r.countReads().received, beforeFile + 6);
+    r.setCurrentFile(false);
     const radarrReads = r.countReads().received;
     const seriesChoice = await authorize({
       kind: "approve",
@@ -473,6 +499,33 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       true,
     );
     assert.equal(s.countReads().received, initialSonarrReads);
+    s.setCurrentFile(true);
+    const episodeFileInput = {
+      ...episodeReleaseInput,
+      sessionId: episodeRelease.sessionId,
+      compareFileRank: 1,
+    };
+    const episodeFile = (
+      await seriesSdk.callTool({
+        name: releaseTool,
+        arguments: episodeFileInput,
+      })
+    ).structuredContent;
+    assert.equal(episodeFile.fileComparison.status, "observed");
+    assert.equal(episodeFile.fileComparison.file.fileId, 71);
+    assert.equal(episodeFile.fileComparison.difference.sizeBytes, 45);
+    assert.equal(s.countReads().received, initialSonarrReads + 4);
+    assert.equal(
+      (
+        await seriesSdk.callTool({
+          name: releaseTool,
+          arguments: { ...episodeFileInput, compareFileRank: 2 },
+        })
+      ).structuredContent.fileComparison.status,
+      "pack",
+    );
+    assert.equal(s.countReads().received, initialSonarrReads + 4);
+    s.setCurrentFile(false);
     const episodeTool = "list_local_sonarr_episodes";
     const choices = await seriesSdk.callTool({
       name: tool,

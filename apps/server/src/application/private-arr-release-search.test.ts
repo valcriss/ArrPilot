@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import {
   acquirePrivateReleaseSearch,
+  compareCurrentFile,
+  matchesPrivateReleasePage,
   createPrivateReleasePages,
   privateReleasePageOutput,
   privateReleaseSearchInput,
@@ -477,6 +479,83 @@ test("exposes only exact allowlisted original rejection messages, counts the res
     privateReleasePageOutput.safeParse({
       ...page,
       rows: [{ ...page.rows[0], rejectionCount: 1 }],
+    }).success,
+  ).toBe(false);
+});
+
+test("binds a file comparison to one rank, target and signed evidence without authorizing a new search", () => {
+  expect(
+    privateReleaseSearchInput.safeParse({ ...input, compareFileRank: 1 })
+      .success,
+  ).toBe(false);
+  const pages = createPrivateReleasePages();
+  const initial = pages.save(
+    input,
+    "a",
+    "scope",
+    "r",
+    film,
+    projectPrivateReleaseObservation(film, [release])!,
+  );
+  if (initial.status !== "observed") throw Error("Expected observed page");
+  const cached = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: initial.sessionId,
+    compareFileRank: 1,
+  });
+  expect(
+    privateReleaseSearchInput.safeParse({ ...cached, compareRanks: [1, 2] })
+      .success,
+  ).toBe(false);
+  const observation = pages.readFileCandidate(cached, "a", "scope", "r");
+  expect(observation?.candidate?.rank).toBe(1);
+  expect(pages.readFileCandidate(cached, "a", "other", "r")).toBeNull();
+  const file = {
+    fileId: 71,
+    sizeBytes: 512,
+    qualityId: 4,
+    qualityName: "720p",
+    qualitySource: null,
+    reportedResolution: 720 as const,
+    customFormatScore: -3,
+    customFormatNames: null,
+    languageNames: null,
+    mediaResolution: "1920x1080",
+  };
+  const fileComparison = compareCurrentFile(
+    observation!.candidate!,
+    file,
+    "2026-01-02T00:00:00Z",
+  );
+  const value = { ...observation!.page, fileComparison };
+  expect(privateReleasePageOutput.safeParse(value).success).toBe(true);
+  expect(
+    matchesPrivateReleasePage(privateReleasePageOutput.parse(value), cached),
+  ).toBe(true);
+  expect(
+    matchesPrivateReleasePage(privateReleasePageOutput.parse(value), {
+      ...cached,
+      compareFileRank: 2,
+    }),
+  ).toBe(false);
+  if (fileComparison.status !== "observed")
+    throw Error("Expected current file comparison");
+  expect(
+    privateReleasePageOutput.safeParse({
+      ...value,
+      fileComparison: {
+        ...fileComparison,
+        difference: { ...fileComparison.difference, sizeBytes: -512 },
+      },
+    }).success,
+  ).toBe(false);
+  expect(
+    privateReleasePageOutput.safeParse({
+      ...value,
+      fileComparison: {
+        ...fileComparison,
+        candidate: { ...fileComparison.candidate, title: "Another title" },
+      },
     }).success,
   ).toBe(false);
 });
