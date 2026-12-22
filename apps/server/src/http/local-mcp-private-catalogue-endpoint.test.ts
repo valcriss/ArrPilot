@@ -206,6 +206,14 @@ test("the dedicated local resource never registers demo, write, or download tool
       ...choice,
       arguments: { source, page: 501, extendedRadarr: true },
     });
+    await result("tools/call", {
+      ...choice,
+      arguments: { source, resolution: 2160 },
+    });
+    await result("tools/call", {
+      ...choice,
+      arguments: { source, extendedRadarr: true, resolution: "4K" },
+    });
     expect(readPage).toHaveBeenCalledTimes(calls);
     readPage.mockClear();
     const metadata = await endpoint.fetch(

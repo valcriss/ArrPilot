@@ -38,18 +38,32 @@ export const privateCataloguePageInput = z.strictObject({
     .max(Math.ceil(maxPrivateCatalogueRows / pageSize))
     .default(1),
 });
+const radarrResolution = z.literal([480, 576, 720, 1080, 2160, "unknown"]);
 const maxOrdinaryPage = Math.ceil(maxPrivateCatalogueRows / pageSize);
 export const privateSingleCataloguePageInput = privateCataloguePageInput
   .extend({
     extendedRadarr: z.literal(true).optional(),
+    resolution: radarrResolution.optional(),
+    includeResolution: z.literal(true).optional(),
     page: z
       .int()
       .min(1)
       .max(Math.ceil(maxStreamedRadarrCatalogueRows / pageSize))
       .default(1),
   })
-  .refine(({ extendedRadarr, page, includeEpisodeRefs }) =>
-    extendedRadarr ? !includeEpisodeRefs : page <= maxOrdinaryPage,
+  .refine(
+    ({
+      extendedRadarr,
+      page,
+      includeEpisodeRefs,
+      resolution,
+      includeResolution,
+    }) =>
+      extendedRadarr
+        ? !includeEpisodeRefs
+        : page <= maxOrdinaryPage &&
+          resolution === undefined &&
+          includeResolution === undefined,
   );
 // The private browser route supplies only these filters for its Radarr page.
 export const privateWebRadarrPageInput = privateCataloguePageInput
@@ -62,7 +76,7 @@ export const privateWebRadarrPageInput = privateCataloguePageInput
     releaseWindow: true,
   })
   .extend({
-    resolution: z.literal([480, 576, 720, 1080, 2160, "unknown"]).optional(),
+    resolution: radarrResolution.optional(),
     page: z
       .int()
       .min(1)

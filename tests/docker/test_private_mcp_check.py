@@ -550,6 +550,64 @@ class PrivateMcpCheck(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(CLIENT.Refused):
                 read(dict(page, fileCounts=bad))
 
+    def test_extended_radarr_quality_pagination_and_redaction(self):
+        row = {"title": "Never echo", "year": 2026, "monitored": True, "files": "reported",
+               "reportedResolution": 2160, "path": "/private"}
+        page = {"state": "observed", "kind": "radarr", "page": 500, "nextPage": None,
+                "totalMatches": 10000, "rows": [row] * 20}
+        def read(result, resolution=2160):
+            with patch.object(CLIENT, "rpc", side_effect=[
+                    {"protocolVersion": CLIENT.VERSION}, None, {"structuredContent": result}]) as rpc:
+                value = CLIENT.read_page(48900, "token", "draft", 500, expected_kind="radarr",
+                                         filters={"resolution": resolution}, extended_radarr=True)
+                self.assertEqual(rpc.call_args.args[3]["arguments"],
+                                 {"source": "draft", "page": 500, "extendedRadarr": True,
+                                  "resolution": resolution})
+                return value
+        value = read(page)
+        self.assertEqual(value["rows"][0], {k: v for k, v in row.items() if k != "path"})
+        summary = CLIENT.review_summary(value, False, "radarr")
+        self.assertEqual(summary["totalMatches"], 10000)
+        self.assertNotIn("rows", summary)
+        self.assertNotIn("resolution", summary)
+        unknown = {k: v for k, v in row.items() if k != "reportedResolution"}
+        self.assertNotIn("reportedResolution", read(dict(page, rows=[unknown] * 20),
+                                                    resolution="unknown")["rows"][0])
+        for bad in (dict(page, kind="sonarr"), dict(page, totalMatches=10001),
+                    dict(page, rows=[dict(row, reportedResolution=True)] * 20),
+                    dict(page, rows=[dict(row, reportedResolution=1080)] * 20),
+                    dict(page, rows=[dict(row, files="none")] * 20),
+                    dict(page, rows=[unknown] * 20)):
+            with self.subTest(bad=bad), self.assertRaises(CLIENT.Refused):
+                read(bad)
+        with self.assertRaises(CLIENT.Refused):
+            read(page, resolution="unknown")
+
+    def test_extended_radarr_cli_requires_single_movie_source(self):
+        source = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
+        base = ["check", "--issuer", "http://127.0.0.1:48901",
+                "--resource", "http://127.0.0.1:48902/mcp"]
+        options = ["--source", source, "--extended-radarr", "--page", "500",
+                   "--resolution", "2160", "--summary"]
+        result = {"totalMatches": 10000, "rows": [{}] * 20, "page": 500, "nextPage": None}
+        with (patch.object(CLIENT.sys, "argv", base + options),
+              patch.object(CLIENT, "authorize", return_value=("private code", "local redirect")),
+              patch.object(CLIENT, "exchange", return_value="private token"),
+              patch.object(CLIENT, "read_page", return_value=result) as read,
+              patch("sys.stdout", new=io.StringIO()) as output):
+            self.assertEqual(CLIENT.main(), 0)
+            self.assertEqual(read.call_args.args[2:], (source, 500, None, "radarr", False,
+                             None, {"resolution": 2160}, False, True, False))
+            self.assertEqual(json.loads(output.getvalue())["sourceKind"], "radarr")
+        for options in (["--source", source, "--resolution", "2160"],
+                        ["--source", source, "--extended-radarr", "--page", "501"],
+                        ["--source", source, "--extended-radarr", "--expect-kind", "sonarr"],
+                        ["--source", source, "--extended-radarr", "--episodes-tvdb", "1"]):
+            with (self.subTest(options=options), patch.object(CLIENT.sys, "argv", base + options),
+                  patch.object(CLIENT, "authorize") as authorize, patch("sys.stderr", new=io.StringIO())):
+                self.assertNotEqual(CLIENT.main(), 0)
+                authorize.assert_not_called()
+
     def test_radarr_release_window_validates_dates_and_type(self):
         window = CLIENT.movie_release_window("2025-03-01", "2025-03-01", "digital")
         self.assertEqual(window, {"from": "2025-03-01", "to": "2025-03-01", "kind": "digitalOn"})
