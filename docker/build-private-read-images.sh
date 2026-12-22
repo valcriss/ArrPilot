@@ -87,10 +87,10 @@ fi
 # Keep stdout reserved for the export receipt, even with Docker progress.
 if [[ -n "$export_to" ]]; then exec 3>&1 1>&2; fi
 "${build[@]}" --pull --platform "linux/$arch" --target runtime \
-  --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=server \
+  --label "org.opencontainers.image.revision=$revision" --label org.opencontainers.image.source=https://github.com/valcriss/ArrPilot --label org.arrpilot.kit.role=server \
   --tag "$server" "${context[@]}"
 "${build[@]}" --platform "linux/$arch" --target local-init \
-  --label "org.opencontainers.image.revision=$revision" --label org.arrpilot.kit.role=initializer \
+  --label "org.opencontainers.image.revision=$revision" --label org.opencontainers.image.source=https://github.com/valcriss/ArrPilot --label org.arrpilot.kit.role=initializer \
   --tag "$initializer" "${context[@]}"
 for role in server initializer; do
   if [[ "$role" == server ]]; then ref=$server; else ref=$initializer; fi

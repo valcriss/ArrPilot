@@ -1,0 +1,53 @@
+# Optional, manual operator only. Never include these profiles in the Infra
+# deployment or publish any ports. Stop the ordinary server before using them.
+services:
+  operator:
+    image: "ghcr.io/valcriss/arrpilot-candidate@${ARRPILOT_RUNTIME_DIGEST:?Set the verified runtime index digest}"
+    profiles: [operator]
+    network_mode: none
+    pull_policy: never
+    restart: "no"
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    logging:
+      driver: "none"
+    healthcheck:
+      disable: true
+    entrypoint: [node, /app/apps/server/dist/local-admin.js]
+    command: ["--help"]
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+    volumes:
+      - type: volume
+        source: installation-data
+        target: /var/lib/arrpilot
+  private-web:
+    image: "ghcr.io/valcriss/arrpilot-candidate@${ARRPILOT_RUNTIME_DIGEST:?Set the verified runtime index digest}"
+    profiles: [private-web]
+    # The existing private Web server listens on host loopback only. No
+    # published port, automatic service startup or public reverse proxy.
+    network_mode: host
+    pull_policy: never
+    restart: "no"
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    logging:
+      driver: "none"
+    healthcheck:
+      disable: true
+    entrypoint: [node, /app/apps/server/dist/local-admin.js]
+    command: ["--help"]
+    environment:
+      ARRPILOT_DATABASE_FILE: /var/lib/arrpilot/data/arrpilot.sqlite
+    volumes:
+      - type: volume
+        source: installation-data
+        target: /var/lib/arrpilot
