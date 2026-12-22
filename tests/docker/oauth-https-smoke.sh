@@ -18,17 +18,29 @@ trap cleanup EXIT
 # Mount the test sources and dedicated, pinned client SDK only. The server and
 # its native SQLite dependencies resolve from the unmodified final image.
 mkdir -m 0755 "$staged"
-cp "$here/oauth-test-client/"{package.json,pnpm-lock.yaml} "$staged/"
+install -m 0644 "$here/oauth-test-client/"{package.json,pnpm-lock.yaml} "$staged/"
 expected_pnpm=$(cd "$root" && node -p "require('./package.json').packageManager.split('@')[1]")
 test "$(pnpm --version)" = "$expected_pnpm"
-pnpm --dir "$staged" install --prod --frozen-lockfile --ignore-scripts \
-  --store-dir "$scratch/store" --config.package-import-method=copy \
-  --config.node-linker=isolated --config.enable-global-virtual-store=false
+# The private producer runs with umask 077. Keep the enclosing scratch
+# directory private; only the copied, public SDK fixture will be bind-mounted.
+(
+  umask 022
+  pnpm --dir "$staged" install --prod --frozen-lockfile --ignore-scripts \
+    --store-dir "$scratch/store" --config.package-import-method=copy \
+    --config.node-linker=isolated --config.enable-global-virtual-store=false
+)
 for fixture in local-private-oauth-sdk.test proxied-mcp-fixture fixture-tls-material \
   arr-https-draft-fixture arr-tls-fixture local-mcp-oauth-fixture-protocol \
   local-preview-fixture bootstrap-fixture; do
   install -m 0644 "$test_dir/$fixture.mjs" "$staged/$fixture.mjs"
 done
+# The image runs as UID/GID 10001, not the runner. No host UID assumptions,
+# root override or weakening of the read-only container is permitted.
+if [[ -n "$(find "$staged" -type d ! -perm -005 -print -quit)" ||
+      -n "$(find "$staged" -type f ! -perm -004 -print -quit)" ]]; then
+  echo "The staged OAuth test fixture is not readable by the non-root runtime." >&2
+  exit 1
+fi
 export ARRPILOT_SMOKE_OAUTH_PEMS
 ARRPILOT_SMOKE_OAUTH_PEMS=$(cd "$test_dir" && node --input-type=module - <<'JS'
 import {
