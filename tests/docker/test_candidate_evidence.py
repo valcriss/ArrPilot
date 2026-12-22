@@ -94,6 +94,36 @@ class ComposeTests(unittest.TestCase):
         with self.assertRaises(ValueError):compose.validate(original,A,A)
         modified=copy.deepcopy(original);modified["volumes"]["installation-data"]["external"]=True
         with self.assertRaises(ValueError):compose.validate(modified,A,B)
+class HostToolchainTests(unittest.TestCase):
+    def test_incorrect_pnpm_stops_before_build_and_artifacts(self):
+        import os
+        import platform
+        import shlex
+        import shutil
+        import subprocess
+        arch={"x86_64":"amd64","aarch64":"arm64"}.get(platform.machine())
+        if arch is None:
+            self.skipTest("candidate producer supports native AMD64 and ARM64")
+        revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path)
+            # Keep the Node version deterministic so we actually exercise the pnpm mismatch.
+            node=root/"node"
+            actual_node=shutil.which("node")
+            self.assertIsNotNone(actual_node)
+            node.write_text("#!/bin/sh\nif [ \"$1\" = --version ]; then echo v"+(ROOT/".node-version").read_text().strip()+"; else exec "+shlex.quote(actual_node)+" \"$@\"; fi\n")
+            node.chmod(0o700)
+            fake=root/"pnpm"
+            fake.write_text("#!/bin/sh\necho 0.0.0\n")
+            fake.chmod(0o700)
+            output=root/"candidate"
+            result=subprocess.run(["bash","docker/recette/build-candidate.sh",revision,arch,str(output)],
+                                  cwd=ROOT,env={**os.environ,"PATH":str(root)+":"+os.environ["PATH"]},
+                                  capture_output=True,text=True,timeout=10)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn("does not match the repository pins",result.stderr)
+            self.assertFalse(output.exists())
+
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         import gzip
