@@ -465,6 +465,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               year: 2026,
               monitored: true,
               files: ["reported", "none", "unknown"][i % 3],
+              ...(i === 0 ? { reportedResolution: 2160 } : {}),
             })),
           },
         });
@@ -503,6 +504,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
           .getByText(status, { exact: true }),
       ).toBeVisible();
     }
+    await expect(
+      radarrPage.getByText("Résolution déclarée : 2160p", { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      radarrPage.getByText("Résolution inconnue", { exact: true }).first(),
+    ).toBeVisible();
     await radarrPage.getByRole("button", { name: "Page suivante" }).click();
     await expect(
       radarrPage.getByText("Film paginé 21 (2026)", { exact: true }),
@@ -573,6 +580,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     expect(pageRequests).toHaveLength(4);
     await dateEnd.fill("2027-01-01");
+    await radarrPage.getByLabel("Résolution du fichier").selectOption("2160");
     await radarrPage.getByLabel("Type de sortie").selectOption("digitalOn");
     await searchRadarr.click();
     const coverage = radarrPage.getByText(
@@ -581,6 +589,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(coverage).toBeVisible();
     expect(pageRequests.at(-1)).toMatchObject({
       page: 1,
+      resolution: 2160,
       releaseWindow: {
         from: "2026-12-31",
         to: "2027-01-01",

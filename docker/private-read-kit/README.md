@@ -448,6 +448,11 @@ bilan distingue les films dans la période, hors période ou qui n’ont
 pas de date connue pour le type choisi. Les dates affichées sont celles
 signalées par Radarr, pas une preuve de présence du fichier.
 
+Le filtre **Résolution du fichier** s’applique aux fichiers signalés par
+Radarr, avant pagination. « Fichier signalé, résolution inconnue » exclut
+les films sans fichier signalé. La résolution est déclarée par Radarr ;
+le kit ne vérifie ni le fichier ni le disque.
+
 Pour une vue commune de catalogues qui tiennent dans la limite ci-dessus,
 clique sur **Lire les sources sélectionnées**.
 La sélection seule ne lance rien ; deux lectures au plus sont faites en

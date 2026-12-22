@@ -261,6 +261,8 @@ export async function rehearseNativeWebCatalogue(
     await section
       .getByRole("combobox", { name: "État du fichier" })
       .selectOption("reported");
+    await section.getByLabel("Résolution du fichier").selectOption("2160");
+
     await section.getByLabel("Début de période").fill("2024-01-02");
     await section.getByLabel("Fin de période").fill("2024-01-02");
     await section.getByLabel("Type de sortie").selectOption("digitalOn");
@@ -278,6 +280,9 @@ export async function rehearseNativeWebCatalogue(
     );
     await expect(fileSummary).toBeVisible();
     await expect(target).toBeDisabled();
+    await expect(
+      rows.first().getByText("Résolution déclarée : 2160p", { exact: true }),
+    ).toBeVisible();
     await expect(rows.first().locator("time")).toHaveText("2024-01-02");
     const releaseSummary = section.getByText(
       "Pour cette période : 1 dans la période · 0 hors période · 0 sans date de sortie connue",

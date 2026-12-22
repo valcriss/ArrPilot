@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   privateCataloguePageInput,
+  privateWebRadarrPageInput,
   privateCataloguePageOutput,
   projectPrivateCataloguePage,
 } from "./local-mcp-private-catalogue-page.js";
@@ -403,4 +404,73 @@ test("counts all observed file states after filtering but before pagination", ()
       includeFileCounts: false,
     }),
   ).not.toHaveProperty("fileCounts");
+});
+
+test("the Web resolution filter uses declared Radarr file metadata before paging", () => {
+  const film = {
+    id: 1,
+    title: "Unknown",
+    year: 2026,
+    hasFile: true,
+    monitored: true,
+  };
+  const catalogue = {
+    kind: "radarr" as const,
+    library: {
+      movies: [
+        film,
+        {
+          ...film,
+          id: 2,
+          title: "No file",
+          hasFile: false,
+          reportedResolution: 2160 as const,
+        },
+        { ...film, id: 3, title: "1080p", reportedResolution: 1080 as const },
+        ...Array.from({ length: 22 }, (_, i) => ({
+          ...film,
+          id: i + 4,
+          title: "Film " + String(i).padStart(2, "0"),
+          reportedResolution: 2160 as const,
+        })),
+      ],
+    },
+  };
+  const input = privateWebRadarrPageInput.parse({
+    source,
+    resolution: 2160,
+    page: 2,
+  });
+  expect(
+    projectPrivateCataloguePage(catalogue, {
+      ...input,
+      includeReportedResolution: true,
+    }),
+  ).toMatchObject({
+    totalMatches: 22,
+    nextPage: null,
+    rows: [
+      { title: "Film 20", reportedResolution: 2160 },
+      { title: "Film 21", reportedResolution: 2160 },
+    ],
+  });
+  expect(
+    projectPrivateCataloguePage(catalogue, { page: 1, resolution: "unknown" }),
+  ).toMatchObject({
+    totalMatches: 1,
+    rows: [{ title: "Unknown", files: "reported" }],
+  });
+  const result = projectPrivateCataloguePage(catalogue, { page: 1 });
+  if (result.state !== "observed") throw new Error("Expected an observation");
+  expect(result.rows.every((row) => row.reportedResolution === undefined)).toBe(
+    true,
+  );
+  for (const resolution of [null, 9999, "1080", "4K"]) {
+    expect(
+      privateWebRadarrPageInput.safeParse({ source, resolution }).success,
+    ).toBe(false);
+  }
+  expect(
+    privateCataloguePageInput.safeParse({ source, resolution: 2160 }).success,
+  ).toBe(false);
 });
