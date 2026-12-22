@@ -615,6 +615,54 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByText("Parcourir le catalogue Radarr", { exact: true })
       .click();
     await page.unroute("**/instance-drafts/private-radarr-page");
+    const queueStates = [
+      "queued",
+      "delayed",
+      "downloading",
+      "paused",
+      "import-blocked",
+      "import-pending",
+      "importing",
+      "import-reported",
+      "transfer-reported-complete",
+      "failure-pending",
+      "failure",
+      "ignored",
+      "client-unavailable",
+      "warning",
+      "fallback",
+      "unknown",
+    ];
+    const historyEvents = [
+      "grab-recorded",
+      "import-recorded",
+      "failure-recorded",
+      "ignored-recorded",
+      "file-removal-recorded",
+      "file-rename-recorded",
+      "folder-import-recorded",
+      "unknown",
+    ];
+    const summaryCounts = (keys, active) =>
+      Object.fromEntries(keys.map((key) => [key, key === active ? 1 : 0]));
+    const oneQueueSummary = (state, size, remaining) => ({
+      scope: "current-page-entries-not-deduplicated",
+      entries: 1,
+      states: summaryCounts(queueStates, state),
+      sizeKnownEntries: size === null ? 0 : 1,
+      sizeBytes: size,
+      remainingKnownEntries: remaining === null ? 0 : 1,
+      remainingBytes: remaining,
+    });
+    const emptyQueueSummary = {
+      scope: "current-page-entries-not-deduplicated",
+      entries: 0,
+      states: summaryCounts(queueStates, ""),
+      sizeKnownEntries: 0,
+      sizeBytes: null,
+      remainingKnownEntries: 0,
+      remainingBytes: null,
+    };
     let queueReads = 0;
     await page.route("**/instance-drafts/private-queue", async (route) => {
       queueReads++;
@@ -633,6 +681,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
             beyondPageLimit: false,
             observedAt: "2026-01-01T00:01:00.000Z",
             rows: [],
+            pageSummary: emptyQueueSummary,
           },
         });
       }
@@ -645,6 +694,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
           nextPage: null,
           beyondPageLimit: false,
           observedAt: "2026-01-01T00:00:00.000Z",
+          pageSummary: oneQueueSummary("downloading", 100, 50),
           rows: [
             {
               queueId: 3,
@@ -653,6 +703,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
               progress: 50,
               sizeBytes: 100,
               remainingBytes: 50,
+              telemetry: {
+                nativeStatus: "downloading",
+                nativeTrackedState: "downloading",
+                attention: "warning",
+                nativeMessageReported: true,
+                protocol: "torrent",
+                reportedResolution: 2160,
+                addedAt: "2025-12-31T23:00:00.000Z",
+                estimatedCompletionAt: "2026-01-01T01:00:00.000Z",
+                estimateProvenance: "native",
+              },
             },
           ],
         },
@@ -668,12 +729,22 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await queuePanel.getByRole("button", { name: "Lire la file" }).click();
     await expect(queuePanel.getByText("Transfert fictif")).toBeVisible();
     await expect(queuePanel.getByText("50%", { exact: false })).toBeVisible();
-    await expect(queuePanel.locator("time")).toHaveAttribute(
-      "datetime",
-      "2026-01-01T00:00:00.000Z",
-    );
+    await expect(
+      queuePanel.getByRole("status").locator("time"),
+    ).toHaveAttribute("datetime", "2026-01-01T00:00:00.000Z");
     await expect(
       queuePanel.getByText("Restant : 50 octets", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      queuePanel.getByText("Fin estimée par Arr : ", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      queuePanel.getByText("Sur cette page uniquement : 1 entrée", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      queuePanel.getByText("Message disponible dans Arr", { exact: false }),
     ).toBeVisible();
     await queuePanel.getByRole("button", { name: "Lire la file" }).click();
     const queueStatus = queuePanel.getByRole("status");
@@ -685,11 +756,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
       "2026-01-01T00:01:00.000Z",
     );
     await expect(queuePanel.getByRole("listitem")).toHaveCount(0);
+    await expect(
+      queuePanel.getByText("Sur cette page uniquement : 0 entrées", {
+        exact: false,
+      }),
+    ).toBeVisible();
     await queuePanel.getByRole("button", { name: "Lire la file" }).click();
     await expect(
       queuePanel.getByText("File indisponible.", { exact: true }),
     ).toBeVisible();
     await expect(queuePanel.getByRole("listitem")).toHaveCount(0);
+    await expect(
+      queuePanel.getByText("Sur cette page uniquement", { exact: false }),
+    ).toHaveCount(0);
     await queuePanel
       .getByText("File de téléchargement", { exact: true })
       .click();
@@ -709,6 +788,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
         nextPage: null,
         beyondPageLimit: false,
         observedAt: "2026-01-01T00:00:00.000Z",
+        pageSummary: oneQueueSummary("queued", null, null),
         rows: [
           {
             queueId: 1,
@@ -776,6 +856,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       pair.getByText("Transfert partagé", { exact: true }),
     ).toHaveCount(1);
+    await expect(
+      pair.getByText("Sur cette page uniquement : 1 entrée", { exact: false }),
+    ).toHaveCount(1);
     await pair
       .getByRole("combobox", { name: "Deuxième source" })
       .selectOption("");
@@ -802,6 +885,14 @@ test("the private setup saves disabled drafts after two factors and never reveal
           observedAt: "2026-01-03T00:00:00.000Z",
           fileEvidence: "not-checked",
           receiptCorrelation: "not-established",
+          pageSummary: {
+            scope: "current-page-events",
+            entries: 1,
+            events: summaryCounts(historyEvents, "import-recorded"),
+            datedEntries: 1,
+            earliestOccurredAt: "2026-01-02T00:00:00.000Z",
+            latestOccurredAt: "2026-01-02T00:00:00.000Z",
+          },
           rows: [
             {
               eventId: 1,
@@ -832,13 +923,18 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       historyPanel.getByText("Film importé en recette", { exact: true }),
     ).toBeVisible();
-    await expect(
-      historyPanel.getByText("Importation enregistrée", { exact: false }),
-    ).toBeVisible();
+    await expect(historyPanel.getByRole("listitem")).toContainText(
+      "Importation enregistrée",
+    );
     await expect(historyPanel.locator("li time")).toHaveAttribute(
       "datetime",
       "2026-01-02T00:00:00.000Z",
     );
+    await expect(
+      historyPanel.getByText("Sur cette page uniquement : 1 événement", {
+        exact: false,
+      }),
+    ).toBeVisible();
     await readHistory.click();
     await expect(
       historyPanel.getByText("Historique indisponible.", { exact: true }),
@@ -882,6 +978,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               beyondPageLimit: false,
               observedAt: "2026-01-03T00:00:00.000Z",
               rows: [],
+              pageSummary: emptyQueueSummary,
             },
             history: { state: "unavailable" },
             identity: "same-source-media-only",
@@ -911,6 +1008,11 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     await expect(
       evidencePanel.getByText("Lecture indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      evidencePanel.getByText("Sur cette page uniquement : 0 entrées", {
+        exact: false,
+      }),
     ).toBeVisible();
     await evidencePanel.getByRole("spinbutton").fill("9");
     await expect(

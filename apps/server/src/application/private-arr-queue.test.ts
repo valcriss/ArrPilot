@@ -140,3 +140,224 @@ test("two-source counts are per observed source, never unique or falsely zero", 
     }).success,
   ).toBe(false);
 });
+
+test("native queue telemetry is bounded, explicit and never invents ETA or severity", () => {
+  const now = new Date("2026-01-03T00:00:00Z");
+  const metadata = {
+    status: "downloading",
+    trackedDownloadStatus: "ok",
+    trackedDownloadState: "downloading",
+    size: 100,
+    sizeleft: 50,
+    added: "2026-01-02T18:00:00-05:00",
+    estimatedCompletionTime: "2026-01-03T01:00:00+00:00",
+    protocol: "torrent",
+    quality: { quality: { resolution: 2160 } },
+    statusMessages: [{ message: "/private/path" }],
+    errorMessage: "secret-error",
+    downloadClient: "secret-client",
+  };
+  const value = projectPrivateQueue(
+    "Sonarr",
+    1,
+    page([
+      { id: 1, ...metadata },
+      { id: 2, ...metadata, status: "paused" },
+      {
+        id: 3,
+        ...metadata,
+        status: "completed",
+        trackedDownloadState: "importBlocked",
+      },
+      { id: 4, ...metadata, trackedDownloadState: "failedPending" },
+      { id: 5, ...metadata, trackedDownloadState: "ignored" },
+      { id: 6, ...metadata, status: "downloadClientUnavailable" },
+      {
+        id: 7,
+        ...metadata,
+        status: "warning",
+        trackedDownloadStatus: "warning",
+      },
+      { id: 8, ...metadata, status: "fallback" },
+      { id: 9, ...metadata, estimatedCompletionTime: "2026-01-02T23:59:59Z" },
+      { id: 10, ...metadata, sizeleft: 101 },
+      { id: 11, ...metadata, sizeleft: 0 },
+      {
+        id: 12,
+        ...metadata,
+        added: "2026-01-04T00:00:00Z",
+        estimatedCompletionTime: "2026-01-03T01:00:00",
+        trackedDownloadStatus: "error",
+      },
+      {
+        id: 13,
+        status: "vendor-private",
+        protocol: "unknown",
+        quality: { quality: { resolution: 4320 } },
+        trackedDownloadState: "custom",
+      },
+    ]),
+    now,
+  );
+  expect(privateQueueOutput.parse(value)).toMatchObject({
+    state: "observed",
+    rows: [
+      {
+        state: "downloading",
+        progress: 50,
+        telemetry: {
+          nativeStatus: "downloading",
+          nativeTrackedState: "downloading",
+          attention: "ok",
+          protocol: "torrent",
+          reportedResolution: 2160,
+          addedAt: "2026-01-02T23:00:00.000Z",
+          estimatedCompletionAt: "2026-01-03T01:00:00.000Z",
+          estimateProvenance: "native",
+          nativeMessageReported: true,
+        },
+      },
+      { state: "paused", telemetry: { estimatedCompletionAt: null } },
+      { state: "import-blocked", telemetry: { estimatedCompletionAt: null } },
+      { state: "failure-pending", telemetry: { estimatedCompletionAt: null } },
+      { state: "ignored", telemetry: { estimatedCompletionAt: null } },
+      {
+        state: "client-unavailable",
+        telemetry: { estimatedCompletionAt: null },
+      },
+      {
+        state: "warning",
+        telemetry: { attention: "warning", estimatedCompletionAt: null },
+      },
+      { state: "fallback", telemetry: { estimatedCompletionAt: null } },
+      {
+        telemetry: {
+          estimatedCompletionAt: null,
+          estimateProvenance: "unknown",
+        },
+      },
+      { progress: null, telemetry: { estimatedCompletionAt: null } },
+      { progress: 100, telemetry: { estimatedCompletionAt: null } },
+      { telemetry: { addedAt: null, estimatedCompletionAt: null } },
+      {
+        state: "unknown",
+        telemetry: {
+          nativeStatus: null,
+          nativeTrackedState: null,
+          protocol: null,
+          reportedResolution: null,
+          nativeMessageReported: null,
+          attention: null,
+        },
+      },
+    ],
+  });
+  expect(
+    projectPrivateQueue(
+      "Radarr",
+      1,
+      page([{ id: 1, ...metadata, status: "delay" }]),
+      now,
+    ),
+  ).toMatchObject({
+    rows: [{ state: "delayed", telemetry: { estimatedCompletionAt: null } }],
+  });
+  expect(JSON.stringify(value)).not.toMatch(
+    /secret-error|secret-client|vendor-private|\/private\/path/,
+  );
+});
+
+test("queue statistics describe only the current page and never sum unknown or overflowing quantities", () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    id: i + 1,
+    status: i < 2 ? "downloading" : "queued",
+    ...(i < 2 ? { size: Number.MAX_SAFE_INTEGER, sizeleft: 0 } : {}),
+  }));
+  const projected = projectPrivateQueue("Radarr", 2, page(rows, 2, 70));
+  expect(projected).toMatchObject({
+    page: 2,
+    totalRecords: 70,
+    pageSummary: {
+      scope: "current-page-entries-not-deduplicated",
+      entries: 25,
+      states: { downloading: 2, queued: 23 },
+      sizeKnownEntries: 2,
+      sizeBytes: null,
+      remainingKnownEntries: 2,
+      remainingBytes: 0,
+    },
+  });
+  const observed = projectPrivateQueue(
+    "Radarr",
+    1,
+    page([
+      { id: 1, size: 100, sizeleft: 50 },
+      { id: 2, size: 35, sizeleft: 10 },
+      { id: 3, size: 0, sizeleft: 0 },
+    ]),
+  );
+  expect(privateQueueOutput.parse(observed)).toMatchObject({
+    pageSummary: {
+      entries: 3,
+      sizeKnownEntries: 2,
+      sizeBytes: 135,
+      remainingKnownEntries: 2,
+      remainingBytes: 60,
+    },
+  });
+  expect(projectPrivateQueue("Sonarr", 1, page([]))).toMatchObject({
+    pageSummary: {
+      entries: 0,
+      sizeKnownEntries: 0,
+      sizeBytes: null,
+      remainingKnownEntries: 0,
+      remainingBytes: null,
+    },
+  });
+  expect(projectPrivateQueue("Sonarr", 1, page([{ id: 1 }], 1, 2))).toEqual({
+    state: "unavailable",
+  });
+});
+
+test("the output contract rejects false page totals and stale or contradictory ETA", () => {
+  const result = projectPrivateQueue(
+    "Radarr",
+    1,
+    page([
+      {
+        id: 1,
+        status: "downloading",
+        size: 100,
+        sizeleft: 50,
+        estimatedCompletionTime: "2026-01-03T01:00:00Z",
+      },
+    ]),
+    new Date("2026-01-03T00:00:00Z"),
+  );
+  if (
+    result.state !== "observed" ||
+    !result.pageSummary ||
+    !result.rows[0]?.telemetry
+  )
+    throw Error("fixture");
+  expect(
+    privateQueueOutput.safeParse({
+      ...result,
+      pageSummary: { ...result.pageSummary, sizeBytes: 999 },
+    }).success,
+  ).toBe(false);
+  expect(
+    privateQueueOutput.safeParse({
+      ...result,
+      rows: [
+        {
+          ...result.rows[0],
+          telemetry: {
+            ...result.rows[0].telemetry,
+            estimatedCompletionAt: "2026-01-02T00:00:00Z",
+          },
+        },
+      ],
+    }).success,
+  ).toBe(false);
+});

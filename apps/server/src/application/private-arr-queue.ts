@@ -7,16 +7,75 @@ const id = z.int().positive().max(2_147_483_647);
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const states = [
   "queued",
+  "delayed",
   "downloading",
   "paused",
+  "import-blocked",
   "import-pending",
   "importing",
   "import-reported",
   "transfer-reported-complete",
+  "failure-pending",
   "failure",
+  "ignored",
+  "client-unavailable",
+  "warning",
+  "fallback",
   "unknown",
 ] as const;
 type QueueState = (typeof states)[number];
+const nativeStatuses = [
+  "unknown",
+  "queued",
+  "paused",
+  "downloading",
+  "completed",
+  "failed",
+  "warning",
+  "delay",
+  "downloadClientUnavailable",
+  "fallback",
+] as const;
+const nativeTrackedStates = [
+  "downloading",
+  "importBlocked",
+  "importPending",
+  "importing",
+  "imported",
+  "failedPending",
+  "failed",
+  "ignored",
+] as const;
+const nativeAttention = ["ok", "warning", "error"] as const;
+const nativeResolution = z.literal([480, 576, 720, 1080, 2160]);
+const telemetry = z
+  .strictObject({
+    nativeStatus: z.enum(nativeStatuses).nullable(),
+    nativeTrackedState: z.enum(nativeTrackedStates).nullable(),
+    attention: z.enum(nativeAttention).nullable(),
+    nativeMessageReported: z.boolean().nullable(),
+    protocol: z.enum(["torrent", "usenet"]).nullable(),
+    reportedResolution: nativeResolution.nullable(),
+    addedAt: z.iso.datetime().nullable(),
+    estimatedCompletionAt: z.iso.datetime().nullable(),
+    estimateProvenance: z.enum(["native", "unknown"]),
+  })
+  .refine(
+    (value) =>
+      (value.estimatedCompletionAt === null) ===
+      (value.estimateProvenance === "unknown"),
+  );
+const pageCount = z.int().min(0).max(privateQueuePageSize);
+const queuePageSummary = z.strictObject({
+  scope: z.literal("current-page-entries-not-deduplicated"),
+  entries: pageCount,
+  states: z.record(z.enum(states), pageCount),
+  sizeKnownEntries: pageCount,
+  sizeBytes: bytes.nullable(),
+  remainingKnownEntries: pageCount,
+  remainingBytes: bytes.nullable(),
+});
+
 export const privateQueueInput = z.strictObject({
   source: z
     .string()
@@ -30,20 +89,53 @@ const queueRow = z.strictObject({
   progress: z.int().min(0).max(100).nullable(),
   sizeBytes: bytes.nullable(),
   remainingBytes: bytes.nullable(),
+  telemetry: telemetry.optional(),
 });
-export const privateQueueOutput = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({
-    state: z.literal("observed"),
-    kind: z.enum(["sonarr", "radarr"]),
-    page: z.int().min(1).max(privateQueueMaxPage),
-    totalRecords: z.int().min(0).max(2_147_483_647),
-    nextPage: z.int().positive().max(privateQueueMaxPage).nullable(),
-    beyondPageLimit: z.boolean(),
-    observedAt: z.iso.datetime(),
-    rows: z.array(queueRow).max(privateQueuePageSize),
-  }),
-]);
+export const privateQueueOutput = z
+  .discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("unavailable") }),
+    z.strictObject({
+      state: z.literal("observed"),
+      kind: z.enum(["sonarr", "radarr"]),
+      page: z.int().min(1).max(privateQueueMaxPage),
+      totalRecords: z.int().min(0).max(2_147_483_647),
+      nextPage: z.int().positive().max(privateQueueMaxPage).nullable(),
+      beyondPageLimit: z.boolean(),
+      observedAt: z.iso.datetime(),
+      rows: z.array(queueRow).max(privateQueuePageSize),
+      pageSummary: queuePageSummary.optional(),
+    }),
+  ])
+  .refine((value) => {
+    if (value.state !== "observed") return true;
+    if (value.pageSummary !== undefined) {
+      const expected = summarizeQueuePage(value.rows),
+        actual = value.pageSummary;
+      if (
+        actual.entries !== expected.entries ||
+        actual.sizeKnownEntries !== expected.sizeKnownEntries ||
+        actual.remainingKnownEntries !== expected.remainingKnownEntries ||
+        actual.sizeBytes !== expected.sizeBytes ||
+        actual.remainingBytes !== expected.remainingBytes ||
+        states.some((state) => actual.states[state] !== expected.states[state])
+      )
+        return false;
+    }
+    return value.rows.every((row) => {
+      const telemetry = row.telemetry;
+      if (!telemetry || telemetry.estimatedCompletionAt === null) return true;
+      return (
+        row.state === "downloading" &&
+        telemetry.attention !== "error" &&
+        row.sizeBytes !== null &&
+        row.remainingBytes !== null &&
+        row.remainingBytes > 0 &&
+        row.remainingBytes <= row.sizeBytes &&
+        Date.parse(telemetry.estimatedCompletionAt) >
+          Date.parse(value.observedAt)
+      );
+    });
+  });
 type Output = z.infer<typeof privateQueueOutput>;
 const unavailable = { state: "unavailable" } as const;
 
@@ -62,20 +154,124 @@ const nativeRow = z.object({
   trackedDownloadState: z.string().max(40).optional().catch(undefined),
   size: bytes.optional().catch(undefined),
   sizeleft: bytes.optional().catch(undefined),
+  trackedDownloadStatus: z.enum(nativeAttention).optional().catch(undefined),
+  protocol: z.enum(["torrent", "usenet"]).optional().catch(undefined),
+  added: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  estimatedCompletionTime: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .catch(undefined),
+  quality: z
+    .object({ quality: z.object({ resolution: nativeResolution }) })
+    .optional()
+    .catch(undefined),
+  statusMessages: z.array(z.unknown()).max(100).optional().catch(undefined),
+  errorMessage: z.string().max(4096).optional().catch(undefined),
 });
 
 function normalize(status?: string, tracked?: string): QueueState {
   // Native reports are not verified file existence or a verified import.
   if (status === "failed" || tracked === "failed") return "failure";
+  if (tracked === "failedPending") return "failure-pending";
+  if (tracked === "ignored") return "ignored";
+  if (tracked === "importBlocked") return "import-blocked";
   if (tracked === "importPending") return "import-pending";
   if (tracked === "importing") return "importing";
   if (tracked === "imported") return "import-reported";
   if (status === "completed") return "transfer-reported-complete";
   if (status === "paused") return "paused";
+  if (status === "downloadClientUnavailable") return "client-unavailable";
+  if (status === "warning") return "warning";
+  if (status === "fallback") return "fallback";
+  if (status === "delay") return "delayed";
+  if (status === "queued") return "queued";
   if (status === "downloading" || tracked === "downloading")
     return "downloading";
-  if (status === "queued" || status === "delay") return "queued";
   return "unknown";
+}
+
+function normalizedDate(value: string | undefined) {
+  const millis = value === undefined ? NaN : Date.parse(value);
+  return Number.isFinite(millis) ? new Date(millis).toISOString() : null;
+}
+
+function projectTelemetry(
+  row: z.infer<typeof nativeRow>,
+  state: QueueState,
+  coherent: boolean,
+  now: Date,
+): z.infer<typeof telemetry> {
+  const status = z.enum(nativeStatuses).safeParse(row.status);
+  const tracked = z
+    .enum(nativeTrackedStates)
+    .safeParse(row.trackedDownloadState);
+  const added = normalizedDate(row.added);
+  const estimate = normalizedDate(row.estimatedCompletionTime);
+  const declaredEstimate =
+    state === "downloading" &&
+    row.trackedDownloadStatus !== "error" &&
+    coherent &&
+    (row.sizeleft ?? 0) > 0 &&
+    estimate !== null &&
+    Date.parse(estimate) > now.getTime()
+      ? estimate
+      : null;
+  const hasMessage =
+    (row.statusMessages?.length ?? 0) > 0 ||
+    (row.errorMessage?.trim().length ?? 0) > 0;
+  return {
+    nativeStatus: status.success ? status.data : null,
+    nativeTrackedState: tracked.success ? tracked.data : null,
+    attention: row.trackedDownloadStatus ?? null,
+    nativeMessageReported: hasMessage
+      ? true
+      : row.statusMessages !== undefined || row.errorMessage !== undefined
+        ? false
+        : null,
+    protocol: row.protocol ?? null,
+    reportedResolution: row.quality?.quality.resolution ?? null,
+    addedAt:
+      added !== null && Date.parse(added) <= now.getTime() ? added : null,
+    estimatedCompletionAt: declaredEstimate,
+    estimateProvenance: declaredEstimate === null ? "unknown" : "native",
+  };
+}
+
+function summarizeQueuePage(
+  rows: z.infer<typeof queueRow>[],
+): z.infer<typeof queuePageSummary> {
+  const counts = Object.fromEntries(
+    states.map((state) => [state, 0]),
+  ) as Record<QueueState, number>;
+  let sizeKnownEntries = 0,
+    remainingKnownEntries = 0;
+  let sizeBytes = 0n,
+    remainingBytes = 0n;
+  for (const row of rows) {
+    counts[row.state]++;
+    if (row.sizeBytes !== null && row.sizeBytes > 0) {
+      sizeKnownEntries++;
+      sizeBytes += BigInt(row.sizeBytes);
+    }
+    if (row.remainingBytes !== null) {
+      remainingKnownEntries++;
+      remainingBytes += BigInt(row.remainingBytes);
+    }
+  }
+  const max = BigInt(Number.MAX_SAFE_INTEGER);
+  return {
+    scope: "current-page-entries-not-deduplicated",
+    entries: rows.length,
+    states: counts,
+    sizeKnownEntries,
+    sizeBytes:
+      sizeKnownEntries > 0 && sizeBytes <= max ? Number(sizeBytes) : null,
+    remainingKnownEntries,
+    remainingBytes:
+      remainingKnownEntries > 0 && remainingBytes <= max
+        ? Number(remainingBytes)
+        : null,
+  };
 }
 
 /** Fresh native page, not a snapshot. No client names, paths, credentials,
@@ -129,13 +325,15 @@ export function projectPrivateQueue(
       size > 0 &&
       sizeleft !== undefined &&
       sizeleft <= size;
+    const state = normalize(status, trackedDownloadState);
     rows.push({
       queueId,
       label: title ?? null,
-      state: normalize(status, trackedDownloadState),
+      state,
       progress: coherent ? Math.floor(((size - sizeleft) / size) * 100) : null,
       sizeBytes: size ?? null,
       remainingBytes: coherent ? sizeleft : null,
+      telemetry: projectTelemetry(row.data, state, coherent, now),
     });
   }
   return {
@@ -150,6 +348,7 @@ export function projectPrivateQueue(
     beyondPageLimit: totalRecords > privateQueuePageSize * privateQueueMaxPage,
     observedAt: now.toISOString(),
     rows,
+    pageSummary: summarizeQueuePage(rows),
   };
 }
 

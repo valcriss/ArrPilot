@@ -158,3 +158,61 @@ test("history pagination rejects inconsistent and duplicate rows, and states its
     privateHistoryInput.safeParse({ source, downloadId: "untrusted" }).success,
   ).toBe(false);
 });
+
+test("history statistics cover only the current page of distinct events, not a transfer success rate", () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    id: i + 1,
+    eventType: i < 2 ? "downloadFolderImported" : "downloadFailed",
+    ...(i === 0
+      ? { date: "2026-01-02T12:00:00+01:00" }
+      : i === 1
+        ? { date: "2026-01-01T22:00:00Z" }
+        : {}),
+  }));
+  const value = projectPrivateHistory("Radarr", 2, page(rows, 2, 60));
+  expect(privateHistoryOutput.parse(value)).toMatchObject({
+    totalRecords: 60,
+    nextPage: 3,
+    pageSummary: {
+      scope: "current-page-events",
+      entries: 25,
+      events: { "import-recorded": 2, "failure-recorded": 23 },
+      datedEntries: 2,
+      earliestOccurredAt: "2026-01-01T22:00:00.000Z",
+      latestOccurredAt: "2026-01-02T11:00:00.000Z",
+    },
+  });
+  expect(projectPrivateHistory("Sonarr", 1, page([]))).toMatchObject({
+    pageSummary: {
+      entries: 0,
+      datedEntries: 0,
+      earliestOccurredAt: null,
+      latestOccurredAt: null,
+    },
+  });
+});
+
+test("the output contract rejects fabricated page event counts or date coverage", () => {
+  const result = projectPrivateHistory(
+    "Sonarr",
+    1,
+    page([{ id: 1, eventType: "grabbed", date: "2026-01-02T00:00:00Z" }]),
+  );
+  if (result.state !== "observed" || !result.pageSummary)
+    throw Error("fixture");
+  expect(
+    privateHistoryOutput.safeParse({
+      ...result,
+      pageSummary: { ...result.pageSummary, datedEntries: 0 },
+    }).success,
+  ).toBe(false);
+  expect(
+    privateHistoryOutput.safeParse({
+      ...result,
+      pageSummary: {
+        ...result.pageSummary,
+        events: { ...result.pageSummary.events, "grab-recorded": 0 },
+      },
+    }).success,
+  ).toBe(false);
+});
