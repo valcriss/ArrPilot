@@ -439,6 +439,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
         expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
         pageRequests.push(input);
         if (pageUnavailable) return route.fulfill({ status: 404 });
+        if (input.releaseWindow)
+          return route.fulfill({
+            json: {
+              state: "observed",
+              kind: "radarr",
+              page: 1,
+              totalMatches: 0,
+              nextPage: null,
+              rows: [],
+              releaseCoverage: { considered: 3, outside: 2, missing: 1 },
+            },
+          });
+
         return route.fulfill({
           json: {
             state: "observed",
@@ -543,6 +556,39 @@ test("the private setup saves disabled drafts after two factors and never reveal
       monitoring: "unmonitored",
       fileState: "unknown",
     });
+    pageUnavailable = false;
+    const searchRadarr = radarrPage.getByRole("button", {
+      name: "Rechercher",
+      exact: true,
+    });
+    const dateStart = radarrPage.getByLabel("Début de période");
+    const dateEnd = radarrPage.getByLabel("Fin de période");
+    await dateStart.fill("2026-12-31");
+    await dateEnd.fill("2026-12-30");
+    await searchRadarr.click();
+    await expect(
+      radarrPage.getByText(
+        "Choisis une période chronologique de 1 à 366 jours.",
+      ),
+    ).toBeVisible();
+    expect(pageRequests).toHaveLength(4);
+    await dateEnd.fill("2027-01-01");
+    await radarrPage.getByLabel("Type de sortie").selectOption("digitalOn");
+    await searchRadarr.click();
+    const coverage = radarrPage.getByText(
+      "Pour cette période : 0 dans la période · 2 hors période · 1 sans date de sortie connue",
+    );
+    await expect(coverage).toBeVisible();
+    expect(pageRequests.at(-1)).toMatchObject({
+      page: 1,
+      releaseWindow: {
+        from: "2026-12-31",
+        to: "2027-01-01",
+        kind: "digitalOn",
+      },
+    });
+    await dateEnd.fill("2027-01-02");
+    await expect(coverage).toHaveCount(0);
     await radarrPage
       .getByText("Parcourir le catalogue Radarr", { exact: true })
       .click();

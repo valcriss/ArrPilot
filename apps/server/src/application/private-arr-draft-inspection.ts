@@ -720,7 +720,12 @@ export function createPrivateArrDraftInspection(
         if (catalogue.state !== "movies-streamed") return null;
         return projectPrivateCataloguePage(
           { kind: "radarr", library: { movies: catalogue.movies } },
-          { ...query.data, includeFileCounts: true },
+          {
+            ...query.data,
+            includeFileCounts: true,
+            includeReleaseDates: true,
+            includeReleaseCoverage: true,
+          },
         );
       },
     );

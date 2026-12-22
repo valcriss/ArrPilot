@@ -59,6 +59,7 @@ export const privateWebRadarrPageInput = privateCataloguePageInput
     year: true,
     monitoring: true,
     fileState: true,
+    releaseWindow: true,
   })
   .extend({
     page: z

@@ -261,6 +261,9 @@ export async function rehearseNativeWebCatalogue(
     await section
       .getByRole("combobox", { name: "État du fichier" })
       .selectOption("reported");
+    await section.getByLabel("Début de période").fill("2024-01-02");
+    await section.getByLabel("Fin de période").fill("2024-01-02");
+    await section.getByLabel("Type de sortie").selectOption("digitalOn");
     await expect(target).toBeDisabled();
     await expect(rows).toHaveCount(0);
     await search.click();
@@ -275,6 +278,12 @@ export async function rehearseNativeWebCatalogue(
     );
     await expect(fileSummary).toBeVisible();
     await expect(target).toBeDisabled();
+    await expect(rows.first().locator("time")).toHaveText("2024-01-02");
+    const releaseSummary = section.getByText(
+      "Pour cette période : 1 dans la période · 0 hors période · 0 sans date de sortie connue",
+      { exact: true },
+    );
+    await expect(releaseSummary).toBeVisible();
     const rendered = await page.content();
     assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));
 
@@ -288,6 +297,7 @@ export async function rehearseNativeWebCatalogue(
       ).toBeVisible();
       await expect(rows).toHaveCount(0);
       await expect(fileSummary).toHaveCount(0);
+      await expect(releaseSummary).toHaveCount(0);
       await expect(target).toBeDisabled();
       await expect(
         series.getByText("Titres 1 à 20 sur 100 · Page 1 sur 5."),
