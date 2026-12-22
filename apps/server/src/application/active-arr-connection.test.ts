@@ -15,6 +15,7 @@ const approval = parsePrivateArrApproval({
   sources: [{ draftId, baseUrl, address, keySha256: "ab".repeat(32) }],
 });
 type Options = Parameters<typeof createActiveArrConnections>[0];
+type Channel = Awaited<ReturnType<NonNullable<Options["connect"]>>>;
 function fixture() {
   const store = {
     readPrivateArrDraftBinding: vi.fn(async () => ({
@@ -46,7 +47,7 @@ function fixture() {
       },
     }),
     close: () => undefined,
-    async exchange(request) {
+    async exchange(request: Parameters<Channel["exchange"]>[0]) {
       expect(request.method).toBe("GET");
       const content = request.path.endsWith("/status")
         ? { appName: "Sonarr", version }
