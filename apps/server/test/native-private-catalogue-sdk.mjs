@@ -99,6 +99,7 @@ export async function rehearseNativeCatalogueSdk(
         readQueue: catalogue.readPage.readQueue,
         readHistory: catalogue.readPage.readHistory,
         readMediaEvidence: catalogue.readPage.readMediaEvidence,
+        readReleases: catalogue.readPage.readReleases,
         readQueuePair: catalogue.readPage.readQueuePair,
       });
     });
@@ -279,6 +280,23 @@ export async function rehearseNativeCatalogueSdk(
       links: [],
     });
 
+    const releaseCall = (extra = {}) =>
+      client.callTool({
+        name: "search_local_arr_release_page",
+        arguments: { source, target: fixture.releaseTarget, ...extra },
+      });
+    const releases = (await releaseCall()).structuredContent;
+    assert.equal(releases?.status, "empty");
+    assert.equal(releases.feedHealth, "unverified");
+    assert.deepEqual(releases.target, fixture.releaseTarget);
+    assert.deepEqual(releases.rows, []);
+    const cached = (
+      await releaseCall({ sessionId: releases.sessionId, filter: "all" })
+    ).structuredContent;
+    assert.equal(cached?.status, "empty");
+    assert.equal(cached.sessionId, releases.sessionId);
+    assert.equal(cached.observedAt, releases.observedAt);
+
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),
       true,
@@ -288,6 +306,10 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal((await pairCall()).isError, true);
     assert.equal((await historyCall()).isError, true);
     assert.equal((await evidenceCall()).isError, true);
+    assert.equal(
+      (await releaseCall({ sessionId: releases.sessionId })).isError,
+      true,
+    );
     return {
       sdkRadarr: "verified",
       total: page.totalMatches,

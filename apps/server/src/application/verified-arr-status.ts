@@ -1,4 +1,16 @@
 import {
+  maxPrivateReleaseBytes,
+  privateReleaseSearchTimeoutMs,
+  projectPrivateReleaseObservation,
+  resolvePrivateReleaseTarget,
+} from "./private-arr-release-search.js";
+import {
+  isolatedReleaseLookup,
+  isolatedReleaseTarget,
+  type IsolatedReleaseLookup,
+  type IsolatedReleaseTarget,
+} from "./isolated-arr-release-projection.js";
+import {
   privateMediaNativeId,
   projectPrivateMediaEvidence,
 } from "./private-arr-media-evidence.js";
@@ -161,7 +173,9 @@ type ArrReadPath =
   | QueueReadPath
   | HistoryReadPath
   | `/api/v3/movie/${number}`
-  | `/api/v3/series/${number}`;
+  | `/api/v3/series/${number}`
+  | `/api/v3/release?episodeId=${number}`
+  | `/api/v3/release?movieId=${number}`;
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
@@ -174,7 +188,15 @@ function createVerifiedRead<T>(
     signal: AbortSignal,
   ) => Promise<T>,
 ) {
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000)
+  const releaseSearch =
+    /^\/api\/v3\/release\?(?:movieId|episodeId)=[1-9][0-9]{0,9}$/u.test(
+      endpoint,
+    );
+  if (
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > (releaseSearch ? privateReleaseSearchTimeoutMs : 30_000)
+  )
     throw new Error("Invalid Arr status deadline");
   return async (
     { kind, instanceId, storedBaseUrl, addresses }: Input,
@@ -188,6 +210,7 @@ function createVerifiedRead<T>(
     let key: Buffer | null = null;
     try {
       signal.throwIfAborted();
+      if (releaseSearch && !permission) return { state: "read-denied" };
       if (
         streamMovies &&
         (!permission || kind !== "Radarr" || endpoint !== "/api/v3/movie")
@@ -416,6 +439,72 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
     return result.state === "observed"
       ? result
       : ({ state: "unavailable" } as const);
+  };
+}
+
+/** Resolve exact catalogue coordinates with a normal bounded GET. */
+export function createVerifiedPrivateReleaseTargetReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    target: IsolatedReleaseLookup,
+  ) => {
+    if (
+      !permit ||
+      !isolatedReleaseLookup.safeParse(target).success ||
+      (input.kind === "Radarr") !== (target.kind === "film")
+    )
+      return null;
+    const path: ArrReadPath =
+      target.kind === "film"
+        ? `/api/v3/movie/${target.movieId}`
+        : `/api/v3/episode?seriesId=${target.seriesId}`;
+    const result = await createVerifiedRead(
+      options,
+      path,
+      (kind, body) => ({
+        state: "release-target" as const,
+        target: resolvePrivateReleaseTarget(
+          kind,
+          target,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      }),
+      maxPrivateReleaseBytes,
+    )(input, permit);
+    return result.state === "release-target" ? result.target : null;
+  };
+}
+/** Only the explicit interactive Arr GET has the longer search budget. */
+export function createVerifiedPrivateReleaseReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    target: IsolatedReleaseTarget,
+  ) => {
+    if (
+      !permit ||
+      !isolatedReleaseTarget.safeParse(target).success ||
+      (input.kind === "Radarr") !== (target.kind === "film")
+    )
+      return null;
+    const path: ArrReadPath =
+      target.kind === "film"
+        ? `/api/v3/release?movieId=${target.movieId}`
+        : `/api/v3/release?episodeId=${target.episodeId}`;
+    const result = await createVerifiedRead(
+      { ...options, timeoutMs: privateReleaseSearchTimeoutMs },
+      path,
+      (_kind, body) => ({
+        state: "release-observed" as const,
+        observation: projectPrivateReleaseObservation(
+          target,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      }),
+      maxPrivateReleaseBytes,
+    )(input, permit);
+    return result.state === "release-observed" ? result.observation : null;
   };
 }
 

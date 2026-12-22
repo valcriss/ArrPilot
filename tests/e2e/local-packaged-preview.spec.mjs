@@ -4264,3 +4264,163 @@ test("private queue comparison is explicit, baseline scoped and malformed eviden
     }
   }
 });
+
+test("private interactive release search is explicit and pages reuse the scoped observation", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByLabel("Nom", { exact: true })
+      .fill("Radarr recherche de recette");
+    await page.getByLabel("Type", { exact: true }).selectOption("radarr");
+    await page
+      .getByLabel("Adresse de base (facultative)")
+      .fill("https://film.example.invalid/");
+    await page
+      .getByLabel("Clé API (facultative)")
+      .fill("fictitious-radarr-release-key");
+    await page
+      .getByRole("button", { name: "Enregistrer le brouillon" })
+      .click();
+    const sourceRow = page
+      .locator("#draft-rows > li")
+      .filter({ hasText: "Radarr recherche de recette" });
+    await expect(sourceRow).toBeVisible();
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), privateReadAvailable: true },
+      });
+    });
+
+    const sessionId = "9a242fea-2770-4b79-9caf-503971b45ce0";
+    let searches = 0,
+      cached = 0;
+    await page.route(
+      "**/instance-drafts/private-release-search",
+      async (route) => {
+        const input = route.request().postDataJSON();
+        expect(input.target).toEqual({ kind: "film", movieId: 8 });
+        expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+        if (input.sessionId === undefined) {
+          searches++;
+          expect(input.filter).toBe("compatible");
+        } else {
+          cached++;
+          expect(input.sessionId).toBe(sessionId);
+        }
+        const row = (rank, decision, title) => ({
+          rank,
+          scope: "film",
+          decision,
+          title,
+          indexer: "Fixture",
+          protocol: "torrent",
+          ageDays: 2,
+          qualityName: "HDTV",
+          reportedResolution: 1080,
+          customFormatNames: ["Example"],
+          qualityId: 5,
+          sizeBytes: 1024,
+          customFormatScore: 4,
+          rejectionCount: decision === "approved" ? 0 : 1,
+          mappedEpisodeNumbers: null,
+          fullSeason: null,
+        });
+        const visible =
+          input.filter === "compatible"
+            ? [row(1, "approved", "Compatible fixture")]
+            : [
+                row(1, "approved", "Compatible fixture"),
+                row(2, "rejected", "Rejected fixture"),
+              ];
+        return route.fulfill({
+          json: {
+            status: "observed",
+            source: input.source,
+            target: {
+              kind: "film",
+              movieId: cached === 2 ? 9 : 8,
+              tmdbId: 401,
+            },
+            sessionId,
+            observedAt: "2026-01-01T00:00:00Z",
+            feedHealth: "unverified",
+            filter: input.filter,
+            page: 1,
+            pageSize: 10,
+            nextPage: null,
+            total: visible.length,
+            compatible: 1,
+            rejected: 1,
+            packs: 0,
+            observedRows: 2,
+            omitted: 0,
+            truncated: false,
+            nativeRows: 2,
+            rows: visible,
+          },
+        });
+      },
+    );
+    await page.reload();
+    const panel = sourceRow.locator("details").filter({
+      has: page.getByText("Recherche interactive de releases", {
+        exact: true,
+      }),
+    });
+    await panel
+      .getByText("Recherche interactive de releases", { exact: true })
+      .click();
+    const button = panel.getByRole("button", {
+      name: "Rechercher les releases",
+    });
+    await expect(button).toBeDisabled();
+    await panel.getByLabel("Identifiant natif du film").fill("8");
+    expect(searches).toBe(0);
+    await button.click();
+    await expect(
+      panel.getByText("Compatible fixture", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      panel.getByText("Rejected fixture", { exact: false }),
+    ).toHaveCount(0);
+    expect(searches).toBe(1);
+    await panel.getByLabel("Résultats affichés").selectOption("all");
+    await expect(
+      panel.getByText("Rejected fixture", { exact: false }),
+    ).toBeVisible();
+    expect(cached).toBe(1);
+    await panel.getByLabel("Résultats affichés").selectOption("compatible");
+    await expect(panel.getByRole("status")).toContainText(
+      "Observation indisponible",
+    );
+    await expect(panel.getByRole("listitem")).toHaveCount(0);
+    expect(searches).toBe(1);
+    expect(cached).toBe(2);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

@@ -412,3 +412,37 @@ comparison unavailable/insufficient. Two samples at least 2 h apart with no
 net change indicate possible stagnation, not continuous inactivity. Native
 ETA remains separate. No conclusion is inferred from disappeared rows. No
 background polling, automatic alerts, client access or writes are added.
+
+### Private interactive release observation (Sonarr / Radarr)
+
+On an explicitly approved local source, Web and the private OAuth MCP tool
+`search_local_arr_release_page` accept an exact native film ID (optionally
+pinned to its TMDb ID), or series ID, season and episode (optionally pinned to
+the native episode ID). A fresh search resolves those coordinates before the
+native GET `/api/v3/release?movieId=…` or `?episodeId=…`. Clicking Search or
+calling the tool without a session ID is an explicit interactive operation:
+Arr may query its configured indexers. No direct indexer or download-client
+request, grab, command, addition or monitoring change is made by ArrPilot.
+
+The first 120 rows of the bounded (1 MiB) response retain native order;
+omitted/malformed/foreign rows and truncation are reported. The default
+compatible filter excludes rejected, temporary, unverified and wider-pack
+rows. All, rejected and pack views are explicit. Only mapped identity,
+allowlisted display metadata, native decision, quality, size, score and
+rejection count are projected; URLs, GUIDs and raw rejection reasons are not
+returned. An empty native result does not establish indexer health. A new search
+has an overall 90-second deadline, with at most two concurrent searches per
+account and three per source. Ordinary read timeouts remain unchanged.
+Pages/filters reuse the redacted observation for up to 15 minutes within the
+same verified actor, source, binding revision and Web session or OAuth grant;
+shorter authentication lifetime takes precedence. Expiry or revocation fails
+closed. The observation is runtime-local and is not a download-selection
+capability.
+
+Native API references: [Sonarr v4.0.20.3014 ReleaseController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Indexers/ReleaseController.cs)
+and [ReleaseResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Indexers/ReleaseResource.cs);
+[Radarr v7.0.3.10918 ReleaseController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseController.cs)
+and [ReleaseResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseResource.cs).
+The isolated empty-search rehearsal has no configured indexers. It cannot
+establish real indexer availability, positive native results or download
+permission.

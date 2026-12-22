@@ -1,3 +1,9 @@
+import {
+  privateReleaseSearchInput,
+  privateReleasePageOutput,
+  matchesPrivateReleasePage,
+  privateReleaseSearchTimeoutMs,
+} from "../application/private-arr-release-search.js";
 import { maxQueueObservationRefLength } from "../application/private-arr-queue-comparison.js";
 import {
   privateMediaEvidenceInput,
@@ -335,6 +341,7 @@ import {
   privateWebQueuePath,
   privateWebHistoryPath,
   privateWebMediaEvidencePath,
+  privateWebReleaseSearchPath,
   privateWebQueuePairPath,
   privateArrDraftEpisodesPath,
   privateArrDraftMixedAgendaPath,
@@ -371,7 +378,8 @@ type LocalPrivateDraftInspection = ((
     | "inspectSonarrCalendar"
     | "inspectSonarrEpisodes"
     | "reviewObservations"
-  >;
+  > &
+  Partial<Pick<PrivateDraftInspection, "inspectReleases">>;
 
 const start = "/api/v1/demo/login/password";
 const confirm = "/api/v1/demo/login/totp";
@@ -2811,6 +2819,70 @@ export function createLocalWebLoginRoutes(
             : reply(response, 404);
         } finally {
           activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
+        drafts !== undefined &&
+        inspectPrivateDraft?.inspectReleases &&
+        request.url === privateWebReleaseSearchPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          1024,
+          privateReleaseSearchInput,
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        const stop = new AbortController(),
+          abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            (await resolveSession(token))?.userId === session.userId &&
+            (await drafts.list(session.userId)) !== null;
+          const signal = AbortSignal.any([
+            stop.signal,
+            AbortSignal.timeout(
+              input.value.sessionId === undefined
+                ? privateReleaseSearchTimeoutMs
+                : 6000,
+            ),
+          ]);
+          const result = await inspectPrivateDraft.inspectReleases(
+            session.userId,
+            input.value,
+            { signal, stillSignedIn, selectionScope: csrf },
+          );
+          if (response.destroyed || stop.signal.aborted) return;
+          if (!(await stillSignedIn())) return reply(response, 403);
+          if (response.destroyed || stop.signal.aborted) return;
+          const output = privateReleasePageOutput.safeParse(result);
+          if (
+            output.success &&
+            !signal.aborted &&
+            matchesPrivateReleasePage(output.data, input.value)
+          )
+            return reply(response, 200, undefined, output.data);
+          return reply(response, 404);
+        } finally {
           response.off("close", abort);
         }
       }

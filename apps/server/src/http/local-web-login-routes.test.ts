@@ -1332,6 +1332,27 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     transferCorrelation: "not-established" as const,
     diskEvidence: "not-checked" as const,
   }));
+  const releaseSearch = vi.fn(async () => ({
+    status: "empty" as const,
+    source: draftId,
+    target: { kind: "film" as const, movieId: 8, tmdbId: 401 },
+    sessionId: "9a242fea-2770-4b79-9caf-503971b45ce0",
+    observedAt: "2026-01-01T00:00:00Z",
+    feedHealth: "unverified" as const,
+    filter: "compatible" as const,
+    page: 1,
+    pageSize: 10,
+    nextPage: null,
+    total: 0,
+    compatible: 0,
+    rejected: 0,
+    packs: 0,
+    observedRows: 0,
+    omitted: 0,
+    truncated: false,
+    nativeRows: 0,
+    rows: [],
+  }));
   let exportAvailable = true;
   let revokeOnExport = false;
   const exportAgenda = vi.fn(async () => {
@@ -1378,6 +1399,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         inspectQueue: queuePage,
         inspectHistory: historyPage,
         inspectMediaEvidence: evidence,
+        inspectReleases: releaseSearch,
         inspectQueuePair: queuePair,
         checkApproval: approvalCheck,
         reviewObservations: review,
@@ -1404,6 +1426,53 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     ).json();
     expect(data.privateReadAvailable).toBe(true);
     const authorized = { cookie, "x-arrpilot-csrf": data.csrf };
+    const sendRelease = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-release-search", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    const releaseInput = {
+      source: draftId,
+      target: { kind: "film", movieId: 8 },
+    };
+    expect((await sendRelease(releaseInput, {})).status).toBe(401);
+    expect((await sendRelease(releaseInput, { cookie })).status).toBe(403);
+    expect(
+      (
+        await sendRelease(
+          { ...releaseInput, url: "https://example.invalid" },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
+    stillAdmin = false;
+    expect((await sendRelease(releaseInput, authorized)).status).toBe(403);
+    expect(releaseSearch).not.toHaveBeenCalled();
+    stillAdmin = true;
+    const searchResponse = await sendRelease(releaseInput, authorized);
+    expect(searchResponse.status).toBe(200);
+    expect(searchResponse.headers.get("cache-control")).toBe("no-store");
+    expect(await searchResponse.json()).toMatchObject({
+      status: "empty",
+      feedHealth: "unverified",
+    });
+    expect(releaseSearch).toHaveBeenLastCalledWith(
+      "admin",
+      { ...releaseInput, filter: "compatible", page: 1, pageSize: 10 },
+      expect.objectContaining({
+        selectionScope: data.csrf,
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(
+      (
+        await sendRelease(
+          { ...releaseInput, target: { kind: "film", movieId: 9 } },
+          authorized,
+        )
+      ).status,
+    ).toBe(404);
     const sendMoviePage = (body: unknown, headers: Record<string, string>) =>
       fetch(origin + drafts + "/private-radarr-page", {
         method: "POST",
