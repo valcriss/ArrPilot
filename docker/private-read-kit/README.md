@@ -439,7 +439,11 @@ Pour les lire ensemble, sélectionne de deux à quatre brouillons, chacun avec
 son approbation. **Vérifier les approbations sélectionnées** indique
 combien correspondent, avec le détail sur chaque brouillon. Cette vérification
 ne contacte ni Sonarr ni Radarr ; elle ne garantit pas la disponibilité
-de leur catalogue. Clique ensuite sur **Lire les sources sélectionnées**.
+de leur catalogue. Chaque approbation vérifiée propose un raccourci vers le
+bouton de lecture Sonarr ou le formulaire paginé Radarr, sans lancer de
+requête. La lecture ou la recherche suivante vérifie de nouveau l’accès.
+Pour une vue commune de catalogues qui tiennent dans la limite ci-dessus,
+clique sur **Lire les sources sélectionnées**.
 La sélection seule ne lance rien ; deux lectures au plus sont faites en
 parallèle. La vue regroupe les copies dont l’identité TVDB (série) ou TMDB
 (film) est confirmée, garde leur provenance et leurs états, et ne fusionne
