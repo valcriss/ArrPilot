@@ -290,11 +290,9 @@ export async function rehearseNativeWebCatalogue(
     );
     await expect(releaseSummary).toBeVisible();
     for (const sourceRow of [seriesRow, row]) {
-      const queue = sourceRow
-        .locator("details")
-        .filter({
-          has: page.getByText("File de téléchargement", { exact: true }),
-        });
+      const queue = sourceRow.locator("details").filter({
+        has: page.getByText("File de téléchargement", { exact: true }),
+      });
       await queue.getByText("File de téléchargement", { exact: true }).click();
       await queue.getByRole("button", { name: "Lire la file" }).click();
       await expect(
