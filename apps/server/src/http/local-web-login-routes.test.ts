@@ -1267,6 +1267,16 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
     observedAt: 1797339815012,
   }));
   let revokeOnMoviePage = false;
+  const queuePage = vi.fn(async () => ({
+    state: "observed" as const,
+    kind: "sonarr" as const,
+    page: 1,
+    totalRecords: 0,
+    nextPage: null,
+    beyondPageLimit: false,
+    observedAt: "2026-01-01T12:00:00.000Z",
+    rows: [],
+  }));
   const moviePage = vi.fn(async () => {
     if (revokeOnMoviePage) stillActive = false;
     return {
@@ -1328,6 +1338,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       previewPrivateDestination: destination,
       inspectPrivateDraft: Object.assign(inspect, {
         inspectRadarrPage: moviePage,
+        inspectQueue: queuePage,
         checkApproval: approvalCheck,
         reviewObservations: review,
         inspectSonarrEpisodes: episodes,
@@ -1418,6 +1429,26 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       movieInput,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+    const sendQueue = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-queue", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    const queueInput = { source: draftId, page: 1 };
+    expect((await sendQueue(queueInput, { cookie })).status).toBe(403);
+    expect(
+      (await sendQueue({ ...queueInput, page: 101 }, authorized)).status,
+    ).toBe(400);
+    expect(queuePage).not.toHaveBeenCalled();
+    const queueResponse = await sendQueue(queueInput, authorized);
+    expect(queueResponse.status).toBe(200);
+    expect(queueResponse.headers.get("cache-control")).toBe("no-store");
+    expect(await queueResponse.json()).toMatchObject({
+      state: "observed",
+      kind: "sonarr",
+      totalRecords: 0,
+    });
     revokeOnMoviePage = true;
     const removed = await sendMoviePage(movieInput, authorized);
     expect(removed.status).toBe(403);

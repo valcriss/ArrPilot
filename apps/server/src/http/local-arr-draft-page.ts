@@ -17,6 +17,7 @@ import {
   privateCatalogueIdentityPrefix,
 } from "../application/private-catalogue-identity.js";
 
+export const privateWebQueuePath = "/api/v1/demo/instance-drafts/private-queue";
 export const privateWebRadarrPagePath =
   "/api/v1/demo/instance-drafts/private-radarr-page";
 export const privateArrDraftReadPath =
@@ -4394,6 +4395,130 @@ function makePrivateRadarrPagePanel(row, item, group) {
   reset();
   return { panel, reset, show: () => { panel.open = true; search.focus(); } };
 }
+function makePrivateQueuePanel(row, item, group) {
+  const panel = document.createElement("details");
+  const french = fixtureLocale() === "fr";
+  const label = (fr, en) => french ? fr : en;
+  const summary = document.createElement("summary");
+  summary.textContent = label("File de téléchargement", "Download queue");
+  const hint = document.createElement("p");
+  hint.textContent = label("État signalé par cette source, sans accès au client de téléchargement. Une disparition de la file ne prouve pas une importation.",
+    "Reported by this source, without access to the download client. Queue disappearance does not prove import.");
+  const search = document.createElement("button");
+  search.type = "button";
+  search.textContent = label("Lire la file", "Read queue");
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const list = document.createElement("ul");
+  const previous = document.createElement("button");
+  previous.type = "button";
+  previous.textContent = label("Page précédente", "Previous page");
+  const next = document.createElement("button");
+  next.type = "button";
+  next.textContent = label("Page suivante", "Next page");
+  const states = {
+    queued: label("En attente", "Queued"), downloading: label("Téléchargement signalé", "Downloading reported"),
+    paused: label("En pause signalée", "Paused reported"),
+    "import-pending": label("Importation en attente", "Import pending"),
+    importing: label("Importation signalée", "Importing reported"),
+    "import-reported": label("Importation signalée terminée", "Import reported complete"),
+    "transfer-reported-complete": label("Transfert signalé terminé", "Transfer reported complete"),
+    failure: label("Échec signalé", "Failure reported"), unknown: label("État inconnu", "Unknown state"),
+  };
+  let active, expiration, page = 1, nextPage = null;
+  function reset() {
+    active?.abort();
+    active = undefined;
+    clearTimeout(expiration);
+    list.replaceChildren();
+    status.textContent = "";
+    previous.disabled = next.disabled = true;
+    search.disabled = group?.blocked() ?? false;
+    page = 1;
+    nextPage = null;
+  }
+  async function load(requestedPage) {
+    if (!csrf || !row.isConnected || group?.blocked() || !panel.open) return;
+    reset();
+    const controller = new AbortController();
+    active = controller;
+    search.disabled = true;
+    status.textContent = label("Lecture en cours…", "Reading…");
+    const current = () => active === controller && row.isConnected &&
+      panel.open && !group?.blocked() && !controller.signal.aborted;
+    const unavailable = () => {
+      if (current()) status.textContent = label("File indisponible.", "Queue unavailable.");
+    };
+    try {
+      const response = await fetch("${privateWebQueuePath}", {
+        method: "POST", cache: "no-store", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
+        body: JSON.stringify({source: item.id, page: requestedPage}),
+      });
+      if (!current()) return;
+      if (response.status === 401 || response.status === 403) {
+        group?.sessionUnavailable();
+        reset();
+        status.textContent = label("Accès à vérifier de nouveau.", "Check access again.");
+        return;
+      }
+      if (!response.ok) return unavailable();
+      const data = await response.json();
+      if (!current()) return;
+      if (data.state !== "observed" || data.kind !== item.kind || data.page !== requestedPage ||
+          !Number.isSafeInteger(data.totalRecords) || data.totalRecords < 0 ||
+          !Array.isArray(data.rows) || data.rows.length > 25 ||
+          (data.nextPage !== null && data.nextPage !== requestedPage + 1)) return unavailable();
+      page = data.page;
+      nextPage = data.nextPage;
+      status.textContent = data.totalRecords === 0
+        ? label("Aucun transfert signalé.", "No transfers reported.")
+        : label("Page ", "Page ") + page + " · " + data.totalRecords + label(" entrées signalées", " reported entries");
+      const observed = new Date(data.observedAt);
+      if (Number.isFinite(observed.getTime())) {
+        const time = document.createElement("time");
+        time.dateTime = observed.toISOString();
+        time.textContent = new Intl.DateTimeFormat(french ? "fr-FR" : "en", {
+          dateStyle: "short", timeStyle: "medium", timeZone: "UTC",
+        }).format(observed) + " UTC";
+        status.append(" · ", time);
+      }
+      if (data.beyondPageLimit) status.append(" · " + label("Au-delà de 100 pages : lecture limitée.", "Beyond 100 pages: bounded read."));
+      for (const entry of data.rows) {
+        const li = document.createElement("li");
+        const title = document.createElement("span");
+        title.textContent = typeof entry.label === "string" ? entry.label : label("Libellé inconnu", "Unknown label");
+        const progress = Number.isSafeInteger(entry.progress) && entry.progress >= 0 && entry.progress <= 100
+          ? entry.progress + "%" : label("Progression inconnue", "Unknown progress");
+        const state = Object.hasOwn(states, entry.state) ? states[entry.state] : states.unknown;
+        li.append(title, " · ", state, " · ", progress);
+        if (Number.isSafeInteger(entry.sizeBytes) && entry.sizeBytes > 0) {
+          const number = new Intl.NumberFormat(french ? "fr-FR" : "en", { maximumFractionDigits: 2 });
+          const units = (n) => n >= 1024 ** 3 ? number.format(n / 1024 ** 3) + label(" Gio", " GiB")
+            : n >= 1024 ** 2 ? number.format(n / 1024 ** 2) + label(" Mio", " MiB")
+            : number.format(n) + label(" octets", " bytes");
+          li.append(" · " + label("Taille déclarée : ", "Reported size: ") + units(entry.sizeBytes));
+          if (Number.isSafeInteger(entry.remainingBytes) && entry.remainingBytes >= 0 &&
+              entry.remainingBytes <= entry.sizeBytes)
+            li.append(" · " + label("Restant : ", "Remaining: ") + units(entry.remainingBytes));
+        }
+        list.append(li);
+      }
+      previous.disabled = page <= 1;
+      next.disabled = nextPage === null;
+      expiration = setTimeout(reset, 60_000);
+    } catch { unavailable(); }
+    finally { if (active === controller) { active = undefined; search.disabled = false; } }
+  }
+  search.addEventListener("click", () => void load(1));
+  previous.addEventListener("click", () => { if (page > 1) void load(page - 1); });
+  next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
+  panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
+  panel.append(summary, hint, search, status, list, previous, " ", next);
+  reset();
+  return { panel, reset };
+}
+
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -4487,6 +4612,7 @@ function attachPrivateRead(row, item, group) {
       if (result?.state === "not-approved" || result?.state === "draft-changed") {
         group?.invalidate();
         radarrPage?.reset();
+        queuePanel.reset();
         catalogue.clear();
         output.textContent = "";
         approvalStatus.textContent = privateReadMessage(result);
@@ -4518,6 +4644,7 @@ function attachPrivateRead(row, item, group) {
     display(result);
   });
   const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group) : null;
+  const queuePanel = makePrivateQueuePanel(row, item, group);
   group?.add(row, item, { read, verifyApproval, focusFirstRead: () => {
     if (!row.isConnected || group.blocked() || group.running()) return;
     if (radarrPage) radarrPage.show();
@@ -4526,11 +4653,12 @@ function attachPrivateRead(row, item, group) {
     radarrPage?.reset();
     prepare(expired);
   }, display: (result) => {
-    if (result.state === "session-unavailable") radarrPage?.reset();
+    if (result.state === "session-unavailable") { radarrPage?.reset(); queuePanel.reset(); }
     display(result);
   }, sync, busy: () => busy });
   row.append(check, " ", button, approvalStatus, output, catalogue.panel, makePrivateDestinationPanel(item, group));
   if (radarrPage) row.append(radarrPage.panel);
+  row.append(queuePanel.panel);
 }
 function makePrivateMixedAgenda(items) {
   const locale = fixtureLocale();

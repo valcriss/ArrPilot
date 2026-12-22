@@ -1,3 +1,4 @@
+import { privateQueueInput, privateQueueOutput } from "./private-arr-queue.js";
 import {
   privateWorkCatalogueRequest,
   projectObservedWorkCatalogue,
@@ -588,6 +589,35 @@ export function createLocalMcpApprovedCataloguePage(
   }
   const previewDestination =
     createApprovedPrivateArrDestinationPreview(options);
+  async function readQueue(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateQueueInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const result = await inspect.inspectQueue(
+            actor,
+            query.data,
+            permission,
+          );
+          const output = privateQueueOutput.safeParse(result);
+          return output.success ? output.data : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -622,6 +652,7 @@ export function createLocalMcpApprovedCataloguePage(
     readMixedCatalogue,
     readWorkCatalogue,
     readDestination,
+    readQueue,
   });
 }
 

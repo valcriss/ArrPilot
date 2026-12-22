@@ -96,6 +96,7 @@ export async function rehearseNativeCatalogueSdk(
           },
         },
         readPage: catalogue.readPage,
+        readQueue: catalogue.readPage.readQueue,
       });
     });
     await client.connect(
@@ -141,11 +142,22 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(filtered.nextPage, null);
     assert.equal(filtered.rows[0].files, "reported");
     assert.equal(filtered.rows[0].reportedResolution, 2160);
+    const queueCall = () =>
+      client.callTool({
+        name: "read_local_arr_download_queue",
+        arguments: { source },
+      });
+    const queue = (await queueCall()).structuredContent;
+    assert.equal(queue?.kind, "radarr");
+    assert.equal(queue.state, "observed");
+    assert.equal(queue.totalRecords, 0);
+    assert.deepEqual(queue.rows, []);
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),
       true,
     );
     await checkDenied();
+    assert.equal((await queueCall()).isError, true);
     return {
       sdkRadarr: "verified",
       total: page.totalMatches,

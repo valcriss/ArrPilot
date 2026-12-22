@@ -289,6 +289,22 @@ export async function rehearseNativeWebCatalogue(
       { exact: true },
     );
     await expect(releaseSummary).toBeVisible();
+    for (const sourceRow of [seriesRow, row]) {
+      const queue = sourceRow.locator("details").filter({
+        has: page.getByText("File de téléchargement", { exact: true }),
+      });
+      await queue.getByText("File de téléchargement", { exact: true }).click();
+      await queue.getByRole("button", { name: "Lire la file" }).click();
+      const queueStatus = queue.getByRole("status");
+      await expect(queueStatus).toHaveText(
+        /^Aucun transfert signalé\. · .+ UTC$/,
+      );
+      await expect(queueStatus.locator("time")).toHaveAttribute(
+        "datetime",
+        /^\d{4}-\d{2}-\d{2}T.+Z$/,
+      );
+      await expect(queue.getByRole("listitem")).toHaveCount(0);
+    }
     const rendered = await page.content();
     assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));
 

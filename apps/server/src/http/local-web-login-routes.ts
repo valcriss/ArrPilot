@@ -1,4 +1,8 @@
 import {
+  privateQueueInput,
+  privateQueueOutput,
+} from "../application/private-arr-queue.js";
+import {
   privateMixedAgendaOutput,
   privateMixedAgendaRequest,
 } from "../application/private-mixed-agenda.js";
@@ -314,6 +318,7 @@ import {
   privateSourceSetupPage,
   privateArrDraftReadPath,
   privateWebRadarrPagePath,
+  privateWebQueuePath,
   privateArrDraftEpisodesPath,
   privateArrDraftMixedAgendaPath,
   privateArrDraftMixedAgendaExportPath,
@@ -342,6 +347,7 @@ type LocalPrivateDraftInspection = ((
     | "exportMixedAgenda"
     | "inspectMixedAgenda"
     | "inspectRadarrPage"
+    | "inspectQueue"
     | "inspectSonarrCalendar"
     | "inspectSonarrEpisodes"
     | "reviewObservations"
@@ -2792,7 +2798,8 @@ export function createLocalWebLoginRoutes(
         privateSourceSetup &&
         drafts !== undefined &&
         inspectPrivateDraft &&
-        request.url === privateWebRadarrPagePath
+        (request.url === privateWebRadarrPagePath ||
+          request.url === privateWebQueuePath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
@@ -2804,11 +2811,12 @@ export function createLocalWebLoginRoutes(
           !matchesDraftCsrf(request.rawHeaders, csrf)
         )
           return reply(response, 403);
+        const isQueue = request.url === privateWebQueuePath;
         const input = await readBoundedLocalJson(
           request.rawHeaders,
           request,
           512,
-          privateWebRadarrPageInput,
+          isQueue ? privateQueueInput : privateWebRadarrPageInput,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         if (response.destroyed) return;
@@ -2830,19 +2838,24 @@ export function createLocalWebLoginRoutes(
           const stillSignedIn = async () =>
             (await resolveSession(token))?.userId === session.userId &&
             (await drafts.list(session.userId)) !== null;
-          const result = await inspectPrivateDraft.inspectRadarrPage(
-            session.userId,
-            input.value,
-            { signal: stop.signal, stillSignedIn },
-          );
+          const result = await (
+            isQueue
+              ? inspectPrivateDraft.inspectQueue
+              : inspectPrivateDraft.inspectRadarrPage
+          )(session.userId, input.value, {
+            signal: stop.signal,
+            stillSignedIn,
+          });
           if (response.destroyed || stop.signal.aborted) return;
           if (!(await stillSignedIn())) return reply(response, 403);
           if (response.destroyed || stop.signal.aborted) return;
-          const output = privateSingleCataloguePageOutput.safeParse(result);
+          const output = (
+            isQueue ? privateQueueOutput : privateSingleCataloguePageOutput
+          ).safeParse(result);
           if (
             output.success &&
             (output.data.state === "unavailable" ||
-              (output.data.kind === "radarr" &&
+              ((isQueue || output.data.kind === "radarr") &&
                 output.data.page === input.value.page))
           )
             return reply(response, 200, undefined, output.data);
