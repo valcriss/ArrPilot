@@ -124,6 +124,44 @@ class HostToolchainTests(unittest.TestCase):
             self.assertIn("does not match the repository pins",result.stderr)
             self.assertFalse(output.exists())
 
+class ScanPairTests(unittest.TestCase):
+    def test_both_images_scanned_and_no_sbom_when_either_blocks(self):
+        import os
+        import subprocess
+        for fail in ("runtime", "initializer", ""):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as path:
+                root=Path(path)
+                fake=root/"trivy"
+                fake.write_text(
+                    '#!/bin/sh\nset -eu\n'
+                    'case " $* " in *" --format json "*)\n'
+                    ' case " $* " in *" --image-src docker --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 "*) ;; *) exit 88;; esac;;\n'
+                    'esac\n'
+                    'format= output= image=\n'
+                    'while [ "$#" -gt 0 ]; do\n'
+                    ' case "$1" in --format) format=$2; shift;; --output) output=$2; shift;; esac\n'
+                    ' image=$1; shift\n'
+                    'done\n'
+                    'printf "%s:%s\\n" "$image" "$format" >> "$SCAN_LOG"\n'
+                    'printf "{}" > "$output"\n'
+                    'if [ "$format" = json ] && [ "$image" = "$BLOCKED" ]; then exit 1; fi\n'
+                )
+                fake.chmod(0o700)
+                log=root/"log"
+                result=subprocess.run(
+                    ["bash", "docker/recette/scan-candidate-pair.sh", str(fake), path,
+                     "runtime", "initializer"], cwd=ROOT, timeout=10,
+                    env={**os.environ,"SCAN_LOG":str(log),"BLOCKED":fail},
+                    capture_output=True,text=True)
+                self.assertEqual(result.returncode,1 if fail else 0,result.stderr)
+                expected=["runtime:json","initializer:json"]
+                if not fail:
+                    expected+=["runtime:spdx-json","initializer:spdx-json"]
+                self.assertEqual(log.read_text().splitlines(),expected)
+                for role in ("runtime","initializer"):
+                    self.assertTrue((root/f"{role}-scan.json").is_file())
+                    self.assertEqual((root/f"{role}-sbom.spdx.json").exists(),not fail)
+
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         import gzip
