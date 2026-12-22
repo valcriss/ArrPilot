@@ -1,3 +1,4 @@
+import { createPrivateTransferLinker } from "./private-arr-transfer-links.js";
 import {
   privateMediaEvidenceInput,
   privateMediaEvidenceOutput,
@@ -745,35 +746,46 @@ export function createPrivateArrDraftInspection(
         // The real startup database lease admits one operation at a time.
         // Overlapping readers would race their binding/session/key checks;
         // the second could look unavailable even for a healthy source.
-        const queue = await createVerifiedPrivateQueueReader(read)(
-          input,
-          permit,
-          queuePage,
-          nativeId,
-          queueFilters,
-        );
-        if (!(await permit.canContinue())) return null;
-        const history = await createVerifiedPrivateHistoryReader(read)(
-          input,
-          permit,
-          historyPage,
-          nativeId,
-          historyFilters,
-        );
-        const projected = privateMediaEvidenceOutput.safeParse({
-          state:
-            queue.state === "observed" && history.state === "observed"
-              ? "observed"
-              : "partial",
-          source,
-          media,
-          queue,
-          history,
-          identity: "same-source-media-only",
-          transferCorrelation: "not-established",
-          diskEvidence: "not-checked",
-        });
-        return projected.success ? projected.data : null;
+        const linker = createPrivateTransferLinker(input.kind, nativeId);
+        try {
+          const queue = await createVerifiedPrivateQueueReader(read)(
+            input,
+            permit,
+            queuePage,
+            nativeId,
+            queueFilters,
+            linker.queue,
+          );
+          if (!(await permit.canContinue())) return null;
+          const history = await createVerifiedPrivateHistoryReader(read)(
+            input,
+            permit,
+            historyPage,
+            nativeId,
+            historyFilters,
+            linker.history,
+          );
+          const nativeTransferLinks = linker.finish(queue, history);
+          const projected = privateMediaEvidenceOutput.safeParse({
+            state:
+              queue.state === "observed" && history.state === "observed"
+                ? "observed"
+                : "partial",
+            source,
+            media,
+            queue,
+            history,
+            identity: "same-source-media-only",
+            transferCorrelation: nativeTransferLinks?.links.length
+              ? "native-page-links"
+              : "not-established",
+            ...(nativeTransferLinks ? { nativeTransferLinks } : {}),
+            diskEvidence: "not-checked",
+          });
+          return projected.success ? projected.data : null;
+        } finally {
+          linker.dispose();
+        }
       },
     );
     return result.state === "available" ? result.value : null;

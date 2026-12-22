@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  privateTransferLinks,
+  validPrivateTransferLinks,
+} from "./private-arr-transfer-links.js";
+import {
   privateQueueInput,
   privateQueueOutput,
   matchesPrivateQueuePage,
@@ -40,11 +44,26 @@ export const privateMediaEvidenceOutput = z
     queue: privateQueueOutput,
     history: privateHistoryOutput,
     identity: z.literal("same-source-media-only"),
-    transferCorrelation: z.literal("not-established"),
+    transferCorrelation: z.enum(["not-established", "native-page-links"]),
+    nativeTransferLinks: privateTransferLinks.optional(),
     diskEvidence: z.literal("not-checked"),
   })
   .refine(
-    ({ state, media, queue, history }) =>
+    ({
+      state,
+      media,
+      queue,
+      history,
+      transferCorrelation,
+      nativeTransferLinks,
+    }) =>
+      (nativeTransferLinks === undefined
+        ? transferCorrelation === "not-established"
+        : validPrivateTransferLinks(nativeTransferLinks, queue, history) &&
+          transferCorrelation ===
+            (nativeTransferLinks.links.length > 0
+              ? "native-page-links"
+              : "not-established")) &&
       state ===
         (queue.state === "observed" && history.state === "observed"
           ? "observed"

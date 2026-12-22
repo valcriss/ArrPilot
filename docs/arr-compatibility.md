@@ -306,7 +306,8 @@ not a string match against the release title. Every record must match
 the selected native identity before a page can be returned. Read budgets,
 approval and binding revalidation still apply; a failed page is not empty.
 Current file declarations, queue entries and history events remain
-independent observations for the same media, not a transfer correlation.
+independent observations for the same media. Exact native transfer links are
+limited to the two returned pages as described below.
 
 References: [Sonarr queue](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Queue/QueueController.cs),
 [Sonarr history](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryController.cs),
@@ -349,3 +350,23 @@ unbounded results is used.
 
 References: [Sonarr history enum](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/History/EpisodeHistory.cs);
 [Radarr history enum](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/History/History.cs).
+
+### Exact native transfer links on current pages
+
+The pinned queue and history resources expose a native `DownloadId`. On the
+same approved source and media, a queue row and a grab/import/failure/ignored
+history event can be linked by exact `DownloadId` plus `MovieId` (Radarr) or
+`SeriesId` and `EpisodeId` (Sonarr). A missing or malformed ID, pack without a
+specific episode, or duplicate queue identity is not linked. Equal titles,
+relative timing and file presence are not identity evidence. Raw IDs and
+per-read keyed fingerprints never leave the server; output references only
+queue and event row IDs already visible on the two pages. Coverage and
+ambiguity counts are page-local, not total transfer counts. An unavailable
+page cannot produce links, and no link does not prove a transfer absent.
+These are native observations, not proof of an ArrPilot command, client
+completion or physical file presence. No additional HTTP request is made.
+
+Références : [Sonarr queue](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Queue/QueueResource.cs),
+[Sonarr history](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryResource.cs),
+[Radarr queue](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Queue/QueueResource.cs),
+[Radarr history](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/History/HistoryResource.cs).

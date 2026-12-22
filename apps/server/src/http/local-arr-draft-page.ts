@@ -4879,14 +4879,15 @@ function makePrivateMediaEvidencePanel(row, item, group) {
   const summary=document.createElement("summary");
   summary.textContent=label("Suivi d’un média","Media download evidence");
   const hint=document.createElement("p");
-  hint.textContent=label("Choisis un identifiant natif de cette source (pas TMDB/TVDB). Les observations concernent le même média, pas nécessairement le même transfert. Aucun contrôle du disque.",
-    "Enter a native ID from this source, not TMDB/TVDB. Observations refer to the same media, not necessarily the same transfer. No disk check.");
+  hint.textContent=label("Choisis un identifiant natif de cette source (pas TMDB/TVDB). Les observations concernent le même média. Les liens éventuels reposent sur une identité native exacte dans les deux pages, sans prouver une commande ArrPilot ni un fichier sur le disque.",
+    "Enter a native ID from this source, not TMDB/TVDB. Observations refer to the same media. Any links use exact native identity on the two pages, not proof of an ArrPilot command or a file on disk.");
   const field=document.createElement("label"), input=document.createElement("input");
   field.textContent=item.kind==="radarr"?label("Identifiant natif du film","Native movie ID"):label("Identifiant natif de la série","Native series ID");
   input.type="number";input.min="1";input.max="2147483647";input.step="1";field.append(" ",input);
   const read=document.createElement("button"); read.type="button";read.textContent=label("Lire le suivi","Read evidence");
   const status=document.createElement("p");status.setAttribute("role","status");
-  const media=document.createElement("p");
+  const media=document.createElement("p"), links=document.createElement("p");
+  links.setAttribute("aria-label",label("Liens entre file et historique","Queue and history links"));
   const id=()=>Number(input.value);
   const valid=()=>Number.isSafeInteger(id())&&id()>0&&id()<=2147483647&&!group?.blocked();
   let active,expiry;
@@ -4903,7 +4904,7 @@ function makePrivateMediaEvidencePanel(row, item, group) {
   queue.host.prepend(...queueFilters.nodes);history.host.prepend(...historyFilters.nodes);
 
   function reset(){
-    active?.abort();active=undefined;clearTimeout(expiry);status.textContent=media.textContent="";
+    active?.abort();active=undefined;clearTimeout(expiry);status.textContent=media.textContent=links.textContent="";
     for(const part of [queue,history]){part.state.textContent=part.pageSummary.textContent="";part.list.replaceChildren();part.page=1;part.nextPage=null;part.prev.disabled=part.next.disabled=true;}
     read.disabled=!valid();
   }
@@ -4915,7 +4916,7 @@ function makePrivateMediaEvidencePanel(row, item, group) {
     return node;
   }
   const events=privateHistoryEventLabels(label);
-  function render(part,data,requestedPage,isQueue,requestedFilters) {
+  function render(part,data,requestedPage,isQueue,requestedFilters,linkedIds) {
     if(data?.state!=="observed"||data.kind!==item.kind||data.page!==requestedPage||!matchesPrivateNativeFilters(data,requestedFilters,isQueue)||
       !Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||!Array.isArray(data.rows)||data.rows.length>25||
       (data.nextPage!==null&&data.nextPage!==requestedPage+1)){
@@ -4936,9 +4937,28 @@ function makePrivateMediaEvidencePanel(row, item, group) {
         const title=entry.media?.kind==="episode"&&typeof entry.media.episodeTitle==="string"?entry.media.episodeTitle:"";
         li.append(time(entry.occurredAt)," · ",Object.hasOwn(events,entry.event)?events[entry.event]:events.unknown,title?" · "+title:"");
       }
+      const rowId=isQueue?entry.queueId:entry.eventId;
+      if(linkedIds.has(rowId))li.append(" · ",label(isQueue?"File n°":"Événement n°",isQueue?"Queue #":"Event #")+rowId);
       part.list.append(li);
     }
     part.prev.disabled=requestedPage<=1;part.next.disabled=part.nextPage===null;return true;
+  }
+  function verifiedLinks(data) {
+    const proof=data.nativeTransferLinks;
+    if(proof===undefined)return data.transferCorrelation==="not-established"?[]:null;
+    if(data.queue?.state!=="observed"||data.history?.state!=="observed"||proof?.scope!=="current-queue-and-history-pages"||
+       !Array.isArray(proof.links)||proof.links.length>25||!Array.isArray(data.queue.rows)||!Array.isArray(data.history.rows))return null;
+    const queueIds=new Set(data.queue.rows.map(row=>row.queueId)), events=new Map(data.history.rows.map(row=>[row.eventId,row.event]));
+    const allowed=new Set(["grab-recorded","import-recorded","failure-recorded","ignored-recorded"]);
+    const seen=new Set(),linkedQueue=new Set();
+    for(const entry of proof.links){
+      if(!Number.isSafeInteger(entry?.queueId)||!Number.isSafeInteger(entry?.eventId)||!queueIds.has(entry.queueId)||!allowed.has(events.get(entry.eventId))||seen.has(entry.eventId))return null;
+      seen.add(entry.eventId);linkedQueue.add(entry.queueId);
+    }
+    const q=proof.linkableQueueEntries,h=proof.linkableHistoryEvents,a=proof.ambiguousQueueEntries;
+    if(![q,h,a].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=25)||q>data.queue.rows.length||h>data.history.rows.length||a>q||a===1||linkedQueue.size>q-a||seen.size>h||
+       data.transferCorrelation!==(proof.links.length?"native-page-links":"not-established"))return null;
+    return proof.links;
   }
   async function load(queuePage,historyPage){
     if(!csrf||!row.isConnected||!panel.open||!valid())return;
@@ -4954,14 +4974,19 @@ function makePrivateMediaEvidencePanel(row, item, group) {
       if(!response.ok)return unavailable();
       const data=await response.json();if(!current())return;
       if(!["observed","partial"].includes(data.state)||data.source!==item.id||data.media?.kind!==item.kind||data.media.nativeId!==nativeId||typeof data.media.title!=="string"||
-         data.identity!=="same-source-media-only"||data.transferCorrelation!=="not-established"||data.diskEvidence!=="not-checked")return unavailable();
+         data.identity!=="same-source-media-only"||data.diskEvidence!=="not-checked")return unavailable();
+      const verified=verifiedLinks(data);if(verified===null)return unavailable();
       const file=data.media.fileState==="reported"?label("Fichier signalé par Arr","File reported by Arr"):
         data.media.fileState==="none"?label("Aucun fichier signalé","No file reported"):label("État du fichier inconnu","Unknown file state");
       media.textContent=data.media.title+" · "+file;
       if(Number.isSafeInteger(data.media.episodeFileCount)&&data.media.episodeFileCount>=0)
         media.append(" · "+data.media.episodeFileCount+label(" fichiers d’épisodes signalés"," reported episode files"));
       media.append(" · ",time(data.media.observedAt));
-      const q=render(queue,data.queue,queuePage,true,requestedQueueFilters), h=render(history,data.history,historyPage,false,requestedHistoryFilters);
+      const q=render(queue,data.queue,queuePage,true,requestedQueueFilters,new Set(verified.map(link=>link.queueId))), h=render(history,data.history,historyPage,false,requestedHistoryFilters,new Set(verified.map(link=>link.eventId)));
+      if(q&&h&&data.nativeTransferLinks){
+        links.textContent=verified.length?label("Identité native concordante sur ces pages : ","Matching native identity on these pages: ")+verified.map(link=>label("file n°","queue #")+link.queueId+" ↔ "+label("événement n°","event #")+link.eventId).join(" · "):label("Aucun lien établi sur ces pages ; cela ne prouve pas une absence de transfert.","No link established on these pages; this does not prove that no transfer exists.");
+        if(data.nativeTransferLinks.ambiguousQueueEntries)links.append(" · ",label("Identités de file ambiguës non rapprochées : ","Ambiguous queue identities not linked: ")+data.nativeTransferLinks.ambiguousQueueEntries);
+      }
       status.textContent=q&&h?label("Observations disponibles.","Observations available."):label("Observations partielles.","Partial observations.");
       expiry=setTimeout(reset,60000);
     }catch{unavailable();}
@@ -4974,7 +4999,7 @@ function makePrivateMediaEvidencePanel(row, item, group) {
   history.prev.addEventListener("click",()=>{if(history.page>1)void load(queue.page,history.page-1);});
   history.next.addEventListener("click",()=>{if(history.nextPage!==null)void load(queue.page,history.nextPage);});
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(summary,hint,field,read,status,media,queue.host,history.host);reset();
+  panel.append(summary,hint,field,read,status,media,links,queue.host,history.host);reset();
   function selectMedia(nativeId){
     if(!row.isConnected||group?.blocked()||!Number.isSafeInteger(nativeId)||nativeId<1||nativeId>2147483647)return;
     input.value=String(nativeId);reset();panel.open=true;read.focus();

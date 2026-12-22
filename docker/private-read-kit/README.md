@@ -1136,14 +1136,21 @@ natives filtrées avant pagination. Si une lecture échoue, elle est distincte
 d'une page vide. Les identifiants sont vérifiés dans la même source ;
 une ligne hors périmètre invalide la page. Pour une série, le nombre de
 fichiers d'épisodes est déclaré par Sonarr et ne signifie pas que tous les
-épisodes sont disponibles. Aucune corrélation de transfert/commande ni
-inspection du disque, et aucune écriture ou commande de téléchargement.
+épisodes sont disponibles. Les deux pages peuvent désormais indiquer un lien
+natif exact entre une entrée de file et un événement, à partir de l'identité
+du transfert et du film ou de l'épisode sur la même source. Aucun rapprochement
+par titre, aucune clé brute renvoyée ; les liens sont limités aux deux pages.
+Une identité absente ou ambiguë ne permet pas de lien. Cela ne prouve ni une
+commande ArrPilot, ni une disponibilité sur disque, ni une absence de
+transfert. Aucune écriture ou commande de téléchargement.
 
 English: open **Media download evidence**, select the source-local native
 movie/series ID, and explicitly read. The MCP tool reports the declared file
 state and independently paged queue/history observations for the same
-source media only. It never asserts the same transfer, command, or disk
-availability; unavailable pages are separate from empty pages.
+source media. `nativeTransferLinks` gives exact reported identity links
+between current queue and history page row IDs, never raw download IDs.
+A missing link proves neither absence nor a command or disk availability;
+unavailable pages are separate from empty pages.
 
 ### Progression, estimation et statistiques de la page
 

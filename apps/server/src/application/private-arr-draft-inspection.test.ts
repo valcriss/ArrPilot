@@ -2799,7 +2799,11 @@ test("media evidence checks exact resource, scope, native filtered pages and bin
       queue: { rows: [{ progress: 80 }] },
       history: { rows: [{ event: "import-recorded" }] },
       diskEvidence: "not-checked",
-      transferCorrelation: "not-established",
+      transferCorrelation:
+        kind === "radarr" ? "native-page-links" : "not-established",
+      nativeTransferLinks: {
+        links: kind === "radarr" ? [{ queueId: 3, eventId: 4 }] : [],
+      },
     });
     expect(JSON.stringify(answer)).not.toMatch(
       /secret-id|private\/path|not-for-display/,
@@ -2819,6 +2823,17 @@ test("media evidence checks exact resource, scope, native filtered pages and bin
           filter,
       ]),
     );
+    if (kind === "sonarr") {
+      f.queue.records = [
+        { id: 3, seriesId: 8, episodeId: 9, downloadId: "secret-id" },
+      ];
+      expect(
+        await inspect.inspectMediaEvidence("admin", q, f.permission),
+      ).toMatchObject({
+        transferCorrelation: "native-page-links",
+        nativeTransferLinks: { links: [{ queueId: 3, eventId: 4 }] },
+      });
+    }
     f.queue.records = [
       { id: 1, movieId: 99, seriesId: 99, title: "Wrong media" },
     ];
@@ -2869,6 +2884,17 @@ test("MCP media evidence respects individual consent and revocation without anot
     async () => auth,
   );
   const query = { source: draftId, kind: "radarr", nativeId: 8 };
+  f.queue.totalRecords = 1;
+  f.queue.records = [{ id: 31, movieId: 8, downloadId: "private-transfer" }];
+  f.history.totalRecords = 1;
+  f.history.records = [
+    {
+      id: 41,
+      movieId: 8,
+      downloadId: "private-transfer",
+      eventType: "grabbed",
+    },
+  ];
   try {
     expect(
       await catalogue.readPage.readMediaEvidence(
@@ -2893,7 +2919,12 @@ test("MCP media evidence respects individual consent and revocation without anot
         query,
         f.permission.signal,
       ),
-    ).toMatchObject({ state: "observed", media: { nativeId: 8 } });
+    ).toMatchObject({
+      state: "observed",
+      media: { nativeId: 8 },
+      transferCorrelation: "native-page-links",
+      nativeTransferLinks: { links: [{ queueId: 31, eventId: 41 }] },
+    });
     expect(f.paths).toHaveLength(4);
     expect(catalogue.consent.revokeSource("admin", "media-only", draftId)).toBe(
       true,
