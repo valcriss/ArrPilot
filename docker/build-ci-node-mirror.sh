@@ -12,7 +12,8 @@ if [[ $(grep -Fxc -- "FROM $pin AS base" "$source") != 1 ]]; then
   exit 2
 fi
 recipe=$(mktemp)
-trap 'rm -f -- "$recipe"' EXIT
+log=$(mktemp)
+trap 'rm -f -- "$recipe" "$log"' EXIT
 # The official Docker namespace at ECR serves the identical digest.
 awk -v line="FROM $pin AS base" -v mirrored="FROM public.ecr.aws/docker/library/$pin AS base" \
   '$0 == line { $0 = mirrored } { print }' "$source" > "$recipe"
@@ -20,4 +21,22 @@ if [[ $(grep -Fxc -- "FROM public.ecr.aws/docker/library/$pin AS base" "$recipe"
   printf '%s\n' 'Cannot use the CI mirror: Dockerfile was not rewritten as expected.' >&2
   exit 2
 fi
-docker build "$@" -f "$recipe" "$context"
+# Only a rate limit on resolving the approved mirror manifest permits a
+# fallback to the original Docker Official Image, pinned to the same digest.
+# Compilation/test failures and all other registry errors remain failures.
+if docker build "$@" -f "$recipe" "$context" 2>&1 | tee "$log"; then
+  exit 0
+else
+  statuses=("${PIPESTATUS[@]}")
+fi
+if [[ "${statuses[0]}" == 0 || "${statuses[1]}" != 0 ]]; then
+  exit 1
+fi
+mirror="public.ecr.aws/docker/library/$pin"
+if grep -F -- "failed to resolve source metadata for $mirror:" "$log" |
+  grep -F -- '429 Too Many Requests' >/dev/null; then
+  echo "Approved mirror manifest rate-limited; retrying the original identical pinned Docker Official Image." >&2
+  docker build "$@" -f "$source" "$context"
+else
+  exit "${statuses[0]}"
+fi
