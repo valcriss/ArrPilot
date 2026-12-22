@@ -46,7 +46,23 @@ export async function checkLocalRecoveryKeys(payload, loadVault) {
     db.exec("PRAGMA trusted_schema = OFF; BEGIN");
     let count = 0;
     let vault;
-    for (const { sql, purpose, valid } of retainedSecrets) {
+    const sources = [...retainedSecrets];
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_instance_connections' AND type='table'",
+        )
+        .get()
+    ) {
+      sources.push({
+        ...retainedSecrets[1],
+        sql: retainedSecrets[1].sql.replace(
+          "arr_instance_drafts",
+          "arr_instance_connections",
+        ),
+      });
+    }
+    for (const { sql, purpose, valid } of sources) {
       for (const row of db.prepare(sql).iterate(maxSecrets - count + 1)) {
         if (++count > maxSecrets) throw fail("RECOVERY_KEY_LIMIT");
         if (!row.envelope || !row.owner || !row.record)

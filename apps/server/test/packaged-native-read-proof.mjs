@@ -229,13 +229,14 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     const clientId = "arrpilot-local-positive";
     const redirectUri = "http://127.0.0.1:48900/client-callback";
     let issuer, resource;
-    async function start(approved) {
+    async function start(approved, activeMode = false) {
+      const trial = approved && activeMode !== "setup";
       child = spawn(
         process.execPath,
         [
           fileURLToPath(import.meta.url),
           "--fixture-child",
-          ...(approved ? ["trial"] : []),
+          ...(trial ? ["trial"] : []),
         ],
         {
           env: {
@@ -244,6 +245,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
               ? {
                   NODE_EXTRA_CA_CERTS: caPath,
                   ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: approvalFile,
+                  ...(activeMode ? { ARRPILOT_ACTIVE_LOCAL_SOURCES: "1" } : {}),
                   ARRPILOT_PRIVATE_MCP_ACCOUNT: f.adminId,
                   ARRPILOT_PRIVATE_MCP_CLIENT: clientId,
                   ARRPILOT_PRIVATE_MCP_CALLBACK: redirectUri,
@@ -275,11 +277,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       const origin = await line();
       assert.match(
         origin,
-        approved
-          ? /^http:\/\/localhost:\d+$/u
-          : /^http:\/\/127[.]0[.]0[.]1:\d+$/u,
+        trial ? /^http:\/\/localhost:\d+$/u : /^http:\/\/127[.]0[.]0[.]1:\d+$/u,
       );
-      if (approved) {
+      if (trial) {
         issuer = new URL((await line()).replace(/^OAuth issuer: /u, ""));
         resource = new URL((await line()).replace(/^Read-only MCP: /u, ""));
         assert.equal(issuer.hostname, "127.0.0.1");
@@ -381,7 +381,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       { flag: "wx", mode: 0o600 },
     );
 
-    const fetch = await start(true);
+    let fetch = await start(true);
     assert.equal((await fetch(draftPath, first)).status, 401);
     assert.equal(
       (await fetch(readPath, { json: { draftId: sources.sonarr.saved.id } }))
@@ -392,12 +392,12 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     const wait = (first.step + 1) * 30_000 + 250 - Date.now();
     if (wait > 0)
       await new Promise((resolve) => globalThis.setTimeout(resolve, wait));
-    const { cookie } = await login(fetch);
+    let { cookie, step } = await login(fetch);
     assert.match(
       await (await fetch("/", { cookie })).text(),
       /data-private-source-setup/u,
     );
-    const list = await (await fetch(draftPath, { cookie })).json();
+    let list = await (await fetch(draftPath, { cookie })).json();
     assert.equal(list.privateReadAvailable, true);
     assert.deepEqual(
       new Set(list.items.map(({ id }) => id)),
@@ -1097,6 +1097,127 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     }
     process.stdout.write(
       "Verified positive native private release observations via Web and OAuth MCP: exact metadata, packs, signed comparison, crossed scopes refused, cached pages without fresh reads, no download.\n",
+    );
+    // Explicit activation mode is separate from the disabled-draft trial.
+    await stopChild(child);
+    child = undefined;
+    fetch = await start(true, "setup");
+    async function freshLogin() {
+      const remaining = (step + 1) * 30000 + 250 - Date.now();
+      if (remaining > 0)
+        await new Promise((resolve) =>
+          globalThis.setTimeout(resolve, remaining),
+        );
+      ({ cookie, step } = await login(fetch));
+      list = await (await fetch(draftPath, { cookie })).json();
+      assert.equal(list.activeConnectionsAvailable, true);
+    }
+    await freshLogin();
+    async function active(input) {
+      const response = await fetch("/api/v1/local/active-arr-connections", {
+        cookie,
+        csrf: list.csrf,
+        json: input,
+      });
+      assert.equal(response.status, 200);
+      const raw = await response.text();
+      assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
+      return JSON.parse(raw);
+    }
+    for (const kind of Object.keys(apis)) {
+      const source = sources[kind],
+        id = source.saved.id,
+        before = source.hits.length;
+      const check = await active({ action: "test", draftId: id });
+      assert.equal(check.state, "tested");
+      assert.deepEqual(source.hits.slice(before), [
+        "/api/v3/system/status",
+        "/api/v3/qualityprofile",
+        "/api/v3/rootfolder",
+      ]);
+      assert.equal(
+        (await active({ action: "activate", draftId: id, proof: check.proof }))
+          .state,
+        "activated",
+      );
+      assert.deepEqual(source.hits.slice(before + 3), [
+        "/api/v3/system/status",
+        "/api/v3/qualityprofile",
+        "/api/v3/rootfolder",
+      ]);
+      assert.equal(
+        (await active({ action: "activate", draftId: id, proof: check.proof }))
+          .state,
+        "stale",
+      );
+      const result = await active({ action: "read", draftId: id });
+      assert.equal(result.state, "available");
+      assert.equal(result.kind, kind);
+      assert.equal(
+        result.library[apis[kind] === "series" ? "series" : "movies"].length,
+        source.expected[apis[kind] === "series" ? "series" : "movies"].length,
+      );
+      assert.equal((await read(kind)).state, "draft-changed");
+    }
+    const enabled = await active({ action: "list" });
+    assert.equal(enabled.state, "listed");
+    assert.equal(enabled.items.length, 2);
+    assert.ok(enabled.items.every((item) => item.state === "active-read-only"));
+    await stopChild(child);
+    child = undefined;
+    fetch = await start(true, "trial");
+    await freshLogin();
+    const token = await obtainToken(
+      Object.values(sources).map((source) => source.saved.id),
+    );
+    const activeClient = new Client({
+      name: clientId,
+      version: "1.0.0",
+    });
+    try {
+      await activeClient.connect(
+        new StreamableHTTPClientTransport(resource, {
+          authProvider: { token: async () => token },
+        }),
+      );
+      for (const kind of Object.keys(apis)) {
+        const id = sources[kind].saved.id;
+        const result = await activeClient.callTool({
+          name: "read_local_arr_catalogue_page",
+          arguments: { source: id, page: 1 },
+        });
+        assert.equal(result.isError !== true, true);
+        assert.equal(result.structuredContent.kind, kind);
+      }
+      process.stdout.write(
+        "Both activated native catalogues were read through the new OAuth session.\n",
+      );
+      for (const kind of Object.keys(apis)) {
+        const id = sources[kind].saved.id;
+        assert.equal(
+          (await active({ action: "disable", draftId: id })).state,
+          "disabled",
+        );
+        const before = sources[kind].hits.length;
+        // The OAuth resource may revoke the entire token on permission loss
+        // before JSON-RPC is reached. The SDK reports HTTP 401 as an exception.
+        await activeClient
+          .callTool({
+            name: "read_local_arr_catalogue_page",
+            arguments: { source: id, page: 1 },
+          })
+          .then(
+            (result) => assert.equal(result.isError, true),
+            (error) => assert.equal(error.name, "UnauthorizedError"),
+          );
+        assert.equal(sources[kind].hits.length, before);
+      }
+    } finally {
+      await activeClient.close();
+    }
+    assert.deepEqual((await active({ action: "list" })).items, []);
+    process.stdout.write(
+      "Verified active native sources: local 2FA, explicit activation, persisted read grant, Web and scoped OAuth MCP after restart, disable revokes reads without contacting Arr.\n",
     );
     await sonarr.stop();
     assert.deepEqual(await read("sonarr"), {

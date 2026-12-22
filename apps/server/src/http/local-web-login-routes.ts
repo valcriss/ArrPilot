@@ -1,4 +1,8 @@
 import {
+  activeArrInput,
+  type createActiveArrConnections,
+} from "../application/active-arr-connection.js";
+import {
   privateReleaseSearchInput,
   privateReleasePageOutput,
   matchesPrivateReleasePage,
@@ -336,6 +340,7 @@ import {
   localArrDraftKeyPath,
   localArrDraftPagePolicy,
   privateSourceSetupPage,
+  activeArrConnectionsPath,
   privateArrDraftReadPath,
   privateWebRadarrPagePath,
   privateWebQueuePath,
@@ -813,6 +818,7 @@ export function createLocalWebLoginRoutes(
       input: z.infer<typeof fixtureAdditionBatchChoice>,
     ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     privateSourceSetup?: boolean;
+    activeConnections?: ReturnType<typeof createActiveArrConnections>;
     privateDraftAddition?: ReturnType<typeof createPrivateArrDraftAddition>;
     previewPrivateDestination?: ReturnType<
       typeof createApprovedPrivateArrDestinationPreview
@@ -1108,6 +1114,7 @@ export function createLocalWebLoginRoutes(
     fixtureHealth,
     readFixtureDestinationReferences,
     privateSourceSetup,
+    activeConnections,
     previewPrivateDestination,
     inspectPrivateDraft,
     privateDraftAddition,
@@ -2407,6 +2414,62 @@ export function createLocalWebLoginRoutes(
       }
       if (
         privateSourceSetup &&
+        activeConnections &&
+        request.url === activeArrConnectionsPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          512,
+          activeArrInput,
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        const session = await resolveSession(token);
+        if (!session) return reply(response, 401);
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            !response.destroyed &&
+            (await resolveSession(token))?.userId === session.userId;
+          const result = await activeConnections(
+            session.userId,
+            token,
+            csrf,
+            input.value,
+            {
+              signal: stop.signal,
+              stillSignedIn,
+              selectionScope: csrf,
+            },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return reply(response, 200, undefined, result);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
         drafts !== undefined &&
         privateDraftAddition &&
         request.url === privateArrDraftAdditionPath
@@ -3338,6 +3401,7 @@ export function createLocalWebLoginRoutes(
             ...(privateSourceSetup && inspectPrivateDraft
               ? { privateReadAvailable: true }
               : {}),
+            ...(activeConnections ? { activeConnectionsAvailable: true } : {}),
             canSaveDemoDefaults: drafts.saveDemoDefaults !== undefined,
             canCheckDemoReadiness:
               drafts.probe !== undefined && drafts.references !== undefined,

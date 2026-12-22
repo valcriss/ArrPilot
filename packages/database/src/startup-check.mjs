@@ -218,6 +218,75 @@ export async function acquireStartupDatabase(databasePath) {
           })
           .catch(() => null);
       },
+      activateArrConnection: (actor, input, sessionDigest) =>
+        scope
+          .run(async () => {
+            const { activateArrConnectionUnderLease } =
+              await import("./arr-active-connection.js");
+            return activateArrConnectionUnderLease(
+              lease.database,
+              actor,
+              input,
+              sessionDigest,
+            );
+          })
+          .catch(() => false),
+      disableArrConnection: (actor, id, digest) =>
+        scope
+          .run(async () => {
+            const { disableArrConnectionUnderLease } =
+              await import("./arr-active-connection.js");
+            return disableArrConnectionUnderLease(
+              lease.database,
+              actor,
+              id,
+              digest,
+            );
+          })
+          .catch(() => false),
+      listActiveArrSources: (actor) =>
+        scope
+          .run(async () => {
+            const { listActiveArrSourcesUnderLease } =
+              await import("./arr-active-connection.js");
+            return listActiveArrSourcesUnderLease(lease.database, actor);
+          })
+          .catch(() => null),
+      readActiveArrBinding: (actor, id, url, address, digest, open) =>
+        scope
+          .run(async () => {
+            const { readActiveArrMaterialUnderLease } =
+              await import("./arr-active-connection.js");
+            return readActiveArrMaterialUnderLease(
+              lease.database,
+              actor,
+              id,
+              url,
+              address,
+              digest,
+              open,
+            );
+          })
+          .catch(() => null),
+      readActiveArrKey: (actor, id, url, address, digest, open, revision) =>
+        typeof revision !== "string"
+          ? Promise.resolve(null)
+          : scope
+              .run(async () => {
+                const { readActiveArrMaterialUnderLease } =
+                  await import("./arr-active-connection.js");
+                return readActiveArrMaterialUnderLease(
+                  lease.database,
+                  actor,
+                  id,
+                  url,
+                  address,
+                  digest,
+                  open,
+                  revision,
+                );
+              })
+              .catch(() => null),
       readPrivateArrDraftBinding: (actorId, draftId, url, digest, open) =>
         readApprovedDraft(actorId, draftId, url, digest, open),
       readApprovedArrDraftKey: (

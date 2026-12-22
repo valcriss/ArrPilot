@@ -98,7 +98,7 @@ type ReadAdmission = NonNullable<
 >;
 
 /** Keep each group of observations on one exact stored draft revision. */
-function createPrivateRead({
+export function createPrivateRead({
   approval,
   store,
   openEnvelope,

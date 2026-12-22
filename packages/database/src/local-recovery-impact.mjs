@@ -95,6 +95,19 @@ export function resetRestoredAccess(file, now = Date.now) {
       ).run(observedAt);
     }
     quarantineCommands(db, now);
+    // Restored credentials are retained, but become inactive drafts. A fresh
+    // operator approval and a successful connection test are mandatory.
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_instance_connections' AND type='table'",
+        )
+        .get()
+    ) {
+      db.exec(`INSERT INTO arr_instance_drafts (instance_id,base_url,api_key_envelope)
+        SELECT instance_id,base_url,api_key_envelope FROM arr_instance_connections;
+        DELETE FROM arr_instance_connections;`);
+    }
     for (const [, , where, statement] of changes)
       db.exec(statement + " " + where);
     db.exec("COMMIT");

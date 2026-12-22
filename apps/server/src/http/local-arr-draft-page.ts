@@ -17,6 +17,8 @@ import {
   privateCatalogueIdentityPrefix,
 } from "../application/private-catalogue-identity.js";
 
+export const activeArrConnectionsPath = "/api/v1/local/active-arr-connections";
+
 export const privateWebQueuePairPath =
   "/api/v1/demo/instance-drafts/private-queue-pair";
 export const privateWebReleaseSearchPath =
@@ -6052,6 +6054,85 @@ function makePrivateReadGroup() {
 }
 let mixedAgenda;
 let mixedQueue;
+async function activeSourceRequest(action, draftId, proof) {
+  const request = await fetch("${activeArrConnectionsPath}", {
+    method: "POST",
+    headers: {"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},
+    body: JSON.stringify({action,...(draftId ? {draftId} : {}),...(proof ? {proof} : {})}),
+  });
+  if (!request.ok) throw new Error("unavailable");
+  return request.json();
+}
+function attachActiveActivation(row,item) {
+  const panel=document.createElement("section");
+  const test=document.createElement("button");
+  const confirm=document.createElement("button");
+  const result=document.createElement("p");
+  test.type=confirm.type="button";
+  test.textContent="Tester pour activer en lecture seule";
+  confirm.textContent="Confirmer l’activation (lecture seule)";
+  confirm.hidden=true;
+  result.setAttribute("role","status");
+  let proof=null;
+  test.addEventListener("click",async()=>{
+    test.disabled=true; confirm.hidden=true; proof=null;
+    result.textContent="Vérification de la source…";
+    try {
+      const observed=await activeSourceRequest("test",item.id);
+      if(observed.state!=="tested") {
+        result.textContent="Test refusé ou source indisponible. Vérifie l’approbation locale.";
+        return;
+      }
+      result.textContent=observed.kind+" "+observed.version+" · "+observed.profiles+" profils · "+observed.folders+" dossiers. Aucun droit d’écriture.";
+      proof=observed.proof; confirm.hidden=false;
+    } catch {result.textContent="Vérification indisponible.";}
+    finally {test.disabled=false;}
+  });
+  confirm.addEventListener("click",async()=>{
+    if(!proof) return;
+    confirm.disabled=true; test.disabled=true;
+    try {
+      const observed=await activeSourceRequest("activate",item.id,proof);
+      if(observed.state==="activated") {await load(); return;}
+      result.textContent="Activation refusée : refais le test.";
+    } catch {result.textContent="Activation non confirmée. Recharge la page.";}
+    finally {proof=null; confirm.hidden=true; confirm.disabled=false;test.disabled=false;}
+  });
+  panel.append(test,confirm,result); row.append(panel);
+}
+async function renderActiveSources() {
+  const result=await activeSourceRequest("list");
+  if(result.state!=="listed") throw new Error("unavailable");
+  for(const item of result.items) {
+    const row=document.createElement("li"),label=document.createElement("p"),button=document.createElement("button"),output=document.createElement("p");
+    label.textContent=item.name+" · "+item.kind+" · Active (lecture seule) · version au dernier test "+item.version;
+    button.type="button";button.textContent="Lire le catalogue actif";
+    output.setAttribute("role","status");
+    button.addEventListener("click",async()=>{
+      button.disabled=true;output.textContent="Lecture en cours…";
+      try {
+        const response=await activeSourceRequest("read",item.id);
+        if(response.state!=="available") {output.textContent="Source indisponible ou autorisation retirée.";return;}
+        const entries=response.kind==="sonarr"?response.library.series:response.library.movies;
+        output.textContent="Lecture vérifiée : "+entries.length+" médias. "+entries.slice(0,10).map(entry=>entry.title).join(" · ");
+      } catch {output.textContent="Lecture indisponible.";}
+      finally {button.disabled=false;}
+    });
+    const disable=document.createElement("button");
+    disable.type="button";disable.textContent="Désactiver (retour au brouillon)";
+    disable.addEventListener("click",async()=>{
+      button.disabled=true;disable.disabled=true;
+      try {
+        const response=await activeSourceRequest("disable",item.id);
+        if(response.state==="disabled"){await load();return;}
+        output.textContent="Désactivation refusée.";
+      } catch {output.textContent="Désactivation non confirmée.";}
+      finally {button.disabled=false;disable.disabled=false;}
+    });
+    row.append(label,button,disable,output);rows.append(row);
+  }
+  if(result.truncated){const notice=document.createElement("li");notice.textContent="Les 100 premières sources actives sont affichées.";rows.append(notice);}
+}
 async function load() {
   mixedQueue?.clear();
   mixedQueue = undefined;
@@ -6072,6 +6153,10 @@ async function load() {
   if (!result.ok) throw new Error("unavailable");
   const payload = await result.json();
   csrf = payload.csrf;
+  if(payload.activeConnectionsAvailable) {
+    document.querySelector("#sources-heading").textContent="Sources enregistrées";
+    document.querySelector("#source-mode-note").textContent="Activation locale sur confirmation, en lecture seule. La clé reste chiffrée ; les droits d’écriture ne sont pas accordés.";
+  }
   document.querySelector("#probe-section").hidden = !payload.probeAvailable;
   canSave = payload.canSaveDemoDefaults;
   localDrafts = payload.items;
@@ -6159,11 +6244,13 @@ async function load() {
     }
     if (payload.privateAdditionAvailable && item.baseUrl && item.hasApiKey)
       attachFixtureReferences(row, "${privateArrDraftAdditionPath}", true, item, payload.disposableTitleDiscoveryAvailable, payload.filmRehearsalAvailable === true);
+    if (payload.activeConnectionsAvailable && item.baseUrl && item.hasApiKey) attachActiveActivation(row,item);
     if (payload.canRename) attachDraftEdit(row, item);
     if (payload.canChangeAddress) attachDraftEdit(row, item, true);
     if (payload.canAddKey && item.baseUrl && !item.hasApiKey) attachDraftKey(row, item);
     rows.append(row);
   }
+  if (payload.activeConnectionsAvailable) await renderActiveSources().catch(()=>{const notice=document.createElement("li");notice.textContent="Sources actives indisponibles. Recharge la page.";rows.append(notice);});
   privateReadGroup?.sync();
   accessSection.hidden = !payload.fixtureObserverAccessAvailable;
   if (!accessSection.hidden) {
@@ -6365,8 +6452,8 @@ export const localArrDraftPage = `<!doctype html>
 <input id="private-mcp-account-id" type="text" readonly autocomplete="off">
 <p>Copie cet identifiant dans l’option <code>--account</code> du kit. Il ne donne aucun accès sans la connexion à deux facteurs et l’accord par source.</p>
 </section>
-<h2>Brouillons enregistrés</h2>
-<p>L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.</p>
+<h2 id="sources-heading">Brouillons enregistrés</h2>
+<p id="source-mode-note">L’activation est indisponible dans cette démo. Elle nécessitera de valider la connexion et les réglages sur l’instance réelle.</p>
 <p id="summary"></p><p id="rename-status" role="status" tabindex="-1"></p><ul id="draft-rows"></ul>
 <section id="fixture-addition-batch" hidden></section>
 <section id="observer-access" hidden>

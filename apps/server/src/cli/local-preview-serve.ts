@@ -1,3 +1,7 @@
+import {
+  activeArrBindingStore,
+  createActiveArrConnections,
+} from "../application/active-arr-connection.js";
 import { createApprovedPrivateArrDestinationPreview } from "../application/private-arr-destination-preview.js";
 import { createPrivateArrDraftAddition } from "../application/private-arr-draft-addition.js";
 import { Buffer } from "node:buffer";
@@ -49,6 +53,8 @@ export async function runLocalPreviewServe(
   try {
     const bundle = await loadLocalWebPreviewBundle();
     const sourceSetup = mode !== "preview";
+    const activeSources =
+      sourceSetup && env.ARRPILOT_ACTIVE_LOCAL_SOURCES === "1";
     const trialModule =
       mode === "mcp-trial"
         ? await import("./local-private-mcp-trial.js")
@@ -124,7 +130,13 @@ export async function runLocalPreviewServe(
           if (trialModule && trial && approval)
             runtime = await trialModule.startLocalPrivateMcpTrial(
               trial,
-              { approval, store: lease, openEnvelope: vault.open },
+              {
+                approval,
+                store: activeSources
+                  ? activeArrBindingStore({ store: lease, approval })
+                  : lease,
+                openEnvelope: vault.open,
+              },
               webOrigin,
             );
           if (signal?.aborted) return 0;
@@ -185,6 +197,15 @@ export async function runLocalPreviewServe(
                             store: lease,
                             openEnvelope: vault.open,
                           }),
+                        ...(activeSources
+                          ? {
+                              activeConnections: createActiveArrConnections({
+                                approval,
+                                store: lease,
+                                openEnvelope: vault.open,
+                              }),
+                            }
+                          : {}),
                         inspectPrivateDraft: createPrivateArrDraftInspection(
                           {
                             approval,

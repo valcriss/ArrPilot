@@ -125,6 +125,37 @@ stops the private UI and releases SQLite without deleting the drafts.
 
 ## Essai MCP local en lecture seule
 
+### Activation locale en lecture seule (opt-in)
+
+Le parcours de brouillons approuvés reste inchangé par défaut. Pour tester
+une source active persistante, arrêter le serveur local, conserver le fichier
+d’approbation privé (URL HTTPS, adresse IP numérique et empreinte de la clé
+exactes) et définir `ARRPILOT_ACTIVE_LOCAL_SOURCES=1` avant de lancer
+`source-setup-serve`. Se connecter avec le compte administrateur et son
+second facteur. Pour chacune des sources approuvées :
+
+1. Cliquer sur **Tester pour activer en lecture seule**. La version native,
+   les profils et les dossiers sont relus via HTTPS vérifié.
+2. Confirmer l’activation (preuve valable cinq minutes, liée à la session,
+   à la configuration et aux résultats). La confirmation vérifie à nouveau
+   ces valeurs. Une modification entraîne un nouveau test.
+3. La source apparaît comme active en lecture seule. La clé reste chiffrée
+   et seul l’administrateur qui a confirmé reçoit un droit de lecture,
+   sans reprendre les droits de démo ni accorder un droit d’écriture.
+   **Lire le catalogue actif** vérifie de nouveau le droit et l’approbation.
+4. **Désactiver (retour au brouillon)** supprime les droits et invalide
+   la révision active, sans contacter ni modifier Sonarr/Radarr.
+
+Pour une lecture MCP locale de sources **actives**, arrêter le serveur Web,
+conserver `ARRPILOT_ACTIVE_LOCAL_SOURCES=1` et les paramètres MCP de la
+section suivante ; relancer `mcp-trial-serve` avec les identifiants des
+sources actives. Un nouveau consentement OAuth en lecture seule est
+nécessaire. Une source désactivée ou dont le droit est retiré n’est plus lue.
+La restauration ramène les connexions actives à l’état de brouillon, sans
+droit ni activation automatique. Ce parcours ne configure pas encore
+les défauts d’écriture, ne lance aucune commande native et ne lève pas
+le gel du registre des commandes après restauration.
+
 Le démarrage normal et `source-setup-serve` ne démarrent pas le MCP. Pour
 essayer ce parcours depuis un checkout déjà compilé, termine d’abord la
 préparation et la lecture privée ci-dessus. Arrête les autres processus
