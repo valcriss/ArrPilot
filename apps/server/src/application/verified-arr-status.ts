@@ -9,6 +9,7 @@ import {
   privateHistoryFilters,
   historyNativeEventType,
   type PrivateHistoryFilters,
+  type privateHistoryOutput,
 } from "./private-arr-history.js";
 import {
   maxPrivateQueueBytes,
@@ -16,6 +17,7 @@ import {
   projectPrivateQueue,
   privateQueueFilters,
   type PrivateQueueFilters,
+  type privateQueueOutput,
 } from "./private-arr-queue.js";
 import { projectBoundedMovieStream } from "./bounded-movie-projection.js";
 import {
@@ -293,6 +295,7 @@ export function createVerifiedPrivateQueueReader(options: Options) {
     page: number,
     nativeId?: number,
     filters?: PrivateQueueFilters,
+    observe?: (raw: unknown, value: z.infer<typeof privateQueueOutput>) => void,
   ) => {
     if (
       !permit ||
@@ -327,15 +330,20 @@ export function createVerifiedPrivateQueueReader(options: Options) {
     const read = createVerifiedRead(
       options,
       path,
-      (kind, body) =>
-        projectPrivateQueue(
+      (kind, body) => {
+        const raw: unknown = JSON.parse(Buffer.from(body).toString("utf8"));
+        const value = projectPrivateQueue(
           kind,
           page,
-          JSON.parse(Buffer.from(body).toString("utf8")),
+          raw,
           new Date(),
           nativeId,
           chosen,
-        ),
+        );
+        if (nativeId !== undefined && value.state === "observed")
+          observe?.(raw, value);
+        return value;
+      },
       maxPrivateQueueBytes,
     );
     const result = await read(input, permit);
@@ -353,6 +361,10 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
     page: number,
     nativeId?: number,
     filters?: PrivateHistoryFilters,
+    observe?: (
+      raw: unknown,
+      value: z.infer<typeof privateHistoryOutput>,
+    ) => void,
   ) => {
     if (
       !permit ||
@@ -385,15 +397,20 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
     const read = createVerifiedRead(
       options,
       endpoint,
-      (kind, body) =>
-        projectPrivateHistory(
+      (kind, body) => {
+        const raw: unknown = JSON.parse(Buffer.from(body).toString("utf8"));
+        const value = projectPrivateHistory(
           kind,
           page,
-          JSON.parse(Buffer.from(body).toString("utf8")),
+          raw,
           new Date(),
           nativeId,
           chosen,
-        ),
+        );
+        if (nativeId !== undefined && value.state === "observed")
+          observe?.(raw, value);
+        return value;
+      },
       maxPrivateHistoryBytes,
     );
     const result = await read(input, permit);

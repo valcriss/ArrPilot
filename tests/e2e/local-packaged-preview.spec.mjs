@@ -984,7 +984,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
         expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
         await route.fulfill({
           json: {
-            state: "partial",
+            state: mediaReads === 1 ? "partial" : "observed",
             source: input.source,
             media: {
               kind: "radarr",
@@ -999,17 +999,73 @@ test("the private setup saves disabled drafts after two factors and never reveal
               kind: "radarr",
               page: 1,
               nextPage: null,
-              totalRecords: 0,
+              totalRecords: mediaReads === 1 ? 0 : 1,
               beyondPageLimit: false,
               observedAt: "2026-01-03T00:00:00.000Z",
-              rows: [],
-              pageSummary: emptyQueueSummary,
+              rows:
+                mediaReads === 1
+                  ? []
+                  : [
+                      {
+                        queueId: 31,
+                        label: "Transfert exact de recette",
+                        state: "downloading",
+                        progress: 80,
+                        sizeBytes: 100,
+                        remainingBytes: 20,
+                      },
+                    ],
+              pageSummary:
+                mediaReads === 1
+                  ? emptyQueueSummary
+                  : oneQueueSummary("downloading", 100, 20),
               appliedFilters: input.queueFilters,
             },
-            history: { state: "unavailable" },
+            history:
+              mediaReads === 1
+                ? { state: "unavailable" }
+                : {
+                    state: "observed",
+                    kind: "radarr",
+                    page: 1,
+                    nextPage: null,
+                    totalRecords: 1,
+                    beyondPageLimit: false,
+                    observedAt: "2026-01-03T00:00:00.000Z",
+                    fileEvidence: "not-checked",
+                    receiptCorrelation: "not-established",
+                    appliedFilters: input.historyFilters,
+                    rows: [
+                      {
+                        eventId: 41,
+                        event: "ignored-recorded",
+                        occurredAt: "2026-01-02T00:00:00.000Z",
+                        media: {
+                          kind: "movie",
+                          movieId: 8,
+                          title: "Média précis de recette",
+                        },
+                        reportedResolution: null,
+                      },
+                    ],
+                  },
             identity: "same-source-media-only",
             diskEvidence: "not-checked",
-            transferCorrelation: "not-established",
+            transferCorrelation:
+              mediaReads === 1 ? "not-established" : "native-page-links",
+            ...(mediaReads === 1
+              ? {}
+              : {
+                  nativeTransferLinks: {
+                    scope: "current-queue-and-history-pages",
+                    linkableQueueEntries: 1,
+                    linkableHistoryEvents: 1,
+                    ambiguousQueueEntries: 0,
+                    links: [
+                      { queueId: 31, eventId: mediaReads === 2 ? 41 : 99 },
+                    ],
+                  },
+                }),
           },
         });
       },
@@ -1046,6 +1102,29 @@ test("the private setup saves disabled drafts after two factors and never reveal
         exact: false,
       }),
     ).toBeVisible();
+    await mediaButton.click();
+    await expect(evidencePanel.getByRole("status")).toHaveText(
+      "Observations disponibles.",
+    );
+    await expect(
+      evidencePanel.getByText(
+        "Identité native concordante sur ces pages : file n°31 ↔ événement n°41",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      evidencePanel.getByRole("listitem").filter({ hasText: "File n°31" }),
+    ).toBeVisible();
+    await expect(
+      evidencePanel.getByRole("listitem").filter({ hasText: "Événement n°41" }),
+    ).toBeVisible();
+    await mediaButton.click();
+    await expect(evidencePanel.getByRole("status")).toHaveText(
+      "Média indisponible.",
+    );
+    await expect(
+      evidencePanel.getByText("Identité native concordante", { exact: false }),
+    ).toHaveCount(0);
     await evidencePanel.getByRole("spinbutton").fill("9");
     await expect(
       evidencePanel.getByText("Média précis de recette", { exact: false }),

@@ -538,7 +538,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_media_download_evidence",
           {
             description:
-              "Read a current declared film or series file state and independent, native filtered queue and history pages for one exact local media ID on one explicitly approved source. Use source-native IDs, not TMDB/TVDB. Partial results distinguish unavailable pages from empty pages; Optional queueFilters.nativeStatus/queueFilters.protocol and historyFilters.event are native pre-pagination filters; queue telemetry and history statistics cover only the respective native pages. The link is only the same media on the same source, not a correlation of transfers or commands; no disk check, client access or writes.",
+              "Read a current declared film or series file state and independent, native filtered queue and history pages for one exact local media ID on one explicitly approved source. Use source-native IDs, not TMDB/TVDB. Partial results distinguish unavailable pages from empty pages; Optional queueFilters.nativeStatus/queueFilters.protocol and historyFilters.event are native pre-pagination filters; queue telemetry and history statistics cover only the respective native pages. Exact native transfer identity may link queue entries and history events on the two current pages of the same source and media; absent links do not establish absence, unique transfer counts, ArrPilot commands or file presence. No raw download IDs, disk check, client access or writes.",
             inputSchema: privateMediaEvidenceInput,
             outputSchema: privateMediaEvidenceOutput,
             annotations: {

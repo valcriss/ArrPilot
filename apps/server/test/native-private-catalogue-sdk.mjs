@@ -254,6 +254,13 @@ export async function rehearseNativeCatalogueSdk(
       event: "ignored-recorded",
     });
     assert.equal(evidence.transferCorrelation, "not-established");
+    assert.deepEqual(evidence.nativeTransferLinks, {
+      scope: "current-queue-and-history-pages",
+      linkableQueueEntries: 0,
+      linkableHistoryEvents: 0,
+      ambiguousQueueEntries: 0,
+      links: [],
+    });
 
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),

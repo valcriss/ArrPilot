@@ -406,6 +406,14 @@ export async function rehearseNativeWebCatalogue(
       assert.equal(result?.state, "observed");
       assert.equal(result.queue.state, "observed");
       assert.equal(result.history.state, "observed");
+      assert.equal(result.transferCorrelation, "not-established");
+      assert.deepEqual(result.nativeTransferLinks, {
+        scope: "current-queue-and-history-pages",
+        linkableQueueEntries: 0,
+        linkableHistoryEvents: 0,
+        ambiguousQueueEntries: 0,
+        links: [],
+      });
       assert.deepEqual(result.queue.appliedFilters, {
         nativeStatus: "downloading",
         protocol: "torrent",
@@ -432,7 +440,16 @@ export async function rehearseNativeWebCatalogue(
           exact: false,
         }),
       ).toBeVisible();
+      await expect(
+        evidence.getByText(
+          "Aucun lien établi sur ces pages ; cela ne prouve pas une absence de transfert.",
+          { exact: true },
+        ),
+      ).toBeVisible();
       await evidence.getByRole("spinbutton").fill("");
+      await expect(
+        evidence.getByText("Aucun lien établi sur ces pages", { exact: false }),
+      ).toHaveCount(0);
       await expect(
         evidence.getByText("Fichier signalé par Arr", { exact: false }),
       ).toHaveCount(0);
