@@ -1126,5 +1126,54 @@ class CiNodeMirror(unittest.TestCase):
                 self.assertFalse(result_file.exists())
 
 
+    def test_only_exact_manifest_rate_limit_falls_back_to_original_pin(self):
+        recipe = (ROOT / "Dockerfile").read_text()
+        pin = next(line.split()[1] for line in recipe.splitlines()
+                   if line.startswith("FROM node:"))
+        mirror = "public.ecr.aws/docker/library/" + pin
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            context = work / "snapshot"
+            context.mkdir()
+            (context / "Dockerfile").write_text(recipe)
+            wrapper = work / "docker"
+            wrapper.write_text(
+                '#!/bin/sh\nset -eu\n'
+                'test "$1:$2:$3:$4" = build:--platform:linux/amd64:-f\n'
+                'test "$6" = "$SNAPSHOT"\n'
+                'if [ "$5" = "$SNAPSHOT/Dockerfile" ]; then\n'
+                '  echo original >> "$CALLS"\n'
+                '  exit "$FALLBACK_STATUS"\n'
+                'fi\n'
+                'grep -Fq "FROM $MIRROR AS base" "$5"\n'
+                'echo mirror >> "$CALLS"\n'
+                'printf "%s\n" "$FAILURE" >&2\n'
+                'exit 9\n'
+            )
+            wrapper.chmod(0o700)
+            calls = work / "calls"
+            cmd = ["bash", str(ROOT / "docker/build-ci-node-mirror.sh"),
+                   str(context), "--platform", "linux/amd64"]
+            base_env = os.environ | {"PATH": f"{work}:{os.environ['PATH']}",
+                                     "SNAPSHOT": str(context), "CALLS": str(calls),
+                                     "MIRROR": mirror}
+            exact = f"ERROR: failed to resolve source metadata for {mirror}: 429 Too Many Requests"
+            examples = (
+                (exact, "0", ["mirror", "original"], 0),
+                (exact, "8", ["mirror", "original"], 8),
+                (exact.replace("429 Too Many Requests", "500 Server Error"), "0", ["mirror"], 9),
+                (exact.replace(pin, pin[:-1] + "1"), "0", ["mirror"], 9),
+                ("ERROR: npm registry 429 Too Many Requests", "0", ["mirror"], 9),
+                ("ERROR: compilation failed", "0", ["mirror"], 9),
+            )
+            for failure, fallback, expected_calls, expected_code in examples:
+                with self.subTest(failure=failure, fallback=fallback):
+                    calls.unlink(missing_ok=True)
+                    result = subprocess.run(cmd, env=base_env | {"FAILURE": failure, "FALLBACK_STATUS": fallback},
+                                            capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, expected_code, result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(), expected_calls)
+                    self.assertEqual((context / "Dockerfile").read_text(), recipe)
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,18 @@ case "$arch:$(uname -m)" in
   arm64:aarch64) scanner="trivy_0.77.0_Linux-ARM64.tar.gz"; scanner_sha=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 ;;
   *) exit 2 ;;
 esac
+# Fail before building expensive images if the host OAuth test toolchain is missing.
+if ! command -v node >/dev/null || ! command -v pnpm >/dev/null; then
+  echo "Candidate host tooling requires the pinned Node.js and pnpm versions." >&2
+  exit 1
+fi
+expected_node="v$(cat .node-version)"
+expected_pnpm=$(node -p "require('./package.json').packageManager.split('@')[1]")
+if ! actual_node=$(node --version) || ! actual_pnpm=$(pnpm --version) ||
+  [[ "$actual_node" != "$expected_node" || "$actual_pnpm" != "$expected_pnpm" ]]; then
+  echo "Candidate host Node.js or pnpm version does not match the repository pins." >&2
+  exit 1
+fi
 mkdir -p "$output"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
