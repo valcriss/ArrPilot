@@ -38,6 +38,7 @@ model UserAccount {
   totpFactor         TotpFactor?
   arrGrants          ArrInstanceGrant[]
   monitoringRules    MonitoringRuleIntent[]
+  commandIntents     ArrCommandIntent[]
 
   @@index([roleKey, isActive])
   @@map("user_accounts")
@@ -96,6 +97,7 @@ model ArrInstance {
   grants          ArrInstanceGrant[]
   draft           ArrInstanceDraft?
   monitoringRules MonitoringRuleIntent[]
+  commandIntents  ArrCommandIntent[]
 
   @@map("arr_instances")
 }
@@ -186,4 +188,53 @@ model MonitoringRuleEpisodePosition {
   @@id([ruleId, ordinal])
   @@unique([ruleId, season, episode])
   @@map("monitoring_rule_episode_positions")
+}
+
+model ArrCommandLedgerState {
+  id         Int    @id
+  writeHold  Int    @map("write_hold")
+  holdReason String @map("hold_reason")
+
+  @@map("arr_command_ledger_state")
+}
+
+model ArrCommandIntent {
+  id                   String            @id
+  creatorId            String?           @map("creator_id")
+  instanceId           String?           @map("instance_id")
+  operation            String
+  channel              String
+  targetKind           String            @map("target_kind")
+  mediaId              Int               @map("media_id")
+  itemId               Int               @map("item_id")
+  tmdbId               Int?              @map("tmdb_id")
+  seasonNumber         Int?              @map("season_number")
+  episodeNumber        Int?              @map("episode_number")
+  state                String
+  reason               String
+  createdAtMs          BigInt            @map("created_at_ms")
+  updatedAtMs          BigInt            @map("updated_at_ms")
+  claimDigest          String?           @map("claim_digest")
+  dispatchAdmittedAtMs BigInt?           @map("dispatch_admitted_at_ms")
+  nativeCommandId      Int?              @map("native_command_id")
+  creator              UserAccount?      @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  instance             ArrInstance?      @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  events               ArrCommandEvent[]
+
+  @@index([creatorId, instanceId, createdAtMs, id])
+  @@map("arr_command_intents")
+}
+
+model ArrCommandEvent {
+  id           Int              @id @default(autoincrement())
+  commandId    String           @map("command_id")
+  observedAtMs BigInt           @map("observed_at_ms")
+  state        String
+  reason       String
+  origin       String
+  command      ArrCommandIntent @relation(fields: [commandId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([commandId, state])
+  @@index([commandId, id])
+  @@map("arr_command_events")
 }

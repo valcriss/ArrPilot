@@ -1335,3 +1335,18 @@ Une correspondance bloque la sélection ; l'absence de correspondance ne
 prouve pas l'absence de doublon. La référence expire au plus tard dans
 cinq minutes, sans prolonger l'observation. Aucun téléchargement, aucune
 commande envoyée.
+
+**Command journal / Registre des commandes :** the read-only kit does
+not dispatch downloads. The internal SQLite command ledger distinguishes
+local intent, one-time dispatch admission, adapter acknowledgement and
+unknown outcome. Restoring an installation quarantines any unresolved
+reserved/dispatching records and holds command writes, even after
+source/grant reactivation, until a separate reconciliation review.
+The restore preview reports `commandsQuarantined` and
+`commandWritesHeld`. No native transfer is implied by a receipt.
+
+Le kit en lecture seule n'envoie aucune commande. Le registre local
+distingue l'intention, l'admission avant envoi et le résultat connu ou
+inconnu. Après restauration, les tentatives non résolues sont mises en
+quarantaine et les écritures restent suspendues jusqu'à une revue
+distincte, même en cas de réactivation des droits.

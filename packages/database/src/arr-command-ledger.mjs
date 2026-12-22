@@ -1,0 +1,606 @@
+import { createHash, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { isSupportedWalEngine } from "./wal-maintenance.mjs";
+
+// This is an internal repository, not a command transport. The startup lease
+// owner authenticates the subject and verifies channel/confirmation before
+// invoking it. No URL, raw release, token, adapter, or network callback is accepted.
+const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/u;
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const validId = (v) => typeof v === "string" && idPattern.test(v);
+const uuid = (v) => typeof v === "string" && uuidPattern.test(v);
+const num = (v, min = 1, max = 2147483647) =>
+  Number.isSafeInteger(v) && v >= min && v <= max;
+const clock = () => {
+  const value = Date.now();
+  if (!num(value, 1, 8_640_000_000_000_000))
+    throw Error("COMMAND_LEDGER_CLOCK");
+  return value;
+};
+function shape(value, required, optional = []) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype ||
+      Object.getPrototypeOf(value) === null) &&
+    required.every((k) => Object.hasOwn(value, k)) &&
+    Object.keys(value).every(
+      (k) => required.includes(k) || optional.includes(k),
+    )
+  );
+}
+function targetOf(value) {
+  if (
+    shape(value, ["kind", "movieId", "tmdbId"]) &&
+    value.kind === "film" &&
+    num(value.movieId) &&
+    num(value.tmdbId)
+  )
+    return { kind: "film", movieId: value.movieId, tmdbId: value.tmdbId };
+  if (
+    shape(value, [
+      "kind",
+      "seriesId",
+      "episodeId",
+      "seasonNumber",
+      "episodeNumber",
+    ]) &&
+    value.kind === "episode" &&
+    num(value.seriesId) &&
+    num(value.episodeId) &&
+    num(value.seasonNumber, 0, 9999) &&
+    num(value.episodeNumber, 1, 9999)
+  )
+    return {
+      kind: "episode",
+      seriesId: value.seriesId,
+      episodeId: value.episodeId,
+      seasonNumber: value.seasonNumber,
+      episodeNumber: value.episodeNumber,
+    };
+  return null;
+}
+/** Capture only normalized scalars before scheduling asynchronous lease work. */
+export function parseCommandLedgerRequest(action, actor, value) {
+  if (
+    !validId(actor) ||
+    !shape(
+      value,
+      ["sourceId"],
+      [
+        "operationId",
+        "operation",
+        "channel",
+        "target",
+        "claimId",
+        "outcome",
+        "nativeCommandId",
+        "after",
+      ],
+    ) ||
+    !validId(value.sourceId)
+  )
+    return null;
+  const sourceId = value.sourceId;
+  if (action === "list") {
+    if (!shape(value, ["sourceId"], ["after"])) return null;
+    const after = value.after;
+    if (
+      after !== undefined &&
+      (!shape(after, ["createdAtMs", "operationId"]) ||
+        !num(after.createdAtMs, 1, 8_640_000_000_000_000) ||
+        !uuid(after.operationId))
+    )
+      return null;
+    return {
+      action,
+      actor,
+      sourceId,
+      ...(after
+        ? {
+            after: {
+              createdAtMs: after.createdAtMs,
+              operationId: after.operationId,
+            },
+          }
+        : {}),
+    };
+  }
+  if (!uuid(value.operationId)) return null;
+  const common = { actor, sourceId, operationId: value.operationId };
+  if (action === "reserve") {
+    if (
+      !shape(value, [
+        "sourceId",
+        "operationId",
+        "operation",
+        "channel",
+        "target",
+      ]) ||
+      !["release-grab", "targeted-search"].includes(value.operation) ||
+      !["web", "mcp"].includes(value.channel)
+    )
+      return null;
+    const target = targetOf(value.target);
+    return target
+      ? {
+          action,
+          ...common,
+          operation: value.operation,
+          channel: value.channel,
+          target,
+        }
+      : null;
+  }
+  if (["read", "claim", "cancel"].includes(action)) {
+    return shape(value, ["sourceId", "operationId"])
+      ? { action, ...common }
+      : null;
+  }
+  if (action === "admit-dispatch")
+    return shape(value, ["sourceId", "operationId", "claimId"]) &&
+      uuid(value.claimId)
+      ? { action, ...common, claimId: value.claimId }
+      : null;
+  if (action === "settle") {
+    if (
+      !shape(
+        value,
+        ["sourceId", "operationId", "claimId", "outcome"],
+        ["nativeCommandId"],
+      ) ||
+      !uuid(value.claimId) ||
+      !["accepted", "rejected", "outcome-unknown"].includes(value.outcome) ||
+      (value.nativeCommandId !== undefined &&
+        (value.outcome !== "accepted" || !num(value.nativeCommandId)))
+    )
+      return null;
+    return {
+      action,
+      ...common,
+      claimId: value.claimId,
+      outcome: value.outcome,
+      nativeCommandId: value.nativeCommandId ?? null,
+    };
+  }
+  return null;
+}
+function dbWrite(file, work) {
+  const uri = pathToFileURL(file);
+  uri.searchParams.set("mode", "rw");
+  const db = new DatabaseSync(uri.href, {
+    allowExtension: false,
+    timeout: 500,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON");
+    if (
+      !isSupportedWalEngine(
+        db.prepare("SELECT sqlite_version() AS version").get()?.version,
+      ) ||
+      db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "wal"
+    )
+      throw Error("COMMAND_LEDGER_WAL");
+    // Durable dispatch-intent must precede any transport attempt.
+    db.exec("PRAGMA synchronous = FULL; BEGIN IMMEDIATE");
+    const result = work(db);
+    db.exec("COMMIT");
+    return result;
+  } catch (e) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw e;
+  } finally {
+    db.close();
+  }
+}
+function dbRead(file, work) {
+  const db = new DatabaseSync(file, {
+    readOnly: true,
+    allowExtension: false,
+    timeout: 500,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema = OFF; BEGIN");
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+function allowed(db, actor, sourceId, write) {
+  const row = db
+    .prepare(
+      `SELECT source.kind, grant_row.level, role.key AS role
+      FROM user_accounts account
+      JOIN roles role ON role.key=account.role_key AND role.is_builtin=1
+      JOIN arr_instance_grants grant_row ON grant_row.user_id=account.id
+      JOIN arr_instances source ON source.id=grant_row.instance_id
+      WHERE account.id=? AND source.id=? AND account.is_active=1
+      AND source.is_enabled=1 AND source.kind IN ('radarr','sonarr')
+      AND role.key IN ('administrator','user','observer')
+      AND grant_row.level IN ('read','write')
+      AND NOT EXISTS (SELECT 1 FROM arr_instance_drafts draft WHERE draft.instance_id=source.id)`,
+    )
+    .get(actor, sourceId);
+  return row && (!write || (row.level === "write" && row.role !== "observer"))
+    ? row
+    : null;
+}
+function gate(db) {
+  const row = db
+    .prepare(
+      "SELECT write_hold,hold_reason FROM arr_command_ledger_state WHERE id=1",
+    )
+    .get();
+  if (
+    !row ||
+    !(
+      (row.write_hold === 0 && row.hold_reason === "fresh") ||
+      (row.write_hold === 1 &&
+        ["migration-review", "restored"].includes(row.hold_reason))
+    )
+  )
+    throw Error("COMMAND_LEDGER_GATE");
+  return row;
+}
+const digestClaim = (id) =>
+  createHash("sha256")
+    .update("arrpilot-command-claim-v1:" + id)
+    .digest("hex");
+const hidden = { state: "not-visible" };
+function get(db, id) {
+  return db.prepare("SELECT * FROM arr_command_intents WHERE id=?").get(id);
+}
+function owns(row, q) {
+  return row?.creator_id === q.actor && row.instance_id === q.sourceId;
+}
+function storedTarget(r) {
+  return r.target_kind === "film"
+    ? { kind: "film", movieId: r.media_id, tmdbId: r.tmdb_id }
+    : {
+        kind: "episode",
+        seriesId: r.media_id,
+        episodeId: r.item_id,
+        seasonNumber: r.season_number,
+        episodeNumber: r.episode_number,
+      };
+}
+function validEvents(row, events) {
+  if (events.length < 1 || events.length > 3) return false;
+  const [first, second, third] = events;
+  if (
+    first.state !== "reserved" ||
+    first.reason !== "confirmed-intent" ||
+    first.origin !== "actor" ||
+    first.observed_at_ms !== row.created_at_ms
+  )
+    return false;
+  if (second) {
+    if (second.state === "dispatching") {
+      if (second.reason !== "dispatch-intent" || second.origin !== "actor")
+        return false;
+      if (third) {
+        const valid =
+          (third.state === "accepted" &&
+            third.reason === "adapter-accepted" &&
+            third.origin === "adapter") ||
+          (third.state === "rejected" &&
+            third.reason === "adapter-rejected" &&
+            third.origin === "adapter") ||
+          (third.state === "outcome-unknown" &&
+            ((third.reason === "ambiguous-response" &&
+              third.origin === "adapter") ||
+              ([
+                "startup-interrupted",
+                "authorization-changed",
+                "restored-uncertain",
+              ].includes(third.reason) &&
+                third.origin === "system")));
+        if (!valid) return false;
+      }
+    } else {
+      if (
+        third ||
+        !(
+          (second.state === "cancelled-before-dispatch" &&
+            ((second.reason === "actor-cancelled" &&
+              second.origin === "actor") ||
+              (second.reason === "startup-reservation" &&
+                second.origin === "system"))) ||
+          (second.state === "outcome-unknown" &&
+            second.reason === "restored-uncertain" &&
+            second.origin === "system")
+        )
+      )
+        return false;
+    }
+  }
+  return (
+    events.at(-1)?.state === row.state && events.at(-1)?.reason === row.reason
+  );
+}
+function receipt(db, row) {
+  const events = db
+    .prepare(
+      "SELECT id,observed_at_ms,state,reason,origin FROM arr_command_events WHERE command_id=? ORDER BY id LIMIT 6",
+    )
+    .all(row.id);
+  if (!validEvents(row, events)) throw Error("COMMAND_LEDGER_HISTORY");
+  return {
+    operationId: row.id,
+    sourceId: row.instance_id,
+    operation: row.operation,
+    channel: row.channel,
+    target: storedTarget(row),
+    state: row.state,
+    reason: row.reason,
+    createdAt: new Date(row.created_at_ms).toISOString(),
+    updatedAt: new Date(row.updated_at_ms).toISOString(),
+    dispatchAdmittedAt:
+      row.dispatch_admitted_at_ms === null
+        ? null
+        : new Date(row.dispatch_admitted_at_ms).toISOString(),
+    nativeCommandId: row.native_command_id,
+    // These are journal states, never transfer/file observations.
+    transfer: "not-checked",
+    file: "not-checked",
+    events: events.map((e) => ({
+      sequence: e.id,
+      state: e.state,
+      reason: e.reason,
+      origin: e.origin,
+      observedAt: new Date(e.observed_at_ms).toISOString(),
+    })),
+  };
+}
+function recorded(db, row, state = "recorded") {
+  return { state, receipt: receipt(db, row) };
+}
+function append(db, id, state, reason, origin, at) {
+  db.prepare(
+    "INSERT INTO arr_command_events (command_id,observed_at_ms,state,reason,origin) VALUES (?,?,?,?,?)",
+  ).run(id, at, state, reason, origin);
+}
+function transition(
+  db,
+  row,
+  state,
+  reason,
+  origin,
+  { claimDigest = row.claim_digest, nativeId = null } = {},
+) {
+  const t = clock();
+  const changed = db
+    .prepare(
+      "UPDATE arr_command_intents SET state=?,reason=?,updated_at_ms=?,claim_digest=?,native_command_id=? WHERE id=? AND state=?",
+    )
+    .run(state, reason, t, claimDigest, nativeId, row.id, row.state);
+  if (changed.changes !== 1) throw Error("COMMAND_LEDGER_TRANSITION");
+  append(db, row.id, state, reason, origin, t);
+  return get(db, row.id);
+}
+function reserve(db, q, permission) {
+  if (permission.kind !== (q.target.kind === "film" ? "radarr" : "sonarr"))
+    return { state: "invalid-target" };
+  const existing = get(db, q.operationId);
+  if (existing) {
+    if (!owns(existing, q)) return hidden;
+    if (
+      existing.operation !== q.operation ||
+      existing.channel !== q.channel ||
+      JSON.stringify(storedTarget(existing)) !== JSON.stringify(q.target)
+    )
+      return { state: "conflict" };
+    return recorded(db, existing, "replayed");
+  }
+  const hold = gate(db);
+  if (hold.write_hold !== 0) return { state: "held", reason: hold.hold_reason };
+  const film = q.target.kind === "film",
+    mediaId = film ? q.target.movieId : q.target.seriesId,
+    itemId = film ? q.target.movieId : q.target.episodeId;
+  // Across actors and operation kinds, an unresolved same target is unsafe.
+  if (
+    db
+      .prepare(
+        `SELECT 1 FROM arr_command_intents WHERE instance_id=? AND target_kind=? AND item_id=?
+         AND state IN ('reserved','dispatching','accepted','outcome-unknown') LIMIT 1`,
+      )
+      .get(q.sourceId, q.target.kind, itemId)
+  )
+    return { state: "target-unresolved" };
+  const at = clock();
+  db.prepare(
+    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?)`,
+  ).run(
+    q.operationId,
+    q.actor,
+    q.sourceId,
+    q.operation,
+    q.channel,
+    q.target.kind,
+    mediaId,
+    itemId,
+    film ? q.target.tmdbId : null,
+    film ? null : q.target.seasonNumber,
+    film ? null : q.target.episodeNumber,
+    at,
+    at,
+  );
+  append(db, q.operationId, "reserved", "confirmed-intent", "actor", at);
+  return recorded(db, get(db, q.operationId));
+}
+function list(db, q, permission) {
+  const after = q.after;
+  const rows = db
+    .prepare(
+      `SELECT * FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
+    AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
+    )
+    .all(
+      q.actor,
+      q.sourceId,
+      permission.kind === "radarr" ? "film" : "episode",
+      after?.createdAtMs ?? null,
+      after?.createdAtMs ?? null,
+      after?.operationId ?? null,
+    );
+  const last = rows.length > 20 ? rows[19] : null;
+  return {
+    state: "listed",
+    next: last
+      ? { createdAtMs: last.created_at_ms, operationId: last.id }
+      : null,
+    receipts: rows.slice(0, 20).map((row) => receipt(db, row)),
+  };
+}
+function mutate(db, q) {
+  const permission = allowed(db, q.actor, q.sourceId, true);
+  if (q.action === "reserve")
+    return permission ? reserve(db, q, permission) : hidden;
+  const row = get(db, q.operationId);
+  if (!owns(row, q)) return hidden;
+  // A transport result after access is revoked must never be shown or
+  // re-authorize work. Preserve uncertainty under the exact outstanding claim.
+  const exactKind =
+    permission?.kind === (row.target_kind === "film" ? "radarr" : "sonarr");
+  if (
+    !permission ||
+    !exactKind ||
+    (["settle", "admit-dispatch"].includes(q.action) &&
+      gate(db).write_hold !== 0)
+  ) {
+    if (
+      ["settle", "admit-dispatch"].includes(q.action) &&
+      row.state === "dispatching" &&
+      row.claim_digest === digestClaim(q.claimId)
+    )
+      transition(db, row, "outcome-unknown", "authorization-changed", "system");
+    return hidden;
+  }
+  if (q.action === "cancel") {
+    return row.state === "reserved"
+      ? recorded(
+          db,
+          transition(
+            db,
+            row,
+            "cancelled-before-dispatch",
+            "actor-cancelled",
+            "actor",
+          ),
+        )
+      : { state: "not-claimable" };
+  }
+  if (gate(db).write_hold !== 0)
+    return { state: "held", reason: gate(db).hold_reason };
+  if (q.action === "claim") {
+    if (row.state !== "reserved") return { state: "not-claimable" };
+    const claimId = randomUUID();
+    const updated = transition(
+      db,
+      row,
+      "dispatching",
+      "dispatch-intent",
+      "actor",
+      { claimDigest: digestClaim(claimId) },
+    );
+    return { state: "claimed", claimId, receipt: receipt(db, updated) };
+  }
+  if (row.claim_digest !== digestClaim(q.claimId))
+    return { state: "not-claimable" };
+  if (q.action === "admit-dispatch") {
+    if (row.state !== "dispatching" || row.dispatch_admitted_at_ms !== null)
+      return { state: "not-claimable" };
+    const at = clock();
+    const changed = db
+      .prepare(
+        "UPDATE arr_command_intents SET dispatch_admitted_at_ms=?,updated_at_ms=? WHERE id=? AND state='dispatching' AND dispatch_admitted_at_ms IS NULL AND claim_digest=?",
+      )
+      .run(at, at, row.id, digestClaim(q.claimId));
+    return changed.changes === 1
+      ? { state: "admitted" }
+      : { state: "not-claimable" };
+  }
+  if (q.action === "settle") {
+    if (
+      q.outcome === "accepted" &&
+      (row.operation === "targeted-search") !== (q.nativeCommandId !== null)
+    )
+      return { state: "invalid-result" };
+    if (
+      row.state === "dispatching" &&
+      row.dispatch_admitted_at_ms === null &&
+      q.outcome !== "outcome-unknown"
+    )
+      return { state: "invalid-result" };
+    if (row.state !== "dispatching") {
+      return row.state === q.outcome &&
+        row.native_command_id === q.nativeCommandId
+        ? recorded(db, row, "replayed")
+        : { state: "conflict" };
+    }
+    const reason =
+      q.outcome === "accepted"
+        ? "adapter-accepted"
+        : q.outcome === "rejected"
+          ? "adapter-rejected"
+          : "ambiguous-response";
+    return recorded(
+      db,
+      transition(db, row, q.outcome, reason, "adapter", {
+        nativeId: q.nativeCommandId,
+      }),
+    );
+  }
+  return { state: "invalid" };
+}
+export function runCommandLedgerUnderLease(file, request) {
+  if (!request) return { state: "invalid" };
+  if (request.action === "read" || request.action === "list")
+    return dbRead(file, (db) => {
+      const permission = allowed(db, request.actor, request.sourceId, false);
+      if (!permission) return hidden;
+      if (request.action === "list") return list(db, request, permission);
+      const row = get(db, request.operationId);
+      return owns(row, request) &&
+        permission.kind === (row.target_kind === "film" ? "radarr" : "sonarr")
+        ? recorded(db, row, "visible")
+        : hidden;
+    });
+  return dbWrite(file, (db) => mutate(db, request));
+}
+/** Startup never sends or retries a command. A prior reserved intent was not
+ * claimed; a prior durable dispatch intent may have reached Arr. */
+export function recoverInterruptedCommandsUnderLease(file) {
+  const pending = dbRead(
+    file,
+    (db) =>
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_command_intents WHERE state IN ('reserved','dispatching')",
+        )
+        .get().n,
+  );
+  if (!pending) return { recovered: 0 };
+  return dbWrite(file, (db) => {
+    const t = clock();
+    db.prepare(
+      `INSERT INTO arr_command_events (command_id,observed_at_ms,state,reason,origin)
+      SELECT id,?,CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+      CASE state WHEN 'reserved' THEN 'startup-reservation' ELSE 'startup-interrupted' END,'system'
+      FROM arr_command_intents WHERE state IN ('reserved','dispatching')`,
+    ).run(t);
+    const updated = db
+      .prepare(
+        `UPDATE arr_command_intents SET
+      reason=CASE state WHEN 'reserved' THEN 'startup-reservation' ELSE 'startup-interrupted' END,
+      state=CASE state WHEN 'reserved' THEN 'cancelled-before-dispatch' ELSE 'outcome-unknown' END,
+      updated_at_ms=? WHERE state IN ('reserved','dispatching')`,
+      )
+      .run(t);
+    return { recovered: Number(updated.changes) };
+  });
+}

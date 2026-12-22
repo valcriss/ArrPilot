@@ -100,6 +100,26 @@ function requireNoRestoredAccess(file) {
       )
       .get();
     if (present !== 0) throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_command_ledger_state' AND type='table'",
+        )
+        .get()
+    ) {
+      const gate = db
+        .prepare(
+          "SELECT write_hold,hold_reason FROM arr_command_ledger_state WHERE id=1",
+        )
+        .get();
+      const active = db
+        .prepare(
+          "SELECT 1 FROM arr_command_intents WHERE state IN ('reserved','dispatching') LIMIT 1",
+        )
+        .get();
+      if (gate?.write_hold !== 1 || gate.hold_reason !== "restored" || active)
+        throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    }
   } finally {
     db.close();
   }

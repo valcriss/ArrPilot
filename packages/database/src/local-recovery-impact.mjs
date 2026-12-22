@@ -36,6 +36,39 @@ const changes = [
   ],
 ];
 
+function hasCommandLedger(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_command_ledger_state' AND type='table'",
+    )
+    .get();
+}
+function quarantineCommands(db, now) {
+  if (!hasCommandLedger(db)) return;
+  const count = db
+    .prepare(
+      "SELECT count(*) AS n FROM arr_command_intents WHERE state IN ('reserved','dispatching')",
+    )
+    .get().n;
+  if (count > 0) {
+    const t = now();
+    if (!Number.isSafeInteger(t) || t < 1 || t > 8_640_000_000_000_000)
+      throw Object.assign(new Error("RECOVERY_COMMAND_CLOCK_INVALID"), {
+        code: "RECOVERY_COMMAND_CLOCK_INVALID",
+      });
+    db.prepare(
+      `INSERT INTO arr_command_events (command_id,observed_at_ms,state,reason,origin)
+      SELECT id,?,'outcome-unknown','restored-uncertain','system' FROM arr_command_intents WHERE state IN ('reserved','dispatching')`,
+    ).run(t);
+    db.prepare(
+      "UPDATE arr_command_intents SET state='outcome-unknown',reason='restored-uncertain',updated_at_ms=? WHERE state IN ('reserved','dispatching')",
+    ).run(t);
+  }
+  db.exec(
+    "UPDATE arr_command_ledger_state SET write_hold=1,hold_reason='restored' WHERE id=1",
+  );
+}
+
 export function resetRestoredAccess(file, now = Date.now) {
   const db = new DatabaseSync(file, { allowExtension: false });
   try {
@@ -61,6 +94,7 @@ export function resetRestoredAccess(file, now = Date.now) {
                   SELECT id, ?, 'restored' FROM monitoring_rule_intents WHERE status = 'scheduled'`,
       ).run(observedAt);
     }
+    quarantineCommands(db, now);
     for (const [, , where, statement] of changes)
       db.exec(statement + " " + where);
     db.exec("COMMIT");
@@ -87,9 +121,23 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
           "WHERE confirmed_at_ms IS NOT NULL",
         ),
       },
-      reset: Object.fromEntries(
-        changes.map(([name, table, where]) => [name, count(table, where)]),
-      ),
+      reset: {
+        ...Object.fromEntries(
+          changes.map(([name, table, where]) => [name, count(table, where)]),
+        ),
+        ...(hasCommandLedger(db)
+          ? {
+              commandsQuarantined: count(
+                "arr_command_intents",
+                "WHERE state IN ('reserved','dispatching')",
+              ),
+              commandWritesHeld: count(
+                "arr_command_ledger_state",
+                "WHERE write_hold=0",
+              ),
+            }
+          : {}),
+      },
     };
   } finally {
     db.close();

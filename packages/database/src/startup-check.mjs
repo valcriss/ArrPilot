@@ -2,6 +2,11 @@ import { Buffer } from "node:buffer";
 import { acquireDatabaseMaintenance } from "./maintenance-lock.mjs";
 import { assertDatabaseSchema } from "./schema-check.mjs";
 import { createStartupLeaseScope } from "./startup-lease-scope.mjs";
+import {
+  parseCommandLedgerRequest,
+  runCommandLedgerUnderLease,
+  recoverInterruptedCommandsUnderLease,
+} from "./arr-command-ledger.mjs";
 
 /**
  * Verify the schema under the same lease used by maintenance. On success
@@ -40,6 +45,12 @@ export async function acquireStartupDatabase(databasePath) {
     const { readSettingsFromVerifiedDatabase } =
       await import("./settings-repository.js");
     const settings = await readSettingsFromVerifiedDatabase(lease.database);
+    // Recovery only records interruption; it never sends or repeats a command.
+    try {
+      recoverInterruptedCommandsUnderLease(lease.database);
+    } catch {
+      return block("DATABASE_COMMAND_RECOVERY_UNAVAILABLE");
+    }
     const scope = createStartupLeaseScope(lease.release);
     let enrollmentProofs;
     const getEnrollmentProofs = () =>
@@ -300,6 +311,13 @@ export async function acquireStartupDatabase(databasePath) {
               after,
             );
           })
+          .catch(() => ({ state: "unavailable" }));
+      },
+      runArrCommandLedger: (actorId, action, candidate) => {
+        const captured = parseCommandLedgerRequest(action, actorId, candidate);
+        if (!captured) return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() => runCommandLedgerUnderLease(lease.database, captured))
           .catch(() => ({ state: "unavailable" }));
       },
       readArrReadScope: (userId) => {

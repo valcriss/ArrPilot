@@ -9,6 +9,11 @@ export {
   type ArrDraftList,
   type StartupDatabaseCheck,
   type WebSessionSnapshot,
+  type CommandTarget,
+  type CommandState,
+  type CommandReceipt,
+  type CommandLedgerAction,
+  type CommandLedgerResult,
 } from "./startup-check.mjs";
 
 export function commitOfflineFirstAdministrator(
