@@ -62,6 +62,7 @@ export const privateWebRadarrPageInput = privateCataloguePageInput
     releaseWindow: true,
   })
   .extend({
+    resolution: z.literal([480, 576, 720, 1080, 2160, "unknown"]).optional(),
     page: z
       .int()
       .min(1)
@@ -76,6 +77,7 @@ const pageRow = z.strictObject({
   files: z.literal(["reported", "none", "unknown"]),
   episodeRef: privateEpisodeRef.optional(),
   releaseDates: privateMovieReleaseDates.optional(),
+  reportedResolution: z.literal([480, 576, 720, 1080, 2160]).optional(),
 });
 const cataloguePageOutput = (countLimit: number) =>
   z.discriminatedUnion("state", [
@@ -121,6 +123,7 @@ type Row = Pick<z.infer<typeof pageRow>, "title" | "year" | "monitored"> & {
 type SeriesRow = Row & { reportedEpisodeFiles?: number };
 type MovieRow = Row & {
   hasFile: boolean;
+  reportedResolution?: z.infer<typeof pageRow>["reportedResolution"];
   releaseDates?: PrivateMovieReleaseDates;
 };
 type Catalogue =
@@ -136,6 +139,8 @@ export function projectPrivateCataloguePage(
   catalogue: Catalogue,
   input: Omit<z.infer<typeof privateCataloguePageInput>, "source"> & {
     source?: string;
+    resolution?: z.infer<typeof privateWebRadarrPageInput>["resolution"];
+    includeReportedResolution?: boolean;
   },
   issueEpisodeRef?: (seriesId: number) => string | undefined,
 ): z.infer<typeof privateCataloguePageOutput> {
@@ -148,6 +153,7 @@ export function projectPrivateCataloguePage(
       ? catalogue.library.series.map((row) => ({
           ...row,
           releaseDates: undefined,
+          reportedResolution: undefined,
           files:
             row.reportedEpisodeFiles === undefined
               ? ("unknown" as const)
@@ -178,7 +184,13 @@ export function projectPrivateCataloguePage(
         (input.year !== undefined && row.year !== input.year) ||
         (input.monitoring !== undefined &&
           row.monitored !== (input.monitoring === "monitored")) ||
-        (input.fileState !== undefined && row.files !== input.fileState)
+        (input.fileState !== undefined && row.files !== input.fileState) ||
+        (input.resolution !== undefined &&
+          (catalogue.kind !== "radarr" ||
+            row.files !== "reported" ||
+            (input.resolution === "unknown"
+              ? row.reportedResolution !== undefined
+              : row.reportedResolution !== input.resolution)))
       )
         return [];
       const match =
@@ -234,6 +246,12 @@ export function projectPrivateCataloguePage(
         year,
         monitored,
         files,
+        ...(catalogue.kind === "radarr" &&
+        input.includeReportedResolution &&
+        files === "reported" &&
+        row.reportedResolution !== undefined
+          ? { reportedResolution: row.reportedResolution }
+          : {}),
         ...(episodeRef === undefined ? {} : { episodeRef }),
         ...(releaseDates === undefined ? {} : { releaseDates }),
       };

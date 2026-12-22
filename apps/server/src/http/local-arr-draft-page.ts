@@ -4159,6 +4159,11 @@ function makePrivateRadarrPagePanel(row, item, group) {
     ["none", "Aucun fichier signalé", "No file reported"],
     ["unknown", "État inconnu", "Unknown status"],
   ]);
+  const resolution = selectField("Résolution du fichier", "File resolution", [
+    ["", "Toutes les résolutions", "All resolutions"],
+    ...[480, 576, 720, 1080, 2160].map((n) => [String(n), n + "p", n + "p"]),
+    ["unknown", "Fichier signalé, résolution inconnue", "File reported, resolution unknown"],
+  ]);
   function dateField(fr, en) {
     const field = document.createElement("label");
     const input = document.createElement("input");
@@ -4285,6 +4290,8 @@ function makePrivateRadarrPagePanel(row, item, group) {
           ...(year.input.value ? {year: year.input.valueAsNumber} : {}),
           ...(monitoring.input.value ? {monitoring: monitoring.input.value} : {}),
           ...(file.input.value ? {fileState: file.input.value} : {}),
+          ...(resolution.input.value ? {resolution: resolution.input.value === "unknown"
+            ? "unknown" : Number(resolution.input.value)} : {}),
           ...(hasPeriod ? {releaseWindow: {
             from: from.input.value, to: to.input.value,
             ...(release.input.value ? {kind: release.input.value} : {}),
@@ -4320,6 +4327,13 @@ function makePrivateRadarrPagePanel(row, item, group) {
         title.textContent = film.title + (film.year > 0 ? " (" + film.year + ")" : "");
         fileStatus.textContent = fileLabel(film.files);
         li.append(title, " · ", fileStatus);
+        if (film.files === "reported") {
+          const quality = document.createElement("small");
+          quality.textContent = [480, 576, 720, 1080, 2160].includes(film.reportedResolution)
+            ? label("Résolution déclarée : ", "Reported resolution: ") + film.reportedResolution + "p"
+            : label("Résolution inconnue", "Unknown resolution");
+          li.append(" · ", quality);
+        }
         for (const [kind, caption] of Object.entries(releaseLabels)) {
           const day = film.releaseDates?.[kind];
           if (typeof day !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day)) continue;
@@ -4359,6 +4373,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
   year.input.addEventListener("input", reset);
   monitoring.input.addEventListener("change", reset);
   file.input.addEventListener("change", reset);
+  resolution.input.addEventListener("change", reset);
   from.input.addEventListener("input", reset);
   to.input.addEventListener("input", reset);
   release.input.addEventListener("change", reset);
@@ -4373,7 +4388,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
   });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
   form.append(field, " ", year.field, " ", monitoring.field, " ", file.field,
-    " ", from.field, " ", to.field, " ", release.field, " ", search);
+    " ", resolution.field, " ", from.field, " ", to.field, " ", release.field, " ", search);
   jumpForm.append(target.field, " ", jump);
   panel.append(summary, form, status, fileSummary, releaseSummary, list, previous, " ", next, jumpForm);
   reset();
