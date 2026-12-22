@@ -4610,3 +4610,134 @@ test("private interactive release search is explicit and pages reuse the scoped 
     }
   }
 });
+
+test("the opt-in active-source UI requires a test and an explicit activation, then exposes only read and disable", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001";
+    let active = false;
+    const actions = [];
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          activeConnectionsAvailable: true,
+          items: active
+            ? []
+            : [
+                {
+                  id,
+                  kind: "sonarr",
+                  name: "Source active de recette",
+                  state: "draft",
+                  baseUrl: "https://arr.fixture.invalid/",
+                  hasApiKey: true,
+                },
+              ],
+        },
+      });
+    });
+    await page.route(
+      "**/api/v1/local/active-arr-connections",
+      async (route) => {
+        const input = route.request().postDataJSON();
+        actions.push(input.action);
+        if (input.action === "activate") {
+          expect(input.proof).toBe("fixture-proof");
+          active = true;
+        }
+        if (input.action === "disable") active = false;
+        const response =
+          input.action === "list"
+            ? {
+                state: "listed",
+                items: active
+                  ? [
+                      {
+                        id,
+                        kind: "sonarr",
+                        name: "Source active de recette",
+                        version: "4.0.0.1",
+                        state: "active-read-only",
+                      },
+                    ]
+                  : [],
+              }
+            : input.action === "test"
+              ? {
+                  state: "tested",
+                  kind: "Sonarr",
+                  version: "4.0.0.1",
+                  profiles: 1,
+                  folders: 1,
+                  proof: "fixture-proof",
+                }
+              : input.action === "read"
+                ? {
+                    state: "available",
+                    kind: "sonarr",
+                    library: { series: [{ title: "Série de recette" }] },
+                  }
+                : { state: active ? "activated" : "disabled" };
+        await route.fulfill({ json: response });
+      },
+    );
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const testButton = page.getByRole("button", {
+      name: "Tester pour activer en lecture seule",
+    });
+    const confirm = page.getByRole("button", {
+      name: "Confirmer l’activation (lecture seule)",
+    });
+    await expect(testButton).toBeVisible();
+    await expect(confirm).toBeHidden();
+    await testButton.click();
+    await expect(confirm).toBeVisible();
+    expect(actions).not.toContain("activate");
+    await confirm.click();
+    await expect(
+      page.getByText("Active (lecture seule)", { exact: false }),
+    ).toBeVisible();
+    await expect(testButton).toBeHidden();
+    await page.getByRole("button", { name: "Lire le catalogue actif" }).click();
+    await expect(
+      page.getByText("Lecture vérifiée : 1 médias. Série de recette"),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Désactiver (retour au brouillon)" })
+      .click();
+    await expect(testButton).toBeVisible();
+    await expect(confirm).toBeHidden();
+    expect(actions.filter((a) => a !== "list")).toEqual([
+      "test",
+      "activate",
+      "read",
+      "disable",
+    ]);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

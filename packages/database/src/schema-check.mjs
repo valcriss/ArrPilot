@@ -240,6 +240,35 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     requireSchema(
+      table.get("arr_instance_connections"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id, base_url, api_key_envelope, address, version, activated_at_ms, activation_id FROM arr_instance_connections LIMIT 0",
+    );
+    const connectionKey = db
+      .prepare(
+        "SELECT name FROM pragma_table_info('arr_instance_connections') WHERE pk > 0",
+      )
+      .all();
+    const connectionForeignKey = db
+      .prepare(
+        `SELECT 1 FROM pragma_foreign_key_list('arr_instance_connections')
+      WHERE "from"='instance_id' AND "table"='arr_instances' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+      )
+      .get();
+    requireSchema(
+      connectionKey.length === 1 &&
+        connectionKey[0]?.name === "instance_id" &&
+        connectionForeignKey &&
+        !db
+          .prepare(
+            "SELECT 1 FROM arr_instance_connections c JOIN arr_instance_drafts d ON c.instance_id=d.instance_id LIMIT 1",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    requireSchema(
       table.get("arr_demo_draft_defaults"),
       "DATABASE_SCHEMA_LAYOUT",
     );

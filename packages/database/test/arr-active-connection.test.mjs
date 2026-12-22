@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { createSecretEnvelope } from "@arrpilot/security";
+import { acquireStartupDatabase } from "../dist/index.mjs";
+import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
+import { resetRestoredAccess } from "../src/local-recovery-impact.mjs";
+import { checkLocalRecoveryKeys } from "../src/local-recovery-keys.mjs";
+import { applyMigrations } from "./prisma-fixture.mjs";
+
+test("activation requires exact draft, fresh authenticated admin session and explicit current grant; restore returns to draft", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-active-"));
+  const file = join(dir, "active.db");
+  const cleanup = [() => rm(dir, { recursive: true, force: true })];
+  t.after(async () => {
+    for (const work of cleanup.reverse()) await work();
+  });
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  // Never keep a second SQLite engine connection open across Prisma calls.
+  const sql = (work) => {
+    const db = new DatabaseSync(file);
+    try {
+      return work(db);
+    } finally {
+      db.close();
+    }
+  };
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 32)]]),
+  );
+  const sessionDigest = Buffer.alloc(32, 10),
+    now = Date.now();
+  sql((db) => {
+    const insert = db.prepare(
+      "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
+    );
+    insert.run("admin", "admin@example.invalid", "administrator");
+    insert.run("other", "other@example.invalid", "user");
+    const factor = envelope.seal(Buffer.alloc(20, 12), {
+      purpose: "totp",
+      ownerId: "admin",
+      recordId: "factor",
+    });
+    db.prepare(
+      "INSERT INTO totp_factors VALUES ('factor','admin',?,1,2,0)",
+    ).run(factor);
+    db.prepare(
+      "INSERT INTO web_sessions VALUES ('session','admin',?,?,?, ?,NULL)",
+    ).run(sessionDigest, now - 1000, now - 500, now + 60000);
+  });
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  cleanup.push(() => lease.release());
+  const baseUrl = "https://sonarr.example.invalid/",
+    apiKey = "fake-key";
+  const draft = await lease.createArrDraft(
+    "admin",
+    { kind: "sonarr", name: "Test", baseUrl, apiKey },
+    envelope,
+  );
+  const digest = createHash("sha256").update(apiKey).digest();
+  const binding = await lease.readPrivateArrDraftBinding(
+    "admin",
+    draft.id,
+    baseUrl,
+    digest,
+    envelope.open,
+  );
+  const input = {
+    id: draft.id,
+    revision: binding.revision,
+    address: "192.168.10.2",
+    version: "4.0.0.100",
+    testedAt: now,
+  };
+  assert.equal(
+    await lease.activateArrConnection("other", input, sessionDigest),
+    false,
+  );
+  assert.equal(
+    await lease.activateArrConnection("admin", input, Buffer.alloc(32)),
+    false,
+  );
+  assert.equal(
+    await lease.activateArrConnection(
+      "admin",
+      { ...input, testedAt: now - 600000 },
+      sessionDigest,
+    ),
+    false,
+  );
+  assert.equal(
+    await lease.activateArrConnection(
+      "admin",
+      { ...input, revision: "a".repeat(64) },
+      sessionDigest,
+    ),
+    false,
+  );
+  sql((db) =>
+    db
+      .prepare("INSERT INTO arr_instance_grants VALUES (?,?,?)")
+      .run("other", draft.id, "write"),
+  );
+  assert.deepEqual(await lease.listActiveArrSources("admin"), []);
+  assert.equal(
+    await lease.activateArrConnection("admin", input, sessionDigest),
+    true,
+  );
+  assert.equal(
+    await lease.activateArrConnection("admin", input, sessionDigest),
+    false,
+  );
+  const grant = sql((db) =>
+    db
+      .prepare(
+        "SELECT user_id,level FROM arr_instance_grants WHERE instance_id=?",
+      )
+      .all(draft.id),
+  );
+  assert.deepEqual(
+    grant.map((r) => ({ ...r })),
+    [{ user_id: "admin", level: "read" }],
+  );
+  assert.equal(
+    (await lease.listActiveArrSources("admin"))[0].state,
+    "active-read-only",
+  );
+  assert.equal(
+    (
+      await lease.runArrCommandLedger("admin", "reserve", {
+        sourceId: draft.id,
+        operationId: randomUUID(),
+        operation: "targeted-search",
+        channel: "web",
+        target: {
+          kind: "episode",
+          seriesId: 8,
+          episodeId: 91,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        },
+      })
+    ).state,
+    "not-visible",
+  );
+  assert.equal(
+    await lease.readPrivateArrDraftBinding(
+      "admin",
+      draft.id,
+      baseUrl,
+      digest,
+      envelope.open,
+    ),
+    null,
+  );
+  const active = await lease.readActiveArrBinding(
+    "admin",
+    draft.id,
+    baseUrl,
+    input.address,
+    digest,
+    envelope.open,
+  );
+  assert.notEqual(active.revision, binding.revision);
+  assert.equal(
+    await lease.readActiveArrBinding(
+      "other",
+      draft.id,
+      baseUrl,
+      input.address,
+      digest,
+      envelope.open,
+    ),
+    null,
+  );
+  assert.equal(
+    await lease.readActiveArrBinding(
+      "admin",
+      draft.id,
+      baseUrl,
+      "192.168.10.3",
+      digest,
+      envelope.open,
+    ),
+    null,
+  );
+  assert.equal(
+    await lease.readActiveArrBinding(
+      "admin",
+      draft.id,
+      baseUrl,
+      input.address,
+      Buffer.alloc(32),
+      envelope.open,
+    ),
+    null,
+  );
+  const key = await lease.readActiveArrKey(
+    "admin",
+    draft.id,
+    baseUrl,
+    input.address,
+    digest,
+    envelope.open,
+    active.revision,
+  );
+  assert.equal(key.toString(), apiKey);
+  key.fill(0);
+  assert.equal(
+    await lease.disableArrConnection("other", draft.id, sessionDigest),
+    false,
+  );
+  assert.equal(
+    await lease.disableArrConnection("admin", draft.id, sessionDigest),
+    true,
+  );
+  assert.equal(
+    await lease.readActiveArrBinding(
+      "admin",
+      draft.id,
+      baseUrl,
+      input.address,
+      digest,
+      envelope.open,
+    ),
+    null,
+  );
+  const again = await lease.readPrivateArrDraftBinding(
+    "admin",
+    draft.id,
+    baseUrl,
+    digest,
+    envelope.open,
+  );
+  assert.equal(
+    await lease.activateArrConnection(
+      "admin",
+      { ...input, revision: again.revision, testedAt: Date.now() },
+      sessionDigest,
+    ),
+    true,
+  );
+  assert.equal(
+    await lease.readActiveArrKey(
+      "admin",
+      draft.id,
+      baseUrl,
+      input.address,
+      digest,
+      envelope.open,
+      active.revision,
+    ),
+    null,
+  );
+  sql((db) =>
+    db
+      .prepare("DELETE FROM arr_instance_grants WHERE instance_id=?")
+      .run(draft.id),
+  );
+  assert.equal(
+    await lease.readActiveArrBinding(
+      "admin",
+      draft.id,
+      baseUrl,
+      input.address,
+      digest,
+      envelope.open,
+    ),
+    null,
+  );
+  assert.equal(
+    await checkLocalRecoveryKeys(file, async () => envelope),
+    "keys-verified",
+  );
+  await assert.rejects(
+    checkLocalRecoveryKeys(file, async () => ({ open: () => null })),
+    { code: "RECOVERY_KEY_INCOMPATIBLE" },
+  );
+  await lease.release();
+  resetRestoredAccess(file);
+  sql((db) => {
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM arr_instance_connections").get().n,
+      0,
+    );
+    assert.equal(
+      db
+        .prepare("SELECT is_enabled AS n FROM arr_instances WHERE id=?")
+        .get(draft.id).n,
+      0,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_instance_drafts WHERE instance_id=?",
+        )
+        .get(draft.id).n,
+      1,
+    );
+  });
+  const reopened = await acquireStartupDatabase(file);
+  assert.equal(reopened.status, "verified");
+  cleanup.push(() => reopened.release());
+  assert.equal(
+    await reopened.readActiveArrBinding(
+      "admin",
+      draft.id,
+      baseUrl,
+      input.address,
+      digest,
+      envelope.open,
+    ),
+    null,
+  );
+  assert.equal(
+    (
+      await reopened.readPrivateArrDraftBinding(
+        "admin",
+        draft.id,
+        baseUrl,
+        digest,
+        envelope.open,
+      )
+    ).revision,
+    binding.revision,
+  );
+  await reopened.release();
+});

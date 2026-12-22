@@ -96,6 +96,7 @@ model ArrInstance {
   isEnabled       Boolean                @default(false) @map("is_enabled")
   grants          ArrInstanceGrant[]
   draft           ArrInstanceDraft?
+  connection      ArrInstanceConnection?
   monitoringRules MonitoringRuleIntent[]
   commandIntents  ArrCommandIntent[]
 
@@ -123,6 +124,19 @@ model ArrInstanceDraft {
   demoDefaults ArrDemoDraftDefaults?
 
   @@map("arr_instance_drafts")
+}
+
+model ArrInstanceConnection {
+  instanceId     String      @id @map("instance_id")
+  baseUrl        String      @map("base_url")
+  apiKeyEnvelope String      @map("api_key_envelope")
+  address        String
+  version        String
+  activatedAtMs  BigInt      @map("activated_at_ms")
+  activationId   String      @map("activation_id")
+  instance       ArrInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@map("arr_instance_connections")
 }
 
 model ArrDemoDraftDefaults {

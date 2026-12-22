@@ -469,6 +469,7 @@ export async function startArrHttpsDraftFixture(
   return {
     apiKey,
     baseUrl,
+    ca,
     bind,
     revision: () => revision,
     changeVersion() {

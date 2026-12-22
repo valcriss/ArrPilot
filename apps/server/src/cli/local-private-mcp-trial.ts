@@ -74,7 +74,9 @@ export async function startLocalPrivateMcpTrial(
       (await isKnownAccount(id)) ? catalogue.readScope(id) : null;
     const observed = await readScope(trial.accountId);
     if (!observed || observed.size !== trial.sourceIds.length)
-      throw new Error("The trial requires exact approved drafts");
+      throw new Error(
+        "The trial requires exact approved sources for this mode",
+      );
     const pending = createLocalPrivateWebConsentRequests({ readScope });
     runtime = await startLocalPrivateOAuthRuntime({
       ...trial,

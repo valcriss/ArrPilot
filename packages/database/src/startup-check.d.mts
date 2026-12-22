@@ -69,6 +69,13 @@ export type ArrDraftList = Readonly<{
   truncated: boolean;
 }>;
 
+export type ActiveArrSource = Readonly<{
+  id: string;
+  kind: "sonarr" | "radarr";
+  name: string;
+  version: string;
+  state: "active-read-only";
+}>;
 export type PrivateArrDraftBinding = Readonly<{
   id: string;
   kind: "sonarr" | "radarr";
@@ -213,6 +220,42 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         actorId: unknown,
         candidate: unknown,
       ) => Promise<ArrDemoDefaults | null>;
+      readonly activateArrConnection: (
+        actor: string,
+        input: unknown,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly disableArrConnection: (
+        actor: string,
+        id: string,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly listActiveArrSources: (
+        actor: string,
+      ) => Promise<readonly ActiveArrSource[] | null>;
+      readonly readActiveArrBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        digest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<PrivateArrDraftBinding | null>;
+      readonly readActiveArrKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        digest: Uint8Array,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+      ) => Promise<Buffer | null>;
       /** Private stamp only. The caller must supply its server-approved address. */
       readonly readPrivateArrDraftBinding: (
         actorId: unknown,
