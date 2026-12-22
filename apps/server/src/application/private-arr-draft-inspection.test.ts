@@ -3181,3 +3181,207 @@ test("native queue and history filters narrow the exact approved media before pa
     });
   }
 });
+
+test("queue comparison is opt-in, exact binding/session/page, fresh on invalid proof and revoked access", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const epoch = Date.parse("2026-12-22T00:00:00Z");
+    vi.setSystemTime(epoch);
+    let tick = 100;
+    const f = fixture("radarr"),
+      inspect = createPrivateArrDraftInspection(f.options, "private-web", {
+        queueComparisonClock: () => tick,
+      });
+    const permission = { ...f.permission, selectionScope: "web-session-a" };
+    const query = { source: draftId, page: 1, comparison: {} };
+    f.queue.totalRecords = 1;
+    f.queue.records = [
+      {
+        id: 31,
+        movieId: 8,
+        downloadId: "private-transfer",
+        status: "downloading",
+        trackedDownloadState: "downloading",
+        trackedDownloadStatus: "ok",
+        size: 100_000,
+        sizeleft: 80_000,
+        added: "2026-12-21T23:00:00Z",
+      },
+    ];
+    const initial = await inspect.inspectQueue("admin", query, permission);
+    expect(initial).toMatchObject({
+      state: "observed",
+      comparison: { state: "baseline-captured", rows: [] },
+    });
+    if (initial.state !== "observed" || !initial.comparison)
+      throw Error("missing baseline");
+    const baseline = initial.comparison.observationRef;
+    expect(f.paths).toHaveLength(2);
+    expect(JSON.stringify(initial)).not.toContain("private-transfer");
+    tick += 7200_000;
+    vi.setSystemTime(epoch + 7200_000);
+    const compared = { ...query, comparison: { baseline } };
+    const answer = await inspect.inspectQueue("admin", compared, permission);
+    expect(answer).toMatchObject({
+      state: "observed",
+      comparison: {
+        state: "compared",
+        rows: [{ queueId: 31, state: "possible-stagnation", bytesMoved: 0 }],
+      },
+    });
+    expect(f.paths).toHaveLength(4);
+    expect(
+      await inspect.inspectQueue("admin", compared, {
+        ...permission,
+        selectionScope: "web-session-b",
+      }),
+    ).toMatchObject({
+      state: "observed",
+      comparison: { state: "baseline-unavailable", rows: [] },
+    });
+    expect(
+      await inspect.inspectQueue(
+        "admin",
+        { ...compared, filters: { nativeStatus: "downloading" } },
+        permission,
+      ),
+    ).toMatchObject({
+      state: "observed",
+      comparison: { state: "baseline-unavailable", rows: [] },
+    });
+    expect(
+      await inspect.inspectQueue(
+        "admin",
+        { source: draftId, page: 1 },
+        permission,
+      ),
+    ).not.toHaveProperty("comparison");
+    expect(
+      await inspect.inspectQueue("admin", compared, f.permission),
+    ).not.toHaveProperty("comparison");
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/queue?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectQueue("admin", compared, permission),
+    ).not.toHaveProperty("comparison");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("MCP queue comparison remains bound to verified grant across refreshed token without an extra GET", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
+  const f = fixture("radarr");
+  let auth = {
+    token: "mock-initial",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "queue-compare" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+  );
+  try {
+    f.queue.totalRecords = 1;
+    f.queue.records = [
+      {
+        id: 31,
+        movieId: 8,
+        downloadId: "private-transfer",
+        status: "downloading",
+        trackedDownloadState: "downloading",
+        trackedDownloadStatus: "ok",
+        size: 100_000,
+        sizeleft: 80_000,
+        added: "2026-01-01T00:00:00Z",
+      },
+    ];
+    const query = { source: draftId, comparison: {} };
+    expect(
+      await catalogue.readPage.readQueue(auth, query, f.permission.signal),
+    ).toBeNull();
+    expect(f.paths).toEqual([]);
+    expect(
+      await catalogue.consent.activate({
+        id: "queue-compare",
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    const initial = await catalogue.readPage.readQueue(
+      auth,
+      query,
+      f.permission.signal,
+    );
+    if (initial?.state !== "observed" || !initial.comparison)
+      throw Error("missing MCP baseline");
+    expect(initial.comparison.state).toBe("baseline-captured");
+    const baseline = initial.comparison.observationRef;
+    vi.advanceTimersByTime(120_000);
+    auth = {
+      ...auth,
+      token: "mock-refreshed",
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+    };
+    const compared = { source: draftId, comparison: { baseline } };
+    expect(
+      await catalogue.readPage.readQueue(auth, compared, f.permission.signal),
+    ).toMatchObject({
+      state: "observed",
+      comparison: {
+        state: "compared",
+        rows: [{ queueId: 31, state: "unchanged" }],
+      },
+    });
+    expect(f.paths).toHaveLength(4);
+    expect(
+      catalogue.consent.revokeSource("admin", "queue-compare", draftId),
+    ).toBe(true);
+    expect(
+      await catalogue.readPage.readQueue(auth, compared, f.permission.signal),
+    ).toBeNull();
+    expect(f.paths).toHaveLength(4);
+    // New consent is not a continuation of the old observation scope.
+    auth = {
+      ...auth,
+      token: "mock-new-consent",
+      extra: { ...auth.extra, consentId: "new-queue-consent" },
+    };
+    expect(
+      await catalogue.consent.activate({
+        id: "new-queue-consent",
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    expect(
+      await catalogue.readPage.readQueue(auth, compared, f.permission.signal),
+    ).toMatchObject({
+      state: "observed",
+      comparison: { state: "baseline-unavailable", rows: [] },
+    });
+    expect(f.paths).toHaveLength(6);
+    vi.advanceTimersByTime(7200_000);
+    auth = {
+      ...auth,
+      token: "mock-expired-consent-refresh",
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+    };
+    expect(
+      await catalogue.readPage.readQueue(auth, compared, f.permission.signal),
+    ).toBeNull();
+    expect(f.paths).toHaveLength(6);
+  } finally {
+    catalogue.consent.close();
+    vi.useRealTimers();
+  }
+});

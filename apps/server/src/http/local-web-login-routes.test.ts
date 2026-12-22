@@ -1489,6 +1489,31 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       kind: "sonarr",
       totalRecords: 0,
     });
+    const comparisonInput = {
+      ...queueInput,
+      comparison: { baseline: "a".repeat(8000) },
+    };
+    expect((await sendQueue(comparisonInput, { cookie })).status).toBe(403);
+    const comparisonResponse = await sendQueue(comparisonInput, authorized);
+    expect(comparisonResponse.status).toBe(200);
+    expect(comparisonResponse.headers.get("cache-control")).toBe("no-store");
+    expect(queuePage).toHaveBeenLastCalledWith(
+      "admin",
+      comparisonInput,
+      expect.objectContaining({
+        selectionScope: expect.any(String),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(
+      (
+        await sendQueue(
+          { ...queueInput, comparison: { baseline: "a".repeat(8193) } },
+          authorized,
+        )
+      ).status,
+    ).toBe(400);
+
     expect(
       (
         await sendQueue(

@@ -385,3 +385,30 @@ the same identity; no last event is treated as final state or proof of a file.
 An absent group, queue disappearance or an unavailable page does not prove
 success, failure or absence. No durable identity or raw download ID is exposed,
 and the grouping is not a unique transfer count across pages or sources.
+
+### Voluntary comparison of two native queue observations
+
+`read_local_arr_download_queue` accepts optional `comparison: {}`. A fresh
+page can return an opaque encrypted `observationRef`. Submit
+`comparison: { baseline: observationRef }` for a new authorized read on the
+same source, binding revision, page and native filters. The reference is
+bound to the actor and exact Web session or currently verified OAuth grant;
+no raw native ID or reusable fingerprint is exposed. Reference storage is
+client-held only, no collection cadence or server history is introduced.
+The current runtime and existing session/grant lifetime determine validity;
+restart, scope mismatch, tampering, or revoked/expired consent cannot reuse it.
+The short local OAuth trial grant lasts five minutes, so it cannot establish
+a two-hour risk in that grant. The existing Web session permits longer
+manual observations; no authorization lifetime is extended.
+
+Only one exact native identity per page can be compared, with the same known
+native addition date, coherent equal total bytes, positive remaining bytes,
+and active downloading state with OK native attention at both samples.
+A decrease of remaining bytes gives net moved bytes, average estimated rate
+and remaining time assuming that same average rate, not instantaneous
+throughput. The monotonic elapsed milliseconds are used; wall-clock reversal,
+short intervals, a reset counter, pause, ambiguity or missing identity leave
+comparison unavailable/insufficient. Two samples at least 2 h apart with no
+net change indicate possible stagnation, not continuous inactivity. Native
+ETA remains separate. No conclusion is inferred from disappeared rows. No
+background polling, automatic alerts, client access or writes are added.

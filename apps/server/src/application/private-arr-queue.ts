@@ -1,3 +1,8 @@
+import {
+  privateQueueComparisonInput,
+  privateQueueComparison,
+  validQueueComparison,
+} from "./private-arr-queue-comparison.js";
 import { z } from "zod";
 
 export const privateQueuePageSize = 25;
@@ -103,6 +108,7 @@ export const privateQueueInput = z.strictObject({
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
   page: z.int().min(1).max(privateQueueMaxPage).default(1),
   filters: privateQueueFilters.optional(),
+  comparison: privateQueueComparisonInput.optional(),
 });
 const queueRow = z.strictObject({
   queueId: id,
@@ -127,10 +133,16 @@ export const privateQueueOutput = z
       rows: z.array(queueRow).max(privateQueuePageSize),
       pageSummary: queuePageSummary.optional(),
       appliedFilters: privateQueueFilters.optional(),
+      comparison: privateQueueComparison.optional(),
     }),
   ])
   .refine((value) => {
     if (value.state !== "observed") return true;
+    if (
+      value.comparison !== undefined &&
+      !validQueueComparison(value.comparison, value)
+    )
+      return false;
     if (
       value.appliedFilters &&
       value.rows.some(
@@ -176,11 +188,16 @@ export function matchesPrivateQueuePage(
   value: Output,
   page: number,
   filters?: PrivateQueueFilters,
+  comparisonRequest?: z.infer<typeof privateQueueComparisonInput>,
 ) {
   return (
     value.state === "unavailable" ||
     (value.page === page &&
-      equalPrivateQueueFilters(value.appliedFilters, filters))
+      equalPrivateQueueFilters(value.appliedFilters, filters) &&
+      (value.comparison === undefined ||
+        (comparisonRequest !== undefined &&
+          (value.comparison.state === "baseline-captured") ===
+            (comparisonRequest.baseline === undefined))))
   );
 }
 
@@ -433,6 +450,7 @@ export const privateQueuePairOutput = z
       (part) => part.state === "observed",
     );
     return (
+      available.every((part) => part.comparison === undefined) &&
       observedSources === available.length &&
       state ===
         (available.length === 2

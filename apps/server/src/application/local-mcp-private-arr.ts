@@ -753,7 +753,22 @@ export function createLocalMcpApprovedCataloguePage(
           const result = await inspect.inspectQueue(
             actor,
             query.data,
-            permission,
+            query.data.comparison
+              ? {
+                  ...permission,
+                  selectionScope: createHash("sha256")
+                    .update(
+                      JSON.stringify([
+                        "mcp-queue-comparison-v1",
+                        auth.clientId,
+                        auth.resource?.href,
+                        auth.extra?.["accountId"],
+                        auth.extra?.["consentId"],
+                      ]),
+                    )
+                    .digest("base64url"),
+                }
+              : permission,
           );
           const output = privateQueueOutput.safeParse(result);
           return output.success &&
@@ -761,6 +776,7 @@ export function createLocalMcpApprovedCataloguePage(
               output.data,
               query.data.page,
               query.data.filters,
+              query.data.comparison,
             )
             ? output.data
             : null;
