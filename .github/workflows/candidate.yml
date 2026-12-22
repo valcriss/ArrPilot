@@ -118,6 +118,7 @@ jobs:
       contents: read
       packages: write
     outputs:
+      publication_attempt: ${{ steps.publish.outputs.publication_attempt }}
       runtime_digest: ${{ steps.publish.outputs.runtime_digest }}
       initializer_digest: ${{ steps.publish.outputs.initializer_digest }}
       amd64_runtime_config: ${{ steps.publish.outputs.amd64_runtime_config }}
@@ -151,6 +152,7 @@ jobs:
             +"\namd64_runtime_config="+.tested.amd64.runtimeConfig+"\narm64_runtime_config="+.tested.arm64.runtimeConfig
             +"\namd64_init_config="+.tested.amd64.initializerConfig+"\narm64_init_config="+.tested.arm64.initializerConfig' \
             "$RUNNER_TEMP/published/candidate.json" >> "$GITHUB_OUTPUT"
+          echo "publication_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-publication-${{ github.run_attempt }}
@@ -233,7 +235,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: "candidate-publication-*"
+          # A single named artifact is extracted directly into this path.
+          # Bind it to the publisher job's attempt, including a final-job-only rerun.
+          name: candidate-publication-${{ needs.publish.outputs.publication_attempt }}
           path: ${{ runner.temp }}/published
           digest-mismatch: error
       - name: Confirm both native public pulls, smoke and attestations passed
@@ -241,14 +245,17 @@ jobs:
           REVISION: ${{ needs.verify.outputs.revision }}
           RUNTIME_DIGEST: ${{ needs.publish.outputs.runtime_digest }}
           INIT_DIGEST: ${{ needs.publish.outputs.initializer_digest }}
+          PUBLICATION_ATTEMPT: ${{ needs.publish.outputs.publication_attempt }}
         run: |
           set -euo pipefail
-          latest=$(find "$RUNNER_TEMP/published" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
-            grep -E '^candidate-publication-[1-9][0-9]*$' | sort -V | tail -1)
-          [[ -n "$latest" && "${latest##*-}" -le "$GITHUB_RUN_ATTEMPT" ]]
-          note="$RUNNER_TEMP/published/$latest/candidate.json"
-          jq -e --arg rev "$REVISION" --arg run "$GITHUB_RUN_ID" --arg r "$RUNTIME_DIGEST" --arg i "$INIT_DIGEST" '
-            .revision==$rev and .runId==$run and .runtimeDigest==$r and .initializerDigest==$i and
+          [[ "$PUBLICATION_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ ]]
+          (( PUBLICATION_ATTEMPT <= GITHUB_RUN_ATTEMPT ))
+          note="$RUNNER_TEMP/published/candidate.json"
+          [[ -f "$note" && ! -L "$note" ]]
+          jq -e --arg rev "$REVISION" --arg run "$GITHUB_RUN_ID" --arg r "$RUNTIME_DIGEST" --arg i "$INIT_DIGEST" \
+            --arg attempt "$PUBLICATION_ATTEMPT" '
+            .schema==1 and .revision==$rev and .runId==$run and .publicationAttempt==$attempt and
+            .tag==("sha-"+$rev+"-run-"+$run) and .runtimeDigest==$r and .initializerDigest==$i and
             .status=="candidate-published-verification-pending" and .releaseReady==false' "$note" >/dev/null
           jq '.status="isolated-candidate-verified" | .verified={nativePlatforms:["linux/amd64","linux/arm64"],anonymousPull:true,attestations:true,isolatedCompose:true,publicIngress:false,userLogin:false,productionReady:false}' \
             "$note" > "$RUNNER_TEMP/candidate-verified.json"

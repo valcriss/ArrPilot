@@ -162,6 +162,69 @@ class ScanPairTests(unittest.TestCase):
                     self.assertTrue((root/f"{role}-scan.json").is_file())
                     self.assertEqual((root/f"{role}-sbom.spdx.json").exists(),not fail)
 
+class FinalReceiptTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        import textwrap
+        self.env=os.environ.copy()
+        self.workflow=(ROOT/".github/workflows/candidate.yml").read_text()
+        final=self.workflow.split("\n  verified:\n",1)[1]
+        # Exercise the actual final job's shell body, not a local reimplementation.
+        block=final.split("        run: |\n",1)[1].split("\n      - uses:",1)[0]
+        self.script=textwrap.dedent(block)
+        self.note={"schema":1,"revision":REV,"runId":RUN,"publicationAttempt":"1",
+                   "tag":f"sha-{REV}-run-{RUN}","runtimeDigest":A,"initializerDigest":B,
+                   "status":"candidate-published-verification-pending","releaseReady":False}
+    def execute(self,root,note,attempt="1",publication="1"):
+        import subprocess
+        published=root/"published"
+        published.mkdir(exist_ok=True)
+        (published/"candidate.json").write_text(json.dumps(note))
+        return subprocess.run(["bash","-c",self.script],cwd=ROOT,
+                              env={**self.env,"RUNNER_TEMP":str(root),
+                                   "REVISION":REV,"GITHUB_RUN_ID":RUN,
+                                   "RUNTIME_DIGEST":A,"INIT_DIGEST":B,
+                                   "GITHUB_RUN_ATTEMPT":attempt,"PUBLICATION_ATTEMPT":publication},
+                              capture_output=True,text=True,timeout=10)
+    def test_selected_artifact_is_bound_to_publisher_and_flat(self):
+        final=self.workflow.split("\n  verified:\n",1)[1]
+        self.assertIn("name: candidate-publication-${{ needs.publish.outputs.publication_attempt }}",final)
+        self.assertNotIn("pattern: ",final)
+        self.assertIn("digest-mismatch: error",final)
+        self.assertIn("needs: [verify, publish, attest, pull]",final)
+        self.assertIn("publication_attempt: ${{ steps.publish.outputs.publication_attempt }}",self.workflow)
+        # Standard first attempt and a retry of only the final job use the
+        # exact same successful publisher receipt, never search arbitrary directories.
+        for attempt in ("1","2"):
+            with self.subTest(attempt=attempt), tempfile.TemporaryDirectory() as path:
+                root=Path(path)
+                result=self.execute(root,self.note,attempt)
+                self.assertEqual(result.returncode,0,result.stderr)
+                verified=json.loads((root/"candidate-verified.json").read_text())
+                self.assertEqual(verified["publicationAttempt"],"1")
+                self.assertEqual(verified["status"],"isolated-candidate-verified")
+                self.assertEqual(verified["verified"],{
+                    "nativePlatforms":["linux/amd64","linux/arm64"],"anonymousPull":True,
+                    "attestations":True,"isolatedCompose":True,"publicIngress":False,
+                    "userLogin":False,"productionReady":False})
+                self.assertFalse(verified["releaseReady"])
+    def test_wrong_receipt_cannot_be_promoted(self):
+        for updates in ({"publicationAttempt":"2"},{"revision":"d"*40},{"runId":"43"},
+                        {"schema":2},{"tag":"latest"},{"runtimeDigest":B},{"initializerDigest":A},
+                        {"releaseReady":True},{"status":"isolated-candidate-verified"}):
+            with self.subTest(updates=updates), tempfile.TemporaryDirectory() as path:
+                root=Path(path)
+                result=self.execute(root,{**self.note,**updates},attempt="2")
+                self.assertNotEqual(result.returncode,0)
+                self.assertFalse((root/"candidate-verified.json").exists())
+        for publication in ("","0","02","2","1+1"):
+            with self.subTest(publication=publication), tempfile.TemporaryDirectory() as path:
+                root=Path(path)
+                result=self.execute(root,{**self.note,"publicationAttempt":publication},
+                                    attempt="1",publication=publication)
+                self.assertNotEqual(result.returncode,0)
+                self.assertFalse((root/"candidate-verified.json").exists())
+
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         import gzip
@@ -215,9 +278,17 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(all(":sha-"+self.rev+"-run-"+RUN in ref for ref in state["pushes"]+state["indexes"]))
         note=json.loads((self.root/"out/candidate.json").read_text())
         self.assertEqual(note["status"],"candidate-published-verification-pending")
+        self.assertEqual(note["publicationAttempt"],"1")
         self.assertFalse(note["releaseReady"])
+        # A publisher retry may reuse native attempt 1 but must stamp its own attempt.
+        self.env["GITHUB_RUN_ATTEMPT"]="2"
         result=self.run_publish("resume")
         self.assertEqual(result.returncode,0,result.stderr)
+        resumed=json.loads((self.root/"resume/candidate.json").read_text())
+        self.assertEqual(resumed["publicationAttempt"],"2")
+        self.assertEqual(resumed["tested"]["amd64"]["runAttempt"],"1")
+        self.assertEqual(resumed["runtimeDigest"],note["runtimeDigest"])
+        self.assertEqual(resumed["initializerDigest"],note["initializerDigest"])
         self.assertEqual(json.loads(self.state.read_text())["pushes"],state["pushes"])
         self.assertEqual(json.loads(self.state.read_text())["indexes"],state["indexes"])
     def test_no_write_when_either_native_archive_invalid(self):
