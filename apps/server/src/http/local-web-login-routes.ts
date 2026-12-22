@@ -1,3 +1,4 @@
+import { maxQueueObservationRefLength } from "../application/private-arr-queue-comparison.js";
 import {
   privateMediaEvidenceInput,
   privateMediaEvidenceOutput,
@@ -2983,7 +2984,7 @@ export function createLocalWebLoginRoutes(
         >(
           request.rawHeaders,
           request,
-          512,
+          isQueue ? maxQueueObservationRefLength + 512 : 512,
           isHistory
             ? privateHistoryInput
             : isQueue
@@ -3019,6 +3020,7 @@ export function createLocalWebLoginRoutes(
           )(session.userId, input.value, {
             signal: stop.signal,
             stillSignedIn,
+            ...(isQueue ? { selectionScope: csrf } : {}),
           });
           if (response.destroyed || stop.signal.aborted) return;
           if (!(await stillSignedIn())) return reply(response, 403);
@@ -3045,6 +3047,7 @@ export function createLocalWebLoginRoutes(
                 output.data,
                 query.data.page,
                 query.data.filters,
+                query.data.comparison,
               )
               ? reply(response, 200, undefined, output.data)
               : reply(response, 404);

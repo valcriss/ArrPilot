@@ -175,12 +175,18 @@ export async function rehearseNativeCatalogueSdk(
     const filteredQueue = (
       await client.callTool({
         name: "read_local_arr_download_queue",
-        arguments: { source, filters: queueFilters },
+        arguments: { source, filters: queueFilters, comparison: {} },
       })
     ).structuredContent;
     assert.equal(filteredQueue?.state, "observed");
     assert.deepEqual(filteredQueue.appliedFilters, queueFilters);
     assert.equal(filteredQueue.totalRecords, 0);
+    assert.equal(filteredQueue.comparison.state, "baseline-captured");
+    assert.equal(filteredQueue.comparison.scope, "two-observed-queue-pages");
+    assert.equal(filteredQueue.comparison.baselineObservedAt, null);
+    assert.deepEqual(filteredQueue.comparison.rows, []);
+    assert.match(filteredQueue.comparison.observationRef, /^qobs1[.]/);
+    assert.equal(queue.comparison, undefined);
     const other =
       source === "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
         ? "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2"
@@ -200,6 +206,7 @@ export async function rehearseNativeCatalogueSdk(
     assert.deepEqual(pair.second, { state: "unavailable" });
     assert.equal(pair.first.totalRecords, 0);
     assert.deepEqual(pair.first.appliedFilters, queueFilters);
+    assert.equal(pair.first.comparison, undefined);
     const historyCall = () =>
       client.callTool({
         name: "read_local_arr_download_history",

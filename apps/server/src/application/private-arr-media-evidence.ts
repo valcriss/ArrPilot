@@ -68,7 +68,8 @@ export const privateMediaEvidenceOutput = z
         (queue.state === "observed" && history.state === "observed"
           ? "observed"
           : "partial") &&
-      (queue.state !== "observed" || queue.kind === media.kind) &&
+      (queue.state !== "observed" ||
+        (queue.kind === media.kind && queue.comparison === undefined)) &&
       (history.state !== "observed" ||
         (history.kind === media.kind &&
           history.rows.every(({ media: row }) =>

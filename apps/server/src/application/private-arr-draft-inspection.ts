@@ -1,3 +1,4 @@
+import { createQueueComparison } from "./private-arr-queue-comparison.js";
 import { createPrivateTransferLinker } from "./private-arr-transfer-links.js";
 import {
   privateMediaEvidenceInput,
@@ -177,10 +178,16 @@ function createPrivateRead({
 export function createPrivateArrDraftInspection(
   options: PrivateReadOptions,
   contract: "fixture" | "private-web" = "fixture",
-  optionsForPagedCatalogue: { streamRadarr?: boolean } = {},
+  optionsForPagedCatalogue: {
+    streamRadarr?: boolean;
+    queueComparisonClock?: () => number;
+  } = {},
 ) {
   const withDraft = createPrivateRead(options);
   const proofKey = randomBytes(32);
+  const queueComparison = createQueueComparison(
+    optionsForPagedCatalogue.queueComparisonClock,
+  );
   const proofLifetimeMs = 5 * 60_000;
   function sign(
     actor: string,
@@ -834,17 +841,54 @@ export function createPrivateArrDraftInspection(
       async (read, input, permit, revision) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
+        let captured: ReturnType<typeof queueComparison.capture> | undefined;
+        const comparison = query.data.comparison;
+        const scope =
+          comparison && permission.selectionScope
+            ? JSON.stringify([
+                "native-queue-comparison-v1",
+                actor,
+                query.data.source,
+                revision,
+                permission.selectionScope,
+                query.data.page,
+                query.data.filters?.nativeStatus ?? null,
+                query.data.filters?.protocol ?? null,
+              ])
+            : null;
         const queue = await createVerifiedPrivateQueueReader(read)(
           input,
           permit,
           query.data.page,
           undefined,
           query.data.filters,
+          scope === null
+            ? undefined
+            : (raw, value) => {
+                if (value.state !== "observed") return;
+                try {
+                  captured = queueComparison.capture(input.kind, raw, value);
+                } catch {
+                  /* Fresh queue remains usable. */
+                }
+              },
         );
         if (queue.state !== "observed") return null;
+        let diagnostic;
+        if (scope !== null && captured !== undefined) {
+          try {
+            diagnostic = queueComparison.compare(
+              captured,
+              scope,
+              comparison?.baseline,
+            );
+          } catch {
+            /* Invalid or unavailable proof cannot prevent a fresh read. */
+          }
+        }
         const issued = Date.now();
         return {
-          queue,
+          queue: diagnostic ? { ...queue, comparison: diagnostic } : queue,
           observation:
             issued +
             "." +

@@ -4066,3 +4066,201 @@ test("the private catalogue requires two factors and source-specific consent", a
     }
   }
 });
+
+test("private queue comparison is explicit, baseline scoped and malformed evidence does not hide a fresh read", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next();
+    expect(ready.done).toBe(false);
+    const demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    await page
+      .getByLabel("Nom", { exact: true })
+      .fill("Radarr comparaison de recette");
+    await page.getByLabel("Type", { exact: true }).selectOption("radarr");
+    await page
+      .getByLabel("Adresse de base (facultative)")
+      .fill("https://film.example.invalid/");
+    await page
+      .getByLabel("Clé API (facultative)")
+      .fill("fictitious-radarr-comparison-key");
+    await page
+      .getByRole("button", { name: "Enregistrer le brouillon" })
+      .click();
+    const sourceRow = page
+      .locator("#draft-rows > li")
+      .filter({ hasText: "Radarr comparaison de recette" });
+    await expect(sourceRow).toBeVisible();
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), privateReadAvailable: true },
+      });
+    });
+    let comparisonReads = 0;
+    const reference =
+      "qobs1." + "a".repeat(16) + "." + "b".repeat(20) + "." + "c".repeat(22);
+    await page.route("**/instance-drafts/private-queue", async (route) => {
+      const input = route.request().postDataJSON();
+      if (input.comparison !== undefined) {
+        comparisonReads++;
+        expect(input.page).toBe(1);
+        expect(input.filters).toBeUndefined();
+        expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+        const capture = comparisonReads === 1;
+        expect(input.comparison).toEqual(
+          capture ? {} : { baseline: reference },
+        );
+        const active = (queueId, label, remainingBytes) => ({
+          queueId,
+          label,
+          state: "downloading",
+          progress: 100 - remainingBytes,
+          sizeBytes: 100,
+          remainingBytes,
+          telemetry: {
+            nativeStatus: "downloading",
+            nativeTrackedState: "downloading",
+            attention: "ok",
+            nativeMessageReported: false,
+            protocol: "torrent",
+            reportedResolution: 2160,
+            addedAt: "2025-12-31T23:00:00.000Z",
+            estimatedCompletionAt: null,
+            estimateProvenance: "unknown",
+          },
+        });
+        return route.fulfill({
+          json: {
+            state: "observed",
+            kind: "radarr",
+            page: 1,
+            totalRecords: 2,
+            nextPage: null,
+            beyondPageLimit: false,
+            observedAt: capture
+              ? "2026-01-01T00:00:00.000Z"
+              : "2026-01-01T02:00:00.000Z",
+            rows: [
+              active(31, "Transfert suivi A", 80),
+              active(32, "Transfert suivi B", capture ? 90 : 60),
+            ],
+            comparison: {
+              scope: "two-observed-queue-pages",
+              state: capture ? "baseline-captured" : "compared",
+              observationRef: reference,
+              stagnationThresholdSeconds: 7200,
+              baselineObservedAt: capture ? null : "2026-01-01T00:00:00.000Z",
+              intervalMilliseconds: capture ? null : 7200000,
+              rows: capture
+                ? []
+                : [
+                    {
+                      queueId: comparisonReads === 2 ? 31 : 99,
+                      state: "possible-stagnation",
+                      bytesMoved: 0,
+                      averageBytesPerSecond: null,
+                      estimatedRemainingSeconds: null,
+                    },
+                    {
+                      queueId: 32,
+                      state: "progress-observed",
+                      bytesMoved: 30,
+                      averageBytesPerSecond: null,
+                      estimatedRemainingSeconds: 14400,
+                    },
+                  ],
+            },
+          },
+        });
+      }
+
+      return route.fulfill({ status: 404 });
+    });
+    await page.reload();
+    const queuePanel = sourceRow.locator("details").filter({
+      has: page.getByText("File de téléchargement", { exact: true }),
+    });
+    await queuePanel
+      .getByText("File de téléchargement", { exact: true })
+      .click();
+    expect(comparisonReads).toBe(0);
+    const captureQueue = queuePanel.getByRole("button", {
+      name: "Prendre une référence",
+      exact: true,
+    });
+    const compareQueue = queuePanel.getByRole("button", {
+      name: "Comparer avec la référence",
+      exact: true,
+    });
+    await expect(compareQueue).toBeDisabled();
+    await page.clock.install();
+    await captureQueue.click();
+    await expect(
+      queuePanel.getByText(
+        "Référence prise, aucune comparaison pour l’instant.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(compareQueue).toBeEnabled();
+    await page.clock.fastForward(60_001);
+    await expect(queuePanel.getByRole("listitem")).toHaveCount(0);
+    await expect(compareQueue).toBeEnabled();
+    await compareQueue.click();
+    await expect(
+      queuePanel.getByText(
+        "Risque de stagnation : aucun progrès net aux deux observations séparées d’au moins 2 h",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      queuePanel.getByText(
+        "Progression nette observée : 30 octets · Restant estimé au même débit : 14400 s",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(await queuePanel.innerText()).not.toContain(reference);
+    await compareQueue.click();
+    await expect(
+      queuePanel.getByText(
+        "Référence indisponible ou invalide ; lecture fraîche affichée.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      queuePanel.getByText("Transfert suivi A", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      queuePanel.getByText("Risque de stagnation", { exact: false }),
+    ).toHaveCount(0);
+    await expect(compareQueue).toBeDisabled();
+    expect(comparisonReads).toBe(3);
+
+    await queuePanel
+      .getByRole("combobox", { name: "Statut natif" })
+      .selectOption("paused");
+    await expect(compareQueue).toBeDisabled();
+    expect(comparisonReads).toBe(3);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

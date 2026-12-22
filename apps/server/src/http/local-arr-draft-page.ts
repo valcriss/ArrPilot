@@ -4700,7 +4700,14 @@ function makePrivateQueuePanel(row, item, group) {
   search.textContent = label("Lire la file", "Read queue");
   const status = document.createElement("p");
   status.setAttribute("role", "status");
-  const pageSummary = document.createElement("p");
+  const pageSummary = document.createElement("p"), baselineStatus=document.createElement("p"), comparisonStatus=document.createElement("p");
+  baselineStatus.setAttribute("aria-label",label("Référence de comparaison","Comparison baseline"));
+  comparisonStatus.setAttribute("aria-label",label("Diagnostic de progression","Progress diagnostic"));
+  const capture=document.createElement("button"), compare=document.createElement("button"), forget=document.createElement("button");
+  capture.type=compare.type=forget.type="button";
+  capture.textContent=label("Prendre une référence","Capture baseline");
+  compare.textContent=label("Comparer avec la référence","Compare with baseline");
+  forget.textContent=label("Oublier la référence","Forget baseline");
   const list = document.createElement("ul");
   const previous = document.createElement("button");
   previous.type = "button";
@@ -4708,25 +4715,69 @@ function makePrivateQueuePanel(row, item, group) {
   const next = document.createElement("button");
   next.type = "button";
   next.textContent = label("Page suivante", "Next page");
-  let active, expiration, page = 1, nextPage = null;
-  function reset() {
+  let active, expiration, page = 1, nextPage = null, baseline;
+  function showBaseline(){
+    const blocked=group?.blocked()??false;
+    baselineStatus.textContent=baseline?label("Référence conservée pour cette page : ","Baseline retained for this page: ")+baseline.observedAt+label(" · comparaison manuelle"," · manual comparison"):"";
+    capture.disabled=blocked||!!active;compare.disabled=blocked||!!active||!baseline;forget.disabled=blocked||!!active||!baseline;
+  }
+  function reset(clearBaseline = true) {
     active?.abort();
     active = undefined;
     clearTimeout(expiration);
     list.replaceChildren();
-    status.textContent = pageSummary.textContent = "";
+    status.textContent = pageSummary.textContent = comparisonStatus.textContent = "";
+    if(clearBaseline)baseline=undefined;
     previous.disabled = next.disabled = true;
     search.disabled = group?.blocked() ?? false;
-    page = 1;
+    page = baseline?.page??1;
     nextPage = null;
+    showBaseline();
   }
-  async function load(requestedPage) {
+  function checkComparison(data,mode){
+    const proof=data.comparison;
+    if(!proof||proof.scope!=="two-observed-queue-pages"||proof.stagnationThresholdSeconds!==7200||typeof proof.observationRef!=="string"||proof.observationRef.length>8192||!/^qobs1[.][A-Za-z0-9_-]{16}[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]{22}$/.test(proof.observationRef)||!Array.isArray(proof.rows))return null;
+    if(proof.state!=="compared")return proof.rows.length===0&&proof.baselineObservedAt===null&&proof.intervalMilliseconds===null&&((mode==="capture"&&proof.state==="baseline-captured")||(mode==="compare"&&proof.state==="baseline-unavailable"))?proof:null;
+    if(mode!=="compare"||!baseline||proof.baselineObservedAt!==baseline.observedAt||!Number.isSafeInteger(proof.intervalMilliseconds)||proof.intervalMilliseconds<1000||Date.parse(proof.baselineObservedAt)>=Date.parse(data.observedAt)||proof.rows.length!==data.rows.length)return null;
+    const byId=new Map(data.rows.map(row=>[row.queueId,row])),seen=new Set();
+    const otherStates=new Set(["identity-unknown","identity-ambiguous","not-observed-in-baseline","attempt-uncertain","not-active","size-inconsistent","counter-reset"]);
+    if(byId.size!==data.rows.length)return null;
+    for(const result of proof.rows){
+      const current=byId.get(result?.queueId);if(!current||seen.has(result.queueId))return null;seen.add(result.queueId);
+      if(otherStates.has(result.state)){
+        if(result.bytesMoved!==null||result.averageBytesPerSecond!==null||result.estimatedRemainingSeconds!==null)return null;
+        continue;
+      }
+      if(current.state!=="downloading"||current.telemetry?.nativeStatus!=="downloading"||current.telemetry?.nativeTrackedState!=="downloading"||current.telemetry?.attention!=="ok"||typeof current.telemetry?.addedAt!=="string"||!Number.isSafeInteger(current.sizeBytes)||!Number.isSafeInteger(current.remainingBytes)||current.remainingBytes<=0||current.remainingBytes>current.sizeBytes)return null;
+      if(result.state==="progress-observed"){
+        if(!Number.isSafeInteger(result.bytesMoved)||result.bytesMoved<=0||result.bytesMoved>current.sizeBytes-current.remainingBytes)return null;
+        const elapsed=BigInt(proof.intervalMilliseconds),delta=BigInt(result.bytesMoved),rate=delta*1000n/elapsed,denominator=delta*1000n,eta=(BigInt(current.remainingBytes)*elapsed+denominator-1n)/denominator,limit=BigInt(Number.MAX_SAFE_INTEGER);
+        if(result.averageBytesPerSecond!==(rate>0n&&rate<=limit?Number(rate):null)||result.estimatedRemainingSeconds!==(eta<=limit?Number(eta):null))return null;
+      }else if(result.state==="unchanged"||result.state==="possible-stagnation"){
+        if(result.bytesMoved!==0||(result.state==="possible-stagnation")!==(proof.intervalMilliseconds>=7200000)||result.averageBytesPerSecond!==null||result.estimatedRemainingSeconds!==null)return null;
+      }else return null;
+    }
+    return proof;
+  }
+  function showDiagnostic(li,entry){
+    const captions={"identity-unknown":label("Identité native inconnue","Unknown native identity"),"identity-ambiguous":label("Identité ambiguë","Ambiguous native identity"),"not-observed-in-baseline":label("Non observé dans la référence","Not observed in baseline"),"attempt-uncertain":label("Tentative incertaine","Uncertain attempt"),"not-active":label("Pas actif aux deux observations","Not active at both observations"),"size-inconsistent":label("Taille incohérente ou inconnue","Inconsistent or unknown size"),"counter-reset":label("Compteur augmenté ou réinitialisé","Counter increased or reset"),"unchanged":label("Aucun progrès net observé","No net progress observed"),"possible-stagnation":label("Risque de stagnation : aucun progrès net aux deux observations séparées d’au moins 2 h","Possible stagnation: no net progress at two observations at least 2 h apart")};
+    const line=document.createElement("p");
+    if(entry.state==="progress-observed"){
+      line.textContent=label("Progression nette observée : ","Observed net progress: ")+privateNativeBytes(entry.bytesMoved,label,french);
+      if(entry.averageBytesPerSecond!==null)line.append(" · ",label("Débit moyen estimé : ","Estimated average rate: ")+privateNativeBytes(entry.averageBytesPerSecond,label,french)+"/s");
+      if(entry.estimatedRemainingSeconds!==null)line.append(" · ",label("Restant estimé au même débit : ","Estimated remaining at the same rate: ")+entry.estimatedRemainingSeconds+" s");
+    }else line.textContent=captions[entry.state];
+    li.append(line);
+  }
+  async function load(requestedPage, mode="normal") {
     if (!csrf || !row.isConnected || group?.blocked() || !panel.open) return;
-    reset();
+    if(mode==="compare"&&(!baseline||baseline.page!==requestedPage))return;
+    if(baseline&&baseline.page!==requestedPage)baseline=undefined;
+    reset(false);
     const requestedFilters=filters.value();
     const controller = new AbortController();
     active = controller;
-    search.disabled = true;
+    search.disabled = true;showBaseline();
     status.textContent = label("Lecture en cours…", "Reading…");
     const current = () => active === controller && row.isConnected &&
       panel.open && !group?.blocked() && !controller.signal.aborted;
@@ -4737,7 +4788,7 @@ function makePrivateQueuePanel(row, item, group) {
       const response = await fetch("${privateWebQueuePath}", {
         method: "POST", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-ArrPilot-Csrf": csrf },
-        body: JSON.stringify({source: item.id, page: requestedPage,...(requestedFilters?{filters:requestedFilters}:{})}),
+        body: JSON.stringify({source: item.id, page: requestedPage,...(requestedFilters?{filters:requestedFilters}:{}),...(mode==="normal"?{}:{comparison:mode==="capture"?{}:{baseline:baseline.reference}})}),
       });
       if (!current()) return;
       if (response.status === 401 || response.status === 403) {
@@ -4753,6 +4804,22 @@ function makePrivateQueuePanel(row, item, group) {
           !Number.isSafeInteger(data.totalRecords) || data.totalRecords < 0 ||
           !Array.isArray(data.rows) || data.rows.length > 25 ||
           (data.nextPage !== null && data.nextPage !== requestedPage + 1)) return unavailable();
+      if(mode==="normal"&&data.comparison!==undefined)return unavailable();
+      let diagnostics=new Map();
+      if(mode!=="normal"){
+        const proof=checkComparison(data,mode);
+        if(!proof||proof.state==="baseline-unavailable"){
+          baseline=undefined;
+          comparisonStatus.textContent=label("Référence indisponible ou invalide ; lecture fraîche affichée.","Baseline unavailable or invalid; fresh read shown.");
+        }else if(proof.state==="baseline-captured"){
+          baseline={reference:proof.observationRef,page:requestedPage,observedAt:data.observedAt};
+          comparisonStatus.textContent=label("Référence prise, aucune comparaison pour l’instant.","Baseline captured, no comparison yet.");
+        }else{
+          diagnostics=new Map(proof.rows.map(entry=>[entry.queueId,entry]));
+          comparisonStatus.textContent=label("Deux observations espacées de ","Two observations separated by ")+Math.floor(proof.intervalMilliseconds/1000)+label(" s. Continuité inconnue ; aucun résultat déduit des entrées disparues."," s. Continuity unknown; no outcome inferred for entries no longer shown.");
+        }
+        showBaseline();
+      }
       page = data.page;
       nextPage = data.nextPage;
       status.textContent = data.totalRecords === 0
@@ -4771,19 +4838,22 @@ function makePrivateQueuePanel(row, item, group) {
       if (data.beyondPageLimit) status.append(" · " + label("Au-delà de 100 pages : lecture limitée.", "Beyond 100 pages: bounded read."));
       appendPrivatePageSummary(pageSummary,data,true,label,french);
       for(const entry of data.rows){
-        const li=document.createElement("li");appendPrivateQueueObservation(li,entry,label,french);list.append(li);
+        const li=document.createElement("li");appendPrivateQueueObservation(li,entry,label,french);if(diagnostics.has(entry.queueId))showDiagnostic(li,diagnostics.get(entry.queueId));list.append(li);
       }
       previous.disabled = page <= 1;
       next.disabled = nextPage === null;
-      expiration = setTimeout(reset, 60_000);
+      expiration = setTimeout(()=>reset(false), 60_000);
     } catch { unavailable(); }
-    finally { if (active === controller) { active = undefined; search.disabled = false; } }
+    finally { if (active === controller) { active = undefined; search.disabled = false;showBaseline(); } }
   }
-  search.addEventListener("click", () => void load(1));
+  search.addEventListener("click", () => void load(baseline?.page??1));
+  capture.addEventListener("click",()=>void load(page,"capture"));
+  compare.addEventListener("click",()=>{if(baseline)void load(baseline.page,"compare");});
+  forget.addEventListener("click",()=>reset());
   previous.addEventListener("click", () => { if (page > 1) void load(page - 1); });
   next.addEventListener("click", () => { if (nextPage !== null) void load(nextPage); });
   panel.addEventListener("toggle", () => { if (!panel.open) reset(); });
-  panel.append(summary, hint, ...filters.nodes, " ", search, status, pageSummary, list, previous, " ", next);
+  panel.append(summary, hint, ...filters.nodes, " ", search," ",capture," ",compare," ",forget,baselineStatus,comparisonStatus,status, pageSummary, list, previous, " ", next);
   reset();
   return { panel, reset };
 }

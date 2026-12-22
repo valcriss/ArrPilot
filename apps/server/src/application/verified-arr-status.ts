@@ -340,8 +340,7 @@ export function createVerifiedPrivateQueueReader(options: Options) {
           nativeId,
           chosen,
         );
-        if (nativeId !== undefined && value.state === "observed")
-          observe?.(raw, value);
+        if (value.state === "observed") observe?.(raw, value);
         return value;
       },
       maxPrivateQueueBytes,

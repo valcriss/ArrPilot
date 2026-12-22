@@ -294,7 +294,9 @@ export async function rehearseNativeWebCatalogue(
         has: page.getByText("File de téléchargement", { exact: true }),
       });
       await queue.getByText("File de téléchargement", { exact: true }).click();
-      await queue.getByRole("button", { name: "Lire la file" }).click();
+      await queue
+        .getByRole("button", { name: "Prendre une référence" })
+        .click();
       const queueStatus = queue.getByRole("status");
       await expect(queueStatus).toHaveText(
         /^Aucun transfert signalé\. · .+ UTC$/,
@@ -304,6 +306,15 @@ export async function rehearseNativeWebCatalogue(
         /^\d{4}-\d{2}-\d{2}T.+Z$/,
       );
       await expect(queue.getByRole("listitem")).toHaveCount(0);
+      await expect(
+        queue.getByText("Référence prise, aucune comparaison pour l’instant.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        queue.getByRole("button", { name: "Comparer avec la référence" }),
+      ).toBeEnabled();
+      assert.ok(!(await queue.innerText()).includes("qobs1."));
       await expect(
         queue.getByText("Sur cette page uniquement : 0 entrées", {
           exact: false,

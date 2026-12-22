@@ -1218,3 +1218,32 @@ English: `nativeEventGroups` on history pages describes exact reported identity
 matches, coverage, visible event IDs, observed event types and date range.
 The interval is between events, not transfer duration. History remains useful
 when the queue is unavailable; no final outcome or file presence is inferred.
+
+### Comparer deux lectures de la file
+
+Dans **File de téléchargement**, choisis **Prendre une référence**, puis
+**Comparer avec la référence** lors d'une lecture ultérieure de la même page
+et des mêmes filtres. La référence chiffrée reste en mémoire dans le panneau ;
+le changement de page, de filtre, la fermeture, la perte d'accès ou l'oubli
+volontaire l'effacent. Les lignes visibles expirent indépendamment de la
+référence. Aucun polling ni historique serveur durable. Le rythme de lecture
+reste à l'utilisateur. Une progression nette permet d'estimer un débit
+moyen et le temps restant au même débit ; une absence de progrès net entre
+deux observations actives séparées d'au moins deux heures signale un risque
+(et non une stagnation continue prouvée). Les pauses, changements de taille,
+compteurs incohérents et identités incertaines ne sont pas interprétés.
+
+Le MCP accepte `comparison: {}` avec `read_local_arr_download_queue`, puis
+`comparison: { baseline: "<observationRef>" }`. La référence n'est pas une
+preuve d'autorisation ; chaque lecture vérifie les droits à nouveau. Le grant
+OAuth de recette dure cinq minutes : il permet la comparaison rapprochée,
+pas le seuil de deux heures. Il n'est ni prolongé ni contourné. Le Web peut
+faire une comparaison volontaire plus espacée dans une même session valide.
+Un ancien jeton non valide n'empêche pas de lire la file fraîche.
+
+English: capture a baseline, then explicitly compare a later queue page on
+the same approved binding and session/grant. The opaque encrypted reference
+is client-held, not a credential or durable server observation. Rate and
+remaining time are estimates from two samples, possible stagnation only
+means no net movement across the two-hour interval. The local five-minute
+OAuth trial does not establish a two-hour risk; no consent extension.

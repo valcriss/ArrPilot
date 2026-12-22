@@ -400,7 +400,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_download_queue",
           {
             description:
-              "Read a fresh native queue page from one explicitly approved Sonarr or Radarr source. Rows are native reports, not a confirmed transfer or file. Telemetry uses allowlisted native states, attention, protocol, quality, addition time and a future native completion estimate only for coherent active downloads; other estimates are unknown. Optional filters.nativeStatus and filters.protocol are applied by the native source before pagination, not by normalized state. Page summaries count only returned entries, not unique transfers or whole-queue totals, and volumes cover known values only. At most 25 entries per page and 100 pages. No direct download-client access, commands, deletion, or writes. A missing queue entry is not evidence of success or failure.",
+              "Read a fresh native queue page from one explicitly approved Sonarr or Radarr source. Rows are native reports, not a confirmed transfer or file. Telemetry uses allowlisted native states, attention, protocol, quality, addition time and a future native completion estimate only for coherent active downloads; other estimates are unknown. Optional filters.nativeStatus and filters.protocol are applied by the native source before pagination, not by normalized state. Page summaries count only returned entries, not unique transfers or whole-queue totals, and volumes cover known values only. At most 25 entries per page and 100 pages. No direct download-client access, commands, deletion, or writes. A missing queue entry is not evidence of success or failure. Opt in with comparison:{} to capture an encrypted observation reference; later provide comparison:{baseline:reference} on the same approved source, page, filters and active grant. A comparison reports net progress, average rate/estimated remaining time or possible stagnation after two hours without observed net change, not continuous monitoring, and never authorizes an action. Invalid or unavailable baselines do not prevent a fresh read. The local trial grant lasts five minutes, so the two-hour risk cannot be established within that grant; do not extend or bypass consent.",
             inputSchema: privateQueueInput,
             outputSchema: privateQueueOutput,
             annotations: {
@@ -425,7 +425,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             if (
               !output.success ||
               signal.aborted ||
-              !matchesPrivateQueuePage(output.data, input.page, input.filters)
+              !matchesPrivateQueuePage(
+                output.data,
+                input.page,
+                input.filters,
+                input.comparison,
+              )
             )
               return {
                 isError: true,
