@@ -769,6 +769,24 @@ n’est pas renseignée. Les copies sans fichier déclaré et les séries
 Sonarr n’ont pas ce champ. La valeur n’est pas déduite du nom du titre
 ou vérifiée sur disque, et aucun chemin de fichier n’est renvoyé.
 
+Pour un grand catalogue Radarr, tu peux aussi lire directement une seule
+source approuvée avec le client MCP du kit (jusqu’à 10 000 films, 20 par
+page) :
+
+```sh
+python3 arrpilot-mcp-check.py --issuer 'http://127.0.0.1:49101' \
+  --resource 'http://127.0.0.1:49102/mcp' --source '<brouillon Radarr>' \
+  --extended-radarr --resolution 2160 --file-counts --page 1
+```
+
+Le filtre de résolution porte uniquement sur les fichiers signalés. Pour
+lire les fichiers signalés dont la résolution n’est pas déclarée, utilise
+`--resolution unknown`. Sans filtre de résolution, `--include-resolution`
+est facultatif ; aucun chemin n’est renvoyé. `--summary` masque les lignes
+et conserve seulement les compteurs. Le consentement reste lié à la
+source et à la session : ce mode ne peut pas lire Sonarr ni les sources
+non approuvées.
+
 Ajoute `--resolution 2160` pour filtrer les exemplaires plutôt que
 simplement afficher leur résolution. `--resolution unknown` sélectionne
 les films pour lesquels Radarr signale un fichier sans en indiquer la

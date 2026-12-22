@@ -212,9 +212,14 @@ RELEASE_KINDS = {"cinema": "theatricalOn", "digital": "digitalOn", "physical": "
 
 
 def read_page(port, token, source, page, title=None, expected_kind=None,
-              release_dates=False, release_window=None, filters=None, file_counts=False):
+              release_dates=False, release_window=None, filters=None, file_counts=False,
+              extended_radarr=False, include_resolution=False):
     initialize(port, token)
     arguments = {"source": source, "page": page}
+    if extended_radarr:
+        arguments["extendedRadarr"] = True
+    if include_resolution:
+        arguments["includeResolution"] = True
     if filters:
         arguments.update(filters)
     if file_counts:
@@ -236,16 +241,25 @@ def read_page(port, token, source, page, title=None, expected_kind=None,
     if not isinstance(result, dict) or result.get("state") != "observed":
         raise Refused("Réponse du catalogue non reconnue.")
     return validated_catalogue_page(result, page, expected_kind, release_dates,
-                                    release_window, filters, file_counts)
+                                    release_window, filters, file_counts, extended_radarr,
+                                    include_resolution)
 
 
 def validated_catalogue_page(result, page, expected_kind, release_dates=False,
-                             release_window=None, filters=None, file_counts=False):
+                             release_window=None, filters=None, file_counts=False,
+                             extended_radarr=False, include_resolution=False):
+    if extended_radarr:
+        if result.get("kind") != "radarr":
+            raise Refused("Type de source inattendu : Radarr attendu.")
+        expected_kind = "radarr"
+    limit = 10000 if extended_radarr else 512
+    resolution_filter = (filters or {}).get("resolution")
+    show_resolution = include_resolution or resolution_filter is not None
     if expected_kind is not None and result.get("kind") != expected_kind:
         raise Refused("Type de source inattendu : vérifie que tu as sélectionné le bon brouillon.")
     rows = result.get("rows")
     if (not isinstance(rows, list) or len(rows) > 20 or result.get("page") != page
-            or ((release_dates or filters or file_counts) and type(result.get("page")) is not int)):
+            or ((release_dates or filters or file_counts or extended_radarr) and type(result.get("page")) is not int)):
         raise Refused("Page du catalogue non reconnue.")
     safe_rows = []
     for row in rows:
@@ -259,6 +273,17 @@ def validated_catalogue_page(result, page, expected_kind, release_dates=False,
                         or ("fileState" in filters and row["files"] != filters["fileState"])):
             raise Refused("Résultat hors des filtres du catalogue demandés.")
         answer = {k: row[k] for k in ("title", "year", "monitored", "files")}
+        if show_resolution:
+            resolution = row.get("reportedResolution")
+            if ("reportedResolution" in row
+                    and (type(resolution) is not int or resolution not in (480, 576, 720, 1080, 2160)
+                         or row["files"] != "reported")):
+                raise Refused("Résolution Radarr non reconnue.")
+            if resolution_filter is not None and (row["files"] != "reported" or
+                    (resolution is not None if resolution_filter == "unknown" else resolution != resolution_filter)):
+                raise Refused("Résultat hors du filtre de résolution demandé.")
+            if resolution is not None:
+                answer["reportedResolution"] = resolution
         if release_dates and "releaseDates" in row:
             dates = row["releaseDates"]
             if not isinstance(dates, dict) or not dates or set(dates) - set(RELEASE_KINDS.values()):
@@ -279,9 +304,9 @@ def validated_catalogue_page(result, page, expected_kind, release_dates=False,
     if next_page is not None and (type(next_page) is not int or next_page != page + 1):
         raise Refused("Page du catalogue non reconnue.")
     answer = {"page": page, "nextPage": next_page, "rows": safe_rows}
-    if release_dates or filters or file_counts:
+    if release_dates or filters or file_counts or extended_radarr:
         total = result.get("totalMatches")
-        if (type(total) is not int or not 0 <= total <= 512
+        if (type(total) is not int or not 0 <= total <= limit
                 or len(rows) != min(20, max(0, total - (page - 1) * 20))
                 or next_page != (page + 1 if page * 20 < total else None)):
             raise Refused("Pagination du catalogue filtré non reconnue.")
@@ -289,7 +314,7 @@ def validated_catalogue_page(result, page, expected_kind, release_dates=False,
         if file_counts:
             counts = result.get("fileCounts")
             states = ("reported", "none", "unknown")
-            only = (filters or {}).get("fileState")
+            only = "reported" if resolution_filter is not None else (filters or {}).get("fileState")
             if (not isinstance(counts, dict) or set(counts) != set(states)
                     or any(type(counts[state]) is not int
                            or not sum(row["files"] == state for row in rows) <= counts[state] <= total
@@ -302,7 +327,7 @@ def validated_catalogue_page(result, page, expected_kind, release_dates=False,
             coverage = result.get("releaseCoverage")
             fields = ("considered", "outside", "missing")
             if (not isinstance(coverage, dict) or set(coverage) != set(fields)
-                    or any(type(coverage[key]) is not int or not 0 <= coverage[key] <= 512
+                    or any(type(coverage[key]) is not int or not 0 <= coverage[key] <= limit
                            for key in fields)
                     or coverage["considered"] != total + coverage["outside"] + coverage["missing"]):
                 raise Refused("Bilan de couverture des sorties Radarr non reconnu.")
@@ -744,10 +769,12 @@ def main():
                         help="Limiter la médiathèque aux œuvres avec plusieurs exemplaires ou présentes sur les deux sources.")
     parser.add_argument("--compare-files", action="store_true",
                         help="Afficher la résolution, la taille déclarée et l’heure de lecture par source.")
+    parser.add_argument("--extended-radarr", action="store_true",
+                        help="Lire un catalogue Radarr approuvé jusqu’à 10 000 films, via --source.")
     parser.add_argument("--resolution", choices=("480", "576", "720", "1080", "2160", "unknown"),
-                        help="Limiter la médiathèque aux fichiers Radarr de cette résolution déclarée.")
+                        help="Filtrer les fichiers Radarr déclarés dans --work-catalogue ou --extended-radarr.")
     parser.add_argument("--include-resolution", action="store_true",
-                        help="Afficher la résolution déclarée des fichiers Radarr dans la médiathèque.")
+                        help="Afficher la résolution déclarée des fichiers Radarr.",)
     parser.add_argument("--first-source")
     parser.add_argument("--second-source")
     parser.add_argument("--series-page", type=int)
@@ -790,6 +817,10 @@ def main():
         if not 1024 <= args.callback_port <= 65535 or len({issuer_port, resource_port, args.callback_port}) != 3:
             raise Refused("Choisis un port de retour local distinct, entre 1024 et 65535.")
         episodes = args.episodes_tvdb is not None
+        if args.extended_radarr and (
+                args.source is None or episodes or args.check_hidden_source
+                or args.expect_kind == "sonarr"):
+            raise Refused("--extended-radarr nécessite une source Radarr unique et une lecture de catalogue.")
         if not args.mixed_catalogue and (args.series_page is not None or args.films_page is not None):
             raise Refused("--series-page et --films-page sont réservés à --mixed-catalogue.")
         title = None if args.title is None else args.title.strip()
@@ -848,13 +879,13 @@ def main():
                 raise Refused("--copies nécessite --work-catalogue.")
             filters["copies"] = args.copies
         if args.resolution is not None:
-            if not args.work_catalogue or args.file_state not in (None, "reported"):
-                raise Refused("--resolution nécessite --work-catalogue et des fichiers déclarés.")
+            if not (args.work_catalogue or args.extended_radarr) or args.file_state not in (None, "reported"):
+                raise Refused("--resolution nécessite --work-catalogue ou --extended-radarr et des fichiers déclarés.")
             filters["resolution"] = ("unknown" if args.resolution == "unknown" else int(args.resolution))
         if args.compare_files and (not args.work_catalogue or args.summary):
             raise Refused("--compare-files nécessite --work-catalogue sans --summary.")
-        if args.include_resolution and (not args.work_catalogue or args.summary):
-            raise Refused("--include-resolution nécessite --work-catalogue sans --summary.")
+        if args.include_resolution and (not (args.work_catalogue or args.extended_radarr) or args.summary):
+            raise Refused("--include-resolution nécessite --work-catalogue ou --extended-radarr sans --summary.")
         if not args.work_catalogue and (args.first_source is not None or args.second_source is not None):
             raise Refused("--first-source et --second-source sont réservés à --work-catalogue.")
         if args.work_catalogue:
@@ -887,7 +918,7 @@ def main():
                 raise Refused("Ces options nécessitent --agenda ou --mixed-catalogue.")
             if not re.fullmatch(SOURCE_PATTERN, args.source):
                 raise Refused("Copie l’identifiant exact du brouillon à lire.")
-            max_page = (EPISODE_MAX_ROWS + 19) // 20 if episodes else 26
+            max_page = (EPISODE_MAX_ROWS + 19) // 20 if episodes else 500 if args.extended_radarr else 26
             if not 1 <= args.page <= max_page:
                 raise Refused(f"La page doit être comprise entre 1 et {max_page}.")
         verifier = token_urlsafe(32)
@@ -908,11 +939,12 @@ def main():
                                    args.season, args.page, args.season_status, args.missing_aired)
         else:
             result = read_page(resource_port, token, args.source, args.page, title,
-                               "radarr" if args.release_dates else args.expect_kind,
-                               args.release_dates, release_window, filters, args.file_counts)
+                               "radarr" if args.release_dates or args.extended_radarr else args.expect_kind,
+                               args.release_dates, release_window, filters, args.file_counts,
+                               args.extended_radarr, args.include_resolution)
         if args.check_hidden_source:
             raise Refused("Le catalogue est lisible : aucun résumé de non-divulgation produit.")
-        print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else "radarr" if args.release_dates else args.expect_kind,
+        print(json.dumps(review_summary(result, args.agenda, "sonarr" if episodes else "radarr" if args.release_dates or args.extended_radarr else args.expect_kind,
                                         episodes=episodes) if args.summary and not (args.mixed_catalogue or args.work_catalogue) else result,
                          indent=2, ensure_ascii=True))
         return 0

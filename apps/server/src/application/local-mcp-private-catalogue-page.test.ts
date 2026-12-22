@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   privateCataloguePageInput,
   privateWebRadarrPageInput,
+  privateSingleCataloguePageInput,
   privateCataloguePageOutput,
   projectPrivateCataloguePage,
 } from "./local-mcp-private-catalogue-page.js";
@@ -473,4 +474,26 @@ test("the Web resolution filter uses declared Radarr file metadata before paging
   expect(
     privateCataloguePageInput.safeParse({ source, resolution: 2160 }).success,
   ).toBe(false);
+});
+
+test("only extended single-source Radarr reads opt into resolution", () => {
+  for (const options of [
+    { resolution: 2160 },
+    { includeResolution: true },
+    { extendedRadarr: true, resolution: "4K" },
+    { extendedRadarr: true, resolution: 2160, includeEpisodeRefs: true },
+  ]) {
+    expect(
+      privateSingleCataloguePageInput.safeParse({ source, ...options }).success,
+    ).toBe(false);
+  }
+  expect(
+    privateSingleCataloguePageInput.parse({
+      source,
+      extendedRadarr: true,
+      resolution: "unknown",
+      includeResolution: true,
+      page: 500,
+    }),
+  ).toMatchObject({ resolution: "unknown", page: 500 });
 });
