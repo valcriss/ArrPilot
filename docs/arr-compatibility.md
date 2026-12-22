@@ -446,3 +446,35 @@ and [ReleaseResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Rad
 The isolated empty-search rehearsal has no configured indexers. It cannot
 establish real indexer availability, positive native results or download
 permission.
+
+#### Native observation details and explicit comparison
+
+The private release observation projects Arr's reported release group,
+publication timestamp, language names and quality source when present. These
+are reported release metadata, not media-file inspection. Unknown values
+remain null; unrecognized or unsafe text is not copied. Rejection reasons
+are displayed only when they exactly match a static message in the pinned
+decision specifications (e.g. blocklisted, sample, protocol disabled, quality
+upgrades disabled). Their original text is retained verbatim from an
+allowlist, with a French translation in Web. Dynamic or unrecognized reasons
+remain counted but are not exposed, because they may embed private data.
+See the pinned [Sonarr specifications](https://github.com/Sonarr/Sonarr/tree/v4.0.20.3014/src/NzbDrone.Core/DecisionEngine/Specifications)
+and [Radarr specifications](https://github.com/Radarr/Radarr/tree/v7.0.3.10918/src/NzbDrone.Core/DecisionEngine/Specifications).
+
+Within a current verified observation, compare two **distinct native ranks**
+with the Web panel or `compareRanks: [first, second]` on a cached MCP page.
+The comparison retains both original native decisions (including rejected
+and wider packs), and reports signed second-minus-first deltas for size,
+native custom-format score and resolution; unknown remains unknown.
+Comparison works across presentation pages without a new Arr GET, including
+an explicitly chosen rejected row. An omitted or absent rank yields
+unavailable, and expiry, binding or consent changes remain fail-closed.
+It neither reranks nor authorizes a search, download or change to a profile.
+It does not compare the existing imported file.
+
+The packaged mixed compatibility rehearsal uses only isolated native
+Sonarr/Radarr and loopback fictional Newznab feeds. The positive scenario
+uses the actual encrypted draft/approval binding, with Web 2FA and a
+separate OAuth PKCE SDK session; attempted crossed access and cached
+comparison are checked, and no transfer has content or is triggered. It
+does not exercise personal indexers, download clients or real media.

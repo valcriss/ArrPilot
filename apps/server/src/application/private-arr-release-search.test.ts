@@ -275,3 +275,208 @@ test("limits ongoing searches per actor and per source and releases once", () =>
     c();
   }
 });
+
+test("compares two exact cached ranks without reranking or promoting rejected results", () => {
+  const pages = createPrivateReleasePages();
+  const result = projectPrivateReleaseObservation(film, [
+    {
+      ...release,
+      publishDate: "2026-01-02T03:04:05+01:00",
+      releaseGroup: "Fixture",
+      languages: [
+        { id: 1, name: "English" },
+        { id: 1, name: "English" },
+      ],
+      quality: {
+        quality: {
+          id: 5,
+          name: "HDTV",
+          resolution: 1080,
+          source: "television",
+        },
+      },
+    },
+    { ...release, mappedMovieId: 9 },
+    {
+      ...release,
+      rejected: true,
+      size: 512,
+      customFormatScore: -3,
+      quality: { quality: { id: 4, name: "720p", resolution: 720 } },
+      languages: [{ id: 2, name: "https://private.invalid" }],
+      releaseGroup: "token=secret",
+      publishDate: "0001-01-01T00:00:00Z",
+    },
+  ])!;
+  expect(result.rows[0]).toMatchObject({
+    publishedAt: "2026-01-02T02:04:05.000Z",
+    releaseGroup: "Fixture",
+    languageNames: ["English"],
+    qualitySource: "television",
+  });
+  expect(result.rows[1]).toMatchObject({
+    publishedAt: null,
+    releaseGroup: null,
+    languageNames: null,
+    qualitySource: null,
+  });
+  const initial = pages.save(input, "actor", "grant", "revision", film, result);
+  if (initial.status !== "partial")
+    throw Error("Expected observed partial page");
+  const cached = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: initial.sessionId,
+    compareRanks: [1, 3],
+  });
+  const value = pages.read(cached, "actor", "grant", "revision");
+  expect(value).toMatchObject({
+    total: 1,
+    rows: [{ rank: 1 }],
+    comparison: {
+      status: "observed",
+      ranks: [1, 3],
+      first: { rank: 1 },
+      second: { rank: 3, decision: "rejected" },
+      difference: { sizeBytes: -512, customFormatScore: -7, resolution: -360 },
+    },
+  });
+  expect(privateReleasePageOutput.safeParse(value).success).toBe(true);
+  if (value.status !== "partial" || value.comparison?.status !== "observed")
+    throw Error("Expected comparison");
+  expect(
+    privateReleasePageOutput.safeParse({
+      ...value,
+      comparison: {
+        ...value.comparison,
+        difference: { ...value.comparison.difference, sizeBytes: 0 },
+      },
+    }).success,
+  ).toBe(false);
+  expect(
+    privateReleasePageOutput.safeParse({
+      ...value,
+      comparison: { ...value.comparison, ranks: [3, 1] },
+    }).success,
+  ).toBe(false);
+  expect(
+    pages.read(
+      { ...cached, compareRanks: [1, 2] },
+      "actor",
+      "grant",
+      "revision",
+    ),
+  ).toMatchObject({ comparison: { status: "unavailable", ranks: [1, 2] } });
+  expect(pages.read(cached, "actor", "other-grant", "revision")).toEqual({
+    status: "unavailable",
+  });
+  expect(pages.read(cached, "actor", "grant", "other")).toEqual({
+    status: "unavailable",
+  });
+  expect(
+    privateReleaseSearchInput.safeParse({ ...input, compareRanks: [1, 3] })
+      .success,
+  ).toBe(false);
+  expect(
+    privateReleaseSearchInput.safeParse({ ...cached, compareRanks: [1, 1] })
+      .success,
+  ).toBe(false);
+  expect(
+    privateReleaseSearchInput.safeParse({ ...cached, compareRanks: [1, 121] })
+      .success,
+  ).toBe(false);
+});
+
+test("comparison does not invent unknown values or equate pack with one episode", () => {
+  const native = {
+    ...flags,
+    mappedSeriesId: 8,
+    mappedSeasonNumber: 1,
+    mappedEpisodeNumbers: [1],
+    fullSeason: false,
+  };
+  const result = projectPrivateReleaseObservation(episode, [
+    native,
+    { ...native, fullSeason: true, mappedEpisodeNumbers: [1, 2], size: 125 },
+  ])!;
+  const pages = createPrivateReleasePages();
+  const initial = pages.save(
+    privateReleaseSearchInput.parse({ source, target: episode }),
+    "a",
+    "s",
+    "r",
+    episode,
+    result,
+  );
+  if (initial.status !== "observed") throw Error("Expected observed page");
+  const cached = privateReleaseSearchInput.parse({
+    source,
+    target: episode,
+    sessionId: initial.sessionId,
+    compareRanks: [1, 2],
+  });
+  expect(pages.read(cached, "a", "s", "r")).toMatchObject({
+    total: 1,
+    comparison: {
+      status: "observed",
+      first: { scope: "episode" },
+      second: { scope: "pack" },
+      difference: {
+        sizeBytes: null,
+        customFormatScore: null,
+        resolution: null,
+      },
+    },
+  });
+});
+
+test("exposes only exact allowlisted original rejection messages, counts the rest", () => {
+  const result = projectPrivateReleaseObservation(film, [
+    {
+      ...release,
+      rejected: true,
+      rejections: [
+        "Release is blocklisted",
+        "Existing file and the Quality profile does not allow upgrades",
+        "Release is blocklisted: /secret/path",
+        "password=secret",
+      ],
+    },
+  ])!;
+  expect(result.rows[0]).toMatchObject({
+    decision: "rejected",
+    rejectionCount: 4,
+    knownRejections: [
+      "Release is blocklisted",
+      "Existing file and the Quality profile does not allow upgrades",
+    ],
+  });
+  expect(JSON.stringify(result)).not.toContain("secret");
+  const pages = createPrivateReleasePages();
+  const page = pages.save(
+    { ...input, filter: "all" },
+    "a",
+    "s",
+    "r",
+    film,
+    result,
+  );
+  if (page.status !== "observed") throw Error("Expected observed row");
+  expect(privateReleasePageOutput.safeParse(page).success).toBe(true);
+  expect(
+    privateReleasePageOutput.safeParse({
+      ...page,
+      rows: [
+        {
+          ...page.rows[0],
+          knownRejections: ["Release is blocklisted: /secret/path"],
+        },
+      ],
+    }).success,
+  ).toBe(false);
+  expect(
+    privateReleasePageOutput.safeParse({
+      ...page,
+      rows: [{ ...page.rows[0], rejectionCount: 1 }],
+    }).success,
+  ).toBe(false);
+});

@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { createInterface } from "node:readline";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer } from "node:https";
 import { dirname, join } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL, URLSearchParams } from "node:url";
 import { runLocalAdmin } from "../dist/cli/local-admin.js";
 import { makeFixtureCertificate } from "./arr-tls-fixture.mjs";
 import {
@@ -19,7 +24,7 @@ const draftPath = "/api/v1/demo/instance-drafts";
 const apis = { sonarr: "series", radarr: "movie" };
 const fixtureAddress = "192.168.249.17";
 
-async function openRelay(kind, native, cleanup, seriesId) {
+async function openRelay(kind, native, cleanup, target) {
   const identity = kind + "-native.fixture.invalid";
   const { key, cert, ca } = await makeFixtureCertificate(
     identity,
@@ -33,8 +38,12 @@ async function openRelay(kind, native, cleanup, seriesId) {
     "/api/v3/rootfolder",
   ]);
   if (kind === "sonarr") {
-    assert.ok(Number.isSafeInteger(seriesId) && seriesId > 0);
-    allowed.add("/api/v3/episode?seriesId=" + seriesId);
+    assert.ok(Number.isSafeInteger(target.seriesId) && target.seriesId > 0);
+    allowed.add("/api/v3/episode?seriesId=" + target.seriesId);
+    allowed.add("/api/v3/release?episodeId=" + target.episodeId);
+  } else {
+    allowed.add("/api/v3/movie/" + target.movieId);
+    allowed.add("/api/v3/release?movieId=" + target.movieId);
   }
   const relay = createServer(
     { key, cert, minVersion: "TLSv1.2" },
@@ -60,7 +69,7 @@ async function openRelay(kind, native, cleanup, seriesId) {
             Accept: "application/json",
             Connection: "close",
           },
-          timeout: 1500,
+          timeout: path.startsWith("/api/v3/release?") ? 15000 : 1500,
           agent: false,
         },
         (reply) => {
@@ -143,7 +152,7 @@ async function stopChild(child) {
   }
 }
 
-export async function assertPackagedNativeRead(sonarr, radarr) {
+export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
   const cleanup = [];
   let child;
   try {
@@ -155,22 +164,57 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
     const approvalFile = join(dirname(f.file), "pinned-approval.json");
     const sources = {};
     for (const kind of Object.keys(apis)) {
-      const expected = await natives[kind].populate(undefined, {
+      const expected = await natives[kind].populate(feeds[kind], {
         destination: true,
       });
-      const relay = await openRelay(
-        kind,
-        natives[kind],
-        cleanup,
-        expected.series?.[0]?.id,
-      );
-      sources[kind] = { ...relay, expected };
+      let target;
+      if (kind === "sonarr") {
+        const seriesId = expected.series[0].id;
+        const response = await globalThis.fetch(
+          "http://127.0.0.1:" +
+            natives[kind].port +
+            "/compat/api/v3/episode?seriesId=" +
+            seriesId,
+          {
+            headers: { "X-Api-Key": natives[kind].key },
+            redirect: "error",
+            signal: globalThis.AbortSignal.timeout(6000),
+          },
+        );
+        assert.equal(response.status, 200);
+        const episodes = await response.json();
+        assert.equal(episodes.length, 1);
+        assert.equal(episodes[0].seriesId, seriesId);
+        assert.equal(episodes[0].seasonNumber, 1);
+        assert.equal(episodes[0].episodeNumber, 1);
+        target = {
+          kind: "episode",
+          seriesId,
+          episodeId: episodes[0].id,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        };
+      } else
+        target = {
+          kind: "film",
+          movieId: expected.movies[0].id,
+          tmdbId: 2_000_000_003,
+        };
+      const relay = await openRelay(kind, natives[kind], cleanup, target);
+      sources[kind] = { ...relay, expected, target };
     }
 
+    const clientId = "arrpilot-local-positive";
+    const redirectUri = "http://127.0.0.1:48900/client-callback";
+    let issuer, resource;
     async function start(approved) {
       child = spawn(
         process.execPath,
-        [fileURLToPath(import.meta.url), "--fixture-child"],
+        [
+          fileURLToPath(import.meta.url),
+          "--fixture-child",
+          ...(approved ? ["trial"] : []),
+        ],
         {
           env: {
             ...f.env,
@@ -178,6 +222,12 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
               ? {
                   NODE_EXTRA_CA_CERTS: caPath,
                   ARRPILOT_PRIVATE_ARR_APPROVAL_FILE: approvalFile,
+                  ARRPILOT_PRIVATE_MCP_ACCOUNT: f.adminId,
+                  ARRPILOT_PRIVATE_MCP_CLIENT: clientId,
+                  ARRPILOT_PRIVATE_MCP_CALLBACK: redirectUri,
+                  ARRPILOT_PRIVATE_MCP_DRAFTS: Object.values(sources)
+                    .map(({ saved }) => saved.id)
+                    .join(","),
                 }
               : {}),
             PATH: process.env.PATH,
@@ -185,16 +235,35 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
           stdio: ["ignore", "pipe", "ignore"],
         },
       );
-      const first = await Promise.race([
-        once(child.stdout, "data", {
-          signal: globalThis.AbortSignal.timeout(8000),
-        }),
-        once(child, "exit").then(() => {
-          throw new Error("Packaged source setup did not start");
-        }),
-      ]);
-      const origin = first[0].toString().trim();
-      assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
+      const reader = createInterface({ input: child.stdout }),
+        iterator = reader[Symbol.asyncIterator]();
+      cleanup.push(() => reader.close());
+      const line = async () => {
+        const result = await Promise.race([
+          iterator.next(),
+          once(child, "exit", {
+            signal: globalThis.AbortSignal.timeout(8000),
+          }).then(() => {
+            throw Error("Packaged source setup did not start");
+          }),
+        ]);
+        assert.equal(result.done, false);
+        return result.value.trim();
+      };
+      const origin = await line();
+      assert.match(
+        origin,
+        approved
+          ? /^http:\/\/localhost:\d+$/u
+          : /^http:\/\/127[.]0[.]0[.]1:\d+$/u,
+      );
+      if (approved) {
+        issuer = new URL((await line()).replace(/^OAuth issuer: /u, ""));
+        resource = new URL((await line()).replace(/^Read-only MCP: /u, ""));
+        assert.equal(issuer.hostname, "127.0.0.1");
+        assert.equal(resource.hostname, "127.0.0.1");
+        assert.equal(resource.pathname, "/mcp");
+      }
       return (path, { cookie, csrf, json } = {}) =>
         globalThis.fetch(origin + path, {
           method: json === undefined ? "GET" : "POST",
@@ -206,7 +275,9 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
               : {}),
           },
           body: json === undefined ? undefined : JSON.stringify(json),
-          signal: globalThis.AbortSignal.timeout(6000),
+          signal: globalThis.AbortSignal.timeout(
+            path.endsWith("/private-release-search") ? 30000 : 6000,
+          ),
           redirect: "manual",
         });
     }
@@ -508,6 +579,260 @@ export async function assertPackagedNativeRead(sonarr, radarr) {
     process.stdout.write(
       "Packaged private destination confirmed current native Sonarr and Radarr profiles and folders, refused a stale label, and never forwarded writes.\n",
     );
+    async function obtainToken(selectedSources) {
+      const verifier = randomBytes(32).toString("base64url"),
+        state = randomBytes(16).toString("base64url");
+      const jar = new Map();
+      let next = new URL("/auth", issuer);
+      next.search = new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        scope: "library:read",
+        resource: resource.href,
+        state,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256")
+          .update(verifier)
+          .digest("base64url"),
+      });
+      let approved = false;
+      for (let hop = 0; hop < 8; hop++) {
+        assert.equal(next.origin, issuer.origin);
+        const response = await globalThis.fetch(next, {
+          headers: {
+            Cookie: [...jar]
+              .map(([key, value]) => key + "=" + value)
+              .join("; "),
+          },
+          redirect: "manual",
+          signal: globalThis.AbortSignal.timeout(6000),
+        });
+        for (const entry of response.headers.getSetCookie()) {
+          const match = /^([^=]+)=([^;]*)/u.exec(entry);
+          if (match?.[2]) jar.set(match[1], match[2]);
+          else if (match) jar.delete(match[1]);
+        }
+        if (response.status === 200) {
+          assert.equal(approved, false);
+          approved = true;
+          const link = new URL(
+            /href="([^"]+)"/u.exec(await response.text())?.[1] ?? "",
+          );
+          assert.equal(link.hostname, "localhost");
+          assert.equal(link.pathname, "/login");
+          const handle = /^#oauth-consent=([a-f0-9]{32})$/u.exec(
+            link.hash,
+          )?.[1];
+          assert.ok(handle);
+          const consentPath = "/api/v1/local-mcp/consent/" + handle;
+          assert.equal((await fetch(consentPath)).status, 401);
+          const preview = await fetch(consentPath, { cookie });
+          assert.equal(preview.status, 200);
+          const consent = await preview.json();
+          assert.deepEqual(
+            [...consent.sources].sort(),
+            Object.values(sources)
+              .map(({ saved }) => saved.id)
+              .sort(),
+          );
+          const result = await fetch(consentPath, {
+            cookie,
+            csrf: consent.csrf,
+            json: { kind: "approve", sources: selectedSources },
+          });
+          assert.equal(result.status, 204);
+          continue;
+        }
+        assert.ok([302, 303].includes(response.status));
+        const loc = response.headers.get("location");
+        assert.ok(loc);
+        await response.body?.cancel();
+        next = new URL(loc, issuer);
+        if (next.origin !== issuer.origin) {
+          assert.equal(approved, true);
+          assert.equal(next.origin + next.pathname, redirectUri);
+          assert.equal(next.searchParams.get("state"), state);
+          const code = next.searchParams.get("code");
+          assert.ok(code);
+          const token = await globalThis.fetch(new URL("/token", issuer), {
+            method: "POST",
+            body: new URLSearchParams({
+              grant_type: "authorization_code",
+              client_id: clientId,
+              redirect_uri: redirectUri,
+              code,
+              code_verifier: verifier,
+              resource: resource.href,
+            }),
+            signal: globalThis.AbortSignal.timeout(6000),
+            redirect: "error",
+          });
+          assert.equal(token.status, 200);
+          const payload = await token.json();
+          assert.ok(payload.access_token);
+          assert.equal(payload.refresh_token, undefined);
+          return payload.access_token;
+        }
+      }
+      throw Error("Missing registered local callback");
+    }
+    const webRelease = async (input) => {
+      const response = await fetch(draftPath + "/private-release-search", {
+        cookie,
+        csrf: list.csrf,
+        json: input,
+      });
+      assert.equal(response.status, 200);
+      const raw = await response.text();
+      assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
+      assert.ok(
+        !raw.includes("no-download") &&
+          !raw.includes("arrpilot-disposable-release"),
+      );
+      return JSON.parse(raw);
+    };
+    for (const kind of Object.keys(apis)) {
+      const source = sources[kind],
+        other = sources[kind === "sonarr" ? "radarr" : "sonarr"],
+        feed = feeds[kind];
+      const input = {
+        source: source.saved.id,
+        target: source.target,
+        filter: "all",
+        pageSize: 1,
+      };
+      const before = source.hits.length,
+        beforeFeed = feed.stats().searches;
+      const web = await webRelease(input);
+      assert.equal(web.status, "observed");
+      assert.equal(web.feedHealth, "unverified");
+      assert.ok(web.total >= 2);
+      assert.equal(web.rows.length, 1);
+      assert.equal(web.nextPage, 2);
+      assert.ok(feed.stats().searches > beforeFeed);
+      const targetPath =
+        kind === "sonarr"
+          ? "/api/v3/episode?seriesId=" + source.target.seriesId
+          : "/api/v3/movie/" + source.target.movieId;
+      const releasePath =
+        kind === "sonarr"
+          ? "/api/v3/release?episodeId=" + source.target.episodeId
+          : "/api/v3/release?movieId=" + source.target.movieId;
+      assert.deepEqual(source.hits.slice(before), [
+        "/api/v3/system/status",
+        targetPath,
+        releasePath,
+      ]);
+      const cacheBefore = source.hits.length,
+        cachedFeed = feed.stats().searches;
+      const cached = await webRelease({
+        ...input,
+        sessionId: web.sessionId,
+        pageSize: 30,
+      });
+      assert.equal(cached.observedAt, web.observedAt);
+      assert.equal(cached.rows.length, web.total);
+      const a = cached.rows.find((r) => r.sizeBytes === 125000000),
+        b = cached.rows.find((r) => r.sizeBytes === 65000000);
+      assert.ok(
+        a && b,
+        "Both distinct native fixture releases must be projected",
+      );
+      assert.ok(a.title.includes("1080p") && b.title.includes("720p"));
+      assert.ok(a.publishedAt && b.publishedAt);
+      assert.equal(a.releaseGroup?.toUpperCase(), "FIXTURE");
+      if (kind === "sonarr")
+        assert.ok(
+          cached.rows.some((r) => r.scope === "pack"),
+          "Wider native season pack must remain separate",
+        );
+      const comparison = await webRelease({
+        ...input,
+        sessionId: web.sessionId,
+        compareRanks: [a.rank, b.rank],
+      });
+      assert.equal(comparison.comparison.status, "observed");
+      assert.equal(comparison.comparison.difference.sizeBytes, -60000000);
+      assert.equal(source.hits.length, cacheBefore);
+      assert.equal(feed.stats().searches, cachedFeed);
+      const token = await obtainToken([source.saved.id]);
+      const client = new Client({ name: clientId, version: "1.0.0" });
+      try {
+        await client.connect(
+          new StreamableHTTPClientTransport(resource, {
+            authProvider: { token: async () => token },
+          }),
+        );
+        const release = (args) =>
+          client.callTool({
+            name: "search_local_arr_release_page",
+            arguments: args,
+          });
+        const otherBefore = other.hits.length;
+        assert.equal(
+          (
+            await release({
+              ...input,
+              source: other.saved.id,
+              target: other.target,
+            })
+          ).isError,
+          true,
+        );
+        assert.equal(other.hits.length, otherBefore);
+        const mcpBefore = source.hits.length;
+        assert.equal(
+          (await release({ ...input, sessionId: web.sessionId }))
+            .structuredContent.status,
+          "unavailable",
+        );
+        assert.equal(source.hits.length, mcpBefore);
+        const mcp = (await release({ ...input, pageSize: 30 }))
+          .structuredContent;
+        assert.equal(mcp.status, "observed");
+        assert.equal(mcp.feedHealth, "unverified");
+        assert.deepEqual(mcp.target, cached.target);
+        // Native search order can vary between observations. Match by observed title and size, not rank across sessions.
+        const evidence = (rows) =>
+          rows
+            .map((row) => ({ ...row, rank: 0 }))
+            .sort((a, b) => a.title.localeCompare(b.title));
+        assert.deepEqual(evidence(mcp.rows), evidence(cached.rows));
+        assert.deepEqual(source.hits.slice(mcpBefore), [
+          "/api/v3/system/status",
+          targetPath,
+          releasePath,
+        ]);
+        const rankA = mcp.rows.find((r) => r.sizeBytes === 125000000).rank,
+          rankB = mcp.rows.find((r) => r.sizeBytes === 65000000).rank;
+        const unchanged = source.hits.length,
+          feedUnchanged = feed.stats().searches;
+        const result = (
+          await release({
+            ...input,
+            sessionId: mcp.sessionId,
+            compareRanks: [rankA, rankB],
+          })
+        ).structuredContent;
+        assert.equal(result.comparison.status, "observed");
+        assert.equal(result.comparison.difference.sizeBytes, -60000000);
+        assert.equal(source.hits.length, unchanged);
+        assert.equal(feed.stats().searches, feedUnchanged);
+        assert.equal(
+          (await webRelease({ ...input, sessionId: mcp.sessionId })).status,
+          "unavailable",
+        );
+        assert.equal(source.hits.length, unchanged);
+      } finally {
+        await client.close();
+      }
+      assert.equal(feed.stats().downloads, 0);
+      assert.equal(feed.stats().refused, 0);
+    }
+    process.stdout.write(
+      "Verified positive native private release observations via Web and OAuth MCP: exact metadata, packs, signed comparison, crossed scopes refused, cached pages without fresh reads, no download.\n",
+    );
     await sonarr.stop();
     assert.deepEqual(await read("sonarr"), {
       state: "unavailable",
@@ -544,7 +869,7 @@ if (
   process.once("SIGTERM", stop);
   try {
     process.exitCode = await runLocalAdmin(
-      ["source-setup-serve"],
+      [process.argv[3] === "trial" ? "mcp-trial-serve" : "source-setup-serve"],
       process.env,
       {
         isTerminal: true,

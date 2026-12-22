@@ -257,6 +257,23 @@ async function seedNativeReleaseFeed(data, kind, feed) {
   }
 }
 
+function readReleaseMonitoring(database, kind) {
+  const media = kind === "sonarr" ? "Series" : "Movies";
+  return {
+    items: database
+      .prepare(
+        `SELECT Id, Monitored, QualityProfileId FROM ${media} ORDER BY Id`,
+      )
+      .all(),
+    ...(kind === "sonarr"
+      ? {
+          episodes: database
+            .prepare("SELECT Id, Monitored FROM Episodes ORDER BY Id")
+            .all(),
+        }
+      : {}),
+  };
+}
 function assertNoTransferState(database) {
   for (const table of ["DownloadClients", "History"])
     assert.equal(
@@ -490,6 +507,7 @@ async function withVendor(kind, binary, version, run) {
       );
     }
     let releaseFeed;
+    let releaseMonitoring;
     let historyRecords;
     await run({
       populateNativeHistory: async (target, total) => {
@@ -537,6 +555,10 @@ async function withVendor(kind, binary, version, run) {
         if (feed) {
           await seedNativeReleaseFeed(data, kind, feed);
           releaseFeed = feed;
+          using database = new DatabaseSync(join(data, kind + ".db"), {
+            readOnly: true,
+          });
+          releaseMonitoring = readReleaseMonitoring(database, kind);
         }
         await startChild();
         await waitForStatus(child, probe, version);
@@ -559,6 +581,11 @@ async function withVendor(kind, binary, version, run) {
         readOnly: true,
       });
       assertNoTransferState(database);
+      assert.deepEqual(
+        readReleaseMonitoring(database, kind),
+        releaseMonitoring,
+        "Interactive release proof changed native monitoring, registration or profile selection",
+      );
       assert.equal(releaseFeed.stats().downloads, 0);
     }
     if (historyRecords !== undefined) {
@@ -1036,9 +1063,18 @@ if (kind === "mixed") {
   await runMixed(binary, version, peerBinary, peerVersion);
   await runMixed(binary, version, peerBinary, peerVersion, true);
   if (process.env.ARRPILOT_CHECK_PACKAGED_NATIVE === "1") {
+    await using sonarrPositive = await startNativeReleaseFeedFixture("sonarr", {
+      detailed: true,
+    });
+    await using radarrPositive = await startNativeReleaseFeedFixture("radarr", {
+      detailed: true,
+    });
     await withVendor("sonarr", binary, version, (sonarr) =>
       withVendor("radarr", peerBinary, peerVersion, (radarr) =>
-        assertPackagedNativeRead(sonarr, radarr),
+        assertPackagedNativeRead(sonarr, radarr, {
+          sonarr: sonarrPositive,
+          radarr: radarrPositive,
+        }),
       ),
     );
   }

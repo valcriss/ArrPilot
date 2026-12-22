@@ -55,7 +55,7 @@ const vendors = new Map([
 
 export async function startArrHttpsDraftFixture(
   kind = "sonarr",
-  { datedEpisodes = false, datedMovies = false } = {},
+  { datedEpisodes = false, datedMovies = false, releaseSearch = false } = {},
 ) {
   const vendor = vendors.get(kind);
   if (!vendor) throw new Error("Unapproved fixture vendor");
@@ -180,6 +180,61 @@ export async function startArrHttpsDraftFixture(
             },
           ];
           break;
+        case basePath + "/api/v3/movie/21":
+          if (kind !== "radarr" || !releaseSearch)
+            return res.writeHead(404, headers).end();
+          payload = rows[0];
+          break;
+        case basePath + "/api/v3/release?movieId=21":
+        case basePath + "/api/v3/release?episodeId=34": {
+          if (
+            !releaseSearch ||
+            req.url !==
+              basePath +
+                (kind === "radarr"
+                  ? "/api/v3/release?movieId=21"
+                  : "/api/v3/release?episodeId=34")
+          )
+            return res.writeHead(404, headers).end();
+          const mapped =
+            kind === "radarr"
+              ? { mappedMovieId: 21, tmdbId: 401 }
+              : {
+                  mappedSeriesId: 21,
+                  mappedSeasonNumber: 1,
+                  mappedEpisodeNumbers: [1],
+                  fullSeason: false,
+                };
+          const first = {
+            ...mapped,
+            approved: true,
+            rejected: false,
+            temporarilyRejected: false,
+            downloadAllowed: true,
+            title: "Fixture 1080p",
+            size: 125,
+            customFormatScore: 4,
+            quality: { quality: { id: 5, name: "HDTV", resolution: 1080 } },
+            publishDate: "2026-01-01T00:00:00Z",
+            releaseGroup: "Fixture",
+            languages: [{ id: 1, name: "English" }],
+            downloadUrl: "https://private.invalid/no-download",
+          };
+          payload = [
+            first,
+            {
+              ...first,
+              title: "Fixture 720p",
+              size: 65,
+              customFormatScore: -3,
+              quality: { quality: { id: 4, name: "720p", resolution: 720 } },
+              rejected: true,
+              rejections: ["Release is blocklisted", "secret/private/path"],
+              ...(kind === "sonarr" ? { fullSeason: true } : {}),
+            },
+          ];
+          break;
+        }
         case basePath + "/api/v3/qualityprofile":
           if (referenceScenario === "profiles-refused")
             return res.writeHead(403, headers).end();
