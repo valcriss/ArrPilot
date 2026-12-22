@@ -1,4 +1,8 @@
 import {
+  privateHistoryInput,
+  privateHistoryOutput,
+} from "../application/private-arr-history.js";
+import {
   privateQueueInput,
   privateQueueOutput,
   privateQueuePairInput,
@@ -52,6 +56,7 @@ type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
 type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
 type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
+type ReadHistory = PrivateCatalogue["readHistory"];
 type ReadQueue = PrivateCatalogue["readQueue"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
@@ -163,6 +168,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readWorkCatalogue?: ReadWorkCatalogue;
   readDestination?: ReadDestination;
   readQueue?: ReadQueue;
+  readHistory?: ReadHistory;
   readQueuePair?: ReadQueuePair;
 }) {
   const transport = createMcpHandler(
@@ -458,6 +464,50 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 output.data.first.page !== input.firstPage) ||
               (output.data.second.state === "observed" &&
                 output.data.second.page !== input.secondPage)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readHistory = options.readHistory;
+      if (readHistory)
+        server.registerTool(
+          "read_local_arr_download_history",
+          {
+            description:
+              "Read one fresh page of native Sonarr or Radarr history for one explicitly approved source. Events record what Arr reported, not current file availability or correlation with an ArrPilot command. Up to 25 entries per page and 100 pages. Media names only if nested native metadata matches the event media IDs; paths, download IDs and raw messages are omitted. No client access or writes.",
+            inputSchema: privateHistoryInput,
+            outputSchema: privateHistoryOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadHistory>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readHistory(authInfo, input, signal);
+            } catch {
+              /* no upstream error details */
+            }
+            const output = privateHistoryOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              (output.data.state === "observed" &&
+                output.data.page !== input.page)
             )
               return {
                 isError: true,

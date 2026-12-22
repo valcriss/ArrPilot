@@ -75,6 +75,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readSonarrCalendar?: NonNullable<Endpoint["readSonarrCalendar"]>;
   readDestination?: NonNullable<Endpoint["readDestination"]>;
   readQueue?: NonNullable<Endpoint["readQueue"]>;
+  readHistory?: NonNullable<Endpoint["readHistory"]>;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
 };
 
@@ -203,6 +204,7 @@ export async function startLocalPrivateOAuthRuntime(
         ? { readSonarrCalendar: options.readSonarrCalendar }
         : {}),
       ...(options.readQueue ? { readQueue: options.readQueue } : {}),
+      ...(options.readHistory ? { readHistory: options.readHistory } : {}),
       ...(options.readQueuePair
         ? { readQueuePair: options.readQueuePair }
         : {}),

@@ -1,0 +1,205 @@
+import { z } from "zod";
+
+export const privateHistoryPageSize = 25;
+export const privateHistoryMaxPage = 100;
+export const maxPrivateHistoryBytes = 1024 * 1024;
+const id = z.int().positive().max(2_147_483_647);
+const maybeId = id.optional().catch(undefined);
+const title = z.string().min(1).max(300);
+const events = [
+  "grab-recorded",
+  "import-recorded",
+  "failure-recorded",
+  "ignored-recorded",
+  "file-removal-recorded",
+  "file-rename-recorded",
+  "folder-import-recorded",
+  "unknown",
+] as const;
+type Event = (typeof events)[number];
+export const privateHistoryInput = z.strictObject({
+  source: z
+    .string()
+    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+  page: z.int().min(1).max(privateHistoryMaxPage).default(1),
+});
+const historyRow = z.strictObject({
+  eventId: id,
+  event: z.enum(events),
+  occurredAt: z.iso.datetime().nullable(),
+  media: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("movie"),
+      movieId: id.nullable(),
+      title: title.nullable(),
+    }),
+    z.strictObject({
+      kind: z.literal("episode"),
+      seriesId: id.nullable(),
+      episodeId: id.nullable(),
+      seriesTitle: title.nullable(),
+      episodeTitle: title.nullable(),
+    }),
+  ]),
+  reportedResolution: z.literal([480, 576, 720, 1080, 2160]).nullable(),
+});
+export const privateHistoryOutput = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("unavailable") }),
+  z.strictObject({
+    state: z.literal("observed"),
+    kind: z.enum(["sonarr", "radarr"]),
+    page: z.int().min(1).max(privateHistoryMaxPage),
+    totalRecords: z.int().min(0).max(2_147_483_647),
+    nextPage: z.int().positive().max(privateHistoryMaxPage).nullable(),
+    beyondPageLimit: z.boolean(),
+    observedAt: z.iso.datetime(),
+    fileEvidence: z.literal("not-checked"),
+    receiptCorrelation: z.literal("not-established"),
+    rows: z.array(historyRow).max(privateHistoryPageSize),
+  }),
+]);
+const unavailable = { state: "unavailable" } as const;
+const nativePage = z.object({
+  page: z.int().positive(),
+  pageSize: z.literal(privateHistoryPageSize),
+  totalRecords: z.int().min(0).max(2_147_483_647),
+  records: z.array(z.unknown()).max(privateHistoryPageSize),
+});
+const reference = z.object({ id, title }).optional().catch(undefined);
+const nativeRow = z.object({
+  id,
+  eventType: z.string().max(40).optional().catch(undefined),
+  date: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  movieId: maybeId,
+  movie: reference,
+  seriesId: maybeId,
+  series: reference,
+  episodeId: maybeId,
+  episode: reference,
+  quality: z
+    .object({
+      quality: z.object({ resolution: z.literal([480, 576, 720, 1080, 2160]) }),
+    })
+    .optional()
+    .catch(undefined),
+});
+
+function normalize(value?: string): Event {
+  switch (value) {
+    case "grabbed":
+      return "grab-recorded";
+    case "downloadFolderImported":
+      return "import-recorded";
+    case "downloadFailed":
+      return "failure-recorded";
+    case "downloadIgnored":
+      return "ignored-recorded";
+    case "movieFileDeleted":
+    case "episodeFileDeleted":
+      return "file-removal-recorded";
+    case "movieFileRenamed":
+    case "episodeFileRenamed":
+      return "file-rename-recorded";
+    case "movieFolderImported":
+    case "seriesFolderImported":
+      return "folder-import-recorded";
+    default:
+      return "unknown";
+  }
+}
+
+/** Native history records are observations, not proof of a current file or
+ * a correlation with an ArrPilot command. In particular sourceTitle may
+ * actually be a filesystem path; never return it, data, or downloadId. */
+export function projectPrivateHistory(
+  kind: "Sonarr" | "Radarr",
+  page: number,
+  raw: unknown,
+  now = new Date(),
+): z.infer<typeof privateHistoryOutput> {
+  const inspected = nativePage.safeParse(raw);
+  if (
+    !inspected.success ||
+    inspected.data.page !== page ||
+    page < 1 ||
+    page > privateHistoryMaxPage
+  )
+    return unavailable;
+  const { totalRecords, records } = inspected.data;
+  if (
+    records.length !==
+    Math.min(
+      privateHistoryPageSize,
+      Math.max(0, totalRecords - (page - 1) * privateHistoryPageSize),
+    )
+  )
+    return unavailable;
+  const ids = new Set<number>();
+  const rows: z.infer<typeof historyRow>[] = [];
+  for (const rawRow of records) {
+    const row = nativeRow.safeParse(rawRow);
+    if (!row.success || ids.has(row.data.id)) return unavailable;
+    ids.add(row.data.id);
+    const {
+      id: eventId,
+      eventType,
+      date,
+      movieId,
+      movie,
+      seriesId,
+      series,
+      episodeId,
+      episode,
+      quality,
+    } = row.data;
+    const occurred = date === undefined ? NaN : Date.parse(date);
+    rows.push({
+      eventId,
+      event: normalize(eventType),
+      occurredAt: Number.isFinite(occurred)
+        ? new Date(occurred).toISOString()
+        : null,
+      media:
+        kind === "Radarr"
+          ? {
+              kind: "movie",
+              movieId: movieId ?? null,
+              title:
+                movieId !== undefined && movie?.id === movieId
+                  ? movie.title
+                  : null,
+            }
+          : {
+              kind: "episode",
+              seriesId: seriesId ?? null,
+              episodeId: episodeId ?? null,
+              seriesTitle:
+                seriesId !== undefined && series?.id === seriesId
+                  ? series.title
+                  : null,
+              episodeTitle:
+                episodeId !== undefined && episode?.id === episodeId
+                  ? episode.title
+                  : null,
+            },
+      reportedResolution: quality?.quality.resolution ?? null,
+    });
+  }
+  return {
+    state: "observed",
+    kind: kind === "Sonarr" ? "sonarr" : "radarr",
+    page,
+    totalRecords,
+    nextPage:
+      page < privateHistoryMaxPage &&
+      page * privateHistoryPageSize < totalRecords
+        ? page + 1
+        : null,
+    beyondPageLimit:
+      totalRecords > privateHistoryMaxPage * privateHistoryPageSize,
+    observedAt: now.toISOString(),
+    fileEvidence: "not-checked",
+    receiptCorrelation: "not-established",
+    rows,
+  };
+}

@@ -97,6 +97,7 @@ export async function rehearseNativeCatalogueSdk(
         },
         readPage: catalogue.readPage,
         readQueue: catalogue.readPage.readQueue,
+        readHistory: catalogue.readPage.readHistory,
         readQueuePair: catalogue.readPage.readQueuePair,
       });
     });
@@ -167,6 +168,17 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(pair.observedSources, 1);
     assert.deepEqual(pair.second, { state: "unavailable" });
     assert.equal(pair.first.totalRecords, 0);
+    const historyCall = () =>
+      client.callTool({
+        name: "read_local_arr_download_history",
+        arguments: { source },
+      });
+    const history = (await historyCall()).structuredContent;
+    assert.equal(history?.kind, "radarr");
+    assert.equal(history.state, "observed");
+    assert.equal(history.totalRecords, 0);
+    assert.deepEqual(history.rows, []);
+    assert.equal(history.fileEvidence, "not-checked");
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),
       true,
@@ -174,6 +186,7 @@ export async function rehearseNativeCatalogueSdk(
     await checkDenied();
     assert.equal((await queueCall()).isError, true);
     assert.equal((await pairCall()).isError, true);
+    assert.equal((await historyCall()).isError, true);
     return {
       sdkRadarr: "verified",
       total: page.totalMatches,

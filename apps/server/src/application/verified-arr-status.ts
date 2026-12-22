@@ -1,4 +1,9 @@
 import {
+  maxPrivateHistoryBytes,
+  privateHistoryMaxPage,
+  projectPrivateHistory,
+} from "./private-arr-history.js";
+import {
   maxPrivateQueueBytes,
   privateQueueMaxPage,
   projectPrivateQueue,
@@ -138,7 +143,9 @@ type ArrReadPath =
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
   | `/api/v3/calendar?${string}`
-  | `/api/v3/queue?page=${number}&pageSize=25`;
+  | `/api/v3/queue?page=${number}&pageSize=25`
+  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true`
+  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true`;
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
@@ -284,6 +291,38 @@ export function createVerifiedPrivateQueueReader(options: Options) {
           JSON.parse(Buffer.from(body).toString("utf8")),
         ),
       maxPrivateQueueBytes,
+    );
+    const result = await read(input, permit);
+    return result.state === "observed"
+      ? result
+      : ({ state: "unavailable" } as const);
+  };
+}
+
+/** Native paged history. The caller cannot supply a path or download ID. */
+export function createVerifiedPrivateHistoryReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, page: number) => {
+    if (
+      !permit ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > privateHistoryMaxPage
+    )
+      return { state: "unavailable" } as const;
+    const endpoint =
+      input.kind === "Sonarr"
+        ? (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true` as const)
+        : (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true` as const);
+    const read = createVerifiedRead(
+      options,
+      endpoint,
+      (kind, body) =>
+        projectPrivateHistory(
+          kind,
+          page,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      maxPrivateHistoryBytes,
     );
     const result = await read(input, permit);
     return result.state === "observed"
