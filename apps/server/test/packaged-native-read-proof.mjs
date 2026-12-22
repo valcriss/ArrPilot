@@ -1171,7 +1171,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       Object.values(sources).map((source) => source.saved.id),
     );
     const activeClient = new Client({
-      name: "active-native-fixture",
+      name: clientId,
       version: "1.0.0",
     });
     try {
@@ -1189,6 +1189,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(result.isError !== true, true);
         assert.equal(result.structuredContent.kind, kind);
       }
+      process.stdout.write(
+        "Both activated native catalogues were read through the new OAuth session.\n",
+      );
       for (const kind of Object.keys(apis)) {
         const id = sources[kind].saved.id;
         assert.equal(
@@ -1196,15 +1199,17 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "disabled",
         );
         const before = sources[kind].hits.length;
-        assert.equal(
-          (
-            await activeClient.callTool({
-              name: "read_local_arr_catalogue_page",
-              arguments: { source: id, page: 1 },
-            })
-          ).isError,
-          true,
-        );
+        // The OAuth resource may revoke the entire token on permission loss
+        // before JSON-RPC is reached. The SDK reports HTTP 401 as an exception.
+        await activeClient
+          .callTool({
+            name: "read_local_arr_catalogue_page",
+            arguments: { source: id, page: 1 },
+          })
+          .then(
+            (result) => assert.equal(result.isError, true),
+            (error) => assert.equal(error.name, "UnauthorizedError"),
+          );
         assert.equal(sources[kind].hits.length, before);
       }
     } finally {
