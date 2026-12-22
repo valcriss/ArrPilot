@@ -1,4 +1,8 @@
 import {
+  privateQueueInput,
+  privateQueueOutput,
+} from "../application/private-arr-queue.js";
+import {
   privateWorkCatalogueOutput,
   privateWorkCatalogueRequest,
 } from "../application/private-work-catalogue.js";
@@ -45,6 +49,7 @@ type ReadSonarrCalendar = PrivateCatalogue["readSonarrCalendar"];
 type ReadMixedAgenda = PrivateCatalogue["readMixedAgenda"];
 type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
 type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
+type ReadQueue = PrivateCatalogue["readQueue"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
 export function registerLocalPrivateCataloguePageTool(
@@ -154,6 +159,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMixedCatalogue?: ReadMixedCatalogue;
   readWorkCatalogue?: ReadWorkCatalogue;
   readDestination?: ReadDestination;
+  readQueue?: ReadQueue;
 }) {
   const transport = createMcpHandler(
     ({ authInfo }) => {
@@ -359,6 +365,50 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
             const output = privateArrDestinationOutput.safeParse(result);
             if (!output.success || signal.aborted)
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readQueue = options.readQueue;
+      if (readQueue)
+        server.registerTool(
+          "read_local_arr_download_queue",
+          {
+            description:
+              "Read a fresh native queue page from one explicitly approved Sonarr or Radarr source. Rows are native reports, not a confirmed transfer or file. At most 25 entries per page and 100 pages. No direct download-client access, commands, deletion, or writes. A missing queue entry is not evidence of success or failure.",
+            inputSchema: privateQueueInput,
+            outputSchema: privateQueueOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadQueue>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readQueue(authInfo, input, signal);
+            } catch {
+              /* No upstream error details. */
+            }
+            const output = privateQueueOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              (output.data.state === "observed" &&
+                output.data.page !== input.page)
+            )
               return {
                 isError: true,
                 content: [{ type: "text", text: "Source not visible." }],

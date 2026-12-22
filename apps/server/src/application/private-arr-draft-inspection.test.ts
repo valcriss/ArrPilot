@@ -69,6 +69,12 @@ function fixture(
   const paths: string[] = [];
   const onRead = { callback: () => undefined as void };
   const calendar = { rows: [] as unknown[] };
+  const queue = {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 0,
+    records: [] as unknown[],
+  };
   const movies = { rows: [] as unknown[] };
   const failure = {
     statusCode: 0,
@@ -109,34 +115,36 @@ function fixture(
                 : "Radarr",
             version: "7.0.3.10918",
           }
-        : path.includes("/calendar?")
-          ? calendar.rows
-          : path.endsWith("/qualityprofile")
-            ? [{ id: 5, name: "Profil privé" }]
-            : path.endsWith("/rootfolder")
-              ? [{ id: 6, path: "/test" }]
-              : kind === "sonarr"
-                ? path.endsWith("/episode?seriesId=8")
-                  ? [
-                      {
-                        id: 91,
-                        seriesId: 8,
-                        seasonNumber: 1,
-                        episodeNumber: 1,
-                        hasFile: true,
-                        path: "/not-for-display",
-                      },
-                    ]
-                  : [
-                      {
-                        id: 8,
-                        title: externalTitle,
-                        year: 2026,
-                        monitored: true,
-                        tvdbId: 401,
-                      },
-                    ]
-                : movies.rows;
+        : path.includes("/queue?")
+          ? queue
+          : path.includes("/calendar?")
+            ? calendar.rows
+            : path.endsWith("/qualityprofile")
+              ? [{ id: 5, name: "Profil privé" }]
+              : path.endsWith("/rootfolder")
+                ? [{ id: 6, path: "/test" }]
+                : kind === "sonarr"
+                  ? path.endsWith("/episode?seriesId=8")
+                    ? [
+                        {
+                          id: 91,
+                          seriesId: 8,
+                          seasonNumber: 1,
+                          episodeNumber: 1,
+                          hasFile: true,
+                          path: "/not-for-display",
+                        },
+                      ]
+                    : [
+                        {
+                          id: 8,
+                          title: externalTitle,
+                          year: 2026,
+                          monitored: true,
+                          tvdbId: 401,
+                        },
+                      ]
+                  : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -190,6 +198,7 @@ function fixture(
     },
     onRead,
     calendar,
+    queue,
     movies,
     failure,
   };
@@ -2468,4 +2477,52 @@ test("the approved extended Radarr page filters the full bounded stream without 
   expect(await read(auth, query, signal)).toBeNull();
   expect(movieRequests).toBe(3);
   expect(f.paths).toEqual(Array(3).fill("/private/api/v3/system/status"));
+});
+
+test("queue reads are bound to an exact approved source and rechecked after transport", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    f.queue.totalRecords = 1;
+    f.queue.records = [
+      {
+        id: 8,
+        title: "Test",
+        status: "downloading",
+        size: 100,
+        sizeleft: 80,
+        downloadId: "private-token",
+        outputPath: "/private/path",
+        statusMessages: ["private-error"],
+      },
+    ];
+    const query = { source: draftId, page: 1 };
+    expect(
+      await inspect.inspectQueue(
+        "admin",
+        { ...query, url: "https://invalid" },
+        f.permission,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(f.paths).toEqual([]);
+    const answer = await inspect.inspectQueue("admin", query, f.permission);
+    expect(answer).toMatchObject({
+      state: "observed",
+      kind,
+      totalRecords: 1,
+      rows: [{ state: "downloading", progress: 20 }],
+    });
+    for (const secret of ["private-token", "/private/path", "private-error"])
+      expect(JSON.stringify(answer)).not.toContain(secret);
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/queue?page=1&pageSize=25",
+    ]);
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/queue?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectQueue("admin", query, f.permission),
+    ).not.toHaveProperty("rows");
+  }
 });

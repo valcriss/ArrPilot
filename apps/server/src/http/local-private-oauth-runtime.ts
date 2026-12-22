@@ -74,6 +74,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readWorkCatalogue?: NonNullable<Endpoint["readWorkCatalogue"]>;
   readSonarrCalendar?: NonNullable<Endpoint["readSonarrCalendar"]>;
   readDestination?: NonNullable<Endpoint["readDestination"]>;
+  readQueue?: NonNullable<Endpoint["readQueue"]>;
 };
 
 type ResourceLifetime = { close: () => Promise<void> };
@@ -200,6 +201,7 @@ export async function startLocalPrivateOAuthRuntime(
       ...(options.readSonarrCalendar
         ? { readSonarrCalendar: options.readSonarrCalendar }
         : {}),
+      ...(options.readQueue ? { readQueue: options.readQueue } : {}),
       ...(options.readDestination
         ? { readDestination: options.readDestination }
         : {}),

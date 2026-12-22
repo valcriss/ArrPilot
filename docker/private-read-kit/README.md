@@ -33,6 +33,23 @@ Desktop Windows/macOS et les démons distants ne sont pas validés.
   décrit ce qu’il reste à valider sur un banc Windows isolé,
   pas une procédure d’installation prise en charge.
 
+## Consulter la file de téléchargement d’une source approuvée
+
+Dans la fiche Sonarr ou Radarr, ouvre **File de téléchargement** et
+clique sur **Lire la file**. L’ouverture seule ne lance aucune requête.
+Les états et tailles proviennent uniquement de la file native de la
+source : transfert terminé signalé, importation signalée et fichier
+présent ne sont pas synonymes. Une progression est calculée uniquement
+si la taille et la taille restante sont cohérentes. Une file vide
+n’implique pas que les demandes ont réussi ; une panne efface les anciens
+résultats. Les pages sont des lectures distinctes, pas un instantané.
+
+Côté MCP, `read_local_arr_download_queue` reçoit le brouillon exact et
+une page de 1 à 100 (25 entrées maximum, limite signalée au-delà).
+L’autorisation reste distincte pour chaque source. Ce premier périmètre
+est consultatif, par instance, sans historique ni déduplication globale,
+connexion au client de téléchargement, modification ou suppression.
+
 ## Valider le premier essai local
 
 Suis les étapes du guide dans le même projet privé. Arrête-toi à la
