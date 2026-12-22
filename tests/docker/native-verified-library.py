@@ -48,7 +48,7 @@ def relay(stack, root, kind, native, paths, counts, web_pause):
                 counts["web-radarr-paused"] = counts.get("web-radarr-paused", 0) + 1
                 self.empty(503)
                 return
-            if kind == "sonarr" or self.path == "/api/v3/system/status":
+            if kind == "sonarr" or self.path != "/api/v3/movie":
                 try:
                     state, payload = native.bounded_response(self.path, timeout=10)
                 except (OSError, HTTPException):
