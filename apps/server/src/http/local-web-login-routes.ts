@@ -1,6 +1,8 @@
 import {
   privateQueueInput,
   privateQueueOutput,
+  privateQueuePairInput,
+  privateQueuePairOutput,
 } from "../application/private-arr-queue.js";
 import {
   privateMixedAgendaOutput,
@@ -319,6 +321,7 @@ import {
   privateArrDraftReadPath,
   privateWebRadarrPagePath,
   privateWebQueuePath,
+  privateWebQueuePairPath,
   privateArrDraftEpisodesPath,
   privateArrDraftMixedAgendaPath,
   privateArrDraftMixedAgendaExportPath,
@@ -348,6 +351,7 @@ type LocalPrivateDraftInspection = ((
     | "inspectMixedAgenda"
     | "inspectRadarrPage"
     | "inspectQueue"
+    | "inspectQueuePair"
     | "inspectSonarrCalendar"
     | "inspectSonarrEpisodes"
     | "reviewObservations"
@@ -2789,6 +2793,76 @@ export function createLocalWebLoginRoutes(
           return output.success && !signal.aborted
             ? reply(response, 200, undefined, output.data)
             : reply(response, 404);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      if (
+        privateSourceSetup &&
+        drafts !== undefined &&
+        inspectPrivateDraft &&
+        request.url === privateWebQueuePairPath
+      ) {
+        if (request.method !== "POST") return reply(response, 404);
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (
+          !csrf ||
+          !allowsMutation(request) ||
+          !matchesDraftCsrf(request.rawHeaders, csrf)
+        )
+          return reply(response, 403);
+        const input = await readBoundedLocalJson(
+          request.rawHeaders,
+          request,
+          512,
+          privateQueuePairInput,
+        );
+        if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
+        if (response.destroyed) return;
+        const session = await resolveSession(token);
+        if (session === null) return reply(response, 401);
+        if ((await drafts.list(session.userId)) === null)
+          return reply(response, 403);
+        if (response.destroyed) return;
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            (await resolveSession(token))?.userId === session.userId &&
+            (await drafts.list(session.userId)) !== null;
+          const signal = AbortSignal.any([
+            stop.signal,
+            AbortSignal.timeout(12000),
+          ]);
+          const result = await inspectPrivateDraft.inspectQueuePair(
+            session.userId,
+            input.value,
+            () => ({ signal, stillSignedIn }),
+          );
+          if (response.destroyed || stop.signal.aborted) return;
+          if (!(await stillSignedIn())) return reply(response, 403);
+          if (response.destroyed || stop.signal.aborted) return;
+          const output = privateQueuePairOutput.safeParse(result);
+          if (
+            output.success &&
+            !signal.aborted &&
+            (output.data.first.state !== "observed" ||
+              output.data.first.page === input.value.firstPage) &&
+            (output.data.second.state !== "observed" ||
+              output.data.second.page === input.value.secondPage)
+          )
+            return reply(response, 200, undefined, output.data);
+          return reply(response, 404);
         } finally {
           activeEpisodeReaders.delete(session.userId);
           response.off("close", abort);

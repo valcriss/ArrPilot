@@ -143,3 +143,65 @@ export function projectPrivateQueue(
     rows,
   };
 }
+
+export const privateQueuePairInput = z
+  .strictObject({
+    firstSource: privateQueueInput.shape.source,
+    secondSource: privateQueueInput.shape.source,
+    firstPage: privateQueueInput.shape.page,
+    secondPage: privateQueueInput.shape.page,
+  })
+  .refine(({ firstSource, secondSource }) => firstSource !== secondSource);
+
+export const privateQueuePairOutput = z
+  .strictObject({
+    state: z.enum(["observed", "partial", "unavailable"]),
+    first: privateQueueOutput,
+    second: privateQueueOutput,
+    reportedEntries: z.int().min(0).max(4_294_967_294).nullable(),
+    observedSources: z.int().min(0).max(2),
+    identity: z.literal("per-source-not-deduplicated"),
+  })
+  .refine(({ first, second, observedSources, reportedEntries, state }) => {
+    const available = [first, second].filter(
+      (part) => part.state === "observed",
+    );
+    return (
+      observedSources === available.length &&
+      state ===
+        (available.length === 2
+          ? "observed"
+          : available.length === 1
+            ? "partial"
+            : "unavailable") &&
+      reportedEntries ===
+        (available.length
+          ? available.reduce((sum, part) => sum + part.totalRecords, 0)
+          : null)
+    );
+  });
+
+/** Queue ids and labels do not establish that two sources reference the same
+ * transfer. Keep both observations, and never count an unavailable source. */
+export function projectPrivateQueuePair(
+  first: Output,
+  second: Output,
+): z.infer<typeof privateQueuePairOutput> {
+  const available = [first, second].filter((part) => part.state === "observed");
+  return {
+    state:
+      available.length === 2
+        ? "observed"
+        : available.length === 1
+          ? "partial"
+          : "unavailable",
+    first,
+    second,
+    observedSources: available.length,
+    reportedEntries:
+      available.length === 0
+        ? null
+        : available.reduce((sum, part) => sum + part.totalRecords, 0),
+    identity: "per-source-not-deduplicated",
+  };
+}

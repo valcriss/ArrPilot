@@ -290,11 +290,9 @@ export async function rehearseNativeWebCatalogue(
     );
     await expect(releaseSummary).toBeVisible();
     for (const sourceRow of [seriesRow, row]) {
-      const queue = sourceRow
-        .locator("details")
-        .filter({
-          has: page.getByText("File de téléchargement", { exact: true }),
-        });
+      const queue = sourceRow.locator("details").filter({
+        has: page.getByText("File de téléchargement", { exact: true }),
+      });
       await queue.getByText("File de téléchargement", { exact: true }).click();
       await queue.getByRole("button", { name: "Lire la file" }).click();
       await expect(
@@ -302,6 +300,25 @@ export async function rehearseNativeWebCatalogue(
       ).toBeVisible();
       await expect(queue.getByRole("listitem")).toHaveCount(0);
     }
+    const pair = page.getByRole("region", {
+      name: "Files de téléchargement sélectionnées",
+    });
+    await pair
+      .getByRole("combobox", { name: "Première source" })
+      .selectOption(list.items.find((item) => item.kind === "sonarr").id);
+    await pair
+      .getByRole("combobox", { name: "Deuxième source" })
+      .selectOption(list.items.find((item) => item.kind === "radarr").id);
+    const readQueues = pair.getByRole("button", {
+      name: "Lire les deux files",
+    });
+    await readQueues.click();
+    await expect(
+      pair.getByText(
+        "2 / 2 sources lues · 0 entrées signalées (non dédupliquées).",
+        { exact: true },
+      ),
+    ).toBeVisible();
     const rendered = await page.content();
     assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));
 
@@ -312,6 +329,18 @@ export async function rehearseNativeWebCatalogue(
       await search.click();
       await expect(
         section.getByText("Catalogue indisponible.", { exact: true }),
+      ).toBeVisible();
+      await readQueues.click();
+      await expect(
+        pair.getByText(
+          "1 / 2 sources lues · 0 entrées signalées (non dédupliquées).",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        pair
+          .getByRole("region", { name: "File de la deuxième source" })
+          .getByText("Source indisponible.", { exact: true }),
       ).toBeVisible();
       await expect(rows).toHaveCount(0);
       await expect(fileSummary).toHaveCount(0);

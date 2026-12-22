@@ -97,6 +97,7 @@ export async function rehearseNativeCatalogueSdk(
         },
         readPage: catalogue.readPage,
         readQueue: catalogue.readPage.readQueue,
+        readQueuePair: catalogue.readPage.readQueuePair,
       });
     });
     await client.connect(
@@ -152,12 +153,27 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(queue.state, "observed");
     assert.equal(queue.totalRecords, 0);
     assert.deepEqual(queue.rows, []);
+    const other =
+      source === "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
+        ? "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2"
+        : "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
+    const pairCall = () =>
+      client.callTool({
+        name: "read_local_arr_download_queues",
+        arguments: { firstSource: source, secondSource: other },
+      });
+    const pair = (await pairCall()).structuredContent;
+    assert.equal(pair?.state, "partial");
+    assert.equal(pair.observedSources, 1);
+    assert.deepEqual(pair.second, { state: "unavailable" });
+    assert.equal(pair.first.totalRecords, 0);
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),
       true,
     );
     await checkDenied();
     assert.equal((await queueCall()).isError, true);
+    assert.equal((await pairCall()).isError, true);
     return {
       sdkRadarr: "verified",
       total: page.totalMatches,
