@@ -724,6 +724,7 @@ export function createPrivateArrDraftInspection(
             ...query.data,
             includeFileCounts: true,
             includeReleaseDates: true,
+            includeReportedResolution: true,
             includeReleaseCoverage: true,
           },
         );
