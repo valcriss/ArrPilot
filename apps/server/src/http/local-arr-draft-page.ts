@@ -4314,7 +4314,7 @@ function makePrivateRadarrPagePanel(row, item, group) {
   jumpForm.append(target.field, " ", jump);
   panel.append(summary, form, status, fileSummary, list, previous, " ", next, jumpForm);
   reset();
-  return { panel, reset };
+  return { panel, reset, show: () => { panel.open = true; search.focus(); } };
 }
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
@@ -4440,7 +4440,11 @@ function attachPrivateRead(row, item, group) {
     display(result);
   });
   const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group) : null;
-  group?.add(row, item, { read, verifyApproval, prepare: (expired) => {
+  group?.add(row, item, { read, verifyApproval, focusFirstRead: () => {
+    if (!row.isConnected || group.blocked() || group.running()) return;
+    if (radarrPage) radarrPage.show();
+    else button.focus();
+  }, prepare: (expired) => {
     radarrPage?.reset();
     prepare(expired);
   }, display: (result) => {
@@ -4744,6 +4748,16 @@ function makePrivateReadGroup() {
   verify.disabled = true;
   const verificationStatus = document.createElement("p");
   verificationStatus.setAttribute("role", "status");
+  const firstReads = document.createElement("div");
+  firstReads.setAttribute("role", "group");
+  firstReads.setAttribute("aria-label", "Accès à la première lecture par source");
+  firstReads.hidden = true;
+  let approvalExpiry;
+  function clearFirstReads() {
+    clearTimeout(approvalExpiry);
+    firstReads.replaceChildren();
+    firstReads.hidden = true;
+  }
   const go = document.createElement("button");
   go.type = "button";
   go.textContent = "Lire les sources sélectionnées";
@@ -4783,7 +4797,7 @@ function makePrivateReadGroup() {
     }
     return true;
   }, sessionUnavailable);
-  section.append(hint, selectedCount, verify, go, verificationStatus, retry, status, reports, catalogue.panel);
+  section.append(hint, selectedCount, verify, go, verificationStatus, firstReads, retry, status, reports, catalogue.panel);
   const items = [];
   let running = false;
   let blocked = false;
@@ -4791,6 +4805,7 @@ function makePrivateReadGroup() {
   let expiration;
   function invalidate() {
     verificationStatus.textContent = "";
+    clearFirstReads();
     clearTimeout(expiration);
     observation = null;
     retry.hidden = true;
@@ -4906,18 +4921,33 @@ function makePrivateReadGroup() {
     if (verify.disabled || !section.isConnected) return;
     const current = selected();
     running = true;
+    clearFirstReads();
     verificationStatus.textContent = "Vérification locale en cours…";
     sync();
     try {
-      let matched = 0;
+      const matched = [];
       for (let offset = 0; offset < current.length; offset += concurrency) {
         const batch = current.slice(offset, offset + concurrency);
         const results = await Promise.all(batch.map(({ control }) => control.verifyApproval()));
         if (!section.isConnected || blocked) return;
-        matched += results.filter(Boolean).length;
+        batch.forEach((entry, index) => { if (results[index]) matched.push(entry); });
       }
-      verificationStatus.textContent = matched + " / " + current.length +
+      verificationStatus.textContent = matched.length + " / " + current.length +
         " approbations vérifiées. Aucune source contactée.";
+      for (const { item, control } of matched) {
+        const jump = document.createElement("button");
+        jump.type = "button";
+        jump.textContent = (item.kind === "radarr"
+          ? "Ouvrir la recherche Radarr : " : "Aller à la lecture Sonarr : ") + item.name;
+        jump.addEventListener("click", control.focusFirstRead);
+        firstReads.append(jump);
+      }
+      firstReads.hidden = matched.length === 0;
+      if (matched.length) approvalExpiry = setTimeout(() => {
+        if (!section.isConnected) return;
+        clearFirstReads();
+        verificationStatus.textContent = "Vérifie de nouveau les approbations avant de poursuivre.";
+      }, observationMs);
     } finally {
       running = false;
       sync();

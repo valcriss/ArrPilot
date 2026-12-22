@@ -773,6 +773,16 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toBeVisible();
     expect(checks).toHaveLength(4);
     expect(new Set(checks.slice(2)).size).toBe(2);
+    const firstReads = groupRegion.getByRole("group", {
+      name: "Accès à la première lecture par source",
+    });
+    await expect(firstReads.getByRole("button")).toHaveCount(1);
+    await firstReads
+      .getByRole("button", { name: /Ouvrir la recherche Radarr/ })
+      .click();
+    await expect(
+      movieRow.getByRole("button", { name: "Rechercher", exact: true }),
+    ).toBeFocused();
     expect(calls).toBe(2);
     await expect(
       groupRegion.getByText("Lecture terminée.", { exact: false }),

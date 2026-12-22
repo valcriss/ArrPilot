@@ -198,6 +198,18 @@ export async function rehearseNativeWebCatalogue(
       name: "Titres lus : Sonarr natif de recette",
     });
     await expect(series).toBeHidden();
+    await group
+      .getByRole("button", {
+        name: "Aller à la lecture Sonarr : Sonarr natif de recette",
+      })
+      .click();
+    await expect(readSeries).toBeFocused();
+    await expect(series).toBeHidden();
+    await group
+      .getByRole("button", {
+        name: "Ouvrir la recherche Radarr : Radarr natif de recette",
+      })
+      .click();
     await readSeries.click();
     await expect(series).toBeVisible();
     await expect(
@@ -210,9 +222,7 @@ export async function rehearseNativeWebCatalogue(
     const section = row.locator("details").filter({
       has: page.getByText("Parcourir le catalogue Radarr", { exact: true }),
     });
-    await section
-      .getByText("Parcourir le catalogue Radarr", { exact: true })
-      .click();
+    await expect(section).toHaveAttribute("open", "");
     const search = section.getByRole("button", {
       name: "Rechercher",
       exact: true,
