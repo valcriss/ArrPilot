@@ -319,6 +319,21 @@ export async function rehearseNativeWebCatalogue(
         { exact: true },
       ),
     ).toBeVisible();
+    for (const sourceRow of [seriesRow, row]) {
+      const history = sourceRow.locator("details").filter({
+        has: page.getByText("Historique des téléchargements", {
+          exact: true,
+        }),
+      });
+      await history
+        .getByText("Historique des téléchargements", { exact: true })
+        .click();
+      await history.getByRole("button", { name: "Lire l’historique" }).click();
+      await expect(
+        history.getByText("Aucun événement signalé.", { exact: false }),
+      ).toBeVisible();
+      await expect(history.getByRole("listitem")).toHaveCount(0);
+    }
     const rendered = await page.content();
     assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));
 

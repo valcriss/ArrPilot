@@ -57,6 +57,25 @@ Le même résultat est disponible via `read_local_arr_download_queues`
 Ce périmètre reste consultatif, sans historique ni déduplication globale,
 connexion au client de téléchargement, modification ou suppression.
 
+## Consulter l’historique natif d’une source approuvée
+
+Dans la fiche d’une source, ouvre **Historique des téléchargements** puis
+**Lire l’historique**. Le MCP expose la même consultation par
+`read_local_arr_download_history` (source exacte et page de 1 à 100,
+25 événements maximum par lecture). Les événements sont ceux déclarés par
+Sonarr/Radarr, par date native décroissante. Une demande, une importation ou
+un échec enregistré ne prouve ni présence actuelle du fichier ni lien
+avec une demande ArrPilot. Les titres ne proviennent que du média natif
+dont l’identifiant correspond à celui de l’événement. Les chemins,
+identifiants de téléchargement et données textuelles natives sont omis.
+Aucune opération d’écriture ou de vérification du disque.
+
+Contrat de lecture des versions épinglées :
+[Sonarr v4.0.20.3014](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryController.cs)
+et [Radarr v7.0.3.10918](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/History/HistoryController.cs).
+Les pages sont des lectures distinctes, pas un instantané ni l’historique
+propre d’ArrPilot.
+
 ## Valider le premier essai local
 
 Suis les étapes du guide dans le même projet privé. Arrête-toi à la

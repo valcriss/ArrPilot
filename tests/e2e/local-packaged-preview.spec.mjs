@@ -747,6 +747,70 @@ test("the private setup saves disabled drafts after two factors and never reveal
     ).toHaveCount(0);
     await expect(readQueues).toBeDisabled();
     await page.unroute("**/instance-drafts/private-queue-pair");
+    let historyReads = 0;
+    await page.route("**/instance-drafts/private-history", async (route) => {
+      historyReads++;
+      const input = route.request().postDataJSON();
+      expect(input.page).toBe(1);
+      expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      if (historyReads > 1) return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "observed",
+          kind: "radarr",
+          page: 1,
+          totalRecords: 1,
+          nextPage: null,
+          beyondPageLimit: false,
+          observedAt: "2026-01-03T00:00:00.000Z",
+          fileEvidence: "not-checked",
+          receiptCorrelation: "not-established",
+          rows: [
+            {
+              eventId: 1,
+              event: "import-recorded",
+              occurredAt: "2026-01-02T00:00:00.000Z",
+              media: {
+                kind: "movie",
+                movieId: 5,
+                title: "Film importé en recette",
+              },
+              reportedResolution: 2160,
+            },
+          ],
+        },
+      });
+    });
+    const historyPanel = movieRow.locator("details").filter({
+      has: page.getByText("Historique des téléchargements", { exact: true }),
+    });
+    await historyPanel
+      .getByText("Historique des téléchargements", { exact: true })
+      .click();
+    expect(historyReads).toBe(0);
+    const readHistory = historyPanel.getByRole("button", {
+      name: "Lire l’historique",
+    });
+    await readHistory.click();
+    await expect(
+      historyPanel.getByText("Film importé en recette", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      historyPanel.getByText("Importation enregistrée", { exact: false }),
+    ).toBeVisible();
+    await expect(historyPanel.locator("li time")).toHaveAttribute(
+      "datetime",
+      "2026-01-02T00:00:00.000Z",
+    );
+    await readHistory.click();
+    await expect(
+      historyPanel.getByText("Historique indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(historyPanel.getByRole("listitem")).toHaveCount(0);
+    await historyPanel
+      .getByText("Historique des téléchargements", { exact: true })
+      .click();
+    await page.unroute("**/instance-drafts/private-history");
 
     const destinationCalls = [];
     const profile = { id: 11, name: "Profil de test" };

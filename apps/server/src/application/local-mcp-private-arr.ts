@@ -1,4 +1,8 @@
 import {
+  privateHistoryInput,
+  privateHistoryOutput,
+} from "./private-arr-history.js";
+import {
   privateQueueInput,
   privateQueueOutput,
   privateQueuePairInput,
@@ -644,6 +648,35 @@ export function createLocalMcpApprovedCataloguePage(
     }
   }
 
+  async function readHistory(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateHistoryInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const result = await inspect.inspectHistory(
+            actor,
+            query.data,
+            permission,
+          );
+          const output = privateHistoryOutput.safeParse(result);
+          return output.success ? output.data : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+
   async function readQueue(
     auth: AuthInfo,
     input: unknown,
@@ -708,6 +741,7 @@ export function createLocalMcpApprovedCataloguePage(
     readWorkCatalogue,
     readDestination,
     readQueue,
+    readHistory,
     readQueuePair,
   });
 }
