@@ -1,4 +1,8 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import {
+  collectNativeTransferKeys,
+  isNativeTransferEvent,
+} from "./private-arr-native-transfer-identity.js";
 import { z } from "zod";
 import type { privateQueueOutput } from "./private-arr-queue.js";
 import type { privateHistoryOutput } from "./private-arr-history.js";
@@ -7,20 +11,6 @@ type Queue = z.infer<typeof privateQueueOutput>;
 type History = z.infer<typeof privateHistoryOutput>;
 const id = z.int().positive().max(2_147_483_647);
 const count = z.int().min(0).max(25);
-const identity = z.object({
-  id,
-  downloadId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u),
-  movieId: id.optional(),
-  seriesId: id.optional(),
-  episodeId: id.optional(),
-});
-const page = z.object({ records: z.array(z.unknown()).max(25) });
-const transferable = new Set([
-  "grab-recorded",
-  "import-recorded",
-  "failure-recorded",
-  "ignored-recorded",
-]);
 export const privateTransferLinks = z.strictObject({
   scope: z.literal("current-queue-and-history-pages"),
   linkableQueueEntries: count,
@@ -41,36 +31,6 @@ export function createPrivateTransferLinker(
   const key = randomBytes(32);
   let queueKeys = new Map<number, string>();
   let historyKeys = new Map<number, string>();
-  function collect(raw: unknown, allowed: ReadonlySet<number>) {
-    const result = new Map<number, string>();
-    const parsed = page.safeParse(raw);
-    if (!parsed.success) return result;
-    for (const rawRow of parsed.data.records) {
-      const row = identity.safeParse(rawRow);
-      if (!row.success || !allowed.has(row.data.id)) continue;
-      const { movieId, seriesId, episodeId, downloadId, id: rowId } = row.data;
-      if (
-        kind === "Radarr"
-          ? movieId !== nativeId
-          : seriesId !== nativeId || episodeId === undefined
-      )
-        continue;
-      result.set(
-        rowId,
-        createHmac("sha256", key)
-          .update(
-            JSON.stringify([
-              kind,
-              nativeId,
-              kind === "Sonarr" ? episodeId : null,
-              downloadId,
-            ]),
-          )
-          .digest("hex"),
-      );
-    }
-    return result;
-  }
   function dispose() {
     key.fill(0);
     queueKeys.clear();
@@ -81,19 +41,28 @@ export function createPrivateTransferLinker(
     queue(raw: unknown, value: Queue) {
       queueKeys =
         value.state === "observed"
-          ? collect(raw, new Set(value.rows.map((r) => r.queueId)))
+          ? collectNativeTransferKeys(
+              kind,
+              raw,
+              new Set(value.rows.map((r) => r.queueId)),
+              key,
+              nativeId,
+            )
           : new Map();
     },
     history(raw: unknown, value: History) {
       historyKeys =
         value.state === "observed"
-          ? collect(
+          ? collectNativeTransferKeys(
+              kind,
               raw,
               new Set(
                 value.rows
-                  .filter((r) => transferable.has(r.event))
+                  .filter((r) => isNativeTransferEvent(r.event))
                   .map((r) => r.eventId),
               ),
+              key,
+              nativeId,
             )
           : new Map();
     },
@@ -142,7 +111,7 @@ export function validPrivateTransferLinks(
   return (
     value.linkableQueueEntries <= queue.rows.length &&
     value.linkableHistoryEvents <=
-      history.rows.filter((row) => transferable.has(row.event)).length &&
+      history.rows.filter((row) => isNativeTransferEvent(row.event)).length &&
     value.ambiguousQueueEntries <= value.linkableQueueEntries &&
     value.ambiguousQueueEntries !== 1 &&
     linkedQueue.size <=
@@ -152,7 +121,7 @@ export function validPrivateTransferLinks(
     value.links.every(
       (link) =>
         queueIds.has(link.queueId) &&
-        transferable.has(events.get(link.eventId) ?? ""),
+        isNativeTransferEvent(events.get(link.eventId) ?? ""),
     )
   );
 }

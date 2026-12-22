@@ -219,6 +219,14 @@ export async function rehearseNativeCatalogueSdk(
       0,
     );
     assert.equal(history.fileEvidence, "not-checked");
+    const emptyGroups = {
+      scope: "current-history-page",
+      eligibleEvents: 0,
+      identityKnownEvents: 0,
+      singletonIdentityEvents: 0,
+      groups: [],
+    };
+    assert.deepEqual(history.nativeEventGroups, emptyGroups);
     const filteredHistory = (
       await client.callTool({
         name: "read_local_arr_download_history",
@@ -230,6 +238,7 @@ export async function rehearseNativeCatalogueSdk(
       event: "file-removal-recorded",
     });
     assert.equal(filteredHistory.totalRecords, 0);
+    assert.deepEqual(filteredHistory.nativeEventGroups, emptyGroups);
     assert.equal(filtered.rows[0].nativeId, fixture.evidenceId);
     const evidenceCall = () =>
       client.callTool({
@@ -249,6 +258,7 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(evidence.media.fileState, "reported");
     assert.equal(evidence.queue.totalRecords, 0);
     assert.equal(evidence.history.totalRecords, 0);
+    assert.deepEqual(evidence.history.nativeEventGroups, emptyGroups);
     assert.deepEqual(evidence.queue.appliedFilters, queueFilters);
     assert.deepEqual(evidence.history.appliedFilters, {
       event: "ignored-recorded",

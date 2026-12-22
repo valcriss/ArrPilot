@@ -4788,6 +4788,50 @@ function makePrivateQueuePanel(row, item, group) {
   return { panel, reset };
 }
 
+// Only render groups whose references and summary belong to this visible page.
+function checkedNativeHistoryGroups(data) {
+  const proof=data.nativeEventGroups;
+  if(proof===undefined)return {groups:[],eligibleEvents:0,identityKnownEvents:0,singletonIdentityEvents:0,absent:true};
+  if(proof?.scope!=="current-history-page"||!Array.isArray(proof.groups)||proof.groups.length>12||!Array.isArray(data.rows)||data.rows.length>25)return null;
+  const kinds=["grab-recorded","import-recorded","failure-recorded","ignored-recorded"],eligible=data.rows.filter(row=>kinds.includes(row.event));
+  const mediaKey=row=>{
+    const m=row.media, valid=n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647;
+    if(data.kind==="radarr"&&m?.kind==="movie"&&valid(m.movieId))return "movie:"+m.movieId;
+    if(data.kind==="sonarr"&&m?.kind==="episode"&&valid(m.seriesId)&&valid(m.episodeId))return "episode:"+m.seriesId+":"+m.episodeId;
+    return null;
+  };
+  const byId=new Map(eligible.map(row=>[row.eventId,row])),seen=new Set();
+  const numbers=[proof.eligibleEvents,proof.identityKnownEvents,proof.singletonIdentityEvents];
+  if(byId.size!==eligible.length||!numbers.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=25)||proof.eligibleEvents!==eligible.length||proof.identityKnownEvents>eligible.filter(row=>mediaKey(row)!==null).length)return null;
+  for(const g of proof.groups){
+    if(!Array.isArray(g?.eventIds)||g.eventIds.length<2||g.eventIds.length>25||!Array.isArray(g.evidence))return null;
+    const members=[];
+    for(const id of g.eventIds){
+      const row=byId.get(id);if(!row||seen.has(id))return null;seen.add(id);members.push(row);
+    }
+    const identities=new Set(members.map(mediaKey));if(identities.size!==1||identities.has(null))return null;
+    const evidence=kinds.filter(k=>members.some(row=>row.event===k));
+    const dates=members.flatMap(row=>typeof row.occurredAt==="string"&&Number.isFinite(Date.parse(row.occurredAt))?[row.occurredAt]:[]).sort();
+    const first=dates[0]??null,last=dates.at(-1)??null,span=first!==null&&last!==null&&dates.length===members.length?Math.floor((Date.parse(last)-Date.parse(first))/1000):null;
+    if(evidence.length!==g.evidence.length||evidence.some((k,i)=>k!==g.evidence[i])||g.multipleReportedOutcomes!==(evidence.filter(k=>k!=="grab-recorded").length>1)||g.datedEvents!==dates.length||g.earliestOccurredAt!==first||g.latestOccurredAt!==last||g.eventSpanSeconds!==span)return null;
+  }
+  return proof.identityKnownEvents===seen.size+proof.singletonIdentityEvents?proof:null;
+}
+function appendNativeHistoryGroups(host, proof, events, label) {
+  host.replaceChildren();if(proof.absent)return;
+  const summary=document.createElement("p");
+  summary.textContent=label("Identités natives sur cette page : ","Native identities on this page: ")+proof.identityKnownEvents+"/"+proof.eligibleEvents+label(" événements éligibles · groupes liés : "," eligible events · linked groups: ")+proof.groups.length;
+  host.append(summary);
+  for(const g of proof.groups){
+    const p=document.createElement("p");
+    p.textContent=label("Événements liés : ","Linked events: ")+g.eventIds.map(id=>"#"+id).join(", ")+" · "+g.evidence.map(e=>events[e]).join(" · ");
+    p.append(" · ",g.eventSpanSeconds===null?label("Intervalle entre événements inconnu","Interval between events unknown"):label("Écart entre événements : ","Interval between events: ")+g.eventSpanSeconds+" s");
+    if(g.multipleReportedOutcomes)p.append(" · ",label("Plusieurs résultats signalés ; état final non déduit.","Multiple reported outcomes; final state not inferred."));
+    host.append(p);
+  }
+  if(proof.groups.length){const limits=document.createElement("p");limits.textContent=label("Identité native concordante, pas durée de transfert, état actuel ni nombre global de transferts.","Matching native identity, not transfer duration, current state or global transfer count.");host.append(limits);}
+}
+
 function makePrivateHistoryPanel(row, item, group) {
   const panel = document.createElement("details");
   const french = fixtureLocale() === "fr";
@@ -4800,14 +4844,15 @@ function makePrivateHistoryPanel(row, item, group) {
   const filters=privateNativeHistoryFilterControls(label,()=>reset());
   const search=document.createElement("button"); search.type="button"; search.textContent=label("Lire l’historique","Read history");
   const status=document.createElement("p"); status.setAttribute("role","status");
-  const pageSummary=document.createElement("p");
+  const pageSummary=document.createElement("p"),identityGroups=document.createElement("div");
+  identityGroups.setAttribute("aria-label",label("Rapprochements dans l’historique","History identity groups"));
   const list=document.createElement("ul");
   const previous=document.createElement("button");previous.type="button";previous.textContent=label("Page précédente","Previous page");
   const next=document.createElement("button");next.type="button";next.textContent=label("Page suivante","Next page");
   const events=privateHistoryEventLabels(label);
   let active, expiry, page=1, nextPage=null;
   function reset(){
-    active?.abort();active=undefined;clearTimeout(expiry);list.replaceChildren();status.textContent=pageSummary.textContent="";
+    active?.abort();active=undefined;clearTimeout(expiry);list.replaceChildren();status.textContent=pageSummary.textContent="";identityGroups.replaceChildren();
     previous.disabled=next.disabled=true;search.disabled=group?.blocked()??false;page=1;nextPage=null;
   }
   function time(value){
@@ -4845,6 +4890,8 @@ function makePrivateHistoryPanel(row, item, group) {
          !Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||
          !Array.isArray(data.rows)||data.rows.length>25||
          (data.nextPage!==null&&data.nextPage!==requestedPage+1))return unavailable();
+      const proof=checkedNativeHistoryGroups(data);if(proof===null)return unavailable();
+      const groupedIds=new Set(proof.groups.flatMap(g=>g.eventIds));
       page=requestedPage;nextPage=data.nextPage;
       status.textContent=data.totalRecords===0?label("Aucun événement signalé.","No events reported."):
         label("Page ","Page ")+page+" · "+data.totalRecords+label(" événements signalés"," reported events");
@@ -4852,6 +4899,7 @@ function makePrivateHistoryPanel(row, item, group) {
       if(requestedFilters)status.append(" · "+label("filtré par Arr","filtered by Arr"));
       if(data.beyondPageLimit)status.append(" · "+label("Limite de 100 pages.","100-page limit."));
       appendPrivatePageSummary(pageSummary,data,false,label,french);
+      appendNativeHistoryGroups(identityGroups,proof,events,label);
       for(const entry of data.rows){
         const li=document.createElement("li"),name=document.createElement("span");
         name.textContent=mediaName(entry.media);
@@ -4859,6 +4907,7 @@ function makePrivateHistoryPanel(row, item, group) {
         li.append(time(entry.occurredAt)," · ",name," · ",event);
         if([480,576,720,1080,2160].includes(entry.reportedResolution))
           li.append(" · "+label("Résolution déclarée : ","Reported resolution: ")+entry.reportedResolution+"p");
+        if(groupedIds.has(entry.eventId))li.append(" · ",label("Événement n°","Event #")+entry.eventId);
         list.append(li);
       }
       previous.disabled=page<=1;next.disabled=nextPage===null;expiry=setTimeout(reset,60000);
@@ -4869,7 +4918,7 @@ function makePrivateHistoryPanel(row, item, group) {
   previous.addEventListener("click",()=>{if(page>1)void load(page-1);});
   next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage);});
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(summary,hint,...filters.nodes," ",search,status,pageSummary,list,previous," ",next);
+  panel.append(summary,hint,...filters.nodes," ",search,status,pageSummary,identityGroups,list,previous," ",next);
   reset();return {panel,reset};
 }
 
@@ -4892,12 +4941,12 @@ function makePrivateMediaEvidencePanel(row, item, group) {
   const valid=()=>Number.isSafeInteger(id())&&id()>0&&id()<=2147483647&&!group?.blocked();
   let active,expiry;
   function section(fr,en) {
-    const host=document.createElement("section"), h=document.createElement("h4"), state=document.createElement("p"), pageSummary=document.createElement("p"), list=document.createElement("ul");
+    const host=document.createElement("section"), h=document.createElement("h4"), state=document.createElement("p"), pageSummary=document.createElement("p"), identityGroups=document.createElement("div"), list=document.createElement("ul");
     h.textContent=label(fr,en);host.setAttribute("aria-label",h.textContent);
     const prev=document.createElement("button"),next=document.createElement("button");
     prev.type=next.type="button";prev.textContent=label("Page précédente","Previous page");next.textContent=label("Page suivante","Next page");
-    host.append(h,state,pageSummary,list,prev," ",next);
-    return {host,state,pageSummary,list,prev,next,page:1,nextPage:null};
+    host.append(h,state,pageSummary,identityGroups,list,prev," ",next);
+    return {host,state,pageSummary,identityGroups,list,prev,next,page:1,nextPage:null};
   }
   const queue=section("File du média","Media queue"), history=section("Historique du média","Media history");
   const queueFilters=privateNativeQueueFilterControls(label,()=>reset()),historyFilters=privateNativeHistoryFilterControls(label,()=>reset());
@@ -4905,7 +4954,7 @@ function makePrivateMediaEvidencePanel(row, item, group) {
 
   function reset(){
     active?.abort();active=undefined;clearTimeout(expiry);status.textContent=media.textContent=links.textContent="";
-    for(const part of [queue,history]){part.state.textContent=part.pageSummary.textContent="";part.list.replaceChildren();part.page=1;part.nextPage=null;part.prev.disabled=part.next.disabled=true;}
+    for(const part of [queue,history]){part.state.textContent=part.pageSummary.textContent="";part.list.replaceChildren();part.identityGroups.replaceChildren();part.page=1;part.nextPage=null;part.prev.disabled=part.next.disabled=true;}
     read.disabled=!valid();
   }
   function time(value){
@@ -4921,6 +4970,12 @@ function makePrivateMediaEvidencePanel(row, item, group) {
       !Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||!Array.isArray(data.rows)||data.rows.length>25||
       (data.nextPage!==null&&data.nextPage!==requestedPage+1)){
       part.state.textContent=label("Lecture indisponible.","Read unavailable.");return false;
+    }
+    if(!isQueue){
+      const proof=checkedNativeHistoryGroups(data);
+      if(proof===null){part.state.textContent=label("Lecture indisponible.","Read unavailable.");return false;}
+      appendNativeHistoryGroups(part.identityGroups,proof,events,label);
+      for(const g of proof.groups)for(const id of g.eventIds)linkedIds.add(id);
     }
     part.page=requestedPage;part.nextPage=data.nextPage;
     part.state.textContent=data.totalRecords===0?label("Aucune entrée signalée.","No entries reported."):

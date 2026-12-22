@@ -1201,3 +1201,20 @@ English: native queue status/protocol and history event filters are
 sent before pagination; the returned observed page records applied filters.
 Changing a control clears old data until an explicit read. A count is
 the native filtered total, and page summaries remain page-local.
+
+### Événements liés dans l'historique natif
+
+L'historique et le suivi média regroupent sur la page courante les événements
+qui indiquent une même identité native exacte, même lorsque la file est vide
+ou indisponible. Le groupe affiche les identifiants des événements visibles,
+leurs types et l'écart entre horodatages si tous sont connus. Cet écart n'est
+pas la durée du téléchargement. Un import et un échec peuvent être tous deux
+signalés ; l'état final et la présence du fichier ne sont pas déduits. Les
+compteurs d'identités connues et d'événements éligibles concernent exclusivement
+la page filtrée consultée, sans déduplication globale ni corrélation à une
+commande ArrPilot. Aucun nouvel appel à Arr, aucune écriture.
+
+English: `nativeEventGroups` on history pages describes exact reported identity
+matches, coverage, visible event IDs, observed event types and date range.
+The interval is between events, not transfer duration. History remains useful
+when the queue is unavailable; no final outcome or file presence is inferred.
