@@ -671,6 +671,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (queueReads > 2) return route.fulfill({ status: 404 });
       if (queueReads === 2) {
+        expect(input.filters).toEqual({
+          nativeStatus: "paused",
+          protocol: "torrent",
+        });
         return route.fulfill({
           json: {
             state: "observed",
@@ -682,6 +686,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
             observedAt: "2026-01-01T00:01:00.000Z",
             rows: [],
             pageSummary: emptyQueueSummary,
+            appliedFilters: input.filters,
           },
         });
       }
@@ -746,10 +751,18 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       queuePanel.getByText("Message disponible dans Arr", { exact: false }),
     ).toBeVisible();
+    await queuePanel
+      .getByRole("combobox", { name: "Statut natif" })
+      .selectOption("paused");
+    await queuePanel
+      .getByRole("combobox", { name: "Protocole natif" })
+      .selectOption("torrent");
+    await expect(queuePanel.getByText("Transfert fictif")).toHaveCount(0);
+    expect(queueReads).toBe(1);
     await queuePanel.getByRole("button", { name: "Lire la file" }).click();
     const queueStatus = queuePanel.getByRole("status");
     await expect(queueStatus).toHaveText(
-      /^Aucun transfert signalé\. · .+ UTC$/,
+      /^Aucun transfert signalé\. · .+ UTC · filtré par Arr$/,
     );
     await expect(queueStatus.locator("time")).toHaveAttribute(
       "datetime",
@@ -780,6 +793,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(input.firstSource).not.toBe(input.secondSource);
       expect(input.firstPage).toBe(1);
       expect(input.secondPage).toBe(1);
+      expect(input.filters).toEqual({ nativeStatus: "queued" });
       const left = {
         state: "observed",
         kind: "sonarr",
@@ -789,6 +803,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
         beyondPageLimit: false,
         observedAt: "2026-01-01T00:00:00.000Z",
         pageSummary: oneQueueSummary("queued", null, null),
+        appliedFilters: input.filters,
         rows: [
           {
             queueId: 1,
@@ -835,6 +850,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await pair
       .getByRole("combobox", { name: "Deuxième source" })
       .selectOption({ label: "Radarr de recette (Radarr)" });
+    await pair
+      .getByRole("combobox", { name: "Statut natif" })
+      .selectOption("queued");
     expect(pairReads).toBe(0);
     await readQueues.click();
     await expect(
@@ -873,6 +891,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
       const input = route.request().postDataJSON();
       expect(input.page).toBe(1);
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      expect(input.filters).toEqual({ event: "import-recorded" });
       if (historyReads > 1) return route.fulfill({ status: 404 });
       return route.fulfill({
         json: {
@@ -885,6 +904,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
           observedAt: "2026-01-03T00:00:00.000Z",
           fileEvidence: "not-checked",
           receiptCorrelation: "not-established",
+          appliedFilters: input.filters,
           pageSummary: {
             scope: "current-page-events",
             entries: 1,
@@ -915,6 +935,9 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await historyPanel
       .getByText("Historique des téléchargements", { exact: true })
       .click();
+    await historyPanel
+      .getByRole("combobox", { name: "Type d’événement natif" })
+      .selectOption("import-recorded");
     expect(historyReads).toBe(0);
     const readHistory = historyPanel.getByRole("button", {
       name: "Lire l’historique",
@@ -955,6 +978,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
           nativeId: 8,
           queuePage: 1,
           historyPage: 1,
+          queueFilters: { nativeStatus: "downloading" },
+          historyFilters: { event: "ignored-recorded" },
         });
         expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
         await route.fulfill({
@@ -979,6 +1004,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               observedAt: "2026-01-03T00:00:00.000Z",
               rows: [],
               pageSummary: emptyQueueSummary,
+              appliedFilters: input.queueFilters,
             },
             history: { state: "unavailable" },
             identity: "same-source-media-only",
@@ -998,6 +1024,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await evidencePanel.getByRole("spinbutton").fill("");
     await expect(mediaButton).toBeDisabled();
     await evidencePanel.getByRole("spinbutton").fill("8");
+    await evidencePanel
+      .getByRole("combobox", { name: "Statut natif" })
+      .selectOption("downloading");
+    await evidencePanel
+      .getByRole("combobox", { name: "Type d’événement natif" })
+      .selectOption("ignored-recorded");
     expect(mediaReads).toBe(0);
     await mediaButton.click();
     await expect(evidencePanel.getByRole("status")).toHaveText(

@@ -6,11 +6,16 @@ import {
   maxPrivateHistoryBytes,
   privateHistoryMaxPage,
   projectPrivateHistory,
+  privateHistoryFilters,
+  historyNativeEventType,
+  type PrivateHistoryFilters,
 } from "./private-arr-history.js";
 import {
   maxPrivateQueueBytes,
   privateQueueMaxPage,
   projectPrivateQueue,
+  privateQueueFilters,
+  type PrivateQueueFilters,
 } from "./private-arr-queue.js";
 import { projectBoundedMovieStream } from "./bounded-movie-projection.js";
 import {
@@ -138,6 +143,10 @@ function validKey(bytes: Buffer): boolean {
   );
 }
 
+type QueueReadPath =
+  `/api/v3/queue?page=${number}&pageSize=25${"" | `&seriesIds=${number}` | `&movieIds=${number}`}${"" | `&status=${NonNullable<PrivateQueueFilters["nativeStatus"]>}`}${"" | `&protocol=${NonNullable<PrivateQueueFilters["protocol"]>}`}`;
+type HistoryReadPath =
+  `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true${"" | `&seriesIds=${number}`}` | `includeMovie=true${"" | `&movieIds=${number}`}`}${"" | `&eventType=${number}`}`;
 type ArrReadPath =
   | "/api/v3/system/status"
   | "/api/v3/qualityprofile"
@@ -147,15 +156,10 @@ type ArrReadPath =
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
   | `/api/v3/calendar?${string}`
-  | `/api/v3/queue?page=${number}&pageSize=25`
-  | `/api/v3/queue?page=${number}&pageSize=25&seriesIds=${number}`
-  | `/api/v3/queue?page=${number}&pageSize=25&movieIds=${number}`
+  | QueueReadPath
+  | HistoryReadPath
   | `/api/v3/movie/${number}`
-  | `/api/v3/series/${number}`
-  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=${number}`
-  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=${number}`
-  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true`
-  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true`;
+  | `/api/v3/series/${number}`;
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
@@ -288,6 +292,7 @@ export function createVerifiedPrivateQueueReader(options: Options) {
     permit: ReadAdmission,
     page: number,
     nativeId?: number,
+    filters?: PrivateQueueFilters,
   ) => {
     if (
       !permit ||
@@ -298,13 +303,30 @@ export function createVerifiedPrivateQueueReader(options: Options) {
         !privateMediaNativeId.safeParse(nativeId).success)
     )
       return { state: "unavailable" } as const;
+    const query =
+      filters === undefined
+        ? undefined
+        : privateQueueFilters.safeParse(filters);
+    if (query && !query.success) return { state: "unavailable" } as const;
+    const chosen = query?.data;
+    const target =
+      nativeId === undefined
+        ? ""
+        : input.kind === "Sonarr"
+          ? (`&seriesIds=${nativeId}` as const)
+          : (`&movieIds=${nativeId}` as const);
+    const status =
+      chosen?.nativeStatus === undefined
+        ? ""
+        : (`&status=${chosen.nativeStatus}` as const);
+    const protocol =
+      chosen?.protocol === undefined
+        ? ""
+        : (`&protocol=${chosen.protocol}` as const);
+    const path: QueueReadPath = `/api/v3/queue?page=${page}&pageSize=25${target}${status}${protocol}`;
     const read = createVerifiedRead(
       options,
-      nativeId === undefined
-        ? `/api/v3/queue?page=${page}&pageSize=25`
-        : input.kind === "Sonarr"
-          ? `/api/v3/queue?page=${page}&pageSize=25&seriesIds=${nativeId}`
-          : `/api/v3/queue?page=${page}&pageSize=25&movieIds=${nativeId}`,
+      path,
       (kind, body) =>
         projectPrivateQueue(
           kind,
@@ -312,6 +334,7 @@ export function createVerifiedPrivateQueueReader(options: Options) {
           JSON.parse(Buffer.from(body).toString("utf8")),
           new Date(),
           nativeId,
+          chosen,
         ),
       maxPrivateQueueBytes,
     );
@@ -329,6 +352,7 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
     permit: ReadAdmission,
     page: number,
     nativeId?: number,
+    filters?: PrivateHistoryFilters,
   ) => {
     if (
       !permit ||
@@ -339,14 +363,25 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
         !privateMediaNativeId.safeParse(nativeId).success)
     )
       return { state: "unavailable" } as const;
-    const endpoint: ArrReadPath =
-      nativeId !== undefined
-        ? input.kind === "Sonarr"
-          ? `/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=${nativeId}`
-          : `/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=${nativeId}`
-        : input.kind === "Sonarr"
-          ? (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true` as const)
-          : (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true` as const);
+    const query =
+      filters === undefined
+        ? undefined
+        : privateHistoryFilters.safeParse(filters);
+    if (query && !query.success) return { state: "unavailable" } as const;
+    const chosen = query?.data;
+    const target =
+      input.kind === "Sonarr"
+        ? nativeId === undefined
+          ? ("includeSeries=true&includeEpisode=true" as const)
+          : (`includeSeries=true&includeEpisode=true&seriesIds=${nativeId}` as const)
+        : nativeId === undefined
+          ? ("includeMovie=true" as const)
+          : (`includeMovie=true&movieIds=${nativeId}` as const);
+    const event =
+      chosen === undefined
+        ? ""
+        : (`&eventType=${historyNativeEventType(input.kind, chosen.event)}` as const);
+    const endpoint: HistoryReadPath = `/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&${target}${event}`;
     const read = createVerifiedRead(
       options,
       endpoint,
@@ -357,6 +392,7 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
           JSON.parse(Buffer.from(body).toString("utf8")),
           new Date(),
           nativeId,
+          chosen,
         ),
       maxPrivateHistoryBytes,
     );

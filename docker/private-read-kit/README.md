@@ -1168,3 +1168,29 @@ English: native queue telemetry uses explicit reported states, protocol,
 quality, added time and a coherent future native ETA only. Page statistics
 cover displayed entries/events and known byte values; they never imply
 whole-queue statistics, unique transfers, observed speed or success rates.
+
+### Filtres natifs de file et d’historique
+
+Sur la file d'une source, les deux files groupées ou le suivi d'un média,
+choisis le **statut natif** et/ou le **protocole natif**, puis lance une
+lecture explicite. Pour l'historique, choisis le type d'événement.
+Modifier un filtre efface l'observation précédente et revient à la première
+page. Arr applique les filtres à la source avant pagination ; ArrPilot
+vérifie que chaque ligne retournée correspond au filtre. Une réponse
+indisponible reste distincte d'une page vide. Les compteurs de la source
+portent sur les résultats filtrés et les statistiques de page restent
+limitées aux lignes visibles.
+
+Pour MCP, passe par exemple `filters: {"nativeStatus":"downloading","protocol":"torrent"}`
+aux outils de file (même filtre pour les deux sources), ou
+`filters: {"event":"ignored-recorded"}` à l'historique. Dans
+`read_local_arr_media_download_evidence`, les paramètres sont
+`queueFilters` et `historyFilters`. Le résultat observé indique
+`appliedFilters` pour chaque page filtrée. Le statut filtré est celui
+d'Arr, pas une déduction d'ArrPilot. Aucun filtre implicite par date ni
+aucune lecture non bornée de l'historique.
+
+English: native queue status/protocol and history event filters are
+sent before pagination; the returned observed page records applied filters.
+Changing a control clears old data until an explicit read. A count is
+the native filtered total, and page summaries remain page-local.

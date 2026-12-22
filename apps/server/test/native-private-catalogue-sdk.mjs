@@ -171,6 +171,16 @@ export async function rehearseNativeCatalogueSdk(
       Object.values(queue.pageSummary.states).reduce((a, b) => a + b, 0),
       0,
     );
+    const queueFilters = { nativeStatus: "downloading", protocol: "torrent" };
+    const filteredQueue = (
+      await client.callTool({
+        name: "read_local_arr_download_queue",
+        arguments: { source, filters: queueFilters },
+      })
+    ).structuredContent;
+    assert.equal(filteredQueue?.state, "observed");
+    assert.deepEqual(filteredQueue.appliedFilters, queueFilters);
+    assert.equal(filteredQueue.totalRecords, 0);
     const other =
       source === "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1"
         ? "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2"
@@ -178,13 +188,18 @@ export async function rehearseNativeCatalogueSdk(
     const pairCall = () =>
       client.callTool({
         name: "read_local_arr_download_queues",
-        arguments: { firstSource: source, secondSource: other },
+        arguments: {
+          firstSource: source,
+          secondSource: other,
+          filters: queueFilters,
+        },
       });
     const pair = (await pairCall()).structuredContent;
     assert.equal(pair?.state, "partial");
     assert.equal(pair.observedSources, 1);
     assert.deepEqual(pair.second, { state: "unavailable" });
     assert.equal(pair.first.totalRecords, 0);
+    assert.deepEqual(pair.first.appliedFilters, queueFilters);
     const historyCall = () =>
       client.callTool({
         name: "read_local_arr_download_history",
@@ -204,11 +219,28 @@ export async function rehearseNativeCatalogueSdk(
       0,
     );
     assert.equal(history.fileEvidence, "not-checked");
+    const filteredHistory = (
+      await client.callTool({
+        name: "read_local_arr_download_history",
+        arguments: { source, filters: { event: "file-removal-recorded" } },
+      })
+    ).structuredContent;
+    assert.equal(filteredHistory?.state, "observed");
+    assert.deepEqual(filteredHistory.appliedFilters, {
+      event: "file-removal-recorded",
+    });
+    assert.equal(filteredHistory.totalRecords, 0);
     assert.equal(filtered.rows[0].nativeId, fixture.evidenceId);
     const evidenceCall = () =>
       client.callTool({
         name: "read_local_arr_media_download_evidence",
-        arguments: { source, kind: "radarr", nativeId: fixture.evidenceId },
+        arguments: {
+          source,
+          kind: "radarr",
+          nativeId: fixture.evidenceId,
+          queueFilters,
+          historyFilters: { event: "ignored-recorded" },
+        },
       });
     const evidence = (await evidenceCall()).structuredContent;
     assert.equal(evidence?.state, "observed");
@@ -217,6 +249,10 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(evidence.media.fileState, "reported");
     assert.equal(evidence.queue.totalRecords, 0);
     assert.equal(evidence.history.totalRecords, 0);
+    assert.deepEqual(evidence.queue.appliedFilters, queueFilters);
+    assert.deepEqual(evidence.history.appliedFilters, {
+      event: "ignored-recorded",
+    });
     assert.equal(evidence.transferCorrelation, "not-established");
 
     assert.equal(

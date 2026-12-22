@@ -2598,8 +2598,12 @@ test("an independently approved queue pair drops a revoked first observation", a
     ],
   });
   first.queue.totalRecords = second.queue.totalRecords = 1;
-  first.queue.records = [{ id: 8, title: "Same", status: "queued" }];
-  second.queue.records = [{ id: 8, title: "Same", status: "downloading" }];
+  first.queue.records = [
+    { id: 8, title: "Same", status: "queued", protocol: "torrent" },
+  ];
+  second.queue.records = [
+    { id: 8, title: "Same", status: "downloading", protocol: "torrent" },
+  ];
   let auth = {
     token: "mock",
     clientId: "test-client",
@@ -2630,7 +2634,11 @@ test("an independently approved queue pair drops a revoked first observation", a
     accountId: "admin",
     stillSignedIn: async () => true,
   };
-  const query = { firstSource: draftId, secondSource: other };
+  const query = {
+    firstSource: draftId,
+    secondSource: other,
+    filters: { protocol: "torrent" },
+  };
   const signal = first.permission.signal;
   const read = catalogue.readPage.readQueuePair;
   try {
@@ -2640,7 +2648,11 @@ test("an independently approved queue pair drops a revoked first observation", a
     expect(await read(auth, query, signal)).toMatchObject({
       state: "partial",
       reportedEntries: 1,
-      first: { state: "observed", kind: "sonarr" },
+      first: {
+        state: "observed",
+        kind: "sonarr",
+        appliedFilters: { protocol: "torrent" },
+      },
       second: { state: "unavailable" },
     });
     expect(second.paths).toEqual([]);
@@ -2957,5 +2969,103 @@ test("media evidence serializes every binding, session and key check on the sing
     ).toBeNull();
     expect(f.paths).toHaveLength(3);
     expect(f.paths[2]).toContain("/queue?");
+  }
+});
+
+test("native queue and history filters narrow the exact approved media before pagination and never return out-of-filter rows", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind),
+      inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    const queueFilters = {
+      nativeStatus: "downloading",
+      protocol: "torrent",
+    } as const;
+    const historyFilters = { event: "ignored-recorded" } as const;
+    f.queue.totalRecords = 1;
+    f.queue.records = [
+      {
+        id: 1,
+        movieId: 8,
+        seriesId: 8,
+        status: "downloading",
+        protocol: "torrent",
+      },
+    ];
+    f.history.totalRecords = 1;
+    f.history.records = [
+      { id: 2, movieId: 8, seriesId: 8, eventType: "downloadIgnored" },
+    ];
+    const nativeCode = kind === "sonarr" ? 7 : 9;
+    const queryPath =
+      "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+      (kind === "sonarr"
+        ? "includeSeries=true&includeEpisode=true"
+        : "includeMovie=true");
+    expect(
+      await inspect.inspectQueue(
+        "admin",
+        { source: draftId, filters: { nativeStatus: "bad&path=/" } },
+        f.permission,
+      ),
+    ).toMatchObject({ state: "not-approved" });
+    expect(f.paths).toEqual([]);
+    expect(
+      await inspect.inspectQueue(
+        "admin",
+        { source: draftId, filters: queueFilters },
+        f.permission,
+      ),
+    ).toMatchObject({ state: "observed", appliedFilters: queueFilters });
+    expect(f.paths.at(-1)).toBe(
+      "/private/api/v3/queue?page=1&pageSize=25&status=downloading&protocol=torrent",
+    );
+    expect(
+      await inspect.inspectHistory(
+        "admin",
+        { source: draftId, filters: historyFilters },
+        f.permission,
+      ),
+    ).toMatchObject({ state: "observed", appliedFilters: historyFilters });
+    expect(f.paths.at(-1)).toBe(queryPath + "&eventType=" + nativeCode);
+    const mediaQuery = {
+      source: draftId,
+      kind,
+      nativeId: 8,
+      queueFilters,
+      historyFilters,
+    };
+    expect(
+      await inspect.inspectMediaEvidence("admin", mediaQuery, f.permission),
+    ).toMatchObject({
+      state: "observed",
+      queue: { appliedFilters: queueFilters },
+      history: { appliedFilters: historyFilters },
+    });
+    const idFilter = kind === "sonarr" ? "seriesIds=8" : "movieIds=8";
+    expect(f.paths.slice(-2)).toEqual([
+      "/private/api/v3/queue?page=1&pageSize=25&" +
+        idFilter +
+        "&status=downloading&protocol=torrent",
+      queryPath + "&" + idFilter + "&eventType=" + nativeCode,
+    ]);
+    f.queue.records = [
+      {
+        id: 1,
+        movieId: 8,
+        seriesId: 8,
+        status: "downloading",
+        protocol: "usenet",
+      },
+    ];
+    f.history.records = [
+      { id: 2, movieId: 8, seriesId: 8, eventType: "downloadFailed" },
+    ];
+    expect(
+      await inspect.inspectMediaEvidence("admin", mediaQuery, f.permission),
+    ).toMatchObject({
+      state: "partial",
+      queue: { state: "unavailable" },
+      history: { state: "unavailable" },
+    });
   }
 });

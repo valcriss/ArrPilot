@@ -718,7 +718,15 @@ export function createPrivateArrDraftInspection(
   ) {
     const query = privateMediaEvidenceInput.safeParse(request);
     if (contract !== "private-web" || !query.success) return null;
-    const { source, kind, nativeId, queuePage, historyPage } = query.data;
+    const {
+      source,
+      kind,
+      nativeId,
+      queuePage,
+      historyPage,
+      queueFilters,
+      historyFilters,
+    } = query.data;
     const result = await withDraft(
       actor,
       source,
@@ -742,6 +750,7 @@ export function createPrivateArrDraftInspection(
           permit,
           queuePage,
           nativeId,
+          queueFilters,
         );
         if (!(await permit.canContinue())) return null;
         const history = await createVerifiedPrivateHistoryReader(read)(
@@ -749,6 +758,7 @@ export function createPrivateArrDraftInspection(
           permit,
           historyPage,
           nativeId,
+          historyFilters,
         );
         const projected = privateMediaEvidenceOutput.safeParse({
           state:
@@ -788,6 +798,8 @@ export function createPrivateArrDraftInspection(
           input,
           permit,
           query.data.page,
+          undefined,
+          query.data.filters,
         );
         return history.state === "observed" ? history : null;
       },
@@ -814,6 +826,8 @@ export function createPrivateArrDraftInspection(
           input,
           permit,
           query.data.page,
+          undefined,
+          query.data.filters,
         );
         if (queue.state !== "observed") return null;
         const issued = Date.now();
@@ -844,21 +858,22 @@ export function createPrivateArrDraftInspection(
   ) {
     const query = privateQueuePairInput.safeParse(request);
     if (contract !== "private-web" || !query.success) return null;
-    const { firstSource, secondSource, firstPage, secondPage } = query.data;
+    const { firstSource, secondSource, firstPage, secondPage, filters } =
+      query.data;
     const firstPermission = permission(firstSource);
     const secondPermission = permission(secondSource);
     const unavailable = { state: "unavailable" } as const;
     const first = (await firstPermission.stillSignedIn())
       ? await observeQueue(
           actor,
-          { source: firstSource, page: firstPage },
+          { source: firstSource, page: firstPage, filters },
           firstPermission,
         )
       : unavailable;
     const second = (await secondPermission.stillSignedIn())
       ? await observeQueue(
           actor,
-          { source: secondSource, page: secondPage },
+          { source: secondSource, page: secondPage, filters },
           secondPermission,
         )
       : unavailable;

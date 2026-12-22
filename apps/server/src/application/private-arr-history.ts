@@ -26,11 +26,75 @@ const historyPageSummary = z.strictObject({
   earliestOccurredAt: z.iso.datetime().nullable(),
   latestOccurredAt: z.iso.datetime().nullable(),
 });
+export const privateHistoryFilters = z.strictObject({
+  event: z.enum([
+    "grab-recorded",
+    "import-recorded",
+    "failure-recorded",
+    "ignored-recorded",
+    "file-removal-recorded",
+    "file-rename-recorded",
+    "folder-import-recorded",
+  ]),
+});
+export type PrivateHistoryFilters = z.infer<typeof privateHistoryFilters>;
+export function historyNativeEventType(
+  kind: "Sonarr" | "Radarr",
+  event: PrivateHistoryFilters["event"],
+): number {
+  const codes: Record<PrivateHistoryFilters["event"], number> =
+    kind === "Sonarr"
+      ? {
+          "grab-recorded": 1,
+          "folder-import-recorded": 2,
+          "import-recorded": 3,
+          "failure-recorded": 4,
+          "file-removal-recorded": 5,
+          "file-rename-recorded": 6,
+          "ignored-recorded": 7,
+        }
+      : {
+          "grab-recorded": 1,
+          "import-recorded": 3,
+          "failure-recorded": 4,
+          "file-removal-recorded": 6,
+          "folder-import-recorded": 7,
+          "file-rename-recorded": 8,
+          "ignored-recorded": 9,
+        };
+  return codes[event];
+}
+function nativeHistoryEventName(
+  kind: "Sonarr" | "Radarr",
+  event: PrivateHistoryFilters["event"],
+): string {
+  const names: Record<PrivateHistoryFilters["event"], string> = {
+    "grab-recorded": "grabbed",
+    "import-recorded": "downloadFolderImported",
+    "failure-recorded": "downloadFailed",
+    "ignored-recorded": "downloadIgnored",
+    "file-removal-recorded":
+      kind === "Sonarr" ? "episodeFileDeleted" : "movieFileDeleted",
+    "file-rename-recorded":
+      kind === "Sonarr" ? "episodeFileRenamed" : "movieFileRenamed",
+    "folder-import-recorded":
+      kind === "Sonarr" ? "seriesFolderImported" : "movieFolderImported",
+  };
+  return names[event];
+}
+export function equalPrivateHistoryFilters(
+  left: PrivateHistoryFilters | undefined,
+  right: PrivateHistoryFilters | undefined,
+) {
+  return left?.event === right?.event;
+}
+
 export const privateHistoryInput = z.strictObject({
   source: z
     .string()
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
   page: z.int().min(1).max(privateHistoryMaxPage).default(1),
+  filters: privateHistoryFilters.optional(),
 });
 const historyRow = z.strictObject({
   eventId: id,
@@ -67,11 +131,17 @@ export const privateHistoryOutput = z
       receiptCorrelation: z.literal("not-established"),
       rows: z.array(historyRow).max(privateHistoryPageSize),
       pageSummary: historyPageSummary.optional(),
+      appliedFilters: privateHistoryFilters.optional(),
     }),
   ])
   .refine((value) => {
-    if (value.state !== "observed" || value.pageSummary === undefined)
-      return true;
+    if (value.state !== "observed") return true;
+    if (
+      value.appliedFilters &&
+      value.rows.some((row) => row.event !== value.appliedFilters?.event)
+    )
+      return false;
+    if (value.pageSummary === undefined) return true;
     const expected = summarizeHistoryPage(value.rows),
       actual = value.pageSummary;
     return (
@@ -82,6 +152,17 @@ export const privateHistoryOutput = z
       events.every((event) => actual.events[event] === expected.events[event])
     );
   });
+export function matchesPrivateHistoryPage(
+  value: z.infer<typeof privateHistoryOutput>,
+  page: number,
+  filters?: PrivateHistoryFilters,
+) {
+  return (
+    value.state === "unavailable" ||
+    (value.page === page &&
+      equalPrivateHistoryFilters(value.appliedFilters, filters))
+  );
+}
 const unavailable = { state: "unavailable" } as const;
 const nativePage = z.object({
   page: z.int().positive(),
@@ -163,6 +244,7 @@ export function projectPrivateHistory(
   raw: unknown,
   now = new Date(),
   nativeId?: number,
+  filters?: PrivateHistoryFilters,
 ): z.infer<typeof privateHistoryOutput> {
   const inspected = nativePage.safeParse(raw);
   if (
@@ -190,6 +272,11 @@ export function projectPrivateHistory(
       ids.has(row.data.id) ||
       (nativeId !== undefined &&
         (kind === "Radarr" ? row.data.movieId : row.data.seriesId) !== nativeId)
+    )
+      return unavailable;
+    if (
+      filters &&
+      row.data.eventType !== nativeHistoryEventName(kind, filters.event)
     )
       return unavailable;
     ids.add(row.data.id);
@@ -255,5 +342,6 @@ export function projectPrivateHistory(
     receiptCorrelation: "not-established",
     rows,
     pageSummary: summarizeHistoryPage(rows),
+    ...(filters ? { appliedFilters: filters } : {}),
   };
 }

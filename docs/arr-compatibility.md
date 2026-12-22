@@ -333,3 +333,19 @@ References: [Sonarr queue resource](https://github.com/Sonarr/Sonarr/blob/v4.0.2
 [Sonarr tracked states](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Download/TrackedDownloads/TrackedDownload.cs),
 [Radarr queue resource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Queue/QueueResource.cs),
 [Radarr tracked states](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Download/TrackedDownloads/TrackedDownload.cs).
+
+### Native queue/history filters
+
+The pinned queue controllers take `status` and `protocol` before
+pagination. The history controllers take numeric `eventType`; the
+source-specific mapping matters (Sonarr removal/rename/ignored are
+5/6/7; Radarr removal/rename/ignored are 6/8/9). Folder imports are
+2 for Sonarr and 7 for Radarr. Each requested value is allowlisted,
+each returned row is checked against the exact native filter, and
+`appliedFilters` is validated against the read parameters even when
+the page is empty. Source binding, media identity scope, byte limits
+and maximum 100 pages remain unchanged. No date-range endpoint with
+unbounded results is used.
+
+References: [Sonarr history enum](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/History/EpisodeHistory.cs);
+[Radarr history enum](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/History/History.cs).

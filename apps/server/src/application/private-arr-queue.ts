@@ -76,11 +76,33 @@ const queuePageSummary = z.strictObject({
   remainingBytes: bytes.nullable(),
 });
 
+export const privateQueueFilters = z
+  .strictObject({
+    nativeStatus: z.enum(nativeStatuses).optional(),
+    protocol: z.enum(["torrent", "usenet"]).optional(),
+  })
+  .refine(
+    (value) => value.nativeStatus !== undefined || value.protocol !== undefined,
+  );
+
+export type PrivateQueueFilters = z.infer<typeof privateQueueFilters>;
+
+export function equalPrivateQueueFilters(
+  left: PrivateQueueFilters | undefined,
+  right: PrivateQueueFilters | undefined,
+) {
+  return (
+    left?.nativeStatus === right?.nativeStatus &&
+    left?.protocol === right?.protocol
+  );
+}
+
 export const privateQueueInput = z.strictObject({
   source: z
     .string()
     .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
   page: z.int().min(1).max(privateQueueMaxPage).default(1),
+  filters: privateQueueFilters.optional(),
 });
 const queueRow = z.strictObject({
   queueId: id,
@@ -104,10 +126,23 @@ export const privateQueueOutput = z
       observedAt: z.iso.datetime(),
       rows: z.array(queueRow).max(privateQueuePageSize),
       pageSummary: queuePageSummary.optional(),
+      appliedFilters: privateQueueFilters.optional(),
     }),
   ])
   .refine((value) => {
     if (value.state !== "observed") return true;
+    if (
+      value.appliedFilters &&
+      value.rows.some(
+        (row) =>
+          (value.appliedFilters?.nativeStatus !== undefined &&
+            row.telemetry?.nativeStatus !==
+              value.appliedFilters.nativeStatus) ||
+          (value.appliedFilters?.protocol !== undefined &&
+            row.telemetry?.protocol !== value.appliedFilters.protocol),
+      )
+    )
+      return false;
     if (value.pageSummary !== undefined) {
       const expected = summarizeQueuePage(value.rows),
         actual = value.pageSummary;
@@ -137,6 +172,18 @@ export const privateQueueOutput = z
     });
   });
 type Output = z.infer<typeof privateQueueOutput>;
+export function matchesPrivateQueuePage(
+  value: Output,
+  page: number,
+  filters?: PrivateQueueFilters,
+) {
+  return (
+    value.state === "unavailable" ||
+    (value.page === page &&
+      equalPrivateQueueFilters(value.appliedFilters, filters))
+  );
+}
+
 const unavailable = { state: "unavailable" } as const;
 
 const nativePage = z.object({
@@ -282,6 +329,7 @@ export function projectPrivateQueue(
   raw: unknown,
   now = new Date(),
   nativeId?: number,
+  filters?: PrivateQueueFilters,
 ): Output {
   const result = nativePage.safeParse(raw);
   if (
@@ -309,6 +357,14 @@ export function projectPrivateQueue(
       seen.has(row.data.id) ||
       (nativeId !== undefined &&
         (kind === "Radarr" ? row.data.movieId : row.data.seriesId) !== nativeId)
+    )
+      return unavailable;
+    if (
+      filters &&
+      ((filters.nativeStatus !== undefined &&
+        row.data.status !== filters.nativeStatus) ||
+        (filters.protocol !== undefined &&
+          row.data.protocol !== filters.protocol))
     )
       return unavailable;
     const {
@@ -349,6 +405,7 @@ export function projectPrivateQueue(
     observedAt: now.toISOString(),
     rows,
     pageSummary: summarizeQueuePage(rows),
+    ...(filters ? { appliedFilters: filters } : {}),
   };
 }
 
@@ -358,6 +415,7 @@ export const privateQueuePairInput = z
     secondSource: privateQueueInput.shape.source,
     firstPage: privateQueueInput.shape.page,
     secondPage: privateQueueInput.shape.page,
+    filters: privateQueueFilters.optional(),
   })
   .refine(({ firstSource, secondSource }) => firstSource !== secondSource);
 

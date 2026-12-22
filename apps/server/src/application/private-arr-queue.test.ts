@@ -361,3 +361,99 @@ test("the output contract rejects false page totals and stale or contradictory E
     }).success,
   ).toBe(false);
 });
+
+test("native queue filters are exact and retained even for empty pages", () => {
+  const filters = { nativeStatus: "downloading", protocol: "torrent" } as const;
+  const row = {
+    id: 1,
+    status: "downloading",
+    protocol: "torrent",
+    size: 100,
+    sizeleft: 50,
+  };
+  expect(
+    privateQueueInput.safeParse({
+      source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+      filters,
+    }).success,
+  ).toBe(true);
+  for (const other of [
+    {},
+    { nativeStatus: "import-blocked" },
+    { protocol: "http://malicious" },
+    { url: "/queue" },
+  ])
+    expect(
+      privateQueueInput.safeParse({
+        source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1",
+        filters: other,
+      }).success,
+    ).toBe(false);
+  expect(
+    projectPrivateQueue(
+      "Radarr",
+      1,
+      page([row]),
+      new Date(),
+      undefined,
+      filters,
+    ),
+  ).toMatchObject({
+    state: "observed",
+    appliedFilters: filters,
+    totalRecords: 1,
+  });
+  expect(
+    projectPrivateQueue("Sonarr", 1, page([]), new Date(), undefined, filters),
+  ).toMatchObject({
+    state: "observed",
+    appliedFilters: filters,
+    totalRecords: 0,
+  });
+  for (const wrong of [
+    { ...row, status: "queued" },
+    { ...row, protocol: "usenet" },
+    { ...row, protocol: undefined },
+  ])
+    expect(
+      projectPrivateQueue(
+        "Radarr",
+        1,
+        page([wrong]),
+        new Date(),
+        undefined,
+        filters,
+      ),
+    ).toEqual({ state: "unavailable" });
+  expect(
+    projectPrivateQueue(
+      "Radarr",
+      2,
+      page([row], 2, 26),
+      new Date(),
+      undefined,
+      filters,
+    ),
+  ).toMatchObject({
+    state: "observed",
+    page: 2,
+    totalRecords: 26,
+    appliedFilters: filters,
+    pageSummary: { entries: 1 },
+  });
+  const value = projectPrivateQueue(
+    "Radarr",
+    1,
+    page([row]),
+    new Date(),
+    undefined,
+    filters,
+  );
+  if (value.state !== "observed") throw Error("fixture");
+  expect(
+    privateQueueOutput.safeParse({
+      ...value,
+      appliedFilters: { nativeStatus: "paused" },
+    }).success,
+  ).toBe(false);
+});

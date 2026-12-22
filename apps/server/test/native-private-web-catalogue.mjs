@@ -370,6 +370,15 @@ export async function rehearseNativeWebCatalogue(
       await expect(evidence.getByRole("spinbutton")).toHaveValue(
         String(sourceFixture.evidenceId),
       );
+      await evidence
+        .getByRole("combobox", { name: "Statut natif" })
+        .selectOption("downloading");
+      await evidence
+        .getByRole("combobox", { name: "Protocole natif" })
+        .selectOption("torrent");
+      await evidence
+        .getByRole("combobox", { name: "Type d’événement natif" })
+        .selectOption("ignored-recorded");
       const evidenceResponse = page.waitForResponse(
         (response) =>
           new URL(response.url()).pathname ===
@@ -397,6 +406,13 @@ export async function rehearseNativeWebCatalogue(
       assert.equal(result?.state, "observed");
       assert.equal(result.queue.state, "observed");
       assert.equal(result.history.state, "observed");
+      assert.deepEqual(result.queue.appliedFilters, {
+        nativeStatus: "downloading",
+        protocol: "torrent",
+      });
+      assert.deepEqual(result.history.appliedFilters, {
+        event: "ignored-recorded",
+      });
       await expect(evidence.getByRole("status")).toHaveText(
         "Observations disponibles.",
       );
