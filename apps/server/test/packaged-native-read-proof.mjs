@@ -45,6 +45,19 @@ async function openRelay(kind, native, cleanup, target) {
     allowed.add("/api/v3/movie/" + target.movieId);
     allowed.add("/api/v3/release?movieId=" + target.movieId);
   }
+  const targetQuery =
+    kind === "sonarr"
+      ? "seriesIds=" + target.seriesId
+      : "movieIds=" + target.movieId;
+  allowed.add("/api/v3/queue?page=1&pageSize=25&" + targetQuery);
+  allowed.add(
+    "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+      (kind === "sonarr"
+        ? "includeSeries=true&includeEpisode=true"
+        : "includeMovie=true") +
+      "&" +
+      targetQuery,
+  );
   const relay = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (incoming, response) => {
@@ -867,6 +880,92 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           JSON.stringify(mcpPrepared),
           /arrpilot-disposable-release|no-download|indexerId|guid/u,
         );
+        // A separate explicit confirmation stores only a scoped local receipt.
+        // The native queue and history are empty: no duplicate absence is inferred.
+        const targetQuery =
+          kind === "sonarr"
+            ? "seriesIds=" + source.target.seriesId
+            : "movieIds=" + source.target.movieId;
+        const confirmReads = [
+          "/api/v3/system/status",
+          targetPath,
+          "/api/v3/queue?page=1&pageSize=25&" + targetQuery,
+          "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+            (kind === "sonarr"
+              ? "includeSeries=true&includeEpisode=true"
+              : "includeMovie=true") +
+            "&" +
+            targetQuery,
+          targetPath,
+        ];
+        const beforeConfirm = source.hits.length,
+          feedBeforeConfirm = feed.stats().searches;
+        const confirmWebInput = {
+          ...input,
+          sessionId: web.sessionId,
+          confirmPreparationRef: webPrepared.preparation.preparationRef,
+        };
+        const confirmMcpInput = {
+          ...input,
+          sessionId: mcp.sessionId,
+          confirmPreparationRef: mcpPrepared.preparation.preparationRef,
+        };
+        assert.equal(
+          (
+            await webRelease({
+              ...confirmWebInput,
+              confirmPreparationRef: mcpPrepared.preparation.preparationRef,
+            })
+          ).status,
+          "unavailable",
+        );
+        assert.equal(source.hits.length, beforeConfirm);
+        const confirmedWeb = await webRelease(confirmWebInput);
+        assert.equal(confirmedWeb.confirmation.status, "selection-recorded");
+        assert.equal(confirmedWeb.confirmation.execution, "not-authorized");
+        assert.equal(confirmedWeb.confirmation.command, "not-sent");
+        assert.equal(
+          confirmedWeb.confirmation.duplicateEvidence.result,
+          "not-proven",
+        );
+        assert.deepEqual(
+          confirmedWeb.confirmation.duplicateEvidence.queue.matches,
+          [],
+        );
+        assert.deepEqual(
+          confirmedWeb.confirmation.duplicateEvidence.history.matches,
+          [],
+        );
+        assert.deepEqual(source.hits.slice(beforeConfirm), confirmReads);
+        const beforeMcpConfirm = source.hits.length;
+        const confirmedMcp = (await release(confirmMcpInput)).structuredContent;
+        assert.equal(confirmedMcp.confirmation.status, "selection-recorded");
+        assert.equal(
+          confirmedMcp.confirmation.duplicateEvidence.queue.state,
+          "observed",
+        );
+        assert.equal(
+          confirmedMcp.confirmation.duplicateEvidence.history.state,
+          "observed",
+        );
+        assert.equal(
+          confirmedMcp.confirmation.duplicateEvidence.result,
+          "not-proven",
+        );
+        assert.deepEqual(source.hits.slice(beforeMcpConfirm), confirmReads);
+        const afterConfirm = source.hits.length;
+        assert.deepEqual(
+          (await release(confirmMcpInput)).structuredContent,
+          confirmedMcp,
+        );
+        assert.deepEqual(await webRelease(confirmWebInput), confirmedWeb);
+        assert.equal(source.hits.length, afterConfirm);
+        assert.equal(feed.stats().searches, feedBeforeConfirm);
+        process.stdout.write(
+          "Verified scoped native selection confirmation for " +
+            kind +
+            " through Web and OAuth MCP: exact queue/history pages, local receipt idempotent, no duplicate absence or command claimed.\n",
+        );
         // A fresh empty response cannot establish availability or feed health.
         const beforeMissing = source.hits.length,
           beforeMissingFeed = feed.stats().searches;
@@ -881,6 +980,12 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(missing.preparation.status, "missing");
         assert.deepEqual(source.hits.slice(beforeMissing), prepareReads);
         assert.ok(feed.stats().searches > beforeMissingFeed);
+        const afterMissing = source.hits.length;
+        assert.equal(
+          (await release(confirmMcpInput)).structuredContent.status,
+          "unavailable",
+        );
+        assert.equal(source.hits.length, afterMissing);
         feed.change("observed");
         assert.equal(feed.stats().downloads, 0);
         process.stdout.write(

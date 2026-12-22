@@ -1,3 +1,4 @@
+import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
   acquirePrivateReleaseSearch,
   createPrivateReleasePages,
@@ -753,6 +754,86 @@ export function createPrivateArrDraftInspection(
       async (read, approved, permit, revision) => {
         if ((approved.kind === "Radarr") !== (input.target.kind === "film"))
           return null;
+        if (input.confirmPreparationRef !== undefined) {
+          const selected = releasePages.readConfirmation(
+            input,
+            actor,
+            scope,
+            revision,
+          );
+          if (
+            !selected ||
+            selected.page.status === "busy" ||
+            selected.page.status === "unavailable"
+          )
+            return null;
+          const { prepared, target } = selected;
+          // Retry of an existing local receipt is idempotent and never re-reads Arr.
+          if (prepared.receipt)
+            return { ...selected.page, confirmation: prepared.receipt };
+          if (prepared.running) return { status: "busy" } as const;
+          const release = acquirePrivateReleaseSearch(actor, input.source);
+          if (release === null) return { status: "busy" } as const;
+          prepared.running = true;
+          const alive = () =>
+            releasePages.readConfirmation(input, actor, scope, revision)
+              ?.prepared === prepared;
+          try {
+            const status = await createVerifiedArrStatus(read)(
+              approved,
+              permit,
+            );
+            if (status.state !== "reachable" || !alive()) return null;
+            const readTarget = createVerifiedPrivateReleaseTargetReader(read);
+            if (
+              !(await readTarget(approved, permit, target)) ||
+              !(await permit.canContinue()) ||
+              !alive()
+            )
+              return null;
+            const duplicate = createPreparedDuplicateReader(
+              target,
+              prepared.duplicateKeys,
+            );
+            const nativeId =
+              target.kind === "film" ? target.movieId : target.seriesId;
+            const queue = await createVerifiedPrivateQueueReader(read)(
+              approved,
+              permit,
+              1,
+              nativeId,
+              undefined,
+              duplicate.queue,
+            );
+            if (!(await permit.canContinue()) || !alive()) return null;
+            const history = await createVerifiedPrivateHistoryReader(read)(
+              approved,
+              permit,
+              1,
+              nativeId,
+              undefined,
+              duplicate.history,
+            );
+            if (!(await permit.canContinue()) || !alive()) return null;
+            if (
+              !(await readTarget(approved, permit, target)) ||
+              !(await permit.canContinue()) ||
+              !alive()
+            )
+              return null;
+            return releasePages.completeConfirmation(
+              input,
+              actor,
+              scope,
+              revision,
+              prepared,
+              duplicate.finish(queue, history),
+            );
+          } finally {
+            prepared.running = false;
+            release();
+          }
+        }
         if (input.prepareRank !== undefined) {
           const initial = releasePages.readPreparation(
             input,
@@ -775,6 +856,10 @@ export function createPrivateArrDraftInspection(
           const release = acquirePrivateReleaseSearch(actor, input.source);
           if (release === null) return { status: "busy" } as const;
           try {
+            if (
+              !releasePages.invalidatePreparation(input, actor, scope, revision)
+            )
+              return null;
             const status = await createVerifiedArrStatus(read)(
               approved,
               permit,

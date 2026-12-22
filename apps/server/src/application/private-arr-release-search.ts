@@ -1,6 +1,12 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  duplicateEvidence,
+  releaseDuplicateKeys,
+  type DuplicateKeys,
+  type DuplicateEvidence,
+} from "./private-arr-release-duplicate.js";
+import {
   privateCurrentFile,
   type PrivateCurrentFile,
 } from "./private-arr-current-file.js";
@@ -40,17 +46,22 @@ export const privateReleaseSearchInput = z
     compareRanks: rankPair.optional(),
     compareFileRank: count.min(1).optional(),
     prepareRank: count.min(1).optional(),
+    confirmPreparationRef: z.uuidv4().optional(),
   })
   .refine(
     (value) =>
-      [value.compareRanks, value.compareFileRank, value.prepareRank].filter(
-        (v) => v !== undefined,
-      ).length <= 1 &&
+      [
+        value.compareRanks,
+        value.compareFileRank,
+        value.prepareRank,
+        value.confirmPreparationRef,
+      ].filter((v) => v !== undefined).length <= 1 &&
       (value.sessionId !== undefined ||
         (value.page === 1 &&
           value.compareRanks === undefined &&
           value.compareFileRank === undefined &&
-          value.prepareRank === undefined)),
+          value.prepareRank === undefined &&
+          value.confirmPreparationRef === undefined)),
   );
 export type PrivateReleaseSearchInput = z.infer<
   typeof privateReleaseSearchInput
@@ -286,11 +297,43 @@ const preparation = z.discriminatedUnion("status", [
     candidate: row,
     currentRank: count.min(1),
     observedAt: z.iso.datetime(),
+    preparationRef: z.uuidv4(),
+    expiresAt: z.iso.datetime(),
     duplicateCheck: z.literal("not-proven"),
     execution: z.literal("not-authorized"),
   }),
 ]);
 export type PrivateReleasePreparation = z.infer<typeof preparation>;
+const confirmation = z
+  .strictObject({
+    status: z.enum(["selection-recorded", "blocked-matching-evidence"]),
+    preparationRef: z.uuidv4(),
+    receiptId: z.uuidv4(),
+    rank: count.min(1),
+    currentRank: count.min(1),
+    candidate: row,
+    preparedAt: z.iso.datetime(),
+    confirmedAt: z.iso.datetime(),
+    duplicateEvidence,
+    decision: z.literal("earlier-observation"),
+    execution: z.literal("not-authorized"),
+    command: z.literal("not-sent"),
+  })
+  .refine(
+    (value) =>
+      value.status ===
+        (value.duplicateEvidence.result === "matching-evidence"
+          ? "blocked-matching-evidence"
+          : "selection-recorded") &&
+      Date.parse(value.confirmedAt) >= Date.parse(value.preparedAt) &&
+      [value.duplicateEvidence.queue, value.duplicateEvidence.history].every(
+        (p) =>
+          p.state === "unavailable" ||
+          (Date.parse(p.observedAt) >= Date.parse(value.preparedAt) &&
+            Date.parse(p.observedAt) <= Date.parse(value.confirmedAt)),
+      ),
+  );
+export type PrivateReleaseConfirmation = z.infer<typeof confirmation>;
 
 // The pinned release resources expose Guid and IndexerId; Sonarr additionally
 // exposes the exact mapped episode IDs and coordinates in MappedEpisodeInfo.
@@ -316,6 +359,7 @@ const exactEpisodeMapping = z.object({
 type Identities = {
   keys: Map<number, string>;
   exact: Set<number>;
+  duplicateKeys: Map<number, DuplicateKeys>;
   complete: boolean;
 };
 const observationIdentities = new WeakMap<
@@ -328,7 +372,8 @@ function collectIdentities(
   observation: PrivateReleaseObservation,
 ) {
   const keys = new Map<number, string>(),
-    exact = new Set<number>();
+    exact = new Set<number>(),
+    duplicateKeys = new Map<number, DuplicateKeys>();
   for (const [i, value] of raw.slice(0, 120).entries()) {
     const parsed = nativeIdentity.safeParse(value);
     if (!parsed.success || !parsed.data.guid.trim()) continue;
@@ -345,6 +390,7 @@ function collectIdentities(
         )
         .digest("hex"),
     );
+    duplicateKeys.set(i + 1, releaseDuplicateKeys(target, value));
     const projected = observation.rows.find((r) => r.rank === i + 1);
     if (!projected || projected.scope === "pack") continue;
     if (target.kind === "film") exact.add(i + 1);
@@ -364,6 +410,7 @@ function collectIdentities(
   observationIdentities.set(observation, {
     keys,
     exact,
+    duplicateKeys,
     complete: !observation.truncated && keys.size === raw.length,
   });
 }
@@ -498,6 +545,7 @@ export const privateReleasePageOutput = z
       comparison: comparison.optional(),
       fileComparison: fileComparison.optional(),
       preparation: preparation.optional(),
+      confirmation: confirmation.optional(),
     }),
   ])
   .refine((value) => {
@@ -552,10 +600,23 @@ export const privateReleasePageOutput = z
       ) &&
       coherentComparison(value.comparison, target, processed, rows) &&
       coherentFileComparison(value.fileComparison, target, processed, rows) &&
-      [value.comparison, value.fileComparison, value.preparation].filter(
-        (v) => v !== undefined,
-      ).length <= 1 &&
-      coherentPreparation(value.preparation, target, processed, rows)
+      [
+        value.comparison,
+        value.fileComparison,
+        value.preparation,
+        value.confirmation,
+      ].filter((v) => v !== undefined).length <= 1 &&
+      coherentPreparation(value.preparation, target, processed, rows) &&
+      coherentConfirmation(value.confirmation, target, processed, rows) &&
+      (!value.confirmation ||
+        Date.parse(value.confirmation.preparedAt) >=
+          Date.parse(value.observedAt)) &&
+      (value.preparation?.status !== "revalidated" ||
+        (Date.parse(value.preparation.observedAt) >=
+          Date.parse(value.observedAt) &&
+          Date.parse(value.preparation.expiresAt) -
+            Date.parse(value.observedAt) <=
+            15 * 60_000 + 100))
     );
   });
 function coherentPreparation(
@@ -571,7 +632,27 @@ function coherentPreparation(
     p.rank <= processed &&
     rowMatchesTarget(p.candidate, target) &&
     selectionEligible(p.candidate) &&
+    Date.parse(p.expiresAt) > Date.parse(p.observedAt) &&
+    Date.parse(p.expiresAt) - Date.parse(p.observedAt) <= 300100 &&
     (!shown || JSON.stringify(shown) === JSON.stringify(p.candidate))
+  );
+}
+function coherentConfirmation(
+  c: PrivateReleaseConfirmation | undefined,
+  target: IsolatedReleaseTarget,
+  processed: number,
+  visible: Row[],
+) {
+  if (!c) return true;
+  const shown = visible.find((r) => r.rank === c.rank);
+  return (
+    c.rank === c.candidate.rank &&
+    c.rank <= processed &&
+    rowMatchesTarget(c.candidate, target) &&
+    selectionEligible(c.candidate) &&
+    c.duplicateEvidence.nativeFilter ===
+      (target.kind === "film" ? "movie" : "series") &&
+    (!shown || JSON.stringify(shown) === JSON.stringify(c.candidate))
   );
 }
 export type PrivateReleasePageOutput = z.infer<typeof privateReleasePageOutput>;
@@ -762,6 +843,9 @@ export function matchesPrivateReleasePage(
       (input.prepareRank === undefined
         ? value.preparation === undefined
         : value.preparation?.rank === input.prepareRank) &&
+      (input.confirmPreparationRef === undefined
+        ? value.confirmation === undefined
+        : value.confirmation?.preparationRef === input.confirmPreparationRef) &&
       (input.sessionId === undefined || value.sessionId === input.sessionId))
   );
 }
@@ -774,6 +858,20 @@ type Entry = {
   observedAt: string;
   expires: number;
   observation: PrivateReleaseObservation;
+  preparations: Map<number, Prepared>;
+};
+type Prepared = {
+  ref: string;
+  rank: number;
+  currentRank: number;
+  candidate: Row;
+  identity: string;
+  duplicateKeys: DuplicateKeys;
+  observedAt: string;
+  expires: number;
+  expiresAt: string;
+  running: boolean;
+  receipt?: PrivateReleaseConfirmation;
 };
 const activeActors = new Map<string, number>(),
   activeSources = new Map<string, number>();
@@ -798,7 +896,7 @@ export function acquirePrivateReleaseSearch(actor: string, source: string) {
     }
   };
 }
-/** Redacted, revocable viewing session only, never a release selection token. */
+/** Redacted, revocable viewing sessions and selection-only receipts. No execution capability. */
 export function createPrivateReleasePages(
   clock: () => number = () => performance.now(),
 ) {
@@ -807,6 +905,9 @@ export function createPrivateReleasePages(
     const now = clock();
     for (const [id, entry] of entries)
       if (entry.expires <= now) entries.delete(id);
+      else
+        for (const [rank, p] of entry.preparations)
+          if (p.expires <= now) entry.preparations.delete(rank);
   };
   function view(
     sessionId: string,
@@ -914,6 +1015,17 @@ export function createPrivateReleasePages(
         return { page, target: e.target, status: identity.status } as const;
       return { page, target: e.target, status: "ready", candidate } as const;
     },
+    invalidatePreparation(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+    ) {
+      const e = find(input, actor, scope, revision);
+      if (!e || input.prepareRank === undefined) return false;
+      e.preparations.delete(input.prepareRank);
+      return true;
+    },
     completePreparation(
       input: PrivateReleaseSearchInput,
       actor: string,
@@ -933,6 +1045,8 @@ export function createPrivateReleasePages(
         return unavailable;
       const page = view(input.sessionId, e, input),
         original = identityFor(e.observation, rank);
+      // A new explicit preparation supersedes any previous reference for this rank, including a failed fresh search.
+      e.preparations.delete(rank);
       if (page.status === "busy" || page.status === "unavailable")
         return unavailable;
       if (original.status !== "ready")
@@ -956,6 +1070,34 @@ export function createPrivateReleasePages(
         return { ...page, preparation: { status: "rejected", rank } };
       if (stableEvidence(candidate) !== stableEvidence(current))
         return { ...page, preparation: { status: "changed", rank } };
+      const originalDuplicate =
+        observationIdentities.get(e.observation)?.duplicateKeys.get(rank) ?? {};
+      const currentDuplicate = ids.duplicateKeys.get(currentRank) ?? {};
+      if (
+        JSON.stringify(originalDuplicate) !== JSON.stringify(currentDuplicate)
+      )
+        return { ...page, preparation: { status: "changed", rank } };
+      const now = clock(),
+        lifetime = Math.min(5 * 60_000, e.expires - now);
+      if (lifetime <= 0) return unavailable;
+      const prepared: Prepared = {
+        ref: randomUUID(),
+        rank,
+        currentRank,
+        candidate,
+        identity: original.key,
+        duplicateKeys: currentDuplicate,
+        observedAt: new Date().toISOString(),
+        expires: now + lifetime,
+        expiresAt: new Date(Date.now() + lifetime).toISOString(),
+        running: false,
+      };
+      if (e.preparations.size >= 10) {
+        const oldest = e.preparations.keys().next().value;
+        if (oldest !== undefined) e.preparations.delete(oldest);
+      }
+      e.preparations.set(rank, prepared);
+
       return {
         ...page,
         preparation: {
@@ -963,11 +1105,86 @@ export function createPrivateReleasePages(
           rank,
           candidate,
           currentRank,
-          observedAt: new Date().toISOString(),
+          observedAt: prepared.observedAt,
+          preparationRef: prepared.ref,
+          expiresAt: prepared.expiresAt,
           duplicateCheck: "not-proven",
           execution: "not-authorized",
         },
       };
+    },
+    readConfirmation(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+    ) {
+      const e = find(input, actor, scope, revision),
+        ref = input.confirmPreparationRef;
+      if (!e || !ref || !input.sessionId) return null;
+      const prepared = [...e.preparations.values()].find((p) => p.ref === ref);
+      if (!prepared) return null;
+      const identity = identityFor(e.observation, prepared.rank);
+      if (
+        identity.status !== "ready" ||
+        identity.key !== prepared.identity ||
+        e.observation.rows.find((r) => r.rank === prepared.rank) !==
+          prepared.candidate
+      )
+        return null;
+      return {
+        page: view(input.sessionId, e, input),
+        target: e.target,
+        prepared,
+      };
+    },
+    completeConfirmation(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+      prepared: Prepared,
+      evidence: DuplicateEvidence,
+    ): PrivateReleasePageOutput {
+      const e = find(input, actor, scope, revision);
+      if (
+        !e ||
+        !input.sessionId ||
+        e.preparations.get(prepared.rank) !== prepared ||
+        prepared.ref !== input.confirmPreparationRef ||
+        !prepared.running
+      )
+        return unavailable;
+      const page = view(input.sessionId, e, input);
+      if (page.status === "busy" || page.status === "unavailable")
+        return unavailable;
+      if (!prepared.receipt) {
+        const checked = confirmation.safeParse({
+          status:
+            evidence.result === "matching-evidence"
+              ? "blocked-matching-evidence"
+              : "selection-recorded",
+          preparationRef: prepared.ref,
+          receiptId: randomUUID(),
+          rank: prepared.rank,
+          currentRank: prepared.currentRank,
+          candidate: prepared.candidate,
+          preparedAt: prepared.observedAt,
+          confirmedAt: new Date().toISOString(),
+          duplicateEvidence: evidence,
+          decision: "earlier-observation",
+          execution: "not-authorized",
+          command: "not-sent",
+        });
+        if (
+          !checked.success ||
+          checked.data.duplicateEvidence.nativeFilter !==
+            (e.target.kind === "film" ? "movie" : "series")
+        )
+          return unavailable;
+        prepared.receipt = checked.data;
+      }
+      return { ...page, confirmation: prepared.receipt };
     },
     save(
       input: PrivateReleaseSearchInput,
@@ -994,6 +1211,7 @@ export function createPrivateReleasePages(
           observedAt: new Date().toISOString(),
           expires: clock() + 15 * 60_000,
           observation: result,
+          preparations: new Map<number, Prepared>(),
         };
       entries.set(sessionId, e);
       return view(sessionId, e, input);

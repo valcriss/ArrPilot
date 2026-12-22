@@ -4002,3 +4002,187 @@ test("preparation never publishes or performs a second target read after the vie
     vi.useRealTimers();
   }
 });
+
+test("explicit confirmation checks exact native transfer evidence, blocks matching reference and replays local receipt without reads", async () => {
+  const f = fixture("radarr"),
+    inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  const permission = { ...f.permission, selectionScope: "confirm-session" };
+  const request = {
+    source: draftId,
+    target: { kind: "film", movieId: 8, tmdbId: 401 },
+  };
+  const guid = "https://private.invalid/release?token=private",
+    hash = "aB".repeat(20);
+  f.releases.rows = [
+    {
+      approved: true,
+      rejected: false,
+      temporarilyRejected: false,
+      downloadAllowed: true,
+      rejections: [],
+      mappedMovieId: 8,
+      tmdbId: 401,
+      guid,
+      indexerId: 5,
+      indexer: "Fixture",
+      protocol: "torrent",
+      infoHash: hash,
+      size: 125,
+    },
+  ];
+  const initial = await inspect.inspectReleases("admin", request, permission);
+  if (initial.status !== "observed") throw Error("initial");
+  const prepare = { ...request, sessionId: initial.sessionId, prepareRank: 1 };
+  const p = await inspect.inspectReleases("admin", prepare, permission);
+  if (p.status !== "observed" || p.preparation?.status !== "revalidated")
+    throw Error("prepare");
+  const confirm = {
+    ...request,
+    sessionId: initial.sessionId,
+    confirmPreparationRef: p.preparation.preparationRef,
+  };
+  const before = f.paths.length;
+  expect(
+    await inspect.inspectReleases("admin", confirm, {
+      ...permission,
+      selectionScope: "other",
+    }),
+  ).toEqual({ status: "unavailable" });
+  expect(f.paths).toHaveLength(before);
+  f.queue.totalRecords = 1;
+  f.queue.records = [
+    { id: 2, movieId: 8, downloadId: hash, protocol: "torrent" },
+  ];
+  f.history.totalRecords = 1;
+  f.history.records = [
+    {
+      id: 3,
+      movieId: 8,
+      eventType: "grabbed",
+      data: { Protocol: "2", Guid: guid, Indexer: "Fixture" },
+    },
+  ];
+  const confirmed = await inspect.inspectReleases("admin", confirm, permission);
+  expect(confirmed).toMatchObject({
+    confirmation: {
+      status: "blocked-matching-evidence",
+      command: "not-sent",
+      execution: "not-authorized",
+      decision: "earlier-observation",
+      duplicateEvidence: {
+        queue: { matches: [{ rowId: 2, basis: "torrent-hash" }] },
+        history: { matches: [{ rowId: 3, basis: "reported-reference" }] },
+      },
+    },
+  });
+  expect(f.paths.slice(before)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/queue?page=1&pageSize=25&movieIds=8",
+    "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=8",
+    "/private/api/v3/movie/8",
+  ]);
+  expect(JSON.stringify(confirmed)).not.toMatch(
+    /private\.invalid|token=private|indexerId|[a-f0-9]{64}/iu,
+  );
+  expect(await inspect.inspectReleases("admin", confirm, permission)).toEqual(
+    confirmed,
+  );
+  expect(f.paths).toHaveLength(before + 5);
+  f.mutate();
+  expect(await inspect.inspectReleases("admin", confirm, permission)).toEqual({
+    status: "unavailable",
+  });
+  expect(f.paths).toHaveLength(before + 5);
+});
+
+test("concurrent confirmation of one reference is admitted once, and expiry during its first page stops further reads", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  let unblock: (() => void) | undefined;
+  try {
+    const f = fixture("radarr");
+    function deferred() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    }
+    const queueReached = deferred(),
+      gate = deferred();
+    unblock = gate.resolve;
+    let hold = true;
+    const inspect = createPrivateArrDraftInspection(
+      {
+        ...f.options,
+        connect: async () => {
+          const channel = await f.options.connect();
+          return {
+            ...channel,
+            async exchange(input: Parameters<typeof channel.exchange>[0]) {
+              if (hold && input.path.includes("/queue?")) {
+                hold = false;
+                queueReached.resolve();
+                await gate.promise;
+              }
+              return channel.exchange(input);
+            },
+          };
+        },
+      },
+      "private-web",
+    );
+    const permission = { ...f.permission, selectionScope: "short-confirm" };
+    const query = { source: draftId, target: { kind: "film", movieId: 8 } };
+    f.releases.rows = [
+      {
+        approved: true,
+        rejected: false,
+        temporarilyRejected: false,
+        downloadAllowed: true,
+        rejections: [],
+        mappedMovieId: 8,
+        tmdbId: 401,
+        indexerId: 5,
+        guid: "private",
+        size: 125,
+      },
+    ];
+    const page = await inspect.inspectReleases("admin", query, permission);
+    if (page.status !== "observed") throw Error("page");
+    const p = await inspect.inspectReleases(
+      "admin",
+      { ...query, sessionId: page.sessionId, prepareRank: 1 },
+      permission,
+    );
+    if (p.status !== "observed" || p.preparation?.status !== "revalidated")
+      throw Error("preparation");
+    const c = {
+      ...query,
+      sessionId: page.sessionId,
+      confirmPreparationRef: p.preparation.preparationRef,
+    };
+    const before = f.paths.length;
+    const pending = inspect.inspectReleases("admin", c, permission);
+    await queueReached.promise;
+    expect(await inspect.inspectReleases("admin", c, permission)).toEqual({
+      status: "busy",
+    });
+    // The first confirmation is still pending, not an outcome that can be replayed.
+    vi.advanceTimersByTime(5 * 60_000 + 1);
+    gate.resolve();
+    expect(await pending).toEqual({ status: "unavailable" });
+    expect(f.paths.slice(before)).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/movie/8",
+      "/private/api/v3/queue?page=1&pageSize=25&movieIds=8",
+    ]);
+    expect(await inspect.inspectReleases("admin", c, permission)).toEqual({
+      status: "unavailable",
+    });
+    expect(f.paths).toHaveLength(before + 3);
+  } finally {
+    unblock?.();
+    vi.useRealTimers();
+  }
+});
