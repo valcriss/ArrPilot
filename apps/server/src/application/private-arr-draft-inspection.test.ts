@@ -2874,3 +2874,64 @@ test("MCP media evidence respects individual consent and revocation without anot
     catalogue.consent.close();
   }
 });
+
+test("media evidence serializes every binding, session and key check on the single-operation startup lease", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    let active = false,
+      overlaps = 0;
+    async function lease<T>(operation: () => Promise<T>): Promise<T | null> {
+      if (active) {
+        overlaps++;
+        return null;
+      }
+      active = true;
+      try {
+        await Promise.resolve();
+        return await operation();
+      } finally {
+        active = false;
+      }
+    }
+    const inspect = createPrivateArrDraftInspection(
+      {
+        ...f.options,
+        store: {
+          readPrivateArrDraftBinding: () => lease(() => f.binding()),
+          readApprovedArrDraftKey: () => lease(() => f.readKey()),
+        },
+      },
+      "private-web",
+    );
+    const result = await inspect.inspectMediaEvidence(
+      "admin",
+      { source: draftId, kind, nativeId: 8 },
+      {
+        signal: f.permission.signal,
+        stillSignedIn: async () => Boolean(await lease(async () => true)),
+      },
+    );
+    expect(result).toMatchObject({
+      state: "observed",
+      queue: { state: "observed", totalRecords: 0 },
+      history: { state: "observed", totalRecords: 0 },
+    });
+    expect(overlaps).toBe(0);
+    expect(f.paths).toHaveLength(4);
+    expect(f.paths[2]).toContain("/queue?");
+    expect(f.paths[3]).toContain("/history?");
+    f.paths.length = 0;
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/queue?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectMediaEvidence(
+        "admin",
+        { source: draftId, kind, nativeId: 8 },
+        f.permission,
+      ),
+    ).toBeNull();
+    expect(f.paths).toHaveLength(3);
+    expect(f.paths[2]).toContain("/queue?");
+  }
+});

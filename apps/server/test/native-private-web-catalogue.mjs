@@ -360,7 +360,33 @@ export async function rehearseNativeWebCatalogue(
       await expect(evidence.getByRole("spinbutton")).toHaveValue(
         String(sourceFixture.evidenceId),
       );
+      const evidenceResponse = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+            draftsPath + "/private-media-evidence" &&
+          response.request().method() === "POST",
+      );
       await evidence.getByRole("button", { name: "Lire le suivi" }).click();
+      const nativeResponse = await evidenceResponse;
+      const result = nativeResponse.ok() ? await nativeResponse.json() : null;
+      // Only fixed outcome categories are needed to distinguish transport,
+      // projection and browser rendering. Never log the native payload.
+      const state = (value) =>
+        ["observed", "partial", "unavailable"].includes(value)
+          ? value
+          : "invalid";
+      process.stderr.write(
+        JSON.stringify({
+          fixture: sourceFixture.kind,
+          status: nativeResponse.status(),
+          evidence: state(result?.state),
+          queue: state(result?.queue?.state),
+          history: state(result?.history?.state),
+        }) + "\n",
+      );
+      assert.equal(result?.state, "observed");
+      assert.equal(result.queue.state, "observed");
+      assert.equal(result.history.state, "observed");
       await expect(evidence.getByRole("status")).toHaveText(
         "Observations disponibles.",
       );

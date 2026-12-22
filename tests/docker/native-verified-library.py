@@ -38,9 +38,15 @@ def relay(stack, root, kind, native, paths, counts, web_pause):
 
         def do_GET(self):
             self.close_connection = True
+            scoped = ("&seriesIds=" in self.path or "&movieIds=" in self.path
+                      or self.path.startswith("/api/v3/series/") or self.path.startswith("/api/v3/movie/"))
+            operation = ("queue" if self.path.startswith("/api/v3/queue?") else
+                         "history" if self.path.startswith("/api/v3/history?") else "resource")
             if (self.path not in paths
                     or not hmac.compare_digest(
                         self.headers.get("X-Api-Key", "").encode(), native.key.encode())):
+                if scoped:
+                    print(json.dumps({"fixture": kind, "operation": operation, "state": "relay-refused"}), flush=True)
                 self.empty(404)
                 return
             counts[self.path] = counts.get(self.path, 0) + 1
@@ -49,10 +55,26 @@ def relay(stack, root, kind, native, paths, counts, web_pause):
                 self.empty(503)
                 return
             if kind == "sonarr" or self.path != "/api/v3/movie":
+                diagnostics = {} if scoped else None
                 try:
-                    state, payload = native.bounded_response(self.path, timeout=10)
+                    state, payload = native.bounded_response(self.path, timeout=10, diagnostics=diagnostics)
                 except (OSError, HTTPException):
                     state, payload = "unavailable", None
+                if scoped:
+                    # Test-only outcome diagnostics. Never emit native content or identity.
+                    observation = {"fixture": kind, "operation": operation, "state": state, **diagnostics}
+                    if state == "observed" and operation in ("queue", "history"):
+                        try:
+                            page = json.loads(payload)
+                            if isinstance(page, dict):
+                                for name in ("page", "pageSize", "totalRecords"):
+                                    if type(page.get(name)) is int:
+                                        observation[name] = page[name]
+                                if isinstance(page.get("records"), list):
+                                    observation["rowCount"] = len(page["records"])
+                        except (TypeError, ValueError):
+                            observation["shape"] = "invalid"
+                    print(json.dumps(observation), flush=True)
                 if state != "observed":
                     self.empty(503)
                     return

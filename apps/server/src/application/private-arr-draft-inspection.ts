@@ -734,20 +734,22 @@ export function createPrivateArrDraftInspection(
           nativeId,
         );
         if (!media || !(await permit.canContinue())) return null;
-        const [queue, history] = await Promise.all([
-          createVerifiedPrivateQueueReader(read)(
-            input,
-            permit,
-            queuePage,
-            nativeId,
-          ),
-          createVerifiedPrivateHistoryReader(read)(
-            input,
-            permit,
-            historyPage,
-            nativeId,
-          ),
-        ]);
+        // The real startup database lease admits one operation at a time.
+        // Overlapping readers would race their binding/session/key checks;
+        // the second could look unavailable even for a healthy source.
+        const queue = await createVerifiedPrivateQueueReader(read)(
+          input,
+          permit,
+          queuePage,
+          nativeId,
+        );
+        if (!(await permit.canContinue())) return null;
+        const history = await createVerifiedPrivateHistoryReader(read)(
+          input,
+          permit,
+          historyPage,
+          nativeId,
+        );
         const projected = privateMediaEvidenceOutput.safeParse({
           state:
             queue.state === "observed" && history.state === "observed"

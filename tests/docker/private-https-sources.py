@@ -115,12 +115,16 @@ class NativeSource:
             self.stop()
             raise
 
-    def bounded_response(self, path, *, timeout=2):
+    def bounded_response(self, path, *, timeout=2, diagnostics=None):
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             connection.request("GET", "/compat" + path,
                                headers={"X-Api-Key": self.key, "Accept": "application/json"})
             with connection.getresponse() as response:
+                if diagnostics is not None:
+                    # Only fixed outcome codes. No URL, headers, body or key.
+                    diagnostics["status"] = response.status
+                    diagnostics["json"] = response.headers.get_content_type() == "application/json"
                 if response.status != 200 or response.headers.get_content_type() != "application/json":
                     return "unavailable", None
                 payload = response.read(1024 * 1024 + 1)
