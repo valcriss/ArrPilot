@@ -156,5 +156,6 @@ ARRPILOT_SMOKE_TLS_KEY="$(base64 -w0 "$fixture_tls/key.pem")" \
 ARRPILOT_SMOKE_TLS_CERT="$(base64 -w0 "$fixture_tls/cert.pem")" \
   admin login --env ARRPILOT_SMOKE_TLS_KEY --env ARRPILOT_SMOKE_TLS_CERT
 echo "Isolated SQLite browser rehearsal startup, source gating, restart and TLS Web bundle verified."
-bash "$here/oauth-https-smoke.sh" "$image" "$initializer"
+# Exercise the same restrictive inherited umask as candidate publication.
+(umask 077; bash "$here/oauth-https-smoke.sh" "$image" "$initializer")
 echo "Local image lifecycle and isolated first-admin journey verified."
