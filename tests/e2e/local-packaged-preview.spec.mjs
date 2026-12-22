@@ -290,7 +290,10 @@ test("the private setup saves disabled drafts after two factors and never reveal
         checks.push(draftId);
         await route.fulfill({
           json: {
-            state: checks.length === 1 ? "not-approved" : "approval-matched",
+            state:
+              checks.length === 1 || (groupRead && draftId === sonarrId)
+                ? "not-approved"
+                : "approval-matched",
           },
         });
         return;
@@ -759,7 +762,25 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(readBoth).toBeDisabled();
     await movieRow.getByRole("checkbox").check();
     expect(calls).toBe(2);
+    const checkBoth = groupRegion.getByRole("button", {
+      name: "Vérifier les approbations sélectionnées",
+    });
+    await checkBoth.click();
+    await expect(
+      groupRegion.getByText(
+        "1 / 2 approbations vérifiées. Aucune source contactée.",
+      ),
+    ).toBeVisible();
+    expect(checks).toHaveLength(4);
+    expect(new Set(checks.slice(2)).size).toBe(2);
+    expect(calls).toBe(2);
+    await expect(
+      groupRegion.getByText("Lecture terminée.", { exact: false }),
+    ).toHaveCount(0);
     await readBoth.click();
+    await expect(
+      groupRegion.getByText("approbations vérifiées", { exact: false }),
+    ).toHaveCount(0);
     await expect(
       groupRegion.getByText("Lecture terminée.", { exact: false }),
     ).toBeVisible();
