@@ -4357,7 +4357,7 @@ test("private interactive release search is explicit and pages reuse the scoped 
             source: input.source,
             target: {
               kind: "film",
-              movieId: cached === 4 ? 9 : 8,
+              movieId: cached === 5 ? 9 : 8,
               tmdbId: 401,
             },
             sessionId,
@@ -4376,6 +4376,19 @@ test("private interactive release search is explicit and pages reuse the scoped 
             truncated: false,
             nativeRows: 2,
             rows: visible,
+            ...(input.prepareRank !== undefined
+              ? {
+                  preparation: {
+                    status: "revalidated",
+                    rank: input.prepareRank,
+                    candidate: row(1, "approved", "Compatible fixture"),
+                    currentRank: 2,
+                    observedAt: "2026-01-01T00:02:00Z",
+                    duplicateCheck: "not-proven",
+                    execution: "not-authorized",
+                  },
+                }
+              : {}),
             ...(input.compareFileRank !== undefined
               ? {
                   fileComparison: {
@@ -4494,13 +4507,35 @@ test("private interactive release search is explicit and pages reuse the scoped 
     ).toBeVisible();
     expect(cached).toBe(3);
     expect(searches).toBe(1);
+    const prepare = panel.getByRole("button", {
+      name: "Rechercher à nouveau et préparer",
+    });
+    await expect(prepare).toBeDisabled();
+    await panel.getByLabel("Rang à préparer").fill("1");
+    await expect(prepare).toBeEnabled();
+    expect(cached).toBe(3);
+    await prepare.click();
+    await expect(
+      panel.getByText(
+        "Identité exacte retrouvée lors de la nouvelle recherche : rang 2",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(
+      panel.getByText(
+        "Doublon non vérifié. Aucune exécution autorisée ni commande envoyée.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(cached).toBe(4);
+    expect(searches).toBe(1);
     await panel.getByLabel("Résultats affichés").selectOption("compatible");
     await expect(panel.getByRole("status")).toContainText(
       "Observation indisponible",
     );
     await expect(panel.getByRole("listitem")).toHaveCount(0);
     expect(searches).toBe(1);
-    expect(cached).toBe(4);
+    expect(cached).toBe(5);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

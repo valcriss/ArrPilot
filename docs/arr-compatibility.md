@@ -512,3 +512,32 @@ Pinned resource references:
 [Radarr MovieResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieResource.cs),
 [MovieFileController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/MovieFiles/MovieFileController.cs)
 and [MovieFileResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/MovieFiles/MovieFileResource.cs).
+
+#### Explicit preparation of a release selection
+
+A private viewing session also supports an explicit `prepareRank` (exclusive
+of both comparison actions). This performs a new interactive search through
+the approved Arr source, so its configured indexers may be queried again.
+Do not perform it automatically, for a rejected/temporary/unverified row,
+for a pack, or after the viewing session has expired.
+
+The pinned
+[Sonarr ReleaseResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Indexers/ReleaseResource.cs)
+and
+[Radarr ReleaseResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Indexers/ReleaseResource.cs)
+provide native GUID and indexer ID. A runtime-only HMAC over those values
+and the exact target is retained privately alongside each observation.
+Sonarr additionally requires a single mapped episode with exact native ID
+and season/episode numbers. The original and current response must have
+complete bounded identity coverage and one matching identity. The fresh
+rank may differ; title similarity is never a substitute. The same source,
+account, grant, revision, target and viewing-session lifetime are checked
+again after the native read. No raw GUID, URL, fingerprint or indexer ID
+is returned. An absent, ambiguous, changed or rejected row is not silently
+replaced. An empty response cannot distinguish feed outage from absence.
+
+A `revalidated` receipt is informational only: `duplicateCheck:
+"not-proven"` and `execution: "not-authorized"` remain explicit. It is
+not an execution capability, does not extend the viewing session, and no
+command or download is issued. An eventual grab must independently validate
+write authorization, duplicate evidence, exact selection and confirmation.

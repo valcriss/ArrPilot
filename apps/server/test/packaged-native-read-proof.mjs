@@ -742,8 +742,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       });
       assert.equal(cached.observedAt, web.observedAt);
       assert.equal(cached.rows.length, web.total);
-      const a = cached.rows.find((r) => r.sizeBytes === 125000000),
-        b = cached.rows.find((r) => r.sizeBytes === 65000000);
+      const a = cached.rows.find((r) => r.sizeBytes === 525000000),
+        b = cached.rows.find((r) => r.sizeBytes === 265000000);
       assert.ok(
         a && b,
         "Both distinct native fixture releases must be projected",
@@ -762,7 +762,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         compareRanks: [a.rank, b.rank],
       });
       assert.equal(comparison.comparison.status, "observed");
-      assert.equal(comparison.comparison.difference.sizeBytes, -60000000);
+      assert.equal(comparison.comparison.difference.sizeBytes, -260000000);
       assert.equal(source.hits.length, cacheBefore);
       assert.equal(feed.stats().searches, cachedFeed);
       const token = await obtainToken([source.saved.id]);
@@ -813,8 +813,8 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           targetPath,
           releasePath,
         ]);
-        const rankA = mcp.rows.find((r) => r.sizeBytes === 125000000).rank,
-          rankB = mcp.rows.find((r) => r.sizeBytes === 65000000).rank;
+        const rankA = mcp.rows.find((r) => r.sizeBytes === 525000000).rank,
+          rankB = mcp.rows.find((r) => r.sizeBytes === 265000000).rank;
         const unchanged = source.hits.length,
           feedUnchanged = feed.stats().searches;
         const result = (
@@ -825,7 +825,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           })
         ).structuredContent;
         assert.equal(result.comparison.status, "observed");
-        assert.equal(result.comparison.difference.sizeBytes, -60000000);
+        assert.equal(result.comparison.difference.sizeBytes, -260000000);
         assert.equal(source.hits.length, unchanged);
         assert.equal(feed.stats().searches, feedUnchanged);
         assert.equal(
@@ -833,6 +833,61 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "unavailable",
         );
         assert.equal(source.hits.length, unchanged);
+        // A selected row must be re-observed from its exact native identity,
+        // never matched by title. Explicit preparation is not a grab.
+        const candidate = mcp.rows.find((r) => r.rank === rankA);
+        assert.equal(candidate.decision, "approved");
+        const prepareReads = [
+          "/api/v3/system/status",
+          targetPath,
+          releasePath,
+          targetPath,
+        ];
+        const beforeWebPrepare = source.hits.length;
+        const webPrepared = await webRelease({
+          ...input,
+          sessionId: web.sessionId,
+          prepareRank: a.rank,
+        });
+        assert.equal(webPrepared.preparation.status, "revalidated");
+        assert.deepEqual(source.hits.slice(beforeWebPrepare), prepareReads);
+        const beforeMcpPrepare = source.hits.length;
+        const mcpPrepared = (
+          await release({
+            ...input,
+            sessionId: mcp.sessionId,
+            prepareRank: rankA,
+          })
+        ).structuredContent;
+        assert.equal(mcpPrepared.preparation.status, "revalidated");
+        assert.equal(mcpPrepared.preparation.duplicateCheck, "not-proven");
+        assert.equal(mcpPrepared.preparation.execution, "not-authorized");
+        assert.deepEqual(source.hits.slice(beforeMcpPrepare), prepareReads);
+        assert.doesNotMatch(
+          JSON.stringify(mcpPrepared),
+          /arrpilot-disposable-release|no-download|indexerId|guid/u,
+        );
+        // A fresh empty response cannot establish availability or feed health.
+        const beforeMissing = source.hits.length,
+          beforeMissingFeed = feed.stats().searches;
+        feed.change("empty");
+        const missing = (
+          await release({
+            ...input,
+            sessionId: mcp.sessionId,
+            prepareRank: rankA,
+          })
+        ).structuredContent;
+        assert.equal(missing.preparation.status, "missing");
+        assert.deepEqual(source.hits.slice(beforeMissing), prepareReads);
+        assert.ok(feed.stats().searches > beforeMissingFeed);
+        feed.change("observed");
+        assert.equal(feed.stats().downloads, 0);
+        process.stdout.write(
+          "Verified exact native release preparation for " +
+            kind +
+            " through Web and OAuth MCP: re-observed identity, repeated exact target, no execution authorized.\n",
+        );
         // Current-file comparison makes only bounded explicit native reads,
         // never a fresh release search. No metadata is yet attached.
         const emptyFileBefore = source.hits.length,
@@ -894,7 +949,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.equal(webFile.fileComparison.file.sizeBytes, declared.sizeBytes);
         assert.equal(
           webFile.fileComparison.difference.sizeBytes,
-          125000000 - declared.sizeBytes,
+          525000000 - declared.sizeBytes,
         );
         assert.deepEqual(source.hits.slice(beforeWebFile), expectedReads);
         const beforeMcpFile = source.hits.length;

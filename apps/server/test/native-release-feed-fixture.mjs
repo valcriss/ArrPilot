@@ -36,9 +36,14 @@ function caps(kind, category) {
 function feed(item, origin, show, detailed, date) {
   const url = origin + "/no-download";
 
-  const items = show ? [{ title: item.title, size: 125000000 }] : [];
+  // The detailed mixed preparation scenario must genuinely satisfy the
+  // pinned Sonarr default 1080p minimum of 4 MiB/min for a 42-minute episode.
+  // Keep the older single-result observation fixture unchanged.
+  const items = show
+    ? [{ title: item.title, size: detailed ? 525000000 : 125000000 }]
+    : [];
   if (show && detailed) {
-    items.push({ title: item.title.replace("1080p", "720p"), size: 65000000 });
+    items.push({ title: item.title.replace("1080p", "720p"), size: 265000000 });
     if (item.query === "tvsearch")
       items.push({
         title: item.title.replace("S01E01", "S01"),
