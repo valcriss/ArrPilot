@@ -1,4 +1,9 @@
 import {
+  privateMediaEvidenceInput,
+  privateMediaEvidenceOutput,
+  matchesPrivateMediaEvidence,
+} from "./private-arr-media-evidence.js";
+import {
   privateHistoryInput,
   privateHistoryOutput,
 } from "./private-arr-history.js";
@@ -648,6 +653,38 @@ export function createLocalMcpApprovedCataloguePage(
     }
   }
 
+  async function readMediaEvidence(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateMediaEvidenceInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const result = await inspect.inspectMediaEvidence(
+            actor,
+            query.data,
+            permission,
+          );
+          const output = privateMediaEvidenceOutput.safeParse(result);
+          return output.success &&
+            matchesPrivateMediaEvidence(output.data, query.data)
+            ? output.data
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+
   async function readHistory(
     auth: AuthInfo,
     input: unknown,
@@ -742,6 +779,7 @@ export function createLocalMcpApprovedCataloguePage(
     readDestination,
     readQueue,
     readHistory,
+    readMediaEvidence,
     readQueuePair,
   });
 }

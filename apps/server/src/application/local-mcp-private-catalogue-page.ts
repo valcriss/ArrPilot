@@ -28,6 +28,7 @@ export const privateCataloguePageInput = z.strictObject({
   monitoring: z.literal(["monitored", "unmonitored"]).optional(),
   fileState: z.literal(["reported", "none", "unknown"]).optional(),
   includeEpisodeRefs: z.boolean().optional(),
+  includeNativeIds: z.boolean().optional(),
   includeReleaseDates: z.boolean().optional(),
   releaseWindow: privateMovieReleaseWindow.optional(),
   includeReleaseCoverage: z.boolean().optional(),
@@ -90,6 +91,7 @@ const pageRow = z.strictObject({
   monitored: z.boolean(),
   files: z.literal(["reported", "none", "unknown"]),
   episodeRef: privateEpisodeRef.optional(),
+  nativeId: z.int().positive().max(2_147_483_647).optional(),
   releaseDates: privateMovieReleaseDates.optional(),
   reportedResolution: z.literal([480, 576, 720, 1080, 2160]).optional(),
 });
@@ -265,6 +267,12 @@ export function projectPrivateCataloguePage(
         files === "reported" &&
         row.reportedResolution !== undefined
           ? { reportedResolution: row.reportedResolution }
+          : {}),
+        ...(input.includeNativeIds &&
+        Number.isSafeInteger(id) &&
+        id > 0 &&
+        id <= 2_147_483_647
+          ? { nativeId: id }
           : {}),
         ...(episodeRef === undefined ? {} : { episodeRef }),
         ...(releaseDates === undefined ? {} : { releaseDates }),

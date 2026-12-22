@@ -296,3 +296,19 @@ Le MCP local doit lire les deux catalogues natifs sans dépasser les sources
 autorisées. Un binaire manquant ou invalide fait échouer le scénario : aucun
 remplacement silencieux par des réponses simulées. Ce banc ne valide ni
 Docker Desktop, ni un client MCP distant, ni un téléchargement de média.
+
+### Media-scoped native evidence (read-only)
+
+For the pinned native Sonarr/Radarr controllers, GET `/api/v3/series/{id}`
+or `/api/v3/movie/{id}` verifies the explicitly selected native identity.
+The paged queue and history use the native `seriesIds`/ `movieIds` filters,
+not a string match against the release title. Every record must match
+the selected native identity before a page can be returned. Read budgets,
+approval and binding revalidation still apply; a failed page is not empty.
+Current file declarations, queue entries and history events remain
+independent observations for the same media, not a transfer correlation.
+
+References: [Sonarr queue](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Queue/QueueController.cs),
+[Sonarr history](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryController.cs),
+[Radarr queue](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Queue/QueueController.cs),
+[Radarr history](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/History/HistoryController.cs).

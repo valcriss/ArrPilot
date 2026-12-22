@@ -1118,3 +1118,29 @@ networks.
 **Producer preflight:** Run the same command with `--check-export` instead
 of `--export-to` to validate the native Linux engine, checkout and fresh
 destination before building. It does not create images or export files.
+
+### Suivi d’un média natif
+
+Dans le catalogue privé, **Choisir ce média** préremplit la fiche
+sans lancer de lecture. Tu peux aussi ouvrir **Suivi d’un média** et saisir l’identifiant natif du film Radarr ou de la série Sonarr
+(visible dans le catalogue de cette source), puis demande explicitement
+la lecture. Les pages de la file et de l’historique sont indépendantes.
+Le MCP expose aussi `read_local_arr_media_download_evidence` avec
+`source`, `kind` (`radarr`/`sonarr`), `nativeId`, `queuePage` et
+`historyPage` (1 par défaut, au maximum 100). Demande
+`includeNativeIds: true` dans `read_local_arr_catalogue_page` pour identifier
+le média. Ne confonds pas cet identifiant natif avec un TMDB ou TVDB.
+
+La fiche présente l'état du fichier **déclaré** par Arr et les observations
+natives filtrées avant pagination. Si une lecture échoue, elle est distincte
+d'une page vide. Les identifiants sont vérifiés dans la même source ;
+une ligne hors périmètre invalide la page. Pour une série, le nombre de
+fichiers d'épisodes est déclaré par Sonarr et ne signifie pas que tous les
+épisodes sont disponibles. Aucune corrélation de transfert/commande ni
+inspection du disque, et aucune écriture ou commande de téléchargement.
+
+English: open **Media download evidence**, select the source-local native
+movie/series ID, and explicitly read. The MCP tool reports the declared file
+state and independently paged queue/history observations for the same
+source media only. It never asserts the same transfer, command, or disk
+availability; unavailable pages are separate from empty pages.

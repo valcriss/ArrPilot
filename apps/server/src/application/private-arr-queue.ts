@@ -55,6 +55,8 @@ const nativePage = z.object({
 });
 const nativeRow = z.object({
   id,
+  movieId: id.optional().catch(undefined),
+  seriesId: id.optional().catch(undefined),
   title: z.string().min(1).max(300).optional().catch(undefined),
   status: z.string().max(40).optional().catch(undefined),
   trackedDownloadState: z.string().max(40).optional().catch(undefined),
@@ -83,6 +85,7 @@ export function projectPrivateQueue(
   page: number,
   raw: unknown,
   now = new Date(),
+  nativeId?: number,
 ): Output {
   const result = nativePage.safeParse(raw);
   if (
@@ -105,7 +108,13 @@ export function projectPrivateQueue(
   const rows: z.infer<typeof queueRow>[] = [];
   for (const record of records) {
     const row = nativeRow.safeParse(record);
-    if (!row.success || seen.has(row.data.id)) return unavailable;
+    if (
+      !row.success ||
+      seen.has(row.data.id) ||
+      (nativeId !== undefined &&
+        (kind === "Radarr" ? row.data.movieId : row.data.seriesId) !== nativeId)
+    )
+      return unavailable;
     const {
       id: queueId,
       title,

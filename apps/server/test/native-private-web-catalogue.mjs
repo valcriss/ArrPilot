@@ -339,6 +339,42 @@ export async function rehearseNativeWebCatalogue(
       ).toBeVisible();
       await expect(history.getByRole("listitem")).toHaveCount(0);
     }
+    for (const [sourceRow, sourceFixture] of [
+      [seriesRow, sonarr],
+      [row, radarr],
+    ]) {
+      const evidence = sourceRow
+        .locator("details")
+        .filter({ has: page.getByText("Suivi d’un média", { exact: true }) });
+      if (sourceFixture.kind === "Radarr") {
+        await rows
+          .first()
+          .getByRole("button", { name: "Choisir ce média" })
+          .click();
+      } else {
+        await evidence.getByText("Suivi d’un média", { exact: true }).click();
+        await evidence
+          .getByRole("spinbutton")
+          .fill(String(sourceFixture.evidenceId));
+      }
+      await expect(evidence.getByRole("spinbutton")).toHaveValue(
+        String(sourceFixture.evidenceId),
+      );
+      await evidence.getByRole("button", { name: "Lire le suivi" }).click();
+      await expect(evidence.getByRole("status")).toHaveText(
+        "Observations disponibles.",
+      );
+      await expect(
+        evidence.getByText("Fichier signalé par Arr", { exact: false }),
+      ).toBeVisible();
+      await expect(
+        evidence.getByText("Aucune entrée signalée.", { exact: false }),
+      ).toHaveCount(2);
+      await evidence.getByRole("spinbutton").fill("");
+      await expect(
+        evidence.getByText("Fichier signalé par Arr", { exact: false }),
+      ).toHaveCount(0);
+    }
     const rendered = await page.content();
     assert.ok(!rendered.includes(radarr.key) && !rendered.includes(sonarr.key));
 

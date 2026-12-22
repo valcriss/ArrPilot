@@ -1,0 +1,111 @@
+import { z } from "zod";
+import { privateQueueInput, privateQueueOutput } from "./private-arr-queue.js";
+import {
+  privateHistoryInput,
+  privateHistoryOutput,
+} from "./private-arr-history.js";
+
+export const privateMediaNativeId = z.int().positive().max(2_147_483_647);
+const mediaKind = z.enum(["sonarr", "radarr"]);
+export const privateMediaEvidenceInput = z.strictObject({
+  source: privateQueueInput.shape.source,
+  kind: mediaKind,
+  nativeId: privateMediaNativeId,
+  queuePage: privateQueueInput.shape.page,
+  historyPage: privateHistoryInput.shape.page,
+});
+
+const media = z.strictObject({
+  kind: mediaKind,
+  nativeId: privateMediaNativeId,
+  title: z.string().min(1).max(300),
+  fileState: z.enum(["reported", "none", "unknown"]),
+  episodeFileCount: z.int().min(0).max(2_147_483_647).nullable(),
+  observedAt: z.iso.datetime(),
+});
+export type PrivateMediaEvidence = z.infer<typeof media>;
+
+export const privateMediaEvidenceOutput = z
+  .strictObject({
+    state: z.enum(["observed", "partial"]),
+    source: privateQueueInput.shape.source,
+    media,
+    queue: privateQueueOutput,
+    history: privateHistoryOutput,
+    identity: z.literal("same-source-media-only"),
+    transferCorrelation: z.literal("not-established"),
+    diskEvidence: z.literal("not-checked"),
+  })
+  .refine(
+    ({ state, media, queue, history }) =>
+      state ===
+        (queue.state === "observed" && history.state === "observed"
+          ? "observed"
+          : "partial") &&
+      (queue.state !== "observed" || queue.kind === media.kind) &&
+      (history.state !== "observed" ||
+        (history.kind === media.kind &&
+          history.rows.every(({ media: row }) =>
+            media.kind === "radarr"
+              ? row.kind === "movie" && row.movieId === media.nativeId
+              : row.kind === "episode" && row.seriesId === media.nativeId,
+          ))),
+  );
+
+const nativeMedia = z.object({
+  id: privateMediaNativeId,
+  title: z.string().min(1).max(300),
+  hasFile: z.boolean().optional().catch(undefined),
+  statistics: z
+    .object({ episodeFileCount: z.int().min(0).max(2_147_483_647) })
+    .optional()
+    .catch(undefined),
+});
+
+/** A source's current declaration, not a physical file check. */
+export function projectPrivateMediaEvidence(
+  kind: "Sonarr" | "Radarr",
+  nativeId: number,
+  raw: unknown,
+  now = new Date(),
+): PrivateMediaEvidence | null {
+  const result = nativeMedia.safeParse(raw);
+  if (!result.success || result.data.id !== nativeId) return null;
+  const { title, hasFile, statistics } = result.data;
+  const episodeFileCount =
+    kind === "Sonarr" ? (statistics?.episodeFileCount ?? null) : null;
+  return {
+    kind: kind === "Sonarr" ? "sonarr" : "radarr",
+    nativeId,
+    title,
+    fileState:
+      kind === "Radarr"
+        ? hasFile === true
+          ? "reported"
+          : hasFile === false
+            ? "none"
+            : "unknown"
+        : episodeFileCount === null
+          ? "unknown"
+          : episodeFileCount > 0
+            ? "reported"
+            : "none",
+    episodeFileCount,
+    observedAt: now.toISOString(),
+  };
+}
+
+export function matchesPrivateMediaEvidence(
+  value: z.infer<typeof privateMediaEvidenceOutput>,
+  input: z.infer<typeof privateMediaEvidenceInput>,
+) {
+  return (
+    value.source === input.source &&
+    value.media.kind === input.kind &&
+    value.media.nativeId === input.nativeId &&
+    (value.queue.state !== "observed" ||
+      value.queue.page === input.queuePage) &&
+    (value.history.state !== "observed" ||
+      value.history.page === input.historyPage)
+  );
+}

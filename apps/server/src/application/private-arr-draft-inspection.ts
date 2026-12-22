@@ -1,3 +1,7 @@
+import {
+  privateMediaEvidenceInput,
+  privateMediaEvidenceOutput,
+} from "./private-arr-media-evidence.js";
 import { privateHistoryInput } from "./private-arr-history.js";
 import {
   privateQueueInput,
@@ -46,6 +50,7 @@ import {
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateQueueReader,
   createVerifiedPrivateHistoryReader,
+  createVerifiedPrivateMediaEvidenceReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
@@ -706,6 +711,62 @@ export function createPrivateArrDraftInspection(
       : result;
   }
 
+  async function inspectMediaEvidence(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateMediaEvidenceInput.safeParse(request);
+    if (contract !== "private-web" || !query.success) return null;
+    const { source, kind, nativeId, queuePage, historyPage } = query.data;
+    const result = await withDraft(
+      actor,
+      source,
+      permission,
+      async (read, input, permit) => {
+        if ((input.kind === "Sonarr" ? "sonarr" : "radarr") !== kind)
+          return null;
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const media = await createVerifiedPrivateMediaEvidenceReader(read)(
+          input,
+          permit,
+          nativeId,
+        );
+        if (!media || !(await permit.canContinue())) return null;
+        const [queue, history] = await Promise.all([
+          createVerifiedPrivateQueueReader(read)(
+            input,
+            permit,
+            queuePage,
+            nativeId,
+          ),
+          createVerifiedPrivateHistoryReader(read)(
+            input,
+            permit,
+            historyPage,
+            nativeId,
+          ),
+        ]);
+        const projected = privateMediaEvidenceOutput.safeParse({
+          state:
+            queue.state === "observed" && history.state === "observed"
+              ? "observed"
+              : "partial",
+          source,
+          media,
+          queue,
+          history,
+          identity: "same-source-media-only",
+          transferCorrelation: "not-established",
+          diskEvidence: "not-checked",
+        });
+        return projected.success ? projected.data : null;
+      },
+    );
+    return result.state === "available" ? result.value : null;
+  }
+
   async function inspectHistory(
     actor: string,
     request: unknown,
@@ -852,6 +913,7 @@ export function createPrivateArrDraftInspection(
             includeFileCounts: true,
             includeReleaseDates: true,
             includeReportedResolution: true,
+            includeNativeIds: true,
             includeReleaseCoverage: true,
           },
         );
@@ -866,6 +928,7 @@ export function createPrivateArrDraftInspection(
     inspectRadarrPage,
     inspectQueue,
     inspectHistory,
+    inspectMediaEvidence,
     inspectQueuePair,
     checkApproval,
     reviewObservations,

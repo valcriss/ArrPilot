@@ -153,17 +153,29 @@ def rehearsal(native_root):
                 path = "/api/v3/series"
                 with stage("sonarr-discover-series"):
                     body = source.bounded_response(path, timeout=10)[1]
-                    ids = {row["id"] for row in json.loads(body)}
+                    series_rows = json.loads(body)
+                    ids = {row["id"] for row in series_rows}
+                    evidence_id = next(row["id"] for row in series_rows if row["title"] == "Le Phare en carton")
                     if len(ids) != 100 or any(type(value) is not int or value < 1 for value in ids):
                         raise ValueError("Invalid native series identities")
                 paths = {"/api/v3/system/status", path, *(f"/api/v3/episode?seriesId={value}" for value in ids)}
             else:
                 paths = {"/api/v3/movie", "/api/v3/system/status"}
+                # This database is the disposable fixture, not user media.
+                with contextlib.closing(FIXTURE.sqlite3.connect((data / "radarr.db").as_uri() + "?mode=ro", uri=True)) as db:
+                    evidence_id = db.execute("SELECT Movies.Id FROM Movies JOIN MovieMetadata ON MovieMetadata.Id = Movies.MovieMetadataId WHERE TmdbId = 2000002002").fetchone()[0]
+            if type(evidence_id) is not int or evidence_id < 1:
+                raise ValueError("Invalid native media identity")
+            media_filter = ("seriesIds=" if kind == "sonarr" else "movieIds=") + str(evidence_id)
+            media_path = ("/api/v3/series/" if kind == "sonarr" else "/api/v3/movie/") + str(evidence_id)
+            history_path = "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" + ("includeSeries=true&includeEpisode=true" if kind == "sonarr" else "includeMovie=true")
+            paths.update({media_path, "/api/v3/queue?page=1&pageSize=25&" + media_filter, history_path + "&" + media_filter})
             paths.add("/api/v3/queue?page=1&pageSize=25")
             paths.add("/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
                       ("includeSeries=true&includeEpisode=true" if kind == "sonarr" else "includeMovie=true"))
             with stage(kind + "-tls-relay"):
                 fixture, ca = relay(stack, root, kind, source, paths, counts, web_pause)
+            fixture["evidenceId"] = evidence_id
             fixtures.append(fixture)
             authority.append(ca)
 
@@ -183,30 +195,42 @@ def rehearsal(native_root):
         with stage("verified-full"):
             run("full")
         episode_counts = [value for path, value in counts.items() if path.startswith("/api/v3/episode?")]
-        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 5 or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 1:
+        if episode_counts != [1] * 100 or counts.get("/api/v3/series") != 1 or counts.get("/api/v3/movie") != 5 or counts.get("/api/v3/system/status") != 6 or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 2:
             raise ValueError("Unexpected verified native request counts")
         web_radarr_reads = web_sonarr_reads = web_radarr_paused = web_queue_reads = web_history_reads = 0
         if os.environ.get("ARRPILOT_NATIVE_WEB_REHEARSAL") == "1":
             with stage("verified-web"):
                 run("web")
-            web_radarr_reads, web_sonarr_reads, web_radarr_paused, web_queue_reads, web_history_reads = 5, 1, 2, 5, 2
+            web_radarr_reads, web_sonarr_reads, web_radarr_paused, web_queue_reads, web_history_reads = 5, 1, 2, 5, 4
             if web_pause.exists() or counts.get("web-radarr-paused") != web_radarr_paused:
                 raise ValueError("Unexpected disposable Radarr outage count")
             if (counts.get("/api/v3/movie") != 5 + web_radarr_reads
                     or counts.get("/api/v3/series") != 1 + web_sonarr_reads
-                    or counts.get("/api/v3/system/status") != 5 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads
+                    or counts.get("/api/v3/system/status") != 6 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads
                     or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 + web_queue_reads
-                    or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 1 + web_history_reads):
+                    or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 2 + web_history_reads):
                 raise ValueError("Unexpected verified native Web request counts")
+        for fixture in fixtures:
+            kind = fixture["kind"].lower()
+            native_id = fixture["evidenceId"]
+            is_radarr = kind == "radarr"
+            expected = int(is_radarr) + int(os.environ.get("ARRPILOT_NATIVE_WEB_REHEARSAL") == "1")
+            media_path = ("/api/v3/movie/" if is_radarr else "/api/v3/series/") + str(native_id)
+            suffix = ("movieIds=" if is_radarr else "seriesIds=") + str(native_id)
+            history_path = "/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" + ("includeMovie=true" if is_radarr else "includeSeries=true&includeEpisode=true") + "&" + suffix
+            if (counts.get(media_path, 0) != expected
+                    or counts.get("/api/v3/queue?page=1&pageSize=25&" + suffix, 0) != expected
+                    or counts.get(history_path, 0) != expected):
+                raise ValueError("Unexpected scoped native media read count")
         with stage("radarr-stop"):
             sources["radarr"].stop()
         with stage("verified-partial"):
             run("radarr-offline")
         if (counts.get("/api/v3/series") != 2 + web_sonarr_reads
                 or counts.get("/api/v3/movie") != 6 + web_radarr_reads
-                or counts.get("/api/v3/system/status") != 5 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads
+                or counts.get("/api/v3/system/status") != 6 + web_radarr_reads + web_sonarr_reads + web_radarr_paused + web_queue_reads + web_history_reads
                     or counts.get("/api/v3/queue?page=1&pageSize=25") != 2 + web_queue_reads
-                    or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 1 + web_history_reads):
+                    or sum(v for k,v in counts.items() if k.startswith("/api/v3/history?")) != 2 + web_history_reads):
             raise ValueError("Unexpected partial native request counts")
 
 

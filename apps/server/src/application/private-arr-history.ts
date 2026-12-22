@@ -116,6 +116,7 @@ export function projectPrivateHistory(
   page: number,
   raw: unknown,
   now = new Date(),
+  nativeId?: number,
 ): z.infer<typeof privateHistoryOutput> {
   const inspected = nativePage.safeParse(raw);
   if (
@@ -138,7 +139,13 @@ export function projectPrivateHistory(
   const rows: z.infer<typeof historyRow>[] = [];
   for (const rawRow of records) {
     const row = nativeRow.safeParse(rawRow);
-    if (!row.success || ids.has(row.data.id)) return unavailable;
+    if (
+      !row.success ||
+      ids.has(row.data.id) ||
+      (nativeId !== undefined &&
+        (kind === "Radarr" ? row.data.movieId : row.data.seriesId) !== nativeId)
+    )
+      return unavailable;
     ids.add(row.data.id);
     const {
       id: eventId,

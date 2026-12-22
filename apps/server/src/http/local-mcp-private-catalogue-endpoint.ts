@@ -1,4 +1,9 @@
 import {
+  privateMediaEvidenceInput,
+  privateMediaEvidenceOutput,
+  matchesPrivateMediaEvidence,
+} from "../application/private-arr-media-evidence.js";
+import {
   privateHistoryInput,
   privateHistoryOutput,
 } from "../application/private-arr-history.js";
@@ -57,6 +62,7 @@ type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
 type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadHistory = PrivateCatalogue["readHistory"];
+type ReadMediaEvidence = PrivateCatalogue["readMediaEvidence"];
 type ReadQueue = PrivateCatalogue["readQueue"];
 type ReadDestination = PrivateCatalogue["readDestination"];
 
@@ -69,7 +75,7 @@ export function registerLocalPrivateCataloguePageTool(
     "read_local_arr_catalogue_page",
     {
       description:
-        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot. Set extendedRadarr=true only for an approved Radarr source in the local administrator trial to page a bounded library of up to 10,000 films; it does not increase the 20-title response size. With extendedRadarr, filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on source-reported files. A resolution filter returns the matching declared resolution when known; otherwise use includeResolution=true to request the reported resolution on all rows. Missing resolution remains unknown, and a title without a reported file cannot match a resolution filter. No disk inspection. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
+        "Read a fresh page of up to 20 titles from one explicitly approved source. Filter title by text or exact tvdb:123 (Sonarr) or tmdb:123 (Radarr) identity. Optional year, monitoring (monitored/unmonitored), and fileState (reported/none/unknown) narrow the same approved source before paging. Pages do not pin a snapshot. Set extendedRadarr=true only for an approved Radarr source in the local administrator trial to page a bounded library of up to 10,000 films; it does not increase the 20-title response size. With extendedRadarr, filter resolution by 480, 576, 720, 1080, 2160 or unknown, only on source-reported files. A resolution filter returns the matching declared resolution when known; otherwise use includeResolution=true to request the reported resolution on all rows. Missing resolution remains unknown, and a title without a reported file cannot match a resolution filter. No disk inspection. Set includeNativeIds=true for source-local media IDs usable by the media download evidence tool, never cross-source IDs. Set includeFileCounts for counts across all matching rows from that single approved read, not just the requested page. File states come from the source, not a disk check. Set includeReleaseDates to return known Radarr cinema, digital and physical calendar days separately, not proof of file or availability. Set releaseWindow (inclusive ISO from/to, optional kind) to list Radarr titles by earliest matching date and return only matching dates. With a Radarr releaseWindow, set includeReleaseCoverage to count films with no applicable date separately from those outside the period. No activation or writes.",
       inputSchema: privateSingleCataloguePageInput,
       outputSchema: privateSingleCataloguePageOutput,
       annotations: {
@@ -169,6 +175,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readDestination?: ReadDestination;
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
+  readMediaEvidence?: ReadMediaEvidence;
   readQueuePair?: ReadQueuePair;
 }) {
   const transport = createMcpHandler(
@@ -512,6 +519,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               return {
                 isError: true,
                 content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readMediaEvidence = options.readMediaEvidence;
+      if (readMediaEvidence)
+        server.registerTool(
+          "read_local_arr_media_download_evidence",
+          {
+            description:
+              "Read a current declared film or series file state and independent, native filtered queue and history pages for one exact local media ID on one explicitly approved source. Use source-native IDs, not TMDB/TVDB. Partial results distinguish unavailable pages from empty pages. The link is only the same media on the same source, not a correlation of transfers or commands; no disk check, client access or writes.",
+            inputSchema: privateMediaEvidenceInput,
+            outputSchema: privateMediaEvidenceOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadMediaEvidence>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readMediaEvidence(authInfo, input, signal);
+            } catch {
+              /* no upstream errors */
+            }
+            const output = privateMediaEvidenceOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesPrivateMediaEvidence(output.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Media not visible." }],
               };
             return {
               content: [{ type: "text", text: JSON.stringify(output.data) }],
