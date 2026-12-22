@@ -608,7 +608,21 @@ test("the private setup saves disabled drafts after two factors and never reveal
       const input = route.request().postDataJSON();
       expect(input.page).toBe(1);
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
-      if (queueReads > 1) return route.fulfill({ status: 404 });
+      if (queueReads > 2) return route.fulfill({ status: 404 });
+      if (queueReads === 2) {
+        return route.fulfill({
+          json: {
+            state: "observed",
+            kind: "radarr",
+            page: 1,
+            totalRecords: 0,
+            nextPage: null,
+            beyondPageLimit: false,
+            observedAt: "2026-01-01T00:01:00.000Z",
+            rows: [],
+          },
+        });
+      }
       return route.fulfill({
         json: {
           state: "observed",
@@ -648,6 +662,16 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       queuePanel.getByText("Restant : 50 octets", { exact: false }),
     ).toBeVisible();
+    await queuePanel.getByRole("button", { name: "Lire la file" }).click();
+    const queueStatus = queuePanel.getByRole("status");
+    await expect(queueStatus).toHaveText(
+      /^Aucun transfert signalé\. · .+ UTC$/,
+    );
+    await expect(queueStatus.locator("time")).toHaveAttribute(
+      "datetime",
+      "2026-01-01T00:01:00.000Z",
+    );
+    await expect(queuePanel.getByRole("listitem")).toHaveCount(0);
     await queuePanel.getByRole("button", { name: "Lire la file" }).click();
     await expect(
       queuePanel.getByText("File indisponible.", { exact: true }),

@@ -295,9 +295,14 @@ export async function rehearseNativeWebCatalogue(
       });
       await queue.getByText("File de téléchargement", { exact: true }).click();
       await queue.getByRole("button", { name: "Lire la file" }).click();
-      await expect(
-        queue.getByText("Aucun transfert signalé.", { exact: true }),
-      ).toBeVisible();
+      const queueStatus = queue.getByRole("status");
+      await expect(queueStatus).toHaveText(
+        /^Aucun transfert signalé\. · .+ UTC$/,
+      );
+      await expect(queueStatus.locator("time")).toHaveAttribute(
+        "datetime",
+        /^\d{4}-\d{2}-\d{2}T.+Z$/,
+      );
       await expect(queue.getByRole("listitem")).toHaveCount(0);
     }
     const rendered = await page.content();
