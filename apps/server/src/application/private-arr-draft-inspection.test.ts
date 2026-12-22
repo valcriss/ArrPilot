@@ -3418,6 +3418,8 @@ test("private interactive release search is explicit and caches only within the 
         temporarilyRejected: false,
         downloadAllowed: true,
         title: "Fixture 1080p",
+        size: 125,
+        customFormatScore: 4,
         ...(kind === "radarr"
           ? { mappedMovieId: 8, tmdbId: 401 }
           : {
@@ -3428,6 +3430,22 @@ test("private interactive release search is explicit and caches only within the 
             }),
       },
     ];
+    f.releases.rows.push({
+      ...(f.releases.rows[0] as object),
+      title: "Fixture 720p",
+      size: 65,
+      customFormatScore: -3,
+      rejected: true,
+      rejections: ["Release is blocklisted"],
+    });
+    expect(
+      await inspect.inspectReleases(
+        "admin",
+        { ...request, compareRanks: [1, 2] },
+        permission,
+      ),
+    ).toEqual({ status: "unavailable" });
+    expect(f.paths).toEqual([]);
     const page = await inspect.inspectReleases("admin", request, permission);
     expect(page).toMatchObject({
       status: "observed",
@@ -3456,6 +3474,24 @@ test("private interactive release search is explicit and caches only within the 
       sessionId: page.sessionId,
       observedAt: page.observedAt,
       filter: "all",
+    });
+    expect(
+      await inspect.inspectReleases(
+        "admin",
+        { ...request, sessionId: page.sessionId, compareRanks: [1, 2] },
+        permission,
+      ),
+    ).toMatchObject({
+      comparison: {
+        status: "observed",
+        first: { title: "Fixture 1080p" },
+        second: {
+          title: "Fixture 720p",
+          decision: "rejected",
+          knownRejections: ["Release is blocklisted"],
+        },
+        difference: { sizeBytes: -60, customFormatScore: -7, resolution: null },
+      },
     });
     expect(f.paths).toHaveLength(3);
     expect(

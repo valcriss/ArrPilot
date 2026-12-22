@@ -20,6 +20,9 @@ export const privateReleaseFilter = z.enum([
   "rejected",
   "pack",
 ]);
+const rankPair = z
+  .tuple([count.min(1), count.min(1)])
+  .refine(([a, b]) => a !== b);
 export const privateReleaseSearchInput = z
   .strictObject({
     source: z
@@ -30,8 +33,13 @@ export const privateReleaseSearchInput = z
     pageSize: z.int().min(1).max(30).default(10),
     filter: privateReleaseFilter.default("compatible"),
     sessionId: z.uuidv4().optional(),
+    compareRanks: rankPair.optional(),
   })
-  .refine((value) => value.sessionId !== undefined || value.page === 1);
+  .refine(
+    (value) =>
+      value.sessionId !== undefined ||
+      (value.page === 1 && value.compareRanks === undefined),
+  );
 export type PrivateReleaseSearchInput = z.infer<
   typeof privateReleaseSearchInput
 >;
@@ -49,16 +57,47 @@ const safeText = (max: number) =>
         }) && !/(?:api[ _-]?key|password|token)\s*[:=]/iu.test(value),
     );
 const resolution = z.literal([480, 576, 720, 1080, 2160]);
+// Exact, static messages from the pinned Arr decision specifications. Dynamic
+// reasons can include paths, names and credentials; only count those.
+const knownRejection = z.enum([
+  "Has same torrent hash as a grabbed and imported release",
+  "Has same release name as a grabbed and imported release",
+  "Release is blocklisted",
+  "Full season release rejected. All episodes haven't aired yet.",
+  "Multi-season releases are not supported",
+  "Sample",
+  "Usenet is not enabled for this series",
+  "Torrent is not enabled for this series",
+  "Usenet is not enabled for this movie",
+  "Torrent is not enabled for this movie",
+  "Existing file and the Quality profile does not allow upgrades",
+  "Raw Bluray/DVD release",
+  "Raw DVD release",
+  "Raw Bluray release",
+]);
 const metadata = z.object({
   title: safeText(300).nullable().catch(null),
   indexer: safeText(120).nullable().catch(null),
   protocol: z.enum(["torrent", "usenet"]).nullable().catch(null),
   age: z.int().nonnegative().max(2_147_483_647).nullable().catch(null),
+  publishDate: z.iso.datetime({ offset: true }).nullable().catch(null),
+  releaseGroup: safeText(120).nullable().catch(null),
+  languages: z
+    .array(
+      z.object({
+        id: z.int().nonnegative().max(2_147_483_647),
+        name: safeText(80),
+      }),
+    )
+    .max(32)
+    .nullable()
+    .catch(null),
   quality: z
     .object({
       quality: z.object({
         name: safeText(120).nullable().catch(null),
         resolution: resolution.nullable().catch(null),
+        source: safeText(80).nullable().catch(null),
       }),
     })
     .nullable()
@@ -70,19 +109,118 @@ const metadata = z.object({
     .catch(null),
   mappedEpisodeNumbers: z.array(id).max(120).nullable().catch(null),
   fullSeason: z.boolean().nullable().catch(null),
+  rejections: z.array(z.unknown()).max(32).nullable().catch(null),
 });
-const row = isolatedReleaseRow.extend({
-  title: safeText(300).nullable(),
-  indexer: safeText(120).nullable(),
-  protocol: z.enum(["torrent", "usenet"]).nullable(),
-  ageDays: z.int().nonnegative().max(2_147_483_647).nullable(),
-  qualityName: safeText(120).nullable(),
-  reportedResolution: resolution.nullable(),
-  customFormatNames: z.array(safeText(120)).max(32).nullable(),
-  mappedEpisodeNumbers: z.array(id).max(120).nullable(),
-  fullSeason: z.boolean().nullable(),
-});
+const row = isolatedReleaseRow
+  .extend({
+    title: safeText(300).nullable(),
+    indexer: safeText(120).nullable(),
+    protocol: z.enum(["torrent", "usenet"]).nullable(),
+    ageDays: z.int().nonnegative().max(2_147_483_647).nullable(),
+    qualityName: safeText(120).nullable(),
+    qualitySource: safeText(80).nullable().optional(),
+    publishedAt: z.iso.datetime().nullable().optional(),
+    releaseGroup: safeText(120).nullable().optional(),
+    languageNames: z.array(safeText(80)).max(32).nullable().optional(),
+    knownRejections: z.array(knownRejection).max(32).nullable().optional(),
+    reportedResolution: resolution.nullable(),
+    customFormatNames: z.array(safeText(120)).max(32).nullable(),
+    mappedEpisodeNumbers: z.array(id).max(120).nullable(),
+    fullSeason: z.boolean().nullable(),
+  })
+  .refine(
+    (value) =>
+      value.knownRejections == null ||
+      (value.rejectionCount !== null &&
+        value.knownRejections.length <= value.rejectionCount),
+  );
 type Row = z.infer<typeof row>;
+const signed = z.int().nullable();
+const comparison = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable"), ranks: rankPair }),
+  z.strictObject({
+    status: z.literal("observed"),
+    ranks: rankPair,
+    first: row,
+    second: row,
+    difference: z.strictObject({
+      sizeBytes: signed,
+      customFormatScore: signed,
+      resolution: signed,
+    }),
+  }),
+]);
+type Comparison = z.infer<typeof comparison>;
+function difference(first: Row, second: Row) {
+  function delta(a: number | null, b: number | null) {
+    return a === null || b === null || !Number.isSafeInteger(b - a)
+      ? null
+      : b - a;
+  }
+  return {
+    sizeBytes: delta(first.sizeBytes, second.sizeBytes),
+    customFormatScore: delta(first.customFormatScore, second.customFormatScore),
+    resolution: delta(first.reportedResolution, second.reportedResolution),
+  };
+}
+function compare(rows: Row[], ranks: z.infer<typeof rankPair>): Comparison {
+  const first = rows.find((r) => r.rank === ranks[0]),
+    second = rows.find((r) => r.rank === ranks[1]);
+  return first && second
+    ? {
+        status: "observed",
+        ranks,
+        first,
+        second,
+        difference: difference(first, second),
+      }
+    : { status: "unavailable", ranks };
+}
+function rowMatchesTarget(r: Row, target: IsolatedReleaseTarget) {
+  return target.kind === "film"
+    ? r.scope === "film" &&
+        r.mappedEpisodeNumbers === null &&
+        r.fullSeason === null
+    : r.scope !== "film" &&
+        r.mappedEpisodeNumbers?.includes(target.episodeNumber) === true &&
+        new Set(r.mappedEpisodeNumbers).size ===
+          r.mappedEpisodeNumbers.length &&
+        r.fullSeason !== null &&
+        r.scope ===
+          (r.fullSeason || r.mappedEpisodeNumbers.length > 1
+            ? "pack"
+            : "episode");
+}
+function coherentComparison(
+  value: Comparison | undefined,
+  target: IsolatedReleaseTarget,
+  processed: number,
+  visible: Row[],
+) {
+  if (value === undefined || value.status === "unavailable") return true;
+  if (
+    value.first.rank !== value.ranks[0] ||
+    value.second.rank !== value.ranks[1] ||
+    value.first.rank > processed ||
+    value.second.rank > processed ||
+    !rowMatchesTarget(value.first, target) ||
+    !rowMatchesTarget(value.second, target)
+  )
+    return false;
+  const expected = difference(value.first, value.second);
+  return (
+    Object.keys(expected).every(
+      (key) =>
+        expected[key as keyof typeof expected] ===
+        value.difference[key as keyof typeof expected],
+    ) &&
+    [value.first, value.second].every((r) => {
+      const shown = visible.find((v) => v.rank === r.rank);
+      return shown === undefined || JSON.stringify(shown) === JSON.stringify(r);
+    })
+  );
+}
+
 export const privateReleaseObservation = z.strictObject({
   status: z.enum(["empty", "observed", "partial"]),
   rows: z.array(row).max(120),
@@ -130,6 +268,7 @@ export const privateReleasePageOutput = z
       truncated: z.boolean(),
       nativeRows: z.int().min(0).max(1_048_576),
       rows: z.array(row).max(30),
+      comparison: comparison.optional(),
     }),
   ])
   .refine((value) => {
@@ -180,20 +319,9 @@ export const privateReleasePageOutput = z
           accepts(r, filter) &&
           r.rank <= processed &&
           (i === 0 || rows[i - 1]!.rank < r.rank) &&
-          (target.kind === "film"
-            ? r.scope === "film" &&
-              r.mappedEpisodeNumbers === null &&
-              r.fullSeason === null
-            : r.scope !== "film" &&
-              r.mappedEpisodeNumbers?.includes(target.episodeNumber) === true &&
-              new Set(r.mappedEpisodeNumbers).size ===
-                r.mappedEpisodeNumbers.length &&
-              r.fullSeason !== null &&
-              r.scope ===
-                (r.fullSeason || r.mappedEpisodeNumbers.length > 1
-                  ? "pack"
-                  : "episode")),
-      )
+          rowMatchesTarget(r, target),
+      ) &&
+      coherentComparison(value.comparison, target, processed, rows)
     );
   });
 export type PrivateReleasePageOutput = z.infer<typeof privateReleasePageOutput>;
@@ -305,6 +433,25 @@ export function projectPrivateReleaseObservation(
       protocol: m.protocol,
       ageDays: m.age,
       qualityName: m.quality?.quality.name ?? null,
+      qualitySource: m.quality?.quality.source ?? null,
+      publishedAt:
+        m.publishDate &&
+        Number.isFinite(Date.parse(m.publishDate)) &&
+        new Date(m.publishDate).getUTCFullYear() >= 1970
+          ? new Date(m.publishDate).toISOString()
+          : null,
+      releaseGroup: m.releaseGroup,
+      knownRejections:
+        m.rejections === null
+          ? null
+          : m.rejections.flatMap((reason) => {
+              const parsed = knownRejection.safeParse(reason);
+              return parsed.success ? [parsed.data] : [];
+            }),
+      languageNames:
+        m.languages === null
+          ? null
+          : [...new Set(m.languages.map((lang) => lang.name))],
       reportedResolution: m.quality?.quality.resolution ?? null,
       customFormatNames: m.customFormats?.map((f) => f.name) ?? null,
       mappedEpisodeNumbers:
@@ -353,6 +500,10 @@ export function matchesPrivateReleasePage(
       value.page === input.page &&
       value.pageSize === input.pageSize &&
       value.filter === input.filter &&
+      (input.compareRanks === undefined
+        ? value.comparison === undefined
+        : value.comparison?.ranks[0] === input.compareRanks[0] &&
+          value.comparison.ranks[1] === input.compareRanks[1]) &&
       (input.sessionId === undefined || value.sessionId === input.sessionId))
   );
 }
@@ -428,6 +579,9 @@ export function createPrivateReleasePages(
       truncated,
       nativeRows,
       rows: filtered.slice(start, start + input.pageSize),
+      ...(input.compareRanks === undefined
+        ? {}
+        : { comparison: compare(rows, input.compareRanks) }),
     };
   }
   return {

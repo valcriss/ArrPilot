@@ -33,29 +33,44 @@ function caps(kind, category) {
 </searching><categories><category id="${category}" name="Fixture" /></categories></caps>`;
 }
 
-function feed(item, origin, show) {
-  const size = 125000000;
+function feed(item, origin, show, detailed, date) {
   const url = origin + "/no-download";
-  const date = new Date(Date.now() - 3_600_000).toUTCString();
-  const content = show
-    ? `<item><title>${item.title}</title><guid isPermaLink="false">arrpilot-disposable-release</guid>
-<link>${url}</link><pubDate>${date}</pubDate><description>Fictional test metadata only</description>
+
+  const items = show ? [{ title: item.title, size: 125000000 }] : [];
+  if (show && detailed) {
+    items.push({ title: item.title.replace("1080p", "720p"), size: 65000000 });
+    if (item.query === "tvsearch")
+      items.push({
+        title: item.title.replace("S01E01", "S01"),
+        size: 250000000,
+      });
+  }
+  const content = items
+    .map(
+      ({ title, size }, index) =>
+        `<item><title>${title}</title><guid isPermaLink="false">arrpilot-disposable-release-${index}</guid>
+<link>${url}?candidate=${index}</link><pubDate>${date}</pubDate><description>Fictional test metadata only</description>
 <category>${item.category}</category>
-<enclosure url="${url}" length="${size}" type="application/x-nzb" />
+<enclosure url="${url}?candidate=${index}" length="${size}" type="application/x-nzb" />
 <newznab:attr name="size" value="${size}" />
 <newznab:attr name="category" value="${item.category}" />
-<newznab:attr name="${item.identity}" value="${item.id}" /></item>`
-    : "";
+<newznab:attr name="${item.identity}" value="${item.id}" /></item>`,
+    )
+    .join("");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:newznab="${namespace}"><channel><title>ArrPilot fixture</title>
 <link>${origin}</link><description>Fictional test metadata only</description>
-<newznab:response offset="0" total="${show ? 1 : 0}" />${content}</channel></rss>`;
+<newznab:response offset="0" total="${items.length}" />${content}</channel></rss>`;
 }
 
 /** Fixture only. No links have content and no user configuration is accepted. */
-export async function startNativeReleaseFeedFixture(kind) {
+export async function startNativeReleaseFeedFixture(
+  kind,
+  { detailed = false } = {},
+) {
   assert.ok(kind === "sonarr" || kind === "radarr");
   const item = cases[kind];
+  const date = new Date(Date.now() - 3_600_000).toUTCString();
   let origin;
   let mode = "observed";
   const stats = { caps: 0, searches: 0, refused: 0, outages: 0, downloads: 0 };
@@ -98,7 +113,7 @@ export async function startNativeReleaseFeedFixture(kind) {
           .end();
         return;
       }
-      xml = feed(item, origin, mode !== "empty");
+      xml = feed(item, origin, mode !== "empty", detailed, date);
     } else {
       stats.refused++;
       response.writeHead(404).end();

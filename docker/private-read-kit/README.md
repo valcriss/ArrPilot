@@ -1268,3 +1268,19 @@ packs et les lignes rejetées/non confirmées. Pagination et filtres réutilisen
 une observation limitée et expurgée (15 min maximum, selon la durée plus courte
 des droits Web/OAuth). Un résultat vide ne confirme pas la santé des indexeurs.
 La session ne permet pas de sélectionner une release pour téléchargement.
+
+**Compare / Comparer :** select two distinct native ranks in the same
+non-expired observation, or pass `compareRanks: [first, second]` with the
+session ID to the private MCP tool. Native decisions and original rank remain
+unchanged; signed size, format-score and resolution differences are purely
+informational. Arr-reported language/group/date/source metadata are not file
+inspection. Only exact allowlisted static rejection messages are displayed
+(with translated Web labels); other reasons are counted without exposing
+untrusted text.
+
+Choisir deux rangs natifs distincts de la même observation via le panneau
+ou `compareRanks: [premier, second]` avec l'identifiant de session MCP.
+Les écarts signés (second moins premier) ne modifient ni l'ordre ni les
+décisions d'Arr. Langues, groupe, date et source signalés ne constituent pas
+une inspection du fichier. Les motifs de rejet statiques autorisés sont
+traduits avec l'original, les autres seulement comptés.

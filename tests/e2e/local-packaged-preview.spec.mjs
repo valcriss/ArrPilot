@@ -4335,11 +4335,11 @@ test("private interactive release search is explicit and pages reuse the scoped 
           protocol: "torrent",
           ageDays: 2,
           qualityName: "HDTV",
-          reportedResolution: 1080,
+          reportedResolution: rank === 1 ? 1080 : 720,
           customFormatNames: ["Example"],
           qualityId: 5,
-          sizeBytes: 1024,
-          customFormatScore: 4,
+          sizeBytes: rank === 1 ? 1024 : 512,
+          customFormatScore: rank === 1 ? 4 : -3,
           rejectionCount: decision === "approved" ? 0 : 1,
           mappedEpisodeNumbers: null,
           fullSeason: null,
@@ -4357,7 +4357,7 @@ test("private interactive release search is explicit and pages reuse the scoped 
             source: input.source,
             target: {
               kind: "film",
-              movieId: cached === 2 ? 9 : 8,
+              movieId: cached === 3 ? 9 : 8,
               tmdbId: 401,
             },
             sessionId,
@@ -4376,6 +4376,21 @@ test("private interactive release search is explicit and pages reuse the scoped 
             truncated: false,
             nativeRows: 2,
             rows: visible,
+            ...(input.compareRanks
+              ? {
+                  comparison: {
+                    status: "observed",
+                    ranks: input.compareRanks,
+                    first: row(1, "approved", "Compatible fixture"),
+                    second: row(2, "rejected", "Rejected fixture"),
+                    difference: {
+                      sizeBytes: -512,
+                      customFormatScore: -7,
+                      resolution: -360,
+                    },
+                  },
+                }
+              : {}),
           },
         });
       },
@@ -4408,13 +4423,29 @@ test("private interactive release search is explicit and pages reuse the scoped 
       panel.getByText("Rejected fixture", { exact: false }),
     ).toBeVisible();
     expect(cached).toBe(1);
+    const compare = panel.getByRole("button", { name: "Comparer les rangs" });
+    await expect(compare).toBeDisabled();
+    await panel.getByLabel("Premier rang natif").fill("1");
+    await panel.getByLabel("Second rang natif").fill("2");
+    await compare.click();
+    await expect(
+      panel.getByText(
+        "Second moins premier : taille (octets) -512 · score -7 · résolution (p) -360",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      panel.locator("section").getByText("Rejected fixture", { exact: false }),
+    ).toBeVisible();
+    expect(cached).toBe(2);
+    expect(searches).toBe(1);
     await panel.getByLabel("Résultats affichés").selectOption("compatible");
     await expect(panel.getByRole("status")).toContainText(
       "Observation indisponible",
     );
     await expect(panel.getByRole("listitem")).toHaveCount(0);
     expect(searches).toBe(1);
-    expect(cached).toBe(2);
+    expect(cached).toBe(3);
   } finally {
     reader.close();
     if (child.exitCode === null && child.signalCode === null) {

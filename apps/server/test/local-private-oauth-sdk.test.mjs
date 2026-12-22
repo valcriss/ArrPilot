@@ -34,9 +34,15 @@ const radarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
 
 async function verifyWebConsentAndCatalogue(t, viaProxy) {
   const f = await localPreviewFixture(t);
-  const s = await startArrHttpsDraftFixture("sonarr", { datedEpisodes: true });
+  const s = await startArrHttpsDraftFixture("sonarr", {
+    datedEpisodes: true,
+    releaseSearch: true,
+  });
   t.after(s.close);
-  const r = await startArrHttpsDraftFixture("radarr", { datedMovies: true });
+  const r = await startArrHttpsDraftFixture("radarr", {
+    datedMovies: true,
+    releaseSearch: true,
+  });
   t.after(r.close);
   const fixtures = new Map([
     [
@@ -168,6 +174,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         readEpisodes: catalogue.readPage.readEpisodes,
         readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
         readDestination: catalogue.readPage.readDestination,
+        readReleases: catalogue.readPage.readReleases,
       },
       edge,
     );
@@ -354,6 +361,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         "list_local_sonarr_episodes",
         "read_local_sonarr_calendar",
         "preview_local_arr_destination",
+        "search_local_arr_release_page",
       ],
     );
     const call = (source) =>
@@ -362,6 +370,42 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
     assert.equal((await call(radarr)).structuredContent.kind, "radarr");
     assert.deepEqual(s.countReads(), { received: 0, keyReads: 0 });
     assert.ok(r.countReads().received > 0);
+    const releaseTool = "search_local_arr_release_page";
+    const movieInput = {
+      source: radarr,
+      target: { kind: "film", movieId: 21 },
+      filter: "all",
+    };
+    const movieReleases = (
+      await sdk.callTool({ name: releaseTool, arguments: movieInput })
+    ).structuredContent;
+    assert.equal(movieReleases.status, "observed");
+    assert.equal(movieReleases.rows[0].releaseGroup, "Fixture");
+    assert.equal(movieReleases.rows[1].decision, "rejected");
+    assert.deepEqual(movieReleases.rows[1].knownRejections, [
+      "Release is blocklisted",
+    ]);
+    assert.doesNotMatch(
+      JSON.stringify(movieReleases),
+      /private.invalid|secret\/private/,
+    );
+    const beforeCompare = r.countReads().received;
+    const comparison = (
+      await sdk.callTool({
+        name: releaseTool,
+        arguments: {
+          ...movieInput,
+          sessionId: movieReleases.sessionId,
+          compareRanks: [1, 2],
+        },
+      })
+    ).structuredContent;
+    assert.deepEqual(comparison.comparison.difference, {
+      sizeBytes: -60,
+      customFormatScore: -7,
+      resolution: -360,
+    });
+    assert.equal(r.countReads().received, beforeCompare);
     const radarrReads = r.countReads().received;
     const seriesChoice = await authorize({
       kind: "approve",
@@ -384,6 +428,51 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
     const callSeries = (source) =>
       seriesSdk.callTool({ name: tool, arguments: { source } });
     assert.equal((await callSeries(radarr)).isError, true);
+    assert.equal(
+      (
+        await seriesSdk.callTool({
+          name: releaseTool,
+          arguments: {
+            ...movieInput,
+            sessionId: movieReleases.sessionId,
+            compareRanks: [1, 2],
+          },
+        })
+      ).isError,
+      true,
+    );
+    const episodeReleaseInput = {
+      source: sonarr,
+      target: {
+        kind: "episode",
+        seriesId: 21,
+        seasonNumber: 1,
+        episodeNumber: 1,
+      },
+      filter: "all",
+    };
+    const episodeRelease = (
+      await seriesSdk.callTool({
+        name: releaseTool,
+        arguments: episodeReleaseInput,
+      })
+    ).structuredContent;
+    assert.equal(episodeRelease.status, "observed");
+    assert.equal(episodeRelease.packs, 1);
+    const initialSonarrReads = s.countReads().received;
+    assert.equal(
+      (
+        await sdk.callTool({
+          name: releaseTool,
+          arguments: {
+            ...episodeReleaseInput,
+            sessionId: episodeRelease.sessionId,
+          },
+        })
+      ).isError,
+      true,
+    );
+    assert.equal(s.countReads().received, initialSonarrReads);
     const episodeTool = "list_local_sonarr_episodes";
     const choices = await seriesSdk.callTool({
       name: tool,
