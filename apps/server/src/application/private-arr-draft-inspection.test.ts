@@ -82,6 +82,16 @@ function fixture(
     records: [] as unknown[],
   };
   const movies = { rows: [] as unknown[] };
+  const selectedMedia = {
+    value: {
+      id: 8,
+      title: "Média fictif",
+      hasFile: true,
+      statistics: { episodeFileCount: 2 },
+      path: "/not-for-display",
+    },
+  };
+
   const failure = {
     statusCode: 0,
     wrongProduct: false,
@@ -121,38 +131,40 @@ function fixture(
                 : "Radarr",
             version: "7.0.3.10918",
           }
-        : path.includes("/history?")
-          ? history
-          : path.includes("/queue?")
-            ? queue
-            : path.includes("/calendar?")
-              ? calendar.rows
-              : path.endsWith("/qualityprofile")
-                ? [{ id: 5, name: "Profil privé" }]
-                : path.endsWith("/rootfolder")
-                  ? [{ id: 6, path: "/test" }]
-                  : kind === "sonarr"
-                    ? path.endsWith("/episode?seriesId=8")
-                      ? [
-                          {
-                            id: 91,
-                            seriesId: 8,
-                            seasonNumber: 1,
-                            episodeNumber: 1,
-                            hasFile: true,
-                            path: "/not-for-display",
-                          },
-                        ]
-                      : [
-                          {
-                            id: 8,
-                            title: externalTitle,
-                            year: 2026,
-                            monitored: true,
-                            tvdbId: 401,
-                          },
-                        ]
-                    : movies.rows;
+        : /\/api\/v3\/(movie|series)\/\d+$/.test(path)
+          ? selectedMedia.value
+          : path.includes("/history?")
+            ? history
+            : path.includes("/queue?")
+              ? queue
+              : path.includes("/calendar?")
+                ? calendar.rows
+                : path.endsWith("/qualityprofile")
+                  ? [{ id: 5, name: "Profil privé" }]
+                  : path.endsWith("/rootfolder")
+                    ? [{ id: 6, path: "/test" }]
+                    : kind === "sonarr"
+                      ? path.endsWith("/episode?seriesId=8")
+                        ? [
+                            {
+                              id: 91,
+                              seriesId: 8,
+                              seasonNumber: 1,
+                              episodeNumber: 1,
+                              hasFile: true,
+                              path: "/not-for-display",
+                            },
+                          ]
+                        : [
+                            {
+                              id: 8,
+                              title: externalTitle,
+                              year: 2026,
+                              monitored: true,
+                              tvdbId: 401,
+                            },
+                          ]
+                      : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -209,6 +221,7 @@ function fixture(
     queue,
     history,
     movies,
+    selectedMedia,
     failure,
   };
 }
@@ -2689,5 +2702,236 @@ test("approved native history does not leak raw details and revalidates the draf
     expect(
       await inspect.inspectHistory("admin", query, f.permission),
     ).not.toHaveProperty("rows");
+  }
+});
+
+test("media evidence checks exact resource, scope, native filtered pages and binding", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    const q = { source: draftId, kind, nativeId: 8 };
+    f.queue.totalRecords = 1;
+    f.queue.records = [
+      {
+        id: 3,
+        seriesId: 8,
+        movieId: 8,
+        title: "Transfert fictif",
+        status: "downloading",
+        size: 100,
+        sizeleft: 20,
+        downloadId: "secret-id",
+      },
+    ];
+    f.history.totalRecords = 1;
+    f.history.records = [
+      {
+        id: 4,
+        seriesId: 8,
+        movieId: 8,
+        episodeId: 9,
+        eventType: "downloadFolderImported",
+        sourceTitle: "/private/path",
+        downloadId: "secret-id",
+      },
+    ];
+    expect(
+      await inspect.inspectMediaEvidence(
+        "admin",
+        { ...q, nativeId: 0 },
+        f.permission,
+      ),
+    ).toBeNull();
+    expect(
+      await inspect.inspectMediaEvidence(
+        "admin",
+        { ...q, kind: kind === "radarr" ? "sonarr" : "radarr" },
+        f.permission,
+      ),
+    ).toBeNull();
+    expect(f.paths).toEqual([]);
+    const answer = await inspect.inspectMediaEvidence("admin", q, f.permission);
+    expect(answer).toMatchObject({
+      state: "observed",
+      media: {
+        kind,
+        nativeId: 8,
+        title: "Média fictif",
+        fileState: "reported",
+        episodeFileCount: kind === "sonarr" ? 2 : null,
+      },
+      queue: { rows: [{ progress: 80 }] },
+      history: { rows: [{ event: "import-recorded" }] },
+      diskEvidence: "not-checked",
+      transferCorrelation: "not-established",
+    });
+    expect(JSON.stringify(answer)).not.toMatch(
+      /secret-id|private\/path|not-for-display/,
+    );
+    const filter = kind === "sonarr" ? "seriesIds=8" : "movieIds=8";
+    expect(f.paths).toHaveLength(4);
+    expect(f.paths).toEqual(
+      expect.arrayContaining([
+        "/private/api/v3/system/status",
+        "/private/api/v3/" + (kind === "sonarr" ? "series" : "movie") + "/8",
+        "/private/api/v3/queue?page=1&pageSize=25&" + filter,
+        "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+          (kind === "sonarr"
+            ? "includeSeries=true&includeEpisode=true"
+            : "includeMovie=true") +
+          "&" +
+          filter,
+      ]),
+    );
+    f.queue.records = [
+      { id: 1, movieId: 99, seriesId: 99, title: "Wrong media" },
+    ];
+    expect(
+      await inspect.inspectMediaEvidence("admin", q, f.permission),
+    ).toMatchObject({
+      state: "partial",
+      queue: { state: "unavailable" },
+      history: { state: "observed" },
+    });
+    f.history.records = [{ id: 1, movieId: 99, seriesId: 99 }];
+    expect(
+      await inspect.inspectMediaEvidence("admin", q, f.permission),
+    ).toMatchObject({
+      state: "partial",
+      queue: { state: "unavailable" },
+      history: { state: "unavailable" },
+    });
+    f.selectedMedia.value.id = 99;
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectMediaEvidence("admin", q, f.permission),
+    ).toBeNull();
+    expect(f.paths).toHaveLength(2);
+    f.selectedMedia.value.id = 8;
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/history?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectMediaEvidence("admin", q, f.permission),
+    ).toBeNull();
+  }
+});
+
+test("MCP media evidence respects individual consent and revocation without another network read", async () => {
+  const f = fixture("radarr");
+  const auth = {
+    token: "mock",
+    clientId: "test-client",
+    scopes: ["library:read"],
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+    resource: new URL("http://127.0.0.1:8081/mcp"),
+    extra: { accountId: "admin", consentId: "media-only" },
+  };
+  const catalogue = createLocalMcpAdminConsentCatalogue(
+    f.options,
+    [draftId],
+    async () => auth,
+  );
+  const query = { source: draftId, kind: "radarr", nativeId: 8 };
+  try {
+    expect(
+      await catalogue.readPage.readMediaEvidence(
+        auth,
+        query,
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(f.paths).toEqual([]);
+    expect(
+      await catalogue.consent.activate({
+        id: "media-only",
+        clientId: auth.clientId,
+        accountId: "admin",
+        sources: [draftId],
+        stillSignedIn: async () => true,
+      }),
+    ).toBe(true);
+    expect(
+      await catalogue.readPage.readMediaEvidence(
+        auth,
+        query,
+        f.permission.signal,
+      ),
+    ).toMatchObject({ state: "observed", media: { nativeId: 8 } });
+    expect(f.paths).toHaveLength(4);
+    expect(catalogue.consent.revokeSource("admin", "media-only", draftId)).toBe(
+      true,
+    );
+    expect(
+      await catalogue.readPage.readMediaEvidence(
+        auth,
+        query,
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(f.paths).toHaveLength(4);
+  } finally {
+    catalogue.consent.close();
+  }
+});
+
+test("media evidence serializes every binding, session and key check on the single-operation startup lease", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    let active = false,
+      overlaps = 0;
+    async function lease<T>(operation: () => Promise<T>): Promise<T | null> {
+      if (active) {
+        overlaps++;
+        return null;
+      }
+      active = true;
+      try {
+        await Promise.resolve();
+        return await operation();
+      } finally {
+        active = false;
+      }
+    }
+    const inspect = createPrivateArrDraftInspection(
+      {
+        ...f.options,
+        store: {
+          readPrivateArrDraftBinding: () => lease(() => f.binding()),
+          readApprovedArrDraftKey: () => lease(() => f.readKey()),
+        },
+      },
+      "private-web",
+    );
+    const result = await inspect.inspectMediaEvidence(
+      "admin",
+      { source: draftId, kind, nativeId: 8 },
+      {
+        signal: f.permission.signal,
+        stillSignedIn: async () => Boolean(await lease(async () => true)),
+      },
+    );
+    expect(result).toMatchObject({
+      state: "observed",
+      queue: { state: "observed", totalRecords: 0 },
+      history: { state: "observed", totalRecords: 0 },
+    });
+    expect(overlaps).toBe(0);
+    expect(f.paths).toHaveLength(4);
+    expect(f.paths[2]).toContain("/queue?");
+    expect(f.paths[3]).toContain("/history?");
+    f.paths.length = 0;
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/queue?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectMediaEvidence(
+        "admin",
+        { source: draftId, kind, nativeId: 8 },
+        f.permission,
+      ),
+    ).toBeNull();
+    expect(f.paths).toHaveLength(3);
+    expect(f.paths[2]).toContain("/queue?");
   }
 });

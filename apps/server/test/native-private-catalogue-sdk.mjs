@@ -98,6 +98,7 @@ export async function rehearseNativeCatalogueSdk(
         readPage: catalogue.readPage,
         readQueue: catalogue.readPage.readQueue,
         readHistory: catalogue.readPage.readHistory,
+        readMediaEvidence: catalogue.readPage.readMediaEvidence,
         readQueuePair: catalogue.readPage.readQueuePair,
       });
     });
@@ -137,7 +138,12 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(page.nextPage, null);
     assert.equal(page.rows.length, 20);
     const filtered = (
-      await call({ title: "tmdb:2000002002", page: 1, resolution: 2160 })
+      await call({
+        title: "tmdb:2000002002",
+        page: 1,
+        resolution: 2160,
+        includeNativeIds: true,
+      })
     ).structuredContent;
     assert.equal(filtered?.totalMatches, 1);
     assert.equal(filtered.rows.length, 1);
@@ -179,6 +185,21 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal(history.totalRecords, 0);
     assert.deepEqual(history.rows, []);
     assert.equal(history.fileEvidence, "not-checked");
+    assert.equal(filtered.rows[0].nativeId, fixture.evidenceId);
+    const evidenceCall = () =>
+      client.callTool({
+        name: "read_local_arr_media_download_evidence",
+        arguments: { source, kind: "radarr", nativeId: fixture.evidenceId },
+      });
+    const evidence = (await evidenceCall()).structuredContent;
+    assert.equal(evidence?.state, "observed");
+    assert.equal(evidence.source, source);
+    assert.equal(evidence.media.nativeId, fixture.evidenceId);
+    assert.equal(evidence.media.fileState, "reported");
+    assert.equal(evidence.queue.totalRecords, 0);
+    assert.equal(evidence.history.totalRecords, 0);
+    assert.equal(evidence.transferCorrelation, "not-established");
+
     assert.equal(
       catalogue.consent.revokeSource(accountId, consentId, source),
       true,
@@ -187,6 +208,7 @@ export async function rehearseNativeCatalogueSdk(
     assert.equal((await queueCall()).isError, true);
     assert.equal((await pairCall()).isError, true);
     assert.equal((await historyCall()).isError, true);
+    assert.equal((await evidenceCall()).isError, true);
     return {
       sdkRadarr: "verified",
       total: page.totalMatches,

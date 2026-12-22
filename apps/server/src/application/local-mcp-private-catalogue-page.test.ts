@@ -40,6 +40,13 @@ test("sorts and filters one bounded catalogue without exposing native or canonic
       { title: "L’Île", year: 2026, monitored: true, files: "reported" },
     ],
   });
+  const withIds = projectPrivateCataloguePage(catalogue, {
+    ...query,
+    includeNativeIds: true,
+  });
+  expect(withIds).toMatchObject({ rows: [{ nativeId: 1 }, { nativeId: 2 }] });
+  expect(JSON.stringify(withIds)).not.toContain("/private");
+  expect(JSON.stringify(withIds)).not.toContain("canonicalId");
   expect(
     projectPrivateCataloguePage(catalogue, { ...query, page: 2 }),
   ).toMatchObject({

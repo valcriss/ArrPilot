@@ -1315,6 +1315,23 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       ],
     };
   });
+  const evidence = vi.fn(async () => ({
+    state: "partial" as const,
+    source: draftId,
+    media: {
+      kind: "radarr" as const,
+      nativeId: 8,
+      title: "Média fictif",
+      fileState: "reported" as const,
+      episodeFileCount: null,
+      observedAt: "2026-01-01T00:00:00Z",
+    },
+    queue: { state: "unavailable" as const },
+    history: { state: "unavailable" as const },
+    identity: "same-source-media-only" as const,
+    transferCorrelation: "not-established" as const,
+    diskEvidence: "not-checked" as const,
+  }));
   let exportAvailable = true;
   let revokeOnExport = false;
   const exportAgenda = vi.fn(async () => {
@@ -1360,6 +1377,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         inspectRadarrPage: moviePage,
         inspectQueue: queuePage,
         inspectHistory: historyPage,
+        inspectMediaEvidence: evidence,
         inspectQueuePair: queuePair,
         checkApproval: approvalCheck,
         reviewObservations: review,
@@ -1513,6 +1531,40 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
       kind: "radarr",
       fileEvidence: "not-checked",
     });
+    const sendEvidence = (body: unknown, headers: Record<string, string>) =>
+      fetch(origin + drafts + "/private-media-evidence", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...headers },
+        body: JSON.stringify(body),
+      });
+    const evidenceInput = { source: draftId, kind: "radarr", nativeId: 8 };
+    expect((await sendEvidence(evidenceInput, { cookie })).status).toBe(403);
+    expect(
+      (await sendEvidence({ ...evidenceInput, nativeId: -1 }, authorized))
+        .status,
+    ).toBe(400);
+    expect(evidence).not.toHaveBeenCalled();
+    const evidenceResponse = await sendEvidence(evidenceInput, authorized);
+    expect(evidenceResponse.status).toBe(200);
+    expect(await evidenceResponse.json()).toMatchObject({
+      state: "partial",
+      media: { nativeId: 8 },
+    });
+    expect(
+      (await sendEvidence({ ...evidenceInput, nativeId: 9 }, authorized))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await sendEvidence(
+          {
+            ...evidenceInput,
+            source: "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2",
+          },
+          authorized,
+        )
+      ).status,
+    ).toBe(404);
     revokeOnMoviePage = true;
     const removed = await sendMoviePage(movieInput, authorized);
     expect(removed.status).toBe(403);

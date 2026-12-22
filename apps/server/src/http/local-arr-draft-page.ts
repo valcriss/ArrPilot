@@ -19,6 +19,8 @@ import {
 
 export const privateWebQueuePairPath =
   "/api/v1/demo/instance-drafts/private-queue-pair";
+export const privateWebMediaEvidencePath =
+  "/api/v1/demo/instance-drafts/private-media-evidence";
 export const privateWebHistoryPath =
   "/api/v1/demo/instance-drafts/private-history";
 export const privateWebQueuePath = "/api/v1/demo/instance-drafts/private-queue";
@@ -3281,7 +3283,7 @@ function makePrivateEpisodeLookup(host, entry, clearers, onSessionUnavailable) {
   button.addEventListener("click", () => { void read(); });
   host.append(document.createElement("br"), fileLabel, " ", button, status, content);
 }
-function makePrivateCataloguePanel(panelName, pagesName, grouped = false, beforeExport, onSessionUnavailable) {
+function makePrivateCataloguePanel(panelName, pagesName, grouped = false, beforeExport, onSessionUnavailable, onMediaEvidence) {
   const panel = document.createElement("section");
   panel.hidden = true;
   panel.setAttribute("aria-label", panelName);
@@ -3641,6 +3643,17 @@ function makePrivateCataloguePanel(panelName, pagesName, grouped = false, before
           }
         }
         result.append(document.createElement("br"), release);
+      }
+      if (!grouped && Number.isSafeInteger(entry.id) && entry.id>0 && entry.id<=2147483647) {
+        const nativeId=document.createElement("small");
+        nativeId.textContent=(fixtureLocale()==="fr"?"Identifiant natif : ":"Native ID: ")+entry.id;
+        result.append(document.createElement("br"),nativeId);
+        if(onMediaEvidence){
+          const follow=document.createElement("button");follow.type="button";
+          follow.textContent=fixtureLocale()==="fr"?"Choisir ce média":"Select this media";
+          follow.addEventListener("click",()=>onMediaEvidence(entry.id));
+          result.append(" ",follow);
+        }
       }
       if (grouped) {
         const origin = document.createElement("small");
@@ -4118,7 +4131,7 @@ function attachPrivateSonarrCalendar(row, item) {
     }
   });
 }
-function makePrivateRadarrPagePanel(row, item, group) {
+function makePrivateRadarrPagePanel(row, item, group, onMediaEvidence) {
   const panel = document.createElement("details");
   const french = fixtureLocale() === "fr";
   const label = (fr, en) => french ? fr : en;
@@ -4332,6 +4345,15 @@ function makePrivateRadarrPagePanel(row, item, group) {
         title.textContent = film.title + (film.year > 0 ? " (" + film.year + ")" : "");
         fileStatus.textContent = fileLabel(film.files);
         li.append(title, " · ", fileStatus);
+        if(Number.isSafeInteger(film.nativeId)&&film.nativeId>0&&film.nativeId<=2147483647){
+          li.append(" · "+label("Identifiant natif : ","Native ID: ")+film.nativeId);
+          if(onMediaEvidence){
+            const follow=document.createElement("button");follow.type="button";
+            follow.textContent=label("Choisir ce média","Select this media");
+            follow.addEventListener("click",()=>onMediaEvidence(film.nativeId));
+            li.append(" ",follow);
+          }
+        }
         if (film.files === "reported") {
           const quality = document.createElement("small");
           quality.textContent = [480, 576, 720, 1080, 2160].includes(film.reportedResolution)
@@ -4759,6 +4781,113 @@ function makePrivateHistoryPanel(row, item, group) {
   reset();return {panel,reset};
 }
 
+function makePrivateMediaEvidencePanel(row, item, group) {
+  const panel=document.createElement("details");
+  const french=fixtureLocale()==="fr", label=(fr,en)=>french?fr:en;
+  const summary=document.createElement("summary");
+  summary.textContent=label("Suivi d’un média","Media download evidence");
+  const hint=document.createElement("p");
+  hint.textContent=label("Choisis un identifiant natif de cette source (pas TMDB/TVDB). Les observations concernent le même média, pas nécessairement le même transfert. Aucun contrôle du disque.",
+    "Enter a native ID from this source, not TMDB/TVDB. Observations refer to the same media, not necessarily the same transfer. No disk check.");
+  const field=document.createElement("label"), input=document.createElement("input");
+  field.textContent=item.kind==="radarr"?label("Identifiant natif du film","Native movie ID"):label("Identifiant natif de la série","Native series ID");
+  input.type="number";input.min="1";input.max="2147483647";input.step="1";field.append(" ",input);
+  const read=document.createElement("button"); read.type="button";read.textContent=label("Lire le suivi","Read evidence");
+  const status=document.createElement("p");status.setAttribute("role","status");
+  const media=document.createElement("p");
+  const id=()=>Number(input.value);
+  const valid=()=>Number.isSafeInteger(id())&&id()>0&&id()<=2147483647&&!group?.blocked();
+  let active,expiry;
+  function section(fr,en) {
+    const host=document.createElement("section"), h=document.createElement("h4"), state=document.createElement("p"), list=document.createElement("ul");
+    h.textContent=label(fr,en);host.setAttribute("aria-label",h.textContent);
+    const prev=document.createElement("button"),next=document.createElement("button");
+    prev.type=next.type="button";prev.textContent=label("Page précédente","Previous page");next.textContent=label("Page suivante","Next page");
+    host.append(h,state,list,prev," ",next);
+    return {host,state,list,prev,next,page:1,nextPage:null};
+  }
+  const queue=section("File du média","Media queue"), history=section("Historique du média","Media history");
+  function reset(){
+    active?.abort();active=undefined;clearTimeout(expiry);status.textContent=media.textContent="";
+    for(const part of [queue,history]){part.state.textContent="";part.list.replaceChildren();part.page=1;part.nextPage=null;part.prev.disabled=part.next.disabled=true;}
+    read.disabled=!valid();
+  }
+  function time(value){
+    const datetime=new Date(typeof value==="string"?value:"invalid");
+    if(!Number.isFinite(datetime.getTime()))return label("Date inconnue","Unknown date");
+    const node=document.createElement("time");node.dateTime=datetime.toISOString();
+    node.textContent=new Intl.DateTimeFormat(french?"fr-FR":"en",{dateStyle:"short",timeStyle:"medium",timeZone:"UTC"}).format(datetime)+" UTC";
+    return node;
+  }
+  const states={"queued":label("En attente","Queued"),"downloading":label("Téléchargement signalé","Downloading reported"),"paused":label("En pause signalée","Paused reported"),"import-pending":label("Importation en attente","Import pending"),"importing":label("Importation signalée","Importing reported"),"import-reported":label("Importation signalée terminée","Import reported complete"),"transfer-reported-complete":label("Transfert signalé terminé","Transfer reported complete"),"failure":label("Échec signalé","Failure reported"),"unknown":label("État inconnu","Unknown state")};
+  const events={"grab-recorded":label("Demande enregistrée","Grab recorded"),"import-recorded":label("Importation enregistrée","Import recorded"),"failure-recorded":label("Échec enregistré","Failure recorded"),"ignored-recorded":label("Ignoré signalé","Ignored recorded"),"file-removal-recorded":label("Suppression enregistrée","Removal recorded"),"file-rename-recorded":label("Renommage enregistré","Rename recorded"),"folder-import-recorded":label("Importation de dossier enregistrée","Folder import recorded"),unknown:label("Événement inconnu","Unknown event")};
+  function render(part,data,requestedPage,isQueue) {
+    if(data?.state!=="observed"||data.kind!==item.kind||data.page!==requestedPage||
+      !Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||!Array.isArray(data.rows)||data.rows.length>25||
+      (data.nextPage!==null&&data.nextPage!==requestedPage+1)){
+      part.state.textContent=label("Lecture indisponible.","Read unavailable.");return false;
+    }
+    part.page=requestedPage;part.nextPage=data.nextPage;
+    part.state.textContent=data.totalRecords===0?label("Aucune entrée signalée.","No entries reported."):
+      label("Page ","Page ")+part.page+" · "+data.totalRecords+label(" entrées signalées"," reported entries");
+    part.state.append(" · ",time(data.observedAt));
+    if(data.beyondPageLimit)part.state.append(" · "+label("Limite de 100 pages.","100-page limit."));
+    for(const entry of data.rows){
+      const li=document.createElement("li");
+      if(isQueue){
+        const name=typeof entry.label==="string"?entry.label:label("Libellé inconnu","Unknown label");
+        li.textContent=name+" · "+(Object.hasOwn(states,entry.state)?states[entry.state]:states.unknown)+" · "+
+        (Number.isSafeInteger(entry.progress)&&entry.progress>=0&&entry.progress<=100?entry.progress+"%":label("Progression inconnue","Unknown progress"));
+      }else{
+        const title=entry.media?.kind==="episode"&&typeof entry.media.episodeTitle==="string"?entry.media.episodeTitle:"";
+        li.append(time(entry.occurredAt)," · ",Object.hasOwn(events,entry.event)?events[entry.event]:events.unknown,title?" · "+title:"");
+      }
+      part.list.append(li);
+    }
+    part.prev.disabled=requestedPage<=1;part.next.disabled=part.nextPage===null;return true;
+  }
+  async function load(queuePage,historyPage){
+    if(!csrf||!row.isConnected||!panel.open||!valid())return;
+    const nativeId=id();reset();const controller=new AbortController();active=controller;read.disabled=true;
+    status.textContent=label("Lecture en cours…","Reading…");
+    const current=()=>active===controller&&row.isConnected&&panel.open&&valid()&&id()===nativeId&&!controller.signal.aborted;
+    const unavailable=()=>{if(current())status.textContent=label("Média indisponible.","Media unavailable.");};
+    try{
+      const response=await fetch("${privateWebMediaEvidencePath}",{method:"POST",cache:"no-store",signal:controller.signal,
+        headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,kind:item.kind,nativeId,queuePage,historyPage})});
+      if(!current())return;
+      if(response.status===401||response.status===403){group?.sessionUnavailable();reset();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}
+      if(!response.ok)return unavailable();
+      const data=await response.json();if(!current())return;
+      if(!["observed","partial"].includes(data.state)||data.source!==item.id||data.media?.kind!==item.kind||data.media.nativeId!==nativeId||typeof data.media.title!=="string"||
+         data.identity!=="same-source-media-only"||data.transferCorrelation!=="not-established"||data.diskEvidence!=="not-checked")return unavailable();
+      const file=data.media.fileState==="reported"?label("Fichier signalé par Arr","File reported by Arr"):
+        data.media.fileState==="none"?label("Aucun fichier signalé","No file reported"):label("État du fichier inconnu","Unknown file state");
+      media.textContent=data.media.title+" · "+file;
+      if(Number.isSafeInteger(data.media.episodeFileCount)&&data.media.episodeFileCount>=0)
+        media.append(" · "+data.media.episodeFileCount+label(" fichiers d’épisodes signalés"," reported episode files"));
+      media.append(" · ",time(data.media.observedAt));
+      const q=render(queue,data.queue,queuePage,true), h=render(history,data.history,historyPage,false);
+      status.textContent=q&&h?label("Observations disponibles.","Observations available."):label("Observations partielles.","Partial observations.");
+      expiry=setTimeout(reset,60000);
+    }catch{unavailable();}
+    finally{if(active===controller){active=undefined;read.disabled=!valid();}}
+  }
+  input.addEventListener("input",reset);
+  read.addEventListener("click",()=>void load(1,1));
+  queue.prev.addEventListener("click",()=>{if(queue.page>1)void load(queue.page-1,history.page);});
+  queue.next.addEventListener("click",()=>{if(queue.nextPage!==null)void load(queue.nextPage,history.page);});
+  history.prev.addEventListener("click",()=>{if(history.page>1)void load(queue.page,history.page-1);});
+  history.next.addEventListener("click",()=>{if(history.nextPage!==null)void load(queue.page,history.nextPage);});
+  panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
+  panel.append(summary,hint,field,read,status,media,queue.host,history.host);reset();
+  function selectMedia(nativeId){
+    if(!row.isConnected||group?.blocked()||!Number.isSafeInteger(nativeId)||nativeId<1||nativeId>2147483647)return;
+    input.value=String(nativeId);reset();panel.open=true;read.focus();
+  }
+  return {panel,reset,selectMedia};
+}
+
 function attachPrivateRead(row, item, group) {
   const button = document.createElement("button");
   button.type = "button";
@@ -4776,7 +4905,7 @@ function attachPrivateRead(row, item, group) {
   const catalogue = makePrivateCataloguePanel("Titres lus : " + item.name, "Pages des titres lus : " + item.name, false, undefined, () => {
     if (group) group.sessionUnavailable();
     else display({ state: "session-unavailable" });
-  });
+  }, (nativeId)=>evidencePanel.selectMedia(nativeId));
   let busy = false;
   function sync() {
     check.disabled = button.disabled = busy || (group?.running() ?? false) || (group?.blocked() ?? false);
@@ -4854,6 +4983,7 @@ function attachPrivateRead(row, item, group) {
         radarrPage?.reset();
         queuePanel.reset();
         historyPanel.reset();
+        evidencePanel.reset();
         catalogue.clear();
         output.textContent = "";
         approvalStatus.textContent = privateReadMessage(result);
@@ -4884,23 +5014,25 @@ function attachPrivateRead(row, item, group) {
     if (result.state === "session-unavailable") group?.sessionUnavailable();
     display(result);
   });
-  const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group) : null;
+  const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group, (nativeId)=>evidencePanel.selectMedia(nativeId)) : null;
   const queuePanel = makePrivateQueuePanel(row, item, group);
   const historyPanel = makePrivateHistoryPanel(row,item,group);
+  const evidencePanel = makePrivateMediaEvidencePanel(row,item,group);
   group?.add(row, item, { read, verifyApproval, focusFirstRead: () => {
     if (!row.isConnected || group.blocked() || group.running()) return;
     if (radarrPage) radarrPage.show();
     else button.focus();
   }, prepare: (expired) => {
     radarrPage?.reset();
+    evidencePanel.reset();
     prepare(expired);
   }, display: (result) => {
-    if (result.state === "session-unavailable") { radarrPage?.reset(); queuePanel.reset(); historyPanel.reset(); }
+    if (result.state === "session-unavailable") { radarrPage?.reset(); queuePanel.reset(); historyPanel.reset(); evidencePanel.reset(); }
     display(result);
   }, sync, busy: () => busy });
   row.append(check, " ", button, approvalStatus, output, catalogue.panel, makePrivateDestinationPanel(item, group));
   if (radarrPage) row.append(radarrPage.panel);
-  row.append(queuePanel.panel, historyPanel.panel);
+  row.append(queuePanel.panel, historyPanel.panel, evidencePanel.panel);
 }
 function makePrivateMixedAgenda(items) {
   const locale = fixtureLocale();

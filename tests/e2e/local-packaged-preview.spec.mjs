@@ -465,7 +465,7 @@ test("the private setup saves disabled drafts after two factors and never reveal
               year: 2026,
               monitored: true,
               files: ["reported", "none", "unknown"][i % 3],
-              ...(i === 0 ? { reportedResolution: 2160 } : {}),
+              ...(i === 0 ? { reportedResolution: 2160, nativeId: 8 } : {}),
             })),
           },
         });
@@ -487,6 +487,19 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       radarrPage.getByText("Film paginé 1 (2026)", { exact: true }),
     ).toBeVisible();
+    await radarrPage
+      .getByRole("listitem")
+      .first()
+      .getByRole("button", { name: "Choisir ce média" })
+      .click();
+    const selectedEvidence = movieRow
+      .locator("details")
+      .filter({ has: page.getByText("Suivi d’un média", { exact: true }) });
+    await expect(selectedEvidence.getByRole("spinbutton")).toHaveValue("8");
+    await expect(selectedEvidence.getByRole("status")).toHaveText("");
+    await selectedEvidence
+      .getByText("Suivi d’un média", { exact: true })
+      .click();
     const fileSummary = radarrPage.getByText(
       "Fichiers pour l’ensemble des résultats : signalés 800 · non signalés 8000 · état inconnu 1200",
       { exact: true },
@@ -835,6 +848,76 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByText("Historique des téléchargements", { exact: true })
       .click();
     await page.unroute("**/instance-drafts/private-history");
+    let mediaReads = 0;
+    await page.route(
+      "**/instance-drafts/private-media-evidence",
+      async (route) => {
+        mediaReads++;
+        const input = route.request().postDataJSON();
+        expect(input).toMatchObject({
+          kind: "radarr",
+          nativeId: 8,
+          queuePage: 1,
+          historyPage: 1,
+        });
+        expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+        await route.fulfill({
+          json: {
+            state: "partial",
+            source: input.source,
+            media: {
+              kind: "radarr",
+              nativeId: 8,
+              title: "Média précis de recette",
+              fileState: "reported",
+              episodeFileCount: null,
+              observedAt: "2026-01-03T00:00:00.000Z",
+            },
+            queue: {
+              state: "observed",
+              kind: "radarr",
+              page: 1,
+              nextPage: null,
+              totalRecords: 0,
+              beyondPageLimit: false,
+              observedAt: "2026-01-03T00:00:00.000Z",
+              rows: [],
+            },
+            history: { state: "unavailable" },
+            identity: "same-source-media-only",
+            diskEvidence: "not-checked",
+            transferCorrelation: "not-established",
+          },
+        });
+      },
+    );
+    const evidencePanel = movieRow
+      .locator("details")
+      .filter({ has: page.getByText("Suivi d’un média", { exact: true }) });
+    await evidencePanel.getByText("Suivi d’un média", { exact: true }).click();
+    const mediaButton = evidencePanel.getByRole("button", {
+      name: "Lire le suivi",
+    });
+    await evidencePanel.getByRole("spinbutton").fill("");
+    await expect(mediaButton).toBeDisabled();
+    await evidencePanel.getByRole("spinbutton").fill("8");
+    expect(mediaReads).toBe(0);
+    await mediaButton.click();
+    await expect(evidencePanel.getByRole("status")).toHaveText(
+      "Observations partielles.",
+    );
+    await expect(
+      evidencePanel.getByText("Média précis de recette", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      evidencePanel.getByText("Lecture indisponible.", { exact: true }),
+    ).toBeVisible();
+    await evidencePanel.getByRole("spinbutton").fill("9");
+    await expect(
+      evidencePanel.getByText("Média précis de recette", { exact: false }),
+    ).toHaveCount(0);
+    await evidencePanel.getByText("Suivi d’un média", { exact: true }).click();
+    await page.unroute("**/instance-drafts/private-media-evidence");
 
     const destinationCalls = [];
     const profile = { id: 11, name: "Profil de test" };

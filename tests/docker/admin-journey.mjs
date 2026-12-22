@@ -1449,6 +1449,7 @@ async function privateDockerMcp() {
           "read_local_arr_download_queue",
           "read_local_arr_download_queues",
           "read_local_arr_download_history",
+          "read_local_arr_media_download_evidence",
         ],
       );
       const mixed = await rpc(token, "tools/call", {

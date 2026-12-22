@@ -1,4 +1,8 @@
 import {
+  privateMediaNativeId,
+  projectPrivateMediaEvidence,
+} from "./private-arr-media-evidence.js";
+import {
   maxPrivateHistoryBytes,
   privateHistoryMaxPage,
   projectPrivateHistory,
@@ -144,6 +148,12 @@ type ArrReadPath =
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
   | `/api/v3/calendar?${string}`
   | `/api/v3/queue?page=${number}&pageSize=25`
+  | `/api/v3/queue?page=${number}&pageSize=25&seriesIds=${number}`
+  | `/api/v3/queue?page=${number}&pageSize=25&movieIds=${number}`
+  | `/api/v3/movie/${number}`
+  | `/api/v3/series/${number}`
+  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=${number}`
+  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=${number}`
   | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true`
   | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true`;
 
@@ -273,22 +283,35 @@ export function createVerifiedArrStatus(options: Options) {
 
 /** Queue is read via the exact approved Arr binding, not its download client. */
 export function createVerifiedPrivateQueueReader(options: Options) {
-  return async (input: Input, permit: ReadAdmission, page: number) => {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    page: number,
+    nativeId?: number,
+  ) => {
     if (
       !permit ||
       !Number.isSafeInteger(page) ||
       page < 1 ||
-      page > privateQueueMaxPage
+      page > privateQueueMaxPage ||
+      (nativeId !== undefined &&
+        !privateMediaNativeId.safeParse(nativeId).success)
     )
       return { state: "unavailable" } as const;
     const read = createVerifiedRead(
       options,
-      `/api/v3/queue?page=${page}&pageSize=25`,
+      nativeId === undefined
+        ? `/api/v3/queue?page=${page}&pageSize=25`
+        : input.kind === "Sonarr"
+          ? `/api/v3/queue?page=${page}&pageSize=25&seriesIds=${nativeId}`
+          : `/api/v3/queue?page=${page}&pageSize=25&movieIds=${nativeId}`,
       (kind, body) =>
         projectPrivateQueue(
           kind,
           page,
           JSON.parse(Buffer.from(body).toString("utf8")),
+          new Date(),
+          nativeId,
         ),
       maxPrivateQueueBytes,
     );
@@ -301,18 +324,29 @@ export function createVerifiedPrivateQueueReader(options: Options) {
 
 /** Native paged history. The caller cannot supply a path or download ID. */
 export function createVerifiedPrivateHistoryReader(options: Options) {
-  return async (input: Input, permit: ReadAdmission, page: number) => {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    page: number,
+    nativeId?: number,
+  ) => {
     if (
       !permit ||
       !Number.isSafeInteger(page) ||
       page < 1 ||
-      page > privateHistoryMaxPage
+      page > privateHistoryMaxPage ||
+      (nativeId !== undefined &&
+        !privateMediaNativeId.safeParse(nativeId).success)
     )
       return { state: "unavailable" } as const;
-    const endpoint =
-      input.kind === "Sonarr"
-        ? (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true` as const)
-        : (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true` as const);
+    const endpoint: ArrReadPath =
+      nativeId !== undefined
+        ? input.kind === "Sonarr"
+          ? `/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true&seriesIds=${nativeId}`
+          : `/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=${nativeId}`
+        : input.kind === "Sonarr"
+          ? (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true` as const)
+          : (`/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true` as const);
     const read = createVerifiedRead(
       options,
       endpoint,
@@ -321,6 +355,8 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
           kind,
           page,
           JSON.parse(Buffer.from(body).toString("utf8")),
+          new Date(),
+          nativeId,
         ),
       maxPrivateHistoryBytes,
     );
@@ -328,6 +364,32 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
     return result.state === "observed"
       ? result
       : ({ state: "unavailable" } as const);
+  };
+}
+
+/** Exact native resource, never an arbitrary URL or a lookup by title. */
+export function createVerifiedPrivateMediaEvidenceReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, nativeId: number) => {
+    if (!permit || !privateMediaNativeId.safeParse(nativeId).success)
+      return null;
+    const endpoint: ArrReadPath =
+      input.kind === "Sonarr"
+        ? `/api/v3/series/${nativeId}`
+        : `/api/v3/movie/${nativeId}`;
+    const result = await createVerifiedRead(
+      options,
+      endpoint,
+      (kind, body) => ({
+        state: "media-observed" as const,
+        media: projectPrivateMediaEvidence(
+          kind,
+          nativeId,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      }),
+      maxPrivateHistoryBytes,
+    )(input, permit);
+    return result.state === "media-observed" ? result.media : null;
   };
 }
 
