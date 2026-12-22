@@ -602,6 +602,62 @@ test("the private setup saves disabled drafts after two factors and never reveal
       .getByText("Parcourir le catalogue Radarr", { exact: true })
       .click();
     await page.unroute("**/instance-drafts/private-radarr-page");
+    let queueReads = 0;
+    await page.route("**/instance-drafts/private-queue", async (route) => {
+      queueReads++;
+      const input = route.request().postDataJSON();
+      expect(input.page).toBe(1);
+      expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      if (queueReads > 1) return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "observed",
+          kind: "radarr",
+          page: 1,
+          totalRecords: 1,
+          nextPage: null,
+          beyondPageLimit: false,
+          observedAt: "2026-01-01T00:00:00.000Z",
+          rows: [
+            {
+              queueId: 3,
+              label: "Transfert fictif",
+              state: "downloading",
+              progress: 50,
+              sizeBytes: 100,
+              remainingBytes: 50,
+            },
+          ],
+        },
+      });
+    });
+    const queuePanel = movieRow.locator("details").filter({
+      has: page.getByText("File de téléchargement", { exact: true }),
+    });
+    await queuePanel
+      .getByText("File de téléchargement", { exact: true })
+      .click();
+    expect(queueReads).toBe(0);
+    await queuePanel.getByRole("button", { name: "Lire la file" }).click();
+    await expect(queuePanel.getByText("Transfert fictif")).toBeVisible();
+    await expect(queuePanel.getByText("50%", { exact: false })).toBeVisible();
+    await expect(queuePanel.locator("time")).toHaveAttribute(
+      "datetime",
+      "2026-01-01T00:00:00.000Z",
+    );
+    await expect(
+      queuePanel.getByText("Restant : 50 octets", { exact: false }),
+    ).toBeVisible();
+    await queuePanel.getByRole("button", { name: "Lire la file" }).click();
+    await expect(
+      queuePanel.getByText("File indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(queuePanel.getByRole("listitem")).toHaveCount(0);
+    await queuePanel
+      .getByText("File de téléchargement", { exact: true })
+      .click();
+    await page.unroute("**/instance-drafts/private-queue");
+
     const destinationCalls = [];
     const profile = { id: 11, name: "Profil de test" };
     const folder = { id: 21, path: "/dossier-test" };

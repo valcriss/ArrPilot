@@ -1,3 +1,8 @@
+import {
+  maxPrivateQueueBytes,
+  privateQueueMaxPage,
+  projectPrivateQueue,
+} from "./private-arr-queue.js";
 import { projectBoundedMovieStream } from "./bounded-movie-projection.js";
 import {
   maxPrivateSonarrCalendarBytes,
@@ -132,7 +137,8 @@ type ArrReadPath =
   | "/api/v3/movie"
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
-  | `/api/v3/calendar?${string}`;
+  | `/api/v3/calendar?${string}`
+  | `/api/v3/queue?page=${number}&pageSize=25`;
 
 function createVerifiedRead<T>(
   { admit, connect, readKey, timeoutMs = 2500 }: Options,
@@ -256,6 +262,34 @@ function createVerifiedRead<T>(
 /** Internal read-operations. Fixed paths selected by the trusted caller. */
 export function createVerifiedArrStatus(options: Options) {
   return createVerifiedRead(options, "/api/v3/system/status", projectArrStatus);
+}
+
+/** Queue is read via the exact approved Arr binding, not its download client. */
+export function createVerifiedPrivateQueueReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, page: number) => {
+    if (
+      !permit ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > privateQueueMaxPage
+    )
+      return { state: "unavailable" } as const;
+    const read = createVerifiedRead(
+      options,
+      `/api/v3/queue?page=${page}&pageSize=25`,
+      (kind, body) =>
+        projectPrivateQueue(
+          kind,
+          page,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      maxPrivateQueueBytes,
+    );
+    const result = await read(input, permit);
+    return result.state === "observed"
+      ? result
+      : ({ state: "unavailable" } as const);
+  };
 }
 
 /** One exact numeric series observed through the approved Sonarr source. */

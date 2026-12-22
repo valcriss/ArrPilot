@@ -1446,6 +1446,7 @@ async function privateDockerMcp() {
           "read_local_arr_mixed_catalogue",
           "read_local_arr_work_catalogue",
           destinationTool,
+          "read_local_arr_download_queue",
         ],
       );
       const mixed = await rpc(token, "tools/call", {

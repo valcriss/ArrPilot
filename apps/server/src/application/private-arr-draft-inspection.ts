@@ -1,3 +1,4 @@
+import { privateQueueInput } from "./private-arr-queue.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { z } from "zod";
@@ -37,6 +38,7 @@ import {
   createVerifiedPrivateCatalogueRows,
   createVerifiedPrivateSonarrEpisodeReader,
   createVerifiedPrivateSonarrCalendarReader,
+  createVerifiedPrivateQueueReader,
   type VerifiedArrConnect,
 } from "./verified-arr-status.js";
 
@@ -697,6 +699,32 @@ export function createPrivateArrDraftInspection(
       : result;
   }
 
+  async function inspectQueue(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateQueueInput.safeParse(request);
+    if (contract !== "private-web" || !query.success)
+      return { state: "not-approved" } as const;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      async (read, input, permit) => {
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const queue = await createVerifiedPrivateQueueReader(read)(
+          input,
+          permit,
+          query.data.page,
+        );
+        return queue.state === "observed" ? queue : null;
+      },
+    );
+    return result.state === "available" ? result.value : result;
+  }
+
   async function inspectRadarrPage(
     actor: string,
     request: unknown,
@@ -737,6 +765,7 @@ export function createPrivateArrDraftInspection(
 
   return Object.assign(inspect, {
     inspectRadarrPage,
+    inspectQueue,
     checkApproval,
     reviewObservations,
     inspectSonarrEpisodes,

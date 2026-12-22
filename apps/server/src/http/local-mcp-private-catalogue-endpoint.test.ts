@@ -120,6 +120,16 @@ test("the dedicated local resource never registers demo, write, or download tool
       >
     >()
     .mockResolvedValue(emptyWorkCatalogue);
+  const readQueue = vi.fn(async () => ({
+    state: "observed" as const,
+    kind: "radarr" as const,
+    page: 1,
+    totalRecords: 0,
+    nextPage: null,
+    beyondPageLimit: false,
+    observedAt: "2026-01-01T00:00:00.000Z",
+    rows: [],
+  }));
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -145,6 +155,7 @@ test("the dedicated local resource never registers demo, write, or download tool
     readMixedAgenda,
     readMixedCatalogue,
     readWorkCatalogue,
+    readQueue,
   });
   const post = (
     method: string,
@@ -215,6 +226,25 @@ test("the dedicated local resource never registers demo, write, or download tool
       arguments: { source, extendedRadarr: true, resolution: "4K" },
     });
     expect(readPage).toHaveBeenCalledTimes(calls);
+    const queueChoice = {
+      name: "read_local_arr_download_queue",
+      arguments: { source },
+    };
+    expect(await result("tools/call", queueChoice)).toMatchObject({
+      result: {
+        structuredContent: {
+          state: "observed",
+          kind: "radarr",
+          totalRecords: 0,
+        },
+      },
+    });
+    const queueCalls = readQueue.mock.calls.length;
+    await result("tools/call", {
+      ...queueChoice,
+      arguments: { source, page: 101 },
+    });
+    expect(readQueue).toHaveBeenCalledTimes(queueCalls);
     readPage.mockClear();
     const metadata = await endpoint.fetch(
       new Request(origin + "/.well-known/oauth-protected-resource/mcp"),
@@ -279,6 +309,10 @@ test("the dedicated local resource never registers demo, write, or download tool
               destructiveHint: false,
               openWorldHint: false,
             },
+          },
+          {
+            name: "read_local_arr_download_queue",
+            annotations: { readOnlyHint: true, destructiveHint: false },
           },
         ],
       },
