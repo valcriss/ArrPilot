@@ -274,3 +274,79 @@ seule. Elle recherche l’empreinte et vérifie que le compte est actif et la
 session non révoquée dans une seule lecture. Le service interne applique ses
 échéances après la requête ; un résultat valide ne contient que l’identifiant
 du compte et n’accorde aucun droit ni ne prolonge la session.
+
+## Durable command provenance (no native dispatch installed)
+
+The additive command-ledger migration creates a minimal ArrPilot journal for
+explicit media command intents. It does not activate sources, supply an Arr
+adapter, grant an OAuth scope, or install a Web/MCP command endpoint. The
+private read-only kit still cannot download or write. The internal
+`runArrCommandLedger` capability belongs to a verified startup database
+lease. Future callers must authenticate the user, confirm the exact intended
+action through Web/MCP, verify the approved source binding and fresh native
+compatibility/duplicate evidence independently, and revalidate the live
+channel write scope immediately before any external transport.
+
+The repository rechecks active built-in administrator/user, enabled source
+with matching native kind, current explicit `write` grant, and **no draft**.
+Observer/read-only, disabled, foreign or revoked sources are not eligible.
+Read access is limited to the creator and a currently visible source with
+read/write grant; the inventory is source-specific and cursor-bounded. Rows
+store only an opaque UUID for the logical operation, creator/source, exact
+native media coordinates, operation/channel, normalized states/reasons,
+timestamps and an optional native command ID for an acknowledged targeted
+search. No raw release, GUID, URL, title, download ID, credential, token,
+or result cache is persisted. Only a domain-separated digest of the one-time
+internal claim ID is persisted; the raw claim ID is returned once to the
+internal claimant and never appears in a public receipt.
+
+### State and retry contract
+
+- `reserved`: explicit local intent, **not sent**. Same UUID and exact
+  intent replays the receipt, never grants another dispatch; conflicting
+  same-key inputs and foreign identities cannot retarget it.
+- `dispatching`: durable dispatch intent before transport. Atomic claiming
+  selects one caller, and a second atomic one-time admission rechecks current
+  source/grant and records the local admission timestamp. Neither proves
+  that an external command was sent.
+- `accepted`: a trusted adapter has acknowledged acceptance, not completion,
+  transfer or file presence. A targeted search requires a positive native
+  command ID, a release grab does not invent one.
+- `rejected`: a trusted adapter has proven explicit refusal.
+- `outcome-unknown`: ambiguous response, interrupted dispatch, or lost
+  authorization; **no automatic resend**. A conflicting later observation
+  requires a separate reconciliation path.
+- `cancelled-before-dispatch`: a reservation never claimed for transport,
+  cancelled by its owner or on restart.
+
+Every state transition and its normalized event is committed together under
+an exclusive startup lease and an immediate SQLite transaction in verified
+WAL mode, with FULL synchronous durability for dispatch-intent/admission.
+The unique pending-target index blocks a second unresolved command for the
+same source/native item (including another actor, operation, or differently
+reported parent coordinates). Acceptance remains
+blocking until future independent reconciliation, rather than assuming
+completion. Events remain ordered by their stable IDs, not inferred time
+intervals. Read receipts explicitly say transfer/file not checked.
+
+Startup never retries a request. Previously reserved intents are cancelled,
+and unresolved dispatch intents become outcome-unknown; this recovery must
+succeed before the startup lease is returned. A source revoked during
+transport cannot authorize another attempt or expose its receipt; the
+exact outstanding claim can only record uncertainty.
+
+Fresh installations start with an empty journal. Migrating an existing
+installation holds command writes pending future explicit reconciliation
+review. Restoring any snapshot also holds commands independently of
+source/grant reactivation, and quarantines both reserved and dispatching
+rows as outcome-unknown because a snapshot may predate a later dispatch.
+The recovery preview includes `commandsQuarantined` and
+`commandWritesHeld`. No hold-release or native reconciliation procedure is
+installed in this tranche.
+
+The coordinator's protocol is tested with a disposable SQLite database
+and an injected fictional transport (success/refusal/timeout and replay).
+No real Sonarr/Radarr command is issued, and the fixture is not a production
+transport. Native command execution, live source configuration, permission
+reconciliation and a user-facing historical command view remain separate
+work.

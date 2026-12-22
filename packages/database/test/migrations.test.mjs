@@ -87,6 +87,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20261214225500_monitoring_rule_intents",
           "20261215032000_monitoring_rule_suspension_events",
           "20261216005000_monitoring_rule_episode_conditions",
+          "20261222114500_arr_command_ledger",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

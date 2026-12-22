@@ -1,0 +1,504 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, cp, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { URL } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { acquireStartupDatabase } from "../dist/index.mjs";
+import { applyMigrations } from "./prisma-fixture.mjs";
+import { assertDatabaseSchema } from "../src/schema-check.mjs";
+import { enableDatabaseWal } from "../src/wal-maintenance.mjs";
+import {
+  backupLocalInstallation,
+  restoreLocalInstallation,
+} from "../src/local-recovery.mjs";
+import { previewRestoreImpact } from "../src/local-recovery-impact.mjs";
+
+const cleanups = new WeakMap();
+function cleanup(t, work) {
+  let tasks = cleanups.get(t);
+  if (!tasks) {
+    tasks = [];
+    cleanups.set(t, tasks);
+    t.after(async () => {
+      for (const f of tasks.reverse()) await f();
+    });
+  }
+  tasks.push(work);
+}
+const movie = { kind: "film", movieId: 8, tmdbId: 401 };
+const episode = {
+  kind: "episode",
+  seriesId: 8,
+  episodeId: 91,
+  seasonNumber: 1,
+  episodeNumber: 1,
+};
+function intent(
+  target = movie,
+  sourceId = "films",
+  operation = "release-grab",
+) {
+  return {
+    sourceId,
+    operationId: randomUUID(),
+    operation,
+    channel: "mcp",
+    target,
+  };
+}
+const key = (q) => ({ sourceId: q.sourceId, operationId: q.operationId });
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-command-ledger-"));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "fixture.db");
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+  const db = new DatabaseSync(file, { allowExtension: false });
+  cleanup(t, () => db.close());
+  const user = db.prepare(
+    "INSERT INTO user_accounts (id,email_normalized,is_active,role_key,created_at) VALUES (?,?,?,?,CURRENT_TIMESTAMP)",
+  );
+  for (const [id, active, role] of [
+    ["admin", 1, "administrator"],
+    ["member", 1, "user"],
+    ["observer", 1, "observer"],
+    ["reader", 1, "user"],
+    ["inactive", 0, "user"],
+  ])
+    user.run(id, id + "@example.invalid", active, role);
+  db.exec("INSERT INTO roles (key,is_builtin) VALUES ('custom',0)");
+  user.run("custom", "custom@example.invalid", 1, "custom");
+  const source = db.prepare(
+    "INSERT INTO arr_instances (id,kind,name,is_enabled) VALUES (?,?,?,?)",
+  );
+  for (const [id, kind, on] of [
+    ["films", "radarr", 1],
+    ["series", "sonarr", 1],
+    ["other-films", "radarr", 1],
+    ["disabled", "radarr", 0],
+    ["draft-source", "radarr", 1],
+  ])
+    source.run(id, kind, id, on);
+  db.exec(
+    "INSERT INTO arr_instance_drafts (instance_id) VALUES ('draft-source')",
+  );
+  const grant = db.prepare("INSERT INTO arr_instance_grants VALUES (?,?,?)");
+  for (const target of [
+    "films",
+    "series",
+    "other-films",
+    "disabled",
+    "draft-source",
+  ])
+    grant.run("admin", target, "write");
+  grant.run("member", "films", "write");
+  grant.run("observer", "films", "write");
+  grant.run("reader", "films", "read");
+  grant.run("inactive", "films", "write");
+  grant.run("custom", "films", "write");
+  return { dir, file, db, grant };
+}
+async function leaseFor(t, file) {
+  const lease = await acquireStartupDatabase(file);
+  assert.equal(lease.status, "verified");
+  cleanup(t, () => lease.release());
+  return lease;
+}
+function command(lease, actor = "admin") {
+  return async (action, q) => lease.runArrCommandLedger(actor, action, q);
+}
+test("local reservation requires exact enabled write grant; replay and unresolved target cannot duplicate command", async (t) => {
+  const { file, db } = await fixture(t),
+    lease = await leaseFor(t, file),
+    run = command(lease);
+  const q = intent();
+  for (const actor of ["observer", "reader", "inactive", "custom", "unknown"])
+    assert.deepEqual(await command(lease, actor)("reserve", q), {
+      state: "not-visible",
+    });
+  for (const sourceId of ["disabled", "draft-source", "foreign"])
+    assert.deepEqual(await run("reserve", { ...q, sourceId }), {
+      state: "not-visible",
+    });
+  assert.deepEqual(await run("reserve", { ...q, target: episode }), {
+    state: "invalid-target",
+  });
+  assert.deepEqual(
+    await run("reserve", { ...q, rawGuid: "https://private.invalid" }),
+    { state: "invalid" },
+  );
+  assert.deepEqual(
+    await run("reserve", {
+      ...q,
+      target: { ...movie, downloadUrl: "https://private.invalid" },
+    }),
+    { state: "invalid" },
+  );
+  const result = await run("reserve", q);
+  assert.equal(result.state, "recorded");
+  assert.equal(result.receipt.state, "reserved");
+  assert.equal(result.receipt.reason, "confirmed-intent");
+  assert.equal(result.receipt.dispatchAdmittedAt, null);
+  assert.equal(result.receipt.transfer, "not-checked");
+  assert.equal(result.receipt.file, "not-checked");
+  assert.equal(result.receipt.events.length, 1);
+  assert.doesNotMatch(JSON.stringify(result), /claimId|rawGuid|downloadUrl/u);
+  assert.deepEqual(await run("reserve", q), {
+    state: "replayed",
+    receipt: result.receipt,
+  });
+  assert.deepEqual(
+    await run("reserve", { ...q, target: { ...movie, tmdbId: 402 } }),
+    { state: "conflict" },
+  );
+  assert.deepEqual(await command(lease, "member")("reserve", q), {
+    state: "not-visible",
+  });
+  assert.deepEqual(await command(lease, "member")("read", key(q)), {
+    state: "not-visible",
+  });
+  assert.deepEqual(await command(lease, "member")("reserve", intent()), {
+    state: "target-unresolved",
+  });
+  assert.deepEqual(
+    await run("reserve", intent(movie, "films", "targeted-search")),
+    { state: "target-unresolved" },
+  );
+  const independent = await run("reserve", intent(movie, "other-films"));
+  assert.equal(independent.state, "recorded");
+  const independentEpisode = await run("reserve", intent(episode, "series"));
+  assert.equal(independentEpisode.state, "recorded");
+  assert.deepEqual(
+    await run("reserve", intent({ ...episode, seriesId: 999 }, "series")),
+    { state: "target-unresolved" },
+  );
+  assert.equal(
+    (
+      await run(
+        "reserve",
+        intent({ ...episode, episodeId: 92, episodeNumber: 2 }, "series"),
+      )
+    ).state,
+    "recorded",
+  );
+  const cancelled = await run("cancel", key(q));
+  assert.equal(cancelled.receipt.state, "cancelled-before-dispatch");
+  assert.equal(
+    (await run("reserve", q)).receipt.state,
+    "cancelled-before-dispatch",
+  );
+  assert.equal((await run("reserve", intent())).state, "recorded");
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM arr_command_events WHERE command_id=?",
+      )
+      .get(q.operationId).n,
+    2,
+  );
+});
+test("claim and admission are consumed once; accepted, rejected and ambiguous results retain accurate evidence", async (t) => {
+  const { file, db } = await fixture(t),
+    lease = await leaseFor(t, file),
+    run = command(lease);
+  const q = intent(movie, "films", "targeted-search");
+  assert.equal((await run("reserve", q)).state, "recorded");
+  const claims = await Promise.all([
+    run("claim", key(q)),
+    run("claim", key(q)),
+  ]);
+  const claim = claims.find((x) => x.state === "claimed");
+  assert.ok(claim);
+  const storedClaim = db
+    .prepare("SELECT claim_digest FROM arr_command_intents WHERE id=?")
+    .get(q.operationId).claim_digest;
+  assert.match(storedClaim, /^[0-9a-f]{64}$/u);
+  assert.notEqual(storedClaim, claim.claimId);
+
+  assert.equal(claims.filter((x) => x.state === "claimed").length, 1);
+  assert.equal(claim.receipt.state, "dispatching");
+  assert.equal(claim.receipt.dispatchAdmittedAt, null);
+  const p = { ...key(q), claimId: claim.claimId };
+  assert.deepEqual(
+    await run("settle", { ...p, outcome: "accepted", nativeCommandId: 48 }),
+    { state: "invalid-result" },
+  );
+  assert.deepEqual(
+    await run("admit-dispatch", { ...p, claimId: randomUUID() }),
+    { state: "not-claimable" },
+  );
+  const admitted = await Promise.all([
+    run("admit-dispatch", p),
+    run("admit-dispatch", p),
+  ]);
+  assert.equal(admitted.filter((r) => r.state === "admitted").length, 1);
+  assert.deepEqual(await run("admit-dispatch", p), { state: "not-claimable" });
+  const inFlight = await run("read", key(q));
+  assert.ok(inFlight.receipt.dispatchAdmittedAt);
+  assert.equal(Object.hasOwn(inFlight.receipt, "claimId"), false);
+  assert.deepEqual(await run("settle", { ...p, outcome: "accepted" }), {
+    state: "invalid-result",
+  });
+  const accepted = await run("settle", {
+    ...p,
+    outcome: "accepted",
+    nativeCommandId: 48,
+  });
+  assert.equal(accepted.receipt.state, "accepted");
+  assert.equal(accepted.receipt.nativeCommandId, 48);
+  assert.equal(accepted.receipt.transfer, "not-checked");
+  assert.equal(accepted.receipt.events.length, 3);
+  assert.deepEqual(
+    await run("settle", { ...p, outcome: "accepted", nativeCommandId: 48 }),
+    { state: "replayed", receipt: accepted.receipt },
+  );
+  assert.deepEqual(await run("settle", { ...p, outcome: "rejected" }), {
+    state: "conflict",
+  });
+  assert.deepEqual(await run("reserve", intent()), {
+    state: "target-unresolved",
+  });
+  const e = intent(episode, "series");
+  await run("reserve", e);
+  const ec = await run("claim", key(e));
+  const ep = { ...key(e), claimId: ec.claimId };
+  await run("admit-dispatch", ep);
+  const rejected = await run("settle", { ...ep, outcome: "rejected" });
+  assert.equal(rejected.receipt.state, "rejected");
+  assert.equal(
+    (await run("reserve", intent(episode, "series"))).state,
+    "recorded",
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+test("revoked grants cannot dispatch; uncertain result and crash recovery never permit replay of native attempt", async (t) => {
+  const { file, db, grant } = await fixture(t);
+  let lease = await leaseFor(t, file),
+    run = command(lease);
+  const q = intent(),
+    e = intent(episode, "series"),
+    reserved = intent(
+      { ...episode, episodeId: 93, episodeNumber: 3 },
+      "series",
+    );
+  await run("reserve", q);
+  const cq = await run("claim", key(q));
+  await run("admit-dispatch", { ...key(q), claimId: cq.claimId });
+  db.exec(
+    "DELETE FROM arr_instance_grants WHERE user_id='admin' AND instance_id='films'",
+  );
+  assert.deepEqual(
+    await run("settle", {
+      ...key(q),
+      claimId: cq.claimId,
+      outcome: "accepted",
+    }),
+    { state: "not-visible" },
+  );
+  assert.deepEqual(await run("read", key(q)), { state: "not-visible" });
+  grant.run("admin", "films", "read");
+  const unknown = await run("read", key(q));
+  assert.equal(unknown.receipt.state, "outcome-unknown");
+  assert.equal(unknown.receipt.reason, "authorization-changed");
+  assert.deepEqual(await run("reserve", intent()), { state: "not-visible" });
+  db.exec(
+    "UPDATE arr_instance_grants SET level='write' WHERE user_id='admin' AND instance_id='films'",
+  );
+  assert.deepEqual(await run("reserve", intent()), {
+    state: "target-unresolved",
+  });
+  await run("reserve", e);
+  const ce = await run("claim", key(e));
+  await run("admit-dispatch", { ...key(e), claimId: ce.claimId });
+  await run("reserve", reserved);
+  await lease.release();
+  assert.deepEqual(await run("claim", key(reserved)), { state: "unavailable" });
+  lease = await leaseFor(t, file);
+  run = command(lease);
+  const recovered = await run("read", key(e)),
+    abandoned = await run("read", key(reserved));
+  assert.equal(recovered.receipt.state, "outcome-unknown");
+  assert.equal(recovered.receipt.reason, "startup-interrupted");
+  assert.equal(abandoned.receipt.state, "cancelled-before-dispatch");
+  assert.equal(abandoned.receipt.reason, "startup-reservation");
+  assert.deepEqual(
+    await run("admit-dispatch", { ...key(e), claimId: ce.claimId }),
+    { state: "not-claimable" },
+  );
+  assert.deepEqual(
+    await run("settle", {
+      ...key(e),
+      claimId: ce.claimId,
+      outcome: "accepted",
+    }),
+    { state: "conflict" },
+  );
+  assert.deepEqual(await run("reserve", intent(episode, "series")), {
+    state: "target-unresolved",
+  });
+  assert.equal(
+    (await run("reserve", intent(reserved.target, "series"))).state,
+    "recorded",
+  );
+  await lease.release();
+  lease = await leaseFor(t, file);
+  run = command(lease);
+  assert.equal((await run("read", key(e))).receipt.events.length, 3);
+});
+test("restoring an older snapshot holds new command writes and quarantines unsubmitted and dispatching rows", async (t) => {
+  const { file, dir, db } = await fixture(t),
+    lease = await leaseFor(t, file),
+    run = command(lease);
+  const q = intent(),
+    e = intent(episode, "series");
+  await run("reserve", q);
+  await run("claim", key(q));
+  await run("reserve", e);
+  await lease.release();
+  const archive = join(dir, "archive.db"),
+    restored = join(dir, "restored.db");
+  await backupLocalInstallation(file, archive);
+  const preview = previewRestoreImpact(
+    archive,
+    "fixture",
+    "plain",
+    "keys-not-required",
+  );
+  assert.equal(preview.reset.commandsQuarantined, 2);
+  assert.equal(preview.reset.commandWritesHeld, 1);
+  await restoreLocalInstallation(archive, restored);
+  const restoredDB = new DatabaseSync(restored);
+  cleanup(t, () => restoredDB.close());
+  assert.deepEqual(
+    {
+      ...restoredDB
+        .prepare("SELECT write_hold,hold_reason FROM arr_command_ledger_state")
+        .get(),
+    },
+    { write_hold: 1, hold_reason: "restored" },
+  );
+  assert.equal(
+    restoredDB
+      .prepare(
+        "SELECT count(*) AS n FROM arr_command_intents WHERE state='outcome-unknown' AND reason='restored-uncertain'",
+      )
+      .get().n,
+    2,
+  );
+  assert.equal(
+    restoredDB
+      .prepare(
+        "SELECT count(*) AS n FROM arr_command_events WHERE reason='restored-uncertain'",
+      )
+      .get().n,
+    2,
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM arr_command_intents WHERE state='dispatching'",
+      )
+      .get().n,
+    1,
+  );
+  // Even explicitly re-established fixture source grant cannot resume writes
+  // until future reconciliation review clears the separate hold.
+  restoredDB.exec(
+    "UPDATE arr_instances SET is_enabled=1 WHERE id='films'; INSERT INTO arr_instance_grants VALUES ('admin','films','write')",
+  );
+  const other = await leaseFor(t, restored),
+    restoredRun = command(other);
+  assert.equal(
+    (await restoredRun("read", key(q))).receipt.state,
+    "outcome-unknown",
+  );
+  assert.deepEqual(
+    await restoredRun("reserve", intent({ ...movie, movieId: 9 })),
+    { state: "held", reason: "restored" },
+  );
+});
+test("additive migration preserves prior accounts and sets a review hold for existing installations", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "arrpilot-command-upgrade-"));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "old.db"),
+    old = join(dir, "migrations");
+  const root = new URL("../prisma/migrations/", import.meta.url);
+  await cp(root, old, {
+    recursive: true,
+    filter: (path) =>
+      !String(path).includes("20261222114500_arr_command_ledger"),
+  });
+  const schema = join(dir, "old.prisma");
+  await writeFile(schema, 'datasource db {\n provider = "sqlite"\n }\n');
+  const config = join(dir, "old.config.mts");
+  await writeFile(
+    config,
+    'export default { schema: "old.prisma", migrations: { path: "migrations" }, datasource: { url: process.env.ARRPILOT_MIGRATION_DATABASE_URL } };\n',
+  );
+  applyMigrations(file, config);
+  const db = new DatabaseSync(file);
+  db.exec(
+    "INSERT INTO user_accounts VALUES ('existing','existing@example.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+  );
+  db.close();
+  assert.throws(() => assertDatabaseSchema(file), {
+    code: "DATABASE_SCHEMA_MIGRATION_MISSING",
+  });
+  applyMigrations(file);
+  assertDatabaseSchema(file);
+  const migrated = new DatabaseSync(file, { readOnly: true });
+  cleanup(t, () => migrated.close());
+  assert.equal(
+    migrated.prepare("SELECT id FROM user_accounts").get().id,
+    "existing",
+  );
+  assert.deepEqual(
+    {
+      ...migrated
+        .prepare("SELECT write_hold,hold_reason FROM arr_command_ledger_state")
+        .get(),
+    },
+    { write_hold: 1, hold_reason: "migration-review" },
+  );
+  assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(
+    (await readdir(old)).includes("20261222114500_arr_command_ledger"),
+    false,
+  );
+});
+test("receipt inventory is cursor-bounded and scoped, and schema refuses missing duplicate guard", async (t) => {
+  const { file, db } = await fixture(t),
+    lease = await leaseFor(t, file),
+    run = command(lease);
+  for (let i = 1; i <= 21; i++) {
+    const q = intent({ ...movie, movieId: 100 + i, tmdbId: 400 + i });
+    assert.equal((await run("reserve", q)).state, "recorded");
+    assert.equal(
+      (await run("cancel", key(q))).receipt.state,
+      "cancelled-before-dispatch",
+    );
+  }
+  const first = await run("list", { sourceId: "films" });
+  assert.equal(first.receipts.length, 20);
+  assert.ok(first.next);
+  const last = await run("list", { sourceId: "films", after: first.next });
+  assert.equal(last.receipts.length, 1);
+  assert.equal(last.next, null);
+  assert.equal(
+    new Set([...first.receipts, ...last.receipts].map((r) => r.operationId))
+      .size,
+    21,
+  );
+  assert.deepEqual(
+    await command(lease, "member")("list", { sourceId: "films" }),
+    { state: "listed", next: null, receipts: [] },
+  );
+  await lease.release();
+  db.exec("DROP INDEX arr_command_unresolved_target_key");
+  assert.throws(() => assertDatabaseSchema(file), {
+    code: "DATABASE_SCHEMA_LAYOUT",
+  });
+});

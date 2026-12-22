@@ -76,6 +76,74 @@ export type PrivateArrDraftBinding = Readonly<{
   revision: string;
 }>;
 
+export type CommandTarget =
+  | { kind: "film"; movieId: number; tmdbId: number }
+  | {
+      kind: "episode";
+      seriesId: number;
+      episodeId: number;
+      seasonNumber: number;
+      episodeNumber: number;
+    };
+export type CommandState =
+  | "reserved"
+  | "dispatching"
+  | "accepted"
+  | "rejected"
+  | "outcome-unknown"
+  | "cancelled-before-dispatch";
+export type CommandReceipt = Readonly<{
+  operationId: string;
+  sourceId: string;
+  operation: "release-grab" | "targeted-search";
+  channel: "web" | "mcp";
+  target: CommandTarget;
+  state: CommandState;
+  reason: string;
+  createdAt: string;
+  updatedAt: string;
+  dispatchAdmittedAt: string | null;
+  nativeCommandId: number | null;
+  transfer: "not-checked";
+  file: "not-checked";
+  events: readonly Readonly<{
+    sequence: number;
+    state: CommandState;
+    reason: string;
+    origin: "actor" | "adapter" | "system";
+    observedAt: string;
+  }>[];
+}>;
+export type CommandLedgerAction =
+  | "reserve"
+  | "read"
+  | "list"
+  | "claim"
+  | "cancel"
+  | "admit-dispatch"
+  | "settle";
+export type CommandLedgerResult =
+  | {
+      state:
+        | "invalid"
+        | "unavailable"
+        | "not-visible"
+        | "conflict"
+        | "target-unresolved"
+        | "invalid-target"
+        | "not-claimable"
+        | "invalid-result"
+        | "admitted";
+    }
+  | { state: "held"; reason: "migration-review" | "restored" }
+  | { state: "recorded" | "replayed" | "visible"; receipt: CommandReceipt }
+  | { state: "claimed"; claimId: string; receipt: CommandReceipt }
+  | {
+      state: "listed";
+      next: { createdAtMs: number; operationId: string } | null;
+      receipts: readonly CommandReceipt[];
+    };
+
 type VerifiedDatabase = {
   readonly status: "verified";
   readonly settings: InstallationSettings | null;
@@ -87,6 +155,7 @@ type BlockedDatabase = {
     | "DATABASE_MAINTENANCE_LOCKED"
     | "DATABASE_SCHEMA_UNVERIFIED"
     | "DATABASE_SETTINGS_UNAVAILABLE"
+    | "DATABASE_COMMAND_RECOVERY_UNAVAILABLE"
     | "DATABASE_LOCK_RELEASE_FAILED";
 };
 
@@ -216,6 +285,13 @@ export function acquireStartupDatabase(databasePath: string): Promise<
             rules: (PrivateMonitoringSuspension & { ruleId: string })[];
           }
       >;
+      /** Internal command journal only; caller authenticates scope and confirmation.
+       * No adapter, network action, or URL can be supplied. Claim ID stays internal. */
+      readonly runArrCommandLedger: (
+        actorId: unknown,
+        action: CommandLedgerAction,
+        candidate: unknown,
+      ) => Promise<CommandLedgerResult>;
       /** Read-only snapshot for an already authenticated subject. */
       readonly readArrReadScope: (
         userId: unknown,

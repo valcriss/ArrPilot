@@ -282,6 +282,90 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT rule_id, ordinal, season, episode FROM monitoring_rule_episode_positions LIMIT 0",
     );
+    requireSchema(
+      table.get("arr_command_ledger_state") &&
+        table.get("arr_command_intents") &&
+        table.get("arr_command_events"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id FROM arr_command_intents LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
+    );
+    const commandGate = db
+      .prepare(
+        "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state",
+      )
+      .all();
+    const unresolvedIndex = db
+      .prepare(
+        `SELECT name FROM pragma_index_list('arr_command_intents') WHERE name = 'arr_command_unresolved_target_key' AND "unique" = 1 AND partial = 1`,
+      )
+      .get();
+    const unresolvedColumns = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('arr_command_unresolved_target_key') ORDER BY seqno",
+      )
+      .all();
+    const unresolvedSql = db
+      .prepare(
+        "SELECT sql FROM sqlite_schema WHERE name = 'arr_command_unresolved_target_key' AND type='index'",
+      )
+      .get()?.sql;
+    const eventIndex = db
+      .prepare(
+        `SELECT name FROM pragma_index_list('arr_command_events') WHERE name='arr_command_events_command_id_state_key' AND "unique"=1 AND partial=0`,
+      )
+      .get();
+    const eventColumns = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('arr_command_events_command_id_state_key') ORDER BY seqno",
+      )
+      .all();
+    const cmdForeignKeys = db
+      .prepare(
+        `SELECT "from" AS name,"table" AS target FROM pragma_foreign_key_list('arr_command_intents') WHERE "to"='id' AND on_delete='SET NULL' AND on_update='RESTRICT' ORDER BY "from"`,
+      )
+      .all();
+    const eventForeignKey = db
+      .prepare(
+        `SELECT 1 FROM pragma_foreign_key_list('arr_command_events') WHERE "from"='command_id' AND "table"='arr_command_intents' AND "to"='id' AND on_delete='CASCADE' AND on_update='RESTRICT'`,
+      )
+      .get();
+    requireSchema(
+      commandGate.length === 1 &&
+        commandGate[0]?.id === 1 &&
+        ((commandGate[0].write_hold === 0 &&
+          commandGate[0].hold_reason === "fresh") ||
+          (commandGate[0].write_hold === 1 &&
+            ["migration-review", "restored"].includes(
+              commandGate[0].hold_reason,
+            ))) &&
+        unresolvedIndex &&
+        JSON.stringify(unresolvedColumns.map((c) => c.name)) ===
+          JSON.stringify(["instance_id", "target_kind", "item_id"]) &&
+        typeof unresolvedSql === "string" &&
+        unresolvedSql
+          .replace(/\s+/gu, " ")
+          .endsWith(
+            `WHERE "instance_id" IS NOT NULL AND "state" IN ('reserved', 'dispatching', 'accepted', 'outcome-unknown')`,
+          ) &&
+        cmdForeignKeys.length === 2 &&
+        cmdForeignKeys[0]?.name === "creator_id" &&
+        cmdForeignKeys[0]?.target === "user_accounts" &&
+        cmdForeignKeys[1]?.name === "instance_id" &&
+        cmdForeignKeys[1]?.target === "arr_instances" &&
+        eventForeignKey &&
+        eventIndex &&
+        JSON.stringify(eventColumns.map((c) => c.name)) ===
+          JSON.stringify(["command_id", "state"]),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(table.get("bootstrap_state"), "DATABASE_SCHEMA_LAYOUT");
     db.prepare(
       "SELECT id, token_digest, expires_at_ms, completed_at_ms FROM bootstrap_state LIMIT 0",

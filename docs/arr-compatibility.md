@@ -585,3 +585,16 @@ the same reference do not produce multiple receipts or native reads.
 This is session-local (not a durable command register); no Arr command is
 issued, execution remains unauthorized, and no absence of duplicates or
 write permission is asserted.
+
+#### Durable command journal boundary
+
+ArrPilot has an internal, lease-scoped SQLite command registry and one-time
+admission protocol (see [SQLite foundation](sqlite-foundation.md)).
+This is distinct from the private release viewing/selection receipt.
+The existing read-only Web and MCP surfaces do not create or dispatch
+native commands. Only an internal mock transport is exercised in the
+command-protocol integration test. A recorded intent, dispatch admission,
+adapter acknowledgment, ambiguous result and actual transfer/import/file
+are separate evidence. Disabled private drafts cannot acquire write
+admission. Restored installations hold command writes pending reconciliation;
+no automatic retry, real connection or grab is provided by this registry.

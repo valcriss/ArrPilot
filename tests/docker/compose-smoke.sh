@@ -497,6 +497,8 @@ node --input-type=module -e '
       monitoringRulesSuspended: 1,
       pendingFactorsDiscarded: 0,
       bootstrapTokensCleared: 0,
+      commandsQuarantined: 0,
+      commandWritesHeld: 1,
     },
   });
 ' "$dated_impact" "$dated_id"
