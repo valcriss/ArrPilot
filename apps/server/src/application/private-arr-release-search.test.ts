@@ -559,3 +559,152 @@ test("binds a file comparison to one rank, target and signed evidence without au
     }).success,
   ).toBe(false);
 });
+
+test("preparation matches unique private native identities, not title or rank", () => {
+  let now = 0;
+  const pages = createPrivateReleasePages(() => now);
+  const a = {
+    ...release,
+    indexerId: 7,
+    guid: "https://private.invalid/one?token=hidden",
+  };
+  const b = { ...release, indexerId: 7, guid: "https://private.invalid/two" };
+  const observed = projectPrivateReleaseObservation(film, [a, b])!;
+  const page = pages.save(input, "owner", "grant", "revision", film, observed);
+  if (page.status !== "observed") throw Error("expected page");
+  const query = privateReleaseSearchInput.parse({
+    ...input,
+    sessionId: page.sessionId,
+    prepareRank: 1,
+  });
+  const initial = pages.readPreparation(query, "owner", "grant", "revision");
+  if (initial?.status !== "ready") throw Error("expected exact selection");
+  expect(pages.readPreparation(query, "other", "grant", "revision")).toBeNull();
+  expect(pages.readPreparation(query, "owner", "other", "revision")).toBeNull();
+  expect(pages.readPreparation(query, "owner", "grant", "other")).toBeNull();
+  const complete = (rows: unknown[]) =>
+    pages.completePreparation(
+      query,
+      "owner",
+      "grant",
+      "revision",
+      initial.candidate,
+      projectPrivateReleaseObservation(film, rows)!,
+    );
+  const proof = complete([b, { ...a, age: 3 }]);
+  expect(proof).toMatchObject({
+    preparation: {
+      status: "revalidated",
+      rank: 1,
+      currentRank: 2,
+      execution: "not-authorized",
+      duplicateCheck: "not-proven",
+    },
+  });
+  expect(privateReleasePageOutput.safeParse(proof).success).toBe(true);
+  expect(
+    matchesPrivateReleasePage(privateReleasePageOutput.parse(proof), query),
+  ).toBe(true);
+  expect(
+    matchesPrivateReleasePage(privateReleasePageOutput.parse(proof), {
+      ...query,
+      prepareRank: 2,
+    }),
+  ).toBe(false);
+  expect(JSON.stringify(proof)).not.toMatch(
+    /private\.invalid|hidden|guid|indexerId|[a-f0-9]{64}/u,
+  );
+  expect(complete([b])).toMatchObject({ preparation: { status: "missing" } });
+  expect(complete([a, { ...a, mappedMovieId: 9 }])).toMatchObject({
+    preparation: { status: "ambiguous" },
+  });
+  expect(complete([{ ...a, size: 1025 }])).toMatchObject({
+    preparation: { status: "changed" },
+  });
+  expect(complete([{ ...a, mappedMovieId: 9 }])).toMatchObject({
+    preparation: { status: "changed" },
+  });
+  expect(complete([{ ...a, rejected: true }])).toMatchObject({
+    preparation: { status: "rejected" },
+  });
+  expect(complete([{ ...a, rejections: undefined }])).toMatchObject({
+    preparation: { status: "rejected" },
+  });
+  expect(complete([a, { ...b, guid: undefined }])).toMatchObject({
+    preparation: { status: "identity-unverified" },
+  });
+  expect(
+    complete(
+      Array.from({ length: 121 }, (_, i) => ({ ...a, guid: String(i) })),
+    ),
+  ).toMatchObject({ preparation: { status: "identity-unverified" } });
+  expect(
+    privateReleaseSearchInput.safeParse({ ...input, prepareRank: 1 }).success,
+  ).toBe(false);
+  expect(
+    privateReleaseSearchInput.safeParse({ ...query, compareFileRank: 1 })
+      .success,
+  ).toBe(false);
+  expect(
+    privateReleaseSearchInput.safeParse({ ...query, compareRanks: [1, 2] })
+      .success,
+  ).toBe(false);
+  now = 15 * 60_000;
+  expect(complete([a])).toEqual({ status: "unavailable" });
+});
+
+test("ineligible or ambiguous prior evidence and mismapped exact episodes cannot initiate preparation", () => {
+  const native = {
+    ...release,
+    mappedSeriesId: 8,
+    mappedSeasonNumber: 1,
+    mappedEpisodeNumbers: [1],
+    mappedEpisodeInfo: [{ id: 91, seasonNumber: 1, episodeNumber: 1 }],
+    fullSeason: false,
+    indexerId: 5,
+  };
+  const pages = createPrivateReleasePages();
+  const req = privateReleaseSearchInput.parse({
+    source,
+    target: episode,
+    filter: "all",
+  });
+  const start = (raw: unknown[], rank = 1) => {
+    const page = pages.save(
+      req,
+      "a",
+      "scope",
+      "r",
+      episode,
+      projectPrivateReleaseObservation(episode, raw)!,
+    );
+    if (page.status === "unavailable" || page.status === "busy")
+      throw Error("expected page");
+    return pages.readPreparation(
+      { ...req, sessionId: page.sessionId, prepareRank: rank },
+      "a",
+      "scope",
+      "r",
+    )?.status;
+  };
+  expect(start([native])).toBe("ready");
+  expect(start([native], 2)).toBe("rank-unavailable");
+  expect(start([{ ...native, fullSeason: true }])).toBe("ineligible");
+  expect(start([{ ...native, temporarilyRejected: true }])).toBe("ineligible");
+  expect(start([{ ...native, approved: false }])).toBe("ineligible");
+  expect(start([{ ...native, rejections: undefined }])).toBe("ineligible");
+  expect(
+    start([
+      {
+        ...native,
+        mappedEpisodeInfo: [{ id: 92, seasonNumber: 1, episodeNumber: 1 }],
+      },
+    ]),
+  ).toBe("identity-unverified");
+  expect(start([{ ...native, mappedEpisodeInfo: undefined }])).toBe(
+    "identity-unverified",
+  );
+  expect(start([{ ...native, indexerId: 0 }])).toBe("identity-unverified");
+  expect(start([native, native])).toBe("ambiguous");
+  expect(start([native, { ...native, indexerId: 6 }])).toBe("ready");
+});

@@ -1300,3 +1300,20 @@ déclaré par Arr et revérifie son association au même média. Pack, fichier
 partagé, absent ou identité incertaine ne sont pas assimilés à un fichier
 unique. Les écarts ne constituent ni un contrôle du disque ni une décision
 de remplacement. Une amélioration native peut remplacer le fichier existant.
+
+**Prepare exact selection / Préparer une sélection exacte :** explicitly
+choose one approved individual-release rank in the same still-valid
+observation, or send `prepareRank` with that session ID via MCP.
+This is mutually exclusive with both comparison actions. It may query
+Arr's configured indexers again; the exact native identity and media
+mapping must match uniquely. No replacement by title or new permission.
+The outcome explicitly says that duplicates are not proven absent and
+execution is not authorized. No download or command is issued.
+
+Choisir un rang individuel approuvé, puis « Rechercher à nouveau et
+préparer ». Cette recherche explicite peut interroger les indexeurs
+configurés. ArrPilot retrouve l'identité native exacte, pas un titre
+similaire. Si le résultat a disparu, changé ou est ambigu, il ne propose
+pas de substitution. Une préparation réussie n'autorise aucun
+téléchargement : les droits, la confirmation et les doublons restent à
+vérifier.

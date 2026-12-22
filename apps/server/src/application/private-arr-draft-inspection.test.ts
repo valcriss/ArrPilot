@@ -3887,3 +3887,118 @@ test("does not publish a file comparison after the release session expires durin
     vi.useRealTimers();
   }
 });
+
+test("explicit preparation re-searches only the selected mapped identity with repeated exact target and current permission", async () => {
+  const f = fixture("radarr"),
+    inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  const permission = { ...f.permission, selectionScope: "prepare-session" };
+  const request = {
+    source: draftId,
+    target: { kind: "film", movieId: 8, tmdbId: 401 },
+    filter: "all",
+  };
+  const a = {
+    approved: true,
+    rejected: false,
+    temporarilyRejected: false,
+    downloadAllowed: true,
+    rejections: [],
+    mappedMovieId: 8,
+    tmdbId: 401,
+    guid: "https://private.invalid/a",
+    indexerId: 5,
+    title: "Same",
+    size: 125,
+  };
+  const b = { ...a, guid: "https://private.invalid/b" };
+  f.releases.rows = [a, b, { ...a, guid: "third", rejected: true }];
+  const page = await inspect.inspectReleases("admin", request, permission);
+  if (page.status !== "observed") throw Error("expected observation");
+  const prepare = { ...request, sessionId: page.sessionId, prepareRank: 1 };
+  const before = f.paths.length;
+  expect(
+    await inspect.inspectReleases(
+      "admin",
+      { ...prepare, prepareRank: 3 },
+      permission,
+    ),
+  ).toMatchObject({ preparation: { status: "ineligible" } });
+  expect(
+    await inspect.inspectReleases("admin", prepare, {
+      ...permission,
+      selectionScope: "wrong",
+    }),
+  ).toEqual({ status: "unavailable" });
+  expect(f.paths).toHaveLength(before);
+  f.releases.rows = [b, a];
+  expect(
+    await inspect.inspectReleases("admin", prepare, permission),
+  ).toMatchObject({
+    preparation: {
+      status: "revalidated",
+      rank: 1,
+      currentRank: 2,
+      duplicateCheck: "not-proven",
+      execution: "not-authorized",
+    },
+  });
+  expect(f.paths.slice(before)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/release?movieId=8",
+    "/private/api/v3/movie/8",
+  ]);
+  const beforeChange = f.paths.length;
+  f.onRead.callback = () => {
+    if (f.paths.at(-1)?.includes("/release?")) f.mutate();
+  };
+  expect(await inspect.inspectReleases("admin", prepare, permission)).toEqual({
+    status: "unavailable",
+  });
+  expect(f.paths.slice(beforeChange)).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+    "/private/api/v3/release?movieId=8",
+  ]);
+});
+
+test("preparation never publishes or performs a second target read after the viewing session expires mid-search", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  try {
+    const f = fixture("radarr"),
+      inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    const permission = { ...f.permission, selectionScope: "short-preparation" };
+    const query = { source: draftId, target: { kind: "film", movieId: 8 } };
+    f.releases.rows = [
+      {
+        approved: true,
+        rejected: false,
+        temporarilyRejected: false,
+        downloadAllowed: true,
+        rejections: [],
+        mappedMovieId: 8,
+        tmdbId: 401,
+        indexerId: 5,
+        guid: "private",
+        size: 125,
+      },
+    ];
+    const page = await inspect.inspectReleases("admin", query, permission);
+    if (page.status !== "observed")
+      throw Error("Expected observed release page");
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/release?"))
+        vi.advanceTimersByTime(15 * 60_000 + 1);
+    };
+    expect(
+      await inspect.inspectReleases(
+        "admin",
+        { ...query, sessionId: page.sessionId, prepareRank: 1 },
+        permission,
+      ),
+    ).toEqual({ status: "unavailable" });
+    expect(f.paths).toHaveLength(6);
+  } finally {
+    vi.useRealTimers();
+  }
+});

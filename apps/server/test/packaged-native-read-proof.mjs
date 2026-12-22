@@ -833,6 +833,61 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "unavailable",
         );
         assert.equal(source.hits.length, unchanged);
+        // A selected row must be re-observed from its exact native identity,
+        // never matched by title. Explicit preparation is not a grab.
+        const candidate = mcp.rows.find((r) => r.rank === rankA);
+        assert.equal(candidate.decision, "approved");
+        const prepareReads = [
+          "/api/v3/system/status",
+          targetPath,
+          releasePath,
+          targetPath,
+        ];
+        const beforeWebPrepare = source.hits.length;
+        const webPrepared = await webRelease({
+          ...input,
+          sessionId: web.sessionId,
+          prepareRank: a.rank,
+        });
+        assert.equal(webPrepared.preparation.status, "revalidated");
+        assert.deepEqual(source.hits.slice(beforeWebPrepare), prepareReads);
+        const beforeMcpPrepare = source.hits.length;
+        const mcpPrepared = (
+          await release({
+            ...input,
+            sessionId: mcp.sessionId,
+            prepareRank: rankA,
+          })
+        ).structuredContent;
+        assert.equal(mcpPrepared.preparation.status, "revalidated");
+        assert.equal(mcpPrepared.preparation.duplicateCheck, "not-proven");
+        assert.equal(mcpPrepared.preparation.execution, "not-authorized");
+        assert.deepEqual(source.hits.slice(beforeMcpPrepare), prepareReads);
+        assert.doesNotMatch(
+          JSON.stringify(mcpPrepared),
+          /arrpilot-disposable-release|no-download|indexerId|guid/u,
+        );
+        // A fresh empty response cannot establish availability or feed health.
+        const beforeMissing = source.hits.length,
+          beforeMissingFeed = feed.stats().searches;
+        feed.change("empty");
+        const missing = (
+          await release({
+            ...input,
+            sessionId: mcp.sessionId,
+            prepareRank: rankA,
+          })
+        ).structuredContent;
+        assert.equal(missing.preparation.status, "missing");
+        assert.deepEqual(source.hits.slice(beforeMissing), prepareReads);
+        assert.ok(feed.stats().searches > beforeMissingFeed);
+        feed.change("observed");
+        assert.equal(feed.stats().downloads, 0);
+        process.stdout.write(
+          "Verified exact native release preparation for " +
+            kind +
+            " through Web and OAuth MCP: re-observed identity, repeated exact target, no execution authorized.\n",
+        );
         // Current-file comparison makes only bounded explicit native reads,
         // never a fresh release search. No metadata is yet attached.
         const emptyFileBefore = source.hits.length,

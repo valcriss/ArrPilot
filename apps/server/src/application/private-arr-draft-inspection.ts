@@ -753,6 +753,80 @@ export function createPrivateArrDraftInspection(
       async (read, approved, permit, revision) => {
         if ((approved.kind === "Radarr") !== (input.target.kind === "film"))
           return null;
+        if (input.prepareRank !== undefined) {
+          const initial = releasePages.readPreparation(
+            input,
+            actor,
+            scope,
+            revision,
+          );
+          if (
+            !initial ||
+            initial.page.status === "busy" ||
+            initial.page.status === "unavailable"
+          )
+            return null;
+          const rank = input.prepareRank;
+          if (initial.status !== "ready")
+            return {
+              ...initial.page,
+              preparation: { status: initial.status, rank },
+            };
+          const release = acquirePrivateReleaseSearch(actor, input.source);
+          if (release === null) return { status: "busy" } as const;
+          try {
+            const status = await createVerifiedArrStatus(read)(
+              approved,
+              permit,
+            );
+            if (status.state !== "reachable") return null;
+            const readTarget = createVerifiedPrivateReleaseTargetReader(read);
+            const target = await readTarget(approved, permit, initial.target);
+            if (target === null || !(await permit.canContinue())) return null;
+            // Do not continue an expired/evicted observation even if status just succeeded.
+            const current = releasePages.readPreparation(
+              input,
+              actor,
+              scope,
+              revision,
+            );
+            if (
+              current?.status !== "ready" ||
+              current.candidate !== initial.candidate
+            )
+              return null;
+            const observation = await createVerifiedPrivateReleaseReader(read)(
+              approved,
+              permit,
+              target,
+            );
+            if (observation === null || !(await permit.canContinue()))
+              return null;
+            const stillSelected = releasePages.readPreparation(
+              input,
+              actor,
+              scope,
+              revision,
+            );
+            if (
+              stillSelected?.status !== "ready" ||
+              stillSelected.candidate !== initial.candidate
+            )
+              return null;
+            const after = await readTarget(approved, permit, initial.target);
+            if (after === null || !(await permit.canContinue())) return null;
+            return releasePages.completePreparation(
+              input,
+              actor,
+              scope,
+              revision,
+              initial.candidate,
+              observation,
+            );
+          } finally {
+            release();
+          }
+        }
         if (input.sessionId !== undefined) {
           if (input.compareFileRank === undefined)
             return releasePages.read(input, actor, scope, revision);
@@ -868,7 +942,9 @@ export function createPrivateArrDraftInspection(
           release();
         }
       },
-      input.sessionId === undefined ? "interactive-release" : "standard",
+      input.sessionId === undefined || input.prepareRank !== undefined
+        ? "interactive-release"
+        : "standard",
     );
     if (result.state !== "available") return { status: "unavailable" } as const;
     const output = privateReleasePageOutput.safeParse(result.value);

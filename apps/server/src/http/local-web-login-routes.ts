@@ -2861,7 +2861,8 @@ export function createLocalWebLoginRoutes(
           const signal = AbortSignal.any([
             stop.signal,
             AbortSignal.timeout(
-              input.value.sessionId === undefined
+              input.value.sessionId === undefined ||
+                input.value.prepareRank !== undefined
                 ? privateReleaseSearchTimeoutMs
                 : 6000,
             ),

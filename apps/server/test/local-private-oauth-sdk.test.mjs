@@ -406,6 +406,33 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       resolution: -360,
     });
     assert.equal(r.countReads().received, beforeCompare);
+    const prepareInput = {
+      ...movieInput,
+      sessionId: movieReleases.sessionId,
+      prepareRank: 1,
+    };
+    const beforePrepare = r.countReads().received;
+    const prepared = (
+      await sdk.callTool({ name: releaseTool, arguments: prepareInput })
+    ).structuredContent;
+    assert.equal(prepared.preparation.status, "revalidated");
+    assert.equal(prepared.preparation.execution, "not-authorized");
+    assert.equal(prepared.preparation.duplicateCheck, "not-proven");
+    assert.doesNotMatch(
+      JSON.stringify(prepared),
+      /private.invalid|guid-first|indexerId/u,
+    );
+    assert.equal(r.countReads().received, beforePrepare + 4);
+    assert.equal(
+      (
+        await sdk.callTool({
+          name: releaseTool,
+          arguments: { ...prepareInput, prepareRank: 2 },
+        })
+      ).structuredContent.preparation.status,
+      "ineligible",
+    );
+    assert.equal(r.countReads().received, beforePrepare + 4);
     const movieFileInput = {
       ...movieInput,
       sessionId: movieReleases.sessionId,
@@ -499,6 +526,19 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       true,
     );
     assert.equal(s.countReads().received, initialSonarrReads);
+    const episodePrepare = (
+      await seriesSdk.callTool({
+        name: releaseTool,
+        arguments: {
+          ...episodeReleaseInput,
+          sessionId: episodeRelease.sessionId,
+          prepareRank: 1,
+        },
+      })
+    ).structuredContent;
+    assert.equal(episodePrepare.preparation.status, "revalidated");
+    assert.equal(episodePrepare.preparation.execution, "not-authorized");
+    assert.equal(s.countReads().received, initialSonarrReads + 4);
     s.setCurrentFile(true);
     const episodeFileInput = {
       ...episodeReleaseInput,
@@ -514,7 +554,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
     assert.equal(episodeFile.fileComparison.status, "observed");
     assert.equal(episodeFile.fileComparison.file.fileId, 71);
     assert.equal(episodeFile.fileComparison.difference.sizeBytes, 45);
-    assert.equal(s.countReads().received, initialSonarrReads + 4);
+    assert.equal(s.countReads().received, initialSonarrReads + 8);
     assert.equal(
       (
         await seriesSdk.callTool({
@@ -524,7 +564,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       ).structuredContent.fileComparison.status,
       "pack",
     );
-    assert.equal(s.countReads().received, initialSonarrReads + 4);
+    assert.equal(s.countReads().received, initialSonarrReads + 8);
     s.setCurrentFile(false);
     const episodeTool = "list_local_sonarr_episodes";
     const choices = await seriesSdk.callTool({

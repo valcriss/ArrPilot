@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   privateCurrentFile,
@@ -39,15 +39,18 @@ export const privateReleaseSearchInput = z
     sessionId: z.uuidv4().optional(),
     compareRanks: rankPair.optional(),
     compareFileRank: count.min(1).optional(),
+    prepareRank: count.min(1).optional(),
   })
   .refine(
     (value) =>
-      (value.compareRanks === undefined ||
-        value.compareFileRank === undefined) &&
+      [value.compareRanks, value.compareFileRank, value.prepareRank].filter(
+        (v) => v !== undefined,
+      ).length <= 1 &&
       (value.sessionId !== undefined ||
         (value.page === 1 &&
           value.compareRanks === undefined &&
-          value.compareFileRank === undefined)),
+          value.compareFileRank === undefined &&
+          value.prepareRank === undefined)),
   );
 export type PrivateReleaseSearchInput = z.infer<
   typeof privateReleaseSearchInput
@@ -261,6 +264,131 @@ const fileComparison = z.discriminatedUnion("status", [
   }),
 ]);
 export type PrivateFileComparison = z.infer<typeof fileComparison>;
+// The receipt is observation evidence only. A second, independent command
+// path must establish write permission and duplicate/confirmation checks.
+const preparation = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.enum([
+      "rank-unavailable",
+      "ineligible",
+      "identity-unverified",
+      "ambiguous",
+      "missing",
+      "changed",
+      "rejected",
+      "unavailable",
+    ]),
+    rank: count.min(1),
+  }),
+  z.strictObject({
+    status: z.literal("revalidated"),
+    rank: count.min(1),
+    candidate: row,
+    currentRank: count.min(1),
+    observedAt: z.iso.datetime(),
+    duplicateCheck: z.literal("not-proven"),
+    execution: z.literal("not-authorized"),
+  }),
+]);
+export type PrivateReleasePreparation = z.infer<typeof preparation>;
+
+// The pinned release resources expose Guid and IndexerId; Sonarr additionally
+// exposes the exact mapped episode IDs and coordinates in MappedEpisodeInfo.
+// Never store a GUID (it can itself contain a URL or credentials), even in
+// memory after projection. A private per-process HMAC is used solely to
+// compare rows within the still-authorized viewing session.
+const identitySecret = randomBytes(32);
+const nativeIdentity = z.object({
+  guid: z.string().min(1).max(8192),
+  indexerId: id,
+});
+const exactEpisodeMapping = z.object({
+  mappedEpisodeInfo: z
+    .array(
+      z.object({
+        id,
+        seasonNumber: position,
+        episodeNumber: id,
+      }),
+    )
+    .length(1),
+});
+type Identities = {
+  keys: Map<number, string>;
+  exact: Set<number>;
+  complete: boolean;
+};
+const observationIdentities = new WeakMap<
+  PrivateReleaseObservation,
+  Identities
+>();
+function collectIdentities(
+  target: IsolatedReleaseTarget,
+  raw: unknown[],
+  observation: PrivateReleaseObservation,
+) {
+  const keys = new Map<number, string>(),
+    exact = new Set<number>();
+  for (const [i, value] of raw.slice(0, 120).entries()) {
+    const parsed = nativeIdentity.safeParse(value);
+    if (!parsed.success || !parsed.data.guid.trim()) continue;
+    keys.set(
+      i + 1,
+      createHmac("sha256", identitySecret)
+        .update(
+          JSON.stringify([
+            "arrpilot-release-identity-v1",
+            target,
+            parsed.data.indexerId,
+            parsed.data.guid,
+          ]),
+        )
+        .digest("hex"),
+    );
+    const projected = observation.rows.find((r) => r.rank === i + 1);
+    if (!projected || projected.scope === "pack") continue;
+    if (target.kind === "film") exact.add(i + 1);
+    else {
+      const mapping = exactEpisodeMapping.safeParse(value);
+      const mapped = mapping.success
+        ? mapping.data.mappedEpisodeInfo[0]
+        : undefined;
+      if (
+        mapped?.id === target.episodeId &&
+        mapped.seasonNumber === target.seasonNumber &&
+        mapped.episodeNumber === target.episodeNumber
+      )
+        exact.add(i + 1);
+    }
+  }
+  observationIdentities.set(observation, {
+    keys,
+    exact,
+    complete: !observation.truncated && keys.size === raw.length,
+  });
+}
+function selectionEligible(candidate: Row) {
+  return (
+    candidate.scope !== "pack" &&
+    candidate.decision === "approved" &&
+    candidate.rejectionCount === 0
+  );
+}
+function identityFor(observation: PrivateReleaseObservation, rank: number) {
+  const ids = observationIdentities.get(observation);
+  const key = ids?.keys.get(rank);
+  if (!ids?.complete || !key || !ids.exact.has(rank))
+    return { status: "identity-unverified" } as const;
+  if ([...ids.keys.values()].filter((v) => v === key).length !== 1)
+    return { status: "ambiguous" } as const;
+  return { status: "ready", key } as const;
+}
+function stableEvidence(r: Row) {
+  // Native age changes over time; rank can legitimately change after a fresh
+  // search. All other projected evidence is compared, not just the title.
+  return JSON.stringify({ ...r, rank: 0, ageDays: null });
+}
+
 export type PrivateReleaseRow = Row;
 export function compareCurrentFile(
   candidate: Row,
@@ -369,6 +497,7 @@ export const privateReleasePageOutput = z
       rows: z.array(row).max(30),
       comparison: comparison.optional(),
       fileComparison: fileComparison.optional(),
+      preparation: preparation.optional(),
     }),
   ])
   .refine((value) => {
@@ -423,9 +552,28 @@ export const privateReleasePageOutput = z
       ) &&
       coherentComparison(value.comparison, target, processed, rows) &&
       coherentFileComparison(value.fileComparison, target, processed, rows) &&
-      !(value.comparison && value.fileComparison)
+      [value.comparison, value.fileComparison, value.preparation].filter(
+        (v) => v !== undefined,
+      ).length <= 1 &&
+      coherentPreparation(value.preparation, target, processed, rows)
     );
   });
+function coherentPreparation(
+  p: PrivateReleasePreparation | undefined,
+  target: IsolatedReleaseTarget,
+  processed: number,
+  visible: Row[],
+) {
+  if (!p || p.status !== "revalidated") return true;
+  const shown = visible.find((r) => r.rank === p.rank);
+  return (
+    p.candidate.rank === p.rank &&
+    p.rank <= processed &&
+    rowMatchesTarget(p.candidate, target) &&
+    selectionEligible(p.candidate) &&
+    (!shown || JSON.stringify(shown) === JSON.stringify(p.candidate))
+  );
+}
 export type PrivateReleasePageOutput = z.infer<typeof privateReleasePageOutput>;
 
 /** Resolve exact observed coordinates before issuing the interactive GET. No
@@ -562,7 +710,7 @@ export function projectPrivateReleaseObservation(
     });
   }
   const truncated = raw.length > 120;
-  return {
+  const observation: PrivateReleaseObservation = {
     status:
       raw.length === 0
         ? "empty"
@@ -574,6 +722,8 @@ export function projectPrivateReleaseObservation(
     truncated,
     nativeRows: raw.length,
   };
+  collectIdentities(target, raw, observation);
+  return observation;
 }
 export function matchesReleaseLookup(
   target: IsolatedReleaseTarget,
@@ -609,6 +759,9 @@ export function matchesPrivateReleasePage(
       (input.compareFileRank === undefined
         ? value.fileComparison === undefined
         : value.fileComparison?.rank === input.compareFileRank) &&
+      (input.prepareRank === undefined
+        ? value.preparation === undefined
+        : value.preparation?.rank === input.prepareRank) &&
       (input.sessionId === undefined || value.sessionId === input.sessionId))
   );
 }
@@ -738,6 +891,82 @@ export function createPrivateReleasePages(
         candidate: e.observation.rows.find(
           (r) => r.rank === input.compareFileRank,
         ),
+      };
+    },
+    readPreparation(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+    ) {
+      const e = find(input, actor, scope, revision),
+        rank = input.prepareRank;
+      if (!e || rank === undefined || input.sessionId === undefined)
+        return null;
+      const page = view(input.sessionId, e, input);
+      const candidate = e.observation.rows.find((r) => r.rank === rank);
+      if (!candidate)
+        return { page, target: e.target, status: "rank-unavailable" } as const;
+      if (!selectionEligible(candidate))
+        return { page, target: e.target, status: "ineligible" } as const;
+      const identity = identityFor(e.observation, rank);
+      if (identity.status !== "ready")
+        return { page, target: e.target, status: identity.status } as const;
+      return { page, target: e.target, status: "ready", candidate } as const;
+    },
+    completePreparation(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+      candidate: Row,
+      fresh: PrivateReleaseObservation,
+    ): PrivateReleasePageOutput {
+      const e = find(input, actor, scope, revision),
+        rank = input.prepareRank;
+      if (
+        !e ||
+        rank === undefined ||
+        input.sessionId === undefined ||
+        e.observation.rows.find((r) => r.rank === rank) !== candidate
+      )
+        return unavailable;
+      const page = view(input.sessionId, e, input),
+        original = identityFor(e.observation, rank);
+      if (page.status === "busy" || page.status === "unavailable")
+        return unavailable;
+      if (original.status !== "ready")
+        return { ...page, preparation: { status: original.status, rank } };
+      const ids = observationIdentities.get(fresh);
+      if (!ids?.complete)
+        return {
+          ...page,
+          preparation: { status: "identity-unverified", rank },
+        };
+      const matches = [...ids.keys].filter(([, key]) => key === original.key);
+      if (matches.length > 1)
+        return { ...page, preparation: { status: "ambiguous", rank } };
+      const currentRank = matches[0]?.[0];
+      if (currentRank === undefined)
+        return { ...page, preparation: { status: "missing", rank } };
+      const current = fresh.rows.find((r) => r.rank === currentRank);
+      if (!current || !ids.exact.has(currentRank))
+        return { ...page, preparation: { status: "changed", rank } };
+      if (!selectionEligible(current))
+        return { ...page, preparation: { status: "rejected", rank } };
+      if (stableEvidence(candidate) !== stableEvidence(current))
+        return { ...page, preparation: { status: "changed", rank } };
+      return {
+        ...page,
+        preparation: {
+          status: "revalidated",
+          rank,
+          candidate,
+          currentRank,
+          observedAt: new Date().toISOString(),
+          duplicateCheck: "not-proven",
+          execution: "not-authorized",
+        },
       };
     },
     save(

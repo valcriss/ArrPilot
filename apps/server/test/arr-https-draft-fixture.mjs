@@ -239,6 +239,9 @@ export async function startArrHttpsDraftFixture(
                   mappedSeriesId: 21,
                   mappedSeasonNumber: 1,
                   mappedEpisodeNumbers: [1],
+                  mappedEpisodeInfo: [
+                    { id: 34, seasonNumber: 1, episodeNumber: 1 },
+                  ],
                   fullSeason: false,
                 };
           const first = {
@@ -248,6 +251,9 @@ export async function startArrHttpsDraftFixture(
             temporarilyRejected: false,
             downloadAllowed: true,
             title: "Fixture 1080p",
+            guid: "https://private.invalid/guid-first",
+            indexerId: 7,
+            rejections: [],
             size: 125,
             customFormatScore: 4,
             quality: { quality: { id: 5, name: "HDTV", resolution: 1080 } },
@@ -261,6 +267,7 @@ export async function startArrHttpsDraftFixture(
             {
               ...first,
               title: "Fixture 720p",
+              guid: "https://private.invalid/guid-second",
               size: 65,
               customFormatScore: -3,
               quality: { quality: { id: 4, name: "720p", resolution: 720 } },
