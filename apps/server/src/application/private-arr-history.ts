@@ -1,3 +1,8 @@
+import {
+  privateHistoryIdentityGroups,
+  projectHistoryIdentityGroups,
+  validHistoryIdentityGroups,
+} from "./private-arr-history-groups.js";
 import { z } from "zod";
 
 export const privateHistoryPageSize = 25;
@@ -131,11 +136,21 @@ export const privateHistoryOutput = z
       receiptCorrelation: z.literal("not-established"),
       rows: z.array(historyRow).max(privateHistoryPageSize),
       pageSummary: historyPageSummary.optional(),
+      nativeEventGroups: privateHistoryIdentityGroups.optional(),
       appliedFilters: privateHistoryFilters.optional(),
     }),
   ])
   .refine((value) => {
     if (value.state !== "observed") return true;
+    if (
+      value.nativeEventGroups !== undefined &&
+      !validHistoryIdentityGroups(
+        value.nativeEventGroups,
+        value.rows,
+        value.kind,
+      )
+    )
+      return false;
     if (
       value.appliedFilters &&
       value.rows.some((row) => row.event !== value.appliedFilters?.event)
@@ -342,6 +357,7 @@ export function projectPrivateHistory(
     receiptCorrelation: "not-established",
     rows,
     pageSummary: summarizeHistoryPage(rows),
+    nativeEventGroups: projectHistoryIdentityGroups(kind, raw, rows),
     ...(filters ? { appliedFilters: filters } : {}),
   };
 }

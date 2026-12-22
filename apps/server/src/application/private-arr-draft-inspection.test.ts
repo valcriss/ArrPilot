@@ -2691,7 +2691,7 @@ test("approved native history does not leak raw details and revalidates the draf
   for (const kind of ["sonarr", "radarr"] as const) {
     const f = fixture(kind);
     const inspect = createPrivateArrDraftInspection(f.options, "private-web");
-    f.history.totalRecords = 1;
+    f.history.totalRecords = 2;
     f.history.records = [
       {
         id: 1,
@@ -2705,6 +2705,16 @@ test("approved native history does not leak raw details and revalidates the draf
         sourceTitle: "/private/source",
         downloadId: "secret-id",
         data: { path: "/private/path" },
+        date: "2026-12-21T00:02:00Z",
+      },
+      {
+        id: 2,
+        eventType: "downloadFailed",
+        movieId: 2,
+        seriesId: 8,
+        episodeId: 9,
+        downloadId: "secret-id",
+        date: "2026-12-21T00:01:00Z",
       },
     ];
     const query = { source: draftId, page: 1 };
@@ -2720,8 +2730,17 @@ test("approved native history does not leak raw details and revalidates the draf
     expect(answer).toMatchObject({
       state: "observed",
       kind,
-      totalRecords: 1,
-      rows: [{ event: "import-recorded" }],
+      totalRecords: 2,
+      rows: [{ event: "import-recorded" }, { event: "failure-recorded" }],
+      nativeEventGroups: {
+        groups: [
+          {
+            eventIds: [1, 2],
+            multipleReportedOutcomes: true,
+            eventSpanSeconds: 60,
+          },
+        ],
+      },
     });
     expect(JSON.stringify(answer)).not.toContain("secret-id");
     expect(JSON.stringify(answer)).not.toContain("/private/");
@@ -2837,13 +2856,29 @@ test("media evidence checks exact resource, scope, native filtered pages and bin
     f.queue.records = [
       { id: 1, movieId: 99, seriesId: 99, title: "Wrong media" },
     ];
+    f.history.totalRecords = 2;
+    f.history.records.push({
+      id: 5,
+      seriesId: 8,
+      movieId: 8,
+      episodeId: 9,
+      eventType: "downloadFailed",
+      downloadId: "secret-id",
+    });
     expect(
       await inspect.inspectMediaEvidence("admin", q, f.permission),
     ).toMatchObject({
       state: "partial",
       queue: { state: "unavailable" },
-      history: { state: "observed" },
+      history: {
+        state: "observed",
+        nativeEventGroups: {
+          groups: [{ eventIds: [4, 5], multipleReportedOutcomes: true }],
+        },
+      },
+      transferCorrelation: "not-established",
     });
+    f.history.totalRecords = 1;
     f.history.records = [{ id: 1, movieId: 99, seriesId: 99 }];
     expect(
       await inspect.inspectMediaEvidence("admin", q, f.permission),
@@ -2886,13 +2921,19 @@ test("MCP media evidence respects individual consent and revocation without anot
   const query = { source: draftId, kind: "radarr", nativeId: 8 };
   f.queue.totalRecords = 1;
   f.queue.records = [{ id: 31, movieId: 8, downloadId: "private-transfer" }];
-  f.history.totalRecords = 1;
+  f.history.totalRecords = 2;
   f.history.records = [
     {
       id: 41,
       movieId: 8,
       downloadId: "private-transfer",
       eventType: "grabbed",
+    },
+    {
+      id: 42,
+      movieId: 8,
+      downloadId: "private-transfer",
+      eventType: "downloadFailed",
     },
   ];
   try {
@@ -2923,9 +2964,42 @@ test("MCP media evidence respects individual consent and revocation without anot
       state: "observed",
       media: { nativeId: 8 },
       transferCorrelation: "native-page-links",
-      nativeTransferLinks: { links: [{ queueId: 31, eventId: 41 }] },
+      nativeTransferLinks: {
+        links: [
+          { queueId: 31, eventId: 41 },
+          { queueId: 31, eventId: 42 },
+        ],
+      },
+      history: {
+        nativeEventGroups: {
+          groups: [
+            {
+              eventIds: [41, 42],
+              evidence: ["grab-recorded", "failure-recorded"],
+            },
+          ],
+        },
+      },
     });
     expect(f.paths).toHaveLength(4);
+    expect(
+      await catalogue.readPage.readHistory(
+        auth,
+        { source: draftId },
+        f.permission.signal,
+      ),
+    ).toMatchObject({
+      state: "observed",
+      nativeEventGroups: {
+        groups: [
+          {
+            eventIds: [41, 42],
+            evidence: ["grab-recorded", "failure-recorded"],
+          },
+        ],
+      },
+    });
+    expect(f.paths).toHaveLength(6);
     expect(catalogue.consent.revokeSource("admin", "media-only", draftId)).toBe(
       true,
     );
@@ -2936,7 +3010,14 @@ test("MCP media evidence respects individual consent and revocation without anot
         f.permission.signal,
       ),
     ).toBeNull();
-    expect(f.paths).toHaveLength(4);
+    expect(
+      await catalogue.readPage.readHistory(
+        auth,
+        { source: draftId },
+        f.permission.signal,
+      ),
+    ).toBeNull();
+    expect(f.paths).toHaveLength(6);
   } finally {
     catalogue.consent.close();
   }

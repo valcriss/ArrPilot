@@ -344,6 +344,12 @@ export async function rehearseNativeWebCatalogue(
       ).toBeVisible();
       await expect(history.getByRole("listitem")).toHaveCount(0);
       await expect(
+        history.getByText(
+          "Identités natives sur cette page : 0/0 événements éligibles · groupes liés : 0",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
         history.getByText("Sur cette page uniquement : 0 événements", {
           exact: false,
         }),
@@ -406,6 +412,13 @@ export async function rehearseNativeWebCatalogue(
       assert.equal(result?.state, "observed");
       assert.equal(result.queue.state, "observed");
       assert.equal(result.history.state, "observed");
+      assert.deepEqual(result.history.nativeEventGroups, {
+        scope: "current-history-page",
+        eligibleEvents: 0,
+        identityKnownEvents: 0,
+        singletonIdentityEvents: 0,
+        groups: [],
+      });
       assert.equal(result.transferCorrelation, "not-established");
       assert.deepEqual(result.nativeTransferLinks, {
         scope: "current-queue-and-history-pages",
@@ -443,6 +456,12 @@ export async function rehearseNativeWebCatalogue(
       await expect(
         evidence.getByText(
           "Aucun lien établi sur ces pages ; cela ne prouve pas une absence de transfert.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        evidence.getByText(
+          "Identités natives sur cette page : 0/0 événements éligibles · groupes liés : 0",
           { exact: true },
         ),
       ).toBeVisible();

@@ -370,3 +370,18 @@ Références : [Sonarr queue](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014
 [Sonarr history](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryResource.cs),
 [Radarr queue](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Queue/QueueResource.cs),
 [Radarr history](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/History/HistoryResource.cs).
+
+### Related history events when the queue is empty or unavailable
+
+`nativeEventGroups` joins eligible events on a single native history page by
+exact reported transfer and film/episode identity. It does not depend on a
+queue read or a matching title. Only groups of at least two events are
+returned; eligible/known/singleton counts explicitly describe page coverage.
+The group exposes visible event IDs, observed event types, the count of dated
+events and their date range. `eventSpanSeconds` is the interval between the
+reported event timestamps only when all are known, not a transfer duration.
+Import, failure and ignored outcomes remain separate, even when reported for
+the same identity; no last event is treated as final state or proof of a file.
+An absent group, queue disappearance or an unavailable page does not prove
+success, failure or absence. No durable identity or raw download ID is exposed,
+and the grouping is not a unique transfer count across pages or sources.

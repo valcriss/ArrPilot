@@ -892,13 +892,12 @@ test("the private setup saves disabled drafts after two factors and never reveal
       expect(input.page).toBe(1);
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       expect(input.filters).toEqual({ event: "import-recorded" });
-      if (historyReads > 1) return route.fulfill({ status: 404 });
       return route.fulfill({
         json: {
           state: "observed",
           kind: "radarr",
           page: 1,
-          totalRecords: 1,
+          totalRecords: 2,
           nextPage: null,
           beyondPageLimit: false,
           observedAt: "2026-01-03T00:00:00.000Z",
@@ -907,11 +906,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
           appliedFilters: input.filters,
           pageSummary: {
             scope: "current-page-events",
-            entries: 1,
-            events: summaryCounts(historyEvents, "import-recorded"),
-            datedEntries: 1,
+            entries: 2,
+            events: {
+              ...summaryCounts(historyEvents, "import-recorded"),
+              "import-recorded": 2,
+            },
+            datedEntries: 2,
             earliestOccurredAt: "2026-01-02T00:00:00.000Z",
-            latestOccurredAt: "2026-01-02T00:00:00.000Z",
+            latestOccurredAt: "2026-01-02T00:02:00.000Z",
+          },
+          nativeEventGroups: {
+            scope: "current-history-page",
+            eligibleEvents: 2,
+            identityKnownEvents: 2,
+            singletonIdentityEvents: 0,
+            groups: [
+              {
+                eventIds: [1, historyReads === 1 ? 2 : 99],
+                evidence: ["import-recorded"],
+                multipleReportedOutcomes: false,
+                datedEvents: 2,
+                earliestOccurredAt: "2026-01-02T00:00:00.000Z",
+                latestOccurredAt: "2026-01-02T00:02:00.000Z",
+                eventSpanSeconds: 120,
+              },
+            ],
           },
           rows: [
             {
@@ -922,6 +941,17 @@ test("the private setup saves disabled drafts after two factors and never reveal
                 kind: "movie",
                 movieId: 5,
                 title: "Film importé en recette",
+              },
+              reportedResolution: 2160,
+            },
+            {
+              eventId: 2,
+              event: "import-recorded",
+              occurredAt: "2026-01-02T00:02:00.000Z",
+              media: {
+                kind: "movie",
+                movieId: 5,
+                title: "Film importé en recette (second événement)",
               },
               reportedResolution: 2160,
             },
@@ -946,23 +976,38 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       historyPanel.getByText("Film importé en recette", { exact: true }),
     ).toBeVisible();
-    await expect(historyPanel.getByRole("listitem")).toContainText(
+    await expect(historyPanel.getByRole("listitem").first()).toContainText(
       "Importation enregistrée",
     );
-    await expect(historyPanel.locator("li time")).toHaveAttribute(
+    await expect(historyPanel.locator("li time").first()).toHaveAttribute(
       "datetime",
       "2026-01-02T00:00:00.000Z",
     );
     await expect(
-      historyPanel.getByText("Sur cette page uniquement : 1 événement", {
+      historyPanel.getByText("Sur cette page uniquement : 2 événements", {
         exact: false,
       }),
+    ).toBeVisible();
+    await expect(
+      historyPanel.getByText(
+        "Identités natives sur cette page : 2/2 événements éligibles · groupes liés : 1",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      historyPanel.getByText(
+        "Événements liés : #1, #2 · Importation enregistrée · Écart entre événements : 120 s",
+        { exact: true },
+      ),
     ).toBeVisible();
     await readHistory.click();
     await expect(
       historyPanel.getByText("Historique indisponible.", { exact: true }),
     ).toBeVisible();
     await expect(historyPanel.getByRole("listitem")).toHaveCount(0);
+    await expect(
+      historyPanel.getByText("Événements liés :", { exact: false }),
+    ).toHaveCount(0);
     await historyPanel
       .getByText("Historique des téléchargements", { exact: true })
       .click();
@@ -984,7 +1029,8 @@ test("the private setup saves disabled drafts after two factors and never reveal
         expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
         await route.fulfill({
           json: {
-            state: mediaReads === 1 ? "partial" : "observed",
+            state:
+              mediaReads === 1 || mediaReads === 4 ? "partial" : "observed",
             source: input.source,
             media: {
               kind: "radarr",
@@ -994,33 +1040,36 @@ test("the private setup saves disabled drafts after two factors and never reveal
               episodeFileCount: null,
               observedAt: "2026-01-03T00:00:00.000Z",
             },
-            queue: {
-              state: "observed",
-              kind: "radarr",
-              page: 1,
-              nextPage: null,
-              totalRecords: mediaReads === 1 ? 0 : 1,
-              beyondPageLimit: false,
-              observedAt: "2026-01-03T00:00:00.000Z",
-              rows:
-                mediaReads === 1
-                  ? []
-                  : [
-                      {
-                        queueId: 31,
-                        label: "Transfert exact de recette",
-                        state: "downloading",
-                        progress: 80,
-                        sizeBytes: 100,
-                        remainingBytes: 20,
-                      },
-                    ],
-              pageSummary:
-                mediaReads === 1
-                  ? emptyQueueSummary
-                  : oneQueueSummary("downloading", 100, 20),
-              appliedFilters: input.queueFilters,
-            },
+            queue:
+              mediaReads === 4
+                ? { state: "unavailable" }
+                : {
+                    state: "observed",
+                    kind: "radarr",
+                    page: 1,
+                    nextPage: null,
+                    totalRecords: mediaReads === 1 ? 0 : 1,
+                    beyondPageLimit: false,
+                    observedAt: "2026-01-03T00:00:00.000Z",
+                    rows:
+                      mediaReads === 1
+                        ? []
+                        : [
+                            {
+                              queueId: 31,
+                              label: "Transfert exact de recette",
+                              state: "downloading",
+                              progress: 80,
+                              sizeBytes: 100,
+                              remainingBytes: 20,
+                            },
+                          ],
+                    pageSummary:
+                      mediaReads === 1
+                        ? emptyQueueSummary
+                        : oneQueueSummary("downloading", 100, 20),
+                    appliedFilters: input.queueFilters,
+                  },
             history:
               mediaReads === 1
                 ? { state: "unavailable" }
@@ -1029,12 +1078,33 @@ test("the private setup saves disabled drafts after two factors and never reveal
                     kind: "radarr",
                     page: 1,
                     nextPage: null,
-                    totalRecords: 1,
+                    totalRecords: mediaReads === 4 ? 2 : 1,
                     beyondPageLimit: false,
                     observedAt: "2026-01-03T00:00:00.000Z",
                     fileEvidence: "not-checked",
                     receiptCorrelation: "not-established",
                     appliedFilters: input.historyFilters,
+                    ...(mediaReads === 4
+                      ? {
+                          nativeEventGroups: {
+                            scope: "current-history-page",
+                            eligibleEvents: 2,
+                            identityKnownEvents: 2,
+                            singletonIdentityEvents: 0,
+                            groups: [
+                              {
+                                eventIds: [41, 42],
+                                evidence: ["ignored-recorded"],
+                                multipleReportedOutcomes: false,
+                                datedEvents: 2,
+                                earliestOccurredAt: "2026-01-02T00:00:00.000Z",
+                                latestOccurredAt: "2026-01-02T00:01:00.000Z",
+                                eventSpanSeconds: 60,
+                              },
+                            ],
+                          },
+                        }
+                      : {}),
                     rows: [
                       {
                         eventId: 41,
@@ -1047,13 +1117,30 @@ test("the private setup saves disabled drafts after two factors and never reveal
                         },
                         reportedResolution: null,
                       },
+                      ...(mediaReads === 4
+                        ? [
+                            {
+                              eventId: 42,
+                              event: "ignored-recorded",
+                              occurredAt: "2026-01-02T00:01:00.000Z",
+                              media: {
+                                kind: "movie",
+                                movieId: 8,
+                                title: "Média précis de recette",
+                              },
+                              reportedResolution: null,
+                            },
+                          ]
+                        : []),
                     ],
                   },
             identity: "same-source-media-only",
             diskEvidence: "not-checked",
             transferCorrelation:
-              mediaReads === 1 ? "not-established" : "native-page-links",
-            ...(mediaReads === 1
+              mediaReads === 1 || mediaReads === 4
+                ? "not-established"
+                : "native-page-links",
+            ...(mediaReads === 1 || mediaReads === 4
               ? {}
               : {
                   nativeTransferLinks: {
@@ -1125,7 +1212,28 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       evidencePanel.getByText("Identité native concordante", { exact: false }),
     ).toHaveCount(0);
+    await mediaButton.click();
+    await expect(evidencePanel.getByRole("status")).toHaveText(
+      "Observations partielles.",
+    );
+    await expect(
+      evidencePanel.getByText(
+        "Événements liés : #41, #42 · Téléchargement ignoré signalé · Écart entre événements : 60 s",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      evidencePanel.getByText("Lecture indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      evidencePanel.getByText("Identité native concordante sur ces pages", {
+        exact: false,
+      }),
+    ).toHaveCount(0);
     await evidencePanel.getByRole("spinbutton").fill("9");
+    await expect(
+      evidencePanel.getByText("Événements liés :", { exact: false }),
+    ).toHaveCount(0);
     await expect(
       evidencePanel.getByText("Média précis de recette", { exact: false }),
     ).toHaveCount(0);
