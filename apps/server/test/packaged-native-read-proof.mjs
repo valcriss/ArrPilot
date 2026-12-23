@@ -1861,6 +1861,26 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
       return JSON.parse(raw);
     }
+    {
+      const noSession = await fetch("/health/details");
+      assert.equal(noSession.status, 401);
+      const system = await active({ action: "system-health" });
+      assert.equal(system.state, "system-health");
+      assert.equal(system.result.database.journalMode, "wal");
+      assert.equal(system.result.runtime.backupStatus, "unknown");
+      const details = await fetch("/health/details", { cookie });
+      assert.equal(details.status, 200);
+      const raw = await details.text();
+      assert.ok(Object.values(natives).every(({ key }) => !raw.includes(key)));
+      const report = JSON.parse(raw);
+      assert.equal(report.database.journalMode, "wal");
+      assert.equal(report.sources.enabled, system.result.sources.enabled);
+      assert.ok(report.process.uptimeSeconds >= 0);
+      assert.doesNotMatch(raw, /baseUrl|apiKey|envelope|databaseFile|actorId/);
+      process.stdout.write(
+        "Verified authenticated system health exposes only aggregate runtime and SQLite evidence, public details denied.\n",
+      );
+    }
     async function personalPreference(
       action,
       source,

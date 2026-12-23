@@ -258,6 +258,11 @@ export async function runLocalPreviewServe(
                                 openEnvelope: vault.open,
                                 schedulerAvailable: () =>
                                   scheduler?.available() === true,
+                                systemHealthRuntime: {
+                                  scheduler: () => scheduler?.snapshot(),
+                                  collector: () => healthMonitor?.snapshot(),
+                                  mcpAvailable: () => runtime !== undefined,
+                                },
                               }),
                             }
                           : {}),

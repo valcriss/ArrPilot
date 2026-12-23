@@ -432,6 +432,18 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => "denied"),
+      readLocalSystemHealth: (actor, digest) =>
+        scope
+          .run(async () => {
+            const { readLocalSystemHealthUnderLease } =
+              await import("./local-system-health.js");
+            return readLocalSystemHealthUnderLease(
+              lease.database,
+              actor,
+              digest,
+            );
+          })
+          .catch(() => null),
       maintainHealthRollups: () =>
         scope
           .run(async () => {

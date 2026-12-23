@@ -417,6 +417,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         binding: import("./arr-health-types.js").HealthCollectorBinding,
         sample: import("./arr-health-types.js").HealthObservationInput,
       ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
+      readonly readLocalSystemHealth: (
+        actor: string,
+        digest: Uint8Array,
+      ) => Promise<
+        import("./local-system-health-types.js").LocalDatabaseHealth | null
+      >;
       readonly maintainHealthRollups: () => Promise<{
         hoursFinalized: number;
         rawDeleted: number | bigint;

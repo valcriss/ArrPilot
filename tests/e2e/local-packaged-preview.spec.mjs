@@ -5390,6 +5390,24 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       async (route) => {
         const input = route.request().postDataJSON();
         actions.push(input.action);
+        if (input.action === "system-health")
+          return route.fulfill({
+            json: {
+              state: "system-health",
+              result: {
+                database: { journalMode: "wal", allocatedBytes: 1048576 },
+                process: { uptimeSeconds: 180, rssBytes: 16777216 },
+                sources: { enabled: 1, unknown: 1 },
+                activeAlerts: 0,
+                runtime: {
+                  scheduler: null,
+                  collector: null,
+                  mcpAvailable: false,
+                  backupStatus: "unknown",
+                },
+              },
+            },
+          });
         if (input.action === "health-history") {
           expect(input.draftId).toBe(id);
           return route.fulfill({
@@ -6242,6 +6260,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await expect(page.getByLabel("Historique de supervision")).toContainText(
       "Couverture 0 %",
     );
+    await page
+      .getByRole("button", { name: "Consulter l’état du système" })
+      .click();
+    await expect(
+      page.getByText(
+        /Processus actif depuis 3 min.*SQLite WAL.*Sources actives 1/u,
+      ),
+    ).toBeVisible();
+    await expect(page.getByText(/Sauvegarde : état inconnu/u)).toBeVisible();
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
@@ -6605,6 +6632,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "health-history",
       "health-history",
       "health-history",
+      "system-health",
       "journal",
       "command-status",
       "journal",

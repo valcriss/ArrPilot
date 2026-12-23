@@ -6776,10 +6776,32 @@ function attachCommandGateReview(){
   cancel.addEventListener("click",()=>{reset();note.textContent=phrase("Revue annulée. Aucun changement.","Review cancelled. No change.");});
   section.append(title,read,prepare,confirm,cancel,note);rows.before(section);
 }
+function attachSystemHealth(){
+  const section=document.createElement("section"),title=document.createElement("h3"),read=document.createElement("button"),status=document.createElement("p"),jobs=document.createElement("ul");
+  section.id="system-health-summary";
+  const label=(fr,en)=>fixtureLocale()==="en"?en:fr;
+  title.textContent=label("Supervision ArrPilot","ArrPilot system health");read.type="button";read.textContent=label("Consulter l’état du système","Read system health");status.setAttribute("role","status");
+  read.addEventListener("click",async()=>{
+    read.disabled=true;status.textContent=label("Lecture de l’état du système…","Reading system status…");jobs.replaceChildren();
+    try{
+      const data=await activeSourceRequest("system-health"),r=data.result;
+      if(!section.isConnected)return;
+      if(data.state!=="system-health"||!r?.database||!r?.process||!r?.runtime||!r?.sources)throw Error("unavailable");
+      const mb=v=>Math.round(v/(1024*1024))+" MiB";
+      status.textContent=label("Processus actif depuis","Process running for")+" "+Math.floor(r.process.uptimeSeconds/60)+" min · "+label("Mémoire","Memory")+" "+mb(r.process.rssBytes)+" · SQLite "+r.database.journalMode.toUpperCase()+" · "+label("Base allouée","DB allocated")+" "+mb(r.database.allocatedBytes)+" · "+label("Sources actives","Active sources")+" "+r.sources.enabled+" · "+label("états inconnus","unknown")+" "+r.sources.unknown+" · "+label("alertes","alerts")+" "+r.activeAlerts;
+      for(const [name,value] of [[label("Planificateur","Scheduler"),r.runtime.scheduler],[label("Collecteur de santé","Health collector"),r.runtime.collector]]){
+        const li=document.createElement("li");li.textContent=name+" : "+(!value||!value.installed?label("Non installé","Not installed"):value.running?label("En cours","Running"):label("Installé","Installed"))+(value?.lastFinishedAtMs?" · "+label("Dernier cycle","Last cycle")+" "+new Date(value.lastFinishedAtMs).toLocaleString(fixtureLocale()):"")+(value?.lastOutcome==="callback-threw"?" · "+label("Erreur du cycle","Cycle error"):"");jobs.append(li);
+      }
+      const li=document.createElement("li");li.textContent="MCP : "+(r.runtime.mcpAvailable?label("Actif","Active"):label("Non installé","Not installed"))+" · "+label("Sauvegarde : état inconnu","Backup status: unknown");jobs.append(li);
+    }catch{status.textContent=label("Supervision système indisponible ou autorisation retirée.","System health unavailable or authorization withdrawn.");}finally{read.disabled=false;}
+  });
+  section.append(title,read,status,jobs);rows.before(section);
+}
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");
   if(result.state!=="listed") throw new Error("unavailable");
   attachCommandGateReview();
+  attachSystemHealth();
   for(const item of result.items) {
     const row=document.createElement("li"),label=document.createElement("p"),button=document.createElement("button"),output=document.createElement("p");
     label.textContent=item.name+" · "+item.kind+" · "+(item.state==="active-targeted-search"?"Active (recherches ciblées autorisées)":"Active (lecture seule)")+" · version au dernier test "+item.version;
@@ -7015,6 +7037,7 @@ async function load() {
   else if (payload.fixtureAdditionBatchAvailable) additionBatch = makeFixtureAdditionBatch();
   updateTargets();
   document.querySelector("#command-gate-review")?.remove();
+  document.querySelector("#system-health-summary")?.remove();
   rows.replaceChildren();
   privateReadGroupHost.replaceChildren();
   const privateReadGroup = payload.privateReadAvailable &&

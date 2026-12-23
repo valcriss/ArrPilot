@@ -1220,3 +1220,18 @@ de preuve ancienne. Le serveur ne transmet aucun message externe par ce
 parcours ; le journal interne préserve les transitions, pas les messages
 bruts du fournisseur. Les alertes clôturées et leurs événements sont purgés
 après 366 jours.
+
+### État local d'ArrPilot (administration)
+
+La page « Supervision ArrPilot » et `GET /health/details` de la recette
+locale exigent une session administrateur MFA en cours. Elles présentent
+la durée de vie du processus, la mémoire, l’allocation et les pages libres
+SQLite, le mode de journal et les migrations présentes, les compteurs
+agrégés de sources et alertes, et l’état des boucles réellement installées.
+Un cycle terminé signifie que le callback est revenu, pas que toutes les
+instances sont opérationnelles ; l’état des sauvegardes reste inconnu tant
+que leur vérification ne fait pas partie de cette recette. Aucun chemin
+de fichier, identifiant de source, secret, compte ou message fournisseur
+n’est publié. La vue ne contacte pas Arr au moment de la lecture.
+Le contrôle public de vivacité n'expose pas ces données ; aucun nouveau
+scope OAuth global n'est accordé par ce parcours.

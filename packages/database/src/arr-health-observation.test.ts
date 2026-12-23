@@ -1,3 +1,4 @@
+import { readLocalSystemHealthUnderLease } from "./local-system-health.js";
 import { disableArrConnectionUnderLease } from "./arr-active-connection.js";
 import { maintainHealthRollupsUnderLease as rollup } from "./arr-health-rollup-store.js";
 import {
@@ -595,6 +596,55 @@ test("explicit source disable terminates incident and alert evidence without cla
         .get()?.n,
     ).toBe(1);
     expect(history(f.file, "admin", f.source, 1)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("global system health counters require an active administrator MFA browser session", () => {
+  const f = fixture();
+  try {
+    f.db.exec(
+      "CREATE TABLE _prisma_migrations(finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('now',NULL)",
+    );
+    const token = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        token,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60000,
+      );
+    const r = readLocalSystemHealthUnderLease(f.file, "admin", token)!;
+    expect(r.database).toMatchObject({
+      journalMode: "wal",
+      schemaMigrations: 1,
+    });
+    expect(r.sources).toMatchObject({ enabled: 1, unknown: 1 });
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "observer", token),
+    ).toBeNull();
+    expect(
+      readLocalSystemHealthUnderLease(f.file, "admin", Buffer.alloc(32, 9)),
+    ).toBeNull();
+    const b = bind(f.file, f.source)!;
+    expect(
+      record(f.file, b, {
+        state: "auth-rejected",
+        observedAtMs: f.now(),
+        latencyMs: 20,
+      }),
+    ).toBe("recorded");
+    const fresh = readLocalSystemHealthUnderLease(f.file, "admin", token)!;
+    expect(fresh).toMatchObject({
+      sources: { unavailable: 1, unknown: 0 },
+      activeAlerts: 1,
+    });
+    f.advance(2 * m);
+    expect(readLocalSystemHealthUnderLease(f.file, "admin", token)).toBeNull();
   } finally {
     f.close();
   }

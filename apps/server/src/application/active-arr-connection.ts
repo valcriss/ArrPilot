@@ -1,3 +1,4 @@
+import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import {
   privateWantedInput,
@@ -172,6 +173,7 @@ export const activeArrInput = z.discriminatedUnion("action", [
     .refine((v) => v.draftId === v.query.source),
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
+  z.strictObject({ action: z.literal("system-health") }),
 ]);
 // Dedicated read-only active route. The operation and source are explicit;
 // never try draft credentials after a live binding fails.
@@ -261,6 +263,7 @@ export function createActiveArrConnections(
   options: Omit<Options, "store"> & {
     store: Store;
     schedulerAvailable?: () => boolean;
+    systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
@@ -270,6 +273,9 @@ export function createActiveArrConnections(
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
   const healthHistory = createPrivateHealthHistory(store);
+  const systemHealth = options.systemHealthRuntime
+    ? createPrivateSystemHealth(store, options.systemHealthRuntime)
+    : undefined;
   const targetedAccess = createActiveTargetedAccess(options);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
@@ -503,6 +509,12 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (input.action === "system-health") {
+      const value = await systemHealth?.(actor, sessionToken, permission);
+      return value
+        ? { state: "system-health" as const, result: value }
+        : { state: "denied" as const };
+    }
     if (input.action === "health-history") {
       const value = await healthHistory(
         actor,

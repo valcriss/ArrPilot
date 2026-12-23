@@ -2443,6 +2443,48 @@ export function createLocalWebLoginRoutes(
         );
       }
       if (
+        request.method === "GET" &&
+        request.url === "/health/details" &&
+        privateSourceSetup &&
+        activeConnections
+      ) {
+        const token = cookies.read("session", request.rawHeaders);
+        if (token === null) return reply(response, 401);
+        const csrf = csrfFor(token);
+        if (!csrf) return reply(response, 403);
+        const session = await resolveSession(token);
+        if (!session) return reply(response, 401);
+        if (
+          activeEpisodeReaders.size >= 2 ||
+          activeEpisodeReaders.has(session.userId)
+        )
+          return reply(response, 429);
+        activeEpisodeReaders.add(session.userId);
+        const stop = new AbortController(),
+          abort = () => stop.abort();
+        response.once("close", abort);
+        try {
+          const stillSignedIn = async () =>
+            !response.destroyed &&
+            (await resolveSession(token))?.userId === session.userId;
+          const result = await activeConnections(
+            session.userId,
+            token,
+            csrf,
+            { action: "system-health" },
+            { signal: stop.signal, stillSignedIn, selectionScope: csrf },
+          );
+          if (response.destroyed) return;
+          if (!(await stillSignedIn())) return reply(response, 401);
+          return result.state === "system-health"
+            ? reply(response, 200, undefined, result.result)
+            : reply(response, 403);
+        } finally {
+          activeEpisodeReaders.delete(session.userId);
+          response.off("close", abort);
+        }
+      }
+      if (
         privateSourceSetup &&
         activeConnections &&
         (request.url === activeArrConnectionsPath ||
