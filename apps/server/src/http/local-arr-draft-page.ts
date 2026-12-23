@@ -5029,8 +5029,9 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
   preferenceOrder.add(new Option(label("Ordre natif","Native order"),"native"));preferenceOrder.add(new Option(label("Priorité personnelle","Personal priority"),"priority"));
   preferenceFilter.add(new Option(label("Toutes les entrées","All entries"),"all"));preferenceFilter.add(new Option(label("Masquer les exclusions actives","Hide active exclusions"),"hide"));preferenceFilter.add(new Option(label("Exclusions actives uniquement","Active exclusions only"),"excluded"));
   orderLabel.append(label("Tri de cette page","Sort this page")," ",preferenceOrder);filterLabel.append(label("Préférences de cette page","Preferences on this page")," ",preferenceFilter);
-  const selected=new Map(),selectionCount=document.createElement("p"),prepareSelection=document.createElement("button"),selectionResult=document.createElement("section");
+  const selected=new Map(),selectionCount=document.createElement("p"),prepareSelection=document.createElement("button"),planSelection=document.createElement("button"),selectionResult=document.createElement("section");
   prepareSelection.type="button";prepareSelection.textContent=label("Préparer la sélection (lecture seule)","Review selected items (read-only)");selectionResult.setAttribute("aria-label",label("Préparation des manquants","Wanted selection review"));
+  planSelection.type="button";planSelection.textContent=label("Préparer une recherche ciblée (sans lancement)","Prepare targeted search (no dispatch)");
   let pageData,personalMap=new Map(),localObserved=false;
   let active,expiry,page=1,nextPage=null;
   function reset(){selected.clear();selectionResult.replaceChildren();syncSelection();active?.abort();active=undefined;clearTimeout(expiry);status.textContent=counts.textContent=preferenceNote.textContent=triageSummary.textContent=totalsSummary.textContent="";triageMap.clear();triageFilter.value="all";triageFilter.disabled=true;list.replaceChildren();pageData=undefined;personalMap.clear();localObserved=false;preferenceFilter.disabled=preferenceOrder.disabled=true;page=1;nextPage=null;prev.disabled=next.disabled=true;read.disabled=group?.blocked()??false;}
@@ -5039,7 +5040,7 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
   const targetKey=t=>t?.kind==="film"&&pos(t.movieId)&&pos(t.tmdbId)?JSON.stringify(["film",t.movieId,t.tmdbId]):t?.kind==="episode"&&pos(t.seriesId)&&pos(t.episodeId)&&Number.isSafeInteger(t.seasonNumber)&&t.seasonNumber>=0&&pos(t.episodeNumber)?JSON.stringify(["episode",t.seriesId,t.episodeId,t.seasonNumber,t.episodeNumber]):null;
   const mediaKey=m=>targetKey(m.kind==="movie"?{kind:"film",movieId:m.movieId,tmdbId:m.tmdbId}:m);
   const exactTarget=m=>m.kind==="movie"?{kind:"film",movieId:m.movieId,tmdbId:m.tmdbId}:{kind:"episode",seriesId:m.seriesId,episodeId:m.episodeId,seasonNumber:m.seasonNumber,episodeNumber:m.episodeNumber};
-  function syncSelection(){selectionCount.textContent=selected.size?selected.size+label(" éléments sélectionnés"," items selected"):"";prepareSelection.disabled=selected.size===0||!!active||!!group?.blocked();}
+  function syncSelection(){selectionCount.textContent=selected.size?selected.size+label(" éléments sélectionnés"," items selected"):"";prepareSelection.disabled=planSelection.disabled=selected.size===0||!!active||!!group?.blocked();}
   function reviewSelection(data,targets){
     const p=data.selectionPreview;
     if(!p||p.scope!=="explicit-selection-on-current-wanted-page"||p.execution!=="not-authorized"||!Array.isArray(p.items)||p.items.length!==targets.length)return false;
@@ -5065,6 +5066,36 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
       results.append(li);
     }
     selectionResult.append(heading,note,results);
+    return true;
+  }
+  function reviewTargetedPlan(data,targets,request){
+    const p=data.targetedSearchPlan;
+    if(!p||p.scope!=="explicit-targeted-search-review"||p.operation!=="targeted-search"||p.execution!=="not-authorized"||p.globalConflicts!=="not-checked"||!["not-checked","owner-observed","unavailable"].includes(p.personalExclusions)||p.nativeCommand!==(item.kind==="radarr"?"MoviesSearch":"EpisodeSearch")||!Array.isArray(p.items)||p.items.length!==targets.length)return false;
+    const queueLabels={"complete-identities":label("identités complètes de la file observée","complete observed queue identities"),partial:label("file partielle","partial queue"),ambiguous:label("identités de file ambiguës","ambiguous queue identities"),unavailable:label("file indisponible","queue unavailable")};
+    const reasons={"not-visible":label("identité non retrouvée","identity not observed"),"not-monitored":label("non surveillé","not monitored"),"not-missing":label("fichier déclaré présent","file declared present"),"not-eligible":label("métadonnées non éligibles","ineligible metadata"),"quality-profile-unknown":label("profil qualité inconnu","unknown quality profile"),"queue-link":label("lien de file détecté","queue link found"),"queue-incomplete":label("identités de file incomplètes","incomplete queue identities"),"recent-native-search":label("recherche native dans les dernières 24 h","native search within 24 hours"),"native-search-clock-conflict":label("date de recherche future incohérente","inconsistent future search date"),"own-command-unresolved":label("commande personnelle non résolue","unresolved own command"),"journal-unavailable":label("journal indisponible","journal unavailable"),"personal-excluded":label("exclusion personnelle active","active personal exclusion"),"personal-check-unavailable":label("préférences personnelles indisponibles","personal preferences unavailable")};
+    if(!Object.hasOwn(queueLabels,p.queueCoverage)||!p.items.every((r,i)=>targetKey(r.target)===targetKey(targets[i])&&["own-unresolved","none-observed","unavailable"].includes(r.localConflict)&&["none","ignored","deferred","not-checked","unavailable"].includes(r.personalExclusion)&&(r.qualityProfileId===null||pos(r.qualityProfileId))&&(r.lastSearchAt===null||Number.isFinite(Date.parse(r.lastSearchAt)))&&Array.isArray(r.reasons)&&r.reasons.every(x=>Object.hasOwn(reasons,x))&&new Set(r.reasons).size===r.reasons.length))return false;
+    const blocked=p.items.some(r=>r.reasons.length);
+    if(request.stage==="prepare"?!(p.state==="prepared"&&!blocked||p.state==="blocked"&&blocked):!["confirmed-preview","changed","expired"].includes(p.state)||p.state==="confirmed-preview"&&(blocked||p.preparationRef!==request.preparationRef))return false;
+    const exp=Date.parse(p.expiresAt),hasRef=p.state==="prepared"||p.state==="confirmed-preview";
+    if(hasRef&&(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(p.preparationRef)||!Number.isFinite(exp)))return false;
+    const h=document.createElement("h4"),warning=document.createElement("p"),itemsList=document.createElement("ol");
+    h.textContent=label("Plan de recherche ciblée","Targeted search plan")+" · "+p.nativeCommand;
+    warning.textContent=label("Cette préparation ne déclenche aucune recherche. Après un futur lancement, Arr pourrait rechercher et télécharger selon ses propres profils. Conflits globaux non vérifiés. File : ","This preparation starts no search. A future dispatch could make Arr search and download under its own profiles. Global conflicts not checked. Queue: ")+queueLabels[p.queueCoverage]+". "+(p.personalExclusions==="owner-observed"?label("Préférences personnelles observées pour les identités visibles.","Personal preferences observed for visible identities."):p.personalExclusions==="unavailable"?label("Préférences personnelles indisponibles.","Personal preferences unavailable."):label("Exclusions personnelles non vérifiées.","Personal exclusions not checked."));
+    for(const entry of p.items){
+      const li=document.createElement("li"),target=entry.target;
+      li.textContent=(target.kind==="film"?label("Film n°","Film #")+target.movieId:label("Épisode n°","Episode #")+target.episodeId)+" · "+(entry.reasons.length?entry.reasons.map(x=>reasons[x]).join(" · "):label("Candidat à confirmer, non autorisé à exécuter","Candidate for review, not authorized for dispatch"))+" · "+label("Dernière recherche native : ","Native last search: ")+(entry.lastSearchAt?date(entry.lastSearchAt):label("inconnue","unknown"));
+      itemsList.append(li);
+    }
+    selectionResult.append(h,warning,itemsList);
+    const statusLine=document.createElement("p");
+    statusLine.textContent=p.state==="prepared"?label("Prêt pour confirmer uniquement ce plan de lecture.","Ready to confirm this read-only plan only."):p.state==="confirmed-preview"?label("Plan réobservé et confirmé, aucune commande envoyée.","Plan re-observed and confirmed, no command sent."):p.state==="blocked"?label("Plan bloqué : revoir les motifs avant de préparer une nouvelle sélection.","Plan blocked: review the reasons before preparing a new selection."):label("Plan changé ou expiré : préparer une nouvelle sélection.","Plan changed or expired: prepare a new selection.");
+    selectionResult.append(statusLine);
+    if(p.state==="prepared"){
+      const confirm=document.createElement("button"),deadline=performance.now()+Math.max(0,Math.min(300000,exp-Date.now()));
+      confirm.type="button";confirm.textContent=label("Confirmer cette préparation (sans lancer)","Confirm this preparation (no dispatch)");
+      confirm.addEventListener("click",()=>{if(!row.isConnected||group?.blocked()||active||performance.now()>=deadline){confirm.disabled=true;return;}confirm.disabled=true;void load(page,targets,{stage:"confirm",preparationRef:p.preparationRef});});
+      selectionResult.append(confirm);
+    }
     return true;
   }
   const validPreference=p=>p&&["low","normal","high"].includes(p.priority)&&["none","ignored","deferred"].includes(p.exclusion)&&["none","ignored","deferred"].includes(p.effectiveExclusion)&&typeof p.expired==="boolean"&&(p.expired?p.exclusion==="deferred"&&p.effectiveExclusion==="none":p.exclusion===p.effectiveExclusion);
@@ -5155,13 +5186,13 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
     else {personalMap.delete(key);localObserved=false;}
     renderRows();
   }
-  async function load(requestedPage,targets){
+  async function load(requestedPage,targets,searchRequest){
     if(!csrf||!row.isConnected||group?.blocked()||!panel.open)return;
-    const requestedMode=mode.value,monitored=scope.value==="true",triage=triageCheck.checked||!!targets,sourceTotals=totalsCheck.checked;reset();const controller=new AbortController();active=controller;read.disabled=true;status.textContent=label("Lecture en cours…","Reading…");
+    const requestedMode=mode.value,monitored=scope.value==="true",triage=triageCheck.checked||!!targets,sourceTotals=totalsCheck.checked&&!searchRequest;reset();const controller=new AbortController();active=controller;read.disabled=true;status.textContent=label("Lecture en cours…","Reading…");
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
     const unavailable=()=>{if(current())status.textContent=label("Liste indisponible.","List unavailable.");};
     try {
-      const response=await fetchRead("${privateWebWantedPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,mode:requestedMode,monitored,page:requestedPage,...(triage?{triage:true}:{}),...(sourceTotals?{sourceTotals:true}:{}),...(targets?{selection:targets}:{})})});
+      const response=await fetchRead("${privateWebWantedPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,mode:requestedMode,monitored,page:requestedPage,...(triage?{triage:true}:{}),...(sourceTotals?{sourceTotals:true}:{}),...(targets?{selection:targets}:{}),...(searchRequest?{targetedSearch:searchRequest}:{})})});
       if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();reset();return;}
       if(!response.ok)return unavailable();const data=await response.json();if(!current())return;
       if(data.state!=="observed"||data.kind!==item.kind||data.page!==requestedPage||data.mode!==requestedMode||data.monitored!==monitored||(triage?!["first-queue-page-checked","queue-page-unavailable"].includes(data.transferEvidence):data.transferEvidence!=="not-checked"||data.triage!==undefined)||data.diskEvidence!=="not-checked"||data.actionability!=="not-established"||!Array.isArray(data.rows)||!Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||data.rows.length!==Math.min(25,Math.max(0,data.totalRecords-(requestedPage-1)*25))||data.nextPage!==(requestedPage<100&&requestedPage*25<data.totalRecords?requestedPage+1:null))return unavailable();
@@ -5177,7 +5208,7 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
       const future=data.rows.filter(r=>r.media.kind==="episode"&&r.media.airing==="future").length,specials=data.rows.filter(r=>r.media.kind==="episode"&&r.media.seasonNumber===0).length,unknown=data.rows.filter(r=>r.media.kind==="episode"?r.media.airing==="unknown":r.media.availability==="unknown").length;
       status.textContent=label("Page ","Page ")+requestedPage+" · "+data.totalRecords+label(" entrées signalées par cette source"," entries reported by this source")+" · "+date(data.observedAt);
       counts.textContent=label("Cette page : ","This page: ")+data.rows.length+label(" entrées · futurs : "," entries · future: ")+future+label(" · spéciaux : "," · specials: ")+specials+label(" · disponibilité inconnue : "," · availability unknown: ")+unknown;
-      if(triage&&!setTriage(data))return unavailable();if(sourceTotals?!setTotals(data):data.sourceSummary!==undefined)return unavailable();pageData=data;setPersonal(data);if(targets?!reviewSelection(data,targets):data.selectionPreview!==undefined)return unavailable();renderRows();
+      if(triage&&!setTriage(data))return unavailable();if(sourceTotals?!setTotals(data):data.sourceSummary!==undefined)return unavailable();pageData=data;setPersonal(data);if(targets?!reviewSelection(data,targets):data.selectionPreview!==undefined)return unavailable();if(searchRequest?!reviewTargetedPlan(data,targets,searchRequest):data.targetedSearchPlan!==undefined)return unavailable();renderRows();
       page=requestedPage;nextPage=data.nextPage;prev.disabled=page<=1;next.disabled=nextPage===null;expiry=setTimeout(reset,60000);
     }catch{unavailable();}finally{if(active===controller){active=undefined;read.disabled=false;syncSelection();}}
   }
@@ -5186,7 +5217,8 @@ function makePrivateWantedPanel(row,item,group,showProfile,showTarget, fetchRead
   panel.append(heading,hint,modeLabel," ",scopeLabel," ",triageLabel," ",totalsLabel," ",read,status,counts,totalsSummary,triageSummary,triageFilterLabel);
   if(showPreference)panel.append(orderLabel," ",filterLabel,preferenceNote);
   prepareSelection.addEventListener("click",()=>{if(selected.size&&pageData&&!group?.blocked()){const targets=[...selected.values()];triageCheck.checked=true;void load(page,targets);}});
-  panel.append(list,selectionCount,prepareSelection,selectionResult,prev," ",next);reset();return {panel,reset,updatePreference};
+  planSelection.addEventListener("click",()=>{if(selected.size&&pageData&&!group?.blocked()){const targets=[...selected.values()];triageCheck.checked=true;totalsCheck.checked=false;void load(page,targets,{stage:"prepare"});}});
+  panel.append(list,selectionCount,prepareSelection," ",planSelection,selectionResult,prev," ",next);reset();return {panel,reset,updatePreference};
 }
 
 function makePrivateHistoryPanel(row, item, group, fetchRead=fetch) {

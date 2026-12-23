@@ -4272,9 +4272,19 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (wantedReads === 3) return route.fulfill({ status: 404 });
       const cutoff = wantedReads === 2;
-      const triage = wantedReads === 4 || wantedReads === 6,
+      const triage = wantedReads === 4 || wantedReads >= 6,
         totals = wantedReads === 5 || wantedReads === 6,
-        preview = wantedReads === 6;
+        preview = wantedReads >= 6;
+      const planning = wantedReads >= 7,
+        linked = wantedReads < 8;
+      const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
+      expect(input.targetedSearch).toEqual(
+        !planning
+          ? undefined
+          : wantedReads === 9
+            ? { stage: "confirm", preparationRef: planRef }
+            : { stage: "prepare" },
+      );
       const selected = { kind: "film", movieId: 5, tmdbId: 401 };
       expect(input.selection).toEqual(preview ? [selected] : undefined);
       expect(input.triage).toBe(triage ? true : undefined);
@@ -4298,13 +4308,15 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
                 triage: {
                   scope: "wanted-page-and-first-queue-page",
                   queueObservedAt: "2026-12-23T00:00:01Z",
-                  queueTotalRecords: 1,
-                  queueRowsObserved: 1,
+                  queueTotalRecords: linked ? 1 : 0,
+                  queueRowsObserved: linked ? 1 : 0,
                   rows: [
                     {
                       nativeId: 5,
                       eligibility: "eligible-metadata",
-                      queueRelation: "reported-exact",
+                      queueRelation: linked
+                        ? "reported-exact"
+                        : "not-observed-first-page",
                       daysSinceAir: null,
                     },
                   ],
@@ -4318,9 +4330,9 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
                     "eligible-metadata": 1,
                   },
                   queueCounts: {
-                    "reported-exact": 1,
+                    "reported-exact": linked ? 1 : 0,
                     "reported-series-only": 0,
-                    "not-observed-first-page": 0,
+                    "not-observed-first-page": linked ? 0 : 1,
                     unavailable: 0,
                   },
                 },
@@ -4370,10 +4382,46 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
                       state: "reviewed",
                       target: selected,
                       eligibility: "eligible-metadata",
-                      queueRelation: "reported-exact",
+                      queueRelation: linked
+                        ? "reported-exact"
+                        : "not-observed-first-page",
                       declaredFile: "absent",
                     },
                   ],
+                },
+              }
+            : {}),
+          ...(planning
+            ? {
+                targetedSearchPlan: {
+                  scope: "explicit-targeted-search-review",
+                  operation: "targeted-search",
+                  nativeCommand: "MoviesSearch",
+                  queueCoverage: "complete-identities",
+                  items: [
+                    {
+                      target: selected,
+                      qualityProfileId: 9,
+                      lastSearchAt: null,
+                      localConflict: "none-observed",
+                      personalExclusion: "not-checked",
+                      reasons: linked ? ["queue-link"] : [],
+                    },
+                  ],
+                  execution: "not-authorized",
+                  globalConflicts: "not-checked",
+                  personalExclusions: "not-checked",
+                  state: linked
+                    ? "blocked"
+                    : wantedReads === 9
+                      ? "confirmed-preview"
+                      : "prepared",
+                  ...(!linked
+                    ? {
+                        preparationRef: planRef,
+                        expiresAt: new Date(Date.now() + 300000).toISOString(),
+                      }
+                    : {}),
                 },
               }
             : {}),
@@ -4687,6 +4735,36 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       ),
     ).toBeVisible();
     expect(wantedReads).toBe(6);
+    const plan = wantedPanel.getByRole("button", {
+      name: "Préparer une recherche ciblée (sans lancement)",
+    });
+    const choose = () =>
+      wantedPanel
+        .getByRole("checkbox", {
+          name: "Sélectionner Film fictif sur liste native",
+        })
+        .check();
+    await choose();
+    await plan.click();
+    await expect(reviewed.getByText(/Plan bloqué/)).toBeVisible();
+    await expect(reviewed.getByText(/lien de file détecté/)).toBeVisible();
+    const confirm = reviewed.getByRole("button", {
+      name: "Confirmer cette préparation (sans lancer)",
+    });
+    await expect(confirm).toHaveCount(0);
+    expect(wantedReads).toBe(7);
+    await choose();
+    await plan.click();
+    await expect(
+      reviewed.getByText(/Prêt pour confirmer uniquement/),
+    ).toBeVisible();
+    expect(wantedReads).toBe(8);
+    await confirm.click();
+    await expect(
+      reviewed.getByText(/Plan réobservé et confirmé, aucune commande envoyée/),
+    ).toBeVisible();
+    expect(wantedReads).toBe(9);
+    await expect(confirm).toHaveCount(0);
     await wantedPanel
       .getByText("Manquants et qualité cible", { exact: true })
       .click();

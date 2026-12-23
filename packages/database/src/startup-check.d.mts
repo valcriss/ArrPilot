@@ -153,6 +153,7 @@ export type CommandLedgerAction =
   | "reserve"
   | "read"
   | "list"
+  | "preflight"
   | "claim"
   | "cancel"
   | "admit-dispatch"
@@ -198,6 +199,13 @@ export type CommandLedgerResult =
   | { state: "held"; reason: "migration-review" | "restored" }
   | { state: "recorded" | "replayed" | "visible"; receipt: CommandReceipt }
   | { state: "claimed"; claimId: string; receipt: CommandReceipt }
+  | {
+      state: "preflight";
+      entries: readonly {
+        target: CommandTarget;
+        conflict: "own-unresolved" | "none-observed";
+      }[];
+    }
   | {
       state: "listed";
       next: { createdAtMs: number; operationId: string } | null;

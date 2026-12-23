@@ -793,3 +793,159 @@ test("active wanted page reads own preference summaries only for exact observed 
     },
   });
 });
+
+test("active Web targeted search plan checks own exclusions and revalidates the exact browser selection", async () => {
+  const f = fixture(),
+    target = {
+      kind: "episode" as const,
+      seriesId: 8,
+      episodeId: 91,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    };
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  f.store.readActiveArrKey.mockImplementation(async () => Buffer.from(key));
+  const wantedPath =
+      "/api/v3/wanted/missing?page=1&pageSize=25&monitored=true&includeSeries=true",
+    queuePath = "/api/v3/queue?page=1&pageSize=25";
+  f.reviewBodies.set(wantedPath, {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 1,
+    records: [
+      {
+        id: 91,
+        title: "Episode",
+        seriesId: 8,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        monitored: true,
+        hasFile: false,
+        airDateUtc: "2025-01-01T00:00:00Z",
+        series: {
+          id: 8,
+          title: "Series",
+          monitored: true,
+          qualityProfileId: 7,
+        },
+      },
+    ],
+  });
+  f.reviewBodies.set(queuePath, {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 0,
+    records: [],
+  });
+  f.store.runArrCommandLedger.mockResolvedValue({
+    state: "preflight",
+    entries: [{ target, conflict: "none-observed" }],
+  });
+  let exclusion: "none" | "ignored" = "ignored";
+  f.store.runPersonalMediaPreference.mockImplementation(async () => ({
+    state: "page",
+    entries: [
+      {
+        target,
+        priority: "normal",
+        exclusion,
+        effectiveExclusion: exclusion,
+        expired: false,
+      },
+    ],
+  }));
+  const q = {
+    source: draftId,
+    mode: "missing",
+    page: 1,
+    monitored: true,
+    triage: true,
+    selection: [target],
+    targetedSearch: { stage: "prepare" },
+  };
+  const call = (query: unknown, scope = "browser-a") =>
+    f.activation(
+      "admin",
+      f.token.token,
+      scope,
+      activeArrReviewInput.parse({
+        action: "review",
+        draftId,
+        review: "wanted",
+        query,
+      }),
+      f.permission,
+    );
+  const blocked = await call(q);
+  expect(blocked).toMatchObject({
+    state: "review",
+    result: {
+      targetedSearchPlan: {
+        state: "blocked",
+        personalExclusions: "owner-observed",
+        items: [
+          { personalExclusion: "ignored", reasons: ["personal-excluded"] },
+        ],
+      },
+    },
+  });
+  exclusion = "none";
+  const plan = await call(q);
+  expect(plan).toMatchObject({
+    state: "review",
+    result: {
+      targetedSearchPlan: {
+        state: "prepared",
+        personalExclusions: "owner-observed",
+        items: [{ personalExclusion: "none", reasons: [] }],
+      },
+    },
+  });
+  if (
+    plan.state !== "review" ||
+    !("targetedSearchPlan" in plan.result) ||
+    plan.result.targetedSearchPlan?.state !== "prepared"
+  )
+    throw Error("missing prepared plan");
+  const confirm = {
+    ...q,
+    targetedSearch: {
+      stage: "confirm",
+      preparationRef: plan.result.targetedSearchPlan.preparationRef,
+    },
+  };
+  expect(await call(confirm, "browser-b")).toMatchObject({
+    state: "review",
+    result: { targetedSearchPlan: { state: "expired" } },
+  });
+  expect(await call(confirm)).toMatchObject({
+    state: "review",
+    result: {
+      targetedSearchPlan: {
+        state: "confirmed-preview",
+        execution: "not-authorized",
+      },
+    },
+  });
+  exclusion = "ignored";
+  expect(await call(confirm)).toMatchObject({
+    state: "review",
+    result: { targetedSearchPlan: { state: "changed" } },
+  });
+  expect(
+    f.paths.every((path) =>
+      [wantedPath, queuePath, "/api/v3/system/status"].includes(path),
+    ),
+  ).toBe(true);
+  expect(
+    f.store.runArrCommandLedger.mock.calls.every(
+      ([, action]) => action === "preflight",
+    ),
+  ).toBe(true);
+});

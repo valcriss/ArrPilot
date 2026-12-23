@@ -211,7 +211,11 @@ export function createActiveArrConnections(
   ) {
     const denied = { state: "denied" } as const;
     if (!activeArrReviewInput.safeParse(input).success) return denied;
-    const scoped = { ...permission, selectionScope: scope };
+    const scoped = {
+      ...permission,
+      selectionScope: scope,
+      planPreferences: true as const,
+    };
     // All these readers are constructed with activeArrBindingStore, which
     // verifies the current activation, grant, mounted address and key. Each
     // validates admission again before returning; do not fall back to drafts.
