@@ -16,6 +16,8 @@ import {
   episodeMonitoringPrepareQuery,
   episodeMonitoringConfirmQuery,
   episodeMonitoringReceiptQuery,
+  episodeMonitoringHistoryQuery,
+  episodeMonitoringUndoQuery,
 } from "./active-episode-monitoring-execution.js";
 import {
   createActiveMovieMonitoringExecution,
@@ -1808,20 +1810,31 @@ export function createLocalMcpApprovedCataloguePage(
   ) => runSeriesAddition("reconcileReceipt", auth, input, signal);
   async function runEpisodeMonitoring(
     action:
-      "inspect" | "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
+      | "inspect"
+      | "prepare"
+      | "execute"
+      | "readReceipt"
+      | "reconcileReceipt"
+      | "history"
+      | "prepareUndo"
+      | "executeUndo",
     auth: AuthInfo,
     input: unknown,
     signal: AbortSignal,
   ) {
     const bundle = options.episodeMonitoring,
       query = (
-        action === "inspect"
-          ? episodeMonitoringInspectQuery
-          : action === "prepare"
-            ? episodeMonitoringPrepareQuery
-            : action === "execute"
-              ? episodeMonitoringConfirmQuery
-              : episodeMonitoringReceiptQuery
+        action === "history"
+          ? episodeMonitoringHistoryQuery
+          : action === "prepareUndo"
+            ? episodeMonitoringUndoQuery
+            : action === "inspect"
+              ? episodeMonitoringInspectQuery
+              : action === "prepare"
+                ? episodeMonitoringPrepareQuery
+                : action === "execute" || action === "executeUndo"
+                  ? episodeMonitoringConfirmQuery
+                  : episodeMonitoringReceiptQuery
       ).safeParse(input);
     if (
       !bundle ||
@@ -1883,6 +1896,21 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runEpisodeMonitoring("reconcileReceipt", auth, input, signal);
+  const readEpisodeMonitoringHistory = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("history", auth, input, signal);
+  const prepareEpisodeMonitoringUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("prepareUndo", auth, input, signal);
+  const executeEpisodeMonitoringUndo = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runEpisodeMonitoring("executeUndo", auth, input, signal);
   async function runMovieMonitoring(
     action:
       | "inspect"
@@ -2044,6 +2072,9 @@ export function createLocalMcpApprovedCataloguePage(
     readSeriesAdditionReceipt,
     reconcileSeriesAdditionReceipt,
     inspectEpisodeMonitoring,
+    readEpisodeMonitoringHistory,
+    prepareEpisodeMonitoringUndo,
+    executeEpisodeMonitoringUndo,
     prepareEpisodeMonitoring,
     executeEpisodeMonitoring,
     readEpisodeMonitoringReceipt,

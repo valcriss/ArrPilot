@@ -1832,6 +1832,53 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     reconcile = vi
       .fn<NonNullable<Options["reconcileEpisodeMonitoringReceipt"]>>()
       .mockResolvedValue(settled as never);
+  const undoProof = "22222222-2222-4222-8222-222222222222";
+  const historyData = {
+    state: "episode-monitoring-history",
+    source,
+    entries: [
+      {
+        actor: "owner",
+        channel: "mcp",
+        receipt: settled.receipt,
+        undoOf: null,
+        events: [
+          {
+            observedAtMs: 1001,
+            state: "change-observed",
+            reason: "change-observed",
+          },
+        ],
+      },
+    ],
+    next: null,
+  };
+  const undoData = {
+    ...review,
+    state: "episode-monitoring-undo-review",
+    proof: undoProof,
+    undoOf: proof,
+    operation: "remove-only",
+    episodes: [{ ...position, before: true, after: false, hasFile: true }],
+    downloadCancellation: false,
+  };
+  const undoReceipt = {
+    ...settled.receipt,
+    operationId: undoProof,
+    operation: "remove-only",
+  };
+  const history = vi
+    .fn<NonNullable<Options["readEpisodeMonitoringHistory"]>>()
+    .mockResolvedValue(historyData as never);
+  const undo = vi
+    .fn<NonNullable<Options["prepareEpisodeMonitoringUndo"]>>()
+    .mockResolvedValue(undoData as never);
+  const undoExecute = vi
+    .fn<NonNullable<Options["executeEpisodeMonitoringUndo"]>>()
+    .mockResolvedValue({
+      state: "journal-result",
+      result: { state: "recorded", receipt: undoReceipt },
+    } as never);
   const endpoint = createLocalMcpPrivateCatalogueEndpoint({
     resourceOrigin: origin,
     issuer,
@@ -1847,6 +1894,9 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     },
     readPage: async () => null,
     inspectEpisodeMonitoring: inspection,
+    readEpisodeMonitoringHistory: history,
+    prepareEpisodeMonitoringUndo: undo,
+    executeEpisodeMonitoringUndo: undoExecute,
     prepareEpisodeMonitoring: prepare,
     executeEpisodeMonitoring: execute,
     readEpisodeMonitoringReceipt: read,
@@ -1935,6 +1985,45 @@ test("episode monitoring tools are independent from metadata/addition and enforc
     expect(await call(4)).toMatchObject({
       result: { structuredContent: settled },
     });
+    const hArgs = { source, limit: 10, before: null },
+      uArgs = { source, operationId: proof };
+    expect(
+      await post("tools/call", {
+        name: "get_episode_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: historyData } });
+    expect(
+      await post("tools/call", {
+        name: "prepare_episode_monitoring_undo",
+        arguments: uArgs,
+      }),
+    ).toMatchObject({ result: { structuredContent: undoData } });
+    expect(
+      await post("tools/call", {
+        name: "undo_episode_monitoring",
+        arguments: { source, proof: undoProof },
+      }),
+    ).not.toHaveProperty("result.structuredContent");
+    expect(undoExecute).not.toHaveBeenCalled();
+    expect(
+      await post("tools/call", {
+        name: "undo_episode_monitoring",
+        arguments: { source, proof: undoProof, confirmedByUser: true },
+      }),
+    ).toMatchObject({
+      result: { structuredContent: { result: { receipt: undoReceipt } } },
+    });
+    history.mockResolvedValueOnce({
+      ...historyData,
+      entries: [{ ...historyData.entries[0], actor: "another" }],
+    } as never);
+    expect(
+      await post("tools/call", {
+        name: "get_episode_monitoring_history",
+        arguments: hArgs,
+      }),
+    ).toMatchObject({ result: { isError: true } });
     inspection.mockResolvedValueOnce({ ...inspect, tvdbId: 999 } as never);
     prepare.mockResolvedValueOnce({
       ...review,

@@ -913,6 +913,8 @@ model ArrEpisodeMonitoringIntent {
   creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   events ArrEpisodeMonitoringEvent[]
+  reversal ArrEpisodeMonitoringReversal? @relation("EpisodeMonitoringUndoIntent")
+  reversals ArrEpisodeMonitoringReversal[] @relation("EpisodeMonitoringOriginalIntent")
   @@index([creatorId,instanceId,createdAtMs,id],map:"arr_episode_monitoring_owner_history_idx")
   @@map("arr_episode_monitoring_intents")
 }
@@ -985,4 +987,13 @@ model ArrMovieMonitoringReversal {
   originalIntent ArrMovieMonitoringIntent @relation("MovieMonitoringOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   @@index([originalIntentId],map:"arr_movie_monitoring_reversals_original_idx")
   @@map("arr_movie_monitoring_reversals")
+}
+
+model ArrEpisodeMonitoringReversal {
+  undoIntentId String @id @map("undo_intent_id")
+  originalIntentId String @map("original_intent_id")
+  undoIntent ArrEpisodeMonitoringIntent @relation("EpisodeMonitoringUndoIntent",fields:[undoIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  originalIntent ArrEpisodeMonitoringIntent @relation("EpisodeMonitoringOriginalIntent",fields:[originalIntentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@index([originalIntentId],map:"arr_episode_monitoring_reversals_original_idx")
+  @@map("arr_episode_monitoring_reversals")
 }

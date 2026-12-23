@@ -53,6 +53,7 @@ async function verifyWebConsentAndCatalogue(
   movieMonitoring = false,
   movieMonitoringResponseLost = false,
   movieMonitoringUndo = false,
+  episodeMonitoringUndo = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -63,6 +64,7 @@ async function verifyWebConsentAndCatalogue(
     seriesAdditionResponseLost,
     episodeMonitoring,
     episodeMonitoringResponseLost,
+    episodeMonitoringUndo,
   });
   t.after(s.close);
   const r = await startArrHttpsDraftFixture("radarr", {
@@ -452,6 +454,7 @@ async function verifyWebConsentAndCatalogue(
     },
   };
   let monitoringPlan = null;
+  const priorEpisodeMonitoring = [];
   const monitorStore = {
     readActiveArrBinding: seriesStore.readActiveArrBinding,
     readActiveArrKey: seriesStore.readActiveArrKey,
@@ -467,6 +470,45 @@ async function verifyWebConsentAndCatalogue(
     async runArrEpisodeMonitoringLedger(owner, action, raw, session) {
       if (owner !== f.adminId || session?.byteLength !== 32)
         return { state: "denied" };
+      if (action === "history")
+        return {
+          state: "history",
+          source: sonarr,
+          entries: [
+            ...(receipt
+              ? [
+                  {
+                    actor: f.adminId,
+                    channel: monitoringPlan.intent.channel,
+                    receipt,
+                    undoOf: monitoringPlan.undo?.originalOperationId ?? null,
+                    events: [
+                      {
+                        observedAtMs: receipt.updatedAtMs,
+                        state: receipt.state,
+                        reason: receipt.reason,
+                      },
+                    ],
+                  },
+                ]
+              : []),
+            ...priorEpisodeMonitoring,
+          ],
+          next: null,
+        };
+      if (action === "undo-check")
+        return episodeMonitoringUndo &&
+          granted &&
+          receipt?.state === "change-observed" &&
+          !monitoringPlan.undo &&
+          raw.operationId === receipt.operationId
+          ? {
+              state: "undo-ready",
+              receipt,
+              expectedObservationDigest:
+                monitoringPlan.expectedObservationDigest,
+            }
+          : { state: "denied" };
       if (action === "read")
         return receipt && raw.operationId === receipt.operationId
           ? { state: "observed", receipt }
@@ -502,7 +544,32 @@ async function verifyWebConsentAndCatalogue(
       }
       if (!granted) return { state: "denied" };
       if (action === "reserve") {
-        if (receipt) return { state: "replayed", receipt };
+        if (receipt) {
+          if (
+            !episodeMonitoringUndo ||
+            !raw.undo ||
+            receipt.state !== "change-observed" ||
+            monitoringPlan.undo ||
+            raw.undo.originalOperationId !== receipt.operationId ||
+            raw.undo.currentObservationDigest !==
+              monitoringPlan.expectedObservationDigest
+          )
+            return { state: "replayed", receipt };
+          priorEpisodeMonitoring.push({
+            actor: f.adminId,
+            channel: monitoringPlan.intent.channel,
+            receipt,
+            undoOf: null,
+            events: [
+              {
+                observedAtMs: receipt.updatedAtMs,
+                state: receipt.state,
+                reason: receipt.reason,
+              },
+            ],
+          });
+          admitted = false;
+        }
         monitoringPlan = raw;
         receipt = {
           operationId: raw.intent.operationId,
@@ -951,6 +1018,16 @@ async function verifyWebConsentAndCatalogue(
           ? {
               inspectEpisodeMonitoring:
                 catalogue.readPage.inspectEpisodeMonitoring,
+              ...(episodeMonitoringUndo
+                ? {
+                    readEpisodeMonitoringHistory:
+                      catalogue.readPage.readEpisodeMonitoringHistory,
+                    prepareEpisodeMonitoringUndo:
+                      catalogue.readPage.prepareEpisodeMonitoringUndo,
+                    executeEpisodeMonitoringUndo:
+                      catalogue.readPage.executeEpisodeMonitoringUndo,
+                  }
+                : {}),
               prepareEpisodeMonitoring:
                 catalogue.readPage.prepareEpisodeMonitoring,
               executeEpisodeMonitoring:
@@ -1704,6 +1781,106 @@ async function verifyWebConsentAndCatalogue(
           [35, false, false],
         ],
       );
+      if (episodeMonitoringUndo) {
+        assert.ok(names.includes("get_episode_monitoring_history"));
+        assert.ok(names.includes("prepare_episode_monitoring_undo"));
+        assert.ok(names.includes("undo_episode_monitoring"));
+        const hArgs = { source: sonarr, limit: 10, before: null },
+          uArgs = { source: sonarr, operationId: review.proof };
+        const before = s.countReads().received;
+        const history = (
+          await sdk.callTool({
+            name: "get_episode_monitoring_history",
+            arguments: hArgs,
+          })
+        ).structuredContent;
+        assert.equal(history.entries.length, 1);
+        assert.equal(history.entries[0].receipt.operationId, review.proof);
+        assert.equal(s.countReads().received, before);
+        const undo = (
+          await sdk.callTool({
+            name: "prepare_episode_monitoring_undo",
+            arguments: uArgs,
+          })
+        ).structuredContent;
+        assert.equal(undo.state, "episode-monitoring-undo-review");
+        assert.equal(undo.undoOf, review.proof);
+        assert.deepEqual(
+          undo.episodes.map((e) => [
+            e.seasonNumber,
+            e.episodeNumber,
+            e.before,
+            e.after,
+          ]),
+          [[0, 1, true, false]],
+        );
+        assert.equal(undo.downloadCancellation, false);
+        assert.equal(s.countEpisodeMonitoringPuts(), 1);
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "set_episode_monitoring",
+              arguments: { source: sonarr, proof: undo.proof },
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "undo_episode_monitoring",
+              arguments: { source: sonarr, proof: undo.proof },
+            })
+          ).isError,
+          true,
+        );
+        const args = {
+          source: sonarr,
+          proof: undo.proof,
+          confirmedByUser: true,
+        };
+        const inverse = (
+          await sdk.callTool({
+            name: "undo_episode_monitoring",
+            arguments: args,
+          })
+        ).structuredContent;
+        assert.equal(inverse.result.receipt.state, "change-observed");
+        assert.deepEqual(inverse.result.receipt.changedIds, [33]);
+        const after = (
+          await sdk.callTool({
+            name: "get_episode_monitoring_history",
+            arguments: hArgs,
+          })
+        ).structuredContent;
+        assert.deepEqual(
+          after.entries.map((e) => [e.receipt.operationId, e.undoOf]),
+          [
+            [undo.proof, review.proof],
+            [review.proof, null],
+          ],
+        );
+        assert.equal(
+          (
+            await sdk.callTool({
+              name: "undo_episode_monitoring",
+              arguments: args,
+            })
+          ).structuredContent.state,
+          "not-submitted",
+        );
+        assert.equal(s.countEpisodeMonitoringPuts(), 2);
+        assert.deepEqual(
+          s
+            .episodeMonitoringSnapshot()
+            .map((e) => [e.id, e.monitored, e.hasFile]),
+          [
+            [33, false, false],
+            [34, true, true],
+            [35, false, false],
+          ],
+        );
+      }
       assert.equal(r.countReads().received, 0);
       granted = false;
       await assert.rejects(
@@ -3032,6 +3209,26 @@ test("actual SDK Radarr owner history and explicit linked undo via pinned TLS", 
     false,
     false,
     true,
+    false,
+    true,
+  ));
+
+test("actual SDK Sonarr owner history and explicit linked undo via pinned TLS", (t) =>
+  verifyWebConsentAndCatalogue(
+    t,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
     false,
     true,
   ));

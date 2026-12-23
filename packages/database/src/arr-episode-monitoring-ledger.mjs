@@ -97,9 +97,27 @@ function parseIntent(v) {
     ),
   });
 }
+function parseUndo(v) {
+  return strict(v, ["originalOperationId", "currentObservationDigest"]) &&
+    uuid(v.originalOperationId) &&
+    correctDigest(v.currentObservationDigest)
+    ? Object.freeze({ ...v })
+    : null;
+}
 function parsePlan(v) {
+  const ordinary = strict(v, [
+    "intent",
+    "expectedObservationDigest",
+    "changedIds",
+  ]);
+  const reversal = strict(v, [
+    "intent",
+    "expectedObservationDigest",
+    "changedIds",
+    "undo",
+  ]);
   if (
-    !strict(v, ["intent", "expectedObservationDigest", "changedIds"]) ||
+    (!ordinary && !reversal) ||
     !correctDigest(v.expectedObservationDigest) ||
     !Array.isArray(v.changedIds) ||
     v.changedIds.length < 1 ||
@@ -109,8 +127,10 @@ function parsePlan(v) {
   )
     return null;
   const intent = parseIntent(v.intent);
+  const undo = reversal ? parseUndo(v.undo) : null;
   if (
     !intent ||
+    (reversal && (!undo || undo.originalOperationId === intent.operationId)) ||
     v.changedIds.some((id) => !intent.targets.some((t) => t.id === id))
   )
     return null;
@@ -118,6 +138,28 @@ function parsePlan(v) {
     intent,
     expectedObservationDigest: v.expectedObservationDigest,
     changedIds: Object.freeze([...v.changedIds].sort((a, b) => a - b)),
+    ...(undo ? { undo } : {}),
+  });
+}
+function parseHistory(v) {
+  if (
+    !strict(v, ["source", "limit", "before"]) ||
+    !source(v.source) ||
+    !Number.isInteger(v.limit) ||
+    v.limit < 1 ||
+    v.limit > 50 ||
+    !(
+      v.before === null ||
+      (strict(v.before, ["createdAtMs", "operationId"]) &&
+        Number.isSafeInteger(v.before.createdAtMs) &&
+        v.before.createdAtMs > 0 &&
+        uuid(v.before.operationId))
+    )
+  )
+    return null;
+  return Object.freeze({
+    ...v,
+    before: v.before === null ? null : Object.freeze({ ...v.before }),
   });
 }
 function transact(file, run) {
@@ -216,7 +258,13 @@ function current(db, actor, token, i, now) {
 
 const select = (db, id) =>
   db.prepare("SELECT * FROM arr_episode_monitoring_intents WHERE id=?").get(id);
-const owned = (r, actor, p) => {
+const reversalOf = (db, id) =>
+  db
+    .prepare(
+      "SELECT original_intent_id FROM arr_episode_monitoring_reversals WHERE undo_intent_id=?",
+    )
+    .get(id)?.original_intent_id ?? null;
+const owned = (db, r, actor, p) => {
   const i = p.intent;
   return (
     r &&
@@ -233,7 +281,11 @@ const owned = (r, actor, p) => {
     r.targets_json === JSON.stringify(i.targets) &&
     r.evidence_digest === i.evidenceDigest &&
     r.expected_observation_digest === p.expectedObservationDigest &&
-    r.changed_ids_json === JSON.stringify(p.changedIds)
+    r.changed_ids_json === JSON.stringify(p.changedIds) &&
+    reversalOf(db, r.id) === (p.undo?.originalOperationId ?? null) &&
+    (!p.undo ||
+      select(db, p.undo.originalOperationId)?.expected_observation_digest ===
+        p.undo.currentObservationDigest)
   );
 };
 const receipt = (r) => ({
@@ -252,6 +304,70 @@ const receipt = (r) => ({
   seriesActivationRequested: false,
 });
 const denied = { state: "denied" };
+const undoWindowMs = 30 * 86400000;
+function undoCandidate(db, actor, token, q, now, exclude = null) {
+  const a = active(db, actor, token, q.source, now);
+  const r = select(db, q.operationId);
+  if (
+    !a ||
+    !r ||
+    r.creator_id !== actor ||
+    r.instance_id !== q.source ||
+    r.activation_id !== a.activationId ||
+    r.write_epoch !== a.writeEpoch ||
+    r.revision !== a.revision ||
+    r.state !== "change-observed" ||
+    r.dispatched_at_ms === null ||
+    r.created_at_ms > now ||
+    now - r.created_at_ms > undoWindowMs
+  )
+    return null;
+  // Even a newer refused review is a later intent. Fail closed on timestamp ties.
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM arr_episode_monitoring_intents WHERE instance_id=? AND (tvdb_id=? OR series_id=?) AND created_at_ms>=? AND id<>? AND (? IS NULL OR id<>?) LIMIT 1",
+      )
+      .get(
+        q.source,
+        r.tvdb_id,
+        r.series_id,
+        r.created_at_ms,
+        r.id,
+        exclude,
+        exclude,
+      )
+  )
+    return null;
+  return r;
+}
+function validUndo(db, actor, token, p, now) {
+  if (!p.undo) return true;
+  const r = undoCandidate(
+    db,
+    actor,
+    token,
+    { source: p.intent.source, operationId: p.undo.originalOperationId },
+    now,
+    p.intent.operationId,
+  );
+  if (
+    !r ||
+    r.series_id !== p.intent.seriesId ||
+    r.tvdb_id !== p.intent.tvdbId ||
+    r.operation === p.intent.operation ||
+    r.expected_observation_digest !== p.undo.currentObservationDigest ||
+    r.changed_ids_json !== JSON.stringify(p.changedIds)
+  )
+    return false;
+  const changed = JSON.parse(r.changed_ids_json);
+  const oldTargets = JSON.parse(r.targets_json).filter((t) =>
+    changed.includes(t.id),
+  );
+  // Reverse exactly those positions actually changed by the original action.
+  return JSON.stringify(oldTargets) === JSON.stringify(p.intent.targets);
+}
+
 export function readEpisodeMonitoringAccessUnderLease(
   file,
   actor,
@@ -391,15 +507,16 @@ export function reserveEpisodeMonitoringUnderLease(file, actor, token, value) {
     if (!current(db, actor, token, i, now)) return denied;
     const previous = select(db, i.operationId);
     if (previous)
-      return owned(previous, actor, p)
+      return owned(db, previous, actor, p)
         ? { state: "replayed", receipt: receipt(previous) }
         : denied;
+    if (!validUndo(db, actor, token, p, now)) return denied;
     if (
       db
         .prepare(
-          "SELECT 1 FROM arr_episode_monitoring_intents WHERE instance_id=? AND tvdb_id=? AND state IN ('reserved','dispatching','reported','outcome-unknown')",
+          "SELECT 1 FROM arr_episode_monitoring_intents WHERE instance_id=? AND (tvdb_id=? OR series_id=?) AND state IN ('reserved','dispatching','reported','outcome-unknown')",
         )
-        .get(i.source, i.tvdbId)
+        .get(i.source, i.tvdbId, i.seriesId)
     )
       return { state: "conflict" };
     db.prepare(
@@ -424,6 +541,10 @@ export function reserveEpisodeMonitoringUnderLease(file, actor, token, value) {
       now,
       now,
     );
+    if (p.undo)
+      db.prepare(
+        "INSERT INTO arr_episode_monitoring_reversals VALUES (?,?)",
+      ).run(i.operationId, p.undo.originalOperationId);
     return { state: "reserved", receipt: receipt(select(db, i.operationId)) };
   });
 }
@@ -435,7 +556,7 @@ export function claimEpisodeMonitoringUnderLease(file, actor, token, value) {
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
-      !owned(r, actor, p) ||
+      !owned(db, r, actor, p) ||
       r.state !== "reserved" ||
       !current(db, actor, token, i, now)
     )
@@ -469,11 +590,12 @@ export function admitEpisodeMonitoringUnderLease(
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
-      !owned(r, actor, p) ||
+      !owned(db, r, actor, p) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim) ||
       r.dispatched_at_ms !== null ||
-      !current(db, actor, token, i, now)
+      !current(db, actor, token, i, now) ||
+      !validUndo(db, actor, token, p, now)
     )
       return denied;
     const at = Math.max(now, r.updated_at_ms);
@@ -509,7 +631,7 @@ export function settleEpisodeMonitoringUnderLease(
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
-      !owned(r, actor, p) ||
+      !owned(db, r, actor, p) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim)
     )
@@ -586,6 +708,81 @@ export function readEpisodeMonitoringReceiptUnderLease(
     const r = select(db, operationId);
     return r?.creator_id === actor
       ? { state: "observed", receipt: receipt(r) }
+      : denied;
+  });
+}
+/** Owner's audit history, bounded keyset pagination. No source keys, paths,
+ * observation hashes or other users' entries are returned. */
+export function readEpisodeMonitoringHistoryUnderLease(
+  file,
+  actor,
+  token,
+  raw,
+) {
+  const q = parseHistory(raw);
+  if (!actorId(actor) || !session(token) || !q) return denied;
+  return read(file, (db) => {
+    if (!active(db, actor, token, q.source, Date.now(), false, false))
+      return denied;
+    const rows =
+      q.before === null
+        ? db
+            .prepare(
+              "SELECT * FROM arr_episode_monitoring_intents WHERE creator_id=? AND instance_id=? ORDER BY created_at_ms DESC,id DESC LIMIT ?",
+            )
+            .all(actor, q.source, q.limit + 1)
+        : db
+            .prepare(
+              "SELECT * FROM arr_episode_monitoring_intents WHERE creator_id=? AND instance_id=? AND (created_at_ms<? OR (created_at_ms=? AND id<?)) ORDER BY created_at_ms DESC,id DESC LIMIT ?",
+            )
+            .all(
+              actor,
+              q.source,
+              q.before.createdAtMs,
+              q.before.createdAtMs,
+              q.before.operationId,
+              q.limit + 1,
+            );
+    const page = rows.slice(0, q.limit),
+      last = page.at(-1);
+    return {
+      state: "history",
+      source: q.source,
+      entries: page.map((r) => ({
+        actor: r.creator_id,
+        channel: r.channel,
+        receipt: receipt(r),
+        undoOf: reversalOf(db, r.id),
+        events: db
+          .prepare(
+            "SELECT observed_at_ms AS observedAtMs,state,reason FROM arr_episode_monitoring_events WHERE intent_id=? ORDER BY id LIMIT 8",
+          )
+          .all(r.id),
+      })),
+      next:
+        rows.length > q.limit && last
+          ? { createdAtMs: last.created_at_ms, operationId: last.id }
+          : null,
+    };
+  });
+}
+export function readEpisodeMonitoringUndoUnderLease(file, actor, token, q) {
+  if (
+    !actorId(actor) ||
+    !session(token) ||
+    !strict(q, ["source", "operationId"]) ||
+    !source(q.source) ||
+    !uuid(q.operationId)
+  )
+    return denied;
+  return read(file, (db) => {
+    const r = undoCandidate(db, actor, token, q, Date.now());
+    return r
+      ? {
+          state: "undo-ready",
+          receipt: receipt(r),
+          expectedObservationDigest: r.expected_observation_digest,
+        }
       : denied;
   });
 }
@@ -742,6 +939,11 @@ export function captureEpisodeMonitoringRequest(actor, action, raw, token) {
       };
       break;
     }
+    case "history":
+      value = parseHistory(raw);
+      if (!value) return null;
+      break;
+    case "undo-check":
     case "reconcile-check":
       if (
         !strict(raw, ["source", "operationId"]) ||
@@ -824,6 +1026,10 @@ export function runEpisodeMonitoringLedgerUnderLease(
       );
     case "read":
       return readEpisodeMonitoringReceiptUnderLease(file, actor, token, value);
+    case "history":
+      return readEpisodeMonitoringHistoryUnderLease(file, actor, token, value);
+    case "undo-check":
+      return readEpisodeMonitoringUndoUnderLease(file, actor, token, value);
     case "reconcile-check":
       return readEpisodeMonitoringObservationBindingUnderLease(
         file,
