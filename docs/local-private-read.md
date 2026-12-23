@@ -621,3 +621,7 @@ Une première requête sans `choice` renvoie les références et une preuve.
 La seconde reprend la source, le type et l'identifiant avec `choice`
 (`proof`, `profile`, `folder`) dans la même session. Cet aperçu ne vérifie
 pas l'identifiant chez le fournisseur et n'effectue ni ajout ni téléchargement.
+
+### Journal des commandes (sources actives uniquement)
+
+Après activation en lecture seule, l’écran des sources actives propose **Consulter le journal des commandes**. Le MCP privé expose également `read_local_arr_command_journal` avec une source explicite et le curseur `next` pour poursuivre. La lecture concerne uniquement les propres reçus locaux de la personne authentifiée, avec la permission courante sur la source ; une révocation ou une révision du binding invalide la lecture. La pagination est limitée à 20 reçus. Aucun contact avec Arr, aucune nouvelle commande, aucune reprise ni réconciliation implicite. Une commande acceptée ne prouve ni le transfert ni la présence du fichier ; ces deux observations restent non vérifiées. Les sessions de brouillons et les démos sans source active n’exposent pas cet outil.

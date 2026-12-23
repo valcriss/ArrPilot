@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { createInterface } from "node:readline";
 import {
   Client,
@@ -1165,6 +1166,55 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     assert.ok(enabled.items.every((item) => item.state === "active-read-only"));
     await stopChild(child);
     child = undefined;
+    // Seed fictional, terminal receipts only in the isolated local fixture
+    // while no process owns its startup lease. No native command is sent.
+    const fixtureReceipts = new Map();
+    const ledgerDb = new DatabaseSync(f.file);
+    try {
+      ledgerDb.exec("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
+      for (const kind of Object.keys(apis)) {
+        const source = sources[kind];
+        const id = randomUUID(),
+          target = source.target,
+          t = Date.now() - 1000;
+        const movie = kind === "radarr";
+        ledgerDb
+          .prepare(
+            `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,claim_digest,dispatch_admitted_at_ms,native_command_id)
+        VALUES (?,?,?,'targeted-search','web',?,?,?,?,?,?,'accepted','adapter-accepted',?,?,?,?,?)`,
+          )
+          .run(
+            id,
+            f.adminId,
+            source.saved.id,
+            target.kind,
+            movie ? target.movieId : target.seriesId,
+            movie ? target.movieId : target.episodeId,
+            movie ? target.tmdbId : null,
+            movie ? null : target.seasonNumber,
+            movie ? null : target.episodeNumber,
+            t,
+            t + 2,
+            "b".repeat(64),
+            t + 1,
+            901,
+          );
+        for (const [offset, state, reason, origin] of [
+          [0, "reserved", "confirmed-intent", "actor"],
+          [1, "dispatching", "dispatch-intent", "actor"],
+          [2, "accepted", "adapter-accepted", "adapter"],
+        ])
+          ledgerDb
+            .prepare(
+              "INSERT INTO arr_command_events (command_id,observed_at_ms,state,reason,origin) VALUES (?,?,?,?,?)",
+            )
+            .run(id, t + offset, state, reason, origin);
+        fixtureReceipts.set(source.saved.id, id);
+      }
+      ledgerDb.exec("COMMIT");
+    } finally {
+      ledgerDb.close();
+    }
     fetch = await start(true, "trial");
     await freshLogin();
     const token = await obtainToken(
@@ -1188,6 +1238,31 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         });
         assert.equal(result.isError !== true, true);
         assert.equal(result.structuredContent.kind, kind);
+        const before = sources[kind].hits.length;
+        const webJournal = await active({ action: "journal", draftId: id });
+        assert.equal(webJournal.state, "journal");
+        assert.equal(webJournal.next, null);
+        assert.equal(webJournal.receipts.length, 1);
+        assert.equal(
+          webJournal.receipts[0].operationId,
+          fixtureReceipts.get(id),
+        );
+        assert.equal(webJournal.receipts[0].sourceId, id);
+        assert.equal(webJournal.receipts[0].state, "accepted");
+        assert.equal(webJournal.receipts[0].nativeCommandId, 901);
+        assert.equal(webJournal.receipts[0].file, "not-checked");
+        assert.equal(webJournal.receipts[0].transfer, "not-checked");
+        assert.equal(webJournal.receipts[0].events.length, 3);
+        const mcpJournal = await activeClient.callTool({
+          name: "read_local_arr_command_journal",
+          arguments: { source: id },
+        });
+        assert.equal(mcpJournal.isError !== true, true);
+        assert.deepEqual(mcpJournal.structuredContent, {
+          ...webJournal,
+          state: "listed",
+        });
+        assert.equal(sources[kind].hits.length, before);
       }
       process.stdout.write(
         "Both activated native catalogues were read through the new OAuth session.\n",
@@ -1199,6 +1274,19 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "disabled",
         );
         const before = sources[kind].hits.length;
+        assert.equal(
+          (await active({ action: "journal", draftId: id })).state,
+          "denied",
+        );
+        await activeClient
+          .callTool({
+            name: "read_local_arr_command_journal",
+            arguments: { source: id },
+          })
+          .then(
+            (result) => assert.equal(result.isError, true),
+            (error) => assert.equal(error.name, "UnauthorizedError"),
+          );
         // The OAuth resource may revoke the entire token on permission loss
         // before JSON-RPC is reached. The SDK reports HTTP 401 as an exception.
         await activeClient

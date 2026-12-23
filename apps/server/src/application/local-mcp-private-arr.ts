@@ -1,4 +1,8 @@
 import {
+  createPrivateCommandJournal,
+  privateCommandJournalInput,
+} from "./private-command-journal.js";
+import {
   privateReleaseSearchInput,
   privateReleasePageOutput,
   matchesPrivateReleasePage,
@@ -219,6 +223,7 @@ export function createLocalMcpApprovedCataloguePage(
     oauth: FixtureReadOptions["oauth"];
     enableEpisodePages?: boolean;
     enableBoundedRadarrCatalogue?: boolean;
+    commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
@@ -704,6 +709,30 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readCommandJournal(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateCommandJournalInput.safeParse(input);
+    if (!query.success || !options.commandJournal) return null;
+    const journal = options.commandJournal;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await journal(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+
   async function readHistory(
     auth: AuthInfo,
     input: unknown,
@@ -864,6 +893,7 @@ export function createLocalMcpApprovedCataloguePage(
     readDestination,
     readQueue,
     readHistory,
+    readCommandJournal,
     readMediaEvidence,
     readReleases,
     readQueuePair,
@@ -878,6 +908,7 @@ export function createLocalMcpAdminConsentCatalogue(
   draftIds: readonly string[],
   revalidate: FixtureReadOptions["oauth"]["revalidate"],
   enableBoundedRadarrCatalogue = false,
+  commandJournal?: ReturnType<typeof createPrivateCommandJournal>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -922,6 +953,7 @@ export function createLocalMcpAdminConsentCatalogue(
     oauth: { readConsent: consent.read, revalidate },
     enableEpisodePages: true,
     enableBoundedRadarrCatalogue,
+    ...(commandJournal ? { commandJournal } : {}),
   });
   return { consent, readPage, readScope };
 }

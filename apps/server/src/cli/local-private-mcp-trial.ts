@@ -1,3 +1,4 @@
+import { createPrivateCommandJournal } from "../application/private-command-journal.js";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ServerResponse } from "node:http";
@@ -49,6 +50,7 @@ export async function startLocalPrivateMcpTrial(
   trial: Trial,
   inspection: Catalogue & { store: Lease },
   webOrigin: string,
+  activeSources = false,
 ) {
   async function isKnownAccount(id: string) {
     if (id !== trial.accountId) return false;
@@ -68,6 +70,7 @@ export async function startLocalPrivateMcpTrial(
     trial.sourceIds,
     ({ token }) => runtime?.revalidate(token) ?? Promise.resolve(null),
     true,
+    activeSources ? createPrivateCommandJournal(inspection.store) : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -98,6 +101,9 @@ export async function startLocalPrivateMcpTrial(
       readDestination: catalogue.readPage.readDestination,
       readQueue: catalogue.readPage.readQueue,
       readHistory: catalogue.readPage.readHistory,
+      ...(activeSources
+        ? { readCommandJournal: catalogue.readPage.readCommandJournal }
+        : {}),
       readMediaEvidence: catalogue.readPage.readMediaEvidence,
       readReleases: catalogue.readPage.readReleases,
       readQueuePair: catalogue.readPage.readQueuePair,

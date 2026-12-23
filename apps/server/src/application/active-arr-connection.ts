@@ -1,3 +1,7 @@
+import {
+  commandJournalCursor,
+  createPrivateCommandJournal,
+} from "./private-command-journal.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -28,6 +32,11 @@ export const activeArrInput = z.discriminatedUnion("action", [
     proof: z.string().regex(/^\d{13}\.[0-9a-f]{64}$/u),
   }),
   z.strictObject({ action: z.literal("read"), draftId }),
+  z.strictObject({
+    action: z.literal("journal"),
+    draftId,
+    after: commandJournalCursor.optional(),
+  }),
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
 ]);
@@ -69,6 +78,7 @@ export function createActiveArrConnections(
 ) {
   const { store, approval } = options;
   const withDraft = createPrivateRead(options);
+  const journal = createPrivateCommandJournal(store);
   const proofKey = randomBytes(32),
     ttl = 5 * 60_000;
   const proofs = new Map<
@@ -111,6 +121,44 @@ export function createActiveArrConnections(
     }
     const id = input.draftId;
     if (input.action === "read") return activeReader(actor, id, permission);
+    if (input.action === "journal") {
+      const pin = approval.find(id);
+      if (!pin) return { state: "denied" } as const;
+      const digest = Buffer.from(pin.keySha256, "hex");
+      try {
+        const binding = await store.readActiveArrBinding(
+          actor,
+          id,
+          pin.baseUrl,
+          pin.address,
+          digest,
+          options.openEnvelope,
+        );
+        if (!binding) return { state: "denied" } as const;
+        const result = await journal(
+          actor,
+          { source: id, ...(input.after ? { after: input.after } : {}) },
+          permission,
+        );
+        // Refuse the result if the mounted source binding changed during read.
+        const current = await store.readActiveArrBinding(
+          actor,
+          id,
+          pin.baseUrl,
+          pin.address,
+          digest,
+          options.openEnvelope,
+        );
+        return result &&
+          current?.revision === binding.revision &&
+          !permission.signal.aborted &&
+          (await permission.stillSignedIn())
+          ? { ...result, state: "journal" as const }
+          : ({ state: "denied" } as const);
+      } finally {
+        digest.fill(0);
+      }
+    }
     if (input.action === "disable") {
       const digest = readWebSessionDigest(sessionToken);
       if (!digest) return { state: "denied" } as const;

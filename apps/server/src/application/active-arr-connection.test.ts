@@ -25,7 +25,12 @@ function fixture() {
       revision: "a".repeat(64),
     })),
     readApprovedArrDraftKey: vi.fn(async () => Buffer.from(key)),
-    readActiveArrBinding: vi.fn(async () => null),
+    readActiveArrBinding: vi.fn<Options["store"]["readActiveArrBinding"]>(
+      async () => null,
+    ),
+    runArrCommandLedger: vi.fn<Options["store"]["runArrCommandLedger"]>(
+      async () => ({ state: "listed", next: null, receipts: [] }),
+    ),
     readActiveArrKey: vi.fn(async () => null),
     activateArrConnection: vi.fn(async () => true),
     disableArrConnection: vi.fn(async () => true),
@@ -166,4 +171,36 @@ test("invalid inputs, expiry and unavailable verification never activate or issu
     state: "unavailable",
   });
   expect(f.store.activateArrConnection).not.toHaveBeenCalled();
+});
+
+test("active Web journal checks pinned binding and never contacts Arr", async () => {
+  const f = fixture();
+  const binding = {
+    id: draftId,
+    kind: "sonarr" as const,
+    baseUrl,
+    revision: "a".repeat(64),
+  };
+  expect(await f.run({ action: "journal", draftId })).toEqual({
+    state: "denied",
+  });
+  expect(f.store.runArrCommandLedger).not.toHaveBeenCalled();
+  f.store.readActiveArrBinding.mockResolvedValue(binding);
+  expect(await f.run({ action: "journal", draftId })).toEqual({
+    state: "journal",
+    receipts: [],
+    next: null,
+  });
+  expect(f.store.runArrCommandLedger).toHaveBeenCalledExactlyOnceWith(
+    "admin",
+    "list",
+    { sourceId: draftId },
+  );
+  f.store.readActiveArrBinding
+    .mockResolvedValueOnce(binding)
+    .mockResolvedValueOnce({ ...binding, revision: "b".repeat(64) });
+  expect(await f.run({ action: "journal", draftId })).toEqual({
+    state: "denied",
+  });
+  expect(f.connect).not.toHaveBeenCalled();
 });
