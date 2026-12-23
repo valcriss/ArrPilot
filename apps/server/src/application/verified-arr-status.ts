@@ -1,4 +1,12 @@
 import {
+  privateRadarrLookupInput,
+  privateRadarrLookupPath,
+  projectPrivateRadarrLookup,
+  maxPrivateRadarrLookupBytes,
+  privateRadarrLookupTimeoutMs,
+  privateRadarrLookupVersion,
+} from "./private-radarr-title-lookup.js";
+import {
   maxNativeCalendarObservationBytes,
   privateNativeCalendarObservationPath,
   projectPrivateNativeCalendarObservation,
@@ -211,6 +219,7 @@ type ArrReadPath =
   | "/api/v3/rootfolder"
   | "/api/v3/series"
   | "/api/v3/movie"
+  | `/api/v3/movie/lookup?${string}`
   | `/api/v3/episode?seriesId=${number}`
   | `/api/v3/episode?seriesId=${number}&includeEpisodeFile=true`
   | `/api/v3/calendar?${string}`
@@ -237,6 +246,7 @@ function createVerifiedRead<T>(
     signal: AbortSignal,
   ) => Promise<T>,
 ) {
+  const metadataLookup = endpoint.startsWith("/api/v3/movie/lookup?");
   const releaseSearch =
     /^\/api\/v3\/release\?(?:movieId|episodeId)=[1-9][0-9]{0,9}$/u.test(
       endpoint,
@@ -259,8 +269,12 @@ function createVerifiedRead<T>(
     let key: Buffer | null = null;
     try {
       signal.throwIfAborted();
-      if ((releaseSearch || endpoint === "/api/v3/update") && !permission)
+      if (
+        (releaseSearch || metadataLookup || endpoint === "/api/v3/update") &&
+        !permission
+      )
         return { state: "read-denied" };
+      if (metadataLookup && kind !== "Radarr") return { state: "read-denied" };
       if (
         streamMovies &&
         (!permission || kind !== "Radarr" || endpoint !== "/api/v3/movie")
@@ -926,6 +940,36 @@ export function createVerifiedPrivateReleaseTargetReader(options: Options) {
       maxPrivateReleaseBytes,
     )(input, permit);
     return result.state === "release-target" ? result.target : null;
+  };
+}
+/** Explicit metadata lookup only, not a local catalogue or release query.
+ * First verify the actual service and pinned native contract. */
+export function createVerifiedPrivateRadarrLookupReader(options: Options) {
+  return async (input: Input, permit: ReadAdmission, raw: unknown) => {
+    const query = privateRadarrLookupInput.safeParse(raw),
+      path = privateRadarrLookupPath(raw);
+    if (
+      !permit ||
+      !query.success ||
+      !path ||
+      input.kind !== "Radarr" ||
+      query.data.source !== input.instanceId
+    )
+      return null;
+    const status = await createVerifiedArrStatus(options)(input, permit);
+    if (status.state !== "reachable") return null;
+    if (status.version !== privateRadarrLookupVersion)
+      return { state: "incompatible" as const, source: input.instanceId };
+    const result = await createVerifiedRead(
+      { ...options, timeoutMs: privateRadarrLookupTimeoutMs },
+      path,
+      (_kind, body) => ({
+        state: "lookup-result" as const,
+        result: projectPrivateRadarrLookup(query.data, body),
+      }),
+      maxPrivateRadarrLookupBytes,
+    )(input, permit);
+    return result.state === "lookup-result" ? result.result : null;
   };
 }
 /** Only the explicit interactive Arr GET has the longer search budget. */

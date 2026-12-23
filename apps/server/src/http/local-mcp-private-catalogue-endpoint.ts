@@ -1,4 +1,8 @@
 import {
+  privateRadarrLookupInput,
+  privateRadarrLookupOutput,
+} from "../application/private-radarr-title-lookup.js";
+import {
   notificationQuery,
   notificationSource,
   notificationInbox,
@@ -283,6 +287,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   reconcileCommandReceipt?: ReconcileCommandReceipt;
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
+  readRadarrLookup?: PrivateCatalogue["readRadarrLookup"];
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
     typeof createLocalMcpPersonalPreferenceReader
@@ -1866,6 +1871,59 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+      const lookup = options.readRadarrLookup;
+      if (
+        lookup &&
+        authInfo?.scopes.length === 2 &&
+        authInfo.scopes.includes("media:search") &&
+        authInfo.scopes.includes("library:read")
+      )
+        server.registerTool(
+          "search_local_radarr_titles",
+          {
+            description:
+              "Explicit on-demand metadata lookup for new movie titles through one approved active Radarr source. Radarr may contact its metadata provider; use only for a user-requested lookup. Title with optional year or exact TMDB/IMDb identity. No release search, addition, monitoring change or download. Results are reported provider metadata, local registration is not checked. An empty result does not prove global absence. Requires separate media:search consent.",
+            inputSchema: privateRadarrLookupInput,
+            outputSchema: privateRadarrLookupOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(12000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: unknown = null;
+            try {
+              if (!signal.aborted)
+                result = await lookup(authInfo, input, signal);
+            } catch {
+              /* redacted */
+            }
+            const checked = privateRadarrLookupOutput.safeParse(result);
+            if (
+              !checked.success ||
+              checked.data.source !== input.source ||
+              signal.aborted
+            )
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Metadata lookup not authorized or unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(checked.data) }],
+              structuredContent: checked.data,
+            };
+          },
+        );
       const readReleases = options.readReleases;
       if (readReleases)
         server.registerTool(
@@ -1927,6 +1985,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       resourceName: "ArrPilot private catalogue",
       enablePreferences: options.readPersonalPreference !== undefined,
       enableSupervision: options.readSystemHealth !== undefined,
+      enableMediaSearch: options.readRadarrLookup !== undefined,
       enablePreferenceWrite:
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,

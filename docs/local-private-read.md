@@ -578,8 +578,32 @@ La campagne ne vérifie pas la recherche par nom auprès des fournisseurs de
 métadonnées ni un résultat positif Radarr. Ces chemins utilisent des services
 externes dans les versions épinglées ([Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs),
 [Radarr](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs)).
-Le test n’utilise aucun de ces services, ne modifie aucun catalogue et n’active
-pas la recherche par titre sur une installation utilisateur.
+La campagne native n’utilise aucun de ces services et ne modifie aucun
+catalogue. Le parcours **actif Radarr** expose désormais une recherche de
+métadonnées explicite indépendante de la lecture du catalogue : dans la
+configuration locale, « Rechercher de nouveaux films dans Radarr », ou dans
+le MCP local l'outil `search_local_radarr_titles` sous le consentement
+**distinct** `library:read media:search` (source Radarr active, session Web
+MFA d'administrateur toujours valide). Un consentement `library:read`,
+`releases:search` ou `downloads:write` existant ne donne pas cet outil. Le
+formulaire de consentement précise que Radarr peut consulter son fournisseur
+externe ; il faut choisir la source et cocher cette autorisation séparée.
+
+La référence [MovieLookupController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieLookupController.cs)
+confirme le GET `movie/lookup?term=…`; le transport vérifie d'abord le service
+Radarr et la version **7.0.3.10918** sur TLS, puis effectue une seule requête
+bornée de métadonnées. Nom avec année facultative ou ID TMDB/IMDb explicite ;
+l'identité exacte, les titres et un court synopsis sont projetés, les URL,
+chemins et champs de fichiers ignorés. Résultats uniques, année filtrée,
+30 candidats maximum et troncature explicite. Une réponse vide ou un service
+injoignable ne prouve pas l'absence du film hors de l'instance. L'identifiant
+natif éventuellement signalé dans la réponse **n'est pas une preuve de
+présence locale**. Pas de lecture fiable de qualité/présence locale à ce stade,
+pas de session paginée ni de galerie d'images, aucun ajout ni recherche de
+release. Les tests de la nouvelle route utilisent un fournisseur fictif
+injecté et un véritable serveur HTTPS isolé avec PKCE et SDK, sans appeler
+le fournisseur externe ou une instance personnelle. La recette positive
+native externe est encore à qualifier.
 
 ### Aperçu des saisons Sonarr
 

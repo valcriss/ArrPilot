@@ -1,3 +1,7 @@
+import {
+  privateRadarrLookupInput,
+  privateRadarrLookupOutput,
+} from "./private-radarr-title-lookup.js";
 import { calendarNotificationCodes } from "@arrpilot/database";
 import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
@@ -261,6 +265,12 @@ export const activeArrReviewInput = z
       draftId,
       review: z.literal("releases"),
       query: privateReleaseSearchInput,
+    }),
+    z.strictObject({
+      action: z.literal("review"),
+      draftId,
+      review: z.literal("radarr-lookup"),
+      query: privateRadarrLookupInput,
     }),
     z.strictObject({
       action: z.literal("review"),
@@ -529,6 +539,14 @@ export function createActiveArrConnections(
           ? { state: "review" as const, result: out.data }
           : denied;
       }
+      case "radarr-lookup": {
+        const out = privateRadarrLookupOutput.safeParse(
+          await activeReader.inspectRadarrLookup(actor, input.query, scoped),
+        );
+        return out.success && out.data.source === input.draftId
+          ? { state: "review" as const, result: out.data }
+          : denied;
+      }
       case "radarr-page": {
         const out = privateSingleCataloguePageOutput.safeParse(
           await activeReader.inspectRadarrPage(actor, input.query, scoped),
@@ -771,7 +789,8 @@ export function createActiveArrConnections(
         stillSignedIn: async () => {
           if (!(await permission.stillSignedIn()) || permission.signal.aborted)
             return false;
-          if (input.review !== "releases") return true;
+          if (input.review !== "releases" && input.review !== "radarr-lookup")
+            return true;
           const role = await store.readAdministratorInstallation(actor);
           return (
             role.state === "available" &&

@@ -291,3 +291,68 @@ test("global supervision must be explicitly selected with a live session digest,
   });
   expect(await pending.take(request.providerRequest)).toBeNull();
 });
+
+test("media search consent selects only the current Radarr scope and cannot be widened or reused", async () => {
+  let eligible = new Set(["radarr-demo"]);
+  const opts = {
+    readScope: async () => new Set(input.sources),
+    readMediaSearchScope: async () => eligible,
+  };
+  expect(
+    createLocalPrivateWebConsentRequests(opts).open({
+      ...input,
+      mediaSearch: true,
+    }),
+  ).toBeNull();
+  const mgr = createLocalPrivateWebConsentRequests({
+    ...opts,
+    enableMediaSearch: true,
+  });
+  expect(
+    mgr.open({ ...input, mediaSearch: true, supervisionRead: true }),
+  ).toBeNull();
+  const handle = mgr.open({ ...input, mediaSearch: true })!;
+  expect(await mgr.preview("owner", handle)).toMatchObject({
+    scope: "library:read media:search",
+    sources: ["radarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7),
+    approve = { kind: "approve" as const, sources: ["radarr-demo"] };
+  expect(
+    await mgr.decideBound("owner", handle, approve, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, mediaSearch: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, sources: ["sonarr-demo"], mediaSearch: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, mediaSearch: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(input.providerRequest)).toEqual({ kind: "deny" });
+  eligible = new Set(["radarr-demo"]);
+  expect(await mgr.take(input.providerRequest)).toBeNull();
+});

@@ -37,6 +37,7 @@ export const privateWebHistoryPath =
 export const privateWebQueuePath = "/api/v1/demo/instance-drafts/private-queue";
 export const privateWebRadarrPagePath =
   "/api/v1/demo/instance-drafts/private-radarr-page";
+const privateWebRadarrLookupPath = "/local/private-radarr-title-lookup";
 export const privateArrDraftReadPath =
   "/api/v1/demo/instance-drafts/private-read";
 export const privateArrDraftSonarrCalendarPath =
@@ -6684,6 +6685,35 @@ function makeActivePersonalPreferencePanel(row,item,group,onChanged){
   panel.append(heading,hint,media.label);if(!film)panel.append(season.label,episode.label);panel.append(" ",read,status,form);reset();
   return {panel,reset,showTarget(t){if(!row.isConnected||group?.blocked())return;reset();media.input.value=String(t.kind==="film"?t.movieId:t.seriesId);if(t.kind==="episode"){season.input.value=String(t.seasonNumber);episode.input.value=String(t.episodeNumber);}panel.open=true;void run("preference-read",t);heading.focus();}};
 }
+// Interactive metadata lookup on an active Radarr source, not a local scan,
+// release search or addition. The operator explicitly launches every query.
+function makePrivateRadarrLookupPanel(row,item,group,fetchRead){
+  const french=fixtureLocale()==="fr",l=(fr,en)=>french?fr:en;
+  const panel=document.createElement("details"),heading=document.createElement("summary"),hint=document.createElement("p"),modeLabel=document.createElement("label"),mode=document.createElement("select"),termLabel=document.createElement("label"),term=document.createElement("input"),yearLabel=document.createElement("label"),year=document.createElement("input"),search=document.createElement("button"),status=document.createElement("p"),results=document.createElement("ol");
+  heading.textContent=l("Rechercher de nouveaux films dans Radarr","Find new movies in Radarr");
+  hint.textContent=l("Recherche de métadonnées à la demande : Radarr peut consulter son fournisseur externe. Aucune recherche de release, aucun ajout ni téléchargement. La présence dans le catalogue local n’est pas vérifiée.","On-demand metadata lookup: Radarr may contact its metadata provider. No release search, addition or download. Local catalogue presence is not checked.");
+  modeLabel.append(l("Type de recherche","Lookup type"),mode);for(const [id,title] of [["title",l("Titre","Title")],["tmdb","TMDB"],["imdb","IMDb"]])mode.add(new Option(title,id));
+  termLabel.append(l("Titre ou identifiant fournisseur","Title or provider ID"),term);term.maxLength=100;term.autocomplete="off";
+  yearLabel.append(l("Année (facultative)","Year (optional)"),year);year.type="number";year.min="1800";year.max="9999";
+  search.type="button";search.textContent=l("Lancer la recherche de métadonnées","Start metadata lookup");status.setAttribute("role","status");results.setAttribute("aria-label",l("Résultats de recherche Radarr","Radarr lookup results"));
+  let active,expiry;const pos=v=>Number.isSafeInteger(v)&&v>0&&v<=2147483647;
+  function query(){const value=term.value.trim(),yr=year.value.trim();if(mode.value==="tmdb")return /^[1-9][0-9]{0,9}$/.test(value)&&pos(Number(value))?{mode:"tmdb",id:Number(value)}:null;if(mode.value==="imdb")return /^tt[0-9]{7,12}$/.test(value)?{mode:"imdb",id:value}:null;if(value.length<2||value.length>100||yr!==""&&(!/^[0-9]{4}$/.test(yr)||Number(yr)<1800||Number(yr)>9999))return null;return {mode:"title",title:value,...(yr?{year:Number(yr)}:{})};}
+  function sync(){search.disabled=!!active||group.blocked()||!query();yearLabel.hidden=mode.value!=="title";}
+  function reset(){active?.abort();active=undefined;clearTimeout(expiry);status.textContent="";results.replaceChildren();sync();}
+  function unavailable(){results.replaceChildren();status.textContent=l("Recherche indisponible. Aucun résultat de présence locale ne peut être déduit.","Lookup unavailable. Local presence cannot be inferred.");}
+  for(const field of [mode,term,year])field.addEventListener("input",reset);panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
+  search.addEventListener("click",async()=>{const requested=query();if(!requested||group.blocked()||active)return;reset();const controller=new AbortController();active=controller;sync();status.textContent=l("Recherche en cours…","Looking up movies…");try{
+    const response=await fetchRead("${privateWebRadarrLookupPath}",{method:"POST",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,query:requested}),signal:controller.signal});
+    if(controller.signal.aborted||active!==controller||!row.isConnected)return;if(!response.ok){if(response.status===401||response.status===403)group.sessionUnavailable();return unavailable();}
+    const data=await response.json();if(controller.signal.aborted||active!==controller||!row.isConnected)return;
+    if(data?.source!==item.id)return unavailable();if(data.state==="incompatible"){status.textContent=l("Version Radarr non qualifiée pour cette recherche.","Radarr version not qualified for lookup.");return;}
+    if(data.state!=="observed"||data.lookupVersion!=="7.0.3.10918"||data.presence!=="not-checked"||!Array.isArray(data.candidates)||data.candidates.length>30||!Number.isSafeInteger(data.matching)||!Number.isSafeInteger(data.conflicting)||typeof data.truncated!=="boolean"||!Number.isSafeInteger(data.observedAtMs)||data.observedAtMs<=0)return unavailable();
+    const seen=new Set(),els=[];for(const m of data.candidates){if(!pos(m.tmdbId)||seen.has(m.tmdbId)||typeof m.title!=="string"||m.title.length>200||m.registration!=="not-checked"||m.year!==null&&(!Number.isSafeInteger(m.year)||m.year<1800||m.year>9999)||m.overview!==null&&typeof m.overview!=="string")return unavailable();if(requested.mode==="tmdb"&&m.tmdbId!==requested.id||requested.mode==="imdb"&&m.imdbId!==requested.id)return unavailable();seen.add(m.tmdbId);const li=document.createElement("li"),strong=document.createElement("strong");strong.textContent=m.title+(m.year?" ("+m.year+")":"")+" · TMDB "+m.tmdbId;li.append(strong);if(m.excluded===true)li.append(" · "+l("Exclu selon Radarr","Excluded by Radarr"));if(m.overview){const p=document.createElement("p");p.textContent=m.overview;li.append(p);}els.push(li);}
+    results.replaceChildren(...els);status.textContent=els.length?els.length+" "+l("résultat(s) observé(s)","observed result(s)")+(data.truncated?" · "+l("Affichage limité, affine la recherche","Limited display, refine the lookup"):"")+(data.conflicting?" · "+l("Identités en conflit non affichées : ","Conflicting identities omitted: ")+data.conflicting:""):l("Aucun résultat exploitable renvoyé. Cela ne prouve pas une absence du catalogue externe.","No usable result returned. This does not prove absence from the external catalogue.");
+    expiry=setTimeout(reset,60000);
+  }catch{if(!controller.signal.aborted&&active===controller)unavailable();}finally{if(active===controller){active=undefined;sync();}}});
+  panel.append(heading,hint,modeLabel,termLabel,yearLabel,search,status,results);sync();return {panel,reset};
+}
 // Only these existing checked review routes can be adapted to a live source.
 // They share the original panel logic; there is no draft fallback.
 function activeReviewFetch(item, onDenied) {
@@ -6691,7 +6721,7 @@ function activeReviewFetch(item, onDenied) {
     ["${privateWebWantedPath}","wanted"],["${privateWebQualityProfilesPath}","quality"],
     ["${privateWebQueuePath}","queue"],["${privateWebHistoryPath}","history"],
     ["${privateWebMediaEvidencePath}","media-evidence"],["${privateWebReleaseSearchPath}","releases"],
-    ["${privateWebRadarrPagePath}","radarr-page"],
+    ["${privateWebRadarrPagePath}","radarr-page"],["${privateWebRadarrLookupPath}","radarr-lookup"],
   ]);
   return async (path, options)=>{
     const review=routes.get(path),query=JSON.parse(options.body);
@@ -6718,7 +6748,7 @@ function attachActiveReviewPanels(row,item) {
   const release=makePrivateReleaseSearchPanel(row,item,group,fetchRead);
   if(item.kind==="radarr"){
     const radial=makePrivateRadarrPagePanel(row,item,group,id=>{evidence.selectMedia(id);release.selectMedia(id);},fetchRead);
-    panels.push(radial);
+    panels.push(radial,makePrivateRadarrLookupPanel(row,item,group,fetchRead));
   }
   panels.push(wanted,quality,preference,queue,history,evidence,release);
   row.append(notice);for(const p of panels)row.append(p.panel);

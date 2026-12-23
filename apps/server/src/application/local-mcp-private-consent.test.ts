@@ -246,3 +246,35 @@ test("write capability expires and fails closed on revoked exact source, identit
   policy.close();
   expect(guard2(grant.accountId, movies, "v2")).toBeNull();
 });
+
+test("metadata search consent cannot inherit other privileges and remains bound to a live source revision", async () => {
+  let revision = "r1",
+    alive = true;
+  const p = createLocalMcpPrivateConsent({
+    readBinding: async (_actor, id) => ({ id, revision }),
+  });
+  const data = {
+    ...grant,
+    sources: [movies],
+    mediaSearch: true as const,
+    stillSignedIn: async () => alive,
+  };
+  expect(await p.activate(data)).toBe(false);
+  const digest = () => new Uint8Array(32).fill(1);
+  expect(
+    await p.activate({ ...data, sessionDigest: digest, preferencesRead: true }),
+  ).toBe(false);
+  expect(await p.activate({ ...data, sessionDigest: digest })).toBe(true);
+  expect(await p.read(grant.id)).toMatchObject({
+    mediaSearch: true,
+    sources: [movies],
+  });
+  revision = "r2";
+  expect(await p.read(grant.id)).toBeNull();
+  revision = "r1";
+  expect(await p.read(grant.id)).toBeNull();
+  alive = false;
+  expect(await p.activate({ ...data, id: "next", sessionDigest: digest })).toBe(
+    false,
+  );
+});

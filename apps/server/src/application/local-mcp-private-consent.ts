@@ -14,6 +14,7 @@ type Consent = Readonly<{
   preferencesWrite?: true;
   targetedSearch?: true;
   supervisionRead?: true;
+  mediaSearch?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -84,6 +85,12 @@ export function createLocalMcpPrivateConsent({
         [input.id, input.clientId, input.accountId].some(
           (id) => !id || id.length > 128,
         ) ||
+        (input.mediaSearch === true &&
+          (!input.sessionDigest ||
+            input.supervisionRead === true ||
+            input.preferencesRead === true ||
+            input.preferencesWrite === true ||
+            input.targetedSearch === true)) ||
         (input.supervisionRead === true &&
           (!input.sessionDigest ||
             input.preferencesRead === true ||
@@ -156,6 +163,7 @@ export function createLocalMcpPrivateConsent({
                 sessionDigest: input.sessionDigest,
               }
             : {}),
+          ...(input.mediaSearch === true ? { mediaSearch: true as const } : {}),
           ...(input.targetedSearch === true
             ? { targetedSearch: true as const }
             : {}),
@@ -212,6 +220,7 @@ export function createLocalMcpPrivateConsent({
         ...(grant.supervisionRead === true
           ? { supervisionRead: true as const }
           : {}),
+        ...(grant.mediaSearch === true ? { mediaSearch: true as const } : {}),
         ...(grant.targetedSearch === true
           ? { targetedSearch: true as const }
           : {}),

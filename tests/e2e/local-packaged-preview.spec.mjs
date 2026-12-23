@@ -6859,3 +6859,134 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     }
   }
 });
+
+test("active Radarr metadata lookup is explicit and clears results on editing or revoked access", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    ["apps/server/test/local-preview-browser-fixture.mjs", "source-setup"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const ready = await reader[Symbol.asyncIterator]().next(),
+      demo = JSON.parse(ready.value);
+    await page.goto(demo.url);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    const id = "arr-00000000-0000-0000-0000-000000000001",
+      calls = [];
+    let denied = false;
+    await page.route("**/api/v1/demo/instance-drafts", async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...body, activeConnectionsAvailable: true, items: [] },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-connections", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.action !== "list") return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "listed",
+          items: [
+            {
+              id,
+              kind: "radarr",
+              name: "Source Radarr fictive",
+              state: "active-read-only",
+              version: "7.0.3.10918",
+            },
+          ],
+          truncated: false,
+        },
+      });
+    });
+    await page.route("**/api/v1/local/active-arr-review", (route) => {
+      const q = route.request().postDataJSON();
+      calls.push(q);
+      if (denied) return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: {
+          state: "observed",
+          source: id,
+          observedAtMs: Date.now(),
+          lookupVersion: "7.0.3.10918",
+          candidates: [
+            {
+              tmdbId: 420,
+              title: "Film nouveau fictif",
+              year: 2025,
+              imdbId: null,
+              originalTitle: null,
+              overview: "Synopsis fictif",
+              genres: null,
+              runtime: null,
+              excluded: null,
+              reportedNativeId: null,
+              registration: "not-checked",
+            },
+          ],
+          matching: 1,
+          conflicting: 0,
+          truncated: false,
+          presence: "not-checked",
+        },
+      });
+    });
+    await page.getByRole("link", { name: "Configurer une instance" }).click();
+    const heading = page.getByText("Rechercher de nouveaux films dans Radarr", {
+      exact: true,
+    });
+    await expect(heading).toBeVisible();
+    await heading.click();
+    const type = page.getByRole("combobox", {
+        name: "Type de recherche",
+        exact: true,
+      }),
+      term = page.getByRole("textbox", {
+        name: "Titre ou identifiant fournisseur",
+        exact: true,
+      }),
+      button = page.getByRole("button", {
+        name: "Lancer la recherche de métadonnées",
+      });
+    await type.selectOption("tmdb");
+    await term.fill("420");
+    expect(calls).toEqual([]);
+    await button.click();
+    await expect(
+      page.getByText("Film nouveau fictif (2025) · TMDB 420", { exact: true }),
+    ).toBeVisible();
+    expect(calls).toEqual([
+      {
+        action: "review",
+        draftId: id,
+        review: "radarr-lookup",
+        query: { source: id, query: { mode: "tmdb", id: 420 } },
+      },
+    ]);
+    await term.fill("421");
+    await expect(
+      page.getByText("Film nouveau fictif (2025) · TMDB 420", { exact: true }),
+    ).toBeHidden();
+    expect(calls).toHaveLength(1);
+    denied = true;
+    await button.click();
+    await expect(
+      page.getByText(/Lecture active indisponible ou autorisation retirée/u),
+    ).toBeVisible();
+    await expect(button).toBeDisabled();
+    expect(calls).toHaveLength(2);
+  } finally {
+    reader.close();
+    child.kill();
+    await once(child, "close");
+  }
+});

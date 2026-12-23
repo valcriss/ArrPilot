@@ -32,7 +32,7 @@ const scope = "library:read";
 const sonarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d1";
 const radarr = "arr-3e539cb1-6fd8-4ec1-b0f4-a5bd7c3792d2";
 
-async function verifyWebConsentAndCatalogue(t, viaProxy) {
+async function verifyWebConsentAndCatalogue(t, viaProxy, mediaSearch = false) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
     datedEpisodes: true,
@@ -42,6 +42,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
   const r = await startArrHttpsDraftFixture("radarr", {
     datedMovies: true,
     releaseSearch: true,
+    metadataLookup: mediaSearch,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -56,6 +57,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
   ]);
   let runtime;
   let edge;
+  const liveKeyReads = new Map();
   const catalogue = createLocalMcpAdminConsentCatalogue(
     {
       approval: {
@@ -94,9 +96,9 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
             url,
             digest,
           );
-          return match?.revision === revision
-            ? Buffer.from(fixtures.get(id).service.apiKey, "ascii")
-            : null;
+          if (match?.revision !== revision) return null;
+          liveKeyReads.set(id, (liveKeyReads.get(id) ?? 0) + 1);
+          return Buffer.from(fixtures.get(id).service.apiKey, "ascii");
         },
       },
       openEnvelope: () => {
@@ -116,16 +118,31 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
     },
     [sonarr, radarr],
     ({ token }) => runtime?.revalidate(token) ?? Promise.resolve(null),
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    mediaSearch ? async (actor) => actor === f.adminId : undefined,
   );
   const pending = createLocalPrivateWebConsentRequests({
     readScope: (owner) => catalogue.readScope(owner),
+    ...(mediaSearch
+      ? {
+          enableMediaSearch: true,
+          readMediaSearchScope: (owner) =>
+            catalogue.readMediaSearchScope(owner),
+        }
+      : {}),
   });
   const approvals = catalogue.consent;
   t.after(() => approvals.close());
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map(),
     redirectUri,
-    scope,
+    scope: mediaSearch ? "library:read media:search" : scope,
   });
   const stopping = new AbortController();
   const address = Promise.withResolvers();
@@ -175,6 +192,9 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         readSonarrCalendar: catalogue.readPage.readSonarrCalendar,
         readDestination: catalogue.readPage.readDestination,
         readReleases: catalogue.readPage.readReleases,
+        ...(mediaSearch
+          ? { readRadarrLookup: catalogue.readPage.readRadarrLookup }
+          : {}),
       },
       edge,
     );
@@ -239,7 +259,7 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
       const screen = await web(path, session);
       assert.equal(screen.status, 200);
       const { csrf, sources } = await screen.json();
-      assert.deepEqual(sources, [sonarr, radarr]);
+      assert.deepEqual(sources, mediaSearch ? [radarr] : [sonarr, radarr]);
       if (viaProxy)
         assert.equal((await web(path, session, selection)).status, 403);
       assert.equal((await web(path, session, selection, csrf)).status, 204);
@@ -326,7 +346,11 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
     const refused = await authorize({ kind: "deny" });
     assert.equal(refused.error, "access_denied");
     assert.equal(refused.code, null);
-    const approved = await authorize({ kind: "approve", sources: [radarr] });
+    const approved = await authorize({
+      kind: "approve",
+      sources: [radarr],
+      ...(mediaSearch ? { mediaSearch: true } : {}),
+    });
     assert.ok(approved.code);
     function exchange(code, verifier) {
       return fetch(issuer + "/token", {
@@ -353,6 +377,48 @@ async function verifyWebConsentAndCatalogue(t, viaProxy) {
         authProvider: { token: async () => tokens.access_token },
       }),
     );
+    if (mediaSearch) {
+      const tool = "search_local_radarr_titles";
+      assert.ok((await sdk.listTools()).tools.some((x) => x.name === tool));
+      assert.equal(
+        (
+          await sdk.callTool({
+            name: tool,
+            arguments: { source: sonarr, query: { mode: "tmdb", id: 420 } },
+          })
+        ).isError,
+        true,
+      );
+      assert.deepEqual(s.countReads(), { received: 0, keyReads: 0 });
+      const result = await sdk.callTool({
+        name: tool,
+        arguments: { source: radarr, query: { mode: "tmdb", id: 420 } },
+      });
+      assert.equal(result.structuredContent.state, "observed");
+      assert.equal(result.structuredContent.candidates[0].tmdbId, 420);
+      assert.equal(
+        result.structuredContent.candidates[0].registration,
+        "not-checked",
+      );
+      assert.doesNotMatch(
+        JSON.stringify(result),
+        /not-exposed|fixture.invalid\/poster/u,
+      );
+      assert.equal(r.countReads().received, 2);
+      assert.equal(liveKeyReads.get(radarr), 2);
+      assert.equal(liveKeyReads.has(sonarr), false);
+      fixtures.get(radarr).revision = "r2";
+      await assert.rejects(
+        sdk.callTool({
+          name: tool,
+          arguments: { source: radarr, query: { mode: "tmdb", id: 420 } },
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      assert.equal(r.countReads().received, 2);
+      await sdk.close();
+      return;
+    }
     const tool = "read_local_arr_catalogue_page";
     assert.deepEqual(
       (await sdk.listTools()).tools.map(({ name }) => name),
@@ -991,3 +1057,6 @@ test("verified Web 2FA binds separate source approvals to real PKCE exchanges an
 
 test("real SQLite Web consent controls the same private MCP catalogue through loopback HTTPS", (t) =>
   verifyWebConsentAndCatalogue(t, true));
+
+test("separately approved media:search scope reaches Radarr over pinned TLS without writes", (t) =>
+  verifyWebConsentAndCatalogue(t, false, true));

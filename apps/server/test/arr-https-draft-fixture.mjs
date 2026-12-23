@@ -55,7 +55,12 @@ const vendors = new Map([
 
 export async function startArrHttpsDraftFixture(
   kind = "sonarr",
-  { datedEpisodes = false, datedMovies = false, releaseSearch = false } = {},
+  {
+    datedEpisodes = false,
+    datedMovies = false,
+    releaseSearch = false,
+    metadataLookup = false,
+  } = {},
 ) {
   const vendor = vendors.get(kind);
   if (!vendor) throw new Error("Unapproved fixture vendor");
@@ -88,6 +93,22 @@ export async function startArrHttpsDraftFixture(
             appName: product,
             version: changedVersion ? "0.0.0.1" : version,
           };
+          break;
+        case basePath + "/api/v3/movie/lookup?term=tmdb%3A420":
+          if (kind !== "radarr" || !metadataLookup)
+            return res.writeHead(404, headers).end();
+          payload = [
+            {
+              id: 0,
+              tmdbId: 420,
+              title: "Film nouveau fictif",
+              year: 2025,
+              imdbId: "tt0000420",
+              overview: "Synopsis fictif",
+              path: "/not-exposed/fixture",
+              remotePoster: "https://fixture.invalid/poster",
+            },
+          ];
           break;
         case basePath + path:
           if (referenceScenario === "registration-refused")

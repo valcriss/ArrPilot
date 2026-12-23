@@ -421,6 +421,7 @@ const oauthConsentDecision = z.discriminatedUnion("kind", [
     preferencesWrite: z.literal(true).optional(),
     targetedSearch: z.literal(true).optional(),
     supervisionRead: z.literal(true).optional(),
+    mediaSearch: z.literal(true).optional(),
     sources: z
       .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))
       .min(1)

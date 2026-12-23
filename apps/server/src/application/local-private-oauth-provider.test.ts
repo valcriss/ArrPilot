@@ -314,3 +314,58 @@ test("global supervision scope is independent, opt-in and bound to the exact con
   supervisionRead = undefined;
   expect(await reader(token)).toBeNull();
 });
+
+test("metadata search has an independent opt-in scope and must match its exact live grant flag", async () => {
+  const scope = "library:read media:search";
+  expect(parsePrivateOAuthScope(scope)).toBeNull();
+  expect(
+    parsePrivateOAuthScope(
+      "media:search library:read",
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(scope);
+  for (const s of [
+    "media:search",
+    scope + " supervision:read",
+    scope + " preferences:read",
+    scope + " media:search",
+    scope + " downloads:write",
+  ])
+    expect(parsePrivateOAuthScope(s, true, true, true, true, true)).toBeNull();
+  const resource = new URL("http://127.0.0.1:30801/mcp");
+  let mediaSearch = true,
+    tokenScope = scope;
+  const reader = createLocalPrivateOAuthTokenReader({
+    resource,
+    clientId: "sdk",
+    enableMediaSearch: true,
+    now: () => 1000,
+    findToken: async () => ({
+      isValid: true,
+      clientId: "sdk",
+      accountId: "owner",
+      aud: resource.href,
+      exp: 200,
+      scope: tokenScope,
+      grantId: "grant",
+    }),
+    readConsent: async () => ({
+      id: "grant",
+      accountId: "owner",
+      clientId: "sdk",
+      ...(mediaSearch ? { mediaSearch: true as const } : {}),
+    }),
+  });
+  expect(await reader("abcdefghijklmnop123")).toMatchObject({
+    scopes: ["library:read", "media:search"],
+  });
+  mediaSearch = false;
+  expect(await reader("abcdefghijklmnop123")).toBeNull();
+  mediaSearch = true;
+  tokenScope = "library:read";
+  expect(await reader("abcdefghijklmnop123")).toBeNull();
+});

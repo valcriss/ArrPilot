@@ -11,6 +11,7 @@ export type LocalFixtureReadConsent = Readonly<{
   preferencesWrite?: true;
   targetedSearch?: true;
   supervisionRead?: true;
+  mediaSearch?: true;
   sources: readonly string[];
 }>;
 
@@ -18,6 +19,7 @@ function verifiedBinding(auth: AuthInfo) {
   const accountId = auth.extra?.["accountId"];
   const consentId = auth.extra?.["consentId"];
   const supervision = auth.scopes.includes("supervision:read");
+  const mediaSearch = auth.scopes.includes("media:search");
   const targeted =
     auth.scopes.includes("releases:search") &&
     auth.scopes.includes("downloads:write");
@@ -31,6 +33,11 @@ function verifiedBinding(auth: AuthInfo) {
     !auth.scopes.includes("library:read") ||
     auth.scopes.includes("releases:search") !==
       auth.scopes.includes("downloads:write") ||
+    (mediaSearch &&
+      (supervision ||
+        targeted ||
+        auth.scopes.includes("preferences:read") ||
+        auth.scopes.includes("preferences:write"))) ||
     (supervision &&
       (targeted ||
         auth.scopes.includes("preferences:read") ||
@@ -46,7 +53,8 @@ function verifiedBinding(auth: AuthInfo) {
         Number(auth.scopes.includes("preferences:read")) +
         Number(auth.scopes.includes("preferences:write")) +
         (targeted ? 2 : 0) +
-        Number(supervision)
+        Number(supervision) +
+        Number(mediaSearch)
   )
     return null;
   return {
@@ -57,6 +65,7 @@ function verifiedBinding(auth: AuthInfo) {
     preferencesWrite: auth.scopes.includes("preferences:write"),
     targetedSearch: targeted,
     supervisionRead: supervision,
+    mediaSearch,
   };
 }
 
@@ -91,6 +100,7 @@ export function createLocalMcpOAuthReadBinding({
           current.preferencesWrite !== binding.preferencesWrite ||
           current.targetedSearch !== binding.targetedSearch ||
           current.supervisionRead !== binding.supervisionRead ||
+          current.mediaSearch !== binding.mediaSearch ||
           fresh?.token !== auth.token ||
           fresh.expiresAt !== auth.expiresAt ||
           fresh.resource?.href !== auth.resource?.href
@@ -105,6 +115,7 @@ export function createLocalMcpOAuthReadBinding({
           (consent.preferencesWrite === true) !== binding.preferencesWrite ||
           (consent.targetedSearch === true) !== binding.targetedSearch ||
           (consent.supervisionRead === true) !== binding.supervisionRead ||
+          (consent.mediaSearch === true) !== binding.mediaSearch ||
           consent.sources.length > 32 ||
           !consent.sources.every((id) => demoSourceIdPattern.test(id))
         )

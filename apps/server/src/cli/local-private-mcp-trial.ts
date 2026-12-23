@@ -94,6 +94,7 @@ export async function startLocalPrivateMcpTrial(
       ? createPrivateSchedulerInventory(inspection.store)
       : undefined,
     activeSources ? createPrivateHealthHistory(inspection.store) : undefined,
+    activeSources ? isKnownAccount : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -126,6 +127,9 @@ export async function startLocalPrivateMcpTrial(
       enablePreferenceWrite: activeSources,
       enableTargetedSearch: activeSources,
       enableSupervision: readSystemHealth !== undefined,
+      enableMediaSearch: activeSources,
+      readMediaSearchScope: async (id) =>
+        (await isKnownAccount(id)) ? catalogue.readMediaSearchScope(id) : null,
       readTargetedScope: async (id) =>
         (await isKnownAccount(id)) ? catalogue.readTargetedScope(id) : null,
     });
@@ -153,6 +157,7 @@ export async function startLocalPrivateMcpTrial(
       readQualityProfiles: catalogue.readPage.readQualityProfiles,
       ...(activeSources
         ? {
+            readRadarrLookup: catalogue.readPage.readRadarrLookup,
             readPersonalPreference: createLocalMcpPersonalPreferenceReader(
               inspection,
               {
