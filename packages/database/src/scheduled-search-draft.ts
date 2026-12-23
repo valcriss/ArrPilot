@@ -174,3 +174,11 @@ export type ScheduledSearchDraftList = readonly Readonly<{
   createdAtMs: number;
   visibility: "current" | "stale";
 }>[];
+
+export type ScheduledSearchDraftBinding = Readonly<{
+  sourceId: string;
+  kind: "sonarr" | "radarr";
+  activationId: string;
+  writeEpoch: string;
+  revision: string;
+}>;

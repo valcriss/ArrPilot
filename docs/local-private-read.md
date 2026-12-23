@@ -1067,3 +1067,28 @@ No source grant, search, scheduled task or native command is authorized
 by this action. A restored installation or a nonempty migration journal
 remains held and cannot use this workflow. The administrative review is
 Web-local only.
+
+### Brouillons de recherches planifiées
+
+Dans la liste des manquants ou des qualités cibles non atteintes d'une source
+active autorisée aux recherches ciblées, sélectionner explicitement les
+éléments surveillés puis préparer un brouillon planifié. La cadence, les limites
+et la priorité sont modifiables dans le formulaire. L'aperçu vérifie les
+identités et profils déclarés par la source. Une deuxième vérification est
+nécessaire pour enregistrer le brouillon désactivé : un profil ou une
+autorisation modifiés nécessitent une nouvelle préparation. La liste des
+brouillons permet de relire une configuration actuelle et d'annuler un brouillon
+y compris lorsque son ancienne autorisation a été retirée. Il n'existe pas
+encore d'activation, de recherche planifiée, ni de surface MCP pour ces
+brouillons. Aucun téléchargement, commande ou changement de profil n'est lancé.
+
+### Scheduled search drafts
+
+Select explicit monitored items in the missing or cutoff-unmet list of an
+active, targeted-search-approved source. Enter the proposed interval, limits
+and priority and prepare a disabled draft. The review reads exact source
+identity and native profile details. Saving explicitly rechecks that evidence;
+changed profile or authorization requires a fresh review. The draft inventory
+provides readback and cancellation, including cancellation after an earlier
+approval has been withdrawn. No scheduler activation or MCP creation is
+available yet. Drafts never dispatch, download or change profiles.

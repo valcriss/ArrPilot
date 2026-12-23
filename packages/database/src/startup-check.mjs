@@ -356,6 +356,19 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readScheduledSearchDraftBinding: (actor, id, digest) =>
+        scope
+          .run(async () => {
+            const { readScheduledSearchDraftBindingUnderLease } =
+              await import("./arr-active-connection.js");
+            return readScheduledSearchDraftBindingUnderLease(
+              lease.database,
+              actor,
+              id,
+              digest,
+            );
+          })
+          .catch(() => null),
       createScheduledSearchDraft: (actor, input, digest) =>
         scope
           .run(async () => {

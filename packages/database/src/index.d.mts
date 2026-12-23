@@ -52,6 +52,7 @@ export function inspectLocalInstallation(
 export type {
   ScheduledSearchDraft,
   ScheduledSearchDraftList,
+  ScheduledSearchDraftBinding,
   ScheduledDraftConfiguration,
   ScheduledDraftTarget,
 } from "./scheduled-search-draft.js";

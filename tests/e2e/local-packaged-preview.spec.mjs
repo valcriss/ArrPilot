@@ -5345,7 +5345,10 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     let active = false,
       writeEnabled = false,
       batchMode = false,
-      gateReviewed = false;
+      gateReviewed = false,
+      savedScheduledDraft = false;
+    const scheduledProof = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d";
+    const scheduledId = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1e";
     const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
     const batchRef = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
     const selectedTarget = {
@@ -5460,6 +5463,93 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 operationId: input.operationId,
                 reconciliation: { status: "completed" },
               },
+            },
+          });
+        }
+        if (input.action === "scheduled-draft-prepare") {
+          expect(writeEnabled).toBe(true);
+          expect(input).toEqual({
+            action: "scheduled-draft-prepare",
+            draftId: id,
+            mode: "missing",
+            selection: [{ target: selectedTarget, priority: 50 }],
+            intervalDays: 1,
+            perRun: 10,
+            perDay: 50,
+            cooldownDays: 1,
+          });
+          return route.fulfill({
+            json: {
+              state: "scheduled-draft-preview",
+              proof: scheduledProof,
+              expiresInMs: 120000,
+              effect: "save-disabled-draft-only",
+              execution: "not-attempted",
+              nextRunMs: Date.now() + 86400000,
+              mode: "missing",
+              items: [{ target: selectedTarget, priority: 50, profileId: 7 }],
+            },
+          });
+        }
+        if (input.action === "scheduled-draft-save") {
+          expect(input).toEqual({
+            action: "scheduled-draft-save",
+            draftId: id,
+            proof: scheduledProof,
+          });
+          savedScheduledDraft = true;
+          return route.fulfill({
+            json: {
+              state: "scheduled-draft-saved",
+              ruleId: scheduledId,
+              status: "draft",
+              execution: "not-attempted",
+            },
+          });
+        }
+        if (input.action === "scheduled-draft-list")
+          return route.fulfill({
+            json: {
+              state: "scheduled-drafts",
+              rules: savedScheduledDraft
+                ? [
+                    {
+                      id: scheduledId,
+                      createdAtMs: Date.now(),
+                      visibility: "current",
+                    },
+                  ]
+                : [],
+            },
+          });
+        if (input.action === "scheduled-draft-read") {
+          expect(input.ruleId).toBe(scheduledId);
+          return route.fulfill({
+            json: {
+              state: "scheduled-draft",
+              draft: {
+                id: scheduledId,
+                status: "draft",
+                mode: "missing",
+                nextRunMs: Date.now() + 86400000,
+                intervalMs: 86400000,
+                perRun: 10,
+                perDay: 50,
+                cooldownMs: 86400000,
+                targets: [{ target: selectedTarget, priority: 50 }],
+                execution: "not-attempted",
+              },
+            },
+          });
+        }
+        if (input.action === "scheduled-draft-cancel") {
+          expect(input.ruleId).toBe(scheduledId);
+          savedScheduledDraft = false;
+          return route.fulfill({
+            json: {
+              state: "scheduled-draft-cancelled",
+              ruleId: scheduledId,
+              execution: "not-attempted",
             },
           });
         }
@@ -6188,6 +6278,37 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
     await dispatchPanel
       .getByRole("checkbox", { name: /Sélectionner Série de recette S1 E3/u })
       .check();
+    const scheduledSave = dispatchPanel.getByRole("button", {
+      name: "Enregistrer le brouillon désactivé",
+    });
+    await expect(scheduledSave).toBeHidden();
+    await dispatchPanel
+      .getByRole("button", { name: "Préparer un brouillon planifié" })
+      .click();
+    await expect(scheduledSave).toBeVisible();
+    expect(actions).not.toContain("scheduled-draft-save");
+    await scheduledSave.click();
+    await expect(
+      dispatchPanel.getByText(
+        "Brouillon enregistré et désactivé. Aucune commande envoyée.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(savedScheduledDraft).toBe(true);
+    await dispatchPanel
+      .getByRole("button", { name: "Voir le brouillon" })
+      .click();
+    await expect(
+      dispatchPanel.getByText(/Brouillon inactif : 1 élément/u),
+    ).toBeVisible();
+    await dispatchPanel
+      .getByRole("button", { name: "Annuler le brouillon", exact: true })
+      .click();
+    await expect(
+      dispatchPanel.getByText("Aucun brouillon enregistré.", { exact: true }),
+    ).toBeVisible();
+    expect(savedScheduledDraft).toBe(false);
+    expect(actions).not.toContain("targeted-search-execute");
     await dispatchPanel
       .getByRole("button", {
         name: "Préparer une recherche ciblée (sans lancement)",
@@ -6285,6 +6406,12 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "journal",
       "command-status",
       "command-reconcile",
+      "scheduled-draft-prepare",
+      "scheduled-draft-save",
+      "scheduled-draft-list",
+      "scheduled-draft-read",
+      "scheduled-draft-cancel",
+      "scheduled-draft-list",
       "targeted-search-execute",
       "targeted-batch-execute",
       "targeted-access-prepare",

@@ -7,6 +7,7 @@ import {
   parseScheduledSearchDraft,
   type ScheduledSearchDraft,
   type ScheduledSearchDraftList,
+  type ScheduledSearchDraftBinding,
 } from "./scheduled-search-draft.js";
 import { isSupportedWalEngine } from "./wal-maintenance.mjs";
 import type {
@@ -96,6 +97,68 @@ function signedInAdministrator(
     expiry - created <= 30 * day &&
     now - last < day
   );
+}
+
+/** Non-secret exact binding for a prospective rule review. The browser never
+ * supplies an activation, epoch or profile digest. No native key is opened. */
+export function readScheduledSearchDraftBindingUnderLease(
+  canonical: string,
+  actor: string,
+  id: string,
+  digest: Uint8Array,
+): ScheduledSearchDraftBinding | null {
+  if (
+    typeof actor !== "string" ||
+    typeof id !== "string" ||
+    !idPattern.test(id) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32
+  )
+    return null;
+  return read(canonical, (db) => {
+    if (!signedInAdministrator(db, actor, digest, Date.now())) return null;
+    const r = db
+      .prepare(
+        `SELECT i.kind,c.base_url AS url,c.api_key_envelope AS envelope,c.address,
+      c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,t.write_epoch AS writeEpoch
+      FROM arr_instances i JOIN arr_instance_connections c ON c.instance_id=i.id
+      JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=?
+      JOIN arr_targeted_search_grants t ON t.user_id=g.user_id AND t.instance_id=g.instance_id AND t.activation_id=c.activation_id
+      WHERE i.id=? AND i.is_enabled=1 AND g.level='write'
+      AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`,
+      )
+      .get(actor, id);
+    if (
+      !r ||
+      (r.kind !== "sonarr" && r.kind !== "radarr") ||
+      typeof r.activationId !== "string" ||
+      !epochPattern.test(r.activationId) ||
+      typeof r.writeEpoch !== "string" ||
+      !epochPattern.test(r.writeEpoch) ||
+      typeof r.url !== "string" ||
+      typeof r.envelope !== "string" ||
+      typeof r.address !== "string" ||
+      typeof r.version !== "string" ||
+      typeof r.activated !== "number"
+    )
+      return null;
+    return {
+      sourceId: id,
+      kind: r.kind,
+      activationId: r.activationId,
+      writeEpoch: r.writeEpoch,
+      revision: hash([
+        id,
+        r.kind,
+        r.url,
+        r.envelope,
+        r.address,
+        String(r.activated),
+        r.version,
+        r.activationId,
+      ]),
+    };
+  });
 }
 
 /** Saving a disabled draft creates no scheduled-search authorization. Recheck

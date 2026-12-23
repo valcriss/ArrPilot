@@ -382,6 +382,13 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
+      readonly readScheduledSearchDraftBinding: (
+        actor: string,
+        id: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraftBinding | null
+      >;
       readonly createScheduledSearchDraft: (
         actor: string,
         input: unknown,

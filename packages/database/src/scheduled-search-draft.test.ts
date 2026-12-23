@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createScheduledSearchDraftUnderLease as create,
+  readScheduledSearchDraftBindingUnderLease as binding,
   readScheduledSearchDraftUnderLease as read,
   listScheduledSearchDraftsUnderLease as list,
   cancelScheduledSearchDraftUnderLease as cancel,
@@ -175,6 +176,16 @@ test("SQLite disabled draft lifecycle: exact binding, persistence, stale cancell
         "INSERT INTO arr_targeted_search_grants VALUES (?,?,?,?,?)",
       ).run("admin", id!, activation, epoch, now);
     }
+    expect(binding(file, "admin", source, session)).toMatchObject({
+      sourceId: source,
+      kind: "radarr",
+      activationId: activation,
+      writeEpoch: epoch,
+      revision: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
+    expect(binding(file, "reader", source, otherSession)).toBeNull();
+    expect(binding(file, "admin", "bad", session)).toBeNull();
+    expect(binding(file, "admin", source, randomBytes(32))).toBeNull();
     expect(create(file, "reader", input, otherSession)).toBeNull();
     expect(create(file, "admin", input, randomBytes(32))).toBeNull();
     expect(create(file, "admin", input, new Uint8Array(4))).toBeNull();
@@ -230,6 +241,7 @@ test("SQLite disabled draft lifecycle: exact binding, persistence, stale cancell
     db.prepare(
       "DELETE FROM arr_targeted_search_grants WHERE instance_id=?",
     ).run(source);
+    expect(binding(file, "admin", source, session)).toBeNull();
     expect(read(file, "admin", d.id, session)).toBeNull();
     expect(list(file, "admin", source, session)).toEqual([
       { id: d.id, createdAtMs: now, visibility: "stale" },

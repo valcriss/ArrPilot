@@ -401,4 +401,4 @@ It is not a reservation or live authorization. The future execution path must
 derive observations from verified native data, reserve atomically across
 owners and rules, use distinct scheduler provenance and inspect the same
 state again before any dispatch. Unknown results must never be replayed.
-No UI/MCP creation or automatic execution is exposed by this foundation.
+The local Web UI exposes an explicit disabled-draft review/save/list/cancel workflow. No MCP creation, activation or automatic execution is exposed.
