@@ -1,6 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
-import { ArrReadBodyLimit } from "../network/local-verified-arr-channel.js";
+import {
+  ArrReadBodyLimit,
+  maxVerifiedArrReadBytes,
+} from "../network/local-verified-arr-channel.js";
 import { createArrPrivateTargetPolicy } from "../network/arr-private-target.js";
 import {
   createVerifiedArrFixtureCatalogue,
@@ -1267,7 +1270,7 @@ test("calendar observation uses one admitted exact GET for each native kind; rev
             ? "/arr/api/v3/calendar?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-31T23%3A59%3A59.999Z&includeSeries=true&unmonitored=true"
             : "/arr/api/v3/calendar?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-31T23%3A59%3A59.999Z&unmonitored=true",
       }),
-      2 * 1024 * 1024,
+      maxVerifiedArrReadBytes,
       expect.any(AbortSignal),
     );
     expect(f.key.every((b) => b === 0)).toBe(true);
@@ -1451,12 +1454,10 @@ test("Sonarr positive receipt reconciliation reads only exact source status and 
     f.readKey.mockImplementation(async () =>
       Buffer.from("synthetic-key-for-fixture"),
     );
-    f.exchange
-      .mockResolvedValueOnce(f.reply)
-      .mockResolvedValueOnce({
-        ...f.reply,
-        body: Buffer.from(JSON.stringify(rows)),
-      });
+    f.exchange.mockResolvedValueOnce(f.reply).mockResolvedValueOnce({
+      ...f.reply,
+      body: Buffer.from(JSON.stringify(rows)),
+    });
     const read = createVerifiedSonarrSeriesRegistrationObservation(f);
     const permission = {
       signal: new AbortController().signal,

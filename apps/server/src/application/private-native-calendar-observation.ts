@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxVerifiedArrReadBytes } from "../network/local-verified-arr-channel.js";
 import type {
   CalendarNativeObservation,
   CalendarObservationWindow,
@@ -40,7 +41,8 @@ const movie = z.object({
   movieFileId: optionalId,
 });
 const limit = 512;
-export const maxNativeCalendarObservationBytes = 2 * 1024 * 1024;
+// Never request a larger body than the verified TLS channel can admit.
+export const maxNativeCalendarObservationBytes = maxVerifiedArrReadBytes;
 /** Admit only calendar endpoints for the two pinned native types. No caller
  * URL or arbitrary query; explicit UTC dates, include unmonitored evidence. */
 export function privateNativeCalendarObservationPath(
