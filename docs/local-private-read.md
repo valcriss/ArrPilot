@@ -678,3 +678,23 @@ entrée disparue, un pack sans épisode précis ou une identité manquante
 rendent la lecture indisponible. On peut alors repartir de l'historique
 général. La lecture cible l'historique déclaré, jamais le client de
 téléchargement ni un fichier physique.
+
+### Manquants et qualité cible par source
+
+Dans les sources privées, ouvre **Manquants et qualité cible**, choisis
+**Fichiers manquants** ou **Qualité cible non atteinte**, puis la surveillance.
+La liste est une lecture native paginée (25 entrées, 100 pages au maximum),
+filtrée par Arr avant pagination. Pour Sonarr, la surveillance effective
+combine la série et l'épisode ; les spéciaux et dates futures/inconnues
+restent distincts. Pour Radarr, la disponibilité déclarée vient du seuil
+natif, sans supposer qu'une release est disponible. La cible non atteinte
+est distincte de l'absence déclarée d'un fichier. Le profil de qualité
+est identifié si rapporté, sans reclasser ni modifier les profils.
+
+MCP : `read_local_arr_wanted_page` avec la source explicite, `mode`
+(`missing` ou `cutoff`), `monitored` (par défaut true), `page`
+(par défaut 1). Les nombres sont les entrées de la source et les
+compteurs de la page actuelle, pas un nombre global d'œuvres uniques.
+Une réponse incohérente, une source indisponible ou un accès révoqué
+n'est pas une liste vide. Ce parcours ne contrôle pas les transferts
+ou le disque, ne déduit pas l'actionnabilité et ne lance aucune recherche.

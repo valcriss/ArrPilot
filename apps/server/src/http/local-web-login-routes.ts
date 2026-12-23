@@ -1,4 +1,9 @@
 import {
+  privateWantedInput,
+  privateWantedOutput,
+  matchesPrivateWantedPage,
+} from "../application/private-arr-wanted.js";
+import {
   activeArrInput,
   type createActiveArrConnections,
 } from "../application/active-arr-connection.js";
@@ -345,6 +350,7 @@ import {
   privateWebRadarrPagePath,
   privateWebQueuePath,
   privateWebHistoryPath,
+  privateWebWantedPath,
   privateWebMediaEvidencePath,
   privateWebReleaseSearchPath,
   privateWebQueuePairPath,
@@ -378,6 +384,7 @@ type LocalPrivateDraftInspection = ((
     | "inspectRadarrPage"
     | "inspectQueue"
     | "inspectHistory"
+    | "inspectWanted"
     | "inspectMediaEvidence"
     | "inspectQueuePair"
     | "inspectSonarrCalendar"
@@ -3099,7 +3106,8 @@ export function createLocalWebLoginRoutes(
         inspectPrivateDraft &&
         (request.url === privateWebRadarrPagePath ||
           request.url === privateWebQueuePath ||
-          request.url === privateWebHistoryPath)
+          request.url === privateWebHistoryPath ||
+          request.url === privateWebWantedPath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
@@ -3113,19 +3121,23 @@ export function createLocalWebLoginRoutes(
           return reply(response, 403);
         const isQueue = request.url === privateWebQueuePath;
         const isHistory = request.url === privateWebHistoryPath;
+        const isWanted = request.url === privateWebWantedPath;
         const input = await readBoundedLocalJson<
           | z.infer<typeof privateQueueInput>
           | z.infer<typeof privateHistoryInput>
+          | z.infer<typeof privateWantedInput>
           | z.infer<typeof privateWebRadarrPageInput>
         >(
           request.rawHeaders,
           request,
           isQueue ? maxQueueObservationRefLength + 512 : 512,
-          isHistory
-            ? privateHistoryInput
-            : isQueue
-              ? privateQueueInput
-              : privateWebRadarrPageInput,
+          isWanted
+            ? privateWantedInput
+            : isHistory
+              ? privateHistoryInput
+              : isQueue
+                ? privateQueueInput
+                : privateWebRadarrPageInput,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         if (response.destroyed) return;
@@ -3148,11 +3160,13 @@ export function createLocalWebLoginRoutes(
             (await resolveSession(token))?.userId === session.userId &&
             (await drafts.list(session.userId)) !== null;
           const result = await (
-            isHistory
-              ? inspectPrivateDraft.inspectHistory
-              : isQueue
-                ? inspectPrivateDraft.inspectQueue
-                : inspectPrivateDraft.inspectRadarrPage
+            isWanted
+              ? inspectPrivateDraft.inspectWanted
+              : isHistory
+                ? inspectPrivateDraft.inspectHistory
+                : isQueue
+                  ? inspectPrivateDraft.inspectQueue
+                  : inspectPrivateDraft.inspectRadarrPage
           )(session.userId, input.value, {
             signal: stop.signal,
             stillSignedIn,
@@ -3161,6 +3175,15 @@ export function createLocalWebLoginRoutes(
           if (response.destroyed || stop.signal.aborted) return;
           if (!(await stillSignedIn())) return reply(response, 403);
           if (response.destroyed || stop.signal.aborted) return;
+          if (isWanted) {
+            const query = privateWantedInput.safeParse(input.value),
+              output = privateWantedOutput.safeParse(result);
+            return query.success &&
+              output.success &&
+              matchesPrivateWantedPage(output.data, query.data)
+              ? reply(response, 200, undefined, output.data)
+              : reply(response, 404);
+          }
           if (isHistory) {
             const query = privateHistoryInput.safeParse(input.value),
               output = privateHistoryOutput.safeParse(result);

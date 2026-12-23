@@ -81,6 +81,12 @@ function fixture(
     totalRecords: 0,
     records: [] as unknown[],
   };
+  const wanted = {
+    page: 1,
+    pageSize: 25,
+    totalRecords: 0,
+    records: [] as unknown[],
+  };
   const movies = { rows: [] as unknown[] };
   const releases = { rows: [] as unknown[] };
   const episodeOverride = { value: null as unknown[] | null };
@@ -116,11 +122,22 @@ function fixture(
       },
     }),
     close,
-    async exchange(input: {
-      path: string;
-      authority: string;
-      headers: { "X-Api-Key": string };
-    }) {
+    async exchange(
+      input: {
+        path: string;
+        authority: string;
+        headers: { "X-Api-Key": string };
+      },
+      maxBytes = 1024 * 1024,
+    ) {
+      // The real verified TLS channel rejects over-budget reads before sending
+      // any HTTP request. Model that invariant here, not only in Docker CI.
+      if (
+        maxBytes > 1024 * 1024 ||
+        maxBytes < 1 ||
+        !Number.isSafeInteger(maxBytes)
+      )
+        throw new Error("fixture bounded read rejected");
       expect(input.authority).toBe(draft.identity);
       expect(input.headers["X-Api-Key"]).toBe(key);
       paths.push(input.path);
@@ -142,38 +159,40 @@ function fixture(
             ? currentFile.value
             : path.includes("/release?")
               ? releases.rows
-              : path.includes("/history?")
-                ? history
-                : path.includes("/queue?")
-                  ? queue
-                  : path.includes("/calendar?")
-                    ? calendar.rows
-                    : path.endsWith("/qualityprofile")
-                      ? [{ id: 5, name: "Profil privé" }]
-                      : path.endsWith("/rootfolder")
-                        ? [{ id: 6, path: "/test" }]
-                        : kind === "sonarr"
-                          ? path.endsWith("/episode?seriesId=8")
-                            ? (episodeOverride.value ?? [
-                                {
-                                  id: 91,
-                                  seriesId: 8,
-                                  seasonNumber: 1,
-                                  episodeNumber: 1,
-                                  hasFile: true,
-                                  path: "/not-for-display",
-                                },
-                              ])
-                            : [
-                                {
-                                  id: 8,
-                                  title: externalTitle,
-                                  year: 2026,
-                                  monitored: true,
-                                  tvdbId: 401,
-                                },
-                              ]
-                          : movies.rows;
+              : path.includes("/wanted/")
+                ? wanted
+                : path.includes("/history?")
+                  ? history
+                  : path.includes("/queue?")
+                    ? queue
+                    : path.includes("/calendar?")
+                      ? calendar.rows
+                      : path.endsWith("/qualityprofile")
+                        ? [{ id: 5, name: "Profil privé" }]
+                        : path.endsWith("/rootfolder")
+                          ? [{ id: 6, path: "/test" }]
+                          : kind === "sonarr"
+                            ? path.endsWith("/episode?seriesId=8")
+                              ? (episodeOverride.value ?? [
+                                  {
+                                    id: 91,
+                                    seriesId: 8,
+                                    seasonNumber: 1,
+                                    episodeNumber: 1,
+                                    hasFile: true,
+                                    path: "/not-for-display",
+                                  },
+                                ])
+                              : [
+                                  {
+                                    id: 8,
+                                    title: externalTitle,
+                                    year: 2026,
+                                    monitored: true,
+                                    tvdbId: 401,
+                                  },
+                                ]
+                            : movies.rows;
       return {
         status: statusRead && failure.statusCode ? failure.statusCode : 200,
         contentType: "application/json",
@@ -229,6 +248,7 @@ function fixture(
     calendar,
     queue,
     history,
+    wanted,
     movies,
     releases,
     selectedMedia,
@@ -4471,5 +4491,70 @@ test("queue selection reads the exact original native page and related history, 
       await inspect.inspectHistory("admin", q, f.permission),
     ).not.toHaveProperty("rows");
     expect(f.paths).toHaveLength(2);
+  }
+});
+
+test("approved wanted lists use only the native source, exact mode, monitoring filter and page; permission is revalidated", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind),
+      inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    const row =
+      kind === "radarr"
+        ? {
+            id: 8,
+            title: "Fictional film",
+            monitored: true,
+            hasFile: false,
+            isAvailable: true,
+          }
+        : {
+            id: 9,
+            title: "Fictional episode",
+            seriesId: 8,
+            seasonNumber: 1,
+            episodeNumber: 2,
+            monitored: true,
+            hasFile: false,
+            series: { id: 8, title: "Fictional series", monitored: true },
+          };
+    f.wanted.totalRecords = 1;
+    f.wanted.records = [row];
+    const q = { source: draftId, mode: "missing", monitored: true, page: 1 };
+    expect(await inspect.inspectWanted("admin", q, f.permission)).toMatchObject(
+      { state: "observed", mode: "missing", kind, totalRecords: 1 },
+    );
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/wanted/missing?page=1&pageSize=25&monitored=true" +
+        (kind === "sonarr" ? "&includeSeries=true" : ""),
+    ]);
+    f.paths.length = 0;
+    f.wanted.records = [{ ...row, hasFile: true }];
+    expect(
+      await inspect.inspectWanted(
+        "admin",
+        { ...q, mode: "cutoff" },
+        f.permission,
+      ),
+    ).toMatchObject({ state: "observed", mode: "cutoff" });
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectWanted(
+        "admin",
+        { ...q, mode: "command" },
+        f.permission,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(f.paths).toHaveLength(0);
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/wanted/")) f.mutate();
+    };
+    expect(
+      await inspect.inspectWanted(
+        "admin",
+        { ...q, mode: "cutoff" },
+        f.permission,
+      ),
+    ).not.toHaveProperty("rows");
   }
 });

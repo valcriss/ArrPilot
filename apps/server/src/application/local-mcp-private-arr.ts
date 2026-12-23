@@ -1,3 +1,8 @@
+import {
+  privateWantedInput,
+  privateWantedOutput,
+  matchesPrivateWantedPage,
+} from "./private-arr-wanted.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
@@ -760,6 +765,34 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readWanted(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateWantedInput.safeParse(input);
+    if (!query.success) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          const output = privateWantedOutput.safeParse(
+            await inspect.inspectWanted(actor, query.data, permission),
+          );
+          return output.success &&
+            matchesPrivateWantedPage(output.data, query.data)
+            ? output.data
+            : null;
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readHistory(
     auth: AuthInfo,
     input: unknown,
@@ -921,6 +954,7 @@ export function createLocalMcpApprovedCataloguePage(
     readDestination,
     readQueue,
     readHistory,
+    readWanted,
     readCommandJournal,
     readCommandStatus,
     readMediaEvidence,

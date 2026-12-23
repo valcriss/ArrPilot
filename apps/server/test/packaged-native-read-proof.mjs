@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -53,6 +54,15 @@ async function openRelay(kind, native, cleanup, target) {
     "/api/v3/qualityprofile",
     "/api/v3/rootfolder",
   ]);
+  const wantedPath = (mode, monitored) =>
+    "/api/v3/wanted/" +
+    mode +
+    "?page=1&pageSize=25&monitored=" +
+    monitored +
+    (kind === "sonarr" ? "&includeSeries=true" : "");
+  for (const mode of ["missing", "cutoff"])
+    for (const monitored of [true, false])
+      allowed.add(wantedPath(mode, monitored));
   if (kind === "sonarr") {
     assert.ok(Number.isSafeInteger(target.seriesId) && target.seriesId > 0);
     allowed.add("/api/v3/episode?seriesId=" + target.seriesId);
@@ -139,6 +149,65 @@ async function openRelay(kind, native, cleanup, target) {
               );
             });
           }
+          if (path.startsWith("/api/v3/wanted/")) {
+            const chunks = [];
+            let bytes = 0;
+            reply.on("data", (chunk) => {
+              bytes += chunk.length;
+              if (bytes <= 1024 * 1024) chunks.push(chunk);
+            });
+            reply.once("close", () => {
+              let shape = {};
+              try {
+                const value = JSON.parse(
+                  Buffer.concat(chunks).toString("utf8"),
+                );
+                const records = Array.isArray(value.records)
+                  ? value.records
+                  : [];
+                shape = {
+                  page: value.page,
+                  pageSize: value.pageSize,
+                  totalRecords: value.totalRecords,
+                  records: records.map((row) => ({
+                    id: row.id,
+                    seriesId: row.seriesId,
+                    seasonNumber: row.seasonNumber,
+                    episodeNumber: row.episodeNumber,
+                    monitored: row.monitored,
+                    hasFile: row.hasFile,
+                    episodeFileId: row.episodeFileId,
+                    movieFileId: row.movieFileId,
+                    titleType: typeof row.title,
+                    series: row.series
+                      ? {
+                          id: row.series.id,
+                          monitored: row.series.monitored,
+                          titleType: typeof row.series.title,
+                        }
+                      : null,
+                  })),
+                };
+              } catch {
+                /* never log unparsed native body */
+              }
+              process.stdout.write(
+                "Isolated wanted fixture " +
+                  kind +
+                  " " +
+                  path +
+                  " HTTP " +
+                  reply.statusCode +
+                  " bytes " +
+                  bytes +
+                  " complete " +
+                  reply.complete +
+                  " " +
+                  JSON.stringify(shape) +
+                  "\n",
+              );
+            });
+          }
           response.writeHead(reply.statusCode ?? 502, {
             "Content-Type":
               reply.headers["content-type"] ?? "application/octet-stream",
@@ -149,7 +218,13 @@ async function openRelay(kind, native, cleanup, target) {
         },
       );
       response.once("close", () => upstream.destroy());
-      upstream.on("timeout", () => upstream.destroy());
+      upstream.on("timeout", () => {
+        if (path.startsWith("/api/v3/wanted/"))
+          process.stdout.write(
+            "Isolated wanted fixture " + kind + " " + path + " relay timeout\n",
+          );
+        upstream.destroy();
+      });
       upstream.on("error", () => {
         if (!response.headersSent)
           response.writeHead(502, { Connection: "close" }).end();
@@ -893,6 +968,78 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             name: "search_local_arr_release_page",
             arguments: args,
           });
+        // Pinned native wanted endpoint with populated fictional catalogue and no files.
+        for (const [mode, monitored, expectedCount] of [
+          ["missing", true, 1],
+          ["missing", false, 0],
+          ["cutoff", true, 0],
+        ]) {
+          const wantedInput = {
+            source: source.saved.id,
+            page: 1,
+            mode,
+            monitored,
+          };
+          const beforeWanted = source.hits.length;
+          const wantedResponse = await fetch(draftPath + "/private-wanted", {
+            cookie,
+            csrf: list.csrf,
+            json: wantedInput,
+          });
+          assert.equal(wantedResponse.status, 200);
+          const webWanted = await wantedResponse.json();
+          assert.equal(
+            webWanted.state,
+            "observed",
+            kind +
+              " native " +
+              mode +
+              " monitored=" +
+              monitored +
+              "; HTTP relay hits " +
+              JSON.stringify(source.hits.slice(beforeWanted)),
+          );
+          assert.equal(webWanted.totalRecords, expectedCount);
+          assert.equal(webWanted.actionability, "not-established");
+          assert.equal(webWanted.diskEvidence, "not-checked");
+          if (expectedCount === 1) {
+            assert.equal(webWanted.rows[0].declaredFile, "absent");
+            assert.equal(webWanted.rows[0].evidence, "native-missing");
+            assert.equal(
+              kind === "sonarr"
+                ? webWanted.rows[0].media.episodeId
+                : webWanted.rows[0].media.movieId,
+              kind === "sonarr"
+                ? source.target.episodeId
+                : source.target.movieId,
+            );
+          }
+          assert.doesNotMatch(
+            JSON.stringify(webWanted),
+            /fictional-series|fictional-movie/u,
+          );
+          const mcpWanted = await client.callTool({
+            name: "read_local_arr_wanted_page",
+            arguments: wantedInput,
+          });
+          assert.notEqual(mcpWanted.isError, true);
+          assert.deepEqual(mcpWanted.structuredContent, {
+            ...webWanted,
+            observedAt: mcpWanted.structuredContent.observedAt,
+          });
+          const path =
+            "/api/v3/wanted/" +
+            mode +
+            "?page=1&pageSize=25&monitored=" +
+            monitored +
+            (kind === "sonarr" ? "&includeSeries=true" : "");
+          assert.deepEqual(source.hits.slice(beforeWanted), [
+            "/api/v3/system/status",
+            path,
+            "/api/v3/system/status",
+            path,
+          ]);
+        }
         const otherBefore = other.hits.length;
         assert.equal(
           (

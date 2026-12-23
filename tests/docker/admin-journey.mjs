@@ -1448,6 +1448,7 @@ async function privateDockerMcp() {
           destinationTool,
           "read_local_arr_download_queue",
           "read_local_arr_download_queues",
+          "read_local_arr_wanted_page",
           "read_local_arr_download_history",
           "read_local_arr_media_download_evidence",
           "search_local_arr_release_page",
@@ -1509,6 +1510,11 @@ async function privateDockerMcp() {
         series: { state: "unavailable" },
         films: { state: "unavailable" },
       });
+      const crossedWanted = await rpc(token, "tools/call", {
+        name: "read_local_arr_wanted_page",
+        arguments: { source: other, mode: "missing", page: 1, monitored: true },
+      });
+      assert.equal(crossedWanted.isError, true);
       const crossedDestination = await rpc(token, "tools/call", {
         name: destinationTool,
         arguments: {

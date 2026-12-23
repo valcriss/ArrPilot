@@ -9,6 +9,7 @@ import { projectBoundedMovieStream } from "../application/bounded-movie-projecti
 import {
   ArrReadBodyLimit,
   createLocalVerifiedArrChannel,
+  maxVerifiedArrReadBytes,
 } from "./local-verified-arr-channel.js";
 
 const address = "127.0.0.1";
@@ -130,6 +131,11 @@ test("only an independently trusted TLS peer receives one bounded read", async (
       await expect(first.exchange(input, 0, deadline())).rejects.toThrow(
         "unavailable",
       );
+      expect(maxVerifiedArrReadBytes).toBe(1024 * 1024);
+      await expect(
+        first.exchange(input, maxVerifiedArrReadBytes + 1, deadline()),
+      ).rejects.toThrow("unavailable");
+      expect(seen).toEqual([]);
       expect(await first.exchange(input, 32, deadline())).toEqual({
         status: 200,
         contentType: "application/json",

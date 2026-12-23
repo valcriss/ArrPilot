@@ -631,3 +631,23 @@ The queue selection is not persisted as a command correlation. The packaged
 Web/OAuth MCP test exercises both queue and history anchors through fictional
 TLS-relay responses; the native history filtering itself is tested separately
 against both pinned applications.
+
+### Native wanted and cutoff pages
+
+The pinned Sonarr and Radarr APIs both support `GET /api/v3/wanted/missing`
+and `GET /api/v3/wanted/cutoff`, paged and natively filtered by `monitored`.
+For Sonarr, request `includeSeries=true` to validate effective monitoring
+and exact series identity; Radarr's `isAvailable` is a native availability
+declaration. Rows must agree with the requested monitored scope and
+missing/present file declaration. The bounded TLS JSON read uses its shared
+1 MiB ceiling; over-budget responses remain unavailable, never truncated.
+Inconsistent or malformed pages are
+unavailable, not empty. Cutoff membership is native evidence, not a local
+quality ranking or a physical file check. The projection preserves unknown
+dates and availability; summaries describe the current page only. No
+client/indexer/command call is made.
+
+Pinned sources: [Sonarr missing](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Wanted/MissingController.cs),
+[Sonarr cutoff](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Wanted/CutoffController.cs),
+[Radarr missing](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Wanted/MissingController.cs),
+[Radarr cutoff](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Wanted/CutoffController.cs).

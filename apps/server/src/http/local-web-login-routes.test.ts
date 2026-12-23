@@ -1398,6 +1398,7 @@ test("private draft read requires a live local admin and the exact CSRF-protecte
         inspectRadarrPage: moviePage,
         inspectQueue: queuePage,
         inspectHistory: historyPage,
+        inspectWanted: async () => ({ state: "unavailable" }) as const,
         inspectMediaEvidence: evidence,
         inspectReleases: releaseSearch,
         inspectQueuePair: queuePair,
