@@ -77,9 +77,16 @@ export function createPrivateSystemHealth(
   store: Store,
   runtime: RuntimeOptions,
 ) {
-  return async (actor: string, sessionToken: string, p: Permission) => {
-    const digest = readWebSessionDigest(sessionToken);
-    if (!digest || p.signal.aborted) return null;
+  async function readWithDigest(
+    actor: string,
+    digest: Uint8Array,
+    p: Permission,
+  ) {
+    if (!(digest instanceof Uint8Array) || digest.length !== 32) return null;
+    if (p.signal.aborted) {
+      digest.fill(0);
+      return null;
+    }
     try {
       if (!(await p.stillSignedIn()) || p.signal.aborted) return null;
       const snapshot = dbOutput.safeParse(
@@ -123,5 +130,12 @@ export function createPrivateSystemHealth(
     } finally {
       digest.fill(0);
     }
-  };
+  }
+  return Object.assign(
+    async (actor: string, sessionToken: string, p: Permission) => {
+      const digest = readWebSessionDigest(sessionToken);
+      return digest ? readWithDigest(actor, digest, p) : null;
+    },
+    { readWithDigest },
+  );
 }

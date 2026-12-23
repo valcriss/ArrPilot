@@ -420,6 +420,7 @@ const oauthConsentDecision = z.discriminatedUnion("kind", [
     preferencesRead: z.literal(true).optional(),
     preferencesWrite: z.literal(true).optional(),
     targetedSearch: z.literal(true).optional(),
+    supervisionRead: z.literal(true).optional(),
     sources: z
       .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u))
       .min(1)
@@ -795,6 +796,10 @@ function makeConsentSessionGuard(
 
 export function createLocalWebLoginRoutes(
   options: Readonly<{
+    privateMetrics?: Readonly<{
+      authorize: (rawHeaders: readonly string[]) => boolean;
+      read: () => Promise<string | null>;
+    }>;
     port: number;
     login: Login;
     resolveSession: (token: string) => Promise<{ userId: string } | null>;
@@ -1081,6 +1086,7 @@ export function createLocalWebLoginRoutes(
   }>,
 ) {
   const {
+    privateMetrics,
     port,
     login,
     resolveSession,
@@ -1261,6 +1267,31 @@ export function createLocalWebLoginRoutes(
     )
       return reply(response, 403);
 
+    if (request.url === "/metrics") {
+      if (!privateMetrics || request.method !== "GET")
+        return reply(response, 404);
+      if (!privateMetrics.authorize(request.rawHeaders)) {
+        response
+          .writeHead(401, {
+            ...security,
+            Connection: "close",
+            "WWW-Authenticate": "Bearer",
+          })
+          .end();
+        return;
+      }
+      const result = await privateMetrics.read().catch(() => null);
+      if (result === null) return reply(response, 503);
+      if (response.destroyed) return;
+      response
+        .writeHead(200, {
+          ...security,
+          Connection: "close",
+          "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+        })
+        .end(result);
+      return;
+    }
     if (request.method === "GET" && request.url === "/login") {
       return response
         .writeHead(200, {

@@ -1235,3 +1235,68 @@ de fichier, identifiant de source, secret, compte ou message fournisseur
 n’est publié. La vue ne contacte pas Arr au moment de la lecture.
 Le contrôle public de vivacité n'expose pas ces données ; aucun nouveau
 scope OAuth global n'est accordé par ce parcours.
+
+### Accès MCP séparé à la supervision globale et statistiques
+
+Dans le parcours OAuth privé actif uniquement, le scope
+`library:read supervision:read` demande une confirmation distincte
+de l'administrateur MFA et reste lié à la session Web d'origine, au client
+OAuth et au jeton exact. Il n'est jamais implicite dans la lecture de
+bibliothèque, incompatible avec les scopes d'écriture. La vérification
+du jeton, du consentement et des droits de la session est refaite avant
+et après la consultation. Les outils `get_system_health`,
+`get_arrpilot_health` et `get_supervision_report` exposent uniquement
+les agrégats globaux déjà disponibles localement. Un scope de bibliothèque
+seul ne voit pas ces outils.
+
+`get_mcp_statistics` et le panneau Web administrateur consultent
+les agrégats UTC quotidiens des callbacks d'outils réellement exécutés :
+nombre d'appels et d'erreurs de callback, min/max/moyenne de latence,
+groupes par outil enregistré, compte et client OAuth vérifiés (sinon
+« unknown »). Aucun contenu de conversation, paramètre, résultat, jeton,
+message d'erreur ou URL n'est conservé. Les refus avant le callback ne
+sont pas comptés, et les absences de données ne sont pas assimilées à
+un succès. Rétention 24 mois, plafonds de protection en lignes et en
+effectifs ; la télémétrie ne change jamais le résultat d'un outil.
+
+### Métriques Prometheus locales (option opérateur)
+
+Le point `GET /metrics` est désactivé par défaut. Il est disponible
+uniquement dans la recette privée locale avec les sources actives et
+l'approbation opérateur existante. Pour l'activer, passer
+`ARRPILOT_METRICS=1` et `ARRPILOT_METRICS_TOKEN_FILE` avec le chemin
+absolu d'un fichier régulier privé (permissions 0600, sans lien symbolique).
+Le fichier doit contenir un secret indépendant au format `mtr1_` suivi de
+32 octets aléatoires encodés en base64url canonique, sans padding. Une fin
+de ligne est admise. Ne jamais placer ce secret dans Git, une URL, une
+configuration Grafana partagée ou les logs. Un fichier invalide empêche
+le démarrage de cette option. Le point exige un seul en-tête
+`Authorization: Bearer …` et refuse les intermédiaires non locaux ; une
+session Web ou un jeton OAuth ne le remplace pas.
+
+Exemple de configuration Prometheus, si le collecteur s'exécute dans le
+même espace réseau local (adapter le port à la recette réelle et monter
+le même secret en lecture seule) :
+
+```yaml
+scrape_configs:
+  - job_name: arrpilot-local
+    metrics_path: /metrics
+    scrape_interval: 60s
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/arrpilot_metrics
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+```
+
+Ne pas publier le point sur Internet ni ouvrir un port pour cette
+intégration. Grafana peut utiliser cette source Prometheus : exemples de
+requêtes `arrpilot_sources{state="unknown"}`,
+`arrpilot_health_alerts_open` et `arrpilot_mcp_callback_errors_today`.
+Tous les labels sont bornés et fixes, sans identifiant de source, de
+compte ou de client. Les compteurs quotidiens UTC sont des jauges qui
+peuvent revenir à zéro à minuit ; ne pas en calculer un taux de compteur
+monotone. Une durée non observée est omise plutôt que mise à zéro.
+L'heure de fin d'un callback ne vaut pas preuve de disponibilité native.
+Aucun appel à Sonarr/Radarr n'est provoqué par le scrape.

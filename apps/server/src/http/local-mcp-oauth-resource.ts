@@ -38,6 +38,7 @@ export function createLocalMcpOAuthResource({
   enablePreferences = false,
   enablePreferenceWrite = false,
   enableTargetedSearch = false,
+  enableSupervision = false,
   read,
 }: {
   resourceOrigin: string;
@@ -47,6 +48,7 @@ export function createLocalMcpOAuthResource({
   enablePreferences?: boolean;
   enablePreferenceWrite?: boolean;
   enableTargetedSearch?: boolean;
+  enableSupervision?: boolean;
   read: (request: Request, auth: AuthInfo) => Promise<Response>;
 }) {
   const expectedOrigin = loopbackOrigin(resourceOrigin);
@@ -63,16 +65,19 @@ export function createLocalMcpOAuthResource({
       response_types_supported: ["code"],
     } satisfies OAuthMetadata,
     resourceServerUrl: resource,
-    scopesSupported: enablePreferences
-      ? [
-          scope,
-          "preferences:read",
-          ...(enablePreferenceWrite ? ["preferences:write"] : []),
-          ...(enableTargetedSearch
-            ? ["releases:search", "downloads:write"]
-            : []),
-        ]
-      : [scope],
+    scopesSupported: [
+      scope,
+      ...(enablePreferences
+        ? [
+            "preferences:read",
+            ...(enablePreferenceWrite ? ["preferences:write"] : []),
+            ...(enableTargetedSearch
+              ? ["releases:search", "downloads:write"]
+              : []),
+          ]
+        : []),
+      ...(enableSupervision ? ["supervision:read"] : []),
+    ],
     resourceName,
   });
   const requireRead = requireBearerAuth({

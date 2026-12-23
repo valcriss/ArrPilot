@@ -4092,26 +4092,31 @@ test("the private setup saves disabled drafts after two factors and never reveal
   }
 });
 
-for (const scope of ["library", "read", "write"]) {
-  const preferencesRead = scope !== "library",
+for (const scope of ["library", "read", "write", "supervision"]) {
+  const supervisionRead = scope === "supervision",
+    preferencesRead = scope === "read" || scope === "write",
     preferencesWrite = scope === "write";
   test(
     "the private catalogue requires two factors and source-specific consent" +
-      (preferencesWrite
-        ? " including personal write scope"
-        : preferencesRead
-          ? " including personal scope"
-          : ""),
+      (supervisionRead
+        ? " including global supervision scope"
+        : preferencesWrite
+          ? " including personal write scope"
+          : preferencesRead
+            ? " including personal scope"
+            : ""),
     async ({ page }) => {
       const child = spawn(
         process.execPath,
         [
           "apps/server/test/local-preview-browser-fixture.mjs",
-          preferencesWrite
-            ? "private-preference-write-consent"
-            : preferencesRead
-              ? "private-preference-consent"
-              : "private-consent",
+          supervisionRead
+            ? "private-supervision-consent"
+            : preferencesWrite
+              ? "private-preference-write-consent"
+              : preferencesRead
+                ? "private-preference-consent"
+                : "private-consent",
         ],
         { stdio: ["ignore", "pipe", "ignore"] },
       );
@@ -4145,9 +4150,11 @@ for (const scope of ["library", "read", "write"]) {
         ).toBe(false);
         await expect(
           page.getByText(
-            preferencesWrite
-              ? "Aucun téléchargement ni changement dans Arr."
-              : "Aucune modification ni aucun téléchargement.",
+            supervisionRead
+              ? "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot"
+              : preferencesWrite
+                ? "Aucun téléchargement ni changement dans Arr."
+                : "Aucune modification ni aucun téléchargement.",
             {
               exact: false,
             },
@@ -4179,6 +4186,15 @@ for (const scope of ["library", "read", "write"]) {
           await write.check();
           await expect(approval).toBeEnabled();
         } else await expect(write).toHaveCount(0);
+        const supervision = page.getByRole("checkbox", {
+          name: /Autoriser la consultation de la supervision globale ArrPilot/u,
+        });
+        if (supervisionRead) {
+          await expect(supervision).not.toBeChecked();
+          await expect(approval).toBeDisabled();
+          await supervision.check();
+          await expect(approval).toBeEnabled();
+        } else await expect(supervision).toHaveCount(0);
         const posted = page.waitForResponse(
           (res) =>
             new URL(res.url()).pathname === path &&
@@ -4192,6 +4208,7 @@ for (const scope of ["library", "read", "write"]) {
           sources: [demo.sources[1]],
           ...(preferencesRead ? { preferencesRead: true } : {}),
           ...(preferencesWrite ? { preferencesWrite: true } : {}),
+          ...(supervisionRead ? { supervisionRead: true } : {}),
         });
         await expect(
           page.getByText("Autorisation enregistrée.", { exact: false }),
@@ -5390,6 +5407,20 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       async (route) => {
         const input = route.request().postDataJSON();
         actions.push(input.action);
+        if (input.action === "system-mcp-statistics")
+          return route.fulfill({
+            json: {
+              state: "system-mcp-statistics",
+              result: {
+                basis: "executed-tool-callbacks-only",
+                days: input.days,
+                summary: { calls: 2, errors: 1, latencyMeanMs: 20 },
+                tools: [{ key: "get_instance_health", calls: 2, errors: 1 }],
+                actors: [],
+                clients: [],
+              },
+            },
+          });
         if (input.action === "system-health")
           return route.fulfill({
             json: {
@@ -6269,6 +6300,15 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       ),
     ).toBeVisible();
     await expect(page.getByText(/Sauvegarde : état inconnu/u)).toBeVisible();
+    await page
+      .getByRole("button", { name: "Consulter les statistiques MCP" })
+      .click();
+    await expect(
+      page.getByText(/2 outils exécutés.*1 erreurs.*Latence moyenne 20 ms/u),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Outils · get_instance_health : 2 appels/u),
+    ).toBeVisible();
     expect(reviews).toEqual([]);
     const wanted = page.locator("details").filter({
       has: page.getByText("Manquants et qualité cible", { exact: true }),
@@ -6633,6 +6673,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "health-history",
       "health-history",
       "system-health",
+      "system-mcp-statistics",
       "journal",
       "command-status",
       "journal",

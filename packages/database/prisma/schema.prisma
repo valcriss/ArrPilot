@@ -526,3 +526,17 @@ model ArrHealthAlertEvent {
   @@index([alertId,observedAtMs],map:"arr_health_alert_events_alert_idx")
   @@map("arr_health_alert_events")
 }
+
+model ArrMcpDailyStatistic {
+  dayStartMs BigInt @map("day_start_ms")
+  tool String
+  actor String
+  client String
+  calls Int
+  errors Int
+  latencyTotalMs BigInt @map("latency_total_ms")
+  latencyMinMs Int @map("latency_min_ms")
+  latencyMaxMs Int @map("latency_max_ms")
+  @@id([dayStartMs,tool,actor,client])
+  @@map("arr_mcp_daily_statistics")
+}

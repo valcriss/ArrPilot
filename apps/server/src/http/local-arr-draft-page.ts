@@ -6795,7 +6795,26 @@ function attachSystemHealth(){
       const li=document.createElement("li");li.textContent="MCP : "+(r.runtime.mcpAvailable?label("Actif","Active"):label("Non installé","Not installed"))+" · "+label("Sauvegarde : état inconnu","Backup status: unknown");jobs.append(li);
     }catch{status.textContent=label("Supervision système indisponible ou autorisation retirée.","System health unavailable or authorization withdrawn.");}finally{read.disabled=false;}
   });
-  section.append(title,read,status,jobs);rows.before(section);
+  const statsRead=document.createElement("button"),statsDays=document.createElement("select"),statsStatus=document.createElement("p"),statsRows=document.createElement("ul");
+  statsRead.type="button";statsRead.textContent=label("Consulter les statistiques MCP","Read MCP statistics");
+  statsDays.setAttribute("aria-label",label("Période des statistiques MCP","MCP statistics period"));
+  for(const d of [1,7,30,365])statsDays.add(new Option(d+" "+label("jours UTC","UTC days"),String(d)));
+  statsDays.value="7";statsStatus.setAttribute("role","status");
+  statsDays.addEventListener("change",()=>{statsStatus.textContent="";statsRows.replaceChildren();});
+  statsRead.addEventListener("click",async()=>{
+    statsRead.disabled=statsDays.disabled=true;statsRows.replaceChildren();statsStatus.textContent=label("Lecture des statistiques…","Reading statistics…");
+    try{
+      const days=Number(statsDays.value);
+      const response=await fetch("${activeArrConnectionsPath}",{method:"POST",headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({action:"system-mcp-statistics",days})});
+      if(!response.ok)throw Error("unavailable");
+      const data=await response.json(),r=data.result;
+      if(!section.isConnected)return;
+      if(data.state!=="system-mcp-statistics"||r.days!==days||r.basis!=="executed-tool-callbacks-only"||!r.summary||!Array.isArray(r.tools)||!Array.isArray(r.clients)||!Array.isArray(r.actors))throw Error("unavailable");
+      statsStatus.textContent=r.summary.calls+" "+label("outils exécutés","tool callbacks")+" · "+r.summary.errors+" "+label("erreurs","errors")+" · "+label("Latence moyenne","Mean latency")+" "+(r.summary.latencyMeanMs===null?label("inconnue","unknown"):Math.round(r.summary.latencyMeanMs)+" ms")+". "+label("Refus avant exécution non comptés.","Denials before callback execution are not counted.");
+      for(const [name,group] of [[label("Outils","Tools"),r.tools],[label("Clients OAuth","OAuth clients"),r.clients],[label("Comptes (identifiants)","Accounts (IDs)"),r.actors]])for(const row of group){const li=document.createElement("li");li.textContent=name+" · "+row.key+" : "+row.calls+" "+label("appels","calls")+" / "+row.errors+" "+label("erreurs","errors");statsRows.append(li);}
+    }catch{statsStatus.textContent=label("Statistiques indisponibles ou autorisation retirée.","Statistics unavailable or authorization withdrawn.");}finally{statsRead.disabled=statsDays.disabled=false;}
+  });
+  section.append(title,read,status,jobs,statsDays,statsRead,statsStatus,statsRows);rows.before(section);
 }
 async function renderActiveSources() {
   const result=await activeSourceRequest("list");

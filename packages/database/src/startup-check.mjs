@@ -432,6 +432,35 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => "denied"),
+      recordMcpToolObservation: (input) =>
+        scope
+          .run(async () => {
+            const { recordMcpToolObservationUnderLease } =
+              await import("./local-mcp-statistics.js");
+            return recordMcpToolObservationUnderLease(lease.database, input);
+          })
+          .catch(() => false),
+      readLocalMcpStatistics: (actor, digest, days) =>
+        scope
+          .run(async () => {
+            const { readLocalMcpStatisticsUnderLease } =
+              await import("./local-mcp-statistics.js");
+            return readLocalMcpStatisticsUnderLease(
+              lease.database,
+              actor,
+              digest,
+              days,
+            );
+          })
+          .catch(() => null),
+      readLocalMetricsAggregate: () =>
+        scope
+          .run(async () => {
+            const { readLocalMetricsAggregateUnderLease } =
+              await import("./local-system-health.js");
+            return readLocalMetricsAggregateUnderLease(lease.database);
+          })
+          .catch(() => null),
       readLocalSystemHealth: (actor, digest) =>
         scope
           .run(async () => {

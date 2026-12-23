@@ -23,3 +23,10 @@ export type LocalDatabaseHealth = Readonly<{
   activeAlerts: number;
   unresolvedCommands: number;
 }>;
+
+export type LocalMetricsAggregate = Readonly<{
+  system: LocalDatabaseHealth;
+  mcpCallbacksToday: number;
+  mcpErrorsToday: number;
+  mcpMeanLatencyMsToday: number | null;
+}>;

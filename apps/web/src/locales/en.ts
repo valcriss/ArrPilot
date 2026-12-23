@@ -395,6 +395,9 @@ export default {
     "Also allow reading my personal preferences (priority, exclusions, dates and reasons).",
   privateTargetedSearchConsent:
     "Allow the MCP client to launch an explicitly confirmed targeted search or batch of up to 25 items on an approved source. Arr may then download.",
+  privateSupervisionNote:
+    "This separate grant allows reading ArrPilot-wide supervision aggregates (process, database and administrative counters), without secrets or changes.",
+  privateSupervisionConsent: "Authorize read-only ArrPilot-wide supervision",
   privateConsentTargetedSearchNote:
     "Access to selected sources for single or grouped targeted search, with potential downloads. Every launch requires separate confirmation.",
   privatePreferenceWriteConsent:

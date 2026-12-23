@@ -451,6 +451,21 @@ export function assertDatabaseSchema(databasePath) {
           .get(),
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_mcp_daily_statistics"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT day_start_ms,tool,actor,client,calls,errors,latency_total_ms,latency_min_ms,latency_max_ms FROM arr_mcp_daily_statistics LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM pragma_table_info('arr_mcp_daily_statistics') WHERE pk>0",
+        )
+        .get()?.n === 4,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

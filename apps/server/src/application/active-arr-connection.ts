@@ -1,3 +1,4 @@
+import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
 import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createPrivateHealthHistory } from "./private-health-history.js";
 import {
@@ -174,6 +175,12 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
   z.strictObject({ action: z.literal("system-health") }),
+  z.strictObject({
+    action: z.literal("system-mcp-statistics"),
+    days: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)])
+      .default(7),
+  }),
 ]);
 // Dedicated read-only active route. The operation and source are explicit;
 // never try draft credentials after a live binding fails.
@@ -273,6 +280,7 @@ export function createActiveArrConnections(
   const withDraft = createPrivateRead(options);
   const journal = createPrivateCommandJournal(store);
   const healthHistory = createPrivateHealthHistory(store);
+  const mcpStatistics = createPrivateMcpStatistics(store);
   const systemHealth = options.systemHealthRuntime
     ? createPrivateSystemHealth(store, options.systemHealthRuntime)
     : undefined;
@@ -509,6 +517,15 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    if (input.action === "system-mcp-statistics") {
+      const digest = readWebSessionDigest(sessionToken);
+      const value = digest
+        ? await mcpStatistics(actor, digest, { days: input.days }, permission)
+        : null;
+      return value
+        ? { state: "system-mcp-statistics" as const, result: value }
+        : { state: "denied" as const };
+    }
     if (input.action === "system-health") {
       const value = await systemHealth?.(actor, sessionToken, permission);
       return value

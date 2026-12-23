@@ -1,3 +1,7 @@
+import {
+  recordMcpToolObservationUnderLease,
+  readLocalMcpStatisticsUnderLease,
+} from "./local-mcp-statistics.js";
 import { readLocalSystemHealthUnderLease } from "./local-system-health.js";
 import { disableArrConnectionUnderLease } from "./arr-active-connection.js";
 import { maintainHealthRollupsUnderLease as rollup } from "./arr-health-rollup-store.js";
@@ -645,6 +649,104 @@ test("global system health counters require an active administrator MFA browser 
     });
     f.advance(2 * m);
     expect(readLocalSystemHealthUnderLease(f.file, "admin", token)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("MCP daily callback statistics aggregate exact counts/latency and require a current administrator session", () => {
+  const f = fixture();
+  try {
+    const token = Buffer.alloc(32, 7);
+    function login() {
+      f.db
+        .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+        .run(
+          randomUUID(),
+          "admin",
+          token,
+          f.now() - 1000,
+          f.now() - 100,
+          f.now() + 60000,
+        );
+    }
+    const tool = "get_instance_health";
+    expect(
+      recordMcpToolObservationUnderLease(f.file, {
+        tool,
+        actor: "admin",
+        client: "sdk",
+        outcome: "success",
+        latencyMs: 10,
+      }),
+    ).toBe(true);
+    expect(
+      recordMcpToolObservationUnderLease(f.file, {
+        tool,
+        actor: "admin",
+        client: "sdk",
+        outcome: "error",
+        latencyMs: 30,
+      }),
+    ).toBe(true);
+    expect(
+      recordMcpToolObservationUnderLease(f.file, {
+        tool: "get_system_health",
+        actor: "unknown",
+        client: "unknown",
+        outcome: "success",
+        latencyMs: 60,
+      }),
+    ).toBe(true);
+    expect(
+      recordMcpToolObservationUnderLease(f.file, {
+        tool: "private message!",
+        actor: "admin",
+        client: "sdk",
+        outcome: "success",
+        latencyMs: 10,
+      }),
+    ).toBe(false);
+    login();
+    const result = readLocalMcpStatisticsUnderLease(f.file, "admin", token, 1)!;
+    expect(result.summary).toMatchObject({
+      calls: 3,
+      errors: 1,
+      latencyTotalMs: 100,
+      latencyMinMs: 10,
+      latencyMaxMs: 60,
+      latencyMeanMs: 100 / 3,
+    });
+    expect(result.tools[0]).toMatchObject({
+      key: tool,
+      calls: 2,
+      errors: 1,
+      latencyMeanMs: 20,
+    });
+    expect(result.clients).toMatchObject([
+      { key: "sdk", calls: 2 },
+      { key: "unknown", calls: 1 },
+    ]);
+    expect(
+      readLocalMcpStatisticsUnderLease(f.file, "observer", token, 1),
+    ).toBeNull();
+    expect(
+      readLocalMcpStatisticsUnderLease(f.file, "admin", Buffer.alloc(32), 1),
+    ).toBeNull();
+    f.advance(750 * 86400000);
+    expect(
+      recordMcpToolObservationUnderLease(f.file, {
+        tool,
+        actor: "admin",
+        client: "sdk",
+        outcome: "success",
+        latencyMs: 2,
+      }),
+    ).toBe(true);
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_mcp_daily_statistics").get()
+        ?.n,
+    ).toBe(1);
   } finally {
     f.close();
   }
