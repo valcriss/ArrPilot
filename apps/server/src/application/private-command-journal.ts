@@ -47,12 +47,27 @@ export const commandJournalOperation = z.enum([
   "targeted-search",
 ]);
 export const commandJournalSummaryDays = z.literal([7, 30, 90, 365, 730]);
-export const privateCommandJournalInput = z.strictObject({
-  source,
-  after: commandJournalCursor.optional(),
-  operation: commandJournalOperation.optional(),
-  summaryDays: commandJournalSummaryDays.optional(),
-});
+export const commandBatchLink = z
+  .strictObject({
+    reference: operationId,
+    position: z.int().min(1).max(25),
+    size: z.int().min(2).max(25),
+  })
+  .refine((b) => b.position <= b.size);
+export const privateCommandJournalInput = z
+  .strictObject({
+    source,
+    after: commandJournalCursor.optional(),
+    operation: commandJournalOperation.optional(),
+    summaryDays: commandJournalSummaryDays.optional(),
+    batchRef: operationId.optional(),
+  })
+  .refine(
+    (q) =>
+      !q.batchRef ||
+      (q.summaryDays === undefined &&
+        (q.operation === undefined || q.operation === "targeted-search")),
+  );
 export const privateCommandReceipt = z
   .strictObject({
     operationId,
@@ -82,6 +97,7 @@ export const privateCommandReceipt = z
     updatedAt: timestamp,
     dispatchAdmittedAt: timestamp.nullable(),
     nativeCommandId: mediaId.nullable(),
+    batch: commandBatchLink.optional(),
     reconciliation: z
       .strictObject({
         status: z.enum(["completed", "failed", "aborted", "cancelled"]),
@@ -107,6 +123,14 @@ export const privateCommandReceipt = z
       .max(3),
   })
   .refine((value) => {
+    if (
+      value.batch &&
+      (value.operation !== "targeted-search" ||
+        value.batch.reference === value.operationId ||
+        value.sourceBinding === undefined ||
+        value.sourceBinding === "unknown")
+    )
+      return false;
     if (!value.reconciliation) return true;
     const r = value.reconciliation;
     return (
@@ -230,6 +254,8 @@ export function matchesCommandJournal(output: Output, query: Query): boolean {
     if (
       row.sourceId !== query.source ||
       (query.operation !== undefined && row.operation !== query.operation) ||
+      (query.batchRef !== undefined &&
+        row.batch?.reference !== query.batchRef) ||
       !commandJournalCursor.safeParse(current).success ||
       (prev &&
         (current.createdAtMs < prev.createdAtMs ||
@@ -263,6 +289,7 @@ export function createPrivateCommandJournal(store: Store) {
         sourceId: query.data.source,
         ...(query.data.after ? { after: query.data.after } : {}),
         ...(query.data.operation ? { operation: query.data.operation } : {}),
+        ...(query.data.batchRef ? { batchRef: query.data.batchRef } : {}),
         ...(query.data.summaryDays !== undefined
           ? { summaryDays: query.data.summaryDays }
           : {}),

@@ -12,6 +12,7 @@ export {
   type StartupDatabaseCheck,
   type WebSessionSnapshot,
   type CommandTarget,
+  type CommandBatchLink,
   type CommandState,
   type CommandReceipt,
   type CommandLedgerAction,

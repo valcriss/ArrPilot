@@ -142,6 +142,7 @@ export async function startLocalPrivateMcpTrial(
             readCommandStatus: catalogue.readPage.readCommandStatus,
             reconcileCommandReceipt: catalogue.readPage.reconcileCommandReceipt,
             executeTargetedSearch: catalogue.readPage.executeTargetedSearch,
+            executeTargetedBatch: catalogue.readPage.executeTargetedBatch,
           }
         : {}),
       readMediaEvidence: catalogue.readPage.readMediaEvidence,

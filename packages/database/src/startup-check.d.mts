@@ -107,6 +107,11 @@ export type CommandState =
   | "rejected"
   | "outcome-unknown"
   | "cancelled-before-dispatch";
+export type CommandBatchLink = Readonly<{
+  reference: string;
+  position: number;
+  size: number;
+}>;
 export type CommandReceipt = Readonly<{
   operationId: string;
   sourceId: string;
@@ -120,6 +125,7 @@ export type CommandReceipt = Readonly<{
   updatedAt: string;
   dispatchAdmittedAt: string | null;
   nativeCommandId: number | null;
+  batch?: CommandBatchLink;
   reconciliation?: Readonly<{
     status: "completed" | "failed" | "aborted" | "cancelled";
     queuedAt: string;

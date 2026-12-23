@@ -321,7 +321,7 @@ export function assertDatabaseSchema(databasePath) {
       "SELECT id, write_hold, hold_reason FROM arr_command_ledger_state LIMIT 0",
     );
     db.prepare(
-      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms FROM arr_command_intents LIMIT 0",
+      "SELECT id, creator_id, instance_id, operation, channel, target_kind, media_id, item_id, tmdb_id, season_number, episode_number, state, reason, created_at_ms, updated_at_ms, claim_digest, dispatch_admitted_at_ms, native_command_id, source_activation_id, targeted_write_epoch, reconciled_status, reconciled_queued_at_ms, reconciled_observed_at_ms, reconciled_at_ms, batch_ref, batch_position, batch_size FROM arr_command_intents LIMIT 0",
     );
     db.prepare(
       "SELECT id, command_id, observed_at_ms, state, reason, origin FROM arr_command_events LIMIT 0",
@@ -344,6 +344,21 @@ export function assertDatabaseSchema(databasePath) {
     const unresolvedSql = db
       .prepare(
         "SELECT sql FROM sqlite_schema WHERE name = 'arr_command_unresolved_target_key' AND type='index'",
+      )
+      .get()?.sql;
+    const batchIndex = db
+      .prepare(
+        `SELECT name FROM pragma_index_list('arr_command_intents') WHERE name='arr_command_batch_position_key' AND "unique"=1 AND partial=1`,
+      )
+      .get();
+    const batchColumns = db
+      .prepare(
+        "SELECT name FROM pragma_index_info('arr_command_batch_position_key') ORDER BY seqno",
+      )
+      .all();
+    const batchSql = db
+      .prepare(
+        "SELECT sql FROM sqlite_schema WHERE name='arr_command_batch_position_key' AND type='index'",
       )
       .get()?.sql;
     const eventIndex = db
@@ -383,6 +398,20 @@ export function assertDatabaseSchema(databasePath) {
           .replace(/\s+/gu, " ")
           .endsWith(
             `WHERE "instance_id" IS NOT NULL AND "state" IN ('reserved', 'dispatching', 'accepted', 'outcome-unknown') AND "reconciled_at_ms" IS NULL`,
+          ) &&
+        batchIndex &&
+        JSON.stringify(batchColumns.map((c) => c.name)) ===
+          JSON.stringify([
+            "creator_id",
+            "instance_id",
+            "batch_ref",
+            "batch_position",
+          ]) &&
+        typeof batchSql === "string" &&
+        batchSql
+          .replace(/\s+/gu, " ")
+          .endsWith(
+            'WHERE "creator_id" IS NOT NULL AND "instance_id" IS NOT NULL AND "batch_ref" IS NOT NULL',
           ) &&
         cmdForeignKeys.length === 2 &&
         cmdForeignKeys[0]?.name === "creator_id" &&
