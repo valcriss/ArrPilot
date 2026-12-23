@@ -20,6 +20,7 @@ import {
 } from "./native-radarr-metadata-fixture.mjs";
 
 import { qualifyNativeRadarrBatch } from "./native-radarr-batch-proof.mjs";
+import { qualifyNativeRadarrMovieMonitoring } from "./native-radarr-movie-monitoring-proof.mjs";
 
 async function requireIsolation() {
   const interfaces = (await readFile("/proc/net/dev", "utf8"))
@@ -248,6 +249,18 @@ async function main() {
     assert.equal((await api("queue?page=1&pageSize=10")).totalRecords, 0);
     assert.equal((await api("history?page=1&pageSize=10")).totalRecords, 0);
     assert.deepEqual(await api("collection"), []);
+    await qualifyNativeRadarrMovieMonitoring({
+      api,
+      apiKey,
+      key: await readFile(keyFile),
+      cert: await readFile(certFile),
+      ca: await readFile(caFile, "utf8"),
+      target: {
+        tmdbId: acceptedMovies[0].film.tmdbId,
+        nativeMovieId: acceptedMovies[0].nativeMovieId,
+      },
+      unrelatedTmdbId: acceptedMovies[1].film.tmdbId,
+    });
     await qualifyNativeRadarrBatch({
       api,
       apiKey,

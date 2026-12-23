@@ -11,6 +11,7 @@ import { enableDatabaseWal } from "../../../packages/database/src/wal-maintenanc
 import { createActiveMovieAdditionBatch } from "../dist/application/active-movie-addition-batch.js";
 import { createActiveMovieAdditionExecution } from "../dist/application/active-movie-addition-execution.js";
 import { movieAdditionBatchChildId } from "../dist/application/radarr-movie-addition-batch-contract.js";
+import { nativeMovieMonitoringPayload } from "../dist/application/radarr-movie-monitoring-contract.js";
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
 import { createLocalVerifiedMovieAdditionChannel } from "../dist/network/local-verified-radarr-movie-addition-channel.js";
@@ -43,10 +44,12 @@ export async function startNativeBatchAdapter({
   cert,
   existing,
   bindAddress = address,
+  monitoringTarget = null,
 }) {
   const filmIds = fictionalBatchMovies.map((f) => f.tmdbId);
   const knownIds = [existing, ...filmIds];
   const posts = [];
+  const monitorWrites = [];
   const observations = [];
   let server;
   async function handle(req, res) {
@@ -100,6 +103,41 @@ export async function startNativeBatchAdapter({
         .end(JSON.stringify(result));
       return;
     }
+    if (
+      req.method === "PUT" &&
+      route === "movie/editor" &&
+      monitoringTarget !== null
+    ) {
+      const parts = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 256) {
+          res.writeHead(413).end();
+          return;
+        }
+        parts.push(chunk);
+      }
+      const payload = nativeMovieMonitoringPayload.safeParse(
+        JSON.parse(Buffer.concat(parts).toString("utf8")),
+      );
+      if (
+        !payload.success ||
+        payload.data.movieIds[0] !== monitoringTarget.nativeMovieId
+      ) {
+        res.writeHead(403).end();
+        return;
+      }
+      monitorWrites.push({
+        id: payload.data.movieIds[0],
+        monitored: payload.data.monitored,
+      });
+      const result = await api("movie/editor", "PUT", payload.data, 200);
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result));
+      return;
+    }
     if (req.method !== "POST" || route !== "movie") {
       observations.push("route-denied");
       res.writeHead(404).end();
@@ -146,6 +184,7 @@ export async function startNativeBatchAdapter({
       "https://" + metadataHost + ":" + server.address().port + "/compat",
     port: server.address().port,
     posts: () => [...posts],
+    monitorWrites: () => [...monitorWrites],
     observations: () => [...observations],
     close: async () => {
       server.closeAllConnections();

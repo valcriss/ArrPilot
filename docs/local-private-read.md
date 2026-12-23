@@ -1925,3 +1925,27 @@ uniquement les reçus durables visibles de chaque enfant, sans
 écriture ni reprise automatique. Un reçu invisible ne prouve ni
 absence ni échec. La réconciliation positive d'un enfant inconnu
 utilise le parcours individuel existant, sans réémission.
+
+### Qualification du changement exact de surveillance Radarr
+
+Pour Radarr 7.0.3.10918, la nouvelle capacité interne de qualification
+utilise exclusivement `PUT /api/v3/movie/editor` avec un seul identifiant
+natif, le drapeau `monitored` et `moveFiles: false`. Elle ne soumet ni
+profil, ni chemin, ni tags, ni commande de recherche. Une réponse 200 du
+serveur ne remplace jamais la relecture exacte du film par son TMDB et son
+identifiant natif : la preuve compare le drapeau et l'empreinte des
+réglages (profil, disponibilité, chemins, tags), sans exposer les chemins.
+L'implémentation ne constitue pas encore une autorisation d'exécution :
+elle doit être reliée à un consentement distinct et à un journal durable
+avant exposition Web/MCP.
+
+Le suivi natif d'une collection n'est pas une règle « futurs films
+uniquement ». Le contrôleur Radarr épinglé
+[CollectionController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Collections/CollectionController.cs)
+programme un rafraîchissement lors de la mise à jour groupée ; le
+[RefreshCollectionService](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Movies/RefreshCollectionService.cs)
+inscrit aussi les films connus éligibles encore absents, hors exclusions,
+et peut demander leur recherche selon `SearchOnAdd`. Cette fonction
+native ne sera pas substituée à une demande de suivi futur uniquement.
+La sélection explicite des membres connus reste un ajout groupé distinct ;
+une éventuelle autorisation plus large doit en montrer tous les effets.

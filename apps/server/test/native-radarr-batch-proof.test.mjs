@@ -20,6 +20,7 @@ test("native batch TLS adapter restricts exact synthetic routes and loses only a
     cert,
     existing,
     bindAddress: "127.0.0.1",
+    monitoringTarget: { tmdbId: existing, nativeMovieId: 81 },
     async api(route, method = "GET", payload, status = 200) {
       calls.push({ route, method, payload, status });
       return payload ?? [];
@@ -67,7 +68,35 @@ test("native batch TLS adapter restricts exact synthetic routes and loses only a
       (await call("movie", "POST", { tmdbId: existing })).status,
       403,
     );
+    for (const payload of [
+      { movieIds: [81, 82], monitored: true, moveFiles: false },
+      { movieIds: [82], monitored: true, moveFiles: false },
+      { movieIds: [81], monitored: true, moveFiles: true },
+      {
+        movieIds: [81],
+        monitored: true,
+        moveFiles: false,
+        qualityProfileId: 2,
+      },
+    ])
+      assert.equal((await call("movie/editor", "PUT", payload)).status, 403);
+    assert.equal(
+      (await call("collection", "PUT", { collectionIds: [1], monitored: true }))
+        .status,
+      404,
+    );
     assert.deepEqual(calls, []);
+    assert.equal(
+      (
+        await call("movie/editor", "PUT", {
+          movieIds: [81],
+          monitored: true,
+          moveFiles: false,
+        })
+      ).status,
+      200,
+    );
+    assert.deepEqual(adapter.monitorWrites(), [{ id: 81, monitored: true }]);
     assert.equal((await call("movie?tmdbId=" + existing)).status, 200);
     const [accepted, lost, tail] = fictionalBatchMovies.map((f) => f.tmdbId);
     assert.equal(
