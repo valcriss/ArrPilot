@@ -1621,5 +1621,16 @@ Les tests utilisent une base SQLite isolée et des services TLS SMTP/HTTPS
 de boucle locale avec certificat temporaire, pour vérifier l'enveloppe,
 la signature, la réponse d'acceptation, la perte de connexion, la
 révocation et l'absence de redirection. Aucun message réel ni webhook
-externe n'est envoyé ; une compatibilité Mailpit et une validation
-Docker intégrée à la recette restent à effectuer.
+externe n'est envoyé. Le harnais `tests/docker/mailpit-notification-smoke.sh`
+ajoute dans les jobs Docker AMD64/ARM64 une vérification concrète avec
+[Mailpit v1.35.1, image officielle épinglée](https://github.com/axllent/mailpit/pkgs/container/mailpit),
+[configuration TLS implicite et destinataire limité](https://mailpit.axllent.org/docs/configuration/runtime-options/)
+et [API de lecture du seul courrier capturé](https://mailpit.axllent.org/docs/api-v1/).
+Il crée un réseau Docker interne neuf, sans port publié, sans relay ni
+forwarder, et un certificat éphémère. Le conteneur runtime n'obtient que
+le certificat public ; le test vérifie l'identité TLS, l'authentification,
+le refus d'un destinataire fictif non autorisé, l'annulation avant envoi,
+et exactement un message synthétique capturé au destinataire fictif
+autorisé, sans secret. La preuve réelle de ce harnais Docker reste à
+exécuter en CI ; la validation locale porte uniquement sur les fixtures
+TLS/SQLite et la syntaxe du harnais.
