@@ -109,6 +109,15 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   reconcileSeriesAdditionReceipt?: NonNullable<
     Endpoint["reconcileSeriesAdditionReceipt"]
   >;
+  inspectEpisodeMonitoring?: NonNullable<Endpoint["inspectEpisodeMonitoring"]>;
+  prepareEpisodeMonitoring?: NonNullable<Endpoint["prepareEpisodeMonitoring"]>;
+  executeEpisodeMonitoring?: NonNullable<Endpoint["executeEpisodeMonitoring"]>;
+  readEpisodeMonitoringReceipt?: NonNullable<
+    Endpoint["readEpisodeMonitoringReceipt"]
+  >;
+  reconcileEpisodeMonitoringReceipt?: NonNullable<
+    Endpoint["reconcileEpisodeMonitoringReceipt"]
+  >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
@@ -156,6 +165,11 @@ export async function startLocalPrivateOAuthRuntime(
       options.executeSeriesAddition ||
       options.readSeriesAdditionReceipt ||
       options.reconcileSeriesAdditionReceipt ||
+      options.inspectEpisodeMonitoring ||
+      options.prepareEpisodeMonitoring ||
+      options.executeEpisodeMonitoring ||
+      options.readEpisodeMonitoringReceipt ||
+      options.reconcileEpisodeMonitoringReceipt ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -208,6 +222,24 @@ export async function startLocalPrivateOAuthRuntime(
   )
     throw Error(
       "Series addition requires complete independent capability and metadata scope",
+    );
+  const enableSeriesMonitor = !!(
+    options.inspectEpisodeMonitoring &&
+    options.prepareEpisodeMonitoring &&
+    options.executeEpisodeMonitoring &&
+    options.readEpisodeMonitoringReceipt &&
+    options.reconcileEpisodeMonitoringReceipt
+  );
+  if (
+    (options.inspectEpisodeMonitoring ||
+      options.prepareEpisodeMonitoring ||
+      options.executeEpisodeMonitoring ||
+      options.readEpisodeMonitoringReceipt ||
+      options.reconcileEpisodeMonitoringReceipt) &&
+    !enableSeriesMonitor
+  )
+    throw Error(
+      "Episode monitoring requires a complete independent capability",
     );
   if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
     throw Error("Series preparation requires separate metadata search scope");
@@ -400,6 +432,17 @@ export async function startLocalPrivateOAuthRuntime(
                     options.reconcileSeriesAdditionReceipt!,
                 }
               : {}),
+            ...(enableSeriesMonitor
+              ? {
+                  inspectEpisodeMonitoring: options.inspectEpisodeMonitoring!,
+                  prepareEpisodeMonitoring: options.prepareEpisodeMonitoring!,
+                  executeEpisodeMonitoring: options.executeEpisodeMonitoring!,
+                  readEpisodeMonitoringReceipt:
+                    options.readEpisodeMonitoringReceipt!,
+                  reconcileEpisodeMonitoringReceipt:
+                    options.reconcileEpisodeMonitoringReceipt!,
+                }
+              : {}),
             ...(options.readMcpStatistics
               ? { readMcpStatistics: options.readMcpStatistics }
               : {}),
@@ -442,6 +485,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableMediaSearch,
         enableMediaAdd,
         enableSeriesAdd,
+        enableSeriesMonitor,
       },
       proxy ? "https:" : "http:",
     );
@@ -458,6 +502,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaSearch,
       enableMediaAdd,
       enableSeriesAdd,
+      enableSeriesMonitor,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -471,6 +516,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableMediaSearch,
       enableMediaAdd,
       enableSeriesAdd,
+      enableSeriesMonitor,
     });
     return Object.freeze({
       issuer: issuerOrigin,

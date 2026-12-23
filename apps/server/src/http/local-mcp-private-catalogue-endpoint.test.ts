@@ -1753,3 +1753,214 @@ test("series addition exposes only four exact owner tools with independent scope
     await endpoint.close();
   }
 });
+test("episode monitoring tools are independent from metadata/addition and enforce exact selected positions and receipts", async () => {
+  let scopes = ["library:read"];
+  const proof = "11111111-2222-4333-8444-555555555555",
+    identity = { source, seriesId: 21, tvdbId: 401 },
+    position = { seasonNumber: 1, episodeNumber: 1 };
+  const inspect = {
+    state: "episode-monitoring-inspection",
+    ...identity,
+    seriesMonitored: true,
+    episodes: [{ ...position, monitored: false, hasFile: true }],
+    searchRequested: false,
+  };
+  const choose = {
+    ...identity,
+    operation: "add-only",
+    includeSpecials: false,
+    positions: [position],
+  };
+  const review = {
+    state: "episode-monitoring-review",
+    ...identity,
+    operation: "add-only",
+    proof,
+    expiresInMs: 120000,
+    episodes: [{ ...position, before: false, after: true, hasFile: true }],
+    includeSpecials: false,
+    seriesActivationRequested: false,
+    searchRequested: false,
+    seasonFlagsChanged: false,
+    futurePolicyChanged: false,
+    authorization: "confirmation-required",
+  };
+  const receipt = {
+    operationId: proof,
+    ...identity,
+    operation: "add-only",
+    targets: [{ ...position, id: 12, tvdbId: 501 }],
+    changedIds: [12],
+    state: "reported",
+    reason: "native-reported",
+    createdAtMs: 1000,
+    updatedAtMs: 1001,
+    searchRequested: false,
+    seriesActivationRequested: false,
+  };
+  const settled = {
+    state: "episode-monitoring-receipt",
+    receipt: {
+      ...receipt,
+      state: "change-observed",
+      reason: "change-observed",
+    },
+  };
+  type Options = Parameters<typeof createLocalMcpPrivateCatalogueEndpoint>[0];
+  const inspection = vi
+      .fn<NonNullable<Options["inspectEpisodeMonitoring"]>>()
+      .mockResolvedValue(inspect as never),
+    prepare = vi
+      .fn<NonNullable<Options["prepareEpisodeMonitoring"]>>()
+      .mockResolvedValue(review as never),
+    execute = vi
+      .fn<NonNullable<Options["executeEpisodeMonitoring"]>>()
+      .mockResolvedValue({
+        state: "journal-result",
+        result: { state: "recorded", receipt },
+      } as never),
+    read = vi
+      .fn<NonNullable<Options["readEpisodeMonitoringReceipt"]>>()
+      .mockResolvedValue({
+        state: "episode-monitoring-receipt",
+        receipt,
+      } as never),
+    reconcile = vi
+      .fn<NonNullable<Options["reconcileEpisodeMonitoringReceipt"]>>()
+      .mockResolvedValue(settled as never);
+  const endpoint = createLocalMcpPrivateCatalogueEndpoint({
+    resourceOrigin: origin,
+    issuer,
+    verifier: {
+      verifyAccessToken: async (token) => ({
+        token,
+        clientId: "sdk",
+        resource,
+        scopes,
+        extra: { accountId: "owner", consentId: "grant" },
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      }),
+    },
+    readPage: async () => null,
+    inspectEpisodeMonitoring: inspection,
+    prepareEpisodeMonitoring: prepare,
+    executeEpisodeMonitoring: execute,
+    readEpisodeMonitoringReceipt: read,
+    reconcileEpisodeMonitoringReceipt: reconcile,
+  });
+  async function post(method: string, params?: unknown) {
+    const res = await endpoint.fetch(
+      new Request(resource, {
+        method: "POST",
+        body: testMessage(method, params),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          Authorization: "Bearer fixture-token",
+        },
+      }),
+    );
+    if (res.status !== 200) return { status: res.status };
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      const line = (await res.text())
+        .split("\n")
+        .find((x) => x.startsWith("data: "));
+      if (!line) throw Error("missing event");
+      return JSON.parse(line.slice(6)) as unknown;
+    }
+    return res.json() as Promise<unknown>;
+  }
+  const names = [
+      "inspect_series_episode_monitoring",
+      "review_episode_monitoring",
+      "set_episode_monitoring",
+      "get_episode_monitoring_receipt",
+      "reconcile_episode_monitoring_receipt",
+    ],
+    args = [
+      identity,
+      choose,
+      { source, proof },
+      { source, operationId: proof },
+      { source, operationId: proof },
+    ];
+  const call = (i: number) =>
+    post("tools/call", { name: names[i], arguments: args[i] });
+  try {
+    for (const bad of [
+      ["library:read"],
+      ["library:read", "media:search"],
+      ["library:read", "media:add", "media:search"],
+      ["library:read", "media:search", "series:add"],
+      ["library:read", "series:monitor", "series:add"],
+      ["library:read", "series:monitor", "media:search"],
+    ]) {
+      scopes = bad;
+      expect(await post("tools/list")).not.toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: names[2] }),
+          ]),
+        },
+      });
+      expect(await call(2)).not.toHaveProperty("result.structuredContent");
+    }
+    for (const cb of [inspection, prepare, execute, read, reconcile])
+      expect(cb).not.toHaveBeenCalled();
+    scopes = ["library:read", "series:monitor"];
+    expect(await post("tools/list")).toMatchObject({
+      result: {
+        tools: expect.arrayContaining(
+          names.map((name) => expect.objectContaining({ name })),
+        ),
+      },
+    });
+    expect(await call(0)).toMatchObject({
+      result: { structuredContent: inspect },
+    });
+    expect(await call(1)).toMatchObject({
+      result: { structuredContent: review },
+    });
+    expect(await call(2)).toMatchObject({
+      result: { structuredContent: { result: { receipt } } },
+    });
+    expect(await call(3)).toMatchObject({
+      result: { structuredContent: { receipt } },
+    });
+    expect(await call(4)).toMatchObject({
+      result: { structuredContent: settled },
+    });
+    inspection.mockResolvedValueOnce({ ...inspect, tvdbId: 999 } as never);
+    prepare.mockResolvedValueOnce({
+      ...review,
+      episodes: [{ ...review.episodes[0], episodeNumber: 2 }],
+    } as never);
+    execute.mockResolvedValueOnce({
+      state: "journal-result",
+      result: { state: "recorded", receipt: { ...receipt, source: "other" } },
+    } as never);
+    read.mockResolvedValueOnce({
+      state: "episode-monitoring-receipt",
+      receipt: {
+        ...receipt,
+        operationId: "22222222-2222-4222-8222-222222222222",
+      },
+    } as never);
+    reconcile.mockResolvedValueOnce({
+      state: "episode-monitoring-receipt",
+      receipt,
+    } as never);
+    for (let i = 0; i < names.length; i++)
+      expect(await call(i)).toMatchObject({ result: { isError: true } });
+    for (const cb of [inspection, prepare, execute, read, reconcile])
+      cb.mockRejectedValueOnce(Error("private fixture secret"));
+    for (let i = 0; i < names.length; i++) {
+      const r = await call(i);
+      expect(r).toMatchObject({ result: { isError: true } });
+      expect(JSON.stringify(r)).not.toContain("private fixture secret");
+    }
+  } finally {
+    await endpoint.close();
+  }
+});

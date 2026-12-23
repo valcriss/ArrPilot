@@ -1,0 +1,632 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { acquireStartupDatabase } from "@arrpilot/database";
+import type { createSecretEnvelope } from "@arrpilot/security";
+import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
+import { createLocalVerifiedArrChannel } from "../network/local-verified-arr-channel.js";
+import {
+  createVerifiedSonarrEpisodeMonitoringEvidenceReader,
+  type VerifiedArrConnect,
+} from "./verified-arr-status.js";
+import { createVerifiedSonarrEpisodeMonitoringTransport } from "./verified-sonarr-episode-monitoring.js";
+import {
+  episodeMonitoringIntent,
+  bindEpisodeMonitoringEvidence,
+  matchesEpisodeMonitoringObservation,
+  type EpisodeMonitoringIntent,
+} from "./sonarr-episode-monitoring-contract.js";
+import { createEpisodeMonitoringCoordinator } from "./episode-monitoring-coordinator.js";
+const source = z
+    .string()
+    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+  id = z.int().positive().max(2147483647);
+const position = z.strictObject({
+  seasonNumber: z.int().min(0).max(999),
+  episodeNumber: z.int().min(0).max(999999),
+});
+export const episodeMonitoringInspectQuery = z.strictObject({
+  source,
+  seriesId: id,
+  tvdbId: id,
+});
+export const episodeMonitoringPrepareQuery = z
+  .strictObject({
+    source,
+    seriesId: id,
+    tvdbId: id,
+    operation: z.enum(["add-only", "remove-only"]),
+    includeSpecials: z.boolean(),
+    positions: z
+      .array(position)
+      .min(1)
+      .max(100)
+      .refine(
+        (v) =>
+          new Set(v.map((x) => x.seasonNumber + ":" + x.episodeNumber)).size ===
+          v.length,
+      ),
+  })
+  .refine(
+    (v) => v.includeSpecials === v.positions.some((x) => x.seasonNumber === 0),
+  );
+export const episodeMonitoringConfirmQuery = z.strictObject({
+  source,
+  proof: z.uuidv4(),
+});
+export const episodeMonitoringReceiptQuery = z.strictObject({
+  source,
+  operationId: z.uuidv4(),
+});
+type Store = Pick<
+  Extract<
+    Awaited<ReturnType<typeof acquireStartupDatabase>>,
+    { status: "verified" }
+  >,
+  | "readActiveArrBinding"
+  | "readActiveArrKey"
+  | "readActiveEpisodeMonitoringBinding"
+  | "readActiveEpisodeMonitoringKey"
+  | "runArrEpisodeMonitoringLedger"
+>;
+type Permission = Readonly<{
+  signal: AbortSignal;
+  stillSignedIn: () => Promise<boolean>;
+}>;
+type Connect = NonNullable<
+  Parameters<
+    typeof createVerifiedSonarrEpisodeMonitoringTransport
+  >[0]["connect"]
+>;
+type Capability = Readonly<{
+  actor: string;
+  scope: string;
+  channel: "web" | "mcp";
+  sessionDigest: Uint8Array;
+  permission: Permission;
+}>;
+const ttl = 120000,
+  maxProofs = 128;
+const denied = { state: "not-submitted" } as const;
+const stamp = (digest: Uint8Array) =>
+  createHash("sha256").update(digest).digest("hex");
+/** Web and MCP share this exact-episode monitoring review. It must be
+ * reached only through a current MFA-bound source-specific episode monitoring grant and
+ * explicit channel consent. Consultative metadata previews confer no monitoring proof. */
+export function createActiveEpisodeMonitoringExecution(
+  {
+    store,
+    approval,
+    openEnvelope,
+    connect = createLocalVerifiedArrChannel(),
+    monitorConnect,
+    nativeQualified = () => false,
+  }: {
+    store: Store;
+    approval: ReturnType<typeof parsePrivateArrApproval>;
+    openEnvelope: ReturnType<typeof createSecretEnvelope>["open"];
+    connect?: VerifiedArrConnect;
+    monitorConnect?: Connect;
+    /** Internal gate, not a configurable permission; default is closed. */
+    nativeQualified?: () => boolean;
+  },
+  clock = () => performance.now(),
+) {
+  const prepared = new Map<
+    string,
+    {
+      actor: string;
+      scope: string;
+      channel: "web" | "mcp";
+      sessionStamp: string;
+      revision: string;
+      intent: EpisodeMonitoringIntent;
+      expires: number;
+    }
+  >();
+  function sweep() {
+    const now = clock();
+    for (const [key, p] of prepared) if (now >= p.expires) prepared.delete(key);
+  }
+  async function withLive<T>(
+    cap: Capability,
+    sourceId: string,
+    work: (ctx: {
+      binding: NonNullable<
+        Awaited<ReturnType<Store["readActiveEpisodeMonitoringBinding"]>>
+      >;
+      canContinue: () => Promise<boolean>;
+      readEvidence: (
+        intent: unknown,
+      ) => ReturnType<
+        ReturnType<typeof createVerifiedSonarrEpisodeMonitoringEvidenceReader>
+      >;
+      send: (
+        intent: EpisodeMonitoringIntent,
+        evidence: unknown,
+      ) => ReturnType<
+        ReturnType<
+          ReturnType<typeof createVerifiedSonarrEpisodeMonitoringTransport>
+        >
+      >;
+      token: Uint8Array;
+    }) => Promise<T>,
+  ): Promise<T | typeof denied> {
+    if (
+      !nativeQualified() ||
+      !cap.actor ||
+      !cap.scope ||
+      !(cap.sessionDigest instanceof Uint8Array) ||
+      cap.sessionDigest.byteLength !== 32 ||
+      cap.permission.signal.aborted ||
+      !(await cap.permission.stillSignedIn())
+    )
+      return denied;
+    const pin = approval.find(sourceId);
+    if (!pin) return denied;
+    const digest = Buffer.from(pin.keySha256, "hex"),
+      token = new Uint8Array(cap.sessionDigest);
+    try {
+      const current = () =>
+        store.readActiveEpisodeMonitoringBinding(
+          cap.actor,
+          sourceId,
+          pin.baseUrl,
+          pin.address,
+          digest,
+          token,
+          openEnvelope,
+        );
+      const binding = await current();
+      if (
+        !binding ||
+        binding.kind !== "sonarr" ||
+        binding.id !== sourceId ||
+        binding.baseUrl !== pin.baseUrl ||
+        !(await cap.permission.stillSignedIn())
+      )
+        return denied;
+      const canContinue = async () => {
+        if (
+          !nativeQualified() ||
+          cap.permission.signal.aborted ||
+          !(await cap.permission.stillSignedIn())
+        )
+          return false;
+        const v = await current();
+        return (
+          v?.id === binding.id &&
+          v.baseUrl === binding.baseUrl &&
+          v.kind === binding.kind &&
+          v.revision === binding.revision &&
+          v.activationId === binding.activationId &&
+          v.writeEpoch === binding.writeEpoch &&
+          !cap.permission.signal.aborted &&
+          (await cap.permission.stillSignedIn())
+        );
+      };
+      const readKey = async (id: string, signal: AbortSignal) =>
+        id !== binding.id || signal.aborted || !(await canContinue())
+          ? null
+          : store.readActiveEpisodeMonitoringKey(
+              cap.actor,
+              id,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+              binding.revision,
+              binding.activationId,
+              binding.writeEpoch,
+            );
+      const native = {
+        kind: "Sonarr" as const,
+        instanceId: sourceId,
+        storedBaseUrl: binding.baseUrl,
+        addresses: [pin.address],
+      };
+      const read = createVerifiedSonarrEpisodeMonitoringEvidenceReader({
+        admit: approval.admit,
+        connect,
+        readKey,
+      });
+      const readEvidence = (intent: unknown) =>
+        read(
+          native,
+          {
+            signal: AbortSignal.any([
+              cap.permission.signal,
+              AbortSignal.timeout(25000),
+            ]),
+            canContinue,
+          },
+          intent,
+        );
+      const send = createVerifiedSonarrEpisodeMonitoringTransport({
+        admit: approval.admit,
+        readKey,
+        ...(monitorConnect ? { connect: monitorConnect } : {}),
+      })(native, { signal: cap.permission.signal, canContinue });
+      return await work({ binding, canContinue, readEvidence, send, token });
+    } catch {
+      return denied;
+    } finally {
+      digest.fill(0);
+      token.fill(0);
+    }
+  }
+
+  async function inspect(cap: Capability, raw: unknown) {
+    const q = episodeMonitoringInspectQuery.safeParse(raw);
+    if (!q.success) return denied;
+    return withLive(
+      cap,
+      q.data.source,
+      async ({ binding, canContinue, readEvidence }) => {
+        const evidence = await readEvidence({
+          ...q.data,
+          activationId: binding.activationId,
+          writeEpoch: binding.writeEpoch,
+          revision: binding.revision,
+        });
+        if (!evidence || !(await canContinue())) return denied;
+        return {
+          state: "episode-monitoring-inspection" as const,
+          ...q.data,
+          seriesMonitored: evidence.series.monitored,
+          episodes: [...evidence.episodes]
+            .sort(
+              (a, b) =>
+                a.seasonNumber - b.seasonNumber ||
+                a.episodeNumber - b.episodeNumber,
+            )
+            .map((e) => ({
+              seasonNumber: e.seasonNumber,
+              episodeNumber: e.episodeNumber,
+              monitored: e.monitored,
+              hasFile: e.hasFile,
+            })),
+          searchRequested: false as const,
+        };
+      },
+    );
+  }
+  async function prepare(cap: Capability, raw: unknown) {
+    const q = episodeMonitoringPrepareQuery.safeParse(raw);
+    if (!q.success) return denied;
+    sweep();
+    return withLive(
+      cap,
+      q.data.source,
+      async ({ binding, canContinue, readEvidence }) => {
+        const {
+          source,
+          seriesId,
+          tvdbId,
+          operation,
+          includeSpecials,
+          positions,
+        } = q.data;
+        const exact = {
+          source,
+          activationId: binding.activationId,
+          writeEpoch: binding.writeEpoch,
+          revision: binding.revision,
+          seriesId,
+          tvdbId,
+        };
+        const evidence = await readEvidence(exact);
+        if (!evidence || !(await canContinue())) return denied;
+        const selected = positions.map((p) =>
+          evidence.episodes.find(
+            (e) =>
+              e.seasonNumber === p.seasonNumber &&
+              e.episodeNumber === p.episodeNumber,
+          ),
+        );
+        if (selected.some((x) => !x)) return denied;
+        const targets = selected.flatMap((e) =>
+          e
+            ? [
+                {
+                  id: e.id,
+                  tvdbId: e.tvdbId,
+                  seasonNumber: e.seasonNumber,
+                  episodeNumber: e.episodeNumber,
+                },
+              ]
+            : [],
+        );
+        const draft = {
+          ...exact,
+          operationId: randomUUID(),
+          channel: cap.channel,
+          operation,
+          includeSpecials,
+          targets,
+          evidenceDigest: "0".repeat(64),
+        };
+        const bound = bindEpisodeMonitoringEvidence(draft, evidence);
+        if (!bound || !(await canContinue())) return denied;
+        const intent = episodeMonitoringIntent.parse({
+          ...draft,
+          evidenceDigest: bound.hash,
+        });
+        if (!bound.changed.length)
+          return {
+            state: "already-configured" as const,
+            source,
+            seriesId,
+            tvdbId,
+            operation,
+          };
+        if (prepared.size >= maxProofs)
+          prepared.delete(prepared.keys().next().value!);
+        prepared.set(intent.operationId, {
+          actor: cap.actor,
+          scope: cap.scope,
+          channel: cap.channel,
+          sessionStamp: stamp(cap.sessionDigest),
+          revision: binding.revision,
+          intent,
+          expires: clock() + ttl,
+        });
+        // No raw native IDs, paths, digests or unrelated catalogue metadata in the review.
+        return {
+          state: "episode-monitoring-review" as const,
+          source,
+          seriesId,
+          tvdbId,
+          operation,
+          proof: intent.operationId,
+          expiresInMs: ttl,
+          episodes: selected.flatMap((e) =>
+            e
+              ? [
+                  {
+                    seasonNumber: e.seasonNumber,
+                    episodeNumber: e.episodeNumber,
+                    before: e.monitored,
+                    after: bound.monitored,
+                    hasFile: e.hasFile,
+                  },
+                ]
+              : [],
+          ),
+          includeSpecials,
+          seriesActivationRequested: false as const,
+          seasonFlagsChanged: false as const,
+          futurePolicyChanged: false as const,
+          searchRequested: false as const,
+          authorization: "confirmation-required" as const,
+        };
+      },
+    );
+  }
+  async function execute(cap: Capability, raw: unknown) {
+    const q = episodeMonitoringConfirmQuery.safeParse(raw);
+    if (!q.success) return denied;
+    sweep();
+    const proof = prepared.get(q.data.proof);
+    if (
+      !proof ||
+      proof.actor !== cap.actor ||
+      proof.scope !== cap.scope ||
+      proof.channel !== cap.channel ||
+      proof.intent.source !== q.data.source ||
+      !(cap.sessionDigest instanceof Uint8Array) ||
+      proof.sessionStamp !== stamp(cap.sessionDigest)
+    )
+      return denied;
+    prepared.delete(q.data.proof);
+    return withLive(
+      cap,
+      q.data.source,
+      async ({ binding, canContinue, readEvidence, send, token }) => {
+        if (
+          clock() >= proof.expires ||
+          proof.revision !== binding.revision ||
+          proof.intent.activationId !== binding.activationId ||
+          proof.intent.writeEpoch !== binding.writeEpoch
+        )
+          return denied;
+        const allowed = async () =>
+          clock() < proof.expires && (await canContinue());
+        const coordinator = createEpisodeMonitoringCoordinator(
+          store,
+          async (i) =>
+            i.operationId === proof.intent.operationId &&
+            i.evidenceDigest === proof.intent.evidenceDigest &&
+            (await allowed()),
+          allowed,
+          readEvidence,
+          async (i, e) =>
+            (await allowed()) ? send(i, e) : { state: "unknown" },
+        );
+        return coordinator(cap.actor, token, proof.intent);
+      },
+    );
+  }
+  async function readReceipt(cap: Capability, raw: unknown) {
+    const q = episodeMonitoringReceiptQuery.safeParse(raw);
+    if (
+      !q.success ||
+      !cap.actor ||
+      !cap.scope ||
+      !(cap.sessionDigest instanceof Uint8Array) ||
+      cap.sessionDigest.byteLength !== 32 ||
+      cap.permission.signal.aborted ||
+      !(await cap.permission.stillSignedIn())
+    )
+      return denied;
+    const token = new Uint8Array(cap.sessionDigest);
+    try {
+      const result = await store.runArrEpisodeMonitoringLedger(
+        cap.actor,
+        "read",
+        { operationId: q.data.operationId },
+        token,
+      );
+      return result.state === "observed" &&
+        result.receipt.source === q.data.source &&
+        (await cap.permission.stillSignedIn())
+        ? {
+            state: "episode-monitoring-receipt" as const,
+            receipt: result.receipt,
+          }
+        : denied;
+    } catch {
+      return denied;
+    } finally {
+      token.fill(0);
+    }
+  }
+  async function reconcileReceipt(cap: Capability, raw: unknown) {
+    const q = episodeMonitoringReceiptQuery.safeParse(raw);
+    if (
+      !q.success ||
+      !cap.actor ||
+      !cap.scope ||
+      !(cap.sessionDigest instanceof Uint8Array) ||
+      cap.sessionDigest.byteLength !== 32 ||
+      cap.permission.signal.aborted ||
+      !(await cap.permission.stillSignedIn())
+    )
+      return denied;
+    const source = q.data.source,
+      pin = approval.find(source);
+    if (!pin) return denied;
+    const token = new Uint8Array(cap.sessionDigest),
+      digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      const current = () =>
+        store.runArrEpisodeMonitoringLedger(
+          cap.actor,
+          "reconcile-check",
+          { source, operationId: q.data.operationId },
+          token,
+        );
+      const initial = await current();
+      if (initial.state !== "observation-ready") return denied;
+      const intent = episodeMonitoringIntent.safeParse(initial.intent);
+      if (
+        !intent.success ||
+        intent.data.source !== source ||
+        intent.data.operationId !== q.data.operationId
+      )
+        return denied;
+      const i = intent.data,
+        binding = () =>
+          store.readActiveArrBinding(
+            cap.actor,
+            source,
+            pin.baseUrl,
+            pin.address,
+            digest,
+            openEnvelope,
+          );
+      const readAllowed = async () => {
+        if (
+          cap.permission.signal.aborted ||
+          !(await cap.permission.stillSignedIn())
+        )
+          return false;
+        const live = await current(),
+          b = await binding();
+        return (
+          live.state === "observation-ready" &&
+          JSON.stringify(live.intent) === JSON.stringify(initial.intent) &&
+          live.expectedObservationDigest ===
+            initial.expectedObservationDigest &&
+          b?.id === source &&
+          b.kind === "sonarr" &&
+          b.baseUrl === pin.baseUrl &&
+          b.revision === i.revision &&
+          !cap.permission.signal.aborted &&
+          (await cap.permission.stillSignedIn())
+        );
+      };
+      if (!(await readAllowed())) return denied;
+      const read = createVerifiedSonarrEpisodeMonitoringEvidenceReader({
+        admit: approval.admit,
+        connect,
+        readKey: async (id, signal) =>
+          id === source && !signal.aborted && (await readAllowed())
+            ? store.readActiveArrKey(
+                cap.actor,
+                source,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                openEnvelope,
+                i.revision,
+              )
+            : null,
+      });
+      const observed = await read(
+        {
+          kind: "Sonarr",
+          instanceId: source,
+          storedBaseUrl: pin.baseUrl,
+          addresses: [pin.address],
+        },
+        {
+          signal: AbortSignal.any([
+            cap.permission.signal,
+            AbortSignal.timeout(25000),
+          ]),
+          canContinue: readAllowed,
+        },
+        i,
+      );
+      if (
+        !matchesEpisodeMonitoringObservation(
+          initial.expectedObservationDigest,
+          observed,
+        ) ||
+        !(await readAllowed())
+      )
+        return denied;
+      const result = await store.runArrEpisodeMonitoringLedger(
+        cap.actor,
+        "reconcile",
+        {
+          source,
+          operationId: i.operationId,
+          revision: i.revision,
+          observationDigest: initial.expectedObservationDigest,
+          observedAtMs: Date.now(),
+        },
+        token,
+      );
+      return result.state === "recorded" &&
+        result.receipt.state === "change-observed" &&
+        result.receipt.source === source &&
+        result.receipt.operationId === i.operationId &&
+        result.receipt.tvdbId === i.tvdbId &&
+        result.receipt.seriesId === i.seriesId &&
+        (await cap.permission.stillSignedIn())
+        ? {
+            state: "episode-monitoring-receipt" as const,
+            receipt: result.receipt,
+          }
+        : denied;
+    } catch {
+      return denied;
+    } finally {
+      token.fill(0);
+      digest.fill(0);
+    }
+  }
+  return {
+    inspect,
+    prepare,
+    execute,
+    readReceipt,
+    reconcileReceipt,
+    clearSource(sourceId: string) {
+      for (const [id, p] of prepared)
+        if (p.intent.source === sourceId) prepared.delete(id);
+    },
+  };
+}

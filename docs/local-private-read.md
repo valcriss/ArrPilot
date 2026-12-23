@@ -716,6 +716,54 @@ d'autorisation invalide définitivement le consentement correspondant.
 Après révocation, la lecture propriétaire peut encore être faite depuis
 le Web si la session et la source sont autorisées.
 
+### Surveillance exacte des épisodes d'une série Sonarr existante
+
+Sur Sonarr **4.0.20.3014** uniquement, la qualification isolée
+[de l'API native](https://github.com/valcriss/ArrPilot/actions/runs/51435834333/job/158940247996)
+confirme l'ajout et le retrait des seuls drapeaux d'épisodes demandés,
+l'inclusion explicite de S00, l'absence de changement des saisons, de la
+politique future et des fichiers déclarés, sans recherche ni transfert.
+Ce parcours n'active pas une série globalement désactivée, ne modifie pas
+ses saisons et n'autorise pas un ajout initial surveillé.
+
+Dans la configuration de la source active, vérifier puis autoriser
+**la surveillance des épisodes** indépendamment des autres accès. Ouvrir
+« Modifier la surveillance des épisodes Sonarr ». Fournir l'identifiant
+local Sonarr et le TVDB de la série existante ; une correspondance signalée
+par la recherche de métadonnées peut préremplir ces identifiants, mais
+seule la lecture du catalogue exact les vérifie. Lire les épisodes,
+sélectionner jusqu'à 100 positions précises, choisir ajout ou retrait de
+surveillance et, si nécessaire, autoriser explicitement S00. Vérifier la
+revue avant/après, puis confirmer une seule fois. Une sélection déjà
+configurée n'envoie aucune écriture. Aucun lancement explicite de recherche
+n'est effectué ; surveiller un épisode peut toutefois provoquer une
+récupération ultérieure par Sonarr.
+
+Le MCP local utilise **`library:read series:monitor`** : ni `media:search`,
+ni `series:add`, ni `media:add`. Le consentement choisit les seules sources
+Sonarr autorisées et doit être confirmé dans le Web avec la session MFA.
+Outils :
+
+- `inspect_series_episode_monitoring` : lecture exacte de la série et des
+  positions, état de surveillance et fichier déclaré ;
+- `review_episode_monitoring` : revue sans écriture (positions exactes,
+  `add-only` ou `remove-only`, S00 explicite), preuve valable deux minutes ;
+- `set_episode_monitoring` : confirmation explicite de cette même preuve,
+  puis seconde lecture et admission durable, une seule requête native ;
+- `get_episode_monitoring_receipt` : reçu propriétaire, sans appel natif ;
+- `reconcile_episode_monitoring_receipt` : observation indépendante en
+  lecture seule d'un reçu rapporté ou incertain, sans réessayer la commande.
+
+La possession d'un jeton ou d'une revue n'autorise pas une confirmation
+implicite. Un 202 natif est **rapporté**, non vérifié. ArrPilot ne marque
+« changement exact observé » que si une nouvelle lecture complète concorde,
+y compris les drapeaux non sélectionnés et preuves de fichiers déclarés.
+Cela ne prouve ni la causalité de l'opération ni la présence physique d'un
+fichier. Un reçu incertain bloque les reprises ambiguës. La révocation du
+grant, le changement de révision ou d'époque invalide le consentement MCP ;
+après révocation, une réconciliation Web reste possible avec la session
+propriétaire et l'accès en lecture original toujours valide.
+
 ### Aperçu des saisons Sonarr
 
 Dans la fiche d’une série, le filtre **Disponibilité des épisodes**

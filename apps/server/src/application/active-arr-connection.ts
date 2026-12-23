@@ -1,3 +1,22 @@
+import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
+import {
+  createActiveEpisodeMonitoringAccess,
+  statusEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringAccessInput,
+  confirmEpisodeMonitoringAccessInput,
+} from "./active-episode-monitoring-access.js";
+import {
+  inspectEpisodeMonitoringWebInput,
+  prepareEpisodeMonitoringWebInput,
+  executeEpisodeMonitoringWebInput,
+  readEpisodeMonitoringReceiptWebInput,
+  reconcileEpisodeMonitoringReceiptWebInput,
+  episodeMonitoringInspectionOutput,
+  episodeMonitoringReviewOutput,
+  episodeMonitoringExecutionOutput,
+  episodeMonitoringReceiptOutput,
+  matchesEpisodeMonitoringReview,
+} from "./episode-monitoring-web-contract.js";
 import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
@@ -266,6 +285,14 @@ export const activeArrInput = z.discriminatedUnion("action", [
   executeSeriesAdditionWebInput,
   readSeriesAdditionReceiptWebInput,
   reconcileSeriesAdditionReceiptWebInput,
+  statusEpisodeMonitoringAccessInput,
+  prepareEpisodeMonitoringAccessInput,
+  confirmEpisodeMonitoringAccessInput,
+  inspectEpisodeMonitoringWebInput,
+  prepareEpisodeMonitoringWebInput,
+  executeEpisodeMonitoringWebInput,
+  readEpisodeMonitoringReceiptWebInput,
+  reconcileEpisodeMonitoringReceiptWebInput,
   targetedSearchExecuteInput,
   z
     .strictObject({
@@ -407,6 +434,11 @@ export function createActiveArrConnections(
     seriesConnect?: NonNullable<
       Parameters<typeof createActiveSeriesAdditionExecution>[0]["seriesConnect"]
     >;
+    monitorConnect?: NonNullable<
+      Parameters<
+        typeof createActiveEpisodeMonitoringExecution
+      >[0]["monitorConnect"]
+    >;
   },
 ) {
   const { store, approval } = options;
@@ -426,6 +458,11 @@ export function createActiveArrConnections(
   const seriesOptions = { ...options, nativeQualified: () => true };
   const seriesAdditionAccess = createActiveSeriesAdditionAccess(seriesOptions);
   const seriesAddition = createActiveSeriesAdditionExecution(seriesOptions);
+  // Pinned native proof in #667: exact episode flags only, no series activation,
+  // season/future changes or search; the separate binding/version guard applies.
+  const episodeMonitorAccess =
+    createActiveEpisodeMonitoringAccess(seriesOptions);
+  const episodeMonitor = createActiveEpisodeMonitoringExecution(seriesOptions);
   const gateReview = createCommandMigrationReview(store);
   const commandStatus = createPrivateCommandObservation(
     { ...options, store: activeArrBindingStore(options) },
@@ -444,6 +481,7 @@ export function createActiveArrConnections(
   const clearSourceProofs = (id: string) => {
     movieAddition.clearSource(id);
     seriesAddition.clearSource(id);
+    episodeMonitor.clearSource(id);
     for (const [token, value] of proofs)
       if (value.id === id) proofs.delete(token);
   };
@@ -1035,6 +1073,87 @@ export function createActiveArrConnections(
             (result.data.receipt.source === input.draftId &&
               result.data.receipt.operationId === input.query.operationId))
           ? result.data
+          : { state: "not-submitted" as const };
+      } finally {
+        digest.fill(0);
+      }
+    }
+    if (
+      input.action === "episode-monitoring-access-status" ||
+      input.action === "episode-monitoring-access-prepare" ||
+      input.action === "episode-monitoring-access-confirm"
+    ) {
+      const result = await episodeMonitorAccess(
+        actor,
+        sessionToken,
+        scope,
+        input,
+        permission,
+      );
+      if (result.state === "episode-monitoring-access-changed")
+        episodeMonitor.clearSource(input.draftId);
+      return result;
+    }
+    if (
+      input.action === "episode-monitoring-inspect" ||
+      input.action === "episode-monitoring-prepare" ||
+      input.action === "episode-monitoring-confirm" ||
+      input.action === "episode-monitoring-receipt" ||
+      input.action === "episode-monitoring-reconcile"
+    ) {
+      const digest = readWebSessionDigest(sessionToken);
+      if (!digest) return { state: "not-submitted" as const };
+      try {
+        const cap = {
+          actor,
+          scope,
+          channel: "web" as const,
+          sessionDigest: digest,
+          permission,
+        };
+        if (input.action === "episode-monitoring-inspect") {
+          const r = episodeMonitoringInspectionOutput.safeParse(
+            await episodeMonitor.inspect(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state === "not-submitted" ||
+              (r.data.source === input.draftId &&
+                r.data.seriesId === input.query.seriesId &&
+                r.data.tvdbId === input.query.tvdbId))
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-prepare") {
+          const r = episodeMonitoringReviewOutput.safeParse(
+            await episodeMonitor.prepare(cap, input.query),
+          );
+          return r.success &&
+            matchesEpisodeMonitoringReview(r.data, input.query)
+            ? r.data
+            : { state: "not-submitted" as const };
+        }
+        if (input.action === "episode-monitoring-confirm") {
+          const r = episodeMonitoringExecutionOutput.safeParse(
+            await episodeMonitor.execute(cap, input.query),
+          );
+          return r.success &&
+            (r.data.state !== "journal-result" ||
+              !("receipt" in r.data.result) ||
+              (r.data.result.receipt.source === input.draftId &&
+                r.data.result.receipt.operationId === input.query.proof))
+            ? r.data
+            : { state: "needs-reconciliation" as const };
+        }
+        const r = episodeMonitoringReceiptOutput.safeParse(
+          input.action === "episode-monitoring-reconcile"
+            ? await episodeMonitor.reconcileReceipt(cap, input.query)
+            : await episodeMonitor.readReceipt(cap, input.query),
+        );
+        return r.success &&
+          (r.data.state === "not-submitted" ||
+            (r.data.receipt.source === input.draftId &&
+              r.data.receipt.operationId === input.query.operationId))
+          ? r.data
           : { state: "not-submitted" as const };
       } finally {
         digest.fill(0);

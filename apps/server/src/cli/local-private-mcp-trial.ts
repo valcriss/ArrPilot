@@ -98,6 +98,8 @@ export async function startLocalPrivateMcpTrial(
     activeSources ? inspection.store : undefined,
     undefined,
     activeSources ? inspection.store : undefined,
+    undefined,
+    activeSources ? inspection.store : undefined,
   );
   try {
     const readScope = async (id: string) =>
@@ -133,6 +135,11 @@ export async function startLocalPrivateMcpTrial(
       enableMediaSearch: activeSources,
       enableMediaAdd: activeSources,
       enableSeriesAdd: activeSources,
+      enableSeriesMonitor: activeSources,
+      readEpisodeMonitoringScope: async (id) =>
+        (await isKnownAccount(id))
+          ? catalogue.readEpisodeMonitoringScope(id)
+          : null,
       readSeriesAdditionScope: async (id) =>
         (await isKnownAccount(id))
           ? catalogue.readSeriesAdditionScope(id)
@@ -188,6 +195,16 @@ export async function startLocalPrivateMcpTrial(
               catalogue.readPage.readSeriesAdditionReceipt,
             reconcileSeriesAdditionReceipt:
               catalogue.readPage.reconcileSeriesAdditionReceipt,
+            inspectEpisodeMonitoring:
+              catalogue.readPage.inspectEpisodeMonitoring,
+            prepareEpisodeMonitoring:
+              catalogue.readPage.prepareEpisodeMonitoring,
+            executeEpisodeMonitoring:
+              catalogue.readPage.executeEpisodeMonitoring,
+            readEpisodeMonitoringReceipt:
+              catalogue.readPage.readEpisodeMonitoringReceipt,
+            reconcileEpisodeMonitoringReceipt:
+              catalogue.readPage.reconcileEpisodeMonitoringReceipt,
             readPersonalPreference: createLocalMcpPersonalPreferenceReader(
               inspection,
               {

@@ -64,6 +64,8 @@ export async function startArrHttpsDraftFixture(
     movieAdditionResponseLost = false,
     seriesAddition = false,
     seriesAdditionResponseLost = false,
+    episodeMonitoring = false,
+    episodeMonitoringResponseLost = false,
   } = {},
 ) {
   const vendor = vendors.get(kind);
@@ -86,6 +88,39 @@ export async function startArrHttpsDraftFixture(
   let moviePosts = 0;
   let seriesPosts = 0,
     addedSeries = null;
+  let monitoringPuts = 0;
+  const monitoringRows = [
+    {
+      id: 33,
+      seriesId: 21,
+      tvdbId: 501,
+      seasonNumber: 0,
+      episodeNumber: 1,
+      monitored: false,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+    {
+      id: 34,
+      seriesId: 21,
+      tvdbId: 502,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      monitored: true,
+      hasFile: true,
+      episodeFileId: 71,
+    },
+    {
+      id: 35,
+      seriesId: 21,
+      tvdbId: 503,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      monitored: false,
+      hasFile: false,
+      episodeFileId: 0,
+    },
+  ];
   const server = createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
@@ -203,6 +238,44 @@ export async function startArrHttpsDraftFixture(
         });
         return;
       }
+      if (
+        req.method === "PUT" &&
+        episodeMonitoring &&
+        kind === "sonarr" &&
+        req.url === basePath + "/api/v3/episode/monitor"
+      ) {
+        monitoringPuts++;
+        if (monitoringPuts !== 1) return res.writeHead(409, headers).end();
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 2048) req.destroy();
+          else chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (
+              Object.keys(payload).length !== 2 ||
+              JSON.stringify(payload.episodeIds) !== "[33]" ||
+              payload.monitored !== true
+            )
+              return res.writeHead(400, headers).end();
+            monitoringRows[0].monitored = true;
+            if (episodeMonitoringResponseLost) return res.destroy();
+            res
+              .writeHead(202, {
+                ...headers,
+                "Content-Type": "application/json",
+              })
+              .end(JSON.stringify([monitoringRows[0]]));
+          } catch {
+            res.writeHead(400, headers).end();
+          }
+        });
+        return;
+      }
       if (req.method !== "GET") return res.writeHead(405, headers).end();
       let payload;
       switch (req.url) {
@@ -306,8 +379,29 @@ export async function startArrHttpsDraftFixture(
             }));
           }
           break;
+        case basePath + "/api/v3/series/21":
+          if (!episodeMonitoring || kind !== "sonarr")
+            return res.writeHead(404, headers).end();
+          payload = {
+            ...rows[0],
+            qualityProfileId: 11,
+            path: "/fixture/private-series",
+            seasonFolder: true,
+            seriesType: "standard",
+            monitorNewItems: "none",
+            seasons: [
+              { seasonNumber: 0, monitored: false },
+              { seasonNumber: 1, monitored: true },
+            ],
+            tags: [12],
+          };
+          break;
         case basePath + "/api/v3/episode?seriesId=21":
           if (kind !== "sonarr") return res.writeHead(404, headers).end();
+          if (episodeMonitoring) {
+            payload = monitoringRows;
+            break;
+          }
           payload = [
             {
               id: 33,
@@ -709,6 +803,8 @@ export async function startArrHttpsDraftFixture(
     countReads: () => ({ keyReads, received }),
     countMoviePosts: () => moviePosts,
     countSeriesPosts: () => seriesPosts,
+    countEpisodeMonitoringPuts: () => monitoringPuts,
+    episodeMonitoringSnapshot: () => monitoringRows.map((r) => ({ ...r })),
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
