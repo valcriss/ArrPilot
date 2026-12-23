@@ -4,6 +4,9 @@ import {
   privateQualityProfileOutput,
   projectPrivateQualityProfiles,
   matchesPrivateQualityProfile,
+  compareDeclaredQuality,
+  attachPrivateQualityAssessment,
+  projectPrivateQualityAssignment,
 } from "./private-arr-quality-profile.js";
 const source = "arr-abcdefab-1234-1234-1234-123456789abc";
 const req = { source, profileId: 7 };
@@ -155,4 +158,264 @@ test("native profile names with a slash are valid descriptions, not paths", () =
       { ...profile, name: "/private/location" },
     ]),
   ).toEqual({ state: "unavailable" });
+});
+
+const file = {
+  fileId: 71,
+  sizeBytes: 1200,
+  qualityId: 7,
+  qualityName: "Example",
+  qualitySource: null,
+  reportedResolution: 1080 as const,
+  customFormatScore: -5,
+  customFormatNames: null,
+  languageNames: null,
+  mediaResolution: null,
+};
+const assigned = { kind: "film" as const, movieId: 8, tmdbId: 401 };
+const movie = {
+  id: 8,
+  tmdbId: 401,
+  monitored: false,
+  qualityProfileId: 7,
+  movieFileId: 71,
+  hasFile: true,
+};
+test("declared file axes keep grouped quality, signed scores and configured/effective cutoffs separate", () => {
+  const v = projectPrivateQualityProfiles("Radarr", req, [profile]);
+  if (v.state !== "observed" || v.selected.state !== "observed")
+    throw new Error("profile fixture not observed");
+  expect(compareDeclaredQuality(v.selected.profile, file)).toEqual({
+    qualityAllowed: "allowed",
+    configuredQualityCutoff: "met",
+    effectiveQualityCutoff: "met",
+    minimumFormatScore: "met",
+    configuredFormatTarget: "below",
+    effectiveFormatTarget: "below",
+  });
+  const result = projectPrivateQualityProfiles("Radarr", req, [
+    {
+      ...profile,
+      upgradeAllowed: false,
+      items: [leaf(2, "SD", true), ...profile.items],
+    },
+  ]);
+  if (result.state !== "observed" || result.selected.state !== "observed")
+    throw new Error("profile fixture not observed");
+  expect(
+    compareDeclaredQuality(result.selected.profile, { ...file, qualityId: 2 }),
+  ).toEqual({
+    qualityAllowed: "allowed",
+    configuredQualityCutoff: "below",
+    effectiveQualityCutoff: "met",
+    minimumFormatScore: "met",
+    configuredFormatTarget: "below",
+    effectiveFormatTarget: "met",
+  });
+  expect(
+    compareDeclaredQuality(result.selected.profile, {
+      ...file,
+      qualityId: 999,
+      customFormatScore: null,
+    }),
+  ).toEqual({
+    qualityAllowed: "unknown",
+    configuredQualityCutoff: "unknown",
+    effectiveQualityCutoff: "unknown",
+    minimumFormatScore: "unknown",
+    configuredFormatTarget: "unknown",
+    effectiveFormatTarget: "unknown",
+  });
+  expect(
+    compareDeclaredQuality(v.selected.profile, {
+      ...file,
+      customFormatScore: -11,
+    }),
+  ).toMatchObject({ minimumFormatScore: "below" });
+  const disallowed = projectPrivateQualityProfiles("Radarr", req, [
+    {
+      ...profile,
+      items: [...profile.items, leaf(8, "Disallowed higher rank", false)],
+    },
+  ]);
+  if (
+    disallowed.state !== "observed" ||
+    disallowed.selected.state !== "observed"
+  )
+    throw new Error("profile fixture not observed");
+  expect(
+    compareDeclaredQuality(disallowed.selected.profile, {
+      ...file,
+      qualityId: 8,
+    }),
+  ).toMatchObject({
+    qualityAllowed: "not-allowed",
+    configuredQualityCutoff: "met",
+  });
+  expect(compareDeclaredQuality(v.selected.profile, null)).toMatchObject({
+    qualityAllowed: "unknown",
+    minimumFormatScore: "unknown",
+  });
+});
+
+test("assignment comes from native media identity, monitoring and stable file pointer, not caller profile", () => {
+  const assignment = projectPrivateQualityAssignment("Radarr", assigned, movie);
+  expect(assignment).toEqual({
+    target: assigned,
+    profileId: 7,
+    monitored: false,
+    pointer: { state: "present", fileId: 71 },
+  });
+  expect(
+    projectPrivateQualityAssignment(
+      "Radarr",
+      { ...assigned, tmdbId: 402 },
+      movie,
+    ),
+  ).toBeNull();
+  expect(
+    projectPrivateQualityAssignment("Radarr", assigned, {
+      ...movie,
+      qualityProfileId: 0,
+    }),
+  ).toBeNull();
+  expect(
+    projectPrivateQualityAssignment("Radarr", assigned, {
+      ...movie,
+      hasFile: false,
+    }),
+  ).toMatchObject({ pointer: { state: "ambiguous" } });
+  const lookup = {
+    kind: "episode" as const,
+    seriesId: 8,
+    episodeId: 91,
+    seasonNumber: 1,
+    episodeNumber: 1,
+  };
+  const series = { id: 8, monitored: false, qualityProfileId: 7 };
+  const ep = {
+    id: 91,
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    monitored: true,
+    hasFile: true,
+    episodeFileId: 71,
+  };
+  expect(
+    projectPrivateQualityAssignment("Sonarr", lookup, series, [ep]),
+  ).toEqual({
+    target: lookup,
+    profileId: 7,
+    monitored: false,
+    pointer: { state: "present", fileId: 71 },
+  });
+  expect(
+    projectPrivateQualityAssignment("Sonarr", lookup, series, [
+      ep,
+      { ...ep, id: 92, episodeNumber: 2 },
+    ]),
+  ).toMatchObject({ pointer: { state: "shared" } });
+  expect(
+    projectPrivateQualityAssignment("Sonarr", lookup, series, [
+      ep,
+      { ...ep, id: 92 },
+    ]),
+  ).toBeNull();
+  expect(
+    projectPrivateQualityAssignment(
+      "Sonarr",
+      { ...lookup, episodeId: 99 },
+      series,
+      [ep],
+    ),
+  ).toBeNull();
+  expect(
+    privateQualityProfileInput.safeParse({
+      source,
+      profileId: 7,
+      target: assigned,
+    }).success,
+  ).toBe(false);
+  expect(
+    privateQualityProfileInput.safeParse({ source, target: assigned }).success,
+  ).toBe(true);
+});
+
+test("review response binds source/target/profile and refuses altered axes", () => {
+  const v = projectPrivateQualityProfiles("Radarr", req, [profile]);
+  const assignment = projectPrivateQualityAssignment(
+    "Radarr",
+    assigned,
+    movie,
+  )!;
+  const result = attachPrivateQualityAssessment(source, v, assignment, {
+    state: "observed",
+    file,
+  });
+  expect(result).toMatchObject({
+    state: "observed",
+    compliance: "declared-file-axes",
+    assessment: {
+      source,
+      target: assigned,
+      profileId: 7,
+      monitored: false,
+      file: { state: "observed" },
+      diskEvidence: "not-checked",
+      actionability: "not-established",
+    },
+  });
+  expect(
+    matchesPrivateQualityProfile(result, {
+      source,
+      target: { kind: "film", movieId: 8 },
+    }),
+  ).toBe(true);
+  expect(
+    matchesPrivateQualityProfile(result, {
+      source,
+      target: { kind: "film", movieId: 9 },
+    }),
+  ).toBe(false);
+  expect(matchesPrivateQualityProfile(result, { source, profileId: 7 })).toBe(
+    false,
+  );
+  expect(result.state).toBe("observed");
+  if (result.state !== "observed" || !result.assessment)
+    throw new Error("missing assessment");
+  expect(
+    privateQualityProfileOutput.safeParse({
+      ...result,
+      assessment: {
+        ...result.assessment,
+        axes: { ...result.assessment.axes, configuredFormatTarget: "met" },
+      },
+    }).success,
+  ).toBe(false);
+  expect(
+    attachPrivateQualityAssessment(source, v, assignment, {
+      state: "observed",
+      file: { ...file, fileId: 72 },
+    }),
+  ).toEqual({ state: "unavailable" });
+  expect(
+    attachPrivateQualityAssessment(source, v, assignment, { state: "none" }),
+  ).toEqual({ state: "unavailable" });
+  const none = attachPrivateQualityAssessment(
+    source,
+    v,
+    { ...assignment, pointer: { state: "none" } },
+    { state: "none" },
+  );
+  expect(none).toMatchObject({
+    assessment: {
+      file: { state: "none" },
+      axes: {
+        qualityAllowed: "unknown",
+        configuredQualityCutoff: "unknown",
+        effectiveFormatTarget: "unknown",
+      },
+    },
+  });
 });

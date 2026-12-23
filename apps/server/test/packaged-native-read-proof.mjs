@@ -65,6 +65,7 @@ async function openRelay(kind, native, cleanup, target) {
       allowed.add(wantedPath(mode, monitored));
   if (kind === "sonarr") {
     assert.ok(Number.isSafeInteger(target.seriesId) && target.seriesId > 0);
+    allowed.add("/api/v3/series/" + target.seriesId);
     allowed.add("/api/v3/episode?seriesId=" + target.seriesId);
     allowed.add("/api/v3/release?episodeId=" + target.episodeId);
   } else {
@@ -1007,6 +1008,61 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             "/api/v3/qualityprofile",
           ]).flat(),
         );
+        // Resolve the profile actually assigned by the isolated native source, not a caller profile ID.
+        const assessmentInput = {
+          source: source.saved.id,
+          target: source.target,
+        };
+        const beforeAssessment = source.hits.length,
+          searchesBeforeAssessment = feed.stats().searches;
+        const assessmentResponse = await fetch(
+          draftPath + "/private-quality-profiles",
+          { cookie, csrf: list.csrf, json: assessmentInput },
+        );
+        assert.equal(assessmentResponse.status, 200);
+        const assessed = await assessmentResponse.json();
+        assert.equal(assessed.compliance, "declared-file-axes");
+        assert.deepEqual(assessed.assessment.target, source.target);
+        assert.equal(assessed.assessment.source, source.saved.id);
+        assert.equal(assessed.assessment.profileId, profileId);
+        assert.equal(assessed.assessment.monitored, true);
+        assert.equal(assessed.assessment.file.state, "none");
+        assert.ok(
+          Object.values(assessed.assessment.axes).every((x) => x === "unknown"),
+        );
+        const mcpAssessment = await client.callTool({
+          name: "read_local_arr_quality_profiles",
+          arguments: assessmentInput,
+        });
+        assert.notEqual(mcpAssessment.isError, true);
+        assert.deepEqual(mcpAssessment.structuredContent, {
+          ...assessed,
+          observedAt: mcpAssessment.structuredContent.observedAt,
+        });
+        const mediaReads =
+          kind === "sonarr"
+            ? ["/api/v3/series/" + source.target.seriesId, targetPath]
+            : [targetPath];
+        assert.deepEqual(
+          source.hits.slice(beforeAssessment),
+          Array.from({ length: 2 }, () => [
+            "/api/v3/system/status",
+            ...mediaReads,
+            "/api/v3/qualityprofile",
+            "/api/v3/qualityprofile",
+            ...mediaReads,
+          ]).flat(),
+        );
+        assert.equal(feed.stats().searches, searchesBeforeAssessment);
+        const invalidAssessment = await client.callTool({
+          name: "read_local_arr_quality_profiles",
+          arguments: { ...assessmentInput, profileId },
+        });
+        assert.equal(invalidAssessment.isError, true);
+        assert.equal(
+          source.hits.length,
+          beforeAssessment + 2 * (3 + 2 * mediaReads.length),
+        );
         // Pinned native wanted endpoint with populated fictional catalogue and no files.
         for (const [mode, monitored, expectedCount] of [
           ["missing", true, 1],
@@ -1451,6 +1507,55 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.doesNotMatch(
           JSON.stringify(mcpFile),
           /Fictional-metadata-only|fictional-series|fictional-movie/u,
+        );
+        const beforeQualityFile = source.hits.length;
+        const qualityFileResponse = await fetch(
+          draftPath + "/private-quality-profiles",
+          { cookie, csrf: list.csrf, json: assessmentInput },
+        );
+        assert.equal(qualityFileResponse.status, 200);
+        const qualityFile = await qualityFileResponse.json();
+        assert.equal(qualityFile.compliance, "declared-file-axes");
+        assert.equal(qualityFile.assessment.profileId, profileId);
+        assert.equal(qualityFile.assessment.file.state, "observed");
+        assert.deepEqual(
+          qualityFile.assessment.file.file,
+          webFile.fileComparison.file,
+        );
+        assert.ok(
+          ["allowed", "not-allowed"].includes(
+            qualityFile.assessment.axes.qualityAllowed,
+          ),
+        );
+        const mcpQualityFile = await client.callTool({
+          name: "read_local_arr_quality_profiles",
+          arguments: assessmentInput,
+        });
+        assert.notEqual(mcpQualityFile.isError, true);
+        assert.deepEqual(mcpQualityFile.structuredContent, {
+          ...qualityFile,
+          observedAt: mcpQualityFile.structuredContent.observedAt,
+        });
+        assert.deepEqual(
+          source.hits.slice(beforeQualityFile),
+          Array.from({ length: 2 }, () => [
+            "/api/v3/system/status",
+            ...mediaReads,
+            "/api/v3/qualityprofile",
+            filePath,
+            "/api/v3/qualityprofile",
+            ...mediaReads,
+          ]).flat(),
+        );
+        assert.equal(feed.stats().searches, feedBeforeFile);
+        assert.doesNotMatch(
+          JSON.stringify(qualityFile),
+          /Fictional-metadata-only|fictional-series|fictional-movie/u,
+        );
+        process.stdout.write(
+          "Verified exact assigned native quality profile and declared file through Web and OAuth MCP: " +
+            kind +
+            ", no-file then known quality axes, no search or disk check.\n",
         );
         process.stdout.write(
           "Verified current native file comparison for " +

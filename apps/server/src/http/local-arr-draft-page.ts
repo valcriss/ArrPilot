@@ -4919,7 +4919,7 @@ function appendNativeHistoryGroups(host, proof, events, label) {
 function makePrivateQualityProfilesPanel(row,item,group){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en;
   const heading=document.createElement("summary");heading.textContent=label("Profils de qualité natifs","Native quality profiles");
-  const hint=document.createElement("p");hint.textContent=label("Ordre, groupes, autorisations et scores déclarés par cette source. Aucun classement local, contrôle de conformité ou modification.","Order, groups, allowed flags and scores reported by this source. No local ranking, compliance check or modification.");
+  const hint=document.createElement("p");hint.textContent=label("Ordre, groupes et scores natifs. L’analyse d’un média compare son fichier déclaré au profil assigné. Aucun accès disque, recherche ni modification.","Native order, groups and scores. Media review compares its declared file to its assigned profile. No disk access, search or modification.");
   const listButton=document.createElement("button"),detailButton=document.createElement("button"),choice=document.createElement("select"),field=document.createElement("label");
   listButton.type=detailButton.type="button";listButton.textContent=label("Lire les profils","Read profiles");detailButton.textContent=label("Lire le détail","Read details");field.append(label("Profil","Profile")," ",choice);
   const status=document.createElement("p"),details=document.createElement("div");status.setAttribute("role","status");
@@ -4929,19 +4929,25 @@ function makePrivateQualityProfilesPanel(row,item,group){
   function textLine(value,host=details){const p=document.createElement("p");p.textContent=value;host.append(p);}
   const allow=x=>x?label("Autorisé","Allowed"):label("Non autorisé","Not allowed");
   function score(x){return Number.isSafeInteger(x)?String(x):label("Inconnu","Unknown");}
-  async function load(profileId){
+  async function load(profileId,target){
     if(!csrf||!row.isConnected||group?.blocked()||!panel.open)return;
     reset();const controller=new AbortController();active=controller;listButton.disabled=true;status.textContent=label("Lecture en cours…","Reading…");
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
     const unavailable=()=>{if(current()){details.replaceChildren();choice.replaceChildren(new Option(label("Choisir un profil","Choose a profile"),""));choice.disabled=detailButton.disabled=true;status.textContent=label("Profils indisponibles.","Profiles unavailable.");}};
     try{
-      const response=await fetch("${privateWebQualityProfilesPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,...(profileId===undefined?{}:{profileId})})});
+      const response=await fetch("${privateWebQualityProfilesPath}",{method:"POST",cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},body:JSON.stringify({source:item.id,...(target?{target}:profileId===undefined?{}:{profileId})})});
       if(!current())return;if(response.status===401||response.status===403){group?.sessionUnavailable();reset();return;}
       if(!response.ok)return unavailable();const data=await response.json();if(!current())return;
-      if(data.state!=="observed"||data.kind!==item.kind||data.provenance!=="source-native-profile-order"||data.compliance!=="not-evaluated"||!Array.isArray(data.profiles)||data.profiles.length>64)return unavailable();
+      if(data.state!=="observed"||data.kind!==item.kind||data.provenance!=="source-native-profile-order"||data.compliance!==(target?"declared-file-axes":"not-evaluated")||!Array.isArray(data.profiles)||data.profiles.length>64)return unavailable();
       const ids=new Set();
       for(const p of data.profiles){if(!pos(p.id)||typeof p.name!=="string"||typeof p.upgradeAllowed!=="boolean"||ids.has(p.id))return unavailable();ids.add(p.id);}
-      const selected=data.selected;
+      const selected=data.selected,review=data.assessment;
+      if(target){
+        if(!review||review.source!==item.id||review.diskEvidence!=="not-checked"||review.actionability!=="not-established"||!pos(review.profileId)||typeof review.monitored!=="boolean")return unavailable();
+        const t=review.target;
+        if(t?.kind!==target.kind||(target.kind==="film"?t.movieId!==target.movieId:(t.seriesId!==target.seriesId||t.episodeId!==target.episodeId||t.seasonNumber!==target.seasonNumber||t.episodeNumber!==target.episodeNumber)))return unavailable();
+        profileId=review.profileId;
+      }else if(review!==undefined)return unavailable();
       if(profileId===undefined?selected?.state!=="not-requested":selected?.state==="observed"?selected.profile?.id!==profileId:!["not-observed","detail-unavailable"].includes(selected?.state)||selected.profileId!==profileId)return unavailable();
       for(const p of data.profiles)choice.add(new Option(p.name+" (#"+p.id+")",String(p.id)));
       choice.disabled=false;choice.value=ids.has(profileId)?String(profileId):"";detailButton.disabled=!choice.value;
@@ -4964,15 +4970,36 @@ function makePrivateQualityProfilesPanel(row,item,group){
         else if(Array.isArray(p.formatScores)&&p.formatScores.length<=128){const formats=document.createElement("ul");formats.setAttribute("aria-label",label("Formats personnalisés","Custom formats"));for(const f of p.formatScores){const line=document.createElement("li");line.textContent=f.name+" : "+score(f.score);formats.append(line);}details.append(formats);}
         else return unavailable();
       }
+      if(review){
+        const f=review.file,a=review.axes;
+        if(!f||!["observed","none","ambiguous","shared","unavailable"].includes(f.state)||!a||
+          !["allowed","not-allowed","unknown"].includes(a.qualityAllowed)||
+          !["configuredQualityCutoff","effectiveQualityCutoff","minimumFormatScore","configuredFormatTarget","effectiveFormatTarget"].every(key=>["met","below","unknown"].includes(a[key])))return unavailable();
+        const result=document.createElement("section"),title=document.createElement("h4");
+        title.textContent=label("Analyse du fichier déclaré","Declared file review");result.append(title);
+        textLine((review.target.kind==="film"?label("Film n°","Movie #")+review.target.movieId:label("Épisode n°","Episode #")+review.target.episodeId)+" · "+(review.monitored?label("Surveillé","Monitored"):label("Non surveillé","Unmonitored")),result);
+        const states={none:label("Aucun fichier déclaré","No declared file"),shared:label("Fichier partagé, comparaison non établie","Shared file, comparison not established"),ambiguous:label("Identité du fichier ambiguë","Ambiguous file identity"),unavailable:label("Fichier non vérifiable","File unavailable")};
+        if(f.state==="observed"){if(!pos(f.file?.fileId))return unavailable();textLine(label("Fichier déclaré n°","Declared file #")+f.file.fileId+" · "+label("Qualité : ","Quality: ")+(f.file.qualityName??label("Inconnue","Unknown"))+" · "+label("Score : ","Score: ")+score(f.file.customFormatScore),result);}
+        else textLine(states[f.state],result);
+        const axis=x=>x==="met"?label("Atteint","Met"):x==="below"?label("Sous la cible","Below target"):label("Indéterminé","Unknown");
+        textLine(label("Qualité autorisée : ","Quality allowed: ")+(a.qualityAllowed==="allowed"?label("Oui","Yes"):a.qualityAllowed==="not-allowed"?label("Non","No"):label("Indéterminée","Unknown")),result);
+        textLine(label("Cible qualité configurée : ","Configured quality cutoff: ")+axis(a.configuredQualityCutoff),result);
+        textLine(label("Cible qualité effective : ","Effective quality cutoff: ")+axis(a.effectiveQualityCutoff),result);
+        textLine(label("Score minimal : ","Minimum format score: ")+axis(a.minimumFormatScore),result);
+        textLine(label("Score cible configuré : ","Configured format target: ")+axis(a.configuredFormatTarget),result);
+        textLine(label("Score cible effectif : ","Effective format target: ")+axis(a.effectiveFormatTarget),result);
+        textLine(label("Les cibles effectives tiennent compte de l’autorisation d’amélioration. Aucune possibilité de téléchargement ni présence physique confirmée.","Effective targets reflect the upgrade setting. No download eligibility or physical file presence confirmed."),result);
+        details.prepend(result);
+      }
       expiry=setTimeout(reset,60000);
     }catch{unavailable();}finally{if(active===controller){active=undefined;listButton.disabled=false;}}
   }
   choice.addEventListener("change",()=>{details.replaceChildren();detailButton.disabled=!choice.value;});
   listButton.addEventListener("click",()=>void load());detailButton.addEventListener("click",()=>{const id=Number(choice.value);if(pos(id))void load(id);});
-  panel.addEventListener("toggle",()=>{if(!panel.open)reset();});panel.append(heading,hint,listButton," ",field," ",detailButton,status,details);reset();return {panel,reset,showProfile(id){if(!pos(id)||!row.isConnected||group?.blocked())return;panel.open=true;void load(id);heading.focus();}};
+  panel.addEventListener("toggle",()=>{if(!panel.open)reset();});panel.append(heading,hint,listButton," ",field," ",detailButton,status,details);reset();return {panel,reset,showProfile(id){if(!pos(id)||!row.isConnected||group?.blocked())return;panel.open=true;void load(id);heading.focus();},showTarget(target){if(!row.isConnected||group?.blocked())return;panel.open=true;void load(undefined,target);heading.focus();}};
 }
 
-function makePrivateWantedPanel(row,item,group,showProfile){
+function makePrivateWantedPanel(row,item,group,showProfile,showTarget){
   const panel=document.createElement("details"),french=fixtureLocale()==="fr",label=(fr,en)=>french?fr:en;
   const heading=document.createElement("summary");heading.textContent=label("Manquants et qualité cible","Missing and cutoff");
   const hint=document.createElement("p");hint.textContent=label("Listes signalées par Arr. Un fichier sous la qualité cible n’est pas manquant. État de la file, présence physique et possibilité de recherche non vérifiés.","Lists reported by Arr. A file below cutoff is not missing. Queue, physical file and actionability are not checked.");
@@ -5015,6 +5042,7 @@ function makePrivateWantedPanel(row,item,group,showProfile){
         else li.append(" · ",m.airing==="aired"?label("Diffusé","Aired"):m.airing==="future"?label("À venir","Future"):label("Diffusion inconnue","Air date unknown")," · ",date(m.airAt),m.seasonNumber===0?label(" · spécial"," · special"):"");
         if(pos(m.qualityProfileId)){li.append(" · "+label("Profil n°","Profile #")+m.qualityProfileId);
           const profile=document.createElement("button");profile.type="button";profile.textContent=label("Voir le profil de qualité","View quality profile");profile.addEventListener("click",()=>showProfile(m.qualityProfileId));li.append(" ",profile);}
+        if(m.kind==="movie"||m.episodeNumber>0){const review=document.createElement("button");review.type="button";review.textContent=label("Analyser la qualité","Review quality");review.addEventListener("click",()=>showTarget(m.kind==="movie"?{kind:"film",movieId:m.movieId}:{kind:"episode",seriesId:m.seriesId,episodeId:m.episodeId,seasonNumber:m.seasonNumber,episodeNumber:m.episodeNumber}));li.append(" ",review);}
         if(entry.lastSearchAt!==null)li.append(" · "+label("Dernière recherche déclarée : ","Reported last search: ")+date(entry.lastSearchAt));
         list.append(li);
       }
@@ -5640,7 +5668,7 @@ function attachPrivateRead(row, item, group) {
   });
   const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group, (nativeId)=>{evidencePanel.selectMedia(nativeId);releasePanel.selectMedia(nativeId);}) : null;
   const qualityPanel = makePrivateQualityProfilesPanel(row,item,group);
-  const wantedPanel = makePrivateWantedPanel(row,item,group,qualityPanel.showProfile);
+  const wantedPanel = makePrivateWantedPanel(row,item,group,qualityPanel.showProfile,qualityPanel.showTarget);
   const historyPanel = makePrivateHistoryPanel(row,item,group);
   const queuePanel = makePrivateQueuePanel(row, item, group, historyPanel.showFromQueue);
   const evidencePanel = makePrivateMediaEvidencePanel(row,item,group);

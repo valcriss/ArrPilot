@@ -67,6 +67,7 @@ import {
   createVerifiedPrivateHistoryReader,
   createVerifiedPrivateWantedReader,
   createVerifiedPrivateQualityProfileReader,
+  createVerifiedPrivateQualityAssessmentReader,
   createVerifiedRelatedHistoryReader,
   createVerifiedPrivateMediaEvidenceReader,
   createVerifiedPrivateReleaseTargetReader,
@@ -1137,11 +1138,11 @@ export function createPrivateArrDraftInspection(
       async (read, input, permit) => {
         const status = await createVerifiedArrStatus(read)(input, permit);
         if (status.state !== "reachable") return null;
-        const profiles = await createVerifiedPrivateQualityProfileReader(read)(
-          input,
-          permit,
-          query.data,
-        );
+        const reader =
+          query.data.target === undefined
+            ? createVerifiedPrivateQualityProfileReader
+            : createVerifiedPrivateQualityAssessmentReader;
+        const profiles = await reader(read)(input, permit, query.data);
         return profiles.state === "observed" ? profiles : null;
       },
     );
