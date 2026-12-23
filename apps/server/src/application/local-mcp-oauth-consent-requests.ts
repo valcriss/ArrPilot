@@ -6,11 +6,17 @@ type OpenRequest = Readonly<{
   accountId: string;
   client: string;
   renewalAvailable?: boolean;
+  preferencesRead?: true;
   sources: readonly string[];
 }>;
 type Decision =
   | { kind: "deny" }
-  | { kind: "approve"; sources: readonly string[]; renew?: true | undefined };
+  | {
+      kind: "approve";
+      sources: readonly string[];
+      renew?: true | undefined;
+      preferencesRead?: true | undefined;
+    };
 type Entry = OpenRequest & {
   handle: string;
   expiresAt: number;
@@ -90,7 +96,10 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
       return null;
     return {
       client: entry.client,
-      scope: "library:read" as const,
+      scope:
+        entry.preferencesRead === true
+          ? ("library:read preferences:read" as const)
+          : ("library:read" as const),
       ...(entry.renewalAvailable === true
         ? { renewalAvailable: true as const }
         : {}),
@@ -109,6 +118,11 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
     if (entry?.phase !== "pending") return false;
     const renew = request.kind === "approve" && request.renew === true;
     if (renew && entry.renewalAvailable !== true) return false;
+    if (
+      request.kind === "approve" &&
+      (request.preferencesRead === true) !== (entry.preferencesRead === true)
+    )
+      return false;
     const selected = request.kind === "approve" ? [...request.sources] : null;
     if (
       selected !== null &&
@@ -135,6 +149,9 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
               kind: "approve",
               sources: Object.freeze(selected),
               ...(renew ? { renew: true as const } : {}),
+              ...(entry.preferencesRead === true
+                ? { preferencesRead: true as const }
+                : {}),
             });
       if (selected !== null && sessionGuard) entry.sessionGuard = sessionGuard;
       entry.phase = "decided";
@@ -178,7 +195,8 @@ function createConsentRequests({ readScope, now = Date.now }: ConsentOptions) {
 export function createLocalFixtureConsentRequests(options: ConsentOptions) {
   const { open, preview, decide, take } = createConsentRequests(options);
   return {
-    open,
+    open: (input: OpenRequest) =>
+      input.preferencesRead === true ? null : open(input),
     preview,
     decide,
     async take(providerRequest: string): Promise<Decision | null> {
@@ -189,11 +207,15 @@ export function createLocalFixtureConsentRequests(options: ConsentOptions) {
 
 /** Only an authenticated Web request can attach the exact session guard.
  * The provider consumes only the decision for its exact interaction once. */
-export function createLocalPrivateWebConsentRequests(options: ConsentOptions) {
+export function createLocalPrivateWebConsentRequests(
+  options: ConsentOptions & { enablePreferences?: boolean },
+) {
   const { open, preview, decide, take } = createConsentRequests(options);
   return {
     open: (input: Omit<OpenRequest, "renewalAvailable">) =>
-      input.sources.length < 1 || input.sources.length > 2
+      input.sources.length < 1 ||
+      input.sources.length > 2 ||
+      (input.preferencesRead === true && !options.enablePreferences)
         ? null
         : open({ ...input, renewalAvailable: false }),
     preview,
@@ -212,6 +234,9 @@ export function createLocalPrivateWebConsentRequests(options: ConsentOptions) {
       return {
         kind: "approve" as const,
         sources: result.decision.sources,
+        ...(result.decision.preferencesRead === true
+          ? { preferencesRead: true as const }
+          : {}),
         stillSignedIn: result.sessionGuard,
       };
     },

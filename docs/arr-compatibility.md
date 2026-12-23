@@ -704,8 +704,11 @@ actor/source activation and media identity. Current source grant, account role,
 owned browser session and expected preference version are verified atomically.
 No native monitoring, file, profile or command is modified. Old activations
 are never silently rebound; expired deferrals remain visible but inactive.
-The existing OAuth library-read scope is not expanded to personal preferences;
-explicit separate personal read/write scopes and consent are required before
-MCP exposure. Current-page active Web preference summaries support explicit local
-priority sorting and exclusion filters, without changing native pagination
-or invoking any scheduled-search rule.
+Existing OAuth library-read grants are not expanded. An active-source local
+trial can request the additional `preferences:read` scope with explicit
+affirmative Web consent. The tool `read_local_arr_personal_preference` reads
+only the owner's preference (including reason) for an approved exact source
+and native identity, revalidating consent before and after the operation.
+No write scope or proxy exposure is enabled. Current-page active Web preference
+summaries support explicit local priority sorting and exclusion filters,
+without changing native pagination or invoking any scheduled-search rule.

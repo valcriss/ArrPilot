@@ -137,3 +137,22 @@ test("an exact diagnostics source narrows the reads and cannot expand consent", 
   expect(f.readSonarr).toHaveBeenCalledOnce();
   expect(f.readRadarr).not.toHaveBeenCalled();
 });
+
+test("a refreshed OAuth identity cannot change the approved preference scope", async () => {
+  const f = fixture();
+  const extended = { ...token, scopes: ["library:read", "preferences:read"] };
+  f.setAuth(extended);
+  expect(await f.read(token)).toBeNull();
+  expect(await f.read(extended)).toBeNull();
+  f.setConsent({
+    id: "fixture-grant",
+    accountId: "fixture-account",
+    clientId: "fixture-client",
+    sources: [sonarr],
+    preferencesRead: true,
+  });
+  expect(await f.read(extended)).not.toBeNull();
+  f.setAuth(token);
+  expect(await f.read(extended)).toBeNull();
+  expect(await f.read(token)).toBeNull();
+});

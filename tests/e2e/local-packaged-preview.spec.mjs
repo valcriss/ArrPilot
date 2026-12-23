@@ -4092,80 +4092,96 @@ test("the private setup saves disabled drafts after two factors and never reveal
   }
 });
 
-test("the private catalogue requires two factors and source-specific consent", async ({
-  page,
-}) => {
-  const child = spawn(
-    process.execPath,
-    ["apps/server/test/local-preview-browser-fixture.mjs", "private-consent"],
-    { stdio: ["ignore", "pipe", "ignore"] },
+for (const preferencesRead of [false, true])
+  test(
+    "the private catalogue requires two factors and source-specific consent" +
+      (preferencesRead ? " including personal scope" : ""),
+    async ({ page }) => {
+      const child = spawn(
+        process.execPath,
+        [
+          "apps/server/test/local-preview-browser-fixture.mjs",
+          preferencesRead ? "private-preference-consent" : "private-consent",
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      const reader = createInterface({ input: child.stdout });
+      try {
+        const ready = await reader[Symbol.asyncIterator]().next();
+        expect(ready.done).toBe(false);
+        const demo = JSON.parse(ready.value);
+        const path = "/api/v1/local-mcp/consent/" + demo.handle;
+        const ipv4 = demo.url.replace("localhost", "127.0.0.1");
+        expect(new URL(demo.url).hostname).toBe("localhost");
+        expect((await page.request.get(ipv4 + path)).status()).toBe(403);
+        expect((await page.request.get(demo.url + path)).status()).toBe(401);
+        await page.goto(demo.url + "/login#oauth-consent=" + demo.handle);
+        await page.getByLabel("Adresse e-mail").fill(demo.email);
+        await page.getByLabel("Mot de passe").fill(demo.password);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        await expect(page.getByText("browser-private-client")).toHaveCount(0);
+        await page.getByLabel("Code de vérification").fill(demo.code);
+        await page.getByRole("button", { name: "Continuer" }).click();
+        await expect(page.getByText("browser-private-client")).toBeVisible();
+        const cookies = await page.context().cookies(demo.url);
+        expect(cookies.some((row) => row.name === "arrpilot-dev-session")).toBe(
+          true,
+        );
+        const callbackCookies = await page
+          .context()
+          .cookies("http://127.0.0.1:46113/return");
+        expect(
+          callbackCookies.some((row) => row.name === "arrpilot-dev-session"),
+        ).toBe(false);
+        await expect(
+          page.getByText("Aucune modification ni aucun téléchargement.", {
+            exact: false,
+          }),
+        ).toBeVisible();
+        const [first, second] = demo.sources.map((id) =>
+          page.getByRole("checkbox", { name: id }),
+        );
+        await expect(first).not.toBeChecked();
+        await expect(second).not.toBeChecked();
+        const approval = page.getByRole("button", { name: "Autoriser" });
+        await expect(approval).toBeDisabled();
+        await second.check();
+        const personal = page.getByRole("checkbox", {
+          name: /Autoriser aussi la lecture de mes préférences personnelles/u,
+        });
+        if (preferencesRead) {
+          await expect(personal).not.toBeChecked();
+          await expect(approval).toBeDisabled();
+          await personal.check();
+          await expect(approval).toBeEnabled();
+        } else await expect(personal).toHaveCount(0);
+        const posted = page.waitForResponse(
+          (res) =>
+            new URL(res.url()).pathname === path &&
+            res.request().method() === "POST",
+        );
+        await approval.click();
+        const response = await posted;
+        expect(response.status()).toBe(204);
+        expect(response.request().postDataJSON()).toEqual({
+          kind: "approve",
+          sources: [demo.sources[1]],
+          ...(preferencesRead ? { preferencesRead: true } : {}),
+        });
+        await expect(
+          page.getByText("Autorisation enregistrée.", { exact: false }),
+        ).toBeVisible();
+        expect((await page.request.get(demo.url + path)).status()).toBe(404);
+      } finally {
+        reader.close();
+        if (child.exitCode === null && child.signalCode === null) {
+          const stopped = once(child, "exit");
+          child.kill("SIGTERM");
+          expect((await stopped)[0]).toBe(0);
+        }
+      }
+    },
   );
-  const reader = createInterface({ input: child.stdout });
-  try {
-    const ready = await reader[Symbol.asyncIterator]().next();
-    expect(ready.done).toBe(false);
-    const demo = JSON.parse(ready.value);
-    const path = "/api/v1/local-mcp/consent/" + demo.handle;
-    const ipv4 = demo.url.replace("localhost", "127.0.0.1");
-    expect(new URL(demo.url).hostname).toBe("localhost");
-    expect((await page.request.get(ipv4 + path)).status()).toBe(403);
-    expect((await page.request.get(demo.url + path)).status()).toBe(401);
-    await page.goto(demo.url + "/login#oauth-consent=" + demo.handle);
-    await page.getByLabel("Adresse e-mail").fill(demo.email);
-    await page.getByLabel("Mot de passe").fill(demo.password);
-    await page.getByRole("button", { name: "Continuer" }).click();
-    await expect(page.getByText("browser-private-client")).toHaveCount(0);
-    await page.getByLabel("Code de vérification").fill(demo.code);
-    await page.getByRole("button", { name: "Continuer" }).click();
-    await expect(page.getByText("browser-private-client")).toBeVisible();
-    const cookies = await page.context().cookies(demo.url);
-    expect(cookies.some((row) => row.name === "arrpilot-dev-session")).toBe(
-      true,
-    );
-    const callbackCookies = await page
-      .context()
-      .cookies("http://127.0.0.1:46113/return");
-    expect(
-      callbackCookies.some((row) => row.name === "arrpilot-dev-session"),
-    ).toBe(false);
-    await expect(
-      page.getByText("Aucune modification ni aucun téléchargement.", {
-        exact: false,
-      }),
-    ).toBeVisible();
-    const [first, second] = demo.sources.map((id) =>
-      page.getByRole("checkbox", { name: id }),
-    );
-    await expect(first).not.toBeChecked();
-    await expect(second).not.toBeChecked();
-    const approval = page.getByRole("button", { name: "Autoriser" });
-    await expect(approval).toBeDisabled();
-    await second.check();
-    const posted = page.waitForResponse(
-      (res) =>
-        new URL(res.url()).pathname === path &&
-        res.request().method() === "POST",
-    );
-    await approval.click();
-    const response = await posted;
-    expect(response.status()).toBe(204);
-    expect(response.request().postDataJSON()).toEqual({
-      kind: "approve",
-      sources: [demo.sources[1]],
-    });
-    await expect(
-      page.getByText("Autorisation enregistrée.", { exact: false }),
-    ).toBeVisible();
-    expect((await page.request.get(demo.url + path)).status()).toBe(404);
-  } finally {
-    reader.close();
-    if (child.exitCode === null && child.signalCode === null) {
-      const stopped = once(child, "exit");
-      child.kill("SIGTERM");
-      expect((await stopped)[0]).toBe(0);
-    }
-  }
-});
 
 test("private wanted lists distinguish missing, cutoff and unavailable native reads", async ({
   page,

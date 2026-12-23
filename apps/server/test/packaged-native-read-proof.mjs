@@ -779,7 +779,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
     process.stdout.write(
       "Packaged private destination confirmed current native Sonarr and Radarr profiles and folders, refused a stale label, and never forwarded writes.\n",
     );
-    async function obtainToken(selectedSources) {
+    async function obtainToken(selectedSources, preferencesRead = false) {
       const verifier = randomBytes(32).toString("base64url"),
         state = randomBytes(16).toString("base64url");
       const jar = new Map();
@@ -788,7 +788,9 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         response_type: "code",
         client_id: clientId,
         redirect_uri: redirectUri,
-        scope: "library:read",
+        scope: preferencesRead
+          ? "library:read preferences:read"
+          : "library:read",
         resource: resource.href,
         state,
         code_challenge_method: "S256",
@@ -836,10 +838,30 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
               .map(({ saved }) => saved.id)
               .sort(),
           );
+          assert.equal(
+            consent.scope,
+            preferencesRead ? "library:read preferences:read" : "library:read",
+          );
+          if (preferencesRead) {
+            assert.equal(
+              (
+                await fetch(consentPath, {
+                  cookie,
+                  csrf: consent.csrf,
+                  json: { kind: "approve", sources: selectedSources },
+                })
+              ).status,
+              404,
+            );
+          }
           const result = await fetch(consentPath, {
             cookie,
             csrf: consent.csrf,
-            json: { kind: "approve", sources: selectedSources },
+            json: {
+              kind: "approve",
+              sources: selectedSources,
+              ...(preferencesRead ? { preferencesRead: true } : {}),
+            },
           });
           assert.equal(result.status, 204);
           continue;
@@ -1795,10 +1817,53 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
       // The existing library:read grant is not expanded to personal preferences.
       const activeTools = await activeClient.listTools();
       assert.ok(
-        !activeTools.tools.some((t) =>
-          t.name.includes("personal_media_preference"),
+        !activeTools.tools.some(
+          (t) => t.name === "read_local_arr_personal_preference",
         ),
       );
+      const personalTool = "read_local_arr_personal_preference";
+      const chosen = sources.sonarr,
+        other = sources.radarr;
+      const preferenceToken = await obtainToken([chosen.saved.id], true);
+      const preferenceClient = new Client({ name: clientId, version: "1.0.0" });
+      try {
+        await preferenceClient.connect(
+          new StreamableHTTPClientTransport(resource, {
+            authProvider: { token: async () => preferenceToken },
+          }),
+        );
+        const tools = await preferenceClient.listTools();
+        assert.ok(tools.tools.some((t) => t.name === personalTool));
+        const beforeSearch = feeds.sonarr.stats().searches;
+        const preference = await preferenceClient.callTool({
+          name: personalTool,
+          arguments: { source: chosen.saved.id, target: chosen.target },
+        });
+        assert.notEqual(preference.isError, true);
+        assert.equal(
+          preference.structuredContent.preference.reason,
+          "Fixture private preference",
+        );
+        assert.equal(preference.structuredContent.canEdit, false);
+        assert.equal(feeds.sonarr.stats().searches, beforeSearch);
+        const before = other.hits.length;
+        const hidden = await preferenceClient.callTool({
+          name: personalTool,
+          arguments: { source: other.saved.id, target: other.target },
+        });
+        assert.equal(hidden.isError, true);
+        assert.equal(other.hits.length, before);
+        const legacy = await activeClient.callTool({
+          name: personalTool,
+          arguments: { source: chosen.saved.id, target: chosen.target },
+        });
+        assert.equal(legacy.isError, true);
+        process.stdout.write(
+          "Explicit personal read grant observed its own persisted reason on selected active Sonarr, denied unselected Radarr before contact and kept the legacy grant unchanged.\n",
+        );
+      } finally {
+        await preferenceClient.close();
+      }
       for (const kind of Object.keys(apis)) {
         const id = sources[kind].saved.id;
         const own = await personalPreference(

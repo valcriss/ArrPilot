@@ -773,7 +773,19 @@ l’identité a changé. Elle ne modifie aucun monitoring, profil, fichier ou
 commande Arr, ne masque pas automatiquement une ligne native et ne déclenche
 aucune recherche. Les résumés personnels de la page Web actuelle permettent
 un tri par priorité et des filtres d’exclusion explicites, sans modifier la
-pagination native ni masquer les identités inconnues par défaut. La lecture des préférences personnelles par MCP et les
-écritures MCP restent désactivées tant que les scopes personnels explicites
-et leur consentement séparé ne sont pas disponibles ; aucun grant
-`library:read` existant n’est élargi. Le formulaire Web reste disponible.
+pagination native ni masquer les identités inconnues par défaut.
+
+Dans l'essai OAuth local **sur sources actives uniquement**, le client peut
+demander `library:read preferences:read` sur les sources choisies. La page de
+consentement exige une seconde case explicite : elle indique que le motif
+personnel sera lisible. Le jeton garde son scope exact, lié au consentement,
+au compte, à la session Web d'origine et aux révisions des sources ; un jeton
+`library:read` ancien ou créé sans cette demande n'expose pas l'outil.
+`read_local_arr_personal_preference` lit la préférence du compte propriétaire
+pour une identité native vérifiée, exclusivement sur une source consentie.
+Aucun motif n'est transmis à un autre compte, aucune préférence ni commande
+n'est modifiée, aucune recherche native n'est déclenchée. L'outil ne promet
+pas d'édition (`canEdit: false`). Le proxy et les brouillons restent exclus.
+Les écritures MCP restent désactivées jusqu'à un scope distinct et une
+vérification transactionnelle de son autorisation. Le formulaire Web reste
+disponible.

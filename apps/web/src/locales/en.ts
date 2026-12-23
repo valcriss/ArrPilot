@@ -391,6 +391,8 @@ export default {
   demoOAuthRevoked: "Authorization revoked.",
   demoOAuthEmpty: "No demo authorizations.",
   demoOAuthRead: "Read the library",
+  privatePreferenceConsent:
+    "Also allow reading my personal preferences (priority, exclusions, dates and reasons). No changes.",
   demoOAuthNoSources: "No currently allowed sources",
   demoOAuthPrompt:
     "The client will lose library access through this authorization.",

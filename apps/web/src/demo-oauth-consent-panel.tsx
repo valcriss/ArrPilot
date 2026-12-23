@@ -15,6 +15,7 @@ type Preview = {
   sources: string[];
   csrf: string;
   renewalAvailable: boolean;
+  preferencesRead: boolean;
 };
 
 export function readDemoOAuthConsentHandle(): string | null {
@@ -31,7 +32,8 @@ function readPreview(input: unknown): Preview {
     typeof input.client !== "string" ||
     !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u.test(input.client) ||
     !("scope" in input) ||
-    input.scope !== "library:read" ||
+    (input.scope !== "library:read" &&
+      input.scope !== "library:read preferences:read") ||
     !("csrf" in input) ||
     typeof input.csrf !== "string" ||
     !/^[A-Za-z0-9_-]{43}$/u.test(input.csrf) ||
@@ -48,6 +50,7 @@ function readPreview(input: unknown): Preview {
     client: input.client,
     sources: input.sources,
     csrf: input.csrf,
+    preferencesRead: input.scope === "library:read preferences:read",
     renewalAvailable:
       "renewalAvailable" in input && input.renewalAvailable === true,
   };
@@ -65,6 +68,7 @@ export function DemoOAuthConsentPanel({
   const prefix = privateCatalogue ? privatePrefix : fixturePrefix;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [renew, setRenew] = useState(false);
+  const [preferencesRead, setPreferencesRead] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<
     "loading" | "ready" | "approved" | "denied" | "error"
@@ -79,11 +83,16 @@ export function DemoOAuthConsentPanel({
         if (!reply.ok) throw new Error("Consent unavailable");
         const data = readPreview(await reply.json());
         if (!controller.signal.aborted) {
+          if (data.preferencesRead && !privateCatalogue)
+            throw new Error("Invalid private preference scope");
           if (
             privateCatalogue &&
             (data.renewalAvailable || data.sources.length > 2)
           )
             throw new Error("Invalid private consent preview");
+          setSelected([]);
+          setRenew(false);
+          setPreferencesRead(false);
           setPreview(data);
           setState("ready");
         }
@@ -105,7 +114,9 @@ export function DemoOAuthConsentPanel({
       active.current ||
       !preview ||
       state !== "ready" ||
-      (kind === "approve" && selected.length === 0)
+      (kind === "approve" &&
+        (selected.length === 0 ||
+          (preview.preferencesRead && !preferencesRead)))
     )
       return;
     const controller = new AbortController();
@@ -126,6 +137,9 @@ export function DemoOAuthConsentPanel({
               kind,
               sources: selected,
               ...(preview.renewalAvailable && renew ? { renew: true } : {}),
+              ...(preview.preferencesRead && preferencesRead
+                ? { preferencesRead: true }
+                : {}),
             }
           : { kind },
       ),
@@ -208,6 +222,18 @@ export function DemoOAuthConsentPanel({
               </label>
             ))}
           </fieldset>
+          {preview.preferencesRead && (
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={preferencesRead}
+                  onChange={(event) => setPreferencesRead(event.target.checked)}
+                />{" "}
+                {t("privatePreferenceConsent")}
+              </label>
+            </p>
+          )}
           {preview.renewalAvailable && (
             <p>
               <label>
@@ -223,7 +249,10 @@ export function DemoOAuthConsentPanel({
           <p>
             <button
               type="button"
-              disabled={!selected.length}
+              disabled={
+                !selected.length ||
+                (preview.preferencesRead && !preferencesRead)
+              }
               onClick={() => decide("approve")}
             >
               {t("demoConsentApprove")}

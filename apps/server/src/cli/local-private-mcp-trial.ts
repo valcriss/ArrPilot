@@ -5,7 +5,10 @@ import { z } from "zod";
 import type { ServerResponse } from "node:http";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import { Provider, errors } from "oidc-provider";
-import { createLocalMcpAdminConsentCatalogue } from "../application/local-mcp-private-arr.js";
+import {
+  createLocalMcpPersonalPreferenceReader,
+  createLocalMcpAdminConsentCatalogue,
+} from "../application/local-mcp-private-arr.js";
 import { createLocalPrivateWebConsentRequests } from "../application/local-mcp-oauth-consent-requests.js";
 import { startLocalPrivateOAuthRuntime } from "../http/local-private-oauth-runtime.js";
 
@@ -84,7 +87,10 @@ export async function startLocalPrivateMcpTrial(
       throw new Error(
         "The trial requires exact approved sources for this mode",
       );
-    const pending = createLocalPrivateWebConsentRequests({ readScope });
+    const pending = createLocalPrivateWebConsentRequests({
+      readScope,
+      enablePreferences: activeSources,
+    });
     runtime = await startLocalPrivateOAuthRuntime({
       ...trial,
       pending,
@@ -109,6 +115,14 @@ export async function startLocalPrivateMcpTrial(
       readQualityProfiles: catalogue.readPage.readQualityProfiles,
       ...(activeSources
         ? {
+            readPersonalPreference: createLocalMcpPersonalPreferenceReader(
+              inspection,
+              {
+                readConsent: catalogue.consent.read,
+                revalidate: ({ token }) =>
+                  runtime?.revalidate(token) ?? Promise.resolve(null),
+              },
+            ),
             readCommandJournal: catalogue.readPage.readCommandJournal,
             readCommandStatus: catalogue.readPage.readCommandStatus,
           }

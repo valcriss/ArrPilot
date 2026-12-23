@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { createLocalFixtureConsentRequests } from "./local-mcp-oauth-consent-requests.js";
+import {
+  createLocalPrivateWebConsentRequests,
+  createLocalFixtureConsentRequests,
+} from "./local-mcp-oauth-consent-requests.js";
 
 const input = {
   providerRequest: "provider-interaction",
@@ -112,4 +115,57 @@ test("renewal must be offered by the fixture and affirmatively selected", async 
   });
   expect(await coordinator.decide("owner", handle, decision)).toBe(true);
   expect(await coordinator.take(supported.providerRequest)).toEqual(decision);
+});
+
+test("personal reasons require a separate affirmative decision in an active local flow", async () => {
+  const options = { readScope: async () => new Set(["sonarr-demo"]) };
+  const read = { ...input, preferencesRead: true as const };
+  const guard = async () => true;
+  expect(createLocalFixtureConsentRequests(options).open(read)).toBeNull();
+  expect(createLocalPrivateWebConsentRequests(options).open(read)).toBeNull();
+  const c = createLocalPrivateWebConsentRequests({
+    ...options,
+    enablePreferences: true,
+  });
+  const basic = c.open(input)!;
+  const extra = c.open({ ...read, providerRequest: "extra-scope" })!;
+  expect(await c.preview("owner", basic)).toMatchObject({
+    scope: "library:read",
+  });
+  expect(await c.preview("owner", extra)).toMatchObject({
+    scope: "library:read preferences:read",
+  });
+  const decision = { kind: "approve" as const, sources: ["sonarr-demo"] };
+  expect(
+    await c.decideBound(
+      "owner",
+      basic,
+      { ...decision, preferencesRead: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(await c.decideBound("owner", extra, decision, guard, guard)).toBe(
+    false,
+  );
+  expect(
+    await c.decideBound(
+      "owner",
+      extra,
+      { ...decision, preferencesRead: true },
+      guard,
+      guard,
+    ),
+  ).toBe(true);
+  expect(await c.take("extra-scope")).toMatchObject({
+    ...decision,
+    preferencesRead: true,
+  });
+  expect(await c.take("extra-scope")).toBeNull();
+  expect(await c.decideBound("owner", basic, decision, guard, guard)).toBe(
+    true,
+  );
+  expect(await c.take(input.providerRequest)).not.toHaveProperty(
+    "preferencesRead",
+  );
 });

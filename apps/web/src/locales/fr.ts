@@ -400,6 +400,8 @@ export default {
   demoOAuthRevoked: "Autorisation retirée.",
   demoOAuthEmpty: "Aucune autorisation de démo.",
   demoOAuthRead: "Lecture de la médiathèque",
+  privatePreferenceConsent:
+    "Autoriser aussi la lecture de mes préférences personnelles (priorité, exclusions, dates et raisons). Aucune modification.",
   demoOAuthNoSources: "Aucune source actuellement autorisée",
   demoOAuthPrompt:
     "Le client ne pourra plus lire la médiathèque avec cette autorisation.",

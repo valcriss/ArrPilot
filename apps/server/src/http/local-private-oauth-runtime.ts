@@ -83,6 +83,7 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   readMediaEvidence?: NonNullable<Endpoint["readMediaEvidence"]>;
   readReleases?: NonNullable<Endpoint["readReleases"]>;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
+  readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
 };
 
 type ResourceLifetime = { close: () => Promise<void> };
@@ -98,6 +99,9 @@ export async function startLocalPrivateOAuthRuntime(
   options: LocalPrivateOAuthRuntimeOptions,
   proxy?: ProxiedRehearsalResource,
 ) {
+  if (proxy && options.readPersonalPreference)
+    throw new Error("Personal preference scope is local only");
+  const enablePreferences = options.readPersonalPreference !== undefined;
   const edgeOrigin = proxy?.origin;
   if (edgeOrigin !== undefined) {
     const edge = new URL(edgeOrigin);
@@ -241,6 +245,9 @@ export async function startLocalPrivateOAuthRuntime(
         (resourceOrigin) =>
           createLocalMcpPrivateCatalogueEndpoint({
             ...capabilities,
+            ...(options.readPersonalPreference
+              ? { readPersonalPreference: options.readPersonalPreference }
+              : {}),
             resourceOrigin,
           }),
       );
@@ -248,7 +255,7 @@ export async function startLocalPrivateOAuthRuntime(
       resource = new URL("/mcp", listener.origin);
     }
     state = createLocalPrivateOAuthProviderConfig(
-      { ...options, issuer: issuerOrigin, resource },
+      { ...options, issuer: issuerOrigin, resource, enablePreferences },
       proxy ? "https:" : "http:",
     );
     const provider = options.createProvider(issuerOrigin, state.configuration);
@@ -257,12 +264,14 @@ export async function startLocalPrivateOAuthRuntime(
       ...options,
       provider,
       resource,
+      enablePreferences,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
       clientId: options.clientId,
       findToken: (token) => provider.AccessToken.find(token),
       readConsent: options.approvals.read,
+      enablePreferences,
     });
     return Object.freeze({
       issuer: issuerOrigin,

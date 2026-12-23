@@ -76,6 +76,12 @@ import {
   privateEpisodePageOutput,
 } from "../application/local-mcp-private-episode-page.js";
 import type { createLocalMcpPrivateCataloguePage } from "../application/local-mcp-private-arr.js";
+import {
+  privatePersonalMediaPreferenceInput,
+  privatePersonalMediaPreferenceOutput,
+  matchesPrivatePersonalMediaPreference,
+} from "../application/private-personal-media-preference.js";
+import type { createLocalMcpPersonalPreferenceReader } from "../application/local-mcp-private-arr.js";
 import { createLocalMcpOAuthResource } from "./local-mcp-oauth-resource.js";
 
 type PrivateCatalogue = ReturnType<typeof createLocalMcpPrivateCataloguePage>;
@@ -214,6 +220,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readMediaEvidence?: ReadMediaEvidence;
   readReleases?: ReadReleases;
   readQueuePair?: ReadQueuePair;
+  readPersonalPreference?: ReturnType<
+    typeof createLocalMcpPersonalPreferenceReader
+  >;
 }) {
   const transport = createMcpHandler(
     ({ authInfo }) => {
@@ -222,6 +231,58 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         version: "0.0.0",
       });
       registerLocalPrivateCataloguePageTool(server, authInfo, options.readPage);
+      const readPersonalPreference = options.readPersonalPreference;
+      if (
+        readPersonalPreference &&
+        authInfo?.scopes.includes("preferences:read")
+      )
+        server.registerTool(
+          "read_local_arr_personal_preference",
+          {
+            description:
+              "Read only your own personal priority, exclusions, deferred date and reason for a verified native item in an approved active source. Requires explicit preferences:read consent. No change or native action.",
+            inputSchema: privatePersonalMediaPreferenceInput,
+            outputSchema: privatePersonalMediaPreferenceOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<typeof readPersonalPreference>> =
+              null;
+            try {
+              if (!signal.aborted)
+                result = await readPersonalPreference(authInfo, input, signal);
+            } catch {
+              /* no upstream details */
+            }
+            const output =
+              privatePersonalMediaPreferenceOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              output.data.state !== "visible" ||
+              output.data.canEdit ||
+              !matchesPrivatePersonalMediaPreference(output.data, input)
+            )
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Personal preference not visible." },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
       if (options.readEpisodes)
         registerLocalPrivateEpisodePageTool(
           server,
@@ -852,6 +913,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       issuer: options.issuer,
       verifier: options.verifier,
       resourceName: "ArrPilot private catalogue",
+      enablePreferences: options.readPersonalPreference !== undefined,
       read: (request, authInfo) =>
         request.method === "POST"
           ? transport.fetch(request, { authInfo })

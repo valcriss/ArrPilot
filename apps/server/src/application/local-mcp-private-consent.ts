@@ -8,6 +8,7 @@ type Consent = Readonly<{
   id: string;
   accountId: string;
   clientId: string;
+  preferencesRead?: true;
   sources: readonly string[];
 }>;
 type Activation = Consent &
@@ -100,6 +101,9 @@ export function createLocalMcpPrivateConsent({
           id,
           accountId,
           clientId,
+          ...(input.preferencesRead === true
+            ? { preferencesRead: true as const }
+            : {}),
           stillSignedIn,
           expiresAt,
           sources,
@@ -133,6 +137,9 @@ export function createLocalMcpPrivateConsent({
         id,
         accountId: grant.accountId,
         clientId: grant.clientId,
+        ...(grant.preferencesRead === true
+          ? { preferencesRead: true as const }
+          : {}),
         sources,
       };
     } catch {

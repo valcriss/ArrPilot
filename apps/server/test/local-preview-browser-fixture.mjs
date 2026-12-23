@@ -6,7 +6,9 @@ import {
   localPreviewFixtureCode,
 } from "./local-preview-fixture.mjs";
 
-const consentFixture = process.argv[2] === "private-consent";
+const preferenceFixture = process.argv[2] === "private-preference-consent";
+const consentFixture =
+  process.argv[2] === "private-consent" || preferenceFixture;
 const mode =
   consentFixture || process.argv[2] === "source-setup"
     ? "source-setup"
@@ -25,6 +27,7 @@ try {
   ];
   const pending = consentFixture
     ? createLocalPrivateWebConsentRequests({
+        enablePreferences: preferenceFixture,
         readScope: async (accountId) =>
           accountId === fixture.adminId ? new Set(sources) : null,
       })
@@ -34,6 +37,7 @@ try {
     accountId: fixture.adminId,
     client: "browser-private-client",
     sources,
+    ...(preferenceFixture ? { preferencesRead: true } : {}),
   });
   process.exitCode = await runLocalPreviewServe(
     fixture.file,

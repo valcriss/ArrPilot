@@ -101,6 +101,36 @@ import {
 } from "./fixture-addition-preview.js";
 import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
 import { createLocalMcpPrivateConsent } from "./local-mcp-private-consent.js";
+import {
+  createPrivatePersonalMediaPreference,
+  privatePersonalMediaPreferenceInput,
+} from "./private-personal-media-preference.js";
+
+/** Only construct in the active-source runtime, not the disabled draft
+ * fixture. The fresh consent is checked both before and after the read. */
+export function createLocalMcpPersonalPreferenceReader(
+  options: Parameters<typeof createPrivatePersonalMediaPreference>[0],
+  oauth: FixtureReadOptions["oauth"],
+) {
+  const authorize = withPrivateConsent(oauth);
+  const preference = createPrivatePersonalMediaPreference(options);
+  return (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+    const query = privatePersonalMediaPreferenceInput.safeParse(input);
+    if (!query.success || !auth.scopes.includes("preferences:read"))
+      return Promise.resolve(null);
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        const result = await preference.read(actor, query.data, permission);
+        return result.state === "visible"
+          ? { ...result, canEdit: false }
+          : null;
+      },
+    );
+  };
+}
 
 type Store = Pick<
   Extract<
