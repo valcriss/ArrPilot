@@ -499,6 +499,8 @@ node --input-type=module -e '
       bootstrapTokensCleared: 0,
       scheduledRulesSuspended: 0,
       schedulerRunsQuarantined: 0,
+      healthIncidentsQuarantined: 0,
+      healthTrackersCleared: 0,
       commandsQuarantined: 0,
       commandWritesHeld: 1,
     },

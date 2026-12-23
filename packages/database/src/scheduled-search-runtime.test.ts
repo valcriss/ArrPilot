@@ -680,8 +680,12 @@ test("provenance migration preserves interactive receipts/events, monotonic even
   const db = new DatabaseSync(":memory:", { allowExtension: false });
   try {
     db.exec("PRAGMA foreign_keys=ON");
-    migrate(db, migrations.slice(0, -1));
-    expect(migrations.at(-1)).toBe("20261223122000_arr_scheduler_provenance");
+    const schedulerMigration = "20261223122000_arr_scheduler_provenance";
+    expect(migrations).toContain(schedulerMigration);
+    migrate(
+      db,
+      migrations.filter((name) => name < schedulerMigration),
+    );
     db.prepare(
       "INSERT INTO user_accounts VALUES ('owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
     ).run();
@@ -706,7 +710,7 @@ test("provenance migration preserves interactive receipts/events, monotonic even
     db.prepare(
       "UPDATE sqlite_sequence SET seq=100 WHERE name='arr_command_events'",
     ).run();
-    migrate(db, migrations.slice(-1));
+    migrate(db, [schedulerMigration]);
     expect(
       db.prepare("SELECT * FROM arr_command_intents WHERE id=?").get(id),
     ).toEqual({ ...prior, scheduler_run_id: null });

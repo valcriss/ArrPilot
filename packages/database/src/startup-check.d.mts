@@ -407,6 +407,21 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         input: import("./scheduled-search-runtime-types.js").SchedulerMaintenanceInput,
         digest: Uint8Array,
       ) => Promise<string | null>;
+      readonly listHealthCollectorSources: () => Promise<readonly string[]>;
+      readonly readHealthCollectorBinding: (
+        source: string,
+      ) => Promise<
+        import("./arr-health-types.js").HealthCollectorBinding | null
+      >;
+      readonly recordHealthObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        sample: import("./observed-health.js").HealthSample,
+      ) => Promise<import("./arr-health-types.js").HealthRecordResult>;
+      readonly readHealthHistory: (
+        actor: string,
+        source: string,
+        days: 1 | 7,
+      ) => Promise<import("./arr-health-types.js").HealthHistory | null>;
       readonly readSchedulerInventory: (
         actor: string,
         source: string,

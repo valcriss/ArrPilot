@@ -383,6 +383,29 @@ export function assertDatabaseSchema(databasePath) {
         .get()?.n === 2,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    requireSchema(
+      table.get("arr_health_observations") &&
+        table.get("arr_health_trackers") &&
+        table.get("arr_health_incidents"),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT instance_id,activation_id,observed_at_ms,slot,state,latency_ms FROM arr_health_observations LIMIT 0",
+    );
+    db.prepare(
+      "SELECT instance_id,activation_id,last_observation_ms,consecutive_failures,suspected_since_ms,incident_since_ms FROM arr_health_trackers LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,instance_id,activation_id,suspected_at_ms,opened_at_ms,closed_at_ms,reason,resolution FROM arr_health_incidents LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_health_incident_open_idx' AND type='index' AND sql LIKE '%WHERE %closed_at_ms% IS NULL%'",
+        )
+        .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     const schedulerForeignKey = db
       .prepare(
         `SELECT 1 FROM pragma_foreign_key_list('arr_command_intents') WHERE "from"='scheduler_run_id' AND "table"='arr_scheduled_search_runs' AND "to"='id' AND on_delete='RESTRICT' AND on_update='RESTRICT'`,

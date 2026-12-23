@@ -2063,7 +2063,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           (t) => t.name === "read_local_arr_personal_preference",
         ),
       );
-      for (const name of ["get_scheduler_status", "get_maintenance_windows"]) {
+      for (const name of [
+        "get_scheduler_status",
+        "get_maintenance_windows",
+        "get_instance_health",
+      ]) {
         const tool = activeTools.tools.find((t) => t.name === name);
         assert.equal(tool?.annotations?.readOnlyHint, true);
       }
@@ -2480,6 +2484,22 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.notEqual(cancelled.isError, true);
         assert.ok(cancelled.structuredContent.windows[0].cancelledAtMs);
         assert.equal(sources[kind].hits.length, before);
+        const webHealth = await active({
+          action: "health-history",
+          draftId: id,
+          days: 1,
+        });
+        assert.equal(webHealth.state, "health-history");
+        assert.equal(webHealth.result.statistics.availableRatio, null);
+        assert.equal(webHealth.result.statistics.coverageRatio, 0);
+        const health = await activeClient.callTool({
+          name: "get_instance_health",
+          arguments: { source: id, days: 1 },
+        });
+        assert.notEqual(health.isError, true);
+        assert.equal(health.structuredContent.statistics.coverageRatio, 0);
+        assert.equal(health.structuredContent.latest, null);
+        assert.equal(sources[kind].hits.length, before);
         const webJournal = await active({ action: "journal", draftId: id });
         assert.equal(webJournal.state, "journal");
         assert.equal(webJournal.next, null);
@@ -2613,7 +2633,11 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             (result) => assert.equal(result.isError, true),
             (error) => assert.equal(error.name, "UnauthorizedError"),
           );
-        for (const name of ["get_scheduler_status", "get_maintenance_windows"])
+        for (const name of [
+          "get_scheduler_status",
+          "get_maintenance_windows",
+          "get_instance_health",
+        ])
           await activeClient.callTool({ name, arguments: { source: id } }).then(
             (result) => assert.equal(result.isError, true),
             (error) => assert.equal(error.name, "UnauthorizedError"),

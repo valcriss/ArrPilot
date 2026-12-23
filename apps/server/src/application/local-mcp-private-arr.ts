@@ -1,4 +1,8 @@
 import {
+  createPrivateHealthHistory,
+  privateHealthHistoryInput,
+} from "./private-health-history.js";
+import {
   createPrivateSchedulerInventory,
   privateSchedulerInventoryInput,
 } from "./private-scheduler-inventory.js";
@@ -322,6 +326,7 @@ export function createLocalMcpApprovedCataloguePage(
     oauth: FixtureReadOptions["oauth"];
     enableEpisodePages?: boolean;
     enableBoundedRadarrCatalogue?: boolean;
+    healthHistory?: ReturnType<typeof createPrivateHealthHistory>;
     schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>;
     commandJournal?: ReturnType<typeof createPrivateCommandJournal>;
     commandObservation?: ReturnType<typeof createPrivateCommandObservation>;
@@ -890,6 +895,29 @@ export function createLocalMcpApprovedCataloguePage(
     );
   }
 
+  async function readHealthHistory(
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const query = privateHealthHistoryInput.safeParse(input),
+      history = options.healthHistory;
+    if (!query.success || !history) return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        try {
+          return await history(actor, query.data, permission);
+        } finally {
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
   async function readSchedulerInventory(
     auth: AuthInfo,
     input: unknown,
@@ -1232,6 +1260,7 @@ export function createLocalMcpApprovedCataloguePage(
     readQualityProfiles,
     readCommandJournal,
     readSchedulerInventory,
+    readHealthHistory,
     readCommandStatus,
     reconcileCommandReceipt,
     readMediaEvidence,
@@ -1253,6 +1282,7 @@ export function createLocalMcpAdminConsentCatalogue(
   targetedStore?: TargetedStore,
   commandConnect?: TargetedBundle["commandConnect"],
   schedulerInventory?: ReturnType<typeof createPrivateSchedulerInventory>,
+  healthHistory?: ReturnType<typeof createPrivateHealthHistory>,
 ) {
   const sources = new Set(draftIds);
   if (
@@ -1327,6 +1357,7 @@ export function createLocalMcpAdminConsentCatalogue(
     enableBoundedRadarrCatalogue,
     ...(commandJournal ? { commandJournal } : {}),
     ...(schedulerInventory ? { schedulerInventory } : {}),
+    ...(healthHistory ? { healthHistory } : {}),
     ...(commandObservation ? { commandObservation } : {}),
     ...(targetedStore
       ? {

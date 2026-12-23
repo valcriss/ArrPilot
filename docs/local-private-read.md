@@ -1148,3 +1148,29 @@ sont bornés à 100 lignes par inventaire, avec indication explicite de
 troncature. Aucun profil exact, identifiant de liaison, jeton, secret,
 empreinte ou propriétaire d'une autre règle n'est renvoyé. Les dates
 sont des millisecondes UTC. La révocation retire immédiatement cette vue.
+
+### Supervision observée des sources actives
+
+`ARRPILOT_HEALTH_MONITOR=1` installe, uniquement dans la recette locale
+avec sources actives et approbation épinglée, une boucle de collecte
+indépendante des recherches planifiées. Les vérifications sont en lecture
+seule (statut/version, santé Arr et stockage), sérialisées par source et
+bornées par quatre observations simultanées ; aucun appel n'est effectué
+pour une source non approuvée ou sans administrateur actif autorisé.
+La maintenance suspend les recherches mais pas la collecte. Le cycle
+attend 60 secondes après le précédent et ne rejoue pas les créneaux manqués.
+Le moniteur s'arrête avant la libération de la base.
+
+L'historique persiste au plus une mesure par minute et par activation.
+Les périodes sans observation restent inconnues, la maintenance est
+distincte, le taux de disponibilité ne porte que sur la durée réellement
+observée hors maintenance. Le taux d’erreur compte les contrôles de statut en échec, pas toutes les requêtes HTTP ; les latences mesurent le contrôle de statut complet. Le journal ouvre un incident après trois
+échecs consécutifs (authentification/incompatibilité immédiatement) et
+ne le ferme qu'après rétablissement observé ou interruption explicite de
+l'identité d'activation. La mesure détaillée actuelle couvre 24 h ou
+7 jours ; les agrégats longue durée restent à implémenter.
+
+La vue Web « Supervision observée » et `get_instance_health` consultent
+les mêmes observations persistées, sans interroger Arr au moment de la
+lecture. Les droits courants sont revérifiés ; aucune donnée brute du
+fournisseur, clé ou URL ne quitte le canal de collecte.
