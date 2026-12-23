@@ -4622,3 +4622,199 @@ test("approved native profile detail is scoped to the source, safe and denied af
     ).not.toHaveProperty("profiles");
   }
 });
+
+test("native assigned quality review reads only exact source/profile/file and refuses changed observations", async () => {
+  for (const kind of ["radarr", "sonarr"] as const) {
+    const f = fixture(kind);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    Object.assign(f.selectedMedia.value, {
+      qualityProfileId: 7,
+      monitored: false,
+      movieFileId: 71,
+    });
+    f.episodeOverride.value = [
+      {
+        id: 91,
+        seriesId: 8,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        monitored: true,
+        hasFile: true,
+        episodeFileId: 71,
+      },
+    ];
+    const leaf = (id: number, allowed: boolean) => ({
+      id: 0,
+      quality: { id, name: "Quality " + id },
+      allowed,
+      items: [],
+    });
+    const profile = {
+      id: 7,
+      name: "Fixture",
+      cutoff: 5,
+      upgradeAllowed: true,
+      items: [leaf(4, true), leaf(5, true)],
+      minFormatScore: 0,
+      cutoffFormatScore: 20,
+      minUpgradeFormatScore: 1,
+    };
+    f.profiles.rows = [profile];
+    f.currentFile.value = {
+      id: 71,
+      ...(kind === "radarr"
+        ? { movieId: 8 }
+        : { seriesId: 8, seasonNumber: 1 }),
+      quality: { quality: { id: 4, name: "720p", resolution: 720 } },
+      customFormatScore: 10,
+      path: "/secret/file.mkv",
+    };
+    const target =
+      kind === "radarr"
+        ? { kind: "film", movieId: 8, tmdbId: 401 }
+        : {
+            kind: "episode",
+            seriesId: 8,
+            episodeId: 91,
+            seasonNumber: 1,
+            episodeNumber: 1,
+          };
+    const q = { source: draftId, target };
+    const result = await inspect.inspectQualityProfiles(
+      "admin",
+      q,
+      f.permission,
+    );
+    expect(result).toMatchObject({
+      state: "observed",
+      kind,
+      compliance: "declared-file-axes",
+      assessment: {
+        target,
+        source: draftId,
+        profileId: 7,
+        monitored: false,
+        file: { state: "observed", file: { fileId: 71 } },
+        axes: {
+          qualityAllowed: "allowed",
+          configuredQualityCutoff: "below",
+          effectiveQualityCutoff: "below",
+          minimumFormatScore: "met",
+          configuredFormatTarget: "below",
+          effectiveFormatTarget: "below",
+        },
+        diskEvidence: "not-checked",
+        actionability: "not-established",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("/secret/");
+    const mediaReads =
+      kind === "radarr"
+        ? ["/private/api/v3/movie/8"]
+        : ["/private/api/v3/series/8", "/private/api/v3/episode?seriesId=8"];
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      ...mediaReads,
+      "/private/api/v3/qualityprofile",
+      kind === "radarr"
+        ? "/private/api/v3/moviefile/71"
+        : "/private/api/v3/episodefile/71",
+      "/private/api/v3/qualityprofile",
+      ...mediaReads,
+    ]);
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectQualityProfiles(
+        "admin",
+        { ...q, profileId: 7 },
+        f.permission,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(f.paths).toHaveLength(0);
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("file/"))
+        f.profiles.rows = [{ ...profile, cutoff: 4 }];
+    };
+    expect(
+      await inspect.inspectQualityProfiles("admin", q, f.permission),
+    ).not.toHaveProperty("assessment");
+    f.profiles.rows = [profile];
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("file/"))
+        Object.assign(f.selectedMedia.value, { qualityProfileId: 8 });
+    };
+    expect(
+      await inspect.inspectQualityProfiles("admin", q, f.permission),
+    ).not.toHaveProperty("assessment");
+    Object.assign(f.selectedMedia.value, { qualityProfileId: 7 });
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("file/")) f.mutate();
+    };
+    expect(
+      await inspect.inspectQualityProfiles("admin", q, f.permission),
+    ).not.toHaveProperty("assessment");
+  }
+});
+
+test("native quality review does not read a missing or shared file", async () => {
+  const f = fixture("sonarr");
+  const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+  Object.assign(f.selectedMedia.value, {
+    qualityProfileId: 7,
+    monitored: true,
+  });
+  f.profiles.rows = [
+    {
+      id: 7,
+      name: "Example",
+      cutoff: 5,
+      upgradeAllowed: true,
+      items: [
+        { id: 0, quality: { id: 5, name: "HD" }, allowed: true, items: [] },
+      ],
+    },
+  ];
+  const ep = {
+    id: 91,
+    seriesId: 8,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    monitored: true,
+    hasFile: false,
+    episodeFileId: 0,
+  };
+  f.episodeOverride.value = [ep];
+  const q = {
+    source: draftId,
+    target: {
+      kind: "episode",
+      seriesId: 8,
+      episodeId: 91,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    },
+  };
+  expect(
+    await inspect.inspectQualityProfiles("admin", q, f.permission),
+  ).toMatchObject({
+    assessment: {
+      file: { state: "none" },
+      axes: { qualityAllowed: "unknown" },
+    },
+  });
+  f.episodeOverride.value = [
+    { ...ep, hasFile: true, episodeFileId: 71 },
+    { ...ep, id: 92, episodeNumber: 2, hasFile: true, episodeFileId: 71 },
+  ];
+  expect(
+    await inspect.inspectQualityProfiles("admin", q, f.permission),
+  ).toMatchObject({
+    assessment: {
+      file: { state: "shared" },
+      axes: { qualityAllowed: "unknown" },
+    },
+  });
+  expect(
+    f.paths.some((p) => p.includes("file/") || p.includes("/release")),
+  ).toBe(false);
+});

@@ -715,3 +715,23 @@ MCP : `read_local_arr_quality_profiles` avec `source` et, facultativement,
 la même source, sans substitution. Si le profil n'est pas observé ou ses
 groupes sont ambigus, l'état correspondant est renvoyé. Un profil de l'autre
 source ne peut pas être emprunté. L'accès révoqué empêche la lecture.
+
+Pour comparer le fichier déclaré à son profil assigné, choisir **Analyser
+la qualité** sur un média de la liste native. Le serveur lit l'identité et
+le profil réellement assigné, la surveillance (série **et** épisode pour
+Sonarr), le pointeur du fichier, puis vérifie à nouveau l'assignation et
+le profil. Les axes restent distincts : qualité autorisée, cible native
+configurée et effective, score minimal et score cible configuré/effectif.
+L'ordre de qualité est celui des groupes natifs, pas celui de la résolution.
+Si les améliorations sont désactivées, la cible effective est la première
+qualité autorisée et le score minimal, sans modifier la cible configurée.
+Un fichier absent, partagé, ambigu, non vérifiable ou une qualité/score
+inconnu ne devient pas une conformité affirmée. Aucun accès disque, aucune
+recherche ni promesse de téléchargement.
+
+MCP : utiliser `read_local_arr_quality_profiles` avec `source` et
+`target` (film `{kind:"film",movieId}`, épisode
+`{kind:"episode",seriesId,seasonNumber,episodeNumber,episodeId}`), **sans**
+`profileId`. Le résultat contient `assessment` avec les preuves et les
+axes déclaratifs du fichier ; une sélection de profil libre ne permet pas
+de produire cette analyse.

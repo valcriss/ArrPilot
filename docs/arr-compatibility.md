@@ -663,3 +663,19 @@ is introduced; the wanted view can open the same-source declared profile.
 
 Pinned primary source: [Sonarr QualityProfileResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Profiles/Quality/QualityProfileResource.cs)
 and [Radarr QualityProfileResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Profiles/Quality/QualityProfileResource.cs).
+
+For a media-specific declared-file review, the same private tool accepts an
+exact target instead of a profile ID. It resolves the assigned profile and
+the monitored state from the native movie/series and exact episode, reads a
+uniquely declared file only, and rechecks assignment, file pointer and profile.
+It reports independent axes for allowed quality, configured/effective quality
+cutoff, minimum and configured/effective format target, with unknown states.
+No resolution-based rank, physical file inspection, release search or download
+eligibility is inferred. With upgrades off, the effective floor is the first
+allowed profile item and the minimum format score; configured targets are still
+reported separately.
+
+Pinned sources: [Sonarr QualityModelComparer](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Qualities/QualityModelComparer.cs)
+and [UpgradeDiskSpecification](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/DecisionEngine/Specifications/UpgradeDiskSpecification.cs),
+[Radarr QualityModelComparer](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/Qualities/QualityModelComparer.cs)
+and [UpgradeDiskSpecification](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/NzbDrone.Core/DecisionEngine/Specifications/UpgradeDiskSpecification.cs).

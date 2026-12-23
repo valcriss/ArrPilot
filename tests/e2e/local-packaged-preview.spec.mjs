@@ -4290,7 +4290,12 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       "**/instance-drafts/private-quality-profiles",
       async (route) => {
         const input = route.request().postDataJSON();
-        if (input.profileId === undefined)
+        if (input.target)
+          expect(input).toEqual({
+            source: wantedSource,
+            target: { kind: "film", movieId: 5 },
+          });
+        else if (input.profileId === undefined)
           expect(input).toEqual({ source: wantedSource });
         else expect(input).toEqual({ source: wantedSource, profileId: 9 });
         const p = {
@@ -4306,9 +4311,50 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
             observedAt: "2026-12-23T00:00:00Z",
             profiles: [p],
             provenance: "source-native-profile-order",
-            compliance: "not-evaluated",
+            compliance: input.target ? "declared-file-axes" : "not-evaluated",
+            ...(input.target
+              ? {
+                  assessment: {
+                    source: wantedSource,
+                    target: { kind: "film", movieId: 5, tmdbId: 401 },
+                    profileId: 9,
+                    monitored: wantedReads === 1,
+                    file:
+                      wantedReads === 1
+                        ? { state: "none" }
+                        : {
+                            state: "observed",
+                            file: {
+                              fileId: 71,
+                              qualityName: "HD 1080p",
+                              customFormatScore: 12,
+                            },
+                          },
+                    axes:
+                      wantedReads === 1
+                        ? {
+                            qualityAllowed: "unknown",
+                            configuredQualityCutoff: "unknown",
+                            effectiveQualityCutoff: "unknown",
+                            minimumFormatScore: "unknown",
+                            configuredFormatTarget: "unknown",
+                            effectiveFormatTarget: "unknown",
+                          }
+                        : {
+                            qualityAllowed: "allowed",
+                            configuredQualityCutoff: "met",
+                            effectiveQualityCutoff: "met",
+                            minimumFormatScore: "met",
+                            configuredFormatTarget: "below",
+                            effectiveFormatTarget: "below",
+                          },
+                    diskEvidence: "not-checked",
+                    actionability: "not-established",
+                  },
+                }
+              : {}),
             selected:
-              input.profileId === undefined
+              input.profileId === undefined && !input.target
                 ? { state: "not-requested" }
                 : {
                     state: "observed",
@@ -4364,6 +4410,20 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
     await expect(
       profilePanel.getByRole("list", { name: "Formats personnalisés" }),
     ).toContainText("Format fictif : 12");
+    await wantedPanel
+      .getByRole("button", { name: "Analyser la qualité" })
+      .click();
+    await expect(
+      profilePanel.getByText("Analyse du fichier déclaré", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      profilePanel.getByText("Aucun fichier déclaré", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      profilePanel.getByText("Cible qualité effective : Indéterminé", {
+        exact: true,
+      }),
+    ).toBeVisible();
     await profilePanel
       .getByRole("button", { name: "Lire les profils" })
       .click();
@@ -4383,7 +4443,7 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
     await profilePanel
       .getByText("Profils de qualité natifs", { exact: true })
       .click();
-    await page.unroute("**/instance-drafts/private-quality-profiles");
+
     await wantedPanel
       .getByRole("combobox", { name: "Liste native" })
       .selectOption("cutoff");
@@ -4400,6 +4460,25 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
     await expect(
       wantedPanel.getByText("Fichier déclaré absent", { exact: false }),
     ).toHaveCount(0);
+    await wantedPanel
+      .getByRole("button", { name: "Analyser la qualité" })
+      .click();
+    await expect(
+      profilePanel.getByText("Film n°5 · Non surveillé", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      profilePanel.getByText(
+        "Fichier déclaré n°71 · Qualité : HD 1080p · Score : 12",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      profilePanel.getByText("Score cible configuré : Sous la cible", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.unroute("**/instance-drafts/private-quality-profiles");
+
     await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
     await expect(
       wantedPanel.getByText("Liste indisponible.", { exact: true }),

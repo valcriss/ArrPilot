@@ -1516,6 +1516,22 @@ async function privateDockerMcp() {
         arguments: { source: other, profileId: 1 },
       });
       assert.equal(crossedProfile.isError, true);
+      const crossedQuality = await rpc(token, "tools/call", {
+        name: "read_local_arr_quality_profiles",
+        arguments: {
+          source: other,
+          target:
+            kind === "sonarr"
+              ? { kind: "film", movieId: 21 }
+              : {
+                  kind: "episode",
+                  seriesId: 8,
+                  seasonNumber: 1,
+                  episodeNumber: 1,
+                },
+        },
+      });
+      assert.equal(crossedQuality.isError, true);
       const crossedWanted = await rpc(token, "tools/call", {
         name: "read_local_arr_wanted_page",
         arguments: { source: other, mode: "missing", page: 1, monitored: true },

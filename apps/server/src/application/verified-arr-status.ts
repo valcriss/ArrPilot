@@ -1,6 +1,8 @@
 import {
   privateQualityProfileInput,
   projectPrivateQualityProfiles,
+  projectPrivateQualityAssignment,
+  attachPrivateQualityAssessment,
   type PrivateQualityProfileInput,
 } from "./private-arr-quality-profile.js";
 import {
@@ -606,6 +608,102 @@ export function createVerifiedPrivateQualityProfileReader(options: Options) {
     return result.state === "observed"
       ? result
       : ({ state: "unavailable" } as const);
+  };
+}
+
+/** One exact assigned profile/file observation. No release GET, search or write.
+ * Read the native assignment and pointer before and after the file/profile;
+ * compare profile detail again to avoid reporting a mixed configuration. */
+export function createVerifiedPrivateQualityAssessmentReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    request: PrivateQualityProfileInput,
+  ) => {
+    const query = privateQualityProfileInput.safeParse(request);
+    const unavailable = { state: "unavailable" } as const;
+    if (
+      !permit ||
+      !query.success ||
+      query.data.source !== input.instanceId ||
+      !query.data.target
+    )
+      return unavailable;
+    const target = query.data.target;
+    if ((input.kind === "Radarr") !== (target.kind === "film"))
+      return unavailable;
+    const mediaPath: ArrReadPath =
+      target.kind === "film"
+        ? `/api/v3/movie/${target.movieId}`
+        : `/api/v3/series/${target.seriesId}`;
+    const bounded = (path: ArrReadPath) =>
+      createVerifiedRead(
+        options,
+        path,
+        (_kind, body) => ({
+          state: "observed-native" as const,
+          raw: JSON.parse(Buffer.from(body).toString("utf8")) as unknown,
+        }),
+        maxVerifiedArrReadBytes,
+      )(input, permit);
+    const assignment = async () => {
+      const media = await bounded(mediaPath);
+      if (media.state !== "observed-native") return null;
+      if (target.kind === "film")
+        return projectPrivateQualityAssignment(input.kind, target, media.raw);
+      const episodes = await bounded(
+        `/api/v3/episode?seriesId=${target.seriesId}`,
+      );
+      return episodes.state === "observed-native"
+        ? projectPrivateQualityAssignment(
+            input.kind,
+            target,
+            media.raw,
+            episodes.raw,
+          )
+        : null;
+    };
+    const before = await assignment();
+    if (!before) return unavailable;
+    const readProfile = () =>
+      createVerifiedPrivateQualityProfileReader(options)(input, permit, {
+        source: query.data.source,
+        profileId: before.profileId,
+      });
+    const first = await readProfile();
+    if (first.state !== "observed") return unavailable;
+    const pointer = before.pointer;
+    let file: Parameters<typeof attachPrivateQualityAssessment>[3];
+    if (pointer.state === "present") {
+      const path: ArrReadPath =
+        target.kind === "film"
+          ? `/api/v3/moviefile/${pointer.fileId}`
+          : `/api/v3/episodefile/${pointer.fileId}`;
+      const raw = await bounded(path);
+      const projected =
+        raw.state === "observed-native"
+          ? projectCurrentFile(before.target, pointer.fileId, raw.raw)
+          : null;
+      file = projected
+        ? { state: "observed", file: projected }
+        : {
+            state:
+              raw.state === "observed-native" ? "ambiguous" : "unavailable",
+          };
+    } else {
+      file = { state: pointer.state };
+    }
+    const last = await readProfile();
+    const after = await assignment();
+    if (
+      last.state !== "observed" ||
+      !after ||
+      JSON.stringify(first.selected) !== JSON.stringify(last.selected) ||
+      JSON.stringify(before) !== JSON.stringify(after) ||
+      !(await permit.canContinue())
+    )
+      return unavailable;
+    return attachPrivateQualityAssessment(query.data.source, last, after, file);
   };
 }
 

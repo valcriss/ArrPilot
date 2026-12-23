@@ -622,7 +622,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_quality_profiles",
           {
             description:
-              "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. No local quality ranking, compliance decision, search or profile modification.",
+              "Read native Sonarr/Radarr quality profile descriptions for one approved source. Without profileId lists bounded profile summaries; with an exact ID includes native quality/group order, allowed flags, cutoff identity and custom-format score targets where validated. With target instead of profileId, read the exact native assigned profile, monitoring and declared file, report separate quality and score axes including configured/effective cutoffs. No physical file check, search, download eligibility or profile modification.",
             inputSchema: privateQualityProfileInput,
             outputSchema: privateQualityProfileOutput,
             annotations: {
