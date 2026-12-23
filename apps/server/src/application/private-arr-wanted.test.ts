@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   attachPrivateWantedTriage,
+  attachPrivateWantedSelection,
   attachPrivateWantedSourceSummary,
   otherWantedSourceBuckets,
   privateWantedInput,
@@ -512,4 +513,85 @@ test("four separately observed source totals distinguish cutoff and monitoring a
     projectPrivateWanted("Radarr", others[2]!, page([]), now),
   ]);
   expect(complete).toMatchObject({ sourceSummary: { state: "observed" } });
+});
+
+test("selection preview rechecks exactly selected identities against a fresh triaged page, never substitutes", () => {
+  const selected = { kind: "film" as const, movieId: 1, tmdbId: 401 };
+  const moved = { kind: "film" as const, movieId: 2, tmdbId: 402 };
+  const query = {
+    ...missing,
+    triage: true as const,
+    selection: [selected, moved],
+  };
+  const wanted = projectPrivateWanted(
+    "Radarr",
+    query,
+    page([
+      { ...movie, tmdbId: 401 },
+      { ...movie, id: 2, tmdbId: 999 },
+    ]),
+    now,
+  );
+  const raw = page([{ id: 88, movieId: 1, status: "queued" }]);
+  const triaged = attachPrivateWantedTriage(
+    wanted,
+    raw,
+    projectPrivateQueue("Radarr", 1, raw, now),
+  );
+  const result = attachPrivateWantedSelection(triaged, query.selection);
+  expect(result).toMatchObject({
+    state: "observed",
+    selectionPreview: {
+      scope: "explicit-selection-on-current-wanted-page",
+      execution: "not-authorized",
+      items: [
+        {
+          state: "reviewed",
+          target: selected,
+          eligibility: "eligible-metadata",
+          queueRelation: "reported-exact",
+          declaredFile: "absent",
+        },
+        { state: "not-visible-on-page", target: moved },
+      ],
+    },
+  });
+  expect(matchesPrivateWantedPage(result, query)).toBe(true);
+  expect(
+    matchesPrivateWantedPage(result, {
+      ...query,
+      selection: [moved, selected],
+    }),
+  ).toBe(false);
+  expect(matchesPrivateWantedPage(result, { ...missing, triage: true })).toBe(
+    false,
+  );
+  if (result.state !== "observed" || !result.selectionPreview)
+    throw Error("selection");
+  const forged = {
+    ...result,
+    selectionPreview: {
+      ...result.selectionPreview,
+      items: [
+        {
+          ...result.selectionPreview.items[0],
+          queueRelation: "not-observed-first-page",
+        },
+        result.selectionPreview.items[1],
+      ],
+    },
+  };
+  expect(privateWantedOutput.safeParse(forged).success).toBe(false);
+  expect(attachPrivateWantedSelection(wanted, query.selection)).toEqual({
+    state: "unavailable",
+  });
+  expect(
+    privateWantedInput.safeParse({ ...missing, selection: [selected] }).success,
+  ).toBe(false);
+  expect(
+    privateWantedInput.safeParse({
+      ...query,
+      selection: [selected, { ...selected, tmdbId: 999 }],
+    }).success,
+  ).toBe(false);
 });

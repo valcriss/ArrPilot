@@ -1235,6 +1235,55 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             kind +
             ": native wanted and first queue page, no absence or search claimed.\n",
         );
+        const target = source.target;
+        const moved =
+          kind === "sonarr"
+            ? { ...target, episodeId: target.episodeId + 9999 }
+            : { ...target, movieId: target.movieId + 9999 };
+        const selectionInput = { ...triageInput, selection: [target, moved] };
+        const beforeSelection = source.hits.length,
+          beforeSelectionSearch = feed.stats().searches;
+        const selectionResponse = await fetch(draftPath + "/private-wanted", {
+          cookie,
+          csrf: list.csrf,
+          json: selectionInput,
+        });
+        assert.equal(selectionResponse.status, 200);
+        const selection = await selectionResponse.json();
+        assert.equal(selection.selectionPreview.execution, "not-authorized");
+        assert.deepEqual(
+          selection.selectionPreview.items.map((r) => r.state),
+          ["reviewed", "not-visible-on-page"],
+        );
+        assert.deepEqual(
+          selection.selectionPreview.items.map((r) => r.target),
+          [target, moved],
+        );
+        const mcpSelection = await client.callTool({
+          name: "read_local_arr_wanted_page",
+          arguments: selectionInput,
+        });
+        assert.notEqual(mcpSelection.isError, true);
+        assert.deepEqual(
+          mcpSelection.structuredContent.selectionPreview.items.map(
+            (r) => r.state,
+          ),
+          ["reviewed", "not-visible-on-page"],
+        );
+        assert.equal(feed.stats().searches, beforeSelectionSearch);
+        assert.deepEqual(source.hits.slice(beforeSelection), [
+          "/api/v3/system/status",
+          wantedPath,
+          "/api/v3/queue?page=1&pageSize=25",
+          "/api/v3/system/status",
+          wantedPath,
+          "/api/v3/queue?page=1&pageSize=25",
+        ]);
+        process.stdout.write(
+          "Verified explicitly chosen wanted identities on " +
+            kind +
+            " through Web/MCP, missing identity not substituted, no execution or search.\n",
+        );
         const totalsInput = {
           source: source.saved.id,
           page: 1,
@@ -2294,7 +2343,46 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           ...webJournal,
           state: "listed",
         });
+        const webSummary = await active({
+          action: "journal",
+          draftId: id,
+          operation: "targeted-search",
+          summaryDays: 30,
+        });
+        assert.equal(webSummary.state, "journal");
+        assert.equal(webSummary.summary.total, 1);
+        assert.equal(webSummary.summary.dispatchAdmitted, 1);
+        assert.equal(webSummary.summary.states.accepted, 1);
+        assert.equal(
+          webSummary.summary.sourceBindings["current-activation"],
+          1,
+        );
+        assert.equal(webSummary.summary.transfer, "not-checked");
+        assert.equal(webSummary.summary.file, "not-checked");
+        const mcpSummary = await activeClient.callTool({
+          name: "read_local_arr_command_journal",
+          arguments: {
+            source: id,
+            operation: "targeted-search",
+            summaryDays: 30,
+          },
+        });
+        assert.notEqual(mcpSummary.isError, true);
+        assert.equal(mcpSummary.structuredContent.summary.total, 1);
+        assert.equal(mcpSummary.structuredContent.summary.states.accepted, 1);
+        const empty = await activeClient.callTool({
+          name: "read_local_arr_command_journal",
+          arguments: { source: id, operation: "release-grab", summaryDays: 30 },
+        });
+        assert.notEqual(empty.isError, true);
+        assert.equal(empty.structuredContent.summary.total, 0);
+        assert.equal(empty.structuredContent.receipts.length, 0);
         assert.equal(sources[kind].hits.length, before);
+        process.stdout.write(
+          "Journal cohort counts verified on persisted synthetic command receipts for " +
+            kind +
+            " through Web and MCP, no native contact or transfer outcome claimed.\n",
+        );
         const webStatus = await active({
           action: "command-status",
           draftId: id,

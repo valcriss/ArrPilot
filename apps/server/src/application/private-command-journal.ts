@@ -42,9 +42,16 @@ export const commandJournalCursor = z.strictObject({
   createdAtMs: z.number().int().min(1).max(8_640_000_000_000_000),
   operationId,
 });
+export const commandJournalOperation = z.enum([
+  "release-grab",
+  "targeted-search",
+]);
+export const commandJournalSummaryDays = z.literal([7, 30, 90, 365, 730]);
 export const privateCommandJournalInput = z.strictObject({
   source,
   after: commandJournalCursor.optional(),
+  operation: commandJournalOperation.optional(),
+  summaryDays: commandJournalSummaryDays.optional(),
 });
 export const privateCommandReceipt = z.strictObject({
   operationId,
@@ -89,10 +96,90 @@ export const privateCommandReceipt = z.strictObject({
     .min(1)
     .max(3),
 });
+const binding = z.enum(["unknown", "changed", "current-activation"]);
+const count = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
+const counts = z.strictObject({
+  total: count,
+  dispatchAdmitted: count,
+  states: z.record(state, count),
+  sourceBindings: z.record(binding, count),
+});
+type Counts = z.infer<typeof counts>;
+const validCounts = (c: Counts) =>
+  c.dispatchAdmitted <=
+    c.total - c.states.reserved - c.states["cancelled-before-dispatch"] &&
+  c.dispatchAdmitted >= c.states.accepted + c.states.rejected &&
+  Object.values(c.states).reduce((a, b) => a + b, 0) === c.total &&
+  Object.values(c.sourceBindings).reduce((a, b) => a + b, 0) === c.total;
+const period = z.string().regex(/^\d{4}-\d{2}(?:-\d{2})?$/u);
+export const privateCommandJournalSummary = counts
+  .extend({
+    scope: z.literal("owned-source-intents-created-in-window"),
+    operation: z.enum(["all", "release-grab", "targeted-search"]),
+    days: commandJournalSummaryDays,
+    from: timestamp,
+    through: timestamp,
+    grouping: z.enum(["day", "month"]),
+    buckets: z.array(counts.extend({ period })).max(91),
+    transfer: z.literal("not-checked"),
+    file: z.literal("not-checked"),
+  })
+  .refine((value) => {
+    const from = Date.parse(value.from),
+      through = Date.parse(value.through);
+    if (
+      !validCounts(value) ||
+      from < 1 ||
+      through - from !== Math.min(value.days * 86_400_000, through - 1) ||
+      value.grouping !== (value.days <= 90 ? "day" : "month") ||
+      value.buckets.length > (value.grouping === "day" ? 91 : 25)
+    )
+      return false;
+    const pattern = value.grouping === "day" ? 10 : 7;
+    const lower = value.from.slice(0, pattern),
+      upper = value.through.slice(0, pattern);
+    let prev = "";
+    for (const b of value.buckets) {
+      if (
+        !validCounts(b) ||
+        b.total === 0 ||
+        b.period.length !== pattern ||
+        b.period < lower ||
+        b.period > upper ||
+        b.period <= prev
+      )
+        return false;
+      const parsed = Date.parse(
+        b.period + (pattern === 7 ? "-01" : "") + "T00:00:00.000Z",
+      );
+      if (
+        !Number.isFinite(parsed) ||
+        new Date(parsed).toISOString().slice(0, pattern) !== b.period
+      )
+        return false;
+      prev = b.period;
+    }
+    return (
+      value.buckets.reduce((a, b) => a + b.total, 0) === value.total &&
+      value.buckets.reduce((a, b) => a + b.dispatchAdmitted, 0) ===
+        value.dispatchAdmitted &&
+      state.options.every(
+        (s) =>
+          value.buckets.reduce((a, b) => a + b.states[s], 0) ===
+          value.states[s],
+      ) &&
+      binding.options.every(
+        (s) =>
+          value.buckets.reduce((a, b) => a + b.sourceBindings[s], 0) ===
+          value.sourceBindings[s],
+      )
+    );
+  });
 export const privateCommandJournalOutput = z.strictObject({
   state: z.literal("listed"),
   receipts: z.array(privateCommandReceipt).max(20),
   next: commandJournalCursor.nullable(),
+  summary: privateCommandJournalSummary.optional(),
 });
 type Query = z.infer<typeof privateCommandJournalInput>;
 type Output = z.infer<typeof privateCommandJournalOutput>;
@@ -101,6 +188,13 @@ type Permission = {
   stillSignedIn: () => Promise<boolean>;
 };
 export function matchesCommandJournal(output: Output, query: Query): boolean {
+  if (
+    (query.summaryDays !== undefined) !== (output.summary !== undefined) ||
+    (output.summary &&
+      (output.summary.days !== query.summaryDays ||
+        output.summary.operation !== (query.operation ?? "all")))
+  )
+    return false;
   let prev = query.after;
   for (const row of output.receipts) {
     const current = {
@@ -109,6 +203,7 @@ export function matchesCommandJournal(output: Output, query: Query): boolean {
     };
     if (
       row.sourceId !== query.source ||
+      (query.operation !== undefined && row.operation !== query.operation) ||
       !commandJournalCursor.safeParse(current).success ||
       (prev &&
         (current.createdAtMs < prev.createdAtMs ||
@@ -141,6 +236,10 @@ export function createPrivateCommandJournal(store: Store) {
       const result = await store.runArrCommandLedger(actor, "list", {
         sourceId: query.data.source,
         ...(query.data.after ? { after: query.data.after } : {}),
+        ...(query.data.operation ? { operation: query.data.operation } : {}),
+        ...(query.data.summaryDays !== undefined
+          ? { summaryDays: query.data.summaryDays }
+          : {}),
       });
       const output = privateCommandJournalOutput.safeParse(result);
       if (

@@ -833,3 +833,33 @@ autorisation. Chaque total est daté et un échec reste inconnu, jamais zéro.
 Les quatre totaux ne sont ni un instantané simultané, ni un nombre d’œuvres
 dédupliqué, ni un décompte de recherches possibles. Sans demande explicite,
 les trois lectures supplémentaires n'ont pas lieu.
+
+### Statistiques du journal local des commandes
+
+Sur une source activée, le journal des commandes peut être filtré par
+opération (recherche ciblée ou sélection de release), avant pagination.
+L'option « Statistiques du journal » / `summaryDays` (7, 30, 90, 365 ou 730)
+calcule une synthèse du journal local **du compte courant uniquement**.
+La période glissante UTC concerne les intentions **créées** pendant la
+fenêtre, et leur état actuellement enregistré ; les intentions antérieures
+restent consultables dans la liste. Les compteurs distinguent les admissions
+d'envoi, les états du journal et le lien à l'activation actuelle, modifiée ou
+inconnue. Les séries temporelles groupent par jour ou mois UTC. Aucun
+historique d'avant l'installation n'est reconstitué. Une admission d'envoi
+n'est pas une preuve de transport ; une acceptation ne prouve ni téléchargement
+ni disponibilité du fichier. Aucun accès Arr supplémentaire ou écriture.
+
+### Préparation explicite d’une sélection de manquants (sans recherche)
+
+Depuis la liste native, choisir les identités exactes visibles puis utiliser
+« Préparer la sélection (lecture seule) ». Le MCP accepte `triage: true`
+et `selection` (1 à 25 identités uniques de films ou d'épisodes, limitées
+à la page actuelle). La page est relue sous la même permission avec
+la première page de file. Seules les identités sélectionnées sont
+réobservées ; si un média a changé ou n’est plus visible sur la même page,
+aucun remplaçant n'est choisi. Le résultat indique les métadonnées et le
+lien de file observé, éventuellement inconnu, sans prétendre qu’une recherche
+est techniquement possible. En Web actif, l'exclusion personnelle est
+rappelée si elle est connue. La sélection est une préparation consultative,
+pas une autorisation d'exécution ou un reçu de commande. Aucune recherche
+interactive, automatique, commande native ou écriture n'est déclenchée.

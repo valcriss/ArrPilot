@@ -3,6 +3,10 @@ import {
   privateQueueOutput,
   privateQueuePageSize,
 } from "./private-arr-queue.js";
+import {
+  isolatedReleaseTarget,
+  type IsolatedReleaseTarget,
+} from "./isolated-arr-release-projection.js";
 
 export const privateWantedPageSize = 25;
 export const privateWantedMaxPage = 100;
@@ -12,16 +16,42 @@ const title = z.string().min(1).max(300);
 const date = z.iso.datetime({ offset: true });
 const instant = z.iso.datetime();
 const mode = z.enum(["missing", "cutoff"]);
-export const privateWantedInput = z.strictObject({
-  source: z
-    .string()
-    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
-  mode,
-  monitored: z.boolean().default(true),
-  page: z.int().min(1).max(privateWantedMaxPage).default(1),
-  triage: z.literal(true).optional(),
-  sourceTotals: z.literal(true).optional(),
-});
+const targetKey = (target: IsolatedReleaseTarget) =>
+  target.kind === "film"
+    ? JSON.stringify(["film", target.movieId, target.tmdbId])
+    : JSON.stringify([
+        "episode",
+        target.seriesId,
+        target.episodeId,
+        target.seasonNumber,
+        target.episodeNumber,
+      ]);
+export const privateWantedSelection = z
+  .array(isolatedReleaseTarget)
+  .min(1)
+  .max(25)
+  .refine(
+    (rows) =>
+      new Set(rows.map(targetKey)).size === rows.length &&
+      new Set(
+        rows.map((t) =>
+          t.kind === "film" ? "film:" + t.movieId : "episode:" + t.episodeId,
+        ),
+      ).size === rows.length,
+  );
+export const privateWantedInput = z
+  .strictObject({
+    source: z
+      .string()
+      .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
+    mode,
+    monitored: z.boolean().default(true),
+    page: z.int().min(1).max(privateWantedMaxPage).default(1),
+    triage: z.literal(true).optional(),
+    sourceTotals: z.literal(true).optional(),
+    selection: privateWantedSelection.optional(),
+  })
+  .refine((value) => value.selection === undefined || value.triage === true);
 export type PrivateWantedInput = z.infer<typeof privateWantedInput>;
 const media = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -119,6 +149,24 @@ const sourceSummary = z.strictObject({
   state: z.enum(["observed", "partial"]),
   buckets: z.array(sourceBucket).length(4),
 });
+const selectedWantedRow = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("not-visible-on-page"),
+    target: isolatedReleaseTarget,
+  }),
+  z.strictObject({
+    state: z.literal("reviewed"),
+    target: isolatedReleaseTarget,
+    eligibility: z.enum(eligibilityStates),
+    queueRelation: z.enum(queueRelations),
+    declaredFile: z.enum(["absent", "present"]),
+  }),
+]);
+const wantedSelectionPreview = z.strictObject({
+  scope: z.literal("explicit-selection-on-current-wanted-page"),
+  execution: z.literal("not-authorized"),
+  items: z.array(selectedWantedRow).min(1).max(25),
+});
 export const privateWantedOutput = z
   .discriminatedUnion("state", [
     z.strictObject({ state: z.literal("unavailable") }),
@@ -141,6 +189,7 @@ export const privateWantedOutput = z
       ]),
       triage: wantedTriage.optional(),
       sourceSummary: sourceSummary.optional(),
+      selectionPreview: wantedSelectionPreview.optional(),
       diskEvidence: z.literal("not-checked"),
       actionability: z.literal("not-established"),
     }),
@@ -191,7 +240,8 @@ export const privateWantedOutput = z
         value.transferEvidence,
         value.triage,
       ) &&
-      validSourceSummary(value)
+      validSourceSummary(value) &&
+      validSelectionPreview(value.rows, value.triage, value.selectionPreview)
     );
   });
 export type PrivateWantedOutput = z.infer<typeof privateWantedOutput>;
@@ -524,6 +574,92 @@ export function attachPrivateWantedSourceSummary(
   });
   return result.success ? result.data : { state: "unavailable" };
 }
+type SelectionPreview = z.infer<typeof wantedSelectionPreview>;
+function matchWantedTarget(row: Row, target: IsolatedReleaseTarget) {
+  const media = row.media;
+  return target.kind === "film"
+    ? media.kind === "movie" &&
+        media.movieId === target.movieId &&
+        media.tmdbId === target.tmdbId
+    : media.kind === "episode" &&
+        media.seriesId === target.seriesId &&
+        media.episodeId === target.episodeId &&
+        media.seasonNumber === target.seasonNumber &&
+        media.episodeNumber === target.episodeNumber;
+}
+function selectionEntries(
+  rows: Row[],
+  triage: Triage,
+  targets: readonly IsolatedReleaseTarget[],
+): SelectionPreview["items"] {
+  return targets.map((target) => {
+    const i = rows.findIndex((row) => matchWantedTarget(row, target));
+    const r = rows[i],
+      e = triage.rows[i];
+    return r && e
+      ? {
+          state: "reviewed" as const,
+          target,
+          eligibility: e.eligibility,
+          queueRelation: e.queueRelation,
+          declaredFile: r.declaredFile,
+        }
+      : { state: "not-visible-on-page" as const, target };
+  });
+}
+function validSelectionPreview(
+  rows: Row[],
+  triage: Triage | undefined,
+  selection: SelectionPreview | undefined,
+) {
+  if (!selection) return true;
+  if (
+    !triage ||
+    !privateWantedSelection.safeParse(selection.items.map((r) => r.target))
+      .success
+  )
+    return false;
+  const expected = selectionEntries(
+    rows,
+    triage,
+    selection.items.map((row) => row.target),
+  );
+  return expected.every((e, i) => {
+    const actual = selection.items[i];
+    return (
+      actual?.state === e.state &&
+      targetKey(actual.target) === targetKey(e.target) &&
+      (actual.state === "not-visible-on-page" ||
+        (e.state === "reviewed" &&
+          actual.eligibility === e.eligibility &&
+          actual.queueRelation === e.queueRelation &&
+          actual.declaredFile === e.declaredFile))
+    );
+  });
+}
+/** Review only the explicit selected identities against a fresh wanted page
+ * and its first queue observation. No automatic substitution if a row moved;
+ * no reference grants command/search admission. */
+export function attachPrivateWantedSelection(
+  wanted: PrivateWantedOutput,
+  targets: readonly IsolatedReleaseTarget[],
+): PrivateWantedOutput {
+  if (
+    wanted.state !== "observed" ||
+    !wanted.triage ||
+    !privateWantedSelection.safeParse(targets).success
+  )
+    return { state: "unavailable" };
+  const result = privateWantedOutput.safeParse({
+    ...wanted,
+    selectionPreview: {
+      scope: "explicit-selection-on-current-wanted-page",
+      execution: "not-authorized",
+      items: selectionEntries(wanted.rows, wanted.triage, targets),
+    },
+  });
+  return result.success ? result.data : { state: "unavailable" };
+}
 export function matchesPrivateWantedPage(
   value: PrivateWantedOutput,
   request: PrivateWantedInput,
@@ -534,7 +670,14 @@ export function matchesPrivateWantedPage(
       value.page === request.page &&
       value.monitored === request.monitored &&
       (value.triage !== undefined) === (request.triage === true) &&
-      (value.sourceSummary !== undefined) === (request.sourceTotals === true))
+      (value.sourceSummary !== undefined) === (request.sourceTotals === true) &&
+      (value.selectionPreview !== undefined) ===
+        (request.selection !== undefined) &&
+      (!request.selection ||
+        (value.selectionPreview?.items.length === request.selection.length &&
+          value.selectionPreview.items.every(
+            (r, i) => targetKey(r.target) === targetKey(request.selection![i]!),
+          ))))
   );
 }
 /** Only the native wanted page is reported. Membership in cutoff is not a

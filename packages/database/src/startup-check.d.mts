@@ -157,6 +157,31 @@ export type CommandLedgerAction =
   | "cancel"
   | "admit-dispatch"
   | "settle";
+export type CommandJournalCounts = {
+  total: number;
+  dispatchAdmitted: number;
+  states: Record<
+    | "reserved"
+    | "dispatching"
+    | "accepted"
+    | "rejected"
+    | "outcome-unknown"
+    | "cancelled-before-dispatch",
+    number
+  >;
+  sourceBindings: Record<"unknown" | "changed" | "current-activation", number>;
+};
+export type CommandJournalSummary = CommandJournalCounts & {
+  scope: "owned-source-intents-created-in-window";
+  operation: "all" | "release-grab" | "targeted-search";
+  days: 7 | 30 | 90 | 365 | 730;
+  from: string;
+  through: string;
+  grouping: "day" | "month";
+  buckets: readonly (CommandJournalCounts & { period: string })[];
+  transfer: "not-checked";
+  file: "not-checked";
+};
 export type CommandLedgerResult =
   | {
       state:
@@ -177,6 +202,7 @@ export type CommandLedgerResult =
       state: "listed";
       next: { createdAtMs: number; operationId: string } | null;
       receipts: readonly CommandReceipt[];
+      summary?: CommandJournalSummary;
     };
 
 type VerifiedDatabase = {
