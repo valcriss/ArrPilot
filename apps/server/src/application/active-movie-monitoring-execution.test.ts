@@ -217,7 +217,7 @@ function fixture() {
       monitored: !movie.monitored,
       moveFiles: false,
     });
-    movie.monitored = q.command.monitored;
+    movie.monitored = !movie.monitored;
     if (lost) throw Error("Lost response after write");
     return response([movie], 200);
   });

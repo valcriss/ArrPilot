@@ -2950,7 +2950,7 @@ test("movie monitoring Web routes require exact source, separate grant, one conf
       monitored: !movie.monitored,
       moveFiles: false,
     });
-    movie.monitored = q.command.monitored;
+    movie.monitored = !movie.monitored;
     return {
       status: 200,
       contentType: "application/json",
