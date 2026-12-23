@@ -109,13 +109,33 @@ export async function serveLocalMcpResource(
         const mediaSearch = scope === "library:read media:search";
         const seriesAdd = scope === "library:read media:search series:add";
         const seriesMonitor = scope === "library:read series:monitor";
-        if (!mediaAdd && !mediaSearch && !seriesAdd && !seriesMonitor) return;
+        const movieMonitor = scope === "library:read movie:monitor";
+        if (
+          !mediaAdd &&
+          !mediaSearch &&
+          !seriesAdd &&
+          !seriesMonitor &&
+          !movieMonitor
+        )
+          return;
         try {
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
-          if (seriesMonitor && name === "set_episode_monitoring")
+          if (
+            (seriesMonitor && name === "set_episode_monitoring") ||
+            (movieMonitor && name === "set_movie_monitoring")
+          )
             response.setTimeout(95000);
+          else if (
+            movieMonitor &&
+            [
+              "inspect_movie_monitoring",
+              "review_movie_monitoring",
+              "reconcile_movie_monitoring_receipt",
+            ].includes(name)
+          )
+            response.setTimeout(35000);
           else if (
             seriesMonitor &&
             [

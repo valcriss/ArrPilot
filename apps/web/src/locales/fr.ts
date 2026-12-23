@@ -412,6 +412,10 @@ export default {
     "Le client MCP peut demander un ajout de film Radarr après confirmation explicite de chaque sélection ; les modes surveillés peuvent entraîner des téléchargements futurs. Aucun droit de suppression ou modification implicite.",
   privateMediaAddConsent:
     "J’autorise les ajouts de films explicitement confirmés via les sources sélectionnées.",
+  privateMovieMonitorNote:
+    "Autorisation explicite de modifier la surveillance de films Radarr identifiés, distincte de l’ajout de films. Aucune recherche explicite et aucune modification globale. Radarr peut récupérer des films ultérieurement.",
+  privateMovieMonitorConsent:
+    "J’autorise la modification de la surveillance des films sélectionnés, sur confirmation distincte de chaque action.",
   privateSeriesMonitorNote:
     "Autorisation explicite de surveillance exacte des épisodes Sonarr, distincte de l’ajout de séries. Aucun lancement de recherche explicite et aucune modification globale. Sonarr peut récupérer des épisodes ultérieurement.",
   privateSeriesMonitorConsent:

@@ -27,6 +27,19 @@ import {
   matchesEpisodeMonitoringReview,
 } from "../application/episode-monitoring-web-contract.js";
 import {
+  movieMonitoringInspectQuery,
+  movieMonitoringPrepareQuery,
+  movieMonitoringConfirmQuery,
+  movieMonitoringReceiptQuery,
+} from "../application/active-movie-monitoring-execution.js";
+import {
+  movieMonitoringInspectionOutput,
+  movieMonitoringReviewOutput,
+  movieMonitoringExecutionOutput,
+  movieMonitoringReceiptOutput,
+  matchesMovieMonitoringReview,
+} from "../application/movie-monitoring-web-contract.js";
+import {
   privateSonarrSeriesPreparationInput,
   privateSonarrSeriesPreparationOutput,
 } from "../application/private-sonarr-series-preparation.js";
@@ -365,6 +378,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   executeEpisodeMonitoring?: PrivateCatalogue["executeEpisodeMonitoring"];
   readEpisodeMonitoringReceipt?: PrivateCatalogue["readEpisodeMonitoringReceipt"];
   reconcileEpisodeMonitoringReceipt?: PrivateCatalogue["reconcileEpisodeMonitoringReceipt"];
+  inspectMovieMonitoring?: PrivateCatalogue["inspectMovieMonitoring"];
+  prepareMovieMonitoring?: PrivateCatalogue["prepareMovieMonitoring"];
+  executeMovieMonitoring?: PrivateCatalogue["executeMovieMonitoring"];
+  readMovieMonitoringReceipt?: PrivateCatalogue["readMovieMonitoringReceipt"];
+  reconcileMovieMonitoringReceipt?: PrivateCatalogue["reconcileMovieMonitoringReceipt"];
 
   readQueuePair?: ReadQueuePair;
   readPersonalPreference?: ReturnType<
@@ -2764,6 +2782,206 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             return r.success &&
               !signal.aborted &&
               r.data.state === "episode-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId &&
+              r.data.receipt.state === "change-observed"
+              ? available(r.data)
+              : unavailable(
+                  "Observation unavailable or inconsistent; never retry.",
+                );
+          },
+        );
+      }
+      const movieMonitor =
+        !!authInfo &&
+        authInfo.scopes.length === 2 &&
+        authInfo.scopes.includes("library:read") &&
+        authInfo.scopes.includes("movie:monitor");
+      if (
+        movieMonitor &&
+        authInfo &&
+        options.inspectMovieMonitoring &&
+        options.prepareMovieMonitoring &&
+        options.executeMovieMonitoring &&
+        options.readMovieMonitoringReceipt &&
+        options.reconcileMovieMonitoringReceipt
+      ) {
+        const auth = authInfo;
+        const unavailable = (message: string) => ({
+          isError: true,
+          content: [{ type: "text" as const, text: message }],
+        });
+        const available = (data: Record<string, unknown>) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(data) }],
+          structuredContent: data,
+        });
+        server.registerTool(
+          "inspect_movie_monitoring",
+          {
+            description:
+              "Read exact current monitoring/file flags for one already registered Radarr movie, with native movie ID and TMDB identity in the same source. No change or search; requires separate movie:monitor consent and source grant.",
+            inputSchema: movieMonitoringInspectQuery,
+            outputSchema: movieMonitoringInspectionOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieMonitoringInspectionOutput.safeParse(
+              await options.inspectMovieMonitoring!(auth, input, signal).catch(
+                () => null,
+              ),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "movie-monitoring-inspection" &&
+              r.data.source === input.source &&
+              r.data.nativeMovieId === input.nativeMovieId &&
+              r.data.tmdbId === input.tmdbId
+              ? available(r.data)
+              : unavailable("Movie not verified or not authorized.");
+          },
+        );
+        server.registerTool(
+          "review_movie_monitoring",
+          {
+            description:
+              "Review an exact monitoring change for one already registered Radarr movie, including its current flag, requested flag and native/TMDB identity. No profile, folder, tag, file, collection or explicit search change. Present the complete result and obtain explicit user confirmation before set_movie_monitoring with its unchanged proof. Already configured needs no write.",
+            inputSchema: movieMonitoringPrepareQuery,
+            outputSchema: movieMonitoringReviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieMonitoringReviewOutput.safeParse(
+              await options.prepareMovieMonitoring!(auth, input, signal).catch(
+                () => null,
+              ),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state !== "not-submitted" &&
+              matchesMovieMonitoringReview(r.data, input)
+              ? available(r.data)
+              : unavailable("Monitoring review unavailable or not authorized.");
+          },
+        );
+        server.registerTool(
+          "set_movie_monitoring",
+          {
+            description:
+              "ONLY after explicit user confirmation submit the unchanged source and one-use proof from review_movie_monitoring, with confirmedByUser true. One movie flag only; no other settings, move, deletion, collection changes or immediate search. Enabling monitoring may lead to later acquisition by Radarr. Native response is not proof of observation; never retry an ambiguous outcome; read the receipt.",
+            inputSchema: movieMonitoringConfirmQuery.extend({
+              confirmedByUser: z.literal(true),
+            }),
+            outputSchema: movieMonitoringExecutionOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(90000),
+            ]);
+            const r = movieMonitoringExecutionOutput.safeParse(
+              await options.executeMovieMonitoring!(
+                auth,
+                { source: input.source, proof: input.proof },
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              (r.data.state !== "journal-result" ||
+                !("receipt" in r.data.result) ||
+                (r.data.result.receipt.source === input.source &&
+                  r.data.result.receipt.operationId === input.proof))
+              ? available(r.data)
+              : unavailable(
+                  "Operation outcome unconfirmed. Read receipt; never retry automatically.",
+                );
+          },
+        );
+        server.registerTool(
+          "get_movie_monitoring_receipt",
+          {
+            description:
+              "Read the owner-only recorded movie monitoring receipt by source and exact operation ID (review proof). No native requests or retries. Reported does not mean independently observed.",
+            inputSchema: movieMonitoringReceiptQuery,
+            outputSchema: movieMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            const r = movieMonitoringReceiptOutput.safeParse(
+              await options.readMovieMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "movie-monitoring-receipt" &&
+              r.data.receipt.source === input.source &&
+              r.data.receipt.operationId === input.operationId
+              ? available(r.data)
+              : unavailable("Receipt not visible.");
+          },
+        );
+        server.registerTool(
+          "reconcile_movie_monitoring_receipt",
+          {
+            description:
+              "Explicitly observe the exact complete snapshot of one reported or uncertain operation under its original readable active source. Only a matching observation changes the local receipt; no native write, search, or retry. A live movie:monitor consent is required; after revocation use the Web receipt lookup.",
+            inputSchema: movieMonitoringReceiptQuery,
+            outputSchema: movieMonitoringReceiptOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(30000),
+            ]);
+            const r = movieMonitoringReceiptOutput.safeParse(
+              await options.reconcileMovieMonitoringReceipt!(
+                auth,
+                input,
+                signal,
+              ).catch(() => null),
+            );
+            return r.success &&
+              !signal.aborted &&
+              r.data.state === "movie-monitoring-receipt" &&
               r.data.receipt.source === input.source &&
               r.data.receipt.operationId === input.operationId &&
               r.data.receipt.state === "change-observed"

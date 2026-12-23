@@ -229,3 +229,36 @@ test("library plus episode monitoring scope cannot inherit other write or search
     expect(await f.read(invalid)).toBeNull();
   }
 });
+
+test("library plus movie monitoring scope cannot inherit other write or search consents", async () => {
+  const f = fixture(),
+    monitor = { ...token, scopes: ["library:read", "movie:monitor"] };
+  const consent = {
+    id: "fixture-grant",
+    accountId: "fixture-account",
+    clientId: "fixture-client",
+    sources: [radarr],
+    movieMonitor: true as const,
+  };
+  f.setAuth(monitor);
+  f.setConsent(consent);
+  expect(await f.read(monitor)).not.toBeNull();
+  f.setAuth({ ...monitor, scopes: ["library:read", "media:search"] });
+  expect(await f.read(monitor)).toBeNull();
+  f.setAuth(monitor);
+  f.setConsent({ ...consent, movieMonitor: undefined } as never);
+  expect(await f.read(monitor)).toBeNull();
+  f.setConsent({ ...consent, seriesAdd: true });
+  expect(await f.read(monitor)).toBeNull();
+  f.setConsent(consent);
+  for (const scopes of [
+    ["library:read", "movie:monitor", "media:search"],
+    ["library:read", "movie:monitor", "series:add"],
+    ["library:read", "movie:monitor", "series:monitor"],
+    ["library:read", "movie:monitor", "preferences:read"],
+  ]) {
+    const invalid = { ...token, scopes };
+    f.setAuth(invalid);
+    expect(await f.read(invalid)).toBeNull();
+  }
+});
