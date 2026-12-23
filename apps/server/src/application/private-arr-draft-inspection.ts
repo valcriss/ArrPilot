@@ -1,5 +1,8 @@
 import { privateQualityProfileInput } from "./private-arr-quality-profile.js";
-import { privateWantedInput } from "./private-arr-wanted.js";
+import {
+  privateWantedInput,
+  attachPrivateWantedTriage,
+} from "./private-arr-wanted.js";
 import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
   acquirePrivateReleaseSearch,
@@ -1168,7 +1171,21 @@ export function createPrivateArrDraftInspection(
           permit,
           query.data,
         );
-        return wanted.state === "observed" ? wanted : null;
+        if (wanted.state !== "observed") return null;
+        if (query.data.triage !== true) return wanted;
+        let queueRaw: unknown;
+        const queue = await createVerifiedPrivateQueueReader(read)(
+          input,
+          permit,
+          1,
+          undefined,
+          undefined,
+          (raw) => {
+            queueRaw = raw;
+          },
+        );
+        if (!(await permit.canContinue())) return null;
+        return attachPrivateWantedTriage(wanted, queueRaw, queue);
       },
     );
     return result.state === "available" ? result.value : result;

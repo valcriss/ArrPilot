@@ -803,3 +803,24 @@ expiration avant COMMIT annule la transaction. Aucun jeton ni digest de
 session n'est retourné. Si la réponse n'est pas confirmée, relire avant toute
 nouvelle tentative. Aucun monitoring, fichier, profil, recherche ou
 téléchargement natif. Le formulaire Web reste disponible.
+
+### Triage des manquants (lecture explicite)
+
+Dans la liste native des manquants/cutoff, cocher « Analyser aussi la première
+page de la file » puis lire la liste. Le même paramètre optionnel
+`triage: true` de `read_local_arr_wanted_page` demande une lecture
+supplémentaire de la première page **non filtrée** de la file native.
+Sans ce paramètre, la file n'est jamais consultée par cette vue. Le triage
+classifie les métadonnées de cette seule page : non surveillé, amélioration
+de qualité, spécial, futur, indisponibilité signalée, inconnu ou candidat
+selon les métadonnées. L'âge d'un épisode diffusé est le nombre de jours
+depuis sa date de diffusion connue, non sa durée sans fichier.
+
+Un lien positif identifie une entrée native de file par film ou épisode
+exact, ou une correspondance de série sans épisode attribuable (ambiguë).
+Aucun lien observé sur la première page n'est **pas** une preuve d'absence
+de transfert. La file peut aussi être indisponible. Les comptages et filtres
+locaux de triage n'altèrent ni la pagination ni les totaux natifs, n'exposent
+aucune URL, libellé de file, ID de téléchargement ou chemin, et n'établissent
+jamais à eux seuls la possibilité de recherche. Aucun accès disque, aucune
+commande et aucune recherche automatique.

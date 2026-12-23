@@ -49,6 +49,7 @@ async function openRelay(kind, native, cleanup, target) {
       : "&movieIds=" + target.movieId) +
     "&downloadId=synthetic-fixture-transfer";
   const allowed = new Set([
+    "/api/v3/queue?page=1&pageSize=25",
     "/api/v3/system/status",
     "/api/v3/" + apis[kind],
     "/api/v3/qualityprofile",
@@ -1183,6 +1184,57 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             path,
           ]);
         }
+        const triageInput = {
+          source: source.saved.id,
+          page: 1,
+          mode: "missing",
+          monitored: true,
+          triage: true,
+        };
+        const beforeTriage = source.hits.length,
+          searchesBeforeTriage = feed.stats().searches;
+        const triageResponse = await fetch(draftPath + "/private-wanted", {
+          cookie,
+          csrf: list.csrf,
+          json: triageInput,
+        });
+        assert.equal(triageResponse.status, 200);
+        const webTriage = await triageResponse.json();
+        assert.equal(webTriage.state, "observed");
+        assert.equal(webTriage.transferEvidence, "first-queue-page-checked");
+        assert.equal(webTriage.actionability, "not-established");
+        assert.equal(webTriage.triage.rows.length, 1);
+        assert.equal(webTriage.triage.queueRowsObserved, 0);
+        assert.equal(
+          webTriage.triage.rows[0].queueRelation,
+          "not-observed-first-page",
+        );
+        const mcpTriage = await client.callTool({
+          name: "read_local_arr_wanted_page",
+          arguments: triageInput,
+        });
+        assert.notEqual(mcpTriage.isError, true);
+        assert.equal(
+          mcpTriage.structuredContent.triage.rows[0].queueRelation,
+          "not-observed-first-page",
+        );
+        const wantedPath =
+          "/api/v3/wanted/missing?page=1&pageSize=25&monitored=true" +
+          (kind === "sonarr" ? "&includeSeries=true" : "");
+        assert.deepEqual(source.hits.slice(beforeTriage), [
+          "/api/v3/system/status",
+          wantedPath,
+          "/api/v3/queue?page=1&pageSize=25",
+          "/api/v3/system/status",
+          wantedPath,
+          "/api/v3/queue?page=1&pageSize=25",
+        ]);
+        assert.equal(feed.stats().searches, searchesBeforeTriage);
+        process.stdout.write(
+          "Verified explicitly requested wanted triage via Web and MCP on isolated " +
+            kind +
+            ": native wanted and first queue page, no absence or search claimed.\n",
+        );
         const otherBefore = other.hits.length;
         assert.equal(
           (

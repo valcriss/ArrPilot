@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  privateQueueOutput,
+  privateQueuePageSize,
+} from "./private-arr-queue.js";
 
 export const privateWantedPageSize = 25;
 export const privateWantedMaxPage = 100;
@@ -15,6 +19,7 @@ export const privateWantedInput = z.strictObject({
   mode,
   monitored: z.boolean().default(true),
   page: z.int().min(1).max(privateWantedMaxPage).default(1),
+  triage: z.literal(true).optional(),
 });
 export type PrivateWantedInput = z.infer<typeof privateWantedInput>;
 const media = z.discriminatedUnion("kind", [
@@ -64,6 +69,36 @@ const summary = z.strictObject({
   specials: count,
   availabilityUnknown: count,
 });
+const eligibilityStates = [
+  "unmonitored",
+  "quality-upgrade",
+  "special",
+  "future",
+  "not-available",
+  "unknown",
+  "eligible-metadata",
+] as const;
+const queueRelations = [
+  "reported-exact",
+  "reported-series-only",
+  "not-observed-first-page",
+  "unavailable",
+] as const;
+const wantedTriageEntry = z.strictObject({
+  nativeId: id,
+  eligibility: z.enum(eligibilityStates),
+  queueRelation: z.enum(queueRelations),
+  daysSinceAir: z.int().min(0).max(10_000_000).nullable(),
+});
+const wantedTriage = z.strictObject({
+  scope: z.literal("wanted-page-and-first-queue-page"),
+  queueObservedAt: instant.nullable(),
+  queueTotalRecords: z.int().min(0).max(2_147_483_647).nullable(),
+  queueRowsObserved: z.int().min(0).max(privateQueuePageSize).nullable(),
+  rows: z.array(wantedTriageEntry).max(privateWantedPageSize),
+  eligibilityCounts: z.record(z.enum(eligibilityStates), count),
+  queueCounts: z.record(z.enum(queueRelations), count),
+});
 export const privateWantedOutput = z
   .discriminatedUnion("state", [
     z.strictObject({ state: z.literal("unavailable") }),
@@ -79,7 +114,12 @@ export const privateWantedOutput = z
       observedAt: instant,
       rows: z.array(row).max(privateWantedPageSize),
       summary,
-      transferEvidence: z.literal("not-checked"),
+      transferEvidence: z.enum([
+        "not-checked",
+        "first-queue-page-checked",
+        "queue-page-unavailable",
+      ]),
+      triage: wantedTriage.optional(),
       diskEvidence: z.literal("not-checked"),
       actionability: z.literal("not-established"),
     }),
@@ -123,7 +163,13 @@ export const privateWantedOutput = z
               ? "native-missing"
               : "native-cutoff-unmet"),
       ) &&
-      JSON.stringify(value.summary) === JSON.stringify(summarize(value.rows))
+      JSON.stringify(value.summary) === JSON.stringify(summarize(value.rows)) &&
+      validTriage(
+        value.rows,
+        value.observedAt,
+        value.transferEvidence,
+        value.triage,
+      )
     );
   });
 export type PrivateWantedOutput = z.infer<typeof privateWantedOutput>;
@@ -196,6 +242,193 @@ function summarize(rows: Row[]): z.infer<typeof summary> {
     ).length,
   };
 }
+type Triage = z.infer<typeof wantedTriage>;
+type QueueRelation = (typeof queueRelations)[number];
+function eligibility(row: Row): (typeof eligibilityStates)[number] {
+  if (!row.monitored) return "unmonitored";
+  if (row.declaredFile === "present") return "quality-upgrade";
+  const media = row.media;
+  if (media.kind === "episode") {
+    if (media.seasonNumber === 0 || !media.episodeNumber) return "special";
+    return media.airing === "future"
+      ? "future"
+      : media.airing === "aired"
+        ? "eligible-metadata"
+        : "unknown";
+  }
+  return media.availability === "reported-available"
+    ? "eligible-metadata"
+    : media.availability === "reported-not-available"
+      ? "not-available"
+      : "unknown";
+}
+function daysSinceAir(row: Row, observedAt: string) {
+  const m = row.media;
+  if (m.kind !== "episode" || m.airing !== "aired" || m.airAt === null)
+    return null;
+  const days = Math.floor(
+    (Date.parse(observedAt) - Date.parse(m.airAt)) / 86_400_000,
+  );
+  return Number.isSafeInteger(days) && days >= 0 && days <= 10_000_000
+    ? days
+    : null;
+}
+function triageCounts(rows: Triage["rows"]) {
+  return {
+    eligibilityCounts: Object.fromEntries(
+      eligibilityStates.map((s) => [
+        s,
+        rows.filter((r) => r.eligibility === s).length,
+      ]),
+    ) as Triage["eligibilityCounts"],
+    queueCounts: Object.fromEntries(
+      queueRelations.map((s) => [
+        s,
+        rows.filter((r) => r.queueRelation === s).length,
+      ]),
+    ) as Triage["queueCounts"],
+  };
+}
+function validTriage(
+  rows: Row[],
+  observedAt: string,
+  transferEvidence:
+    "not-checked" | "first-queue-page-checked" | "queue-page-unavailable",
+  triage: Triage | undefined,
+) {
+  if (!triage) return transferEvidence === "not-checked";
+  if (transferEvidence === "not-checked" || triage.rows.length !== rows.length)
+    return false;
+  const checked = transferEvidence === "first-queue-page-checked";
+  if (
+    checked
+      ? triage.queueObservedAt === null ||
+        triage.queueTotalRecords === null ||
+        triage.queueRowsObserved !==
+          Math.min(privateQueuePageSize, triage.queueTotalRecords)
+      : triage.queueObservedAt !== null ||
+        triage.queueTotalRecords !== null ||
+        triage.queueRowsObserved !== null
+  )
+    return false;
+  if (
+    !triage.rows.every((t, i) => {
+      const row = rows[i]!,
+        m = row.media;
+      return (
+        t.nativeId === (m.kind === "movie" ? m.movieId : m.episodeId) &&
+        t.eligibility === eligibility(row) &&
+        t.daysSinceAir === daysSinceAir(row, observedAt) &&
+        (checked
+          ? t.queueRelation !== "unavailable" &&
+            (m.kind !== "movie" ||
+              t.queueRelation !== "reported-series-only") &&
+            (triage.queueRowsObserved! > 0 ||
+              t.queueRelation === "not-observed-first-page")
+          : t.queueRelation === "unavailable")
+      );
+    })
+  )
+    return false;
+  const computed = triageCounts(triage.rows);
+  return (
+    eligibilityStates.every(
+      (s) => triage.eligibilityCounts[s] === computed.eligibilityCounts[s],
+    ) &&
+    queueRelations.every(
+      (s) => triage.queueCounts[s] === computed.queueCounts[s],
+    )
+  );
+}
+const queueIdentityPage = z.object({
+  page: z.literal(1),
+  pageSize: z.literal(privateQueuePageSize),
+  totalRecords: z.int().min(0).max(2_147_483_647),
+  records: z
+    .array(
+      z.object({
+        id,
+        movieId: id.optional().catch(undefined),
+        seriesId: id.optional().catch(undefined),
+        episodeId: id.optional().catch(undefined),
+      }),
+    )
+    .max(privateQueuePageSize),
+});
+/** Positive queue identity evidence from a bounded first page. No match is
+ * never proof of absence. Do not copy queue titles, raw transfer IDs or paths.
+ * A series-only record is ambiguous, not an episode match. */
+export function attachPrivateWantedTriage(
+  wanted: PrivateWantedOutput,
+  queueRaw: unknown,
+  queueResult: unknown,
+): PrivateWantedOutput {
+  if (wanted.state !== "observed") return wanted;
+  const raw = queueIdentityPage.safeParse(queueRaw),
+    q = privateQueueOutput.safeParse(queueResult);
+  const observed =
+    raw.success &&
+    q.success &&
+    q.data.state === "observed" &&
+    q.data.kind === wanted.kind &&
+    q.data.page === 1 &&
+    q.data.appliedFilters === undefined &&
+    q.data.totalRecords === raw.data.totalRecords &&
+    q.data.rows.length === raw.data.records.length &&
+    q.data.rows.length ===
+      Math.min(privateQueuePageSize, q.data.totalRecords) &&
+    new Set(raw.data.records.map((r) => r.id)).size ===
+      raw.data.records.length &&
+    q.data.rows.every((r, i) => r.queueId === raw.data.records[i]?.id)
+      ? { page: q.data, records: raw.data.records }
+      : null;
+  const rows = wanted.rows.map((r) => {
+    const m = r.media;
+    let queueRelation: QueueRelation = "unavailable";
+    if (observed) {
+      queueRelation = observed.records.some((entry) =>
+        m.kind === "movie"
+          ? entry.movieId === m.movieId &&
+            entry.seriesId === undefined &&
+            entry.episodeId === undefined
+          : entry.movieId === undefined &&
+            entry.seriesId === m.seriesId &&
+            entry.episodeId === m.episodeId,
+      )
+        ? "reported-exact"
+        : m.kind === "episode" &&
+            observed.records.some(
+              (entry) =>
+                entry.movieId === undefined &&
+                entry.seriesId === m.seriesId &&
+                entry.episodeId === undefined,
+            )
+          ? "reported-series-only"
+          : "not-observed-first-page";
+    }
+    return {
+      nativeId: m.kind === "movie" ? m.movieId : m.episodeId,
+      eligibility: eligibility(r),
+      queueRelation,
+      daysSinceAir: daysSinceAir(r, wanted.observedAt),
+    };
+  });
+  const result = privateWantedOutput.safeParse({
+    ...wanted,
+    transferEvidence: observed
+      ? "first-queue-page-checked"
+      : "queue-page-unavailable",
+    triage: {
+      scope: "wanted-page-and-first-queue-page",
+      queueObservedAt: observed?.page.observedAt ?? null,
+      queueTotalRecords: observed?.page.totalRecords ?? null,
+      queueRowsObserved: observed?.page.rows.length ?? null,
+      rows,
+      ...triageCounts(rows),
+    },
+  });
+  return result.success ? result.data : { state: "unavailable" };
+}
 export function matchesPrivateWantedPage(
   value: PrivateWantedOutput,
   request: PrivateWantedInput,
@@ -204,7 +437,8 @@ export function matchesPrivateWantedPage(
     value.state === "unavailable" ||
     (value.mode === request.mode &&
       value.page === request.page &&
-      value.monitored === request.monitored)
+      value.monitored === request.monitored &&
+      (value.triage !== undefined) === (request.triage === true))
   );
 }
 /** Only the native wanted page is reported. Membership in cutoff is not a

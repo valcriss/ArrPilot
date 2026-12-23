@@ -719,3 +719,13 @@ roll back if no longer live. No proxy exposure, no native write or search.
 Current-page active Web preference summaries support explicit local priority
 sorting and exclusion filters, without changing native pagination or invoking
 any scheduled-search rule.
+
+### Explicit wanted triage
+
+The wanted-page reader optionally observes the first unfiltered native queue
+page within the same source admission. It classifies only the wanted page:
+effective monitoring, cutoff, specials, future/unknown dates and reported
+movie availability. Exact queue media identities yield positive links;
+series-only links are ambiguous, and no link on the first page is never
+proof of absence. Queue unavailability is preserved. No native transfer
+labels, IDs, paths, searches, writes, or actionability claims are exposed.

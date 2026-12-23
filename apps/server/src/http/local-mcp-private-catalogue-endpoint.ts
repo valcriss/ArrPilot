@@ -801,7 +801,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_wanted_page",
           {
             description:
-              "Read native Sonarr/Radarr wanted lists: missing declared files or native cutoff unmet, not the same thing. Select source, mode, monitored (effective series and episode for Sonarr), page. Native filter before pagination. Dates, availability and quality profile IDs are reported only when known. No final actionability, transfer or physical file proof. No searches, commands or writes.",
+              "Read native Sonarr/Radarr wanted lists: missing declared files or native cutoff unmet, not the same thing. Select source, mode, monitored (effective series and episode for Sonarr), page. Native filter before pagination. Dates, availability and quality profile IDs are reported only when known. Optionally set triage:true to read the first unfiltered native queue page and classify wanted page metadata and positive exact (or ambiguous series-only) queue evidence. An absent match on that page does not prove no transfer; age is days since known episode air date, not missing duration. No final actionability or physical file proof. No searches, commands or writes.",
             inputSchema: privateWantedInput,
             outputSchema: privateWantedOutput,
             annotations: {

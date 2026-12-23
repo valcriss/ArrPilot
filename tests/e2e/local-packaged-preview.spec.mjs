@@ -4272,6 +4272,8 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (wantedReads === 3) return route.fulfill({ status: 404 });
       const cutoff = wantedReads === 2;
+      const triage = wantedReads === 4;
+      expect(input.triage).toBe(triage ? true : undefined);
       expect(input.mode).toBe(cutoff ? "cutoff" : "missing");
       expect(input.monitored).toBe(!cutoff);
       return route.fulfill({
@@ -4285,7 +4287,40 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
           nextPage: null,
           beyondPageLimit: false,
           observedAt: "2026-12-23T00:00:00Z",
-          transferEvidence: "not-checked",
+          transferEvidence: triage ? "first-queue-page-checked" : "not-checked",
+          ...(triage
+            ? {
+                triage: {
+                  scope: "wanted-page-and-first-queue-page",
+                  queueObservedAt: "2026-12-23T00:00:01Z",
+                  queueTotalRecords: 1,
+                  queueRowsObserved: 1,
+                  rows: [
+                    {
+                      nativeId: 5,
+                      eligibility: "eligible-metadata",
+                      queueRelation: "reported-exact",
+                      daysSinceAir: null,
+                    },
+                  ],
+                  eligibilityCounts: {
+                    unmonitored: 0,
+                    "quality-upgrade": 0,
+                    special: 0,
+                    future: 0,
+                    "not-available": 0,
+                    unknown: 0,
+                    "eligible-metadata": 1,
+                  },
+                  queueCounts: {
+                    "reported-exact": 1,
+                    "reported-series-only": 0,
+                    "not-observed-first-page": 0,
+                    unavailable: 0,
+                  },
+                },
+              }
+            : {}),
           diskEvidence: "not-checked",
           actionability: "not-established",
           rows: [
@@ -4526,6 +4561,37 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       wantedPanel.getByText("Liste indisponible.", { exact: true }),
     ).toBeVisible();
     await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await wantedPanel
+      .getByRole("combobox", { name: "Liste native" })
+      .selectOption("missing");
+    await wantedPanel
+      .getByRole("combobox", { name: "Surveillance" })
+      .selectOption("true");
+    const triage = wantedPanel.getByRole("checkbox", {
+      name: "Analyser aussi la première page de la file",
+    });
+    await expect(triage).not.toBeChecked();
+    await triage.check();
+    expect(wantedReads).toBe(3);
+    await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(
+      wantedPanel.getByText("Entrée exacte signalée dans la file", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      wantedPanel.getByText(/1 candidats selon métadonnées · 1 liens exacts/u),
+    ).toBeVisible();
+    const filter = wantedPanel.getByRole("combobox", {
+      name: "Filtre de triage",
+    });
+    await filter.selectOption("candidate-unlinked");
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await filter.selectOption("other");
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await filter.selectOption("queue");
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(1);
+    expect(wantedReads).toBe(4);
     await wantedPanel
       .getByText("Manquants et qualité cible", { exact: true })
       .click();

@@ -4531,6 +4531,54 @@ test("approved wanted lists use only the native source, exact mode, monitoring f
         (kind === "sonarr" ? "&includeSeries=true" : ""),
     ]);
     f.paths.length = 0;
+    f.queue.totalRecords = 1;
+    f.queue.records = [
+      {
+        id: 21,
+        ...(kind === "radarr" ? { movieId: 8 } : { seriesId: 8, episodeId: 9 }),
+        status: "downloading",
+        title: "Secret transfer title",
+        downloadId: "no-exposure",
+      },
+    ];
+    const triage = await inspect.inspectWanted(
+      "admin",
+      { ...q, triage: true },
+      f.permission,
+    );
+    expect(triage).toMatchObject({
+      state: "observed",
+      transferEvidence: "first-queue-page-checked",
+      triage: {
+        queueRowsObserved: 1,
+        rows: [{ queueRelation: "reported-exact" }],
+      },
+    });
+    expect(JSON.stringify(triage)).not.toMatch(
+      /Secret transfer title|no-exposure/u,
+    );
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/wanted/missing?page=1&pageSize=25&monitored=true" +
+        (kind === "sonarr" ? "&includeSeries=true" : ""),
+      "/private/api/v3/queue?page=1&pageSize=25",
+    ]);
+    const unavailableRaw = { ...f.queue };
+    f.queue.records = [];
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectWanted(
+        "admin",
+        { ...q, triage: true },
+        f.permission,
+      ),
+    ).toMatchObject({
+      state: "observed",
+      transferEvidence: "queue-page-unavailable",
+      triage: { rows: [{ queueRelation: "unavailable" }] },
+    });
+    Object.assign(f.queue, unavailableRaw);
+    f.paths.length = 0;
     f.wanted.records = [{ ...row, hasFile: true }];
     expect(
       await inspect.inspectWanted(

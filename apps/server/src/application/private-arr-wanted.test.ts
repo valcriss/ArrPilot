@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
 import {
+  attachPrivateWantedTriage,
   privateWantedInput,
   privateWantedOutput,
   projectPrivateWanted,
   matchesPrivateWantedPage,
 } from "./private-arr-wanted.js";
+import { projectPrivateQueue } from "./private-arr-queue.js";
 const source = "arr-12345678-1234-1234-1234-123456789abc";
 const now = new Date("2026-12-23T00:00:00Z");
 const page = (records: unknown[], number = 1, total = records.length) => ({
@@ -236,4 +238,207 @@ test("native Radarr wanted rows preserve a positive canonical identity only when
   if (unknown.state !== "observed")
     throw new Error("expected observed native row");
   expect(unknown.rows[0]?.media).not.toHaveProperty("tmdbId");
+});
+
+test("explicit triage separates metadata eligibility from exact or ambiguous first-page queue evidence", () => {
+  const request = { ...missing, triage: true as const };
+  const wanted = projectPrivateWanted(
+    "Sonarr",
+    request,
+    page([
+      { ...ep, id: 11, seasonNumber: 1, airDateUtc: "2026-12-20T00:00:00Z" },
+      { ...ep, id: 12, seasonNumber: 1, airDateUtc: "2027-01-02T00:00:00Z" },
+      {
+        ...ep,
+        id: 13,
+        seriesId: 4,
+        series: { ...ep.series, id: 4 },
+        seasonNumber: 1,
+        airDateUtc: undefined,
+      },
+      {
+        ...ep,
+        id: 14,
+        seriesId: 5,
+        series: { ...ep.series, id: 5 },
+        seasonNumber: 1,
+        airDateUtc: "2026-12-22T00:00:00Z",
+      },
+      { ...ep, id: 15 },
+    ]),
+    now,
+  );
+  const raw = page([
+    {
+      id: 101,
+      seriesId: 3,
+      episodeId: 11,
+      title: "secret queue title",
+      status: "downloading",
+      downloadId: "private-id",
+      outputPath: "/private",
+    },
+    { id: 102, seriesId: 4, status: "queued" },
+    { id: 103, seriesId: 6, episodeId: 14, status: "downloading" },
+  ]);
+  const queue = projectPrivateQueue("Sonarr", 1, raw, now);
+  const result = attachPrivateWantedTriage(wanted, raw, queue);
+  expect(matchesPrivateWantedPage(result, request)).toBe(true);
+  expect(matchesPrivateWantedPage(result, missing)).toBe(false);
+  expect(result).toMatchObject({
+    state: "observed",
+    transferEvidence: "first-queue-page-checked",
+    diskEvidence: "not-checked",
+    actionability: "not-established",
+    triage: {
+      queueTotalRecords: 3,
+      queueRowsObserved: 3,
+      rows: [
+        {
+          nativeId: 11,
+          eligibility: "eligible-metadata",
+          queueRelation: "reported-exact",
+          daysSinceAir: 3,
+        },
+        {
+          nativeId: 12,
+          eligibility: "future",
+          queueRelation: "not-observed-first-page",
+          daysSinceAir: null,
+        },
+        {
+          nativeId: 13,
+          eligibility: "unknown",
+          queueRelation: "reported-series-only",
+          daysSinceAir: null,
+        },
+        {
+          nativeId: 14,
+          eligibility: "eligible-metadata",
+          queueRelation: "not-observed-first-page",
+          daysSinceAir: 1,
+        },
+        {
+          nativeId: 15,
+          eligibility: "special",
+          queueRelation: "not-observed-first-page",
+          daysSinceAir: null,
+        },
+      ],
+      eligibilityCounts: {
+        "eligible-metadata": 2,
+        future: 1,
+        unknown: 1,
+        special: 1,
+      },
+      queueCounts: {
+        "reported-exact": 1,
+        "reported-series-only": 1,
+        "not-observed-first-page": 3,
+      },
+    },
+  });
+  expect(JSON.stringify(result)).not.toMatch(
+    /secret queue title|private-id|\/private/u,
+  );
+  if (result.state !== "observed" || !result.triage)
+    throw new Error("Missing triage");
+  expect(
+    privateWantedOutput.safeParse({
+      ...result,
+      triage: {
+        ...result.triage,
+        rows: result.triage.rows.map((r, i) =>
+          i === 0 ? { ...r, nativeId: 99 } : r,
+        ),
+      },
+    }).success,
+  ).toBe(false);
+  expect(
+    attachPrivateWantedTriage(wanted, raw, { state: "unavailable" }),
+  ).toMatchObject({
+    transferEvidence: "queue-page-unavailable",
+    triage: {
+      queueTotalRecords: null,
+      queueRowsObserved: null,
+      queueCounts: { unavailable: 5 },
+    },
+  });
+  expect(
+    attachPrivateWantedTriage(
+      wanted,
+      page([{ ...raw.records[0], id: 99 }]),
+      queue,
+    ),
+  ).toMatchObject({ transferEvidence: "queue-page-unavailable" });
+});
+
+test("movie availability uses native flag and cutoff, not calendar dates as missing age", () => {
+  const request = { ...missing, triage: true as const };
+  const wanted = projectPrivateWanted(
+    "Radarr",
+    request,
+    page([
+      movie,
+      { ...movie, id: 2, isAvailable: false },
+      { ...movie, id: 3, isAvailable: undefined },
+    ]),
+    now,
+  );
+  const raw = page([{ id: 88, movieId: 1, status: "queued" }]);
+  const result = attachPrivateWantedTriage(
+    wanted,
+    raw,
+    projectPrivateQueue("Radarr", 1, raw, now),
+  );
+  expect(result).toMatchObject({
+    triage: {
+      rows: [
+        {
+          nativeId: 1,
+          eligibility: "eligible-metadata",
+          queueRelation: "reported-exact",
+          daysSinceAir: null,
+        },
+        {
+          nativeId: 2,
+          eligibility: "not-available",
+          queueRelation: "not-observed-first-page",
+          daysSinceAir: null,
+        },
+        {
+          nativeId: 3,
+          eligibility: "unknown",
+          queueRelation: "not-observed-first-page",
+          daysSinceAir: null,
+        },
+      ],
+    },
+  });
+  const cutoff = projectPrivateWanted(
+    "Radarr",
+    { ...request, mode: "cutoff" },
+    page([{ ...movie, hasFile: true }]),
+    now,
+  );
+  expect(
+    attachPrivateWantedTriage(
+      cutoff,
+      raw,
+      projectPrivateQueue("Radarr", 1, raw, now),
+    ),
+  ).toMatchObject({ triage: { rows: [{ eligibility: "quality-upgrade" }] } });
+  const noWatch = projectPrivateWanted(
+    "Radarr",
+    { ...request, monitored: false },
+    page([{ ...movie, monitored: false }]),
+    now,
+  );
+  expect(
+    attachPrivateWantedTriage(
+      noWatch,
+      raw,
+      projectPrivateQueue("Radarr", 1, raw, now),
+    ),
+  ).toMatchObject({ triage: { rows: [{ eligibility: "unmonitored" }] } });
 });
