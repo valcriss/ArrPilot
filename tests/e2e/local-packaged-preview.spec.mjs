@@ -887,11 +887,18 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await page.unroute("**/instance-drafts/private-queue-pair");
     let historyReads = 0;
     await page.route("**/instance-drafts/private-history", async (route) => {
-      historyReads++;
       const input = route.request().postDataJSON();
+      if (!input.relatedTo) historyReads++;
       expect(input.page).toBe(1);
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
-      expect(input.filters).toEqual({ event: "import-recorded" });
+      if (input.relatedTo) {
+        expect(input.filters).toBeUndefined();
+        expect(input.relatedTo).toEqual({
+          page: 1,
+          eventId: 1,
+          filters: { event: "import-recorded" },
+        });
+      } else expect(input.filters).toEqual({ event: "import-recorded" });
       return route.fulfill({
         json: {
           state: "observed",
@@ -904,6 +911,15 @@ test("the private setup saves disabled drafts after two factors and never reveal
           fileEvidence: "not-checked",
           receiptCorrelation: "not-established",
           appliedFilters: input.filters,
+          ...(input.relatedTo
+            ? {
+                relatedHistory: {
+                  anchor: input.relatedTo,
+                  media: { kind: "movie", movieId: 5 },
+                  identity: "same-source-native-transfer-and-media",
+                },
+              }
+            : {}),
           pageSummary: {
             scope: "current-page-events",
             entries: 2,
@@ -1000,7 +1016,29 @@ test("the private setup saves disabled drafts after two factors and never reveal
         { exact: true },
       ),
     ).toBeVisible();
-    await readHistory.click();
+    await historyPanel
+      .getByRole("button", { name: "Voir les événements de ce transfert" })
+      .first()
+      .click();
+    await expect(
+      historyPanel.getByText(
+        "Même transfert déclaré (événement n°1). Ni état final ni fichier prouvé.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(
+      historyPanel.getByRole("button", {
+        name: "Retour à l’historique général",
+      }),
+    ).toBeVisible();
+    await expect(
+      historyPanel.getByRole("button", {
+        name: "Voir les événements de ce transfert",
+      }),
+    ).toHaveCount(0);
+    await historyPanel
+      .getByRole("button", { name: "Retour à l’historique général" })
+      .click();
     await expect(
       historyPanel.getByText("Historique indisponible.", { exact: true }),
     ).toBeVisible();

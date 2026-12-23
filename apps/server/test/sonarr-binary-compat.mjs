@@ -47,6 +47,10 @@ import {
   seedSyntheticSeries,
   seedSyntheticMovie,
 } from "./pinned-arr-catalogue-seeds.mjs";
+import {
+  resolveHistoryTransferAnchor,
+  projectRelatedTransferHistory,
+} from "../dist/application/private-arr-history.js";
 import { assertPackagedNativeRead } from "./packaged-native-read-proof.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 import {
@@ -812,6 +816,62 @@ async function checkPinnedHistory(kind, binary, version) {
         (await proof("arrpilot-fixture-attempt-a")).status,
         "unverified",
       );
+      // Real native paged endpoint: one anchor fell onto page 2 after seeding
+      // 26 events; transfer ID filter and exact media/episode scope run before
+      // pagination and recover both fictional events, not the unrelated import.
+      const nativeKind = kind === "sonarr" ? "Sonarr" : "Radarr";
+      const base = `http://127.0.0.1:${port}/compat/api/v3/history?`;
+      const include =
+        kind === "sonarr"
+          ? "includeSeries=true&includeEpisode=true"
+          : "includeMovie=true";
+      const get = async (page, extra = "") => {
+        const response = await globalThis.fetch(
+          base +
+            `page=${page}&pageSize=25&sortKey=date&sortDirection=descending&` +
+            include +
+            extra,
+          {
+            headers: { "X-Api-Key": key },
+            signal: globalThis.AbortSignal.timeout(6000),
+            redirect: "error",
+          },
+        );
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const last = await get(2);
+      assert.equal(last.totalRecords, 26);
+      assert.equal(last.records.length, 1);
+      const anchor = { page: 2, eventId: last.records[0].id };
+      const identity = resolveHistoryTransferAnchor(nativeKind, anchor, last);
+      assert.equal(identity.downloadId, "arrpilot-fixture-attempt-a");
+      const mediaScope =
+        kind === "sonarr"
+          ? `&seriesIds=${target.seriesId}&episodeId=${target.episodeId}`
+          : `&movieIds=${target.movieId}`;
+      const scoped = await get(
+        1,
+        mediaScope + "&downloadId=" + encodeURIComponent(identity.downloadId),
+      );
+      assert.equal(scoped.totalRecords, 2);
+      const related = projectRelatedTransferHistory(
+        nativeKind,
+        1,
+        anchor,
+        identity,
+        scoped,
+      );
+      assert.equal(related.state, "observed");
+      assert.deepEqual(
+        related.rows.map((row) => row.event),
+        ["failure-recorded", "grab-recorded"],
+      );
+      assert.equal(
+        related.relatedHistory.identity,
+        "same-source-native-transfer-and-media",
+      );
+      assert.doesNotMatch(JSON.stringify(related), /arrpilot-fixture-attempt/u);
       const queue = await createLocalArrQueueFixture(
         kind === "sonarr" ? "Sonarr" : "Radarr",
         (raw) => projectDemoArrQueue(kind, raw),

@@ -608,7 +608,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           "read_local_arr_download_history",
           {
             description:
-              "Read one fresh page of native Sonarr or Radarr history for one explicitly approved source. Events record what Arr reported, not current file availability or correlation with an ArrPilot command. Up to 25 entries per page and 100 pages. Optional filters.event narrows the native source by event type before pagination. Page event counts and observed date range cover only the current page, not a success rate. Exact reported native transfer identities group related events on the same page and film or episode even if the transfer is absent from the queue. Multiple reported outcomes remain distinct; eventSpanSeconds is only the interval between dated events, not transfer duration. Media names only if nested native metadata matches the event media IDs; paths, download IDs and raw messages are omitted. No client access or writes.",
+              "Read one fresh page of native Sonarr or Radarr history for one explicitly approved source. Events record what Arr reported, not current file availability or correlation with an ArrPilot command. Up to 25 entries per page and 100 pages. Optional filters.event narrows the native source by event type before pagination. To drill into an exact transfer from a visible event, supply relatedTo: { page, eventId, filters? } (the original page and original filter), without top-level filters. The selected event is freshly re-read and its exact native transfer ID and film/episode scope filter the requested page. If the event moved or identity is unknown, the result is unavailable; no raw transfer ID is returned. Page event counts and observed date range cover only the current page, not a success rate. Exact reported native transfer identities group related events on the same page and film or episode even if the transfer is absent from the queue. Multiple reported outcomes remain distinct; eventSpanSeconds is only the interval between dated events, not transfer duration. Media names only if nested native metadata matches the event media IDs; paths, download IDs and raw messages are omitted. No client access or writes.",
             inputSchema: privateHistoryInput,
             outputSchema: privateHistoryOutput,
             annotations: {
@@ -633,7 +633,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             if (
               !output.success ||
               signal.aborted ||
-              !matchesPrivateHistoryPage(output.data, input.page, input.filters)
+              !matchesPrivateHistoryPage(
+                output.data,
+                input.page,
+                input.filters,
+                input.relatedTo,
+              )
             )
               return {
                 isError: true,

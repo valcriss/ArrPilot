@@ -3170,6 +3170,7 @@ export function createLocalWebLoginRoutes(
                 output.data,
                 query.data.page,
                 query.data.filters,
+                query.data.relatedTo,
               )
               ? reply(response, 200, undefined, output.data)
               : reply(response, 404);

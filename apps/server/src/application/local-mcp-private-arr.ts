@@ -786,6 +786,7 @@ export function createLocalMcpApprovedCataloguePage(
               output.data,
               query.data.page,
               query.data.filters,
+              query.data.relatedTo,
             )
             ? output.data
             : null;

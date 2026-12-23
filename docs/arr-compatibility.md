@@ -598,3 +598,25 @@ adapter acknowledgment, ambiguous result and actual transfer/import/file
 are separate evidence. Disabled private drafts cannot acquire write
 admission. Restored installations hold command writes pending reconciliation;
 no automatic retry, real connection or grab is provided by this registry.
+
+### Selected transfer history across native pages
+
+Both pinned history controllers accept `downloadId` and exact media scope
+(`movieIds` for Radarr; `seriesIds` plus `episodeId` for Sonarr), before
+pagination. An explicit visible event selection re-reads the bounded original
+page, then requests the exact same native transfer and film/episode identity.
+The caller cannot provide a native download ID. The server refuses the entire
+response if a record violates the scoped identity; totals are never computed
+by filtering a page locally. No raw transfer ID, paths or source data are
+exposed. A missing/stale anchor or a refused read is unavailable, rather than
+proof of absence. Unlike same-page groups this supports a bounded walk through
+the transfer's own history. It establishes neither command correlation nor
+final state/file presence.
+
+Pinned source: [Sonarr HistoryController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/History/HistoryController.cs),
+[Radarr HistoryController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/History/HistoryController.cs).
+Native compatibility tests seed 26 fictional events offline and prove an
+anchor on page 2 can retrieve the two exact matching events, before pagination.
+The packaged Web/OAuth MCP test uses a fictional reply on the approved TLS
+relay, with the native endpoint behavior verified separately. No native Arr
+command, client access or actual download is involved.

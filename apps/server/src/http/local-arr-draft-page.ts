@@ -4916,7 +4916,9 @@ function makePrivateHistoryPanel(row, item, group) {
   hint.textContent=label("Événements natifs signalés par Arr, sans preuve de fichier actuel ni lien établi avec une commande ArrPilot. Filtre natif appliqué avant pagination.",
     "Native events reported by Arr, not proof of a current file or correlation with an ArrPilot command. Native filter applies before pagination.");
   const filters=privateNativeHistoryFilterControls(label,()=>reset());
+  const filterSelect=filters.nodes[0].querySelector("select");
   const search=document.createElement("button"); search.type="button"; search.textContent=label("Lire l’historique","Read history");
+  const back=document.createElement("button");back.type="button";back.textContent=label("Retour à l’historique général","Back to general history");back.hidden=true;
   const status=document.createElement("p"); status.setAttribute("role","status");
   const pageSummary=document.createElement("p"),identityGroups=document.createElement("div");
   identityGroups.setAttribute("aria-label",label("Rapprochements dans l’historique","History identity groups"));
@@ -4924,10 +4926,10 @@ function makePrivateHistoryPanel(row, item, group) {
   const previous=document.createElement("button");previous.type="button";previous.textContent=label("Page précédente","Previous page");
   const next=document.createElement("button");next.type="button";next.textContent=label("Page suivante","Next page");
   const events=privateHistoryEventLabels(label);
-  let active, expiry, page=1, nextPage=null;
+  let active, expiry, page=1, nextPage=null, related;
   function reset(){
     active?.abort();active=undefined;clearTimeout(expiry);list.replaceChildren();status.textContent=pageSummary.textContent="";identityGroups.replaceChildren();
-    previous.disabled=next.disabled=true;search.disabled=group?.blocked()??false;page=1;nextPage=null;
+    previous.disabled=next.disabled=true;search.disabled=group?.blocked()??false;page=1;nextPage=null;related=undefined;back.hidden=true;filterSelect.disabled=false;
   }
   function time(value){
     const datetime=new Date(typeof value==="string"?value:"invalid");
@@ -4943,9 +4945,9 @@ function makePrivateHistoryPanel(row, item, group) {
       " · "+(typeof media.episodeTitle==="string"?media.episodeTitle:label("Épisode #","Episode #")+id(media.episodeId));
     return label("Média inconnu","Unknown media");
   }
-  async function load(requestedPage){
+  async function load(requestedPage, anchor){
     if(!csrf||!row.isConnected||group?.blocked()||!panel.open)return;
-    reset();const requestedFilters=filters.value();const controller=new AbortController();active=controller;search.disabled=true;
+    reset();related=anchor;back.hidden=!anchor;filterSelect.disabled=!!anchor;const requestedFilters=anchor?undefined:filters.value();const controller=new AbortController();active=controller;search.disabled=true;
     status.textContent=label("Lecture en cours…","Reading…");
     const current=()=>active===controller&&row.isConnected&&panel.open&&!group?.blocked()&&!controller.signal.aborted;
     const unavailable=()=>{if(current())status.textContent=label("Historique indisponible.","History unavailable.");};
@@ -4953,7 +4955,7 @@ function makePrivateHistoryPanel(row, item, group) {
       const response=await fetch("${privateWebHistoryPath}",{
         method:"POST",cache:"no-store",signal:controller.signal,
         headers:{"Content-Type":"application/json","X-ArrPilot-Csrf":csrf},
-        body:JSON.stringify({source:item.id,page:requestedPage,...(requestedFilters?{filters:requestedFilters}:{})}),
+        body:JSON.stringify({source:item.id,page:requestedPage,...(requestedFilters?{filters:requestedFilters}:{}),...(anchor?{relatedTo:anchor}:{})}),
       });
       if(!current())return;
       if(response.status===401||response.status===403){group?.sessionUnavailable();reset();status.textContent=label("Accès à vérifier de nouveau.","Check access again.");return;}
@@ -4964,12 +4966,20 @@ function makePrivateHistoryPanel(row, item, group) {
          !Number.isSafeInteger(data.totalRecords)||data.totalRecords<0||
          !Array.isArray(data.rows)||data.rows.length>25||
          (data.nextPage!==null&&data.nextPage!==requestedPage+1))return unavailable();
+      const transfer=data.relatedHistory;
+      if(anchor){
+        if(!transfer||transfer.identity!=="same-source-native-transfer-and-media"||transfer.anchor?.page!==anchor.page||transfer.anchor?.eventId!==anchor.eventId||transfer.anchor?.filters?.event!==anchor.filters?.event)return unavailable();
+        const media=transfer.media, positive=value=>Number.isSafeInteger(value)&&value>0&&value<=2147483647;
+        if(!media||(item.kind==="radarr"?(media.kind!=="movie"||!positive(media.movieId)):(media.kind!=="episode"||!positive(media.seriesId)||!positive(media.episodeId))))return unavailable();
+        if(data.rows.some(entry=>media.kind==="movie"?entry.media?.kind!=="movie"||entry.media.movieId!==media.movieId:entry.media?.kind!=="episode"||entry.media.seriesId!==media.seriesId||entry.media.episodeId!==media.episodeId))return unavailable();
+      }else if(transfer!==undefined)return unavailable();
       const proof=checkedNativeHistoryGroups(data);if(proof===null)return unavailable();
       const groupedIds=new Set(proof.groups.flatMap(g=>g.eventIds));
       page=requestedPage;nextPage=data.nextPage;
       status.textContent=data.totalRecords===0?label("Aucun événement signalé.","No events reported."):
         label("Page ","Page ")+page+" · "+data.totalRecords+label(" événements signalés"," reported events");
       status.append(" · ",time(data.observedAt));
+      if(anchor)status.append(" · "+label("Même transfert déclaré (événement n°","Same reported transfer (event #")+anchor.eventId+label("). Ni état final ni fichier prouvé.","). Neither final state nor file proven."));
       if(requestedFilters)status.append(" · "+label("filtré par Arr","filtered by Arr"));
       if(data.beyondPageLimit)status.append(" · "+label("Limite de 100 pages.","100-page limit."));
       appendPrivatePageSummary(pageSummary,data,false,label,french);
@@ -4982,6 +4992,11 @@ function makePrivateHistoryPanel(row, item, group) {
         if([480,576,720,1080,2160].includes(entry.reportedResolution))
           li.append(" · "+label("Résolution déclarée : ","Reported resolution: ")+entry.reportedResolution+"p");
         if(groupedIds.has(entry.eventId))li.append(" · ",label("Événement n°","Event #")+entry.eventId);
+        if(!anchor&&["grab-recorded","import-recorded","failure-recorded","ignored-recorded"].includes(entry.event)&&Number.isSafeInteger(entry.eventId)&&entry.eventId>0&&entry.eventId<=2147483647){
+          const detail=document.createElement("button");detail.type="button";detail.textContent=label("Voir les événements de ce transfert","View events for this transfer");
+          detail.addEventListener("click",()=>void load(1,{page:requestedPage,eventId:entry.eventId,...(requestedFilters?{filters:requestedFilters}:{})}));
+          li.append(" ",detail);
+        }
         list.append(li);
       }
       previous.disabled=page<=1;next.disabled=nextPage===null;expiry=setTimeout(reset,60000);
@@ -4989,10 +5004,11 @@ function makePrivateHistoryPanel(row, item, group) {
     finally{if(active===controller){active=undefined;search.disabled=false;}}
   }
   search.addEventListener("click",()=>void load(1));
-  previous.addEventListener("click",()=>{if(page>1)void load(page-1);});
-  next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage);});
+  back.addEventListener("click",()=>void load(related?.page??1));
+  previous.addEventListener("click",()=>{if(page>1)void load(page-1,related);});
+  next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage,related);});
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
-  panel.append(summary,hint,...filters.nodes," ",search,status,pageSummary,identityGroups,list,previous," ",next);
+  panel.append(summary,hint,...filters.nodes," ",search," ",back,status,pageSummary,identityGroups,list,previous," ",next);
   reset();return {panel,reset};
 }
 

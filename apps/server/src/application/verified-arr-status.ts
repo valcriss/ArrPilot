@@ -29,6 +29,10 @@ import {
   projectPrivateHistory,
   privateHistoryFilters,
   historyNativeEventType,
+  resolveHistoryTransferAnchor,
+  projectRelatedTransferHistory,
+  privateHistoryAnchor,
+  type PrivateHistoryAnchor,
   type PrivateHistoryFilters,
   type privateHistoryOutput,
 } from "./private-arr-history.js";
@@ -181,6 +185,7 @@ type ArrReadPath =
   | `/api/v3/calendar?${string}`
   | QueueReadPath
   | HistoryReadPath
+  | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true&seriesIds=${number}&episodeId=${number}` | `includeMovie=true&movieIds=${number}`}&downloadId=${string}`
   | `/api/v3/movie/${number}`
   | `/api/v3/series/${number}`
   | `/api/v3/command/${number}`
@@ -469,8 +474,7 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
           nativeId,
           chosen,
         );
-        if (nativeId !== undefined && value.state === "observed")
-          observe?.(raw, value);
+        if (value.state === "observed") observe?.(raw, value);
         return value;
       },
       maxPrivateHistoryBytes,
@@ -479,6 +483,74 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
     return result.state === "observed"
       ? result
       : ({ state: "unavailable" } as const);
+  };
+}
+
+/** Drill into the exact transfer of one freshly observed native event.
+ * The caller supplies only an event/page selection; the native download ID
+ * is resolved internally from that approved source and not returned. */
+export function createVerifiedRelatedHistoryReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    page: number,
+    anchor: PrivateHistoryAnchor,
+  ) => {
+    const selection = privateHistoryAnchor.safeParse(anchor);
+    const unavailable = { state: "unavailable" } as const;
+    if (
+      !permit ||
+      !selection.success ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > privateHistoryMaxPage
+    )
+      return unavailable;
+    let identity: ReturnType<typeof resolveHistoryTransferAnchor> = null;
+    const observed = await createVerifiedPrivateHistoryReader(options)(
+      input,
+      permit,
+      selection.data.page,
+      undefined,
+      selection.data.filters,
+      (raw) => {
+        identity = resolveHistoryTransferAnchor(
+          input.kind,
+          selection.data,
+          raw,
+        );
+      },
+    );
+    const target = identity as ReturnType<typeof resolveHistoryTransferAnchor>;
+    if (
+      observed.state !== "observed" ||
+      !target ||
+      permit.signal.aborted ||
+      !(await permit.canContinue())
+    )
+      return unavailable;
+    const media = target.media;
+    const scope =
+      media.kind === "movie"
+        ? (`includeMovie=true&movieIds=${media.movieId}` as const)
+        : (`includeSeries=true&includeEpisode=true&seriesIds=${media.seriesId}&episodeId=${media.episodeId}` as const);
+    // readTransferIdentity has already validated the bounded opaque ID alphabet.
+    const path =
+      `/api/v3/history?page=${page}&pageSize=25&sortKey=date&sortDirection=descending&${scope}&downloadId=${encodeURIComponent(target.downloadId)}` as const;
+    const result = await createVerifiedRead(
+      options,
+      path,
+      (kind, body) =>
+        projectRelatedTransferHistory(
+          kind,
+          page,
+          selection.data,
+          target,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      maxPrivateHistoryBytes,
+    )(input, permit);
+    return result.state === "observed" ? result : unavailable;
   };
 }
 
