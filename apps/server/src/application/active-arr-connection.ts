@@ -63,6 +63,16 @@ import {
   readScheduledDraftInput,
   cancelScheduledDraftInput,
 } from "./scheduled-search-draft-review.js";
+import {
+  createSchedulerRuleReview,
+  prepareSchedulerRuleInput,
+  confirmSchedulerRuleInput,
+  listSchedulerRuleInput,
+  cancelSchedulerRuleInput,
+  listSchedulerMaintenanceInput,
+  createSchedulerMaintenanceInput,
+  cancelSchedulerMaintenanceInput,
+} from "./scheduled-search-rule-review.js";
 import { createPrivateCommandReconciliation } from "./private-command-reconciliation.js";
 import { createPrivateCommandObservation } from "./private-command-observation.js";
 import { privateCommandStatusInput } from "./private-command-status.js";
@@ -134,6 +144,13 @@ export const activeArrInput = z.discriminatedUnion("action", [
   listScheduledDraftInput,
   readScheduledDraftInput,
   cancelScheduledDraftInput,
+  prepareSchedulerRuleInput,
+  confirmSchedulerRuleInput,
+  listSchedulerRuleInput,
+  cancelSchedulerRuleInput,
+  listSchedulerMaintenanceInput,
+  createSchedulerMaintenanceInput,
+  cancelSchedulerMaintenanceInput,
   prepareTargetedAccessInput,
   confirmTargetedAccessInput,
   targetedSearchExecuteInput,
@@ -234,6 +251,7 @@ export function activeArrBindingStore({
 export function createActiveArrConnections(
   options: Omit<Options, "store"> & {
     store: Store;
+    schedulerAvailable?: () => boolean;
     commandConnect?: NonNullable<
       Parameters<typeof createTargetedSearchExecution>[0]["commandConnect"]
     >;
@@ -270,6 +288,11 @@ export function createActiveArrConnections(
     { ...options, store: activeArrBindingStore(options) },
     "private-web",
     { streamRadarr: true },
+  );
+  const schedulerRules = createSchedulerRuleReview(
+    store,
+    activeReader.inspectQualityProfiles,
+    options.schedulerAvailable ?? (() => false),
   );
   const scheduledDrafts = createScheduledSearchDraftReview(
     store,
@@ -481,6 +504,16 @@ export function createActiveArrConnections(
       input.action === "command-gate-confirm"
     )
       return gateReview(actor, sessionToken, scope, input, permission);
+    if (
+      input.action === "scheduled-rule-prepare" ||
+      input.action === "scheduled-rule-confirm" ||
+      input.action === "scheduled-rule-list" ||
+      input.action === "scheduled-rule-cancel" ||
+      input.action === "scheduled-maintenance-list" ||
+      input.action === "scheduled-maintenance-create" ||
+      input.action === "scheduled-maintenance-cancel"
+    )
+      return schedulerRules(actor, sessionToken, scope, input, permission);
     if (
       input.action === "scheduled-draft-prepare" ||
       input.action === "scheduled-draft-save" ||

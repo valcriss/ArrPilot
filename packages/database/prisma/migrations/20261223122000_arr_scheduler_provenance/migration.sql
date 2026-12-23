@@ -213,4 +213,18 @@ WHEN (NEW.state IN ('reserved','dispatching') AND NEW.origin <>
  (SELECT CASE WHEN channel='scheduler' THEN 'scheduler' ELSE 'actor' END FROM arr_command_intents WHERE id=NEW.command_id))
  OR (NEW.origin='scheduler' AND NEW.state NOT IN ('reserved','dispatching'))
 BEGIN SELECT RAISE(ABORT,'invalid command event provenance'); END;
+-- Administrative maintenance windows use absolute UTC instants and explicit
+-- fixed recurrence, with a bounded lifetime. Cancellation is retained.
+CREATE TABLE "arr_scheduler_maintenance_windows" (
+ "id" TEXT PRIMARY KEY NOT NULL,
+ "instance_id" TEXT REFERENCES "arr_instances"("id") ON DELETE SET NULL ON UPDATE RESTRICT,
+ "creator_id" TEXT REFERENCES "user_accounts"("id") ON DELETE SET NULL ON UPDATE RESTRICT,
+ "created_at_ms" INTEGER NOT NULL CHECK("created_at_ms">0),
+ "starts_at_ms" INTEGER NOT NULL CHECK("starts_at_ms">="created_at_ms"),
+ "duration_ms" INTEGER NOT NULL CHECK("duration_ms" BETWEEN 60000 AND 86400000),
+ "repeat_ms" INTEGER NOT NULL CHECK("repeat_ms" IN (0,86400000,604800000) AND ("repeat_ms"=0 OR "duration_ms"<"repeat_ms")),
+ "ends_at_ms" INTEGER NOT NULL CHECK("ends_at_ms">="starts_at_ms"+"duration_ms" AND "ends_at_ms"<="starts_at_ms"+31622400000 AND ("repeat_ms"<>0 OR "ends_at_ms"="starts_at_ms"+"duration_ms")),
+ "cancelled_at_ms" INTEGER CHECK("cancelled_at_ms" IS NULL OR "cancelled_at_ms">="created_at_ms")
+);
+CREATE INDEX "arr_scheduler_maintenance_source_idx" ON "arr_scheduler_maintenance_windows"("instance_id","starts_at_ms","ends_at_ms");
 COMMIT;

@@ -46,6 +46,7 @@ model UserAccount {
   scheduledSearchDrafts ArrScheduledSearchDraft[]
   scheduledSearchRules ArrScheduledSearchRule[]
   scheduledSearchRuns ArrScheduledSearchRun[]
+  schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
 
   @@map("user_accounts")
 }
@@ -110,6 +111,7 @@ model ArrInstance {
   scheduledSearchDrafts ArrScheduledSearchDraft[]
   scheduledSearchRules ArrScheduledSearchRule[]
   scheduledSearchRuns ArrScheduledSearchRun[]
+  schedulerMaintenanceWindows ArrSchedulerMaintenanceWindow[]
 
   @@map("arr_instances")
 }
@@ -426,4 +428,21 @@ model ArrScheduledSearchRun {
   @@unique([ruleId,dueAtMs])
   @@index([ruleId,startedAtMs,id],map:"arr_scheduled_search_runs_rule_idx")
   @@map("arr_scheduled_search_runs")
+}
+
+
+model ArrSchedulerMaintenanceWindow {
+  id String @id
+  instanceId String? @map("instance_id")
+  creatorId String? @map("creator_id")
+  createdAtMs BigInt @map("created_at_ms")
+  startsAtMs BigInt @map("starts_at_ms")
+  durationMs BigInt @map("duration_ms")
+  repeatMs BigInt @map("repeat_ms")
+  endsAtMs BigInt @map("ends_at_ms")
+  cancelledAtMs BigInt? @map("cancelled_at_ms")
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  @@index([instanceId,startsAtMs,endsAtMs],map:"arr_scheduler_maintenance_source_idx")
+  @@map("arr_scheduler_maintenance_windows")
 }

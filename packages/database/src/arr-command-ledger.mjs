@@ -837,8 +837,16 @@ function mutate(db, q, scheduler) {
     return permission ? reserve(db, q, permission) : hidden;
   const row = get(db, q.operationId);
   if (!owns(row, q)) return hidden;
-  if (q.action === "reconcile-targeted")
+  if (q.action === "reconcile-targeted") {
+    if (
+      scheduler &&
+      (row.channel !== "scheduler" ||
+        row.scheduler_run_id !== scheduler.runId ||
+        row.targeted_write_epoch !== scheduler.writeEpoch)
+    )
+      return hidden;
     return reconcileTargeted(db, q, row, permission);
+  }
   // Interactive claim/admit/settle cannot drive scheduler receipts even if
   // the user owns them. The internal worker must present the exact run claim.
   if (
@@ -992,10 +1000,39 @@ export function runSchedulerCommandMutationInSnapshot(db, request, scheduler) {
     !scheduler ||
     !uuid(scheduler.runId) ||
     request.schedulerRunId !== scheduler.runId ||
-    !["reserve", "claim", "admit-dispatch", "settle"].includes(request.action)
+    ![
+      "reserve",
+      "claim",
+      "admit-dispatch",
+      "settle",
+      "reconcile-targeted",
+    ].includes(request.action)
   )
     return hidden;
   return mutate(db, request, scheduler);
+}
+export function readSchedulerReceiptInSnapshot(
+  db,
+  actor,
+  sourceId,
+  operationId,
+  runId,
+) {
+  const q = { actor, sourceId, operationId };
+  const permission = allowed(db, actor, sourceId, true);
+  const row = get(db, operationId);
+  return permission &&
+    permission.role === "administrator" &&
+    owns(row, q) &&
+    row.channel === "scheduler" &&
+    row.scheduler_run_id === runId &&
+    row.state === "accepted" &&
+    row.reconciled_at_ms === null &&
+    row.source_activation_id === permission.activationId &&
+    row.targeted_write_epoch === permission.targetedEpoch &&
+    permission.kind === (row.target_kind === "film" ? "radarr" : "sonarr")
+    ? receipt(db, row)
+    : null;
 }
 export function runCommandLedgerUnderLease(file, request) {
   if (!request) return { state: "invalid" };

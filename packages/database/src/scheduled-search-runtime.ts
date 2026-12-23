@@ -6,8 +6,12 @@ import {
   signedInAdministrator,
   readScheduledSearchDraftSnapshot,
 } from "./arr-active-connection.js";
-import { runSchedulerCommandMutationInSnapshot } from "./arr-command-ledger.mjs";
-import type { CommandLedgerResult } from "./startup-check.mjs";
+import {
+  runSchedulerCommandMutationInSnapshot,
+  readSchedulerReceiptInSnapshot,
+  parseCommandLedgerRequest,
+} from "./arr-command-ledger.mjs";
+import type { CommandLedgerResult, CommandReceipt } from "./startup-check.mjs";
 import type { ScheduledSearchDraft } from "./scheduled-search-draft.js";
 import type {
   RuleStatus,
@@ -20,6 +24,11 @@ import type {
   SchedulerObservation,
   WorkerAction,
   WorkerRequest,
+  SchedulerHealthBinding,
+  SchedulerMaintenanceInput,
+  SchedulerMaintenanceSummary,
+  SchedulerReceiptBinding,
+  SchedulerTerminalEvidence,
 } from "./scheduled-search-runtime-types.js";
 export type { SchedulerObservation } from "./scheduled-search-runtime-types.js";
 
@@ -227,6 +236,195 @@ function suspend(
     origin,
   );
 }
+/** A maintenance window is authoritative in the same SQLite transaction
+ * that admits commands. Recurrences are fixed UTC intervals, never local
+ * wall-clock approximations. The end instant is exclusive. */
+function inMaintenance(db: DatabaseSync, sourceId: string, t: number) {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM arr_scheduler_maintenance_windows
+    WHERE instance_id=? AND cancelled_at_ms IS NULL AND starts_at_ms<=? AND ends_at_ms>?
+    AND ((repeat_ms=0 AND ?-starts_at_ms<duration_ms) OR
+      (repeat_ms>0 AND (? - starts_at_ms)%repeat_ms<duration_ms)) LIMIT 1`,
+    )
+    .get(sourceId, t, t, t, t);
+}
+export function createSchedulerMaintenanceUnderLease(
+  file: string,
+  actor: string,
+  input: SchedulerMaintenanceInput,
+  digest: Uint8Array,
+): string | null {
+  if (
+    typeof actor !== "string" ||
+    !session(digest) ||
+    !input ||
+    typeof input.sourceId !== "string" ||
+    !validTime(input.startsAtMs) ||
+    !validTime(input.endsAtMs) ||
+    !Number.isSafeInteger(input.durationMs) ||
+    input.durationMs < 60000 ||
+    input.durationMs > day ||
+    ![0, day, 7 * day].includes(input.repeatMs) ||
+    (input.repeatMs !== 0 && input.durationMs >= input.repeatMs) ||
+    input.endsAtMs < input.startsAtMs + input.durationMs ||
+    input.endsAtMs > input.startsAtMs + 366 * day ||
+    (input.repeatMs === 0 &&
+      input.endsAtMs !== input.startsAtMs + input.durationMs)
+  )
+    return null;
+  return write(file, (db) => {
+    const t = nowMs();
+    if (
+      !signedInAdministrator(db, actor, digest, t) ||
+      input.startsAtMs < t ||
+      !db
+        .prepare("SELECT 1 FROM arr_instances WHERE id=? AND is_enabled=1")
+        .get(input.sourceId)
+    )
+      return null;
+    const count = db
+      .prepare(
+        "SELECT count(*) AS n FROM arr_scheduler_maintenance_windows WHERE instance_id=? AND cancelled_at_ms IS NULL AND ends_at_ms>?",
+      )
+      .get(input.sourceId, t)?.n;
+    if (typeof count !== "number" || count >= 64) return null;
+    const id = randomUUID();
+    db.prepare(
+      "INSERT INTO arr_scheduler_maintenance_windows(id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms) VALUES(?,?,?,?,?,?,?,?)",
+    ).run(
+      id,
+      input.sourceId,
+      actor,
+      t,
+      input.startsAtMs,
+      input.durationMs,
+      input.repeatMs,
+      input.endsAtMs,
+    );
+    return id;
+  });
+}
+export function cancelSchedulerMaintenanceUnderLease(
+  file: string,
+  actor: string,
+  id: string,
+  digest: Uint8Array,
+  expectedSource?: string,
+): boolean {
+  if (typeof actor !== "string" || !validUuid(id) || !session(digest))
+    return false;
+  return write(file, (db) => {
+    const t = nowMs();
+    if (!signedInAdministrator(db, actor, digest, t)) return false;
+    return (
+      db
+        .prepare(
+          "UPDATE arr_scheduler_maintenance_windows SET cancelled_at_ms=? WHERE id=? AND cancelled_at_ms IS NULL AND ends_at_ms>? AND (? IS NULL OR instance_id=?)",
+        )
+        .run(t, id, t, expectedSource ?? null, expectedSource ?? null)
+        .changes === 1
+    );
+  });
+}
+export function listSchedulerMaintenanceUnderLease(
+  file: string,
+  actor: string,
+  sourceId: string,
+  digest: Uint8Array,
+): readonly SchedulerMaintenanceSummary[] | null {
+  if (
+    typeof actor !== "string" ||
+    typeof sourceId !== "string" ||
+    !session(digest)
+  )
+    return null;
+  return read(file, (db) => {
+    const t = nowMs();
+    if (!signedInAdministrator(db, actor, digest, t)) return null;
+    return db
+      .prepare(
+        "SELECT id,starts_at_ms,duration_ms,repeat_ms,ends_at_ms,cancelled_at_ms FROM arr_scheduler_maintenance_windows WHERE instance_id=? ORDER BY starts_at_ms DESC,id LIMIT 100",
+      )
+      .all(sourceId)
+      .flatMap((r) => {
+        if (
+          !validUuid(r.id) ||
+          !validTime(r.starts_at_ms) ||
+          !validTime(r.duration_ms) ||
+          !validTime(r.ends_at_ms) ||
+          !(
+            r.repeat_ms === 0 ||
+            r.repeat_ms === day ||
+            r.repeat_ms === 7 * day
+          ) ||
+          !(r.cancelled_at_ms === null || validTime(r.cancelled_at_ms))
+        )
+          return [];
+        const elapsed = t - r.starts_at_ms;
+        return [
+          {
+            id: r.id,
+            sourceId,
+            startsAtMs: r.starts_at_ms,
+            durationMs: r.duration_ms,
+            repeatMs: r.repeat_ms as 0 | 86400000 | 604800000,
+            endsAtMs: r.ends_at_ms,
+            cancelledAtMs: r.cancelled_at_ms,
+            active:
+              r.cancelled_at_ms === null &&
+              elapsed >= 0 &&
+              t < r.ends_at_ms &&
+              (r.repeat_ms === 0
+                ? elapsed < r.duration_ms
+                : elapsed % r.repeat_ms < r.duration_ms),
+          },
+        ];
+      });
+  });
+}
+/** Server-only snapshot before a native read. No secret or reusable session
+ * is returned; the current exact persistent consent is independently checked. */
+export function readSchedulerHealthBindingUnderLease(
+  file: string,
+  ruleId: string,
+): SchedulerHealthBinding | null {
+  if (!validUuid(ruleId)) return null;
+  return read(file, (db) => {
+    const r = getRule(db, ruleId);
+    if (
+      !r ||
+      !gateOpen(db) ||
+      !(
+        r.status === "enabled" ||
+        (r.status === "suspended" &&
+          ["maintenance", "source-unavailable"].includes(String(r.reason)))
+      )
+    )
+      return null;
+    const d = currentDraft(db, r);
+    if (!d) return null;
+    const nativeVersion = db
+      .prepare(
+        "SELECT version FROM arr_instance_connections WHERE instance_id=? AND activation_id=?",
+      )
+      .get(d.sourceId, d.activationId)?.version;
+    if (
+      typeof nativeVersion !== "string" ||
+      !/^(?:\d{1,5}\.){3}\d{1,5}$/u.test(nativeVersion)
+    )
+      return null;
+    return {
+      ruleId,
+      sourceId: d.sourceId,
+      activationId: d.activationId,
+      creatorId: d.creatorId,
+      writeEpoch: d.writeEpoch,
+      nativeVersion,
+      maintenance: inMaintenance(db, d.sourceId, nowMs()),
+    };
+  });
+}
 function usage(db: DatabaseSync, ruleId: string, t: number) {
   const cutoff = t - day;
   const global = db
@@ -332,6 +530,34 @@ export function approveSchedulerRuleUnderLease(
     );
     event(db, id, t, "enabled", "approved", "actor");
     return summary(getRule(db, id)!);
+  });
+}
+/** Redacted rule summaries remain visible to the owning administrator
+ * even if the native authorization has since changed. No target, key or
+ * configuration digest is exposed. */
+export function listSchedulerRulesUnderLease(
+  file: string,
+  actor: string,
+  sourceId: string,
+  digest: Uint8Array,
+): readonly ScheduledRuleSummary[] | null {
+  if (
+    typeof actor !== "string" ||
+    typeof sourceId !== "string" ||
+    !session(digest)
+  )
+    return null;
+  return read(file, (db) => {
+    if (!signedInAdministrator(db, actor, digest, nowMs())) return null;
+    return db
+      .prepare(
+        "SELECT * FROM arr_scheduled_search_rules WHERE creator_id=? AND instance_id=? ORDER BY approved_at_ms DESC,id LIMIT 100",
+      )
+      .all(actor, sourceId)
+      .flatMap((r) => {
+        const s = summary(r);
+        return s ? [s] : [];
+      });
   });
 }
 /** Read only bounded rule IDs due for a fresh worker health observation. No
@@ -442,12 +668,12 @@ export function claimSchedulerRunUnderLease(
       }
       return { state: "deferred" };
     }
-    if (observation.state !== "ready") {
+    if (inMaintenance(db, d.sourceId, t) || observation.state !== "ready") {
       defer(
         db,
         r,
         t,
-        observation.state === "maintenance"
+        inMaintenance(db, d.sourceId, t) || observation.state === "maintenance"
           ? "maintenance"
           : "source-unavailable",
       );
@@ -861,6 +1087,7 @@ export function runSchedulerCommandUnderLease(
       action === "settle" ||
       !!(
         binding &&
+        !inMaintenance(db, binding.draft.sourceId, t) &&
         observation &&
         observation.state === "ready" &&
         observation.sourceId === binding.draft.sourceId &&
@@ -897,5 +1124,119 @@ export function runSchedulerCommandUnderLease(
       activationId: binding?.draft.activationId ?? null,
       writeEpoch: binding?.draft.writeEpoch ?? null,
     }) as CommandLedgerResult;
+  });
+}
+
+/** Accepted scheduler receipts may be independently reconciled by the
+ * still-current durable rule, even after its run claim has ended. A cancelled
+ * rule or changed epoch cannot authorize further native reads. Unknown
+ * outcomes are deliberately excluded and never replayed. */
+function receiptBinding(
+  db: DatabaseSync,
+  operationId: string,
+): SchedulerReceiptBinding | null {
+  if (!validUuid(operationId) || !gateOpen(db)) return null;
+  const row = db
+    .prepare(
+      `SELECT c.id,c.creator_id,c.instance_id,c.scheduler_run_id,run.rule_id FROM arr_command_intents c JOIN arr_scheduled_search_runs run ON run.id=c.scheduler_run_id
+    WHERE c.id=? AND c.channel='scheduler' AND c.state='accepted' AND c.reconciled_at_ms IS NULL AND run.state<>'claimed'`,
+    )
+    .get(operationId);
+  if (!row || !validUuid(row.rule_id) || !validUuid(row.scheduler_run_id))
+    return null;
+  const r = getRule(db, row.rule_id);
+  if (
+    !r ||
+    !["enabled", "suspended", "completed"].includes(String(r.status)) ||
+    [
+      "restored",
+      "authorization-changed",
+      "interrupted",
+      "uncertain",
+      "command-hold",
+      "invalid-evidence",
+      "profile-changed",
+    ].includes(String(r.reason))
+  )
+    return null;
+  const d = currentDraft(db, r);
+  if (!d || d.creatorId !== row.creator_id || d.sourceId !== row.instance_id)
+    return null;
+  const receipt = readSchedulerReceiptInSnapshot(
+    db,
+    d.creatorId,
+    d.sourceId,
+    operationId,
+    row.scheduler_run_id,
+  ) as CommandReceipt | null;
+  if (!receipt || receipt.sourceBinding !== "current-activation") return null;
+  return {
+    ruleId: row.rule_id,
+    runId: row.scheduler_run_id,
+    creatorId: d.creatorId,
+    activationId: d.activationId,
+    writeEpoch: d.writeEpoch,
+    receipt,
+  };
+}
+export function readSchedulerReceiptUnderLease(
+  file: string,
+  operationId: string,
+): SchedulerReceiptBinding | null {
+  return read(file, (db) => receiptBinding(db, operationId));
+}
+/** Opaque lexicographic pagination continues past unavailable receipts rather
+ * than letting one old native command starve the others. */
+export function listSchedulerReceiptsUnderLease(
+  file: string,
+  after: string | null,
+): readonly string[] {
+  if (after !== null && !validUuid(after)) return [];
+  return read(file, (db) =>
+    db
+      .prepare(
+        `SELECT c.id FROM arr_command_intents c JOIN arr_scheduled_search_runs run ON run.id=c.scheduler_run_id
+    WHERE c.channel='scheduler' AND c.state='accepted' AND c.reconciled_at_ms IS NULL AND run.state<>'claimed' AND (? IS NULL OR c.id>?) ORDER BY c.id LIMIT 20`,
+      )
+      .all(after, after)
+      .flatMap((r) => (validUuid(r.id) ? [r.id] : [])),
+  );
+}
+export function reconcileSchedulerReceiptUnderLease(
+  file: string,
+  e: SchedulerTerminalEvidence,
+): CommandLedgerResult {
+  if (
+    !e ||
+    !validUuid(e.operationId) ||
+    !validUuid(e.runId) ||
+    !validUuid(e.ruleId)
+  )
+    return { state: "invalid" };
+  return write(file, (db) => {
+    const b = receiptBinding(db, e.operationId);
+    if (!b || b.ruleId !== e.ruleId || b.runId !== e.runId)
+      return { state: "not-visible" };
+    const q = parseCommandLedgerRequest("reconcile-targeted", b.creatorId, {
+      sourceId: b.receipt.sourceId,
+      operationId: e.operationId,
+      writeEpoch: b.writeEpoch,
+      nativeCommandId: e.nativeCommandId,
+      receiptUpdatedAtMs: e.receiptUpdatedAtMs,
+      queuedAtMs: e.queuedAtMs,
+      observedAtMs: e.observedAtMs,
+      terminalStatus: e.terminalStatus,
+    });
+    if (!q) return { state: "invalid" };
+    return runSchedulerCommandMutationInSnapshot(
+      db,
+      { ...q, schedulerRunId: b.runId },
+      {
+        runId: b.runId,
+        authorized: true,
+        activationId: b.activationId,
+        writeEpoch: b.writeEpoch,
+      },
+    ) as CommandLedgerResult;
   });
 }

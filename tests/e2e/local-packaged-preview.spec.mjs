@@ -5346,7 +5346,9 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       writeEnabled = false,
       batchMode = false,
       gateReviewed = false,
-      savedScheduledDraft = false;
+      savedScheduledDraft = false,
+      savedSchedulerRule = null,
+      savedMaintenance = null;
     const scheduledProof = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1d";
     const scheduledId = "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1e";
     const planRef = "cbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1c";
@@ -5522,6 +5524,92 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                 : [],
             },
           });
+        if (input.action === "scheduled-maintenance-list")
+          return route.fulfill({
+            json: {
+              state: "scheduled-maintenance-windows",
+              windows: savedMaintenance ? [savedMaintenance] : [],
+            },
+          });
+        if (input.action === "scheduled-maintenance-create") {
+          expect(input.repeatMs).toBe(0);
+          expect(input.durationMs).toBe(3600000);
+          savedMaintenance = {
+            id: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c21",
+            startsAtMs: input.startsAtMs,
+            durationMs: input.durationMs,
+            repeatMs: input.repeatMs,
+            endsAtMs: input.endsAtMs,
+            cancelledAtMs: null,
+            active: false,
+          };
+          return route.fulfill({
+            json: {
+              state: "scheduled-maintenance-created",
+              windowId: savedMaintenance.id,
+            },
+          });
+        }
+        if (input.action === "scheduled-maintenance-cancel") {
+          expect(input.windowId).toBe(savedMaintenance.id);
+          savedMaintenance = { ...savedMaintenance, cancelledAtMs: Date.now() };
+          return route.fulfill({
+            json: {
+              state: "scheduled-maintenance-cancelled",
+              windowId: input.windowId,
+            },
+          });
+        }
+        if (input.action === "scheduled-rule-list")
+          return route.fulfill({
+            json: {
+              state: "scheduled-rules",
+              available: true,
+              rules: savedSchedulerRule ? [savedSchedulerRule] : [],
+            },
+          });
+        if (input.action === "scheduled-rule-prepare") {
+          expect(input.ruleId).toBe(scheduledId);
+          return route.fulfill({
+            json: {
+              state: "scheduled-rule-preview",
+              proof: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1f",
+              effect: "separate-durable-scheduler-consent",
+              draftId: scheduledId,
+              sourceId: id,
+              expiresInMs: 120000,
+              nextRunMs: Date.now() + 86400000,
+              perRun: 10,
+              perDay: 50,
+              cooldownMs: 86400000,
+              items: [{ target: selectedTarget, priority: 50, profileId: 7 }],
+            },
+          });
+        }
+        if (input.action === "scheduled-rule-confirm") {
+          expect(input.ruleId).toBe(scheduledId);
+          expect(input.proof).toBe("bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c1f");
+          savedSchedulerRule = {
+            ruleId: "bbdcc3b4-1e1b-4ee9-bcc1-92282bc78c20",
+            draftId: scheduledId,
+            status: "enabled",
+            nextRunMs: Date.now() + 86400000,
+          };
+          return route.fulfill({
+            json: { state: "scheduled-rule-enabled", rule: savedSchedulerRule },
+          });
+        }
+        if (input.action === "scheduled-rule-cancel") {
+          expect(input.ruleId).toBe(savedSchedulerRule.ruleId);
+          savedSchedulerRule = {
+            ...savedSchedulerRule,
+            status: "cancelled",
+            nextRunMs: null,
+          };
+          return route.fulfill({
+            json: { state: "scheduled-rule-cancelled", ruleId: input.ruleId },
+          });
+        }
         if (input.action === "scheduled-draft-read") {
           expect(input.ruleId).toBe(scheduledId);
           return route.fulfill({
@@ -6308,6 +6396,52 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       dispatchPanel.getByText("Aucun brouillon enregistré.", { exact: true }),
     ).toBeVisible();
     expect(savedScheduledDraft).toBe(false);
+    await dispatchPanel
+      .getByRole("button", { name: "Préparer un brouillon planifié" })
+      .click();
+    await scheduledSave.click();
+    await dispatchPanel
+      .getByRole("button", { name: "Préparer l’activation" })
+      .click();
+    await expect(
+      dispatchPanel.getByText(
+        /Consentement distinct : autoriser des recherches récurrentes/u,
+      ),
+    ).toBeVisible();
+    expect(actions).not.toContain("scheduled-rule-confirm");
+    await dispatchPanel
+      .getByRole("button", { name: "Autoriser les recherches automatiques" })
+      .click();
+    await expect(
+      dispatchPanel.getByText(
+        /Règle activée\. Les recherches seront déclenchées/u,
+      ),
+    ).toBeVisible();
+    await dispatchPanel
+      .getByRole("button", { name: "Désactiver la règle" })
+      .click();
+    await expect(
+      dispatchPanel.getByText(/Règle annulée\. Les commandes déjà acceptées/u),
+    ).toBeVisible();
+
+    await dispatchPanel
+      .getByText("Fenêtres de maintenance", { exact: true })
+      .click();
+    await dispatchPanel
+      .getByLabel("Début (heure locale)")
+      .fill("2099-12-23T12:00");
+    await dispatchPanel
+      .getByRole("button", { name: "Enregistrer la maintenance" })
+      .click();
+    await expect(
+      dispatchPanel.getByText("Maintenance enregistrée.", { exact: true }),
+    ).toBeVisible();
+    await dispatchPanel
+      .getByRole("button", { name: "Annuler la maintenance" })
+      .click();
+    await expect(
+      dispatchPanel.getByText("Maintenance annulée.", { exact: true }),
+    ).toBeVisible();
     expect(actions).not.toContain("targeted-search-execute");
     await dispatchPanel
       .getByRole("button", {
@@ -6409,9 +6543,26 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "scheduled-draft-prepare",
       "scheduled-draft-save",
       "scheduled-draft-list",
+      "scheduled-rule-list",
       "scheduled-draft-read",
       "scheduled-draft-cancel",
       "scheduled-draft-list",
+      "scheduled-rule-list",
+      "scheduled-draft-prepare",
+      "scheduled-draft-save",
+      "scheduled-draft-list",
+      "scheduled-rule-list",
+      "scheduled-rule-prepare",
+      "scheduled-rule-confirm",
+      "scheduled-draft-list",
+      "scheduled-rule-list",
+      "scheduled-rule-cancel",
+      "scheduled-draft-list",
+      "scheduled-rule-list",
+      "scheduled-maintenance-create",
+      "scheduled-maintenance-list",
+      "scheduled-maintenance-cancel",
+      "scheduled-maintenance-list",
       "targeted-search-execute",
       "targeted-batch-execute",
       "targeted-access-prepare",

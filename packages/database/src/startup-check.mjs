@@ -356,6 +356,81 @@ export async function acquireStartupDatabase(databasePath) {
                 );
               })
               .catch(() => null),
+      readSchedulerReceipt: (operationId) =>
+        scope
+          .run(async () => {
+            const { readSchedulerReceiptUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return readSchedulerReceiptUnderLease(lease.database, operationId);
+          })
+          .catch(() => null),
+      listSchedulerReceipts: (after) =>
+        scope
+          .run(async () => {
+            const { listSchedulerReceiptsUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return listSchedulerReceiptsUnderLease(lease.database, after);
+          })
+          .catch(() => []),
+      reconcileSchedulerReceipt: (evidence) =>
+        scope
+          .run(async () => {
+            const { reconcileSchedulerReceiptUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return reconcileSchedulerReceiptUnderLease(
+              lease.database,
+              evidence,
+            );
+          })
+          .catch(() => ({ state: "not-visible" })),
+      readSchedulerHealthBinding: (ruleId) =>
+        scope
+          .run(async () => {
+            const { readSchedulerHealthBindingUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return readSchedulerHealthBindingUnderLease(lease.database, ruleId);
+          })
+          .catch(() => null),
+      createSchedulerMaintenance: (actor, input, digest) =>
+        scope
+          .run(async () => {
+            const { createSchedulerMaintenanceUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return createSchedulerMaintenanceUnderLease(
+              lease.database,
+              actor,
+              input,
+              digest,
+            );
+          })
+          .catch(() => null),
+      listSchedulerMaintenance: (actor, source, digest) =>
+        scope
+          .run(async () => {
+            const { listSchedulerMaintenanceUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return listSchedulerMaintenanceUnderLease(
+              lease.database,
+              actor,
+              source,
+              digest,
+            );
+          })
+          .catch(() => null),
+      cancelSchedulerMaintenance: (actor, id, digest, source) =>
+        scope
+          .run(async () => {
+            const { cancelSchedulerMaintenanceUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return cancelSchedulerMaintenanceUnderLease(
+              lease.database,
+              actor,
+              id,
+              digest,
+              source,
+            );
+          })
+          .catch(() => false),
       readSchedulerApproval: (actor, draftId, digest) =>
         scope
           .run(async () => {
@@ -396,6 +471,19 @@ export async function acquireStartupDatabase(databasePath) {
             );
           })
           .catch(() => false),
+      listSchedulerRules: (actor, sourceId, digest) =>
+        scope
+          .run(async () => {
+            const { listSchedulerRulesUnderLease } =
+              await import("./scheduled-search-runtime.js");
+            return listSchedulerRulesUnderLease(
+              lease.database,
+              actor,
+              sourceId,
+              digest,
+            );
+          })
+          .catch(() => null),
       listDueSchedulerRules: () =>
         scope
           .run(async () => {

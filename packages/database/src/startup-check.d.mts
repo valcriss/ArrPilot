@@ -384,6 +384,43 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
 
+      readonly readSchedulerReceipt: (
+        operationId: string,
+      ) => Promise<
+        | import("./scheduled-search-runtime-types.js").SchedulerReceiptBinding
+        | null
+      >;
+      readonly listSchedulerReceipts: (
+        after: string | null,
+      ) => Promise<readonly string[]>;
+      readonly reconcileSchedulerReceipt: (
+        evidence: import("./scheduled-search-runtime-types.js").SchedulerTerminalEvidence,
+      ) => Promise<CommandLedgerResult>;
+      readonly readSchedulerHealthBinding: (
+        ruleId: string,
+      ) => Promise<
+        | import("./scheduled-search-runtime-types.js").SchedulerHealthBinding
+        | null
+      >;
+      readonly createSchedulerMaintenance: (
+        actor: string,
+        input: import("./scheduled-search-runtime-types.js").SchedulerMaintenanceInput,
+        digest: Uint8Array,
+      ) => Promise<string | null>;
+      readonly listSchedulerMaintenance: (
+        actor: string,
+        source: string,
+        digest: Uint8Array,
+      ) => Promise<
+        | readonly import("./scheduled-search-runtime-types.js").SchedulerMaintenanceSummary[]
+        | null
+      >;
+      readonly cancelSchedulerMaintenance: (
+        actor: string,
+        id: string,
+        digest: Uint8Array,
+        source?: string,
+      ) => Promise<boolean>;
       readonly readSchedulerApproval: (
         actor: string,
         draftId: string,
@@ -406,6 +443,14 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         ruleId: string,
         sessionDigest: Uint8Array,
       ) => Promise<boolean>;
+      readonly listSchedulerRules: (
+        actor: string,
+        sourceId: string,
+        digest: Uint8Array,
+      ) => Promise<
+        | readonly import("./scheduled-search-runtime-types.js").ScheduledRuleSummary[]
+        | null
+      >;
       readonly listDueSchedulerRules: () => Promise<
         readonly import("./scheduled-search-runtime-types.js").ScheduledDueRule[]
       >;

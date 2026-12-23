@@ -359,7 +359,8 @@ export function assertDatabaseSchema(databasePath) {
     requireSchema(
       table.get("arr_scheduled_search_rules") &&
         table.get("arr_scheduled_search_runs") &&
-        table.get("arr_scheduled_search_rule_events"),
+        table.get("arr_scheduled_search_rule_events") &&
+        table.get("arr_scheduler_maintenance_windows"),
       "DATABASE_SCHEMA_LAYOUT",
     );
     db.prepare(
@@ -370,6 +371,17 @@ export function assertDatabaseSchema(databasePath) {
     );
     db.prepare(
       "SELECT id,rule_id,observed_at_ms,status,reason,origin FROM arr_scheduled_search_rule_events LIMIT 0",
+    );
+    db.prepare(
+      "SELECT id,instance_id,creator_id,created_at_ms,starts_at_ms,duration_ms,repeat_ms,ends_at_ms,cancelled_at_ms FROM arr_scheduler_maintenance_windows LIMIT 0",
+    );
+    requireSchema(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM pragma_foreign_key_list('arr_scheduler_maintenance_windows') WHERE "to"='id' AND on_delete='SET NULL' AND on_update='RESTRICT' AND (("from"='creator_id' AND "table"='user_accounts') OR ("from"='instance_id' AND "table"='arr_instances'))`,
+        )
+        .get()?.n === 2,
+      "DATABASE_SCHEMA_LAYOUT",
     );
     const schedulerForeignKey = db
       .prepare(

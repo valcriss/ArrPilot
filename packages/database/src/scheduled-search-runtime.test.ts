@@ -13,6 +13,14 @@ import {
 } from "./arr-active-connection.js";
 import {
   readSchedulerApprovalUnderLease as preview,
+  listSchedulerRulesUnderLease as listRules,
+  listSchedulerMaintenanceUnderLease as listMaintenance,
+  listSchedulerReceiptsUnderLease as listReceipts,
+  readSchedulerReceiptUnderLease as readReceipt,
+  reconcileSchedulerReceiptUnderLease as reconcileReceipt,
+  readSchedulerHealthBindingUnderLease as health,
+  createSchedulerMaintenanceUnderLease as maintenance,
+  cancelSchedulerMaintenanceUnderLease as cancelMaintenance,
   approveSchedulerRuleUnderLease as approve,
   cancelSchedulerRuleUnderLease as cancel,
   listDueSchedulerRulesUnderLease as due,
@@ -356,8 +364,43 @@ test("a separate durable scheduler consent, one worker run per source, exact sha
       state: "recorded",
       receipt: { channel: "scheduler", nativeCommandId: 71, state: "accepted" },
     });
+    expect(listReceipts(f.file, null)).toEqual([]);
     expect(finish(f.file, run.runId, run.claimId, "cycle-finished")).toBe(true);
     expect(readRun(f.file, run.runId, run.claimId)).toBeNull();
+    const op = reserved.receipt.operationId;
+    expect(listReceipts(f.file, null)).toEqual([op]);
+    expect(readReceipt(f.file, op)).toMatchObject({
+      ruleId: r.ruleId,
+      runId: run.runId,
+      receipt: { operationId: op, channel: "scheduler", nativeCommandId: 71 },
+    });
+    const evidence = {
+      ruleId: r.ruleId,
+      runId: run.runId,
+      operationId: op,
+      nativeCommandId: 71,
+      receiptUpdatedAtMs: f.at(),
+      queuedAtMs: f.at(),
+      observedAtMs: f.at(),
+      terminalStatus: "completed" as const,
+    };
+    expect(
+      reconcileReceipt(f.file, { ...evidence, runId: randomUUID() }).state,
+    ).toBe("not-visible");
+    expect(
+      reconcileReceipt(f.file, { ...evidence, nativeCommandId: 72 }).state,
+    ).toBe("invalid-result");
+    expect(reconcileReceipt(f.file, evidence)).toMatchObject({
+      state: "recorded",
+      receipt: {
+        state: "accepted",
+        reconciliation: { status: "completed" },
+        transfer: "not-checked",
+        file: "not-checked",
+      },
+    });
+    expect(reconcileReceipt(f.file, evidence).state).toBe("not-visible");
+    expect(listReceipts(f.file, null)).toEqual([]);
     const next = claim(f.file, second.r.ruleId, f.obs());
     expect(next.state).toBe("claimed");
     if (next.state !== "claimed") throw Error("second");
@@ -789,6 +832,93 @@ test("explicit targeted write revocation atomically quarantines an admitted sche
         nativeCommandId: 71,
       }).state,
     ).toBe("not-visible");
+  } finally {
+    f.close();
+  }
+});
+
+test("persistent admin maintenance atomically blocks due claim and admission despite stale ready health", () => {
+  const f = fixture();
+  try {
+    const { d, r } = f.rule();
+    const starts = f.at() + day;
+    const i = {
+      sourceId: f.source,
+      startsAtMs: starts,
+      durationMs: 60000,
+      repeatMs: day as 86400000,
+      endsAtMs: starts + 3 * day,
+    };
+    expect(maintenance(f.file, "owner", i, f.other)).toBeNull();
+    expect(
+      maintenance(f.file, "owner", { ...i, durationMs: day }, f.token),
+    ).toBeNull();
+    const id = maintenance(f.file, "owner", i, f.token)!;
+    expect(id).toBeTruthy();
+    expect(listRules(f.file, "owner", f.source, f.token)).toMatchObject([
+      { ruleId: r.ruleId, status: "enabled" },
+    ]);
+    expect(listRules(f.file, "other", f.source, f.other)).toEqual([]);
+    expect(listRules(f.file, "owner", f.source, f.other)).toBeNull();
+    expect(listMaintenance(f.file, "owner", f.source, f.token)).toMatchObject([
+      { id, active: false, cancelledAtMs: null },
+    ]);
+    expect(listMaintenance(f.file, "owner", f.source, f.other)).toBeNull();
+    expect(
+      cancelMaintenance(f.file, "owner", id, f.token, "other-source"),
+    ).toBe(false);
+    expect(health(f.file, r.ruleId)).toMatchObject({
+      sourceId: f.source,
+      writeEpoch: f.epoch,
+      maintenance: false,
+      nativeVersion: "7.0.3.10918",
+    });
+    f.advance(day);
+    expect(health(f.file, r.ruleId)?.maintenance).toBe(true);
+    expect(claim(f.file, r.ruleId, f.obs()).state).toBe("deferred");
+    f.advance(15 * 60000);
+    expect(health(f.file, r.ruleId)?.maintenance).toBe(false);
+    const run = claim(f.file, r.ruleId, f.obs());
+    if (run.state !== "claimed") throw Error("claim");
+    const next = maintenance(
+      f.file,
+      "owner",
+      { ...i, startsAtMs: f.at(), repeatMs: 0, endsAtMs: f.at() + 60000 },
+      f.refresh("owner"),
+    )!;
+    expect(next).toBeTruthy();
+    expect(health(f.file, r.ruleId)?.maintenance).toBe(true);
+    expect(
+      command(
+        f.file,
+        run.runId,
+        run.claimId,
+        "reserve",
+        { targetKey: d.targets[0]!.key },
+        f.obs(),
+      ).state,
+    ).not.toBe("recorded");
+    expect(cancelMaintenance(f.file, "owner", next, f.other)).toBe(false);
+    expect(cancelMaintenance(f.file, "owner", next, f.refresh("owner"))).toBe(
+      true,
+    );
+    expect(health(f.file, r.ruleId)?.maintenance).toBe(false);
+    expect(
+      command(
+        f.file,
+        run.runId,
+        run.claimId,
+        "reserve",
+        { targetKey: d.targets[0]!.key },
+        f.obs(),
+      ).state,
+    ).toBe("recorded");
+    f.advance(day - 15 * 60000);
+    expect(health(f.file, r.ruleId)?.maintenance).toBe(true);
+    expect(cancelMaintenance(f.file, "owner", id, f.refresh("owner"))).toBe(
+      true,
+    );
+    expect(health(f.file, r.ruleId)?.maintenance).toBe(false);
   } finally {
     f.close();
   }

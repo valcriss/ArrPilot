@@ -76,3 +76,46 @@ export type ScheduledDueRule = Readonly<{
 }>;
 export type ScheduledClaimResult =
   ScheduledRunClaim | { state: "not-due" | "blocked" | "deferred" };
+
+export type SchedulerHealthBinding = Readonly<{
+  ruleId: string;
+  sourceId: string;
+  activationId: string;
+  creatorId: string;
+  writeEpoch: string;
+  nativeVersion: string;
+  maintenance: boolean;
+}>;
+export type SchedulerMaintenanceInput = Readonly<{
+  sourceId: string;
+  startsAtMs: number;
+  durationMs: number;
+  repeatMs: 0 | 86400000 | 604800000;
+  endsAtMs: number;
+}>;
+
+export type SchedulerReceiptBinding = Readonly<{
+  ruleId: string;
+  runId: string;
+  creatorId: string;
+  activationId: string;
+  writeEpoch: string;
+  receipt: import("./startup-check.mjs").CommandReceipt;
+}>;
+export type SchedulerTerminalEvidence = Readonly<{
+  ruleId: string;
+  runId: string;
+  operationId: string;
+  nativeCommandId: number;
+  receiptUpdatedAtMs: number;
+  queuedAtMs: number;
+  observedAtMs: number;
+  terminalStatus: "completed" | "failed" | "aborted" | "cancelled";
+}>;
+
+export type SchedulerMaintenanceSummary = SchedulerMaintenanceInput &
+  Readonly<{
+    id: string;
+    active: boolean;
+    cancelledAtMs: number | null;
+  }>;
