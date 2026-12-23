@@ -374,16 +374,17 @@ function storedTarget(r) {
 function validEvents(row, events) {
   if (events.length < 1 || events.length > 3) return false;
   const [first, second, third] = events;
+  const intentOrigin = row.channel === "scheduler" ? "scheduler" : "actor";
   if (
     first.state !== "reserved" ||
     first.reason !== "confirmed-intent" ||
-    first.origin !== "actor" ||
+    first.origin !== intentOrigin ||
     first.observed_at_ms !== row.created_at_ms
   )
     return false;
   if (second) {
     if (second.state === "dispatching") {
-      if (second.reason !== "dispatch-intent" || second.origin !== "actor")
+      if (second.reason !== "dispatch-intent" || second.origin !== intentOrigin)
         return false;
       if (third) {
         const valid =
@@ -449,6 +450,9 @@ function receipt(db, row) {
     sourceId: row.instance_id,
     operation: row.operation,
     channel: row.channel,
+    ...(row.scheduler_run_id == null
+      ? {}
+      : { schedulerRunId: row.scheduler_run_id }),
     target: storedTarget(row),
     state: row.state,
     reason: row.reason,
@@ -532,6 +536,7 @@ function reserve(db, q, permission) {
     if (
       existing.operation !== q.operation ||
       existing.channel !== q.channel ||
+      (existing.scheduler_run_id ?? null) !== (q.schedulerRunId ?? null) ||
       JSON.stringify(storedTarget(existing)) !== JSON.stringify(q.target) ||
       JSON.stringify(
         existing.batch_ref === null
@@ -580,8 +585,8 @@ function reserve(db, q, permission) {
     return { state: "target-unresolved" };
   const at = clock();
   db.prepare(
-    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,source_activation_id,targeted_write_epoch,batch_ref,batch_position,batch_size)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?,?,?,?,?,?)`,
+    `INSERT INTO arr_command_intents (id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,season_number,episode_number,state,reason,created_at_ms,updated_at_ms,source_activation_id,targeted_write_epoch,batch_ref,batch_position,batch_size,scheduler_run_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed-intent',?,?,?,?,?,?,?,?)`,
   ).run(
     q.operationId,
     q.actor,
@@ -601,8 +606,16 @@ function reserve(db, q, permission) {
     q.batch?.reference ?? null,
     q.batch?.position ?? null,
     q.batch?.size ?? null,
+    q.schedulerRunId ?? null,
   );
-  append(db, q.operationId, "reserved", "confirmed-intent", "actor", at);
+  append(
+    db,
+    q.operationId,
+    "reserved",
+    "confirmed-intent",
+    q.channel === "scheduler" ? "scheduler" : "actor",
+    at,
+  );
   return recorded(db, get(db, q.operationId));
 }
 const journalStates = [
@@ -803,14 +816,37 @@ function reconcileTargeted(db, q, row, permission) {
   if (changed.changes !== 1) throw Error("COMMAND_LEDGER_RECONCILIATION");
   return recorded(db, get(db, row.id));
 }
-function mutate(db, q) {
-  const permission = allowed(db, q.actor, q.sourceId, true);
+function mutate(db, q, scheduler) {
+  const current = allowed(db, q.actor, q.sourceId, true);
+  const permission =
+    scheduler === undefined
+      ? current
+      : scheduler.authorized &&
+          current &&
+          current.activationId === scheduler.activationId &&
+          current.targetedEpoch === scheduler.writeEpoch
+        ? current
+        : null;
+  if (
+    q.action === "reserve" &&
+    (q.channel === "scheduler") !== (scheduler !== undefined)
+  )
+    return hidden;
+
   if (q.action === "reserve")
     return permission ? reserve(db, q, permission) : hidden;
   const row = get(db, q.operationId);
   if (!owns(row, q)) return hidden;
   if (q.action === "reconcile-targeted")
     return reconcileTargeted(db, q, row, permission);
+  // Interactive claim/admit/settle cannot drive scheduler receipts even if
+  // the user owns them. The internal worker must present the exact run claim.
+  if (
+    (row.channel === "scheduler") !== (scheduler !== undefined) ||
+    (scheduler && row.scheduler_run_id !== scheduler.runId)
+  )
+    return hidden;
+
   // A transport result after access is revoked must never be shown or
   // re-authorize work. Preserve uncertainty under the exact outstanding claim.
   const exactKind =
@@ -860,7 +896,7 @@ function mutate(db, q) {
       row,
       "dispatching",
       "dispatch-intent",
-      "actor",
+      scheduler ? "scheduler" : "actor",
       { claimDigest: digestClaim(claimId) },
     );
     return { state: "claimed", claimId, receipt: receipt(db, updated) };
@@ -948,6 +984,19 @@ function preflight(db, q, permission) {
     })),
   };
 }
+/** Internal worker-only transaction composition. The caller must own the
+ * BEGIN IMMEDIATE transaction and have validated the exact persistent run
+ * claim and scheduler admission. Never expose this to HTTP or MCP. */
+export function runSchedulerCommandMutationInSnapshot(db, request, scheduler) {
+  if (
+    !scheduler ||
+    !uuid(scheduler.runId) ||
+    request.schedulerRunId !== scheduler.runId ||
+    !["reserve", "claim", "admit-dispatch", "settle"].includes(request.action)
+  )
+    return hidden;
+  return mutate(db, request, scheduler);
+}
 export function runCommandLedgerUnderLease(file, request) {
   if (!request) return { state: "invalid" };
   if (["read", "list", "preflight"].includes(request.action))
@@ -968,15 +1017,27 @@ export function runCommandLedgerUnderLease(file, request) {
 /** Startup never sends or retries a command. A prior reserved intent was not
  * claimed; a prior durable dispatch intent may have reached Arr. */
 export function recoverInterruptedCommandsUnderLease(file) {
-  const pending = dbRead(
-    file,
-    (db) =>
-      db
-        .prepare(
-          "SELECT count(*) AS n FROM arr_command_intents WHERE state IN ('reserved','dispatching')",
-        )
-        .get().n,
-  );
+  const hasScheduler = (db) =>
+    !!db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='arr_scheduled_search_runs' AND type='table'",
+      )
+      .get();
+  const pending = dbRead(file, (db) => {
+    const commands = db
+      .prepare(
+        "SELECT count(*) AS n FROM arr_command_intents WHERE state IN ('reserved','dispatching')",
+      )
+      .get().n;
+    const runs = hasScheduler(db)
+      ? db
+          .prepare(
+            "SELECT count(*) AS n FROM arr_scheduled_search_runs WHERE state='claimed'",
+          )
+          .get().n
+      : 0;
+    return commands + runs;
+  });
   if (!pending) return { recovered: 0 };
   return dbWrite(file, (db) => {
     const t = clock();
@@ -994,6 +1055,20 @@ export function recoverInterruptedCommandsUnderLease(file) {
       updated_at_ms=? WHERE state IN ('reserved','dispatching')`,
       )
       .run(t);
+    if (hasScheduler(db)) {
+      db.prepare(
+        `INSERT INTO arr_scheduled_search_rule_events(rule_id,observed_at_ms,status,reason,origin)
+        SELECT id,?,'suspended','interrupted','system' FROM arr_scheduled_search_rules
+        WHERE status='enabled' AND EXISTS(SELECT 1 FROM arr_scheduled_search_runs run WHERE run.rule_id=arr_scheduled_search_rules.id AND run.state='claimed')`,
+      ).run(t);
+      db.prepare(
+        `UPDATE arr_scheduled_search_rules SET status='suspended',reason='interrupted',next_run_ms=NULL,updated_at_ms=?
+        WHERE status='enabled' AND EXISTS(SELECT 1 FROM arr_scheduled_search_runs run WHERE run.rule_id=arr_scheduled_search_rules.id AND run.state='claimed')`,
+      ).run(t);
+      db.prepare(
+        "UPDATE arr_scheduled_search_runs SET state='uncertain',reason='interrupted',finished_at_ms=? WHERE state='claimed'",
+      ).run(t);
+    }
     return { recovered: Number(updated.changes) };
   });
 }

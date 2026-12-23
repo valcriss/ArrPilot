@@ -44,6 +44,8 @@ model UserAccount {
   @@index([roleKey, isActive])
   commandMigrationReviews ArrCommandMigrationReview[]
   scheduledSearchDrafts ArrScheduledSearchDraft[]
+  scheduledSearchRules ArrScheduledSearchRule[]
+  scheduledSearchRuns ArrScheduledSearchRun[]
 
   @@map("user_accounts")
 }
@@ -106,6 +108,8 @@ model ArrInstance {
   personalMediaPreferences ArrPersonalMediaPreference[]
 
   scheduledSearchDrafts ArrScheduledSearchDraft[]
+  scheduledSearchRules ArrScheduledSearchRule[]
+  scheduledSearchRuns ArrScheduledSearchRun[]
 
   @@map("arr_instances")
 }
@@ -284,12 +288,15 @@ model ArrCommandIntent {
   batchRef             String?           @map("batch_ref")
   batchPosition        Int?              @map("batch_position")
   batchSize            Int?              @map("batch_size")
+  schedulerRunId       String?           @map("scheduler_run_id")
+  schedulerRun         ArrScheduledSearchRun? @relation(fields:[schedulerRunId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   creator              UserAccount?      @relation(fields: [creatorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   instance             ArrInstance?      @relation(fields: [instanceId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   events               ArrCommandEvent[]
 
   @@index([creatorId, instanceId, createdAtMs, id])
   @@index([instanceId, targetKind, itemId, updatedAtMs], map: "arr_command_target_updated_at_idx")
+  @@index([channel,instanceId,createdAtMs],map:"arr_command_scheduler_quota_idx")
   @@map("arr_command_intents")
 }
 
@@ -336,6 +343,7 @@ model ArrScheduledSearchDraft {
   creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   targets ArrScheduledSearchDraftTarget[]
+  rule ArrScheduledSearchRule?
 
   @@index([creatorId,instanceId,status,id],map:"arr_scheduled_search_drafts_owner_source_idx")
   @@map("arr_scheduled_search_drafts")
@@ -359,4 +367,63 @@ model ArrScheduledSearchDraftTarget {
   @@unique([draftId,targetKind,itemId])
   @@unique([draftId,targetKey])
   @@map("arr_scheduled_search_draft_targets")
+}
+
+model ArrScheduledSearchRule {
+  id String @id
+  draftId String @unique @map("draft_id")
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  activationId String @map("activation_id")
+  writeEpoch String @map("write_epoch")
+  draftVersion Int @map("draft_version")
+  configurationDigest String @map("configuration_digest")
+  approvedAtMs BigInt @map("approved_at_ms")
+  updatedAtMs BigInt @map("updated_at_ms")
+  nextRunMs BigInt? @map("next_run_ms")
+  status String
+  reason String
+  failureCount Int @default(0) @map("failure_count")
+  draft ArrScheduledSearchDraft @relation(fields:[draftId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  events ArrScheduledSearchRuleEvent[]
+  runs ArrScheduledSearchRun[]
+
+  @@index([status,nextRunMs,id],map:"arr_scheduled_search_rules_due_idx")
+  @@map("arr_scheduled_search_rules")
+}
+
+model ArrScheduledSearchRuleEvent {
+  id Int @id @default(autoincrement())
+  ruleId String @map("rule_id")
+  observedAtMs BigInt @map("observed_at_ms")
+  status String
+  reason String
+  origin String
+  rule ArrScheduledSearchRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+
+  @@index([ruleId,id],map:"arr_scheduled_search_rule_events_rule_idx")
+  @@map("arr_scheduled_search_rule_events")
+}
+
+model ArrScheduledSearchRun {
+  id String @id
+  ruleId String @map("rule_id")
+  creatorId String? @map("creator_id")
+  instanceId String? @map("instance_id")
+  dueAtMs BigInt @map("due_at_ms")
+  startedAtMs BigInt @map("started_at_ms")
+  finishedAtMs BigInt? @map("finished_at_ms")
+  claimDigest String @map("claim_digest")
+  state String
+  reason String
+  rule ArrScheduledSearchRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  creator UserAccount? @relation(fields:[creatorId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
+  commandIntents ArrCommandIntent[]
+
+  @@unique([ruleId,dueAtMs])
+  @@index([ruleId,startedAtMs,id],map:"arr_scheduled_search_runs_rule_idx")
+  @@map("arr_scheduled_search_runs")
 }

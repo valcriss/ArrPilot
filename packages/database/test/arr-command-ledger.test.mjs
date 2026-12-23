@@ -428,14 +428,12 @@ test("additive migration preserves prior accounts and sets a review hold for exi
   const root = new URL("../prisma/migrations/", import.meta.url);
   await cp(root, old, {
     recursive: true,
-    filter: (path) =>
-      !String(path).includes("20261222114500_arr_command_ledger") &&
-      !String(path).includes("20261223040000_arr_command_source_provenance") &&
-      !String(path).includes("20261223071500_arr_personal_media_preferences") &&
-      !String(path).includes("20261223093000_arr_targeted_search_grants") &&
-      !String(path).includes("20261223102000_arr_command_reconciliation") &&
-      !String(path).includes("20261223103200_arr_command_batch_link") &&
-      !String(path).includes("20261223105400_arr_empty_migration_review"),
+    filter: (path) => {
+      const migration = String(path).match(
+        /(?:^|[\\/])(\d{14})_[a-z0-9_]+(?:[\\/]|$)/u,
+      );
+      return !migration || migration[1] < "20261222114500";
+    },
   });
   const schema = join(dir, "old.prisma");
   await writeFile(schema, 'datasource db {\n provider = "sqlite"\n }\n');

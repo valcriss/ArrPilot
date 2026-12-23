@@ -56,3 +56,16 @@ export type {
   ScheduledDraftConfiguration,
   ScheduledDraftTarget,
 } from "./scheduled-search-draft.js";
+
+export type {
+  ScheduledRuleApprovalPreview,
+  ScheduledRuleSummary,
+  ScheduledRunClaim,
+  SchedulerRunBinding,
+  SchedulerObservation,
+  ScheduledDueRule,
+  ScheduledClaimResult,
+  RunOutcome,
+  WorkerAction,
+  WorkerRequest,
+} from "./scheduled-search-runtime-types.js";

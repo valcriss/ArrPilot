@@ -20,6 +20,7 @@ import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
 import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
 import { createPrivateCommandObservation } from "../dist/application/private-command-observation.js";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
+import { createScheduledSearchWorker } from "../dist/application/scheduled-search-worker.js";
 import { localPreviewFixture } from "./local-preview-fixture.mjs";
 import { makeFixtureCertificate } from "./fixture-tls-material.mjs";
 
@@ -48,18 +49,19 @@ export async function assertTargetedSearchNativeContract(
   kind,
   native,
   feed,
-  { batch = false, dropFirstResponse = false } = {},
+  { batch = false, dropFirstResponse = false, scheduler = false } = {},
 ) {
   await fixtureOnly();
   assert.ok(["sonarr", "radarr"].includes(kind));
   assert.ok(!dropFirstResponse || batch);
+  assert.ok(!scheduler || (batch && !dropFirstResponse));
   feed.change("empty");
   const catalogue = await native.populate(feed, { destination: true, batch });
   const localOrigin = "http://127.0.0.1:" + native.port + "/compat";
   async function get(path) {
     assert.match(
       path,
-      /^\/api\/v3\/(?:episode\?seriesId=[1-9][0-9]*|command\/[1-9][0-9]*|queue\?page=1&pageSize=25)$/,
+      /^\/api\/v3\/(?:system\/status|episode\?seriesId=[1-9][0-9]*|command\/[1-9][0-9]*|queue\?page=1&pageSize=25)$/,
     );
     const r = await globalThis.fetch(localOrigin + path, {
       headers: { "X-Api-Key": native.key },
@@ -413,6 +415,118 @@ export async function assertTargetedSearchNativeContract(
           assert.equal(durable.targets.length, targets.length);
           for (const row of durable.targets)
             assert.match(row.profileRevision, /^[a-f0-9]{64}$/u);
+          if (scheduler) {
+            // Short proposed time only in this isolated fixture. The exact
+            // profile observation comes from the actual native Web review.
+            const dueAt = Date.now() + 2500;
+            const candidate = await lease.createScheduledSearchDraft(
+              fixture.adminId,
+              {
+                sourceId: durable.sourceId,
+                activationId: durable.activationId,
+                writeEpoch: durable.writeEpoch,
+                mode: durable.mode,
+                nextRunMs: dueAt,
+                intervalMs: 86400000,
+                perRun: 10,
+                perDay: 50,
+                cooldownMs: 86400000,
+                targets: durable.targets.map(
+                  ({ target, profileRevision, priority }) => ({
+                    target,
+                    profileRevision,
+                    priority,
+                  }),
+                ),
+              },
+              digest,
+            );
+            assert.ok(candidate?.id);
+            const consentPreview = await lease.readSchedulerApproval(
+              fixture.adminId,
+              candidate.id,
+              digest,
+            );
+            assert.equal(
+              consentPreview.effect,
+              "separate-durable-scheduler-consent",
+            );
+            const rule = await lease.approveSchedulerRule(
+              fixture.adminId,
+              candidate.id,
+              consentPreview.configurationDigest,
+              digest,
+            );
+            assert.equal(rule.status, "enabled");
+            assert.equal(
+              await lease.approveSchedulerRule(
+                fixture.adminId,
+                candidate.id,
+                consentPreview.configurationDigest,
+                digest,
+              ),
+              null,
+            );
+            assert.equal(seen.length, 0);
+            await delay(Math.max(0, dueAt - Date.now()) + 10);
+            const worker = createScheduledSearchWorker({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+              commandConnect: createLocalVerifiedTargetedSearchChannel(ca),
+              observeHealth: async (r) => {
+                const status = await get("/api/v3/system/status");
+                assert.ok(typeof status.version === "string");
+                return {
+                  sourceId: r.sourceId,
+                  activationId: r.activationId,
+                  observedAtMs: Date.now(),
+                  state: "ready",
+                };
+              },
+            });
+            assert.equal(
+              (await worker(globalThis.AbortSignal.timeout(90000))).state,
+              "cycle-reviewed",
+            );
+            assert.deepEqual(seen, expectedCommands);
+            const journal = await lease.runArrCommandLedger(
+              fixture.adminId,
+              "list",
+              { sourceId: draft.id },
+            );
+            assert.equal(journal.state, "listed");
+            assert.equal(journal.receipts.length, targets.length);
+            for (const receipt of journal.receipts) {
+              assert.equal(receipt.channel, "scheduler");
+              assert.ok(receipt.schedulerRunId);
+              assert.equal(receipt.state, "accepted");
+              assert.equal(receipt.events[0].origin, "scheduler");
+              assert.equal(receipt.events[1].origin, "scheduler");
+              assert.equal(receipt.transfer, "not-checked");
+            }
+            assert.deepEqual(await lease.listDueSchedulerRules(), []);
+            assert.equal(
+              (await worker(globalThis.AbortSignal.timeout(90000))).state,
+              "idle",
+            );
+            assert.equal(seen.length, targets.length);
+            assert.equal(
+              await lease.cancelSchedulerRule(
+                fixture.adminId,
+                rule.ruleId,
+                digest,
+              ),
+              true,
+            );
+            process.stdout.write(
+              "Verified " +
+                kind +
+                " scheduler durable consent, true singleton native POSTs, scheduler provenance, no replay; isolated fixture only\n",
+            );
+            return;
+          }
         } finally {
           digest.fill(0);
         }

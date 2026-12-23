@@ -292,12 +292,12 @@ test("additive preference migration preserves predecessor account data and forei
     migrations = join(dir, "migrations");
   await cp(new URL("../prisma/migrations/", import.meta.url), migrations, {
     recursive: true,
-    filter: (path) =>
-      !String(path).includes("20261223071500_arr_personal_media_preferences") &&
-      !String(path).includes("20261223093000_arr_targeted_search_grants") &&
-      !String(path).includes("20261223102000_arr_command_reconciliation") &&
-      !String(path).includes("20261223103200_arr_command_batch_link") &&
-      !String(path).includes("20261223105400_arr_empty_migration_review"),
+    filter: (path) => {
+      const migration = String(path).match(
+        /(?:^|[\\/])(\d{14})_[a-z0-9_]+(?:[\\/]|$)/u,
+      );
+      return !migration || migration[1] < "20261223071500";
+    },
   });
   await writeFile(
     join(dir, "old.prisma"),

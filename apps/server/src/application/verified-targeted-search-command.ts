@@ -32,13 +32,18 @@ type Options = Readonly<{
   readKey: (instanceId: string, signal: AbortSignal) => Promise<Buffer | null>;
   timeoutMs?: number;
 }>;
-const intent = z.strictObject({
-  sourceId: z.string().min(1).max(64),
-  operationId: z.uuidv4(),
-  operation: z.literal("targeted-search"),
-  channel: z.enum(["web", "mcp"]),
-  target: isolatedReleaseTarget,
-});
+const intent = z
+  .strictObject({
+    sourceId: z.string().min(1).max(64),
+    operationId: z.uuidv4(),
+    operation: z.literal("targeted-search"),
+    channel: z.enum(["web", "mcp", "scheduler"]),
+    schedulerRunId: z.uuidv4().optional(),
+    target: isolatedReleaseTarget,
+  })
+  .refine(
+    (v) => (v.channel === "scheduler") === (v.schedulerRunId !== undefined),
+  );
 const positive = z.int().positive().max(2147483647);
 const nativeReceipt = z.object({
   id: positive,

@@ -6769,7 +6769,7 @@ async function renderActiveSources() {
           const li=document.createElement("li"),target=receipt.target;
           const media=target.kind==="film"?"Film "+target.movieId:"Série "+target.seriesId+" S"+target.seasonNumber+" E"+target.episodeNumber;
           const summaryLine=document.createElement("p");
-          summaryLine.textContent=new Date(receipt.createdAt).toLocaleString("fr-FR")+" · "+media+" · "+labels[receipt.state]+" · "+(receipt.operation==="release-grab"?"Sélection de release":"Recherche ciblée")+" · "+(receipt.channel==="web"?"Web":"MCP");
+          summaryLine.textContent=new Date(receipt.createdAt).toLocaleString("fr-FR")+" · "+media+" · "+labels[receipt.state]+" · "+(receipt.operation==="release-grab"?"Sélection de release":"Recherche ciblée")+" · "+(receipt.channel==="web"?"Web":receipt.channel==="scheduler"?"Planificateur":"MCP");
           const details=document.createElement("details"),summary=document.createElement("summary"),identity=document.createElement("p"),events=document.createElement("ol");
           summary.textContent="Détails et preuves du journal";
           identity.textContent="Référence : "+receipt.operationId+(receipt.nativeCommandId===null?"":" · Commande Arr : "+receipt.nativeCommandId)+(receipt.batch?" · Lot : "+receipt.batch.reference+" ("+receipt.batch.position+"/"+receipt.batch.size+")":"");

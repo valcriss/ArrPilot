@@ -122,7 +122,8 @@ export type CommandReceipt = Readonly<{
   sourceId: string;
   sourceBinding?: "unknown" | "changed" | "current-activation";
   operation: "release-grab" | "targeted-search";
-  channel: "web" | "mcp";
+  channel: "web" | "mcp" | "scheduler";
+  schedulerRunId?: string;
   target: CommandTarget;
   state: CommandState;
   reason: string;
@@ -144,7 +145,7 @@ export type CommandReceipt = Readonly<{
     sequence: number;
     state: CommandState;
     reason: string;
-    origin: "actor" | "adapter" | "system";
+    origin: "actor" | "scheduler" | "adapter" | "system";
     observedAt: string;
   }>[];
 }>;
@@ -382,6 +383,56 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         revision: unknown,
         writeEpoch: unknown,
       ) => Promise<Buffer | null>;
+
+      readonly readSchedulerApproval: (
+        actor: string,
+        draftId: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<
+        | import("./scheduled-search-runtime-types.js").ScheduledRuleApprovalPreview
+        | null
+      >;
+      readonly approveSchedulerRule: (
+        actor: string,
+        draftId: string,
+        configurationDigest: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<
+        | import("./scheduled-search-runtime-types.js").ScheduledRuleSummary
+        | null
+      >;
+      readonly cancelSchedulerRule: (
+        actor: string,
+        ruleId: string,
+        sessionDigest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly listDueSchedulerRules: () => Promise<
+        readonly import("./scheduled-search-runtime-types.js").ScheduledDueRule[]
+      >;
+      readonly claimSchedulerRun: (
+        ruleId: string,
+        observation: import("./scheduled-search-runtime-types.js").SchedulerObservation,
+      ) => Promise<
+        import("./scheduled-search-runtime-types.js").ScheduledClaimResult
+      >;
+      readonly readSchedulerRun: (
+        runId: string,
+        claimId: string,
+      ) => Promise<
+        import("./scheduled-search-runtime-types.js").SchedulerRunBinding | null
+      >;
+      readonly finishSchedulerRun: (
+        runId: string,
+        claimId: string,
+        outcome: import("./scheduled-search-runtime-types.js").RunOutcome,
+      ) => Promise<boolean>;
+      readonly runSchedulerCommand: (
+        runId: string,
+        claimId: string,
+        action: import("./scheduled-search-runtime-types.js").WorkerAction,
+        request: import("./scheduled-search-runtime-types.js").WorkerRequest,
+        observation?: import("./scheduled-search-runtime-types.js").SchedulerObservation,
+      ) => Promise<CommandLedgerResult>;
       readonly readScheduledSearchDraftBinding: (
         actor: string,
         id: string,

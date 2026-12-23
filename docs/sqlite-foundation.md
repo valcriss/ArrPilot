@@ -402,3 +402,39 @@ derive observations from verified native data, reserve atomically across
 owners and rules, use distinct scheduler provenance and inspect the same
 state again before any dispatch. Unknown results must never be replayed.
 The local Web UI exposes an explicit disabled-draft review/save/list/cancel workflow. No MCP creation, activation or automatic execution is exposed.
+
+### Durable scheduler admission and command provenance
+
+The scheduler stores its own explicit consent bound to the exact immutable
+draft configuration digest, creator, activation, epoch and version. The
+session-backed approval and cancellation boundaries are separate from draft
+saving and from the interactive targeted-search write grant. A trusted
+one-cycle worker uses only an opaque run claim; it never creates or reuses
+a browser session or MCP confirmation. A single active run per source is
+enforced by a partial unique index. Each deterministic singleton reservation
+counts toward 10 per run, the configured rule limit and the global maximum of
+50 per rolling 24-hour window. The same shared command ledger and global
+unresolved-target index cover Web, MCP and scheduler. The scheduler checks
+its configured cooldown against admitted attempts from any actor and
+reservation history before admitting any new target.
+
+A schema migration preserves all prior manual receipts, event IDs and the
+global conflict index. Scheduler receipts carry an immutable scheduler run
+link and scheduler reservation/dispatch origin; the ordinary interactive
+ledger parser cannot reserve, claim, admit or settle a scheduler receipt.
+The existing independent, owner-scoped terminal reconciliation remains
+available without resending the command. A running claim expires rather than
+being replayed. Revocation, source disable, startup interruption, restoration
+or ambiguous transport quarantine unfinished work and suspend the affected
+rule. Temporary maintenance or source unavailability uses bounded backoff;
+a completed cycle calculates the next occurrence from now and never catches
+up or automatically resends uncertain results.
+
+The internal worker's source observations use verified TLS, exact fresh
+assigned profile fingerprint, Wanted membership and complete queue identities,
+native search cooldown and owner-specific exclusions. It reobserves after
+durable admission and before a singleton POST. If any observation changes
+or is incomplete, it does not dispatch. Tests use fictional source fixtures.
+The worker remains uninstalled in the running product until the separate
+explicit user-facing scheduler approval and authoritative maintenance/health
+provider are wired; draft creation alone still cannot activate anything.
