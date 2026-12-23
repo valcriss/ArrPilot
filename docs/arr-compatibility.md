@@ -651,3 +651,15 @@ Pinned sources: [Sonarr missing](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3
 [Sonarr cutoff](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Wanted/CutoffController.cs),
 [Radarr missing](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Wanted/MissingController.cs),
 [Radarr cutoff](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Wanted/CutoffController.cs).
+
+### Descriptive native quality profiles
+
+Both pinned `GET /api/v3/qualityprofile` resources expose profile ID, upgrade
+flag, cutoff ID, ordered quality/group members and custom format score targets.
+The private profile detail retains native order and allowed flags, resolves the
+cutoff only to a unique native top-level quality/group, and preserves unknown
+or unverifiable scores. No scoring engine, compliance claim or profile write
+is introduced; the wanted view can open the same-source declared profile.
+
+Pinned primary source: [Sonarr QualityProfileResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Profiles/Quality/QualityProfileResource.cs)
+and [Radarr QualityProfileResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Profiles/Quality/QualityProfileResource.cs).

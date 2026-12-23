@@ -1,4 +1,9 @@
 import {
+  privateQualityProfileInput,
+  privateQualityProfileOutput,
+  matchesPrivateQualityProfile,
+} from "../application/private-arr-quality-profile.js";
+import {
   privateWantedInput,
   privateWantedOutput,
   matchesPrivateWantedPage,
@@ -351,6 +356,7 @@ import {
   privateWebQueuePath,
   privateWebHistoryPath,
   privateWebWantedPath,
+  privateWebQualityProfilesPath,
   privateWebMediaEvidencePath,
   privateWebReleaseSearchPath,
   privateWebQueuePairPath,
@@ -385,6 +391,7 @@ type LocalPrivateDraftInspection = ((
     | "inspectQueue"
     | "inspectHistory"
     | "inspectWanted"
+    | "inspectQualityProfiles"
     | "inspectMediaEvidence"
     | "inspectQueuePair"
     | "inspectSonarrCalendar"
@@ -3107,7 +3114,8 @@ export function createLocalWebLoginRoutes(
         (request.url === privateWebRadarrPagePath ||
           request.url === privateWebQueuePath ||
           request.url === privateWebHistoryPath ||
-          request.url === privateWebWantedPath)
+          request.url === privateWebWantedPath ||
+          request.url === privateWebQualityProfilesPath)
       ) {
         if (request.method !== "POST") return reply(response, 404);
         const token = cookies.read("session", request.rawHeaders);
@@ -3122,22 +3130,26 @@ export function createLocalWebLoginRoutes(
         const isQueue = request.url === privateWebQueuePath;
         const isHistory = request.url === privateWebHistoryPath;
         const isWanted = request.url === privateWebWantedPath;
+        const isQualityProfiles = request.url === privateWebQualityProfilesPath;
         const input = await readBoundedLocalJson<
           | z.infer<typeof privateQueueInput>
           | z.infer<typeof privateHistoryInput>
           | z.infer<typeof privateWantedInput>
+          | z.infer<typeof privateQualityProfileInput>
           | z.infer<typeof privateWebRadarrPageInput>
         >(
           request.rawHeaders,
           request,
           isQueue ? maxQueueObservationRefLength + 512 : 512,
-          isWanted
-            ? privateWantedInput
-            : isHistory
-              ? privateHistoryInput
-              : isQueue
-                ? privateQueueInput
-                : privateWebRadarrPageInput,
+          isQualityProfiles
+            ? privateQualityProfileInput
+            : isWanted
+              ? privateWantedInput
+              : isHistory
+                ? privateHistoryInput
+                : isQueue
+                  ? privateQueueInput
+                  : privateWebRadarrPageInput,
         );
         if (input.kind !== "ok") return reply(response, bodyStatus(input.kind));
         if (response.destroyed) return;
@@ -3160,13 +3172,15 @@ export function createLocalWebLoginRoutes(
             (await resolveSession(token))?.userId === session.userId &&
             (await drafts.list(session.userId)) !== null;
           const result = await (
-            isWanted
-              ? inspectPrivateDraft.inspectWanted
-              : isHistory
-                ? inspectPrivateDraft.inspectHistory
-                : isQueue
-                  ? inspectPrivateDraft.inspectQueue
-                  : inspectPrivateDraft.inspectRadarrPage
+            isQualityProfiles
+              ? inspectPrivateDraft.inspectQualityProfiles
+              : isWanted
+                ? inspectPrivateDraft.inspectWanted
+                : isHistory
+                  ? inspectPrivateDraft.inspectHistory
+                  : isQueue
+                    ? inspectPrivateDraft.inspectQueue
+                    : inspectPrivateDraft.inspectRadarrPage
           )(session.userId, input.value, {
             signal: stop.signal,
             stillSignedIn,
@@ -3175,6 +3189,15 @@ export function createLocalWebLoginRoutes(
           if (response.destroyed || stop.signal.aborted) return;
           if (!(await stillSignedIn())) return reply(response, 403);
           if (response.destroyed || stop.signal.aborted) return;
+          if (isQualityProfiles) {
+            const query = privateQualityProfileInput.safeParse(input.value),
+              output = privateQualityProfileOutput.safeParse(result);
+            return query.success &&
+              output.success &&
+              matchesPrivateQualityProfile(output.data, query.data)
+              ? reply(response, 200, undefined, output.data)
+              : reply(response, 404);
+          }
           if (isWanted) {
             const query = privateWantedInput.safeParse(input.value),
               output = privateWantedOutput.safeParse(result);
@@ -3217,7 +3240,8 @@ export function createLocalWebLoginRoutes(
             output.success &&
             (output.data.state === "unavailable" ||
               (output.data.kind === "radarr" &&
-                output.data.page === input.value.page))
+                output.data.page ===
+                  privateWebRadarrPageInput.safeParse(input.value).data?.page))
           )
             return reply(response, 200, undefined, output.data);
           return reply(response, 404);
