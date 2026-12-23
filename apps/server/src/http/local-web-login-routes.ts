@@ -3175,7 +3175,7 @@ export function createLocalWebLoginRoutes(
         >(
           request.rawHeaders,
           request,
-          isQueue ? maxQueueObservationRefLength + 512 : 512,
+          isQueue ? maxQueueObservationRefLength + 512 : isWanted ? 4096 : 512,
           isQualityProfiles
             ? privateQualityProfileInput
             : isWanted

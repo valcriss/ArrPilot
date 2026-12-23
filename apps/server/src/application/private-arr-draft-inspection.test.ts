@@ -4508,6 +4508,7 @@ test("approved wanted lists use only the native source, exact mode, monitoring f
             monitored: true,
             hasFile: false,
             isAvailable: true,
+            tmdbId: 401,
           }
         : {
             id: 9,
@@ -4608,6 +4609,35 @@ test("approved wanted lists use only the native source, exact mode, monitoring f
     expect(JSON.stringify(triage)).not.toMatch(
       /Secret transfer title|no-exposure/u,
     );
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/wanted/missing?page=1&pageSize=25&monitored=true" +
+        (kind === "sonarr" ? "&includeSeries=true" : ""),
+      "/private/api/v3/queue?page=1&pageSize=25",
+    ]);
+    f.paths.length = 0;
+    const target =
+      kind === "radarr"
+        ? { kind: "film", movieId: 8, tmdbId: 401 }
+        : {
+            kind: "episode",
+            seriesId: 8,
+            episodeId: 9,
+            seasonNumber: 1,
+            episodeNumber: 2,
+          };
+    const selected = await inspect.inspectWanted(
+      "admin",
+      { ...q, triage: true, selection: [target] },
+      f.permission,
+    );
+    expect(selected).toMatchObject({
+      state: "observed",
+      selectionPreview: {
+        execution: "not-authorized",
+        items: [{ state: "reviewed", target, queueRelation: "reported-exact" }],
+      },
+    });
     expect(f.paths).toEqual([
       "/private/api/v3/system/status",
       "/private/api/v3/wanted/missing?page=1&pageSize=25&monitored=true" +

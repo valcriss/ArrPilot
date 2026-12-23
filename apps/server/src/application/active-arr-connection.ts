@@ -40,6 +40,8 @@ import { createPrivateCommandObservation } from "./private-command-observation.j
 import { privateCommandStatusInput } from "./private-command-status.js";
 import {
   commandJournalCursor,
+  commandJournalOperation,
+  commandJournalSummaryDays,
   createPrivateCommandJournal,
 } from "./private-command-journal.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -81,6 +83,8 @@ export const activeArrInput = z.discriminatedUnion("action", [
     action: z.literal("journal"),
     draftId,
     after: commandJournalCursor.optional(),
+    operation: commandJournalOperation.optional(),
+    summaryDays: commandJournalSummaryDays.optional(),
   }),
   z.strictObject({ action: z.literal("disable"), draftId }),
   z.strictObject({ action: z.literal("list") }),
@@ -445,7 +449,14 @@ export function createActiveArrConnections(
         if (!binding) return { state: "denied" } as const;
         const result = await journal(
           actor,
-          { source: id, ...(input.after ? { after: input.after } : {}) },
+          {
+            source: id,
+            ...(input.after ? { after: input.after } : {}),
+            ...(input.operation ? { operation: input.operation } : {}),
+            ...(input.summaryDays !== undefined
+              ? { summaryDays: input.summaryDays }
+              : {}),
+          },
           permission,
         );
         // Refuse the result if the mounted source binding changed during read.

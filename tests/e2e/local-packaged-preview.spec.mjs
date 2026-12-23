@@ -4272,8 +4272,11 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
       if (wantedReads === 3) return route.fulfill({ status: 404 });
       const cutoff = wantedReads === 2;
-      const triage = wantedReads === 4,
-        totals = wantedReads === 5;
+      const triage = wantedReads === 4 || wantedReads === 6,
+        totals = wantedReads === 5 || wantedReads === 6,
+        preview = wantedReads === 6;
+      const selected = { kind: "film", movieId: 5, tmdbId: 401 };
+      expect(input.selection).toEqual(preview ? [selected] : undefined);
       expect(input.triage).toBe(triage ? true : undefined);
       expect(input.sourceTotals).toBe(totals ? true : undefined);
       expect(input.mode).toBe(cutoff ? "cutoff" : "missing");
@@ -4357,6 +4360,23 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
                 },
               }
             : {}),
+          ...(preview
+            ? {
+                selectionPreview: {
+                  scope: "explicit-selection-on-current-wanted-page",
+                  execution: "not-authorized",
+                  items: [
+                    {
+                      state: "reviewed",
+                      target: selected,
+                      eligibility: "eligible-metadata",
+                      queueRelation: "reported-exact",
+                      declaredFile: "absent",
+                    },
+                  ],
+                },
+              }
+            : {}),
           diskEvidence: "not-checked",
           actionability: "not-established",
           rows: [
@@ -4364,6 +4384,7 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
               media: {
                 kind: "movie",
                 movieId: 5,
+                tmdbId: 401,
                 title: "Film fictif sur liste native",
                 qualityProfileId: 9,
                 availability: "reported-available",
@@ -4406,7 +4427,7 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
         if (input.target)
           expect(input).toEqual({
             source: wantedSource,
-            target: { kind: "film", movieId: 5 },
+            target: { kind: "film", movieId: 5, tmdbId: 401 },
           });
         else if (input.profileId === undefined)
           expect(input).toEqual({ source: wantedSource });
@@ -4642,6 +4663,30 @@ test("private wanted lists distinguish missing, cutoff and unavailable native re
       ),
     ).toBeVisible();
     expect(wantedReads).toBe(5);
+    const prepare = wantedPanel.getByRole("button", {
+      name: "Préparer la sélection (lecture seule)",
+    });
+    await expect(prepare).toBeDisabled();
+    await wantedPanel
+      .getByRole("checkbox", {
+        name: "Sélectionner Film fictif sur liste native",
+      })
+      .check();
+    await expect(prepare).toBeEnabled();
+    expect(wantedReads).toBe(5);
+    await prepare.click();
+    const reviewed = wantedPanel.getByRole("region", {
+      name: "Préparation des manquants",
+    });
+    await expect(
+      reviewed.getByText(/aucune recherche ou autre commande autorisée/u),
+    ).toBeVisible();
+    await expect(
+      reviewed.getByText(
+        /Film fictif sur liste native.*Entrée exacte signalée dans la file/u,
+      ),
+    ).toBeVisible();
+    expect(wantedReads).toBe(6);
     await wantedPanel
       .getByText("Manquants et qualité cible", { exact: true })
       .click();
@@ -5254,6 +5299,19 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
           active = true;
         }
         if (input.action === "disable") active = false;
+        const counts = {
+          total: 1,
+          dispatchAdmitted: 1,
+          states: {
+            reserved: 0,
+            dispatching: 0,
+            accepted: 1,
+            rejected: 0,
+            "outcome-unknown": 0,
+            "cancelled-before-dispatch": 0,
+          },
+          sourceBindings: { unknown: 0, changed: 0, "current-activation": 1 },
+        };
         const response =
           input.action === "list"
             ? {
@@ -5314,6 +5372,22 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
                         },
                       ],
                       next: null,
+                      ...(input.summaryDays
+                        ? {
+                            summary: {
+                              scope: "owned-source-intents-created-in-window",
+                              operation: input.operation ?? "all",
+                              days: input.summaryDays,
+                              from: "2026-11-22T00:00:00.000Z",
+                              through: "2026-12-22T00:00:00.000Z",
+                              grouping: "day",
+                              ...counts,
+                              buckets: [{ period: "2026-12-22", ...counts }],
+                              transfer: "not-checked",
+                              file: "not-checked",
+                            },
+                          }
+                        : {}),
                     }
                   : input.action === "command-status"
                     ? {
@@ -5689,6 +5763,29 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       page.getByText(/État Arr : Terminée.*transfert et fichier non vérifiés/u),
     ).toBeVisible();
     await page
+      .getByRole("combobox", { name: "Type d’opération" })
+      .selectOption("targeted-search");
+    await page
+      .getByRole("combobox", { name: "Statistiques du journal" })
+      .selectOption("30");
+    expect(actions.filter((a) => a === "journal")).toHaveLength(1);
+    await page
+      .getByRole("button", { name: "Consulter le journal des commandes" })
+      .click();
+    await expect(
+      page.getByText(
+        "1 intentions · 1 admissions d’envoi (pas une preuve de transport).",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.getByText(/Acceptées par Arr : 1/u)).toBeVisible();
+    await page.getByText("Intentions par jour UTC", { exact: true }).click();
+    await expect(
+      page.getByText(
+        /2026-12-22 : 1 intentions · 1 admissions d’envoi · 1 acceptées/u,
+      ),
+    ).toBeVisible();
+    await page
       .getByRole("button", { name: "Désactiver (retour au brouillon)" })
       .click();
     await expect(testButton).toBeVisible();
@@ -5703,6 +5800,7 @@ test("the opt-in active-source UI requires a test and an explicit activation, th
       "read",
       "journal",
       "command-status",
+      "journal",
       "disable",
     ]);
   } finally {

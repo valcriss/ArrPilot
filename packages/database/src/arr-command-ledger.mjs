@@ -79,6 +79,7 @@ export function parseCommandLedgerRequest(action, actor, value) {
         "outcome",
         "nativeCommandId",
         "after",
+        "summaryDays",
       ],
     ) ||
     !validId(value.sourceId)
@@ -86,7 +87,14 @@ export function parseCommandLedgerRequest(action, actor, value) {
     return null;
   const sourceId = value.sourceId;
   if (action === "list") {
-    if (!shape(value, ["sourceId"], ["after"])) return null;
+    if (
+      !shape(value, ["sourceId"], ["after", "operation", "summaryDays"]) ||
+      (value.operation !== undefined &&
+        !["release-grab", "targeted-search"].includes(value.operation)) ||
+      (value.summaryDays !== undefined &&
+        ![7, 30, 90, 365, 730].includes(value.summaryDays))
+    )
+      return null;
     const after = value.after;
     if (
       after !== undefined &&
@@ -99,6 +107,10 @@ export function parseCommandLedgerRequest(action, actor, value) {
       action,
       actor,
       sourceId,
+      ...(value.operation ? { operation: value.operation } : {}),
+      ...(value.summaryDays !== undefined
+        ? { summaryDays: value.summaryDays }
+        : {}),
       ...(after
         ? {
             after: {
@@ -446,17 +458,132 @@ function reserve(db, q, permission) {
   append(db, q.operationId, "reserved", "confirmed-intent", "actor", at);
   return recorded(db, get(db, q.operationId));
 }
+const journalStates = [
+  "reserved",
+  "dispatching",
+  "accepted",
+  "rejected",
+  "outcome-unknown",
+  "cancelled-before-dispatch",
+];
+const sourceBindings = ["unknown", "changed", "current-activation"];
+function journalCounters() {
+  return {
+    total: 0,
+    dispatchAdmitted: 0,
+    states: Object.fromEntries(journalStates.map((s) => [s, 0])),
+    sourceBindings: Object.fromEntries(sourceBindings.map((s) => [s, 0])),
+  };
+}
+/** A bounded cohort of the owner's locally persisted intents, grouped by the
+ * UTC creation date and *current* recorded state. Admission is not evidence
+ * that a request reached the adapter; acceptance is not transfer/file success.
+ * No reconstruction before existing records and no native contact. */
+function journalSummary(db, q, permission) {
+  const end = clock(),
+    start = Math.max(1, end - q.summaryDays * 86_400_000);
+  const grouping = q.summaryDays <= 90 ? "day" : "month";
+  const rows = db
+    .prepare(
+      `SELECT strftime(?,created_at_ms / 1000,'unixepoch') AS bucket,
+    state,CASE WHEN source_activation_id IS NULL THEN 'unknown' WHEN source_activation_id=? THEN 'current-activation' ELSE 'changed' END AS binding,
+    COUNT(*) AS n,SUM(CASE WHEN dispatch_admitted_at_ms IS NOT NULL THEN 1 ELSE 0 END) AS admitted
+    FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
+    AND created_at_ms>=? AND created_at_ms<=? AND (? IS NULL OR operation=?)
+    GROUP BY bucket,state,binding ORDER BY bucket,state,binding`,
+    )
+    .all(
+      grouping === "day" ? "%Y-%m-%d" : "%Y-%m",
+      permission.activationId ?? null,
+      q.actor,
+      q.sourceId,
+      permission.kind === "radarr" ? "film" : "episode",
+      start,
+      end,
+      q.operation ?? null,
+      q.operation ?? null,
+    );
+  const summary = journalCounters(),
+    buckets = new Map();
+  const pattern =
+    grouping === "day" ? /^\d{4}-\d{2}-\d{2}$/u : /^\d{4}-\d{2}$/u;
+  const add = (target, row) => {
+    target.total += row.n;
+    target.dispatchAdmitted += row.admitted;
+    target.states[row.state] += row.n;
+    target.sourceBindings[row.binding] += row.n;
+    if (
+      !num(target.total, 0, Number.MAX_SAFE_INTEGER) ||
+      !num(target.dispatchAdmitted, 0, target.total)
+    )
+      throw Error("COMMAND_JOURNAL_SUMMARY");
+  };
+  for (const row of rows) {
+    if (
+      typeof row.bucket !== "string" ||
+      !pattern.test(row.bucket) ||
+      !journalStates.includes(row.state) ||
+      !sourceBindings.includes(row.binding) ||
+      !num(row.n, 1, Number.MAX_SAFE_INTEGER) ||
+      !num(row.admitted, 0, row.n) ||
+      (["accepted", "rejected"].includes(row.state) &&
+        row.admitted !== row.n) ||
+      (["reserved", "cancelled-before-dispatch"].includes(row.state) &&
+        row.admitted !== 0)
+    )
+      throw Error("COMMAND_JOURNAL_SUMMARY");
+    if (!buckets.has(row.bucket)) buckets.set(row.bucket, journalCounters());
+    add(summary, row);
+    add(buckets.get(row.bucket), row);
+  }
+  // 90 rolling days can touch 91 UTC dates; 730 days at most 25 UTC months.
+  if (buckets.size > (grouping === "day" ? 91 : 25))
+    throw Error("COMMAND_JOURNAL_SUMMARY");
+  return {
+    scope: "owned-source-intents-created-in-window",
+    operation: q.operation ?? "all",
+    days: q.summaryDays,
+    from: new Date(start).toISOString(),
+    through: new Date(end).toISOString(),
+    grouping,
+    ...summary,
+    buckets: [...buckets].map(([period, counts]) => ({ period, ...counts })),
+    transfer: "not-checked",
+    file: "not-checked",
+  };
+}
 function list(db, q, permission) {
   const after = q.after;
+  // A filtered cursor must identify the last visible receipt of that same
+  // operation, not a cursor from another filter/owner/source.
+  if (
+    q.operation &&
+    after &&
+    !db
+      .prepare(
+        "SELECT 1 FROM arr_command_intents WHERE id=? AND creator_id=? AND instance_id=? AND target_kind=? AND operation=? AND created_at_ms=?",
+      )
+      .get(
+        after.operationId,
+        q.actor,
+        q.sourceId,
+        permission.kind === "radarr" ? "film" : "episode",
+        q.operation,
+        after.createdAtMs,
+      )
+  )
+    return hidden;
   const rows = db
     .prepare(
       `SELECT * FROM arr_command_intents WHERE creator_id=? AND instance_id=? AND target_kind=?
-    AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
+    AND (? IS NULL OR operation=?) AND (? IS NULL OR (created_at_ms,id) > (?,?)) ORDER BY created_at_ms,id LIMIT 21`,
     )
     .all(
       q.actor,
       q.sourceId,
       permission.kind === "radarr" ? "film" : "episode",
+      q.operation ?? null,
+      q.operation ?? null,
       after?.createdAtMs ?? null,
       after?.createdAtMs ?? null,
       after?.operationId ?? null,
@@ -468,6 +595,9 @@ function list(db, q, permission) {
       ? { createdAtMs: last.created_at_ms, operationId: last.id }
       : null,
     receipts: rows.slice(0, 20).map((row) => receipt(db, row)),
+    ...(q.summaryDays !== undefined
+      ? { summary: journalSummary(db, q, permission) }
+      : {}),
   };
 }
 function mutate(db, q) {
