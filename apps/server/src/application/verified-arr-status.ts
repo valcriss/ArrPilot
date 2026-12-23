@@ -31,8 +31,9 @@ import {
   historyNativeEventType,
   resolveHistoryTransferAnchor,
   projectRelatedTransferHistory,
-  privateHistoryAnchor,
-  type PrivateHistoryAnchor,
+  privateTransferHistoryAnchor,
+  type PrivateTransferHistoryAnchor,
+  resolveQueueTransferAnchor,
   type PrivateHistoryFilters,
   type privateHistoryOutput,
 } from "./private-arr-history.js";
@@ -487,16 +488,16 @@ export function createVerifiedPrivateHistoryReader(options: Options) {
 }
 
 /** Drill into the exact transfer of one freshly observed native event.
- * The caller supplies only an event/page selection; the native download ID
+ * The caller supplies only a queue row or event/page selection; the native download ID
  * is resolved internally from that approved source and not returned. */
 export function createVerifiedRelatedHistoryReader(options: Options) {
   return async (
     input: Input,
     permit: ReadAdmission,
     page: number,
-    anchor: PrivateHistoryAnchor,
+    anchor: PrivateTransferHistoryAnchor,
   ) => {
-    const selection = privateHistoryAnchor.safeParse(anchor);
+    const selection = privateTransferHistoryAnchor.safeParse(anchor);
     const unavailable = { state: "unavailable" } as const;
     if (
       !permit ||
@@ -507,20 +508,33 @@ export function createVerifiedRelatedHistoryReader(options: Options) {
     )
       return unavailable;
     let identity: ReturnType<typeof resolveHistoryTransferAnchor> = null;
-    const observed = await createVerifiedPrivateHistoryReader(options)(
-      input,
-      permit,
-      selection.data.page,
-      undefined,
-      selection.data.filters,
-      (raw) => {
-        identity = resolveHistoryTransferAnchor(
-          input.kind,
-          selection.data,
-          raw,
-        );
-      },
-    );
+    const selected = selection.data;
+    const observed =
+      "queueId" in selected
+        ? await createVerifiedPrivateQueueReader(options)(
+            input,
+            permit,
+            selected.page,
+            undefined,
+            selected.filters,
+            (raw) => {
+              identity = resolveQueueTransferAnchor(input.kind, selected, raw);
+            },
+          )
+        : await createVerifiedPrivateHistoryReader(options)(
+            input,
+            permit,
+            selected.page,
+            undefined,
+            selected.filters,
+            (raw) => {
+              identity = resolveHistoryTransferAnchor(
+                input.kind,
+                selected,
+                raw,
+              );
+            },
+          );
     const target = identity as ReturnType<typeof resolveHistoryTransferAnchor>;
     if (
       observed.state !== "observed" ||

@@ -751,6 +751,65 @@ test("the private setup saves disabled drafts after two factors and never reveal
     await expect(
       queuePanel.getByText("Message disponible dans Arr", { exact: false }),
     ).toBeVisible();
+    await page.route("**/instance-drafts/private-history", async (route) => {
+      const input = route.request().postDataJSON();
+      expect(input.relatedTo).toEqual({ page: 1, queueId: 3 });
+      expect(input.filters).toBeUndefined();
+      await route.fulfill({
+        json: {
+          state: "observed",
+          kind: "radarr",
+          page: 1,
+          totalRecords: 1,
+          nextPage: null,
+          beyondPageLimit: false,
+          observedAt: "2026-01-03T00:00:00.000Z",
+          fileEvidence: "not-checked",
+          receiptCorrelation: "not-established",
+          relatedHistory: {
+            anchor: input.relatedTo,
+            media: { kind: "movie", movieId: 5 },
+            identity: "same-source-native-transfer-and-media",
+          },
+          rows: [
+            {
+              eventId: 27,
+              event: "grab-recorded",
+              occurredAt: "2026-01-02T00:00:00.000Z",
+              media: {
+                kind: "movie",
+                movieId: 5,
+                title: "Historique du transfert fictif",
+              },
+              reportedResolution: 2160,
+            },
+          ],
+        },
+      });
+    });
+    await queuePanel
+      .getByRole("button", { name: "Voir l’historique de ce transfert" })
+      .click();
+    const linkedHistory = movieRow
+      .locator("details")
+      .filter({
+        has: page.getByText("Historique des téléchargements", { exact: true }),
+      });
+    await expect(
+      linkedHistory.getByText(
+        "Même transfert déclaré (file, entrée n°3). Ni état final ni fichier prouvé.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(
+      linkedHistory.getByText("Historique du transfert fictif", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await linkedHistory
+      .getByText("Historique des téléchargements", { exact: true })
+      .click();
+    await page.unroute("**/instance-drafts/private-history");
     await queuePanel
       .getByRole("combobox", { name: "Statut natif" })
       .selectOption("paused");

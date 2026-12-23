@@ -620,3 +620,14 @@ anchor on page 2 can retrieve the two exact matching events, before pagination.
 The packaged Web/OAuth MCP test uses a fictional reply on the approved TLS
 relay, with the native endpoint behavior verified separately. No native Arr
 command, client access or actual download is involved.
+
+The same related-history query can start from an explicit queue row selection
+(`relatedTo: { page, queueId, filters? }`). The approved native queue page is
+freshly read with its original status/protocol filters. Its exact row ID
+must be present and have a unique transfer and film/episode identity on that
+page. Missing or moved rows, ambiguous identity, packs without an exact
+episode, revoked admission and mismatched native history pages are refused.
+The queue selection is not persisted as a command correlation. The packaged
+Web/OAuth MCP test exercises both queue and history anchors through fictional
+TLS-relay responses; the native history filtering itself is tested separately
+against both pinned applications.

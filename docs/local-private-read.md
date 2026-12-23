@@ -667,3 +667,14 @@ les ressources natives de commande ne fournissent pas cette correspondance.
 Aucun événement ne prouve l'état final du transfert ni l'existence physique
 d'un fichier. Les relectures sont indépendantes et peuvent changer avec le
 temps. Aucune commande, téléchargement ou écriture ne sont déclenchés.
+
+Depuis la **File de téléchargement**, le bouton **Voir l’historique de ce
+transfert** ouvre le même parcours. Avec le MCP, utilise
+`relatedTo: { page, queueId, filters? }` au lieu de l'ancre d'événement.
+La page et ses filtres d'origine sont ceux de la file (statut/protocole).
+L'entrée doit encore être présente, avec un identifiant natif exact et un
+film ou épisode identifié. Deux entrées de même identité sur la page, une
+entrée disparue, un pack sans épisode précis ou une identité manquante
+rendent la lecture indisponible. On peut alors repartir de l'historique
+général. La lecture cible l'historique déclaré, jamais le client de
+téléchargement ni un fichier physique.

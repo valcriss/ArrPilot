@@ -4378,3 +4378,98 @@ test("selected native transfer history re-reads the anchor and scopes exact pagi
     expect(f.paths).toHaveLength(2);
   }
 });
+
+test("queue selection reads the exact original native page and related history, not a title or a supplied download ID", async () => {
+  for (const kind of ["sonarr", "radarr"] as const) {
+    const f = fixture(kind);
+    const inspect = createPrivateArrDraftInspection(f.options, "private-web");
+    const media =
+      kind === "sonarr" ? { seriesId: 8, episodeId: 9 } : { movieId: 8 };
+    const downloadId = "fixture-secret-transfer";
+    const original = {
+      id: 3,
+      ...media,
+      downloadId,
+      title: "Fictional transfer",
+      status: "downloading",
+      protocol: "torrent",
+    };
+    f.queue.totalRecords = 1;
+    f.queue.records = [original];
+    f.history.totalRecords = 1;
+    f.history.records = [
+      { id: 12, ...media, downloadId, eventType: "grabbed" },
+    ];
+    const relatedTo = {
+      page: 1,
+      queueId: 3,
+      filters: { nativeStatus: "downloading", protocol: "torrent" },
+    };
+    const q = { source: draftId, page: 1, relatedTo };
+    const result = await inspect.inspectHistory("admin", q, f.permission);
+    expect(result).toMatchObject({
+      state: "observed",
+      kind,
+      totalRecords: 1,
+      relatedHistory: {
+        anchor: relatedTo,
+        identity: "same-source-native-transfer-and-media",
+        media,
+      },
+      fileEvidence: "not-checked",
+      receiptCorrelation: "not-established",
+    });
+    expect(JSON.stringify(result)).not.toContain(downloadId);
+    const historyPath =
+      "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&" +
+      (kind === "sonarr"
+        ? "includeSeries=true&includeEpisode=true&seriesIds=8&episodeId=9"
+        : "includeMovie=true&movieIds=8") +
+      "&downloadId=" +
+      downloadId;
+    expect(f.paths).toEqual([
+      "/private/api/v3/system/status",
+      "/private/api/v3/queue?page=1&pageSize=25&status=downloading&protocol=torrent",
+      historyPath,
+    ]);
+    // An ambiguous duplicate on the native page cannot be selected.
+    f.paths.length = 0;
+    f.queue.records = [original, { ...original, id: 4 }];
+    f.queue.totalRecords = 2;
+    expect(
+      await inspect.inspectHistory("admin", q, f.permission),
+    ).not.toHaveProperty("rows");
+    expect(f.paths).toHaveLength(2);
+    // Moved or missing selection, incomplete episode identity and filter violation all fail closed.
+    for (const row of [
+      { ...original, id: 99 },
+      { ...original, downloadId: undefined },
+      { ...original, status: "paused" },
+    ]) {
+      f.paths.length = 0;
+      f.queue.totalRecords = 1;
+      f.queue.records = [row];
+      expect(
+        await inspect.inspectHistory("admin", q, f.permission),
+      ).not.toHaveProperty("rows");
+      expect(f.paths).toHaveLength(2);
+    }
+    f.queue.records = [original];
+    f.paths.length = 0;
+    expect(
+      await inspect.inspectHistory(
+        "admin",
+        { ...q, relatedTo: { ...relatedTo, eventId: 12 } },
+        f.permission,
+      ),
+    ).toEqual({ state: "not-approved" });
+    expect(f.paths).toHaveLength(0);
+    f.onRead.callback = () => {
+      if (f.paths.at(-1)?.includes("/queue?")) f.mutate();
+    };
+    expect(
+      await inspect.inspectHistory("admin", q, f.permission),
+    ).not.toHaveProperty("rows");
+    expect(f.paths).toHaveLength(2);
+  }
+});

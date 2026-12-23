@@ -4689,7 +4689,7 @@ function makePrivateQueuePairPanel(items, group) {
   return {section,clear};
 }
 
-function makePrivateQueuePanel(row, item, group) {
+function makePrivateQueuePanel(row, item, group, showHistory) {
   const panel = document.createElement("details");
   const french = fixtureLocale() === "fr";
   const label = (fr, en) => french ? fr : en;
@@ -4842,7 +4842,13 @@ function makePrivateQueuePanel(row, item, group) {
       if (data.beyondPageLimit) status.append(" · " + label("Au-delà de 100 pages : lecture limitée.", "Beyond 100 pages: bounded read."));
       appendPrivatePageSummary(pageSummary,data,true,label,french);
       for(const entry of data.rows){
-        const li=document.createElement("li");appendPrivateQueueObservation(li,entry,label,french);if(diagnostics.has(entry.queueId))showDiagnostic(li,diagnostics.get(entry.queueId));list.append(li);
+        const li=document.createElement("li");appendPrivateQueueObservation(li,entry,label,french);if(diagnostics.has(entry.queueId))showDiagnostic(li,diagnostics.get(entry.queueId));
+        if(showHistory&&Number.isSafeInteger(entry.queueId)&&entry.queueId>0&&entry.queueId<=2147483647){
+          const detail=document.createElement("button");detail.type="button";detail.textContent=label("Voir l’historique de ce transfert","View transfer history");
+          detail.addEventListener("click",()=>showHistory({page:requestedPage,queueId:entry.queueId,...(requestedFilters?{filters:requestedFilters}:{})}));
+          li.append(" ",detail);
+        }
+        list.append(li);
       }
       previous.disabled = page <= 1;
       next.disabled = nextPage === null;
@@ -4968,7 +4974,10 @@ function makePrivateHistoryPanel(row, item, group) {
          (data.nextPage!==null&&data.nextPage!==requestedPage+1))return unavailable();
       const transfer=data.relatedHistory;
       if(anchor){
-        if(!transfer||transfer.identity!=="same-source-native-transfer-and-media"||transfer.anchor?.page!==anchor.page||transfer.anchor?.eventId!==anchor.eventId||transfer.anchor?.filters?.event!==anchor.filters?.event)return unavailable();
+        if(!transfer||transfer.identity!=="same-source-native-transfer-and-media"||transfer.anchor?.page!==anchor.page)return unavailable();
+        if(anchor.queueId!==undefined){
+          if(transfer.anchor.queueId!==anchor.queueId||transfer.anchor.eventId!==undefined||transfer.anchor.filters?.nativeStatus!==anchor.filters?.nativeStatus||transfer.anchor.filters?.protocol!==anchor.filters?.protocol)return unavailable();
+        }else if(transfer.anchor.eventId!==anchor.eventId||transfer.anchor.queueId!==undefined||transfer.anchor.filters?.event!==anchor.filters?.event)return unavailable();
         const media=transfer.media, positive=value=>Number.isSafeInteger(value)&&value>0&&value<=2147483647;
         if(!media||(item.kind==="radarr"?(media.kind!=="movie"||!positive(media.movieId)):(media.kind!=="episode"||!positive(media.seriesId)||!positive(media.episodeId))))return unavailable();
         if(data.rows.some(entry=>media.kind==="movie"?entry.media?.kind!=="movie"||entry.media.movieId!==media.movieId:entry.media?.kind!=="episode"||entry.media.seriesId!==media.seriesId||entry.media.episodeId!==media.episodeId))return unavailable();
@@ -4979,7 +4988,7 @@ function makePrivateHistoryPanel(row, item, group) {
       status.textContent=data.totalRecords===0?label("Aucun événement signalé.","No events reported."):
         label("Page ","Page ")+page+" · "+data.totalRecords+label(" événements signalés"," reported events");
       status.append(" · ",time(data.observedAt));
-      if(anchor)status.append(" · "+label("Même transfert déclaré (événement n°","Same reported transfer (event #")+anchor.eventId+label("). Ni état final ni fichier prouvé.","). Neither final state nor file proven."));
+      if(anchor)status.append(" · "+(anchor.queueId!==undefined?label("Même transfert déclaré (file, entrée n°","Same reported transfer (queue entry #")+anchor.queueId:label("Même transfert déclaré (événement n°","Same reported transfer (event #")+anchor.eventId)+label("). Ni état final ni fichier prouvé.","). Neither final state nor file proven."));
       if(requestedFilters)status.append(" · "+label("filtré par Arr","filtered by Arr"));
       if(data.beyondPageLimit)status.append(" · "+label("Limite de 100 pages.","100-page limit."));
       appendPrivatePageSummary(pageSummary,data,false,label,french);
@@ -5004,12 +5013,15 @@ function makePrivateHistoryPanel(row, item, group) {
     finally{if(active===controller){active=undefined;search.disabled=false;}}
   }
   search.addEventListener("click",()=>void load(1));
-  back.addEventListener("click",()=>void load(related?.page??1));
+  back.addEventListener("click",()=>void load(related?.queueId!==undefined?1:related?.page??1));
   previous.addEventListener("click",()=>{if(page>1)void load(page-1,related);});
   next.addEventListener("click",()=>{if(nextPage!==null)void load(nextPage,related);});
   panel.addEventListener("toggle",()=>{if(!panel.open)reset();});
   panel.append(summary,hint,...filters.nodes," ",search," ",back,status,pageSummary,identityGroups,list,previous," ",next);
-  reset();return {panel,reset};
+  reset();return {panel,reset,showFromQueue(anchor){
+    if(!row.isConnected||group?.blocked())return;
+    panel.open=true;void load(1,anchor);summary.focus();
+  }};
 }
 
 function makePrivateMediaEvidencePanel(row, item, group) {
@@ -5514,8 +5526,8 @@ function attachPrivateRead(row, item, group) {
     display(result);
   });
   const radarrPage = item.kind === "radarr" ? makePrivateRadarrPagePanel(row, item, group, (nativeId)=>{evidencePanel.selectMedia(nativeId);releasePanel.selectMedia(nativeId);}) : null;
-  const queuePanel = makePrivateQueuePanel(row, item, group);
   const historyPanel = makePrivateHistoryPanel(row,item,group);
+  const queuePanel = makePrivateQueuePanel(row, item, group, historyPanel.showFromQueue);
   const evidencePanel = makePrivateMediaEvidencePanel(row,item,group);
   const releasePanel=makePrivateReleaseSearchPanel(row,item,group);
   group?.add(row, item, { read, verifyApproval, focusFirstRead: () => {
