@@ -520,3 +520,59 @@ test("real local OIDC authorizes separate preference consent and never widens th
     await runtime.close();
   }
 });
+
+test.each([
+  "inspectMovieMonitoring",
+  "prepareMovieMonitoring",
+  "executeMovieMonitoring",
+  "readMovieMonitoringReceipt",
+  "reconcileMovieMonitoringReceipt",
+] as const)(
+  "partial movie monitoring capability %s fails before issuer startup",
+  async (key) => {
+    const config = options();
+    const createProvider = vi.fn(config.createProvider);
+    try {
+      await expect(
+        startLocalPrivateOAuthRuntime({
+          ...config,
+          createProvider,
+          [key]: vi.fn(async () => null),
+        }),
+      ).rejects.toThrow(
+        "Movie monitoring requires a complete independent capability",
+      );
+      expect(createProvider).not.toHaveBeenCalled();
+    } finally {
+      config.approvals.close();
+    }
+  },
+);
+
+test("complete movie monitoring is not exposed on the proxied read-only resource", async () => {
+  const config = options();
+  const createProvider = vi.fn(config.createProvider);
+  const start = vi.fn(async () => ({ close: async () => {} }));
+  const callback = vi.fn(async () => null);
+  try {
+    await expect(
+      startLocalPrivateOAuthRuntime(
+        {
+          ...config,
+          createProvider,
+          inspectMovieMonitoring: callback,
+          prepareMovieMonitoring: callback,
+          executeMovieMonitoring: callback,
+          readMovieMonitoringReceipt: callback,
+          reconcileMovieMonitoringReceipt: callback,
+        },
+        { origin: "https://127.0.0.1:48901", start },
+      ),
+    ).rejects.toThrow("scope is local only");
+    expect(start).not.toHaveBeenCalled();
+    expect(createProvider).not.toHaveBeenCalled();
+    expect(callback).not.toHaveBeenCalled();
+  } finally {
+    config.approvals.close();
+  }
+});

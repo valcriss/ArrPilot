@@ -281,3 +281,96 @@ for (const uncertain of [false, true])
       }
     },
   );
+
+test("movie monitoring OAuth consent is source-specific and explicitly separate from search and addition", async ({
+  page,
+}) => {
+  const child = spawn(
+    process.execPath,
+    [
+      "apps/server/test/local-preview-browser-fixture.mjs",
+      "private-movie-monitoring-consent",
+    ],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const reader = createInterface({ input: child.stdout });
+  try {
+    const demo = JSON.parse(
+      (await reader[Symbol.asyncIterator]().next()).value,
+    );
+    const path = "/api/v1/local-mcp/consent/" + demo.handle;
+    expect((await page.request.get(demo.url + path)).status()).toBe(401);
+    await page.goto(demo.url + "/login#oauth-consent=" + demo.handle);
+    await page.getByLabel("Adresse e-mail").fill(demo.email);
+    await page.getByLabel("Mot de passe").fill(demo.password);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await expect(page.getByText("browser-private-client")).toHaveCount(0);
+    await page.getByLabel("Code de vérification").fill(demo.code);
+    await page.getByRole("button", { name: "Continuer" }).click();
+    await expect(
+      page.getByText(
+        /Autorisation explicite de modifier la surveillance de films Radarr identifiés/u,
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("checkbox", { name: demo.sources[1] }),
+    ).toHaveCount(0);
+    const approve = page.getByRole("button", {
+      name: "Autoriser les sources choisies",
+      exact: true,
+    });
+    await expect(approve).toBeDisabled();
+    await expect(
+      page.getByRole("checkbox", { name: demo.sources[0] }),
+    ).not.toBeChecked();
+    await page.getByRole("checkbox", { name: demo.sources[0] }).check();
+    await expect(approve).toBeDisabled();
+    await expect(
+      page.getByRole("checkbox", {
+        name: /J’autorise la recherche de métadonnées/u,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("checkbox", {
+        name: /J’autorise les ajouts de films explicitement confirmés/u,
+      }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("checkbox", {
+        name: /J’autorise la modification de la surveillance des films sélectionnés/u,
+      })
+      .check();
+    await expect(approve).toBeEnabled();
+    const pending = page.waitForResponse(
+      (r) =>
+        new globalThis.URL(r.url()).pathname === path &&
+        r.request().method() === "POST",
+    );
+    await approve.click();
+    const response = await pending;
+    expect(response.status()).toBe(204);
+    expect(response.request().postDataJSON()).toEqual({
+      kind: "approve",
+      sources: [demo.sources[0]],
+      movieMonitor: true,
+    });
+    await expect(
+      page.getByText("Autorisation enregistrée.", { exact: false }),
+    ).toBeVisible();
+    expect((await page.request.get(demo.url + path)).status()).toBe(404);
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.innerWidth,
+      ),
+    ).toBe(true);
+  } finally {
+    reader.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      expect((await stopped)[0]).toBe(0);
+    }
+  }
+});

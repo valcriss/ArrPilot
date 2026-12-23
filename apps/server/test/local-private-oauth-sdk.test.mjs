@@ -16,6 +16,7 @@ import { Provider, errors } from "oidc-provider";
 import { createLocalMcpAdminConsentCatalogue } from "../dist/application/local-mcp-private-arr.js";
 import { startArrHttpsDraftFixture } from "./arr-https-draft-fixture.mjs";
 import { Buffer } from "node:buffer";
+import { createLocalVerifiedMovieMonitoringChannel } from "../dist/network/local-verified-radarr-movie-monitoring-channel.js";
 import { createLocalVerifiedMovieAdditionChannel } from "../dist/network/local-verified-radarr-movie-addition-channel.js";
 import { createLocalVerifiedEpisodeMonitoringChannel } from "../dist/network/local-verified-sonarr-episode-monitoring-channel.js";
 import { createLocalVerifiedSeriesAdditionChannel } from "../dist/network/local-verified-sonarr-series-addition-channel.js";
@@ -49,6 +50,8 @@ async function verifyWebConsentAndCatalogue(
   episodeMonitoringResponseLost = false,
   radarrCollections = false,
   movieBatch = false,
+  movieMonitoring = false,
+  movieMonitoringResponseLost = false,
 ) {
   const f = await localPreviewFixture(t);
   const s = await startArrHttpsDraftFixture("sonarr", {
@@ -68,6 +71,8 @@ async function verifyWebConsentAndCatalogue(
     knownCollections: radarrCollections,
     movieAddition,
     movieAdditionResponseLost,
+    movieMonitoring,
+    movieMonitoringResponseLost,
   });
   t.after(r.close);
   const fixtures = new Map([
@@ -82,7 +87,12 @@ async function verifyWebConsentAndCatalogue(
     ],
     [
       radarr,
-      { service: r, binding: r.bind(radarr), kind: "radarr", revision: "r1" },
+      {
+        service: r,
+        binding: r.bind(radarr),
+        kind: "radarr",
+        revision: movieMonitoring ? "b".repeat(64) : "r1",
+      },
     ],
   ]);
   let runtime;
@@ -545,6 +555,112 @@ async function verifyWebConsentAndCatalogue(
       return { state: "denied" };
     },
   };
+  let movieMonitoringPlan = null;
+  const movieMonitorStore = {
+    readActiveArrBinding: movieStore.readActiveArrBinding,
+    readActiveArrKey: movieStore.readActiveArrKey,
+    listActiveArrSources: async (owner) =>
+      owner === f.adminId
+        ? [{ id: radarr, kind: "radarr", movieMonitoringEnabled: granted }]
+        : [],
+    readActiveMovieAdditionBinding: movieStore.readActiveMovieAdditionBinding,
+    readActiveMovieMonitoringBinding: movieStore.readActiveMovieAdditionBinding,
+    async readActiveMovieMonitoringKey(...args) {
+      return movieStore.readActiveMovieAdditionKey.call(this, ...args);
+    },
+    async runArrMovieMonitoringLedger(owner, action, raw, session) {
+      if (owner !== f.adminId || session?.byteLength !== 32)
+        return { state: "denied" };
+      if (action === "read")
+        return receipt && raw.operationId === receipt.operationId
+          ? { state: "observed", receipt }
+          : { state: "denied" };
+      if (action === "reconcile-check")
+        return receipt &&
+          ["reported", "outcome-unknown"].includes(receipt.state) &&
+          raw.operationId === receipt.operationId &&
+          raw.source === receipt.source
+          ? {
+              state: "observation-ready",
+              intent: movieMonitoringPlan.intent,
+              expectedObservationDigest:
+                movieMonitoringPlan.expectedObservationDigest,
+            }
+          : { state: "denied" };
+      if (
+        action === "reconcile" &&
+        receipt &&
+        ["reported", "outcome-unknown"].includes(receipt.state) &&
+        raw.operationId === receipt.operationId &&
+        raw.source === receipt.source &&
+        raw.revision === movieMonitoringPlan.intent.revision &&
+        raw.observationDigest === movieMonitoringPlan.expectedObservationDigest
+      ) {
+        receipt = {
+          ...receipt,
+          state: "change-observed",
+          reason: "change-observed",
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
+      if (!granted) return { state: "denied" };
+      if (action === "reserve") {
+        if (receipt) return { state: "replayed", receipt };
+        movieMonitoringPlan = raw;
+        receipt = {
+          operationId: raw.intent.operationId,
+          source: raw.intent.source,
+          nativeMovieId: raw.intent.nativeMovieId,
+          tmdbId: raw.intent.tmdbId,
+          channel: raw.intent.channel,
+          beforeMonitored: raw.beforeMonitored,
+          monitored: raw.intent.monitored,
+          state: "reserved",
+          reason: "confirmed",
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          searchRequested: false,
+          download: "not-verified",
+        };
+        return { state: "reserved", receipt };
+      }
+      if (
+        action === "claim" &&
+        receipt?.operationId === raw.intent.operationId
+      ) {
+        receipt = { ...receipt, state: "dispatching", reason: "claimed" };
+        return { state: "claimed", claimId, receipt };
+      }
+      if (
+        action === "admit" &&
+        raw.claimId === claimId &&
+        raw.plan.intent.operationId === receipt?.operationId &&
+        !admitted
+      ) {
+        admitted = true;
+        return { state: "admitted" };
+      }
+      if (
+        action === "settle" &&
+        admitted &&
+        raw.claimId === claimId &&
+        raw.plan.intent.operationId === receipt?.operationId
+      ) {
+        receipt = {
+          ...receipt,
+          state: raw.outcome === "reported" ? "reported" : "outcome-unknown",
+          reason:
+            raw.outcome === "reported"
+              ? "native-reported"
+              : "transport-unknown",
+          updatedAtMs: Date.now(),
+        };
+        return { state: "recorded", receipt };
+      }
+      return { state: "denied" };
+    },
+  };
   const catalogue = createLocalMcpAdminConsentCatalogue(
     {
       approval: {
@@ -612,7 +728,7 @@ async function verifyWebConsentAndCatalogue(
     undefined,
     undefined,
     undefined,
-    mediaSearch || episodeMonitoring
+    mediaSearch || episodeMonitoring || movieMonitoring
       ? async (actor) => actor === f.adminId
       : undefined,
     movieAddition ? movieStore : undefined,
@@ -622,6 +738,10 @@ async function verifyWebConsentAndCatalogue(
     episodeMonitoring ? monitorStore : undefined,
     episodeMonitoring
       ? createLocalVerifiedEpisodeMonitoringChannel(s.ca)
+      : undefined,
+    movieMonitoring ? movieMonitorStore : undefined,
+    movieMonitoring
+      ? createLocalVerifiedMovieMonitoringChannel(r.ca)
       : undefined,
   );
   const pending = createLocalPrivateWebConsentRequests({
@@ -647,6 +767,13 @@ async function verifyWebConsentAndCatalogue(
             catalogue.readEpisodeMonitoringScope(owner),
         }
       : {}),
+    ...(movieMonitoring
+      ? {
+          enableMovieMonitor: true,
+          readMovieMonitoringScope: (owner) =>
+            catalogue.readMovieMonitoringScope(owner),
+        }
+      : {}),
     ...(mediaSearch
       ? {
           enableMediaSearch: true,
@@ -660,15 +787,17 @@ async function verifyWebConsentAndCatalogue(
   const protocol = createLocalOAuthFixtureProtocol({
     accounts: new Map(),
     redirectUri,
-    scope: episodeMonitoring
-      ? "library:read series:monitor"
-      : seriesAddition
-        ? "library:read media:search series:add"
-        : movieAddition
-          ? "library:read media:add media:search"
-          : mediaSearch
-            ? "library:read media:search"
-            : scope,
+    scope: movieMonitoring
+      ? "library:read movie:monitor"
+      : episodeMonitoring
+        ? "library:read series:monitor"
+        : seriesAddition
+          ? "library:read media:search series:add"
+          : movieAddition
+            ? "library:read media:add media:search"
+            : mediaSearch
+              ? "library:read media:search"
+              : scope,
   });
   const stopping = new AbortController();
   const address = Promise.withResolvers();
@@ -766,6 +895,17 @@ async function verifyWebConsentAndCatalogue(
                 catalogue.readPage.reconcileEpisodeMonitoringReceipt,
             }
           : {}),
+        ...(movieMonitoring
+          ? {
+              inspectMovieMonitoring: catalogue.readPage.inspectMovieMonitoring,
+              prepareMovieMonitoring: catalogue.readPage.prepareMovieMonitoring,
+              executeMovieMonitoring: catalogue.readPage.executeMovieMonitoring,
+              readMovieMonitoringReceipt:
+                catalogue.readPage.readMovieMonitoringReceipt,
+              reconcileMovieMonitoringReceipt:
+                catalogue.readPage.reconcileMovieMonitoringReceipt,
+            }
+          : {}),
         ...(mediaSearch
           ? {
               readRadarrLookup: catalogue.readPage.readRadarrLookup,
@@ -844,7 +984,7 @@ async function verifyWebConsentAndCatalogue(
         sources,
         seriesAddition || episodeMonitoring
           ? [sonarr]
-          : movieAddition
+          : movieAddition || movieMonitoring
             ? [radarr]
             : [sonarr, radarr],
       );
@@ -943,6 +1083,7 @@ async function verifyWebConsentAndCatalogue(
       ...(movieAddition ? { mediaAdd: true } : {}),
       ...(seriesAddition ? { seriesAdd: true } : {}),
       ...(episodeMonitoring ? { seriesMonitor: true } : {}),
+      ...(movieMonitoring ? { movieMonitor: true } : {}),
     });
     assert.ok(approved.code);
     function exchange(code, verifier) {
@@ -1131,6 +1272,139 @@ async function verifyWebConsentAndCatalogue(
       );
       assert.equal(r.countReads().received, 6);
       await sdk.close();
+      return;
+    }
+    if (movieMonitoring) {
+      const names = (await sdk.listTools()).tools.map((x) => x.name);
+      for (const name of [
+        "inspect_movie_monitoring",
+        "review_movie_monitoring",
+        "set_movie_monitoring",
+        "get_movie_monitoring_receipt",
+        "reconcile_movie_monitoring_receipt",
+      ])
+        assert.ok(names.includes(name), name);
+      for (const name of [
+        "add_series",
+        "add_movie",
+        "search_local_radarr_titles",
+        "search_local_sonarr_titles",
+        "review_series_addition",
+        "review_movie_addition",
+        "set_episode_monitoring",
+      ])
+        assert.ok(!names.includes(name), name);
+      const identity = { source: radarr, nativeMovieId: 21, tmdbId: 401 };
+      const inspect = await sdk.callTool({
+        name: "inspect_movie_monitoring",
+        arguments: identity,
+      });
+      assert.equal(
+        inspect.structuredContent.state,
+        "movie-monitoring-inspection",
+      );
+      assert.equal(inspect.structuredContent.monitored, false);
+      assert.doesNotMatch(JSON.stringify(inspect), /private-name/u);
+      const query = { ...identity, monitored: true };
+      const reviewOther = await sdk.callTool({
+        name: "review_movie_monitoring",
+        arguments: { ...query, source: sonarr },
+      });
+      assert.equal(reviewOther.isError, true);
+      const mismatch = await sdk.callTool({
+        name: "review_movie_monitoring",
+        arguments: { ...query, nativeMovieId: 22 },
+      });
+      assert.equal(mismatch.isError, true);
+      const review = (
+        await sdk.callTool({
+          name: "review_movie_monitoring",
+          arguments: query,
+        })
+      ).structuredContent;
+      assert.equal(review.state, "movie-monitoring-review");
+      assert.equal(review.before, false);
+      assert.equal(review.after, true);
+      assert.equal(review.searchRequested, false);
+      assert.equal(review.otherSettingsChanged, false);
+      const missingConfirmation = await sdk.callTool({
+        name: "set_movie_monitoring",
+        arguments: { source: radarr, proof: review.proof },
+      });
+      assert.equal(missingConfirmation.isError, true);
+      assert.equal(r.countMovieMonitoringPuts(), 0);
+      const args = {
+        source: radarr,
+        proof: review.proof,
+        confirmedByUser: true,
+      };
+      const result = (
+        await sdk.callTool({ name: "set_movie_monitoring", arguments: args })
+      ).structuredContent;
+      const expectedState = movieMonitoringResponseLost
+        ? "outcome-unknown"
+        : "change-observed";
+      assert.equal(result.result.receipt.state, expectedState);
+      assert.equal(r.countMovieMonitoringPuts(), 1);
+      const receiptQuery = { source: radarr, operationId: review.proof };
+      const before = r.countMovieMonitoringGets();
+      const reread = await sdk.callTool({
+        name: "get_movie_monitoring_receipt",
+        arguments: receiptQuery,
+      });
+      assert.equal(reread.structuredContent.receipt.state, expectedState);
+      assert.equal(r.countMovieMonitoringGets(), before);
+      if (movieMonitoringResponseLost) {
+        const recovered = await sdk.callTool({
+          name: "reconcile_movie_monitoring_receipt",
+          arguments: receiptQuery,
+        });
+        assert.equal(
+          recovered.structuredContent.receipt.state,
+          "change-observed",
+        );
+        assert.ok(r.countMovieMonitoringGets() > before);
+      }
+      assert.equal(
+        (await sdk.callTool({ name: "set_movie_monitoring", arguments: args }))
+          .structuredContent.state,
+        "not-submitted",
+      );
+      assert.equal(r.countMovieMonitoringPuts(), 1);
+      assert.deepEqual(
+        r
+          .movieMonitoringSnapshot()
+          .map((e) => [
+            e.id,
+            e.tmdbId,
+            e.monitored,
+            e.qualityProfileId,
+            e.path,
+            e.tags,
+          ]),
+        [
+          [21, 401, true, 11, "/fixture/private-name", [12]],
+          [22, 402, true, 11, "/fixture/private-other", [12]],
+        ],
+      );
+      assert.equal(s.countReads().received, 0);
+      granted = false;
+      await assert.rejects(
+        sdk.callTool({
+          name: "get_movie_monitoring_receipt",
+          arguments: receiptQuery,
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
+      granted = true;
+      writeEpoch = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
+      await assert.rejects(
+        sdk.callTool({
+          name: "get_movie_monitoring_receipt",
+          arguments: receiptQuery,
+        }),
+        /401|unauthorized|invalid token/iu,
+      );
       return;
     }
     if (episodeMonitoring) {
@@ -2549,5 +2823,28 @@ for (const unknown of [false, true])
         false,
         false,
         true,
+      ),
+  );
+
+for (const unknown of [false, true])
+  test(
+    "actual SDK Radarr exact movie monitoring, pinned TLS and no replay: " +
+      (unknown ? "unknown" : "observed"),
+    (t) =>
+      verifyWebConsentAndCatalogue(
+        t,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        unknown,
       ),
   );
