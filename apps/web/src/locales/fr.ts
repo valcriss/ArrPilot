@@ -412,6 +412,10 @@ export default {
     "Le client MCP peut demander un ajout de film Radarr après confirmation explicite de chaque sélection ; les modes surveillés peuvent entraîner des téléchargements futurs. Aucun droit de suppression ou modification implicite.",
   privateMediaAddConsent:
     "J’autorise les ajouts de films explicitement confirmés via les sources sélectionnées.",
+  privateSeriesAddNote:
+    "Le client MCP peut demander l’inscription Sonarr d’une série explicitement non surveillée, sans recherche et sans suivi des saisons initiales ou futures. Chaque ajout exige une confirmation distincte. Aucun droit de modifier ou de supprimer.",
+  privateSeriesAddConsent:
+    "J’autorise uniquement les ajouts confirmés de séries non surveillées via les sources Sonarr sélectionnées.",
   privateSupervisionNote:
     "Cette autorisation distincte donne accès aux agrégats de supervision globale ArrPilot (processus, base et compteurs administratifs), sans secrets ni modification.",
   privateSupervisionConsent:

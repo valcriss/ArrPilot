@@ -101,6 +101,14 @@ export type LocalPrivateOAuthRuntimeOptions = Interaction & {
   reconcileMovieAdditionReceipt?: NonNullable<
     Endpoint["reconcileMovieAdditionReceipt"]
   >;
+  prepareSeriesAddition?: NonNullable<Endpoint["prepareSeriesAddition"]>;
+  executeSeriesAddition?: NonNullable<Endpoint["executeSeriesAddition"]>;
+  readSeriesAdditionReceipt?: NonNullable<
+    Endpoint["readSeriesAdditionReceipt"]
+  >;
+  reconcileSeriesAdditionReceipt?: NonNullable<
+    Endpoint["reconcileSeriesAdditionReceipt"]
+  >;
   readQueuePair?: NonNullable<Endpoint["readQueuePair"]>;
   readPersonalPreference?: NonNullable<Endpoint["readPersonalPreference"]>;
   writePersonalPreference?: NonNullable<Endpoint["writePersonalPreference"]>;
@@ -144,6 +152,10 @@ export async function startLocalPrivateOAuthRuntime(
       options.executeMovieAddition ||
       options.readMovieAdditionReceipt ||
       options.reconcileMovieAdditionReceipt ||
+      options.prepareSeriesAddition ||
+      options.executeSeriesAddition ||
+      options.readSeriesAdditionReceipt ||
+      options.reconcileSeriesAdditionReceipt ||
       options.readSystemHealth ||
       options.readMcpStatistics ||
       options.recordToolObservation ||
@@ -178,6 +190,24 @@ export async function startLocalPrivateOAuthRuntime(
   )
     throw Error(
       "Movie addition requires complete independent capability and metadata scope",
+    );
+  const enableSeriesAdd = !!(
+    options.prepareSeriesAddition &&
+    options.executeSeriesAddition &&
+    options.readSeriesAdditionReceipt &&
+    options.reconcileSeriesAdditionReceipt
+  );
+  if (
+    (options.prepareSeriesAddition ||
+      options.executeSeriesAddition ||
+      options.readSeriesAdditionReceipt ||
+      options.reconcileSeriesAdditionReceipt) &&
+    (!enableSeriesAdd ||
+      !options.readSonarrLookup ||
+      !options.readSonarrSeriesPreparation)
+  )
+    throw Error(
+      "Series addition requires complete independent capability and metadata scope",
     );
   if (options.readSonarrSeriesPreparation && !options.readSonarrLookup)
     throw Error("Series preparation requires separate metadata search scope");
@@ -361,6 +391,15 @@ export async function startLocalPrivateOAuthRuntime(
                     options.reconcileMovieAdditionReceipt!,
                 }
               : {}),
+            ...(enableSeriesAdd
+              ? {
+                  prepareSeriesAddition: options.prepareSeriesAddition!,
+                  executeSeriesAddition: options.executeSeriesAddition!,
+                  readSeriesAdditionReceipt: options.readSeriesAdditionReceipt!,
+                  reconcileSeriesAdditionReceipt:
+                    options.reconcileSeriesAdditionReceipt!,
+                }
+              : {}),
             ...(options.readMcpStatistics
               ? { readMcpStatistics: options.readMcpStatistics }
               : {}),
@@ -402,6 +441,7 @@ export async function startLocalPrivateOAuthRuntime(
         enableSupervision,
         enableMediaSearch,
         enableMediaAdd,
+        enableSeriesAdd,
       },
       proxy ? "https:" : "http:",
     );
@@ -417,6 +457,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableSupervision,
       enableMediaSearch,
       enableMediaAdd,
+      enableSeriesAdd,
     });
     readToken = createLocalPrivateOAuthTokenReader({
       resource,
@@ -429,6 +470,7 @@ export async function startLocalPrivateOAuthRuntime(
       enableSupervision,
       enableMediaSearch,
       enableMediaAdd,
+      enableSeriesAdd,
     });
     return Object.freeze({
       issuer: issuerOrigin,

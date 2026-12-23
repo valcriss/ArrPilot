@@ -156,3 +156,45 @@ test("a refreshed OAuth identity cannot change the approved preference scope", a
   expect(await f.read(extended)).toBeNull();
   expect(await f.read(token)).toBeNull();
 });
+
+test("series addition is a distinct consent binding; switched, combined or incomplete scopes are denied", async () => {
+  const f = fixture(),
+    seriesToken = {
+      ...token,
+      scopes: ["library:read", "media:search", "series:add"],
+    };
+  const consent = {
+    id: "fixture-grant",
+    accountId: "fixture-account",
+    clientId: "fixture-client",
+    sources: [sonarr],
+    mediaSearch: true as const,
+    seriesAdd: true as const,
+  };
+  f.setAuth(seriesToken);
+  f.setConsent(consent);
+  expect(await f.read(seriesToken)).toMatchObject({
+    sources: [{ id: sonarr, status: "available" }],
+  });
+  expect(f.readRadarr).not.toHaveBeenCalled();
+  f.setAuth({
+    ...seriesToken,
+    scopes: ["library:read", "media:search", "media:add"],
+  });
+  expect(await f.read(seriesToken)).toBeNull();
+  f.setAuth(seriesToken);
+  f.setConsent({ ...consent, seriesAdd: undefined } as never);
+  expect(await f.read(seriesToken)).toBeNull();
+  f.setConsent({ ...consent, mediaAdd: true });
+  expect(await f.read(seriesToken)).toBeNull();
+  f.setConsent(consent);
+  for (const scopes of [
+    ["library:read", "series:add"],
+    ["library:read", "media:search", "series:add", "media:add"],
+    ["library:read", "media:search", "series:add", "preferences:read"],
+  ]) {
+    const invalid = { ...token, scopes };
+    f.setAuth(invalid);
+    expect(await f.read(invalid)).toBeNull();
+  }
+});

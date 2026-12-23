@@ -404,3 +404,107 @@ test("movie addition cannot be approved by a metadata-only checkbox or stale gra
   eligible = new Set();
   expect(await mgr.take(input.providerRequest)).toEqual({ kind: "deny" });
 });
+
+test("series addition cannot be approved by a metadata-only checkbox or stale grant", async () => {
+  let eligible = new Set(["sonarr-demo"]);
+  const mgr = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(input.sources),
+    enableMediaSearch: true,
+    enableSeriesAdd: true,
+    readMediaSearchScope: async () => new Set(["sonarr-demo"]),
+    readSeriesAdditionScope: async () => eligible,
+  });
+  expect(mgr.open({ ...input, seriesAdd: true })).toBeNull();
+  expect(
+    mgr.open({ ...input, mediaSearch: true, seriesAdd: true, mediaAdd: true }),
+  ).toBeNull();
+  const handle = mgr.open({ ...input, mediaSearch: true, seriesAdd: true })!;
+  expect(await mgr.preview("owner", handle)).toMatchObject({
+    scope: "library:read media:search series:add",
+    sources: ["sonarr-demo"],
+  });
+  const guard = async () => true,
+    digest = () => new Uint8Array(32).fill(7);
+  const approve = {
+    kind: "approve" as const,
+    sources: ["sonarr-demo"],
+    mediaSearch: true as const,
+  };
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, mediaAdd: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound("owner", handle, approve, guard, guard, digest),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, seriesAdd: true },
+      guard,
+      guard,
+    ),
+  ).toBe(false);
+  expect(
+    await mgr.decideBound(
+      "owner",
+      handle,
+      { ...approve, seriesAdd: true },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  eligible = new Set();
+  expect(await mgr.take(input.providerRequest)).toEqual({ kind: "deny" });
+});
+
+test("series approval carries only the chosen series permission and originating session into the one-time decision", async () => {
+  const manager = createLocalPrivateWebConsentRequests({
+    readScope: async () => new Set(input.sources),
+    enableMediaSearch: true,
+    enableSeriesAdd: true,
+    readMediaSearchScope: async () => new Set(["sonarr-demo"]),
+    readSeriesAdditionScope: async () => new Set(["sonarr-demo"]),
+  });
+  const handle = manager.open({
+    ...input,
+    mediaSearch: true,
+    seriesAdd: true,
+  })!;
+  const digest = () => new Uint8Array(32).fill(42),
+    guard = async () => true;
+  expect(
+    await manager.decideBound(
+      "owner",
+      handle,
+      {
+        kind: "approve",
+        sources: ["sonarr-demo"],
+        mediaSearch: true,
+        seriesAdd: true,
+      },
+      guard,
+      guard,
+      digest,
+    ),
+  ).toBe(true);
+  const decision = await manager.take(input.providerRequest);
+  expect(decision).toMatchObject({
+    kind: "approve",
+    sources: ["sonarr-demo"],
+    mediaSearch: true,
+    seriesAdd: true,
+    sessionDigest: digest,
+    stillSignedIn: guard,
+  });
+  expect(decision).not.toHaveProperty("mediaAdd");
+  expect(await manager.take(input.providerRequest)).toBeNull();
+});

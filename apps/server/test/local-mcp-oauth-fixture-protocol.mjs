@@ -17,7 +17,13 @@ export function createLocalOAuthFixtureProtocol({
   accounts,
   redirectUri,
   scope,
+  tokenLifetimeSeconds = 90,
 }) {
+  assert.ok(
+    Number.isSafeInteger(tokenLifetimeSeconds) &&
+      tokenLifetimeSeconds >= 90 &&
+      tokenLifetimeSeconds <= 240,
+  );
   function requireLoopback(value) {
     const url = new URL(value);
     assert.equal(url.protocol, "http:");
@@ -90,9 +96,9 @@ export function createLocalOAuthFixtureProtocol({
         return true;
       },
       ttl: {
-        AccessToken: 90,
+        AccessToken: tokenLifetimeSeconds,
         AuthorizationCode: 60,
-        Grant: 120,
+        Grant: Math.max(120, tokenLifetimeSeconds + 30),
         Interaction: 120,
         Session: 120,
         RefreshToken: 120,
@@ -109,7 +115,7 @@ export function createLocalOAuthFixtureProtocol({
               scope,
               audience: resource.href,
               accessTokenFormat: "opaque",
-              accessTokenTTL: 90,
+              accessTokenTTL: tokenLifetimeSeconds,
             };
           },
         },

@@ -7,6 +7,12 @@ import {
   privateSonarrLookupOutput,
 } from "./private-sonarr-title-lookup.js";
 import {
+  createActiveSeriesAdditionExecution,
+  seriesAdditionPrepareQuery,
+  seriesAdditionConfirmQuery,
+  seriesAdditionReceiptQuery,
+} from "./active-series-addition-execution.js";
+import {
   createActiveMovieAdditionExecution,
   movieAdditionPrepareQuery,
   movieAdditionConfirmQuery,
@@ -362,6 +368,29 @@ const hasMovieAdditionScope = (auth: AuthInfo) =>
   auth.scopes.includes("library:read") &&
   auth.scopes.includes("media:search") &&
   auth.scopes.includes("media:add");
+type SeriesAdditionStore = Parameters<
+  typeof createActiveSeriesAdditionExecution
+>[0]["store"] &
+  Pick<
+    Extract<
+      Awaited<ReturnType<typeof acquireStartupDatabase>>,
+      { status: "verified" }
+    >,
+    "listActiveArrSources"
+  >;
+type SeriesAdditionBundle = {
+  execution: ReturnType<typeof createActiveSeriesAdditionExecution>;
+  digest: (
+    auth: AuthInfo,
+    source: string,
+    signal: AbortSignal,
+  ) => Uint8Array | null;
+};
+const hasSeriesAdditionScope = (auth: AuthInfo) =>
+  auth.scopes.length === 3 &&
+  auth.scopes.includes("library:read") &&
+  auth.scopes.includes("media:search") &&
+  auth.scopes.includes("series:add");
 const hasTargetedScope = (auth: AuthInfo) =>
   auth.scopes.includes("releases:search") &&
   auth.scopes.includes("downloads:write") &&
@@ -378,6 +407,7 @@ export function createLocalMcpApprovedCataloguePage(
     targeted?: TargetedBundle;
     mediaSearchAuthorized?: (actor: string) => Promise<boolean>;
     movieAddition?: MovieAdditionBundle;
+    seriesAddition?: SeriesAdditionBundle;
   },
 ) {
   const authorize = withPrivateConsent(options.oauth);
@@ -1275,7 +1305,7 @@ export function createLocalMcpApprovedCataloguePage(
     if (
       !query.success ||
       !mediaSearchAuthorized ||
-      auth.scopes.length !== 2 ||
+      (auth.scopes.length !== 2 && !hasSeriesAdditionScope(auth)) ||
       !auth.scopes.includes("library:read") ||
       !auth.scopes.includes("media:search")
     )
@@ -1365,7 +1395,7 @@ export function createLocalMcpApprovedCataloguePage(
     if (
       !query.success ||
       !mediaSearchAuthorized ||
-      auth.scopes.length !== 2 ||
+      (auth.scopes.length !== 2 && !hasSeriesAdditionScope(auth)) ||
       !auth.scopes.includes("library:read") ||
       !auth.scopes.includes("media:search")
     )
@@ -1526,6 +1556,75 @@ export function createLocalMcpApprovedCataloguePage(
     input: unknown,
     signal: AbortSignal,
   ) => runMovieAddition("reconcileReceipt", auth, input, signal);
+  async function runSeriesAddition(
+    action: "prepare" | "execute" | "readReceipt" | "reconcileReceipt",
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
+    const bundle = options.seriesAddition,
+      query = (
+        action === "prepare"
+          ? seriesAdditionPrepareQuery
+          : action === "execute"
+            ? seriesAdditionConfirmQuery
+            : seriesAdditionReceiptQuery
+      ).safeParse(input);
+    if (
+      !bundle ||
+      !query.success ||
+      !hasSeriesAdditionScope(auth) ||
+      signal.aborted
+    )
+      return null;
+    return authorize(
+      auth,
+      query.data.source,
+      signal,
+      async (actor, permission) => {
+        if (activeScopes.size >= 2 || activeScopes.has(actor)) return null;
+        activeScopes.add(actor);
+        let digest: Uint8Array | null = null;
+        try {
+          digest = bundle.digest(auth, query.data.source, signal);
+          if (!digest || !(await permission.stillSignedIn())) return null;
+          return await bundle.execution[action](
+            {
+              actor,
+              scope: scopeFor(auth),
+              channel: "mcp",
+              sessionDigest: digest,
+              permission,
+            },
+            query.data,
+          );
+        } finally {
+          digest?.fill(0);
+          activeScopes.delete(actor);
+        }
+      },
+    );
+  }
+  const prepareSeriesAddition = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesAddition("prepare", auth, input, signal);
+  const executeSeriesAddition = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesAddition("execute", auth, input, signal);
+  const readSeriesAdditionReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesAddition("readReceipt", auth, input, signal);
+  const reconcileSeriesAdditionReceipt = (
+    auth: AuthInfo,
+    input: unknown,
+    signal: AbortSignal,
+  ) => runSeriesAddition("reconcileReceipt", auth, input, signal);
   async function readDestination(
     auth: AuthInfo,
     input: unknown,
@@ -1581,6 +1680,10 @@ export function createLocalMcpApprovedCataloguePage(
     executeMovieAddition,
     readMovieAdditionReceipt,
     reconcileMovieAdditionReceipt,
+    prepareSeriesAddition,
+    executeSeriesAddition,
+    readSeriesAdditionReceipt,
+    reconcileSeriesAdditionReceipt,
     readQueuePair,
   });
 }
@@ -1604,6 +1707,10 @@ export function createLocalMcpAdminConsentCatalogue(
   movieConnect?: Parameters<
     typeof createActiveMovieAdditionExecution
   >[0]["movieConnect"],
+  seriesAdditionStore?: SeriesAdditionStore,
+  seriesConnect?: Parameters<
+    typeof createActiveSeriesAdditionExecution
+  >[0]["seriesConnect"],
 ) {
   const sources = new Set(draftIds);
   if (
@@ -1724,9 +1831,53 @@ export function createLocalMcpAdminConsentCatalogue(
     }
     return allowed;
   }
+  async function readSeriesAdditionBinding(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ) {
+    if (!seriesAdditionStore || !sources.has(source)) return null;
+    const pin = inspection.approval.find(source);
+    if (!pin) return null;
+    const digest = Buffer.from(pin.keySha256, "hex");
+    try {
+      return await seriesAdditionStore.readActiveSeriesAdditionBinding(
+        actor,
+        source,
+        pin.baseUrl,
+        pin.address,
+        digest,
+        sessionDigest,
+        inspection.openEnvelope,
+      );
+    } finally {
+      digest.fill(0);
+    }
+  }
+  async function readSeriesAdditionScope(actor: string) {
+    const allowed = new Set<string>();
+    if (
+      !seriesAdditionStore ||
+      !mediaSearchAuthorized ||
+      !(await mediaSearchAuthorized(actor))
+    )
+      return allowed;
+    const current = await seriesAdditionStore.listActiveArrSources(actor);
+    for (const row of current ?? []) {
+      if (
+        row.kind === "sonarr" &&
+        row.seriesAdditionEnabled === true &&
+        sources.has(row.id) &&
+        (await readBinding(actor, row.id))?.id === row.id
+      )
+        allowed.add(row.id);
+    }
+    return allowed;
+  }
   const consent = createLocalMcpPrivateConsent({
     readBinding,
     ...(movieAdditionStore ? { readMovieAdditionBinding } : {}),
+    ...(seriesAdditionStore ? { readSeriesAdditionBinding } : {}),
     ...(targetedStore ? { readTargetedBinding } : {}),
   });
   const readPage = createLocalMcpApprovedCataloguePage({
@@ -1753,6 +1904,21 @@ export function createLocalMcpAdminConsentCatalogue(
           },
         }
       : {}),
+    ...(seriesAdditionStore
+      ? {
+          seriesAddition: {
+            execution: createActiveSeriesAdditionExecution({
+              approval: inspection.approval,
+              openEnvelope: inspection.openEnvelope,
+              store: seriesAdditionStore,
+              nativeQualified: () => true,
+              ...(inspection.connect ? { connect: inspection.connect } : {}),
+              ...(seriesConnect ? { seriesConnect } : {}),
+            }),
+            digest: consent.seriesAdditionDigest,
+          },
+        }
+      : {}),
     ...(targetedStore
       ? {
           targeted: {
@@ -1770,6 +1936,7 @@ export function createLocalMcpAdminConsentCatalogue(
     readTargetedScope,
     readMediaSearchScope,
     readMediaAdditionScope,
+    readSeriesAdditionScope,
   };
 }
 

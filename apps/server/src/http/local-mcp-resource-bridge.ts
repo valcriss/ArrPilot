@@ -107,23 +107,34 @@ export async function serveLocalMcpResource(
         const scope = [...auth.scopes].sort().join(" ");
         const mediaAdd = scope === "library:read media:add media:search";
         const mediaSearch = scope === "library:read media:search";
-        if (!mediaAdd && !mediaSearch) return;
+        const seriesAdd = scope === "library:read media:search series:add";
+        if (!mediaAdd && !mediaSearch && !seriesAdd) return;
         try {
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
-          if (mediaAdd && ["review_movie_addition", "add_movie"].includes(name))
+          if (
+            (mediaAdd &&
+              ["review_movie_addition", "add_movie"].includes(name)) ||
+            (seriesAdd &&
+              ["review_series_addition", "add_series"].includes(name))
+          )
             response.setTimeout(75000);
-          else if (mediaAdd && name === "reconcile_movie_addition_receipt")
+          else if (
+            (mediaAdd && name === "reconcile_movie_addition_receipt") ||
+            (seriesAdd && name === "reconcile_series_addition_receipt")
+          )
             response.setTimeout(20000);
           else if (
-            (mediaSearch && name === "prepare_series_addition") ||
+            ((mediaSearch || seriesAdd) &&
+              name === "prepare_series_addition") ||
             name === "prepare_movie_addition"
           )
             response.setTimeout(30000);
           else if (
             name === "search_local_radarr_titles" ||
-            (mediaSearch && name === "search_local_sonarr_titles")
+            ((mediaSearch || seriesAdd) &&
+              name === "search_local_sonarr_titles")
           )
             response.setTimeout(15000);
         } catch {
