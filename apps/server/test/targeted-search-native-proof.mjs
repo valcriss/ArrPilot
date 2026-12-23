@@ -1,3 +1,5 @@
+import { createActiveArrCalendarCollector } from "../dist/application/active-arr-calendar-collector.js";
+import { privateNativeCalendarObservationPath } from "../dist/application/private-native-calendar-observation.js";
 import { createActiveArrHealthCollector } from "../dist/application/active-arr-health-collector.js";
 import { createPrivateHealthHistory } from "../dist/application/private-health-history.js";
 import assert from "node:assert/strict";
@@ -17,7 +19,11 @@ import {
   activeArrBindingStore,
 } from "../dist/application/active-arr-connection.js";
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
-import { acquireStartupDatabase } from "@arrpilot/database";
+import {
+  acquireStartupDatabase,
+  calendarWindowsAt,
+  calendarPollMs,
+} from "@arrpilot/database";
 import { createSecretEnvelope, readWebSessionDigest } from "@arrpilot/security";
 import { createPrivateSchedulerInventory } from "../dist/application/private-scheduler-inventory.js";
 import { createPrivateCommandJournal } from "../dist/application/private-command-journal.js";
@@ -630,6 +636,39 @@ export async function assertTargetedSearchNativeContract(
               connect: createLocalVerifiedArrChannel(ca),
             });
             await healthCollector(globalThis.AbortSignal.timeout(20000));
+            // Isolated actual native calendar GETs: the relay admits only the
+            // two exact windows around this slot, solely for this probe.
+            const calendarPaths = new Set(
+              [
+                ...calendarWindowsAt(Date.now()),
+                ...calendarWindowsAt(Date.now() + calendarPollMs),
+              ].map((w) =>
+                privateNativeCalendarObservationPath(
+                  kind === "sonarr" ? "Sonarr" : "Radarr",
+                  w,
+                ),
+              ),
+            );
+            for (const path of calendarPaths) if (path) allowedReads.add(path);
+            const beforeCalendar = reads.length;
+            const calendarCollector = createActiveArrCalendarCollector({
+              approval,
+              store: lease,
+              openEnvelope: envelope.open,
+              connect: createLocalVerifiedArrChannel(ca),
+            });
+            try {
+              await calendarCollector(globalThis.AbortSignal.timeout(20000));
+              const actual = reads
+                .slice(beforeCalendar)
+                .filter((p) => p.startsWith("/api/v3/calendar?"));
+              assert.equal(actual.length, 2);
+              assert.ok(actual.every((p) => calendarPaths.has(p)));
+              assert.equal(seen.length, targets.length);
+            } finally {
+              for (const path of calendarPaths)
+                if (path) allowedReads.delete(path);
+            }
             const webHealth = await call({
               action: "health-history",
               draftId: draft.id,
@@ -653,6 +692,21 @@ export async function assertTargetedSearchNativeContract(
               "pinned-read-reference",
             );
             assert.equal(webHealth.result.versions.update.state, "unknown");
+            assert.equal(
+              webHealth.result.notifications.calendarCollection.near.status,
+              "observed",
+            );
+            assert.equal(
+              webHealth.result.notifications.calendarCollection.far.status,
+              "observed",
+            );
+            assert.deepEqual(webHealth.result.calendarChanges.items, []);
+            assert.ok(
+              !webHealth.result.notifications.items.some(
+                (i) => i.category === "calendar",
+              ),
+            );
+
             assert.ok(!reads.includes("/api/v3/update"));
 
             const inventoryAuth = {
@@ -728,6 +782,12 @@ export async function assertTargetedSearchNativeContract(
                 );
               assert.deepEqual(mcpHealth.latest, webHealth.result.latest);
               assert.deepEqual(mcpHealth.versions, webHealth.result.versions);
+              assert.deepEqual(
+                mcpHealth.notifications.calendarCollection,
+                webHealth.result.notifications.calendarCollection,
+              );
+              assert.deepEqual(mcpHealth.calendarChanges.items, []);
+
               const yearly =
                 await inventoryCatalogue.readPage.readHealthHistory(
                   inventoryAuth,

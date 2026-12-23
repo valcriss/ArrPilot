@@ -1,3 +1,5 @@
+import { createActiveArrCalendarCollector } from "../application/active-arr-calendar-collector.js";
+import { calendarPollMs } from "@arrpilot/database";
 import { readPrivateNotificationDeliveryFile } from "../infrastructure/private-notification-delivery-file.js";
 import { createNotificationDeliveryWorker } from "../application/notification-delivery-worker.js";
 import { createLocalNotificationTransport } from "../network/local-notification-transport.js";
@@ -103,6 +105,13 @@ export async function runLocalPreviewServe(
     if (healthEnabled && (!activeSources || !approval)) {
       io.stderr(
         "Health monitoring requires explicitly active local sources and a pinned source approval file.\n",
+      );
+      return 2;
+    }
+    const calendarEnabled = env.ARRPILOT_CALENDAR_MONITOR === "1";
+    if (calendarEnabled && (!activeSources || !approval)) {
+      io.stderr(
+        "Calendar monitoring requires explicitly active local sources and a pinned source approval file.\n",
       );
       return 2;
     }
@@ -225,6 +234,7 @@ export async function runLocalPreviewServe(
       const login = createPrivateWebLogin(lease, vault.open);
       let scheduler: ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
+      let calendarMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let backupLoop: ReturnType<typeof startSchedulerLoop> | undefined;
       let notificationDeliveryLoop:
         ReturnType<typeof startSchedulerLoop> | undefined;
@@ -312,6 +322,14 @@ export async function runLocalPreviewServe(
               await lease.maintainHealthRollups();
               if (!signal.aborted) await collect(signal);
             }, 60000);
+          }
+          if (calendarEnabled && approval) {
+            const collect = createActiveArrCalendarCollector({
+              store: lease,
+              approval,
+              openEnvelope: vault.open,
+            });
+            calendarMonitor = startSchedulerLoop(collect, calendarPollMs);
           }
           if (
             backupEnabled &&
@@ -542,6 +560,7 @@ export async function runLocalPreviewServe(
             runtime?.close(),
             scheduler?.close(),
             healthMonitor?.close(),
+            calendarMonitor?.close(),
             backupLoop?.close(),
             notificationDeliveryLoop?.close(),
           ]);

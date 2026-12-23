@@ -1420,8 +1420,7 @@ globale distinguent échec, retard et preuve absente/modifiée, et ne déclarent
 un rétablissement que lorsque la preuve appropriée revient. Une absence de
 preuve ne constitue pas un rétablissement. Les événements sont bornés et
 retirés après 366 jours ; la saturation ne déclenche ni envoi ni donnée
-inventée. Aucun contenu de conversation, chemin, URL, clé, email, titre
-média ni message brut n'est conservé.
+inventée. Aucun contenu de conversation, chemin, URL, clé, email ni message brut n'est conservé dans les événements normalisés de santé et de versions. Les détails calendrier privés suivent les règles décrites ci-dessous.
 
 Le Web privé affiche les notifications de la source, leur compteur non lu,
 les résumés du jour et de la semaine (calendrier du fuseau de l'installation,
@@ -1444,6 +1443,73 @@ administrateur MFA globale peut lire les événements système via
 `get_supervision_notifications` avec le scope global séparé. Aucun
 identifiant de compte ni événement d'une source non autorisée n'est
 diffusé.
+
+### Notifications calendrier à partir d'observations natives
+
+Le collecteur indépendant `ARRPILOT_CALENDAR_MONITOR=1` est **désactivé
+par défaut**. Il exige le mode privé avec sources actives, la politique
+d'admission IP/TLS existante, un administrateur MFA encore autorisé et la
+version réellement observée correspondant à la référence native épinglée.
+Il ne s'active pas par une consultation de calendrier ou une connexion
+MCP. Aucun appel de mutation ou de recherche de release n'est réalisé.
+
+Toutes les cinq minutes, par source épinglée (16 sources maximum, quatre
+collectes parallèles), deux requêtes GET bornées observent une fenêtre
+proche (J-7 à J+23 UTC) et une fenêtre lointaine rotative de 29 jours
+maximum. Les douze créneaux lointains couvrent le reste de l'horizon initial
+365 jours si toutes les lectures réussissent. Une réservation SQLite
+durable par source/activation/créneau empêche le rejeu après redémarrage.
+Le Web/MCP distinguent la dernière fenêtre proche et la dernière page
+lointaine réellement observées, anciennes, partielles ou indisponibles ;
+elles ne représentent pas une preuve de couverture exhaustive. Les dates
+sont UTC pour les épisodes et calendaires (sans conversion locale) pour
+les sorties Radarr.
+
+Les champs sont contrôlés dans les versions officielles épinglées
+[Sonarr CalendarController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Calendar/CalendarController.cs),
+[EpisodeResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeResource.cs),
+[Radarr CalendarController](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Calendar/CalendarController.cs)
+et [MovieResource](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Movies/MovieResource.cs).
+La projection exige une identité locale exacte, refuse un doublon ambigu,
+conserve distinctement les dates cinéma/numérique/physique et l'heure
+d'antenne, et ne considère un fichier présent que si le booléen natif et
+l'identifiant de fichier concordent. La première observation établit un
+état de référence silencieux. Un nouvel événement signifie un changement
+de date déclarée entre deux observations, une nouvelle date numérique
+déclarée, un fichier réellement signalé présent après absence explicite,
+ou une finale nouvellement déclarée par Sonarr. Une réapparition sans
+preuve ne constitue pas un changement ; une absence de ligne, un résultat
+malformé ou un jour passé ne signifie ni suppression, ni diffusion,
+ni disponibilité commerciale. Aucune saison complète ou nouvelle saison
+n'est déduite d'une fenêtre partielle. Les fichiers d'anciens contenus
+hors fenêtres, la preuve de diffusion réelle, les nouvelles saisons,
+la saison complète et l'expiration de règles restent des travaux distincts.
+
+L'historique interne conserve le libellé et les identifiants natifs
+strictement nécessaires, liés à la source et à son activation exacte,
+avec rétention maximale 366 jours. Le filtre de droit est vérifié à la
+consultation et au marquage : une révocation ou une nouvelle activation
+ne divulgue pas l'historique de l'ancienne. `get_notifications` inclut les
+événements calendrier et `get_calendar_changes` présente les changements
+de dates observés (30 premiers dans la période, selon la préférence
+interne). Les préférences par code et canal sont consultables via MCP ;
+leur modification nécessite la session MFA Web et le droit actuel.
+Les modes santé/versions existants ne sont pas modifiés. Le mode
+calendrier du centre est configurable ; un événement peut hériter de
+ce mode ou le surcharger. **SMTP et webhook sont toujours désactivés
+par défaut pour chaque code**, même si une ancienne route est déjà
+approuvée. Le choix explicite d'un mode ne diffuse pas d'historique
+antérieur. La route et le droit sont revérifiés avant départ ; le wire
+payload ne contient que le code et l'horodatage normalisés, sans titre,
+identifiant média, date ou source. La restauration suspend les préférences
+externes et les réservations de collecte interrompues.
+
+Les tests SQLite et TLS locaux et les fixtures vérifient ces transitions,
+les migrations préservant les anciennes notifications et leurs liens
+de livraison, la déduplication et la révocation. Le harnais natif isolé
+prévoit deux GET calendrier bornés pour chacun des deux services et
+vérifie l'absence de nouvelle commande POST et de notification au premier
+passage ; son exécution CI native reste à confirmer.
 
 ### Diffusion externe optionnelle : SMTP et webhook, digests planifiés
 

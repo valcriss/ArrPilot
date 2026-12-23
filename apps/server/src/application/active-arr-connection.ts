@@ -1,3 +1,4 @@
+import { calendarNotificationCodes } from "@arrpilot/database";
 import type { PrivateNotificationDelivery } from "../infrastructure/private-notification-delivery-file.js";
 import { createPrivateMcpStatistics } from "./private-mcp-statistics.js";
 import { createPrivateSystemHealth } from "./private-system-health.js";
@@ -147,9 +148,19 @@ export const activeArrInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("notification-preference"),
     draftId,
-    category: z.enum(["health", "version"]),
+    category: z.enum(["health", "version", "calendar"]),
     mode: z.enum(["individual", "daily", "weekly", "none"]),
   }),
+
+  z
+    .strictObject({
+      action: z.literal("calendar-notification-preference"),
+      draftId,
+      code: z.enum(calendarNotificationCodes),
+      channel: z.enum(["internal", "smtp", "webhook"]),
+      mode: z.enum(["inherit", "individual", "daily", "weekly", "none"]),
+    })
+    .refine((v) => v.mode !== "inherit" || v.channel === "internal"),
 
   z.strictObject({
     action: z.literal("health-history"),
@@ -652,7 +663,8 @@ export function createActiveArrConnections(
     }
     if (
       input.action === "notification-mark" ||
-      input.action === "notification-preference"
+      input.action === "notification-preference" ||
+      input.action === "calendar-notification-preference"
     ) {
       const digest = readWebSessionDigest(sessionToken);
       if (!digest) return { state: "denied" } as const;
@@ -667,13 +679,22 @@ export function createActiveArrConnections(
                 input.eventId,
                 digest,
               )
-            : await store.setSourceNotificationPreference(
-                actor,
-                input.draftId,
-                input.category,
-                input.mode,
-                digest,
-              );
+            : input.action === "calendar-notification-preference"
+              ? await store.setCalendarNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.code,
+                  input.channel,
+                  input.mode,
+                  digest,
+                )
+              : await store.setSourceNotificationPreference(
+                  actor,
+                  input.draftId,
+                  input.category,
+                  input.mode,
+                  digest,
+                );
         return changed &&
           !permission.signal.aborted &&
           (await permission.stillSignedIn())

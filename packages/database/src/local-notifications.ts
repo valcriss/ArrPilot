@@ -1,3 +1,11 @@
+import {
+  calendarNotificationCodes,
+  calendarWindowsAt,
+  calendarPollMs,
+  type CalendarNotificationCode,
+  type CalendarNotificationChannel,
+  type CalendarNotificationDetail,
+} from "./local-calendar-notification-types.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { withArrConnectionWrite as write } from "./arr-active-connection.js";
@@ -10,6 +18,10 @@ import type {
   NotificationMode,
   NotificationQuery,
   NotificationSeverity,
+  NotificationPreferences,
+  CalendarNotificationPreference,
+  CalendarCollectionSummary,
+  CalendarCollectionWindow,
 } from "./local-notification-types.js";
 import type { LocalBackupStatus } from "./local-backup-status-types.js";
 const day = 86400000,
@@ -229,9 +241,16 @@ function preferences(
 ) {
   const fallback: NotificationMode =
     role === "administrator" ? "individual" : "none";
-  const out: { health: NotificationMode; version: NotificationMode } = {
+  const out: {
+    health: NotificationMode;
+    version: NotificationMode;
+    calendar: NotificationMode;
+    calendarEvents: CalendarNotificationPreference[];
+  } = {
     health: fallback,
     version: fallback,
+    calendar: fallback,
+    calendarEvents: [],
   };
   for (const row of db
     .prepare(
@@ -239,10 +258,30 @@ function preferences(
     )
     .all(actor, source)) {
     if (
-      (row.category === "health" || row.category === "version") &&
+      (row.category === "health" ||
+        row.category === "version" ||
+        row.category === "calendar") &&
       modes.includes(row.mode as NotificationMode)
     )
       out[row.category] = row.mode as NotificationMode;
+  }
+  for (const row of db
+    .prepare(
+      "SELECT code,channel,mode FROM arr_calendar_notification_preferences WHERE user_id=? AND instance_id=? ORDER BY code,channel",
+    )
+    .all(actor, source)) {
+    if (
+      calendarNotificationCodes.includes(
+        row.code as CalendarNotificationCode,
+      ) &&
+      ["internal", "smtp", "webhook"].includes(String(row.channel)) &&
+      modes.includes(row.mode as NotificationMode)
+    )
+      out.calendarEvents.push({
+        code: row.code as CalendarNotificationCode,
+        channel: row.channel as CalendarNotificationChannel,
+        mode: row.mode as NotificationMode,
+      });
   }
   return out;
 }
@@ -253,15 +292,18 @@ function sourceFilter(
   activation: string,
   from: number,
   now: number,
-  prefs: { health: NotificationMode; version: NotificationMode },
-  category?: "health" | "version",
+  prefs: NotificationPreferences,
+  category?: "health" | "version" | "calendar",
   severity?: NotificationSeverity,
   unreadOnly = false,
+  code?: CalendarNotificationCode,
 ): Filter {
   return {
     where: `e.instance_id=? AND e.activation_id=? AND e.observed_at_ms BETWEEN ? AND ?
-    AND ((e.category='health' AND ?<>'none') OR (e.category='version' AND ?<>'none'))
-    AND (?='' OR e.category=?) AND (?='' OR e.severity=?)
+    AND ((e.category='health' AND ?<>'none') OR (e.category='version' AND ?<>'none') OR
+      (e.category='calendar' AND EXISTS(SELECT 1 FROM arr_calendar_notification_details cd WHERE cd.event_id=e.id)
+        AND coalesce((SELECT p.mode FROM arr_calendar_notification_preferences p WHERE p.user_id=? AND p.instance_id=e.instance_id AND p.code=e.code AND p.channel='internal'),?)<>'none'))
+    AND (?='' OR e.category=?) AND (?='' OR e.severity=?) AND (?='' OR e.code=?)
     ${unreadOnly ? "AND r.read_at_ms IS NULL" : ""}`,
     params: [
       actor,
@@ -271,15 +313,19 @@ function sourceFilter(
       now,
       prefs.health,
       prefs.version,
+      actor,
+      prefs.calendar ?? "none",
       category ?? "",
       category ?? "",
       severity ?? "",
       severity ?? "",
+      code ?? "",
+      code ?? "",
     ],
   };
 }
 const joined =
-  "FROM arr_notification_events e LEFT JOIN arr_notification_reads r ON r.event_id=e.id AND r.user_id=?";
+  "FROM arr_notification_events e LEFT JOIN arr_notification_reads r ON r.event_id=e.id AND r.user_id=? LEFT JOIN arr_calendar_notification_details cd ON cd.event_id=e.id";
 function rows(
   db: DatabaseSync,
   filter: Filter,
@@ -289,7 +335,7 @@ function rows(
   const { where, params } = filter;
   return db
     .prepare(
-      `SELECT e.id,e.instance_id,e.category,e.code,e.transition,e.severity,e.observed_at_ms,e.candidate_version,r.read_at_ms ${joined} WHERE ${where} ORDER BY e.observed_at_ms DESC,e.id DESC LIMIT ? OFFSET ?`,
+      `SELECT e.id,e.instance_id,e.category,e.code,e.transition,e.severity,e.observed_at_ms,e.candidate_version,r.read_at_ms,cd.media_kind,cd.native_id,cd.series_id,cd.season_number,cd.episode_number,cd.label,cd.date_kind,cd.previous_date,cd.current_date ${joined} WHERE ${where} ORDER BY e.observed_at_ms DESC,e.id DESC LIMIT ? OFFSET ?`,
     )
     .all(...params, limit, offset)
     .map((r) => ({
@@ -303,6 +349,26 @@ function rows(
       candidateVersion:
         r.candidate_version === null ? null : String(r.candidate_version),
       readAtMs: r.read_at_ms === null ? null : Number(r.read_at_ms),
+      ...(r.category === "calendar" && r.media_kind !== null
+        ? {
+            calendarDetail: {
+              mediaKind:
+                r.media_kind as CalendarNotificationDetail["mediaKind"],
+              nativeId: Number(r.native_id),
+              seriesId: r.series_id === null ? null : Number(r.series_id),
+              seasonNumber:
+                r.season_number === null ? null : Number(r.season_number),
+              episodeNumber:
+                r.episode_number === null ? null : Number(r.episode_number),
+              label: String(r.label),
+              dateKind: r.date_kind as CalendarNotificationDetail["dateKind"],
+              previousDate:
+                r.previous_date === null ? null : String(r.previous_date),
+              currentDate:
+                r.current_date === null ? null : String(r.current_date),
+            },
+          }
+        : {}),
     }));
 }
 function counts(db: DatabaseSync, filter: Filter) {
@@ -313,6 +379,46 @@ function counts(db: DatabaseSync, filter: Filter) {
     )
     .get(...params);
   return { count: Number(c?.count ?? 0), unread: Number(c?.unread ?? 0) };
+}
+function collectionSummary(
+  db: DatabaseSync,
+  source: string,
+  activation: string,
+  now: number,
+): CalendarCollectionSummary {
+  const out: {
+    near: CalendarCollectionWindow | null;
+    far: CalendarCollectionWindow | null;
+  } = { near: null, far: null };
+  for (const row of db
+    .prepare(
+      "SELECT window_kind,slot,status,observed_at_ms,row_count FROM arr_calendar_scan_state WHERE instance_id=? AND activation_id=?",
+    )
+    .all(source, activation)) {
+    if (
+      (row.window_kind !== "near" && row.window_kind !== "far") ||
+      !time(row.observed_at_ms) ||
+      row.observed_at_ms > now ||
+      typeof row.slot !== "number" ||
+      !["claimed", "observed", "partial", "unavailable"].includes(
+        String(row.status),
+      )
+    )
+      continue;
+    const window = calendarWindowsAt(row.slot * calendarPollMs).find(
+      (w) => w.kind === row.window_kind,
+    );
+    if (!window) continue;
+    out[row.window_kind] = {
+      status: row.status as CalendarCollectionWindow["status"],
+      observedAtMs: row.observed_at_ms,
+      from: window.from,
+      to: window.to,
+      rowCount: row.row_count === null ? null : Number(row.row_count),
+      stale: now - row.observed_at_ms > 2 * calendarPollMs,
+    };
+  }
+  return out;
 }
 export function readSourceNotifications(
   db: DatabaseSync,
@@ -330,8 +436,10 @@ export function readSourceNotifications(
     typeof q.unreadOnly !== "boolean" ||
     (q.category !== undefined &&
       q.category !== "health" &&
-      q.category !== "version") ||
-    (q.severity !== undefined && !severities.includes(q.severity))
+      q.category !== "version" &&
+      q.category !== "calendar") ||
+    (q.severity !== undefined && !severities.includes(q.severity)) ||
+    (q.code !== undefined && !calendarNotificationCodes.includes(q.code))
   )
     return null;
   const v = visible(db, actor, q.source);
@@ -348,6 +456,7 @@ export function readSourceNotifications(
     q.category,
     q.severity,
     q.unreadOnly,
+    q.code,
   );
   const unread = counts(
     db,
@@ -371,6 +480,7 @@ export function readSourceNotifications(
     page: q.page,
     nextPage: items.length > 30 && q.page < 10 ? q.page + 1 : null,
     preferences: prefs,
+    calendarCollection: collectionSummary(db, q.source, v.activation, now),
   };
 }
 function dateFormatter(zone: string) {
@@ -503,15 +613,26 @@ export function markSourceNotificationUnderLease(
     const prefs = preferences(db, actor, source, v.role);
     const row = db
       .prepare(
-        "SELECT category,observed_at_ms FROM arr_notification_events WHERE id=? AND instance_id=? AND activation_id=?",
+        "SELECT category,code,observed_at_ms FROM arr_notification_events WHERE id=? AND instance_id=? AND activation_id=?",
       )
       .get(eventId, source, v.activation);
     if (
       !row ||
       !time(row.observed_at_ms) ||
       row.observed_at_ms > now ||
-      (row.category !== "health" && row.category !== "version") ||
-      prefs[row.category] === "none"
+      (row.category !== "health" &&
+        row.category !== "version" &&
+        row.category !== "calendar") ||
+      (row.category === "calendar"
+        ? !db
+            .prepare(
+              "SELECT 1 FROM arr_calendar_notification_details WHERE event_id=?",
+            )
+            .get(eventId) ||
+          (prefs.calendarEvents.find(
+            (p) => p.code === row.code && p.channel === "internal",
+          )?.mode ?? prefs.calendar) === "none"
+        : prefs[row.category] === "none")
     )
       return false;
     if (
@@ -539,7 +660,7 @@ export function setSourceNotificationPreferenceUnderLease(
   file: string,
   actor: string,
   source: string,
-  category: "health" | "version",
+  category: "health" | "version" | "calendar",
   mode: NotificationMode,
   digest: Uint8Array,
 ) {
@@ -548,7 +669,9 @@ export function setSourceNotificationPreferenceUnderLease(
     !sourcePattern.test(source) ||
     !(digest instanceof Uint8Array) ||
     digest.length !== 32 ||
-    (category !== "health" && category !== "version") ||
+    (category !== "health" &&
+      category !== "version" &&
+      category !== "calendar") ||
     !modes.includes(mode)
   )
     return false;
@@ -561,6 +684,50 @@ export function setSourceNotificationPreferenceUnderLease(
     db.prepare(
       "INSERT INTO arr_notification_preferences VALUES(?,?,?,?) ON CONFLICT(user_id,instance_id,category) DO UPDATE SET mode=excluded.mode",
     ).run(actor, source, category, mode);
+    return true;
+  });
+}
+/** Exact current actor and source grant. External calendar delivery is opt-in
+ * for each code and channel, with no backfill before preference approval. */
+export function setCalendarNotificationPreferenceUnderLease(
+  file: string,
+  actor: string,
+  source: string,
+  code: CalendarNotificationCode,
+  channel: CalendarNotificationChannel,
+  mode: NotificationMode | "inherit",
+  digest: Uint8Array,
+) {
+  if (
+    typeof actor !== "string" ||
+    !sourcePattern.test(source) ||
+    !(digest instanceof Uint8Array) ||
+    digest.length !== 32 ||
+    !calendarNotificationCodes.includes(code) ||
+    !["internal", "smtp", "webhook"].includes(channel) ||
+    !(
+      modes.includes(mode as NotificationMode) ||
+      (channel === "internal" && mode === "inherit")
+    )
+  )
+    return false;
+  const now = Date.now();
+  return write(file, (db) => {
+    if (
+      !signedInNotificationActor(db, actor, digest, now) ||
+      !visible(db, actor, source)
+    )
+      return false;
+    if (mode === "inherit")
+      db.prepare(
+        "DELETE FROM arr_calendar_notification_preferences WHERE user_id=? AND instance_id=? AND code=? AND channel='internal'",
+      ).run(actor, source, code);
+    else
+      db.prepare(
+        `INSERT INTO arr_calendar_notification_preferences VALUES(?,?,?,?,?,?)
+      ON CONFLICT(user_id,instance_id,code,channel) DO UPDATE SET mode=excluded.mode,updated_at_ms=excluded.updated_at_ms
+      WHERE arr_calendar_notification_preferences.mode<>excluded.mode`,
+      ).run(actor, source, code, channel, mode, now);
     return true;
   });
 }

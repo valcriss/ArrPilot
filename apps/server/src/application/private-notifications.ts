@@ -1,3 +1,4 @@
+import { calendarNotificationCodes } from "@arrpilot/database";
 import { z } from "zod";
 const source = z
   .string()
@@ -13,11 +14,59 @@ export const notificationMode = z.enum([
 export const notificationPreferences = z.strictObject({
   health: notificationMode,
   version: notificationMode,
+  calendar: notificationMode.optional(),
+  calendarEvents: z
+    .array(
+      z.strictObject({
+        code: z.enum(calendarNotificationCodes),
+        channel: z.enum(["internal", "smtp", "webhook"]),
+        mode: notificationMode,
+      }),
+    )
+    .max(15)
+    .optional(),
 });
+const mediaId = z.int().positive().max(2147483647);
+const ordinal = z.int().nonnegative().max(2147483647);
+const observedDate = z
+  .string()
+  .refine(
+    (v) =>
+      Number.isFinite(Date.parse(v)) &&
+      (v.length === 10
+        ? new Date(Date.parse(v)).toISOString().slice(0, 10) === v
+        : v.length === 24 && new Date(Date.parse(v)).toISOString() === v),
+  );
+const calendarDetail = z
+  .strictObject({
+    mediaKind: z.enum(["episode", "movie"]),
+    nativeId: mediaId,
+    seriesId: mediaId.nullable(),
+    seasonNumber: ordinal.nullable(),
+    episodeNumber: ordinal.nullable(),
+    label: z
+      .string()
+      .min(1)
+      .max(160)
+      .refine((v) => !/\p{C}/u.test(v)),
+    dateKind: z.enum(["air", "cinema", "digital", "physical"]).nullable(),
+    previousDate: observedDate.nullable(),
+    currentDate: observedDate.nullable(),
+  })
+  .refine((v) =>
+    v.mediaKind === "episode"
+      ? v.seriesId !== null &&
+        v.seasonNumber !== null &&
+        v.episodeNumber !== null
+      : v.seriesId === null &&
+        v.seasonNumber === null &&
+        v.episodeNumber === null,
+  );
+
 export const notificationEvent = z.strictObject({
   id: z.uuidv4(),
   source: source.nullable(),
-  category: z.enum(["health", "version", "system"]),
+  category: z.enum(["health", "version", "system", "calendar"]),
   code: z.enum([
     "source-incident",
     "native-health-warning",
@@ -29,6 +78,7 @@ export const notificationEvent = z.strictObject({
     "backup-failed",
     "backup-overdue",
     "backup-proof-missing",
+    ...calendarNotificationCodes,
   ]),
   transition: z.enum(["opened", "closed", "interrupted", "available"]),
   severity: z.enum(["info", "warning", "critical"]),
@@ -38,7 +88,24 @@ export const notificationEvent = z.strictObject({
     .regex(/^(?:\d{1,5}\.){3}\d{1,5}$/u)
     .nullable(),
   readAtMs: time.nullable(),
+  calendarDetail: calendarDetail.optional(),
 });
+const collectionWindow = z
+  .strictObject({
+    status: z.enum(["claimed", "observed", "partial", "unavailable"]),
+    observedAtMs: time,
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
+    rowCount: z.int().min(0).max(512).nullable(),
+    stale: z.boolean(),
+  })
+  .refine(
+    (v) =>
+      v.from <= v.to &&
+      (v.status === "claimed" || v.status === "unavailable"
+        ? v.rowCount === null
+        : v.rowCount !== null),
+  );
 export const notificationInbox = z.strictObject({
   source,
   observedAtMs: time,
@@ -47,6 +114,12 @@ export const notificationInbox = z.strictObject({
   page: z.int().min(1).max(10),
   nextPage: z.int().min(2).max(10).nullable(),
   preferences: notificationPreferences,
+  calendarCollection: z
+    .strictObject({
+      near: collectionWindow.nullable(),
+      far: collectionWindow.nullable(),
+    })
+    .optional(),
 });
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 export const notificationDigest = z.strictObject({
@@ -74,6 +147,49 @@ export const notificationQuery = z.strictObject({
     .default(30),
 });
 export const notificationSource = z.strictObject({ source });
+function matchesCalendarEvent(i: z.infer<typeof notificationEvent>) {
+  const d = i.calendarDetail;
+  if (i.category !== "calendar")
+    return !d && !calendarNotificationCodes.some((c) => c === i.code);
+  if (
+    !d ||
+    i.transition !== "available" ||
+    i.severity !== "info" ||
+    i.candidateVersion !== null
+  )
+    return false;
+  if (i.code === "calendar-date-changed")
+    return (
+      d.dateKind !== null &&
+      d.previousDate !== null &&
+      d.currentDate !== null &&
+      d.previousDate !== d.currentDate &&
+      (d.mediaKind === "episode" ? d.dateKind === "air" : d.dateKind !== "air")
+    );
+  if (i.code === "digital-date-declared")
+    return (
+      d.mediaKind === "movie" &&
+      d.dateKind === "digital" &&
+      d.previousDate === null &&
+      d.currentDate !== null
+    );
+  if (i.code === "finale-declared")
+    return (
+      d.mediaKind === "episode" &&
+      d.seasonNumber !== null &&
+      d.seasonNumber > 0 &&
+      d.dateKind === "air" &&
+      d.previousDate === null &&
+      d.currentDate !== null
+    );
+  return (
+    ((i.code === "episode-file-available" && d.mediaKind === "episode") ||
+      (i.code === "movie-file-available" && d.mediaKind === "movie")) &&
+    d.dateKind === null &&
+    d.previousDate === null &&
+    d.currentDate === null
+  );
+}
 export function matchesNotificationEvents(
   items: z.infer<typeof notificationEvent>[],
   sourceId: string | null,
@@ -84,6 +200,7 @@ export function matchesNotificationEvents(
     items.every(
       (i) =>
         i.source === sourceId &&
+        matchesCalendarEvent(i) &&
         i.observedAtMs <= now &&
         (i.readAtMs === null ||
           (i.readAtMs >= i.observedAtMs && i.readAtMs <= now)) &&

@@ -671,6 +671,43 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
       nextPage: null,
       preferences: { health: "individual" as const, version: "none" as const },
     },
+    calendarChanges: {
+      source,
+      observedAtMs,
+      unread: 1,
+      page: 1,
+      nextPage: null,
+      items: [
+        {
+          id: "bbb00000-1000-4000-8000-000000000001",
+          source,
+          category: "calendar" as const,
+          code: "calendar-date-changed" as const,
+          transition: "available" as const,
+          severity: "info" as const,
+          observedAtMs,
+          candidateVersion: null,
+          readAtMs: null,
+          calendarDetail: {
+            mediaKind: "episode" as const,
+            nativeId: 123,
+            seriesId: 12,
+            seasonNumber: 1,
+            episodeNumber: 2,
+            label: "Fixture episode",
+            dateKind: "air" as const,
+            previousDate: "2027-01-15T10:00:00.000Z",
+            currentDate: "2027-01-16T10:00:00.000Z",
+          },
+        },
+      ],
+      preferences: {
+        health: "individual" as const,
+        version: "none" as const,
+        calendar: "individual" as const,
+        calendarEvents: [],
+      },
+    },
     dailyDigest: {
       source,
       observedAtMs,
@@ -905,6 +942,26 @@ test("scheduler inventory exposes only two consultative tools and rejects wrong 
     expect(await call("get_notifications", { source, days: 1 })).toMatchObject({
       result: { structuredContent: { source, items: [], unread: 0 } },
     });
+    expect(
+      await call("get_calendar_changes", { source, days: 1 }),
+    ).toMatchObject({
+      result: {
+        structuredContent: {
+          source,
+          items: [
+            {
+              code: "calendar-date-changed",
+              calendarDetail: { nativeId: 123 },
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      await call("get_calendar_changes", {
+        source: "arr-85c70004-a050-48dd-a8fa-410f31be87f1",
+      }),
+    ).not.toHaveProperty("result.structuredContent");
     expect(await call("get_daily_digest")).toMatchObject({
       result: { structuredContent: { source, period: "daily", count: 0 } },
     });

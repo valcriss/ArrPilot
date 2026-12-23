@@ -1,4 +1,9 @@
-export type NotificationCategory = "health" | "version" | "system";
+import type {
+  CalendarNotificationCode,
+  CalendarNotificationChannel,
+  CalendarNotificationDetail,
+} from "./local-calendar-notification-types.js";
+export type NotificationCategory = "health" | "version" | "system" | "calendar";
 export type NotificationMode = "individual" | "daily" | "weekly" | "none";
 export type NotificationSeverity = "info" | "warning" | "critical";
 export type NotificationCode =
@@ -11,7 +16,8 @@ export type NotificationCode =
   | "version-update"
   | "backup-failed"
   | "backup-overdue"
-  | "backup-proof-missing";
+  | "backup-proof-missing"
+  | CalendarNotificationCode;
 export type NotificationEvent = Readonly<{
   id: string;
   source: string | null;
@@ -22,14 +28,39 @@ export type NotificationEvent = Readonly<{
   observedAtMs: number;
   candidateVersion: string | null;
   readAtMs: number | null;
+  calendarDetail?: CalendarNotificationDetail;
 }>;
 export type NotificationQuery = Readonly<{
   source: string;
   days: 1 | 7 | 30 | 365;
   page: number;
   unreadOnly: boolean;
-  category?: "health" | "version";
+  category?: "health" | "version" | "calendar";
   severity?: NotificationSeverity;
+  code?: CalendarNotificationCode;
+}>;
+export type CalendarNotificationPreference = Readonly<{
+  code: CalendarNotificationCode;
+  channel: CalendarNotificationChannel;
+  mode: NotificationMode;
+}>;
+export type NotificationPreferences = Readonly<{
+  health: NotificationMode;
+  version: NotificationMode;
+  calendar?: NotificationMode;
+  calendarEvents?: readonly CalendarNotificationPreference[];
+}>;
+export type CalendarCollectionWindow = Readonly<{
+  status: "claimed" | "observed" | "partial" | "unavailable";
+  observedAtMs: number;
+  from: string;
+  to: string;
+  rowCount: number | null;
+  stale: boolean;
+}>;
+export type CalendarCollectionSummary = Readonly<{
+  near: CalendarCollectionWindow | null;
+  far: CalendarCollectionWindow | null;
 }>;
 export type NotificationInbox = Readonly<{
   source: string;
@@ -38,10 +69,8 @@ export type NotificationInbox = Readonly<{
   unread: number;
   page: number;
   nextPage: number | null;
-  preferences: Readonly<{
-    health: NotificationMode;
-    version: NotificationMode;
-  }>;
+  preferences: NotificationPreferences;
+  calendarCollection?: CalendarCollectionSummary;
 }>;
 export type NotificationDigest = Readonly<{
   source: string;

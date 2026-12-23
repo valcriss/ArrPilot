@@ -228,6 +228,7 @@ export const privateHealthHistoryOutput = z.strictObject({
   observedAtMs: time,
   versions: privateVersionSummaryOutput.optional(),
   notifications: notificationInbox.optional(),
+  calendarChanges: notificationInbox.optional(),
   dailyDigest: notificationDigest.optional(),
   weeklyDigest: notificationDigest.optional(),
   days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(365)]),
@@ -420,6 +421,17 @@ export function matchesHealthHistory(
           result.notifications.items,
           result.source,
           result.notifications.observedAtMs,
+        ))) &&
+    (!result.calendarChanges ||
+      (result.calendarChanges.source === result.source &&
+        result.calendarChanges.items.every(
+          (i) =>
+            i.category === "calendar" && i.code === "calendar-date-changed",
+        ) &&
+        matchesNotificationEvents(
+          result.calendarChanges.items,
+          result.source,
+          result.calendarChanges.observedAtMs,
         ))) &&
     (!result.dailyDigest ||
       (result.dailyDigest.source === result.source &&

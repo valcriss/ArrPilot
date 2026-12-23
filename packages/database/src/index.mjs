@@ -14,3 +14,9 @@ export async function issueOfflineBootstrapToken(databaseFile) {
 }
 
 export { inspectLocalInstallation } from "./installation-inspection.mjs";
+
+export {
+  calendarWindowsAt,
+  calendarPollMs,
+  calendarNotificationCodes,
+} from "./local-calendar-notification-types.js";

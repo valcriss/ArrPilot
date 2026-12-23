@@ -32,7 +32,7 @@ const unavailable = (retryable = true): DeliveryResult => ({
 const cancelled: DeliveryResult = { outcome: "cancelled" };
 const unknown: DeliveryResult = { outcome: "unknown" };
 const item = z.strictObject({
-  category: z.enum(["health", "version", "system"]),
+  category: z.enum(["health", "version", "system", "calendar"]),
   code: z.enum([
     "source-incident",
     "native-health-warning",
@@ -45,6 +45,11 @@ const item = z.strictObject({
     "backup-overdue",
     "backup-proof-missing",
     "delivery-test",
+    "calendar-date-changed",
+    "episode-file-available",
+    "movie-file-available",
+    "digital-date-declared",
+    "finale-declared",
   ]),
   transition: z.enum(["opened", "closed", "interrupted", "available"]),
   severity: z.enum(["info", "warning", "critical"]),

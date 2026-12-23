@@ -565,6 +565,59 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    for (const [name, columns, pk] of [
+      [
+        "arr_calendar_observations",
+        "instance_id,activation_id,identity_digest,media_kind,observed_at_ms,air_at,cinema_date,digital_date,physical_date,file_state,finale_type",
+        3,
+      ],
+      [
+        "arr_calendar_scan_state",
+        "instance_id,activation_id,window_kind,slot,status,observed_at_ms,row_count",
+        3,
+      ],
+      [
+        "arr_calendar_notification_details",
+        "event_id,media_kind,native_id,series_id,season_number,episode_number,label,date_kind,previous_date,current_date",
+        1,
+      ],
+      [
+        "arr_calendar_notification_preferences",
+        "user_id,instance_id,code,channel,mode,updated_at_ms",
+        4,
+      ],
+    ]) {
+      requireSchema(table.get(name), "DATABASE_SCHEMA_LAYOUT");
+      db.prepare("SELECT " + columns + " FROM " + name + " LIMIT 0");
+      requireSchema(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM pragma_table_info('" +
+              name +
+              "') WHERE pk>0",
+          )
+          .get()?.n === pk,
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    requireSchema(
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_observation_retention_idx' AND type='index'",
+        )
+        .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_calendar_notification_details') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get() &&
+        db
+          .prepare(
+            "SELECT 1 FROM pragma_foreign_key_list('arr_notification_delivery_items') WHERE \"from\"='event_id' AND \"table\"='arr_notification_events' AND on_delete='CASCADE'",
+          )
+          .get(),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
     requireSchema(
       db
         .prepare(

@@ -148,6 +148,25 @@ function hasNotificationDelivery(db) {
     )
     .get();
 }
+function hasCalendarNotifications(db) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_notification_preferences' AND type='table'",
+    )
+    .get();
+}
+function quarantineCalendarNotifications(db, now) {
+  if (!hasCalendarNotifications(db)) return;
+  const t = now();
+  if (!Number.isSafeInteger(t) || t < 1)
+    throw Error("RECOVERY_CALENDAR_CLOCK_INVALID");
+  db.prepare(
+    "UPDATE arr_calendar_notification_preferences SET mode='none',updated_at_ms=max(updated_at_ms,?) WHERE channel<>'internal' AND mode<>'none'",
+  ).run(t);
+  db.prepare(
+    "UPDATE arr_calendar_scan_state SET status='unavailable',observed_at_ms=max(observed_at_ms,?),row_count=NULL WHERE status='claimed'",
+  ).run(t);
+}
 function quarantineNotificationDelivery(db, now) {
   if (!hasNotificationDelivery(db)) return;
   const t = now();
@@ -190,6 +209,7 @@ export function resetRestoredAccess(file, now = Date.now) {
     quarantineScheduler(db, now);
     quarantineHealth(db, now);
     quarantineNotificationDelivery(db, now);
+    quarantineCalendarNotifications(db, now);
     // Restored credentials are retained, but become inactive drafts. A fresh
     // operator approval and a successful connection test are mandatory.
     if (
@@ -279,6 +299,18 @@ export function previewRestoreImpact(file, archive, format, installationKey) {
               notificationDeliveriesQuarantined: count(
                 "arr_notification_deliveries",
                 "WHERE state IN ('pending','reserved','dispatching')",
+              ),
+            }
+          : {}),
+        ...(hasCalendarNotifications(db)
+          ? {
+              calendarExternalPreferencesDisabled: count(
+                "arr_calendar_notification_preferences",
+                "WHERE channel<>'internal' AND mode<>'none'",
+              ),
+              calendarClaimsQuarantined: count(
+                "arr_calendar_scan_state",
+                "WHERE status='claimed'",
               ),
             }
           : {}),

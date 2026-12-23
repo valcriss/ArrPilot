@@ -15,7 +15,8 @@ const service = vi.hoisted(() => ({
   cancel: vi.fn(),
   complete: vi.fn(),
 }));
-vi.mock("@arrpilot/database", () => ({
+vi.mock("@arrpilot/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@arrpilot/database")>()),
   acquireStartupDatabase: service.acquire,
 }));
 vi.mock("../infrastructure/external-encryption-key.js", () => ({
@@ -172,4 +173,19 @@ test("a failed terminal write closes the listener and releases the lease", async
   expect(io.stderr.mock.calls.flat().join("")).not.toContain(
     "fixture terminal failure",
   );
+});
+
+test("calendar collection flag cannot activate a source without the private active mode and pinned approval", async () => {
+  const io = capture();
+  expect(
+    await runLocalPreviewServe(
+      "/tmp/fixture.db",
+      { ARRPILOT_CALENDAR_MONITOR: "1" },
+      io,
+    ),
+  ).toBe(2);
+  expect(io.stderr).toHaveBeenCalledWith(
+    expect.stringContaining("Calendar monitoring requires"),
+  );
+  expect(service.acquire).not.toHaveBeenCalled();
 });

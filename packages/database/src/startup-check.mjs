@@ -438,6 +438,32 @@ export async function acquireStartupDatabase(databasePath) {
             return readHealthCollectorBindingUnderLease(lease.database, source);
           })
           .catch(() => null),
+      claimCalendarObservationWindow: (binding, window) =>
+        scope
+          .run(async () => {
+            const { claimCalendarObservationWindowUnderLease } =
+              await import("./local-calendar-notifications.js");
+            return claimCalendarObservationWindowUnderLease(
+              lease.database,
+              binding,
+              window,
+            );
+          })
+          .catch(() => false),
+      recordCalendarObservation: (binding, window, observedAtMs, rows) =>
+        scope
+          .run(async () => {
+            const { recordCalendarObservationUnderLease } =
+              await import("./local-calendar-notifications.js");
+            return recordCalendarObservationUnderLease(
+              lease.database,
+              binding,
+              window,
+              observedAtMs,
+              rows,
+            );
+          })
+          .catch(() => "denied"),
       readServiceUpdateDue: (binding) =>
         scope
           .run(async () => {
@@ -647,6 +673,29 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               source,
               category,
+              mode,
+              digest,
+            );
+          })
+          .catch(() => false),
+      setCalendarNotificationPreference: (
+        actor,
+        source,
+        code,
+        channel,
+        mode,
+        digest,
+      ) =>
+        scope
+          .run(async () => {
+            const { setCalendarNotificationPreferenceUnderLease } =
+              await import("./local-notifications.js");
+            return setCalendarNotificationPreferenceUnderLease(
+              lease.database,
+              actor,
+              source,
+              code,
+              channel,
               mode,
               digest,
             );

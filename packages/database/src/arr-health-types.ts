@@ -97,6 +97,7 @@ export type HealthHistory = Readonly<{
   alerts?: readonly HealthAlertSummary[];
   versions?: ServiceVersionSummary;
   notifications?: NotificationInbox;
+  calendarChanges?: NotificationInbox;
   dailyDigest?: NotificationDigest;
   weeklyDigest?: NotificationDigest;
   latest:

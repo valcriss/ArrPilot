@@ -32,6 +32,7 @@ model UserAccount {
 
   notificationReads ArrNotificationRead[]
   notificationPreferences ArrNotificationPreference[]
+  calendarNotificationPreferences ArrCalendarNotificationPreference[]
 
   id              String   @id
   emailNormalized String   @unique @map("email_normalized")
@@ -129,6 +130,9 @@ model ArrInstance {
   notificationEvents ArrNotificationEvent[]
   notificationDeliveryRoutes ArrNotificationDeliveryRoute[]
   notificationPreferences ArrNotificationPreference[]
+  calendarNotificationPreferences ArrCalendarNotificationPreference[]
+  calendarObservations ArrCalendarObservation[]
+  calendarScanStates ArrCalendarScanState[]
 
   @@map("arr_instances")
 }
@@ -595,6 +599,7 @@ model ArrNotificationEvent {
   instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   reads ArrNotificationRead[]
   deliveryItems ArrNotificationDeliveryItem[]
+  calendarDetail ArrCalendarNotificationDetail?
   @@index([observedAtMs],map:"arr_notification_retention_idx")
   @@index([instanceId,activationId,observedAtMs,id],map:"arr_notification_source_idx")
   @@map("arr_notification_events")
@@ -673,4 +678,60 @@ model ArrNotificationDeliveryItem {
   event ArrNotificationEvent @relation(fields:[eventId],references:[id],onDelete:Cascade,onUpdate:Restrict)
   @@id([deliveryId,eventId])
   @@map("arr_notification_delivery_items")
+}
+
+model ArrCalendarObservation {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  identityDigest String @map("identity_digest")
+  mediaKind String @map("media_kind")
+  observedAtMs BigInt @map("observed_at_ms")
+  airAt String? @map("air_at")
+  cinemaDate String? @map("cinema_date")
+  digitalDate String? @map("digital_date")
+  physicalDate String? @map("physical_date")
+  fileState Int? @map("file_state")
+  finaleType String? @map("finale_type")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,identityDigest])
+  @@index([observedAtMs],map:"arr_calendar_observation_retention_idx")
+  @@map("arr_calendar_observations")
+}
+model ArrCalendarScanState {
+  instanceId String @map("instance_id")
+  activationId String @map("activation_id")
+  windowKind String @map("window_kind")
+  slot BigInt
+  status String
+  observedAtMs BigInt @map("observed_at_ms")
+  rowCount Int? @map("row_count")
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([instanceId,activationId,windowKind])
+  @@map("arr_calendar_scan_state")
+}
+model ArrCalendarNotificationDetail {
+  eventId String @id @map("event_id")
+  mediaKind String @map("media_kind")
+  nativeId Int @map("native_id")
+  seriesId Int? @map("series_id")
+  seasonNumber Int? @map("season_number")
+  episodeNumber Int? @map("episode_number")
+  label String
+  dateKind String? @map("date_kind")
+  previousDate String? @map("previous_date")
+  currentDate String? @map("current_date")
+  event ArrNotificationEvent @relation(fields:[eventId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@map("arr_calendar_notification_details")
+}
+model ArrCalendarNotificationPreference {
+  userId String @map("user_id")
+  instanceId String @map("instance_id")
+  code String
+  channel String
+  mode String
+  updatedAtMs BigInt @map("updated_at_ms")
+  user UserAccount @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  instance ArrInstance @relation(fields:[instanceId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  @@id([userId,instanceId,code,channel])
+  @@map("arr_calendar_notification_preferences")
 }

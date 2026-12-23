@@ -95,3 +95,18 @@ export type {
   DeliveryResult,
   DeliveryStatistics,
 } from "./local-notification-delivery-types.js";
+
+export {
+  calendarWindowsAt,
+  calendarPollMs,
+  calendarNotificationCodes,
+} from "./local-calendar-notification-types.js";
+export type {
+  CalendarNativeObservation,
+  CalendarObservationWindow,
+  CalendarNotificationDetail,
+  CalendarNotificationCode,
+  CalendarNotificationChannel,
+  CalendarDateKind,
+  CalendarObservationStatus,
+} from "./local-calendar-notification-types.js";

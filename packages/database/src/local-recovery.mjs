@@ -147,6 +147,24 @@ function requireNoRestoredAccess(file) {
           .get())
     )
       throw recoveryError("RECOVERY_ACCESS_REMAINS");
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='arr_calendar_notification_preferences' AND type='table'",
+        )
+        .get() &&
+      (db
+        .prepare(
+          "SELECT 1 FROM arr_calendar_notification_preferences WHERE channel<>'internal' AND mode<>'none' LIMIT 1",
+        )
+        .get() ||
+        db
+          .prepare(
+            "SELECT 1 FROM arr_calendar_scan_state WHERE status='claimed' LIMIT 1",
+          )
+          .get())
+    )
+      throw recoveryError("RECOVERY_ACCESS_REMAINS");
   } finally {
     db.close();
   }

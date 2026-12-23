@@ -439,6 +439,21 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       ) => Promise<
         import("./arr-health-types.js").HealthCollectorBinding | null
       >;
+      readonly claimCalendarObservationWindow: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+      ) => Promise<boolean>;
+      readonly recordCalendarObservation: (
+        binding: import("./arr-health-types.js").HealthCollectorBinding,
+        window: import("./local-calendar-notification-types.js").CalendarObservationWindow,
+        observedAtMs: number,
+        rows:
+          | readonly import("./local-calendar-notification-types.js").CalendarNativeObservation[]
+          | null,
+      ) => Promise<
+        | import("./local-calendar-notification-types.js").CalendarObservationStatus
+        | "denied"
+      >;
       readonly readServiceUpdateDue: (
         binding: import("./arr-health-types.js").HealthCollectorBinding,
       ) => Promise<boolean>;
@@ -524,8 +539,17 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly setSourceNotificationPreference: (
         actor: string,
         source: string,
-        category: "health" | "version",
+        category: "health" | "version" | "calendar",
         mode: import("./local-notification-types.js").NotificationMode,
+        digest: Uint8Array,
+      ) => Promise<boolean>;
+      readonly setCalendarNotificationPreference: (
+        actor: string,
+        source: string,
+        code: import("./local-calendar-notification-types.js").CalendarNotificationCode,
+        channel: import("./local-calendar-notification-types.js").CalendarNotificationChannel,
+        mode:
+          import("./local-notification-types.js").NotificationMode | "inherit",
         digest: Uint8Array,
       ) => Promise<boolean>;
       readonly readLocalSystemHealth: (

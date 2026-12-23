@@ -372,8 +372,17 @@ function selector(r: DeliveryRouteBinding, c: Current) {
   return {
     join: "LEFT JOIN arr_notification_preferences p ON p.user_id=? AND p.instance_id=e.instance_id AND p.category=e.category",
     where:
-      "e.instance_id=? AND e.activation_id=? AND e.category IN ('health','version') AND coalesce(p.mode,?)=?",
-    params: [r.actorId, r.source, c.activation, fallback, r.mode],
+      "e.instance_id=? AND e.activation_id=? AND ((e.category IN ('health','version') AND coalesce(p.mode,?)=?) OR (e.category='calendar' AND EXISTS(SELECT 1 FROM arr_calendar_notification_preferences cp WHERE cp.user_id=? AND cp.instance_id=e.instance_id AND cp.code=e.code AND cp.channel=? AND cp.mode=? AND e.observed_at_ms>=cp.updated_at_ms) AND EXISTS(SELECT 1 FROM arr_calendar_notification_details cd WHERE cd.event_id=e.id)))",
+    params: [
+      r.actorId,
+      r.source,
+      c.activation,
+      fallback,
+      r.mode,
+      r.actorId,
+      r.channel,
+      r.mode,
+    ],
   };
 }
 function eligibleItems(

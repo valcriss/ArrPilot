@@ -2145,6 +2145,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         "get_available_updates",
         "get_version_compatibility",
         "get_notifications",
+        "get_calendar_changes",
         "get_daily_digest",
         "get_weekly_digest",
         "get_notification_preferences",
@@ -2726,6 +2727,17 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
         assert.notEqual(notices.isError, true);
         assert.equal(notices.structuredContent.source, id);
         assert.equal(notices.structuredContent.unread, 0);
+        const calendarChanges = await activeClient.callTool({
+          name: "get_calendar_changes",
+          arguments: { source: id },
+        });
+        assert.notEqual(calendarChanges.isError, true);
+        assert.equal(calendarChanges.structuredContent.source, id);
+        assert.deepEqual(calendarChanges.structuredContent.items, []);
+        assert.deepEqual(calendarChanges.structuredContent.calendarCollection, {
+          near: null,
+          far: null,
+        });
         const daily = await activeClient.callTool({
           name: "get_daily_digest",
           arguments: { source: id },
@@ -2901,6 +2913,7 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
           "get_available_updates",
           "get_version_compatibility",
           "get_notifications",
+          "get_calendar_changes",
           "get_daily_digest",
           "get_weekly_digest",
           "get_notification_preferences",

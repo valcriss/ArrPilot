@@ -1140,6 +1140,39 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
+        server.registerTool(
+          "get_calendar_changes",
+          {
+            description:
+              "Read explicit native calendar date changes observed for this authorized source, subject to personal notification preferences. Unknown/missing dates are not interpreted as changes. First 30 entries; no state change.",
+            inputSchema: notificationQuery,
+            outputSchema: notificationInbox,
+            annotations,
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            const data = (
+              await consult(authInfo, input.source, input.days, signal)
+            )?.calendarChanges;
+            if (!data)
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "Source not visible or calendar evidence unavailable.",
+                  },
+                ],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(data) }],
+              structuredContent: data,
+            };
+          },
+        );
         for (const [name, period] of [
           ["get_daily_digest", "daily"],
           ["get_weekly_digest", "weekly"],

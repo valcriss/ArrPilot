@@ -1,4 +1,13 @@
 import {
+  claimCalendarObservationWindowUnderLease,
+  recordCalendarObservationUnderLease,
+  readCalendarObservationStatusUnderLease,
+} from "./local-calendar-notifications.js";
+import {
+  calendarWindowsAt,
+  type CalendarNativeObservation,
+} from "./local-calendar-notification-types.js";
+import {
   approveNotificationRouteUnderLease,
   requestNotificationRouteTestUnderLease,
   reviewNotificationRoutesUnderLease,
@@ -16,6 +25,7 @@ import type { DeliveryRouteBinding } from "./local-notification-delivery-types.j
 import {
   markSourceNotificationUnderLease,
   setSourceNotificationPreferenceUnderLease,
+  setCalendarNotificationPreferenceUnderLease,
   recordBackupNotificationsUnderLease,
 } from "./local-notifications.js";
 import {
@@ -47,7 +57,7 @@ import {
 } from "./arr-health-observation.js";
 const at = 1800000000000,
   m = 60000;
-function fixture() {
+function fixture(beforeCalendar = false) {
   const dir = mkdtempSync(join(tmpdir(), "arrpilot-health-vt-"));
   const file = join(dir, "test.db"),
     db = new DatabaseSync(file, { allowExtension: false });
@@ -56,6 +66,10 @@ function fixture() {
   for (const name of readdirSync(root, { withFileTypes: true })
     .filter((x) => x.isDirectory())
     .map((x) => x.name)
+    .filter(
+      (name) =>
+        !beforeCalendar || name < "20261223162000_arr_calendar_notifications",
+    )
     .sort())
     db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
   let now = at;
@@ -1606,6 +1620,545 @@ test("explicit delivery test has durable synthetic receipt, no incident, cooldow
       reviewNotificationRoutesUnderLease(f.file, "admin", digest, [route])?.[0]
         ?.lastTest,
     ).toMatchObject({ id: next.id, state: "cancelled" });
+  } finally {
+    f.close();
+  }
+});
+
+test("calendar observations establish a quiet baseline, detect explicit date and file transitions, and deliver only opt-in source-scoped codes", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!;
+    const digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 30 * m,
+      );
+    const route: DeliveryRouteBinding = {
+      id: randomUUID(),
+      digest: "d".repeat(64),
+      actorId: "admin",
+      source: f.source,
+      channel: "webhook",
+      mode: "individual",
+      recipientDigest: null,
+      timeZone: "Europe/Paris",
+      hour: 9,
+    };
+    expect(
+      approveNotificationRouteUnderLease(f.file, "admin", digest, route),
+    ).toBe(true);
+    const day = (offset: number) =>
+      new Date(f.now() + offset * 86400000).toISOString().slice(0, 10);
+    const initial: CalendarNativeObservation = {
+      mediaKind: "movie",
+      nativeId: 12,
+      externalId: 321,
+      seriesId: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      label: "Fixture movie",
+      airAt: null,
+      cinemaDate: day(1),
+      digitalDate: null,
+      physicalDate: null,
+      fileState: false,
+      finaleType: null,
+    };
+    const observe = (rows: readonly CalendarNativeObservation[] | null) => {
+      const w = calendarWindowsAt(f.now())[0]!;
+      expect(claimCalendarObservationWindowUnderLease(f.file, b, w)).toBe(true);
+      expect(claimCalendarObservationWindowUnderLease(f.file, b, w)).toBe(
+        false,
+      );
+      return recordCalendarObservationUnderLease(f.file, b, w, f.now(), rows);
+    };
+    expect(observe([initial])).toBe("observed");
+    expect(history(f.file, "admin", f.source, 1)?.notifications?.items).toEqual(
+      [],
+    );
+    f.advance(5 * m);
+    expect(observe(null)).toBe("unavailable");
+    f.advance(5 * m);
+    expect(observe([])).toBe("observed");
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_calendar_observations").get()
+        ?.n,
+    ).toBe(1);
+    f.advance(5 * m);
+    expect(
+      setCalendarNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "movie-file-available",
+        "webhook",
+        "individual",
+        digest,
+      ),
+    ).toBe(true);
+    f.advance(5 * m);
+    const next = {
+      ...initial,
+      cinemaDate: day(2),
+      digitalDate: day(3),
+      fileState: true,
+    };
+    expect(observe([next])).toBe("observed");
+    const result = history(f.file, "admin", f.source, 1)!;
+    expect(result.notifications?.items.map((i) => i.code).sort()).toEqual([
+      "calendar-date-changed",
+      "digital-date-declared",
+      "movie-file-available",
+    ]);
+    const moved = result.notifications?.items.find(
+      (i) => i.code === "calendar-date-changed",
+    );
+    if (!moved) throw Error("Expected observed calendar date change");
+    expect(moved.calendarDetail).toMatchObject({
+      mediaKind: "movie",
+      nativeId: 12,
+      label: "Fixture movie",
+      dateKind: "cinema",
+      previousDate: initial.cinemaDate,
+      currentDate: next.cinemaDate,
+    });
+    expect(
+      history(f.file, "observer", f.source, 1)?.notifications?.items,
+    ).toEqual([]);
+    expect(result.dailyDigest?.count).toBe(3);
+    expect(
+      markSourceNotificationUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        moved.id,
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      setCalendarNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "calendar-date-changed",
+        "internal",
+        "none",
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      history(f.file, "admin", f.source, 1)?.notifications?.items.map(
+        (i) => i.code,
+      ),
+    ).not.toContain("calendar-date-changed");
+    expect(
+      markSourceNotificationUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        moved.id,
+        digest,
+      ),
+    ).toBe(false);
+    expect(
+      setCalendarNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "calendar-date-changed",
+        "internal",
+        "inherit",
+        digest,
+      ),
+    ).toBe(true);
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(1);
+    const c = Buffer.alloc(32, 1),
+      delivery = claimNotificationDeliveryUnderLease(f.file, [route], c)!;
+    const p = admitNotificationDeliveryUnderLease(
+      f.file,
+      route,
+      delivery.id,
+      c,
+    )!;
+    expect(p.items).toMatchObject([
+      { category: "calendar", code: "movie-file-available" },
+    ]);
+    expect(JSON.stringify(p)).not.toMatch(
+      /Fixture movie|nativeId|seriesId|calendarDetail|cinemaDate|digitalDate/,
+    );
+    expect(
+      setCalendarNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "movie-file-available",
+        "webhook",
+        "none",
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      checkNotificationDispatchUnderLease(f.file, route, delivery.id, c),
+    ).toBe(false);
+    expect(
+      finishNotificationDeliveryUnderLease(f.file, delivery.id, c, {
+        outcome: "cancelled",
+      }),
+    ).toBe(true);
+    // Later opt-in does not reveal the older event to an external route.
+    f.advance(5 * m);
+    expect(
+      setCalendarNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "digital-date-declared",
+        "webhook",
+        "individual",
+        digest,
+      ),
+    ).toBe(true);
+    expect(enqueueNotificationDeliveriesUnderLease(f.file, [route])).toBe(0);
+    expect(observe([{ ...next, fileState: null }])).toBe("observed");
+    expect(
+      f.db.prepare("SELECT file_state FROM arr_calendar_observations").get()
+        ?.file_state,
+    ).toBe(1);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_notification_events WHERE category='calendar'",
+        )
+        .get()?.n,
+    ).toBe(3);
+    expect(
+      readCalendarObservationStatusUnderLease(f.file, b)?.[0],
+    ).toMatchObject({ window_kind: "near", status: "observed", row_count: 1 });
+    f.advance(5 * m);
+    const window = calendarWindowsAt(f.now())[0]!;
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, window)).toBe(
+      true,
+    );
+    f.db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id='admin' AND instance_id=?",
+      )
+      .run(f.source);
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, window, f.now(), [next]),
+    ).toBe("denied");
+    expect(readCalendarObservationStatusUnderLease(f.file, b)).toBeNull();
+    expect(history(f.file, "admin", f.source, 1)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+test("Sonarr file/date/finale are separate native observations; stale, malformed, wrong activation and reused native ID cannot manufacture events", () => {
+  const f = fixture();
+  try {
+    f.db
+      .prepare("UPDATE arr_instances SET kind='sonarr' WHERE id=?")
+      .run(f.source);
+    f.db
+      .prepare(
+        "UPDATE arr_instance_connections SET version='4.0.20.3014' WHERE instance_id=?",
+      )
+      .run(f.source);
+    const b = bind(f.file, f.source)!;
+    const initial: CalendarNativeObservation = {
+      mediaKind: "episode",
+      nativeId: 9,
+      externalId: 55,
+      seriesId: 8,
+      seasonNumber: 2,
+      episodeNumber: 3,
+      label: "Fixture series",
+      airAt: new Date(f.now() + 86400000).toISOString(),
+      cinemaDate: null,
+      digitalDate: null,
+      physicalDate: null,
+      fileState: false,
+      finaleType: "none",
+    };
+    const w = calendarWindowsAt(f.now())[0]!;
+    expect(
+      claimCalendarObservationWindowUnderLease(
+        f.file,
+        { ...b, activationId: randomUUID() },
+        w,
+      ),
+    ).toBe(false);
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, w)).toBe(true);
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, w, f.now() - 16000, [
+        initial,
+      ]),
+    ).toBe("denied");
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, w, f.now(), [
+        initial,
+        initial,
+      ]),
+    ).toBe("denied");
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, w, f.now(), [initial]),
+    ).toBe("observed");
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, w, f.now(), [initial]),
+    ).toBe("denied");
+    f.advance(5 * m);
+    const nextW = calendarWindowsAt(f.now())[0]!;
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, nextW)).toBe(
+      true,
+    );
+    const changed = {
+      ...initial,
+      airAt: new Date(f.now() + 2 * 86400000).toISOString(),
+      fileState: true,
+      finaleType: "season" as const,
+    };
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, nextW, f.now(), [changed]),
+    ).toBe("observed");
+    const items =
+      history(f.file, "admin", f.source, 1)?.notifications?.items ?? [];
+    expect(items.map((i) => i.code).sort()).toEqual([
+      "calendar-date-changed",
+      "episode-file-available",
+      "finale-declared",
+    ]);
+    expect(
+      items.find((i) => i.code === "finale-declared")?.calendarDetail,
+    ).toMatchObject({
+      mediaKind: "episode",
+      seriesId: 8,
+      seasonNumber: 2,
+      episodeNumber: 3,
+      dateKind: "air",
+    });
+    f.advance(5 * m);
+    const third = calendarWindowsAt(f.now())[0]!;
+    expect(claimCalendarObservationWindowUnderLease(f.file, b, third)).toBe(
+      true,
+    );
+    expect(
+      recordCalendarObservationUnderLease(f.file, b, third, f.now(), [
+        {
+          ...changed,
+          externalId: 56,
+          fileState: false,
+          airAt: new Date(f.now() + 3 * 86400000).toISOString(),
+        },
+      ]),
+    ).toBe("observed");
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_notification_events WHERE category='calendar'",
+        )
+        .get()?.n,
+    ).toBe(3);
+  } finally {
+    f.close();
+  }
+});
+test("twelve rotated UTC far windows cover the 365-day horizon without a fabricated single complete scan", () => {
+  const start = Date.parse("2026-03-29T04:00:00.000Z");
+  const windows = Array.from({ length: 12 }, (_, i) =>
+    calendarWindowsAt(start + i * 5 * m),
+  );
+  expect(
+    windows.every(
+      (w) =>
+        w.length === 2 &&
+        w[0]?.from === "2026-03-22" &&
+        w[0].to === "2026-04-21",
+    ),
+  ).toBe(true);
+  const far = windows
+    .map((w) => w[1]!)
+    .sort((a, b) => a.from.localeCompare(b.from));
+  expect(far[0]?.from).toBe("2026-04-22");
+  expect(far.at(-1)?.to).toBe("2027-03-29");
+  for (let i = 1; i < far.length; i++)
+    expect(Date.parse(far[i]!.from) - Date.parse(far[i - 1]!.to)).toBe(
+      86400000,
+    );
+  expect(calendarWindowsAt(NaN)).toEqual([]);
+});
+
+test("calendar migration preserves prior notification event, read preference and outbox link under foreign keys", () => {
+  const f = fixture(true);
+  try {
+    const eventId = randomUUID(),
+      routeId = randomUUID(),
+      deliveryId = randomUUID();
+    f.db
+      .prepare(
+        "INSERT INTO arr_notification_events VALUES(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        eventId,
+        "fixture-existing-event",
+        f.source,
+        f.activation,
+        "health",
+        "native-health-warning",
+        "opened",
+        "warning",
+        f.now(),
+        null,
+      );
+    f.db
+      .prepare("INSERT INTO arr_notification_reads VALUES(?,?,?)")
+      .run("admin", eventId, f.now());
+    f.db
+      .prepare("INSERT INTO arr_notification_preferences VALUES(?,?,?,?)")
+      .run("admin", f.source, "health", "daily");
+    f.db
+      .prepare(
+        "INSERT INTO arr_notification_delivery_routes VALUES(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        routeId,
+        "a".repeat(64),
+        "admin",
+        f.source,
+        f.activation,
+        "webhook",
+        "daily",
+        "admin",
+        f.now(),
+        1,
+      );
+    f.db
+      .prepare(
+        "INSERT INTO arr_notification_deliveries(id,route_id,route_digest,actor_id,activation_id,window_key,item_count,truncated,state,attempts,due_at_ms,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,1,0,'pending',0,?,?,?)",
+      )
+      .run(
+        deliveryId,
+        routeId,
+        "a".repeat(64),
+        "admin",
+        f.activation,
+        "fixture",
+        f.now(),
+        f.now(),
+        f.now(),
+      );
+    f.db
+      .prepare("INSERT INTO arr_notification_delivery_items VALUES(?,?)")
+      .run(deliveryId, eventId);
+    f.db.exec(
+      "BEGIN IMMEDIATE;" +
+        readFileSync(
+          new URL(
+            "../prisma/migrations/20261223162000_arr_calendar_notifications/migration.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        ) +
+        ";COMMIT;",
+    );
+    expect(f.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(
+      f.db
+        .prepare("SELECT id,category,code FROM arr_notification_events")
+        .get(),
+    ).toMatchObject({
+      id: eventId,
+      category: "health",
+      code: "native-health-warning",
+    });
+    expect(
+      f.db.prepare("SELECT event_id FROM arr_notification_reads").get()
+        ?.event_id,
+    ).toBe(eventId);
+    expect(
+      f.db.prepare("SELECT mode FROM arr_notification_preferences").get()?.mode,
+    ).toBe("daily");
+    expect(
+      f.db
+        .prepare(
+          "SELECT event_id,delivery_id FROM arr_notification_delivery_items",
+        )
+        .get(),
+    ).toMatchObject({ event_id: eventId, delivery_id: deliveryId });
+  } finally {
+    f.close();
+  }
+});
+test("restoration suspends external calendar preferences and stranded scan claims, retains internal mode for later fresh activation", () => {
+  const f = fixture();
+  try {
+    const b = bind(f.file, f.source)!,
+      digest = Buffer.alloc(32, 7);
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES (?,?,?,?,?,?,NULL)")
+      .run(
+        randomUUID(),
+        "admin",
+        digest,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 30 * m,
+      );
+    expect(
+      setCalendarNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "movie-file-available",
+        "webhook",
+        "individual",
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      setCalendarNotificationPreferenceUnderLease(
+        f.file,
+        "admin",
+        f.source,
+        "movie-file-available",
+        "internal",
+        "daily",
+        digest,
+      ),
+    ).toBe(true);
+    expect(
+      claimCalendarObservationWindowUnderLease(
+        f.file,
+        b,
+        calendarWindowsAt(f.now())[0]!,
+      ),
+    ).toBe(true);
+    const impact = previewRestoreImpact(f.file, "fixture", "plain", "none");
+    expect(impact.reset).toMatchObject({
+      calendarExternalPreferencesDisabled: 1,
+      calendarClaimsQuarantined: 1,
+    });
+    resetRestoredAccess(f.file, f.now);
+    expect(
+      f.db
+        .prepare(
+          "SELECT channel,mode FROM arr_calendar_notification_preferences ORDER BY channel",
+        )
+        .all(),
+    ).toEqual([
+      { channel: "internal", mode: "daily" },
+      { channel: "webhook", mode: "none" },
+    ]);
+    expect(
+      f.db.prepare("SELECT status FROM arr_calendar_scan_state").get()?.status,
+    ).toBe("unavailable");
+    expect(bind(f.file, f.source)).toBeNull();
   } finally {
     f.close();
   }
