@@ -1,4 +1,10 @@
 import {
+  privateWantedInput,
+  projectPrivateWanted,
+  maxPrivateWantedBytes,
+  type PrivateWantedInput,
+} from "./private-arr-wanted.js";
+import {
   commandEvidenceEligibility,
   projectPrivateCommandStatus,
   type LocalCommandReceipt,
@@ -186,6 +192,7 @@ type ArrReadPath =
   | `/api/v3/calendar?${string}`
   | QueueReadPath
   | HistoryReadPath
+  | `/api/v3/wanted/${"missing" | "cutoff"}?page=${number}&pageSize=25&monitored=${boolean}${"" | "&includeSeries=true"}`
   | `/api/v3/history?page=${number}&pageSize=25&sortKey=date&sortDirection=descending&${`includeSeries=true&includeEpisode=true&seriesIds=${number}&episodeId=${number}` | `includeMovie=true&movieIds=${number}`}&downloadId=${string}`
   | `/api/v3/movie/${number}`
   | `/api/v3/series/${number}`
@@ -568,6 +575,35 @@ export function createVerifiedRelatedHistoryReader(options: Options) {
   };
 }
 
+/** Explicit source-native wanted/cutoff review; never a search or command. */
+export function createVerifiedPrivateWantedReader(options: Options) {
+  return async (
+    input: Input,
+    permit: ReadAdmission,
+    request: PrivateWantedInput,
+  ) => {
+    const query = privateWantedInput.safeParse(request);
+    if (!permit || !query.success || query.data.source !== input.instanceId)
+      return { state: "unavailable" } as const;
+    const value = query.data;
+    const path =
+      `/api/v3/wanted/${value.mode}?page=${value.page}&pageSize=25&monitored=${value.monitored}${input.kind === "Sonarr" ? "&includeSeries=true" : ""}` as const;
+    const result = await createVerifiedRead(
+      options,
+      path,
+      (kind, body) =>
+        projectPrivateWanted(
+          kind,
+          value,
+          JSON.parse(Buffer.from(body).toString("utf8")),
+        ),
+      maxPrivateWantedBytes,
+    )(input, permit);
+    return result.state === "observed"
+      ? result
+      : ({ state: "unavailable" } as const);
+  };
+}
 /** Resolve exact catalogue coordinates with a normal bounded GET. */
 export function createVerifiedPrivateReleaseTargetReader(options: Options) {
   return async (

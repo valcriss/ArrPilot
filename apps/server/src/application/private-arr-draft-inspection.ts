@@ -1,3 +1,4 @@
+import { privateWantedInput } from "./private-arr-wanted.js";
 import { createPreparedDuplicateReader } from "./private-arr-release-duplicate.js";
 import {
   acquirePrivateReleaseSearch,
@@ -63,6 +64,7 @@ import {
   createVerifiedPrivateSonarrCalendarReader,
   createVerifiedPrivateQueueReader,
   createVerifiedPrivateHistoryReader,
+  createVerifiedPrivateWantedReader,
   createVerifiedRelatedHistoryReader,
   createVerifiedPrivateMediaEvidenceReader,
   createVerifiedPrivateReleaseTargetReader,
@@ -1118,6 +1120,31 @@ export function createPrivateArrDraftInspection(
     return result.state === "available" ? result.value : null;
   }
 
+  async function inspectWanted(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+  ) {
+    const query = privateWantedInput.safeParse(request);
+    if (contract !== "private-web" || !query.success)
+      return { state: "not-approved" } as const;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      async (read, input, permit) => {
+        const status = await createVerifiedArrStatus(read)(input, permit);
+        if (status.state !== "reachable") return null;
+        const wanted = await createVerifiedPrivateWantedReader(read)(
+          input,
+          permit,
+          query.data,
+        );
+        return wanted.state === "observed" ? wanted : null;
+      },
+    );
+    return result.state === "available" ? result.value : result;
+  }
   async function inspectHistory(
     actor: string,
     request: unknown,
@@ -1328,6 +1355,7 @@ export function createPrivateArrDraftInspection(
     inspectRadarrPage,
     inspectQueue,
     inspectHistory,
+    inspectWanted,
     inspectMediaEvidence,
     inspectReleases,
     inspectQueuePair,

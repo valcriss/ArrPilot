@@ -53,6 +53,15 @@ async function openRelay(kind, native, cleanup, target) {
     "/api/v3/qualityprofile",
     "/api/v3/rootfolder",
   ]);
+  const wantedPath = (mode, monitored) =>
+    "/api/v3/wanted/" +
+    mode +
+    "?page=1&pageSize=25&monitored=" +
+    monitored +
+    (kind === "sonarr" ? "&includeSeries=true" : "");
+  for (const mode of ["missing", "cutoff"])
+    for (const monitored of [true, false])
+      allowed.add(wantedPath(mode, monitored));
   if (kind === "sonarr") {
     assert.ok(Number.isSafeInteger(target.seriesId) && target.seriesId > 0);
     allowed.add("/api/v3/episode?seriesId=" + target.seriesId);
@@ -893,6 +902,68 @@ export async function assertPackagedNativeRead(sonarr, radarr, feeds) {
             name: "search_local_arr_release_page",
             arguments: args,
           });
+        // Pinned native wanted endpoint with populated fictional catalogue and no files.
+        for (const [mode, monitored, expectedCount] of [
+          ["missing", true, 1],
+          ["missing", false, 0],
+          ["cutoff", true, 0],
+        ]) {
+          const wantedInput = {
+            source: source.saved.id,
+            page: 1,
+            mode,
+            monitored,
+          };
+          const beforeWanted = source.hits.length;
+          const wantedResponse = await fetch(draftPath + "/private-wanted", {
+            cookie,
+            csrf: list.csrf,
+            json: wantedInput,
+          });
+          assert.equal(wantedResponse.status, 200);
+          const webWanted = await wantedResponse.json();
+          assert.equal(webWanted.state, "observed");
+          assert.equal(webWanted.totalRecords, expectedCount);
+          assert.equal(webWanted.actionability, "not-established");
+          assert.equal(webWanted.diskEvidence, "not-checked");
+          if (expectedCount === 1) {
+            assert.equal(webWanted.rows[0].declaredFile, "absent");
+            assert.equal(webWanted.rows[0].evidence, "native-missing");
+            assert.equal(
+              kind === "sonarr"
+                ? webWanted.rows[0].media.episodeId
+                : webWanted.rows[0].media.movieId,
+              kind === "sonarr"
+                ? source.target.episodeId
+                : source.target.movieId,
+            );
+          }
+          assert.doesNotMatch(
+            JSON.stringify(webWanted),
+            /fictional-series|fictional-movie/u,
+          );
+          const mcpWanted = await client.callTool({
+            name: "read_local_arr_wanted_page",
+            arguments: wantedInput,
+          });
+          assert.notEqual(mcpWanted.isError, true);
+          assert.deepEqual(mcpWanted.structuredContent, {
+            ...webWanted,
+            observedAt: mcpWanted.structuredContent.observedAt,
+          });
+          const path =
+            "/api/v3/wanted/" +
+            mode +
+            "?page=1&pageSize=25&monitored=" +
+            monitored +
+            (kind === "sonarr" ? "&includeSeries=true" : "");
+          assert.deepEqual(source.hits.slice(beforeWanted), [
+            "/api/v3/system/status",
+            path,
+            "/api/v3/system/status",
+            path,
+          ]);
+        }
         const otherBefore = other.hits.length;
         assert.equal(
           (

@@ -663,6 +663,95 @@ test("the private setup saves disabled drafts after two factors and never reveal
       remainingKnownEntries: 0,
       remainingBytes: null,
     };
+    let wantedReads = 0;
+    await page.route("**/instance-drafts/private-wanted", async (route) => {
+      wantedReads++;
+      const input = route.request().postDataJSON();
+      expect(input.page).toBe(1);
+      expect(route.request().headers()["x-arrpilot-csrf"]).toBeTruthy();
+      if (wantedReads === 3) return route.fulfill({ status: 404 });
+      const cutoff = wantedReads === 2;
+      expect(input.mode).toBe(cutoff ? "cutoff" : "missing");
+      expect(input.monitored).toBe(!cutoff);
+      return route.fulfill({
+        json: {
+          state: "observed",
+          kind: "radarr",
+          page: 1,
+          mode: input.mode,
+          monitored: input.monitored,
+          totalRecords: 1,
+          nextPage: null,
+          beyondPageLimit: false,
+          observedAt: "2026-12-23T00:00:00Z",
+          transferEvidence: "not-checked",
+          diskEvidence: "not-checked",
+          actionability: "not-established",
+          rows: [
+            {
+              media: {
+                kind: "movie",
+                movieId: 5,
+                title: "Film fictif sur liste native",
+                qualityProfileId: 9,
+                availability: "reported-available",
+                digitalReleaseAt: null,
+                physicalReleaseAt: null,
+              },
+              monitored: input.monitored,
+              declaredFile: cutoff ? "present" : "absent",
+              evidence: cutoff ? "native-cutoff-unmet" : "native-missing",
+              lastSearchAt: null,
+            },
+          ],
+          summary: {
+            scope: "current-page-only",
+            entries: 1,
+            monitored: cutoff ? 0 : 1,
+            unmonitored: cutoff ? 1 : 0,
+            futureEpisodes: 0,
+            specials: 0,
+            availabilityUnknown: 0,
+          },
+        },
+      });
+    });
+    const wantedPanel = movieRow.locator("details").filter({
+      has: page.getByText("Manquants et qualité cible", { exact: true }),
+    });
+    await wantedPanel
+      .getByText("Manquants et qualité cible", { exact: true })
+      .click();
+    expect(wantedReads).toBe(0);
+    await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(
+      wantedPanel.getByText("Fichier déclaré absent", { exact: false }),
+    ).toBeVisible();
+    await wantedPanel
+      .getByRole("combobox", { name: "Liste native" })
+      .selectOption("cutoff");
+    await wantedPanel
+      .getByRole("combobox", { name: "Surveillance" })
+      .selectOption("false");
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(
+      wantedPanel.getByText("Qualité cible non atteinte selon Arr", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      wantedPanel.getByText("Fichier déclaré absent", { exact: false }),
+    ).toHaveCount(0);
+    await wantedPanel.getByRole("button", { name: "Lire la liste" }).click();
+    await expect(
+      wantedPanel.getByText("Liste indisponible.", { exact: true }),
+    ).toBeVisible();
+    await expect(wantedPanel.getByRole("listitem")).toHaveCount(0);
+    await wantedPanel
+      .getByText("Manquants et qualité cible", { exact: true })
+      .click();
+    await page.unroute("**/instance-drafts/private-wanted");
     let queueReads = 0;
     await page.route("**/instance-drafts/private-queue", async (route) => {
       queueReads++;

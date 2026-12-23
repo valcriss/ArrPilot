@@ -1,4 +1,9 @@
 import {
+  privateWantedInput,
+  privateWantedOutput,
+  matchesPrivateWantedPage,
+} from "../application/private-arr-wanted.js";
+import {
   privateCommandStatusInput,
   privateCommandStatusOutput,
 } from "../application/private-command-status.js";
@@ -79,6 +84,7 @@ type ReadMixedCatalogue = PrivateCatalogue["readMixedCatalogue"];
 type ReadWorkCatalogue = PrivateCatalogue["readWorkCatalogue"];
 type ReadQueuePair = PrivateCatalogue["readQueuePair"];
 type ReadHistory = PrivateCatalogue["readHistory"];
+type ReadWanted = PrivateCatalogue["readWanted"];
 type ReadCommandJournal = PrivateCatalogue["readCommandJournal"];
 type ReadCommandStatus = PrivateCatalogue["readCommandStatus"];
 type ReadMediaEvidence = PrivateCatalogue["readMediaEvidence"];
@@ -195,6 +201,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   readDestination?: ReadDestination;
   readQueue?: ReadQueue;
   readHistory?: ReadHistory;
+  readWanted?: ReadWanted;
   readCommandJournal?: ReadCommandJournal;
   readCommandStatus?: ReadCommandStatus;
   readMediaEvidence?: ReadMediaEvidence;
@@ -591,6 +598,49 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !output.success ||
               signal.aborted ||
               !matchesCommandJournal(output.data, input)
+            )
+              return {
+                isError: true,
+                content: [{ type: "text", text: "Source not visible." }],
+              };
+            return {
+              content: [{ type: "text", text: JSON.stringify(output.data) }],
+              structuredContent: output.data,
+            };
+          },
+        );
+      const readWanted = options.readWanted;
+      if (readWanted)
+        server.registerTool(
+          "read_local_arr_wanted_page",
+          {
+            description:
+              "Read native Sonarr/Radarr wanted lists: missing declared files or native cutoff unmet, not the same thing. Select source, mode, monitored (effective series and episode for Sonarr), page. Native filter before pagination. Dates, availability and quality profile IDs are reported only when known. No final actionability, transfer or physical file proof. No searches, commands or writes.",
+            inputSchema: privateWantedInput,
+            outputSchema: privateWantedOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(6000),
+              ctx.mcpReq.signal,
+            ]);
+            let result: Awaited<ReturnType<ReadWanted>> = null;
+            try {
+              if (authInfo && !signal.aborted)
+                result = await readWanted(authInfo, input, signal);
+            } catch {
+              /* no upstream error details */
+            }
+            const output = privateWantedOutput.safeParse(result);
+            if (
+              !output.success ||
+              signal.aborted ||
+              !matchesPrivateWantedPage(output.data, input)
             )
               return {
                 isError: true,
