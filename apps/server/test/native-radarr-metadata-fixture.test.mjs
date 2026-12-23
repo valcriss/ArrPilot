@@ -5,13 +5,14 @@ import { test } from "node:test";
 import { makeFixtureCertificate } from "./fixture-tls-material.mjs";
 import {
   fictionalMovies,
+  fictionalBatchMovies,
   metadataHost,
   metadataPath,
   makeSyntheticRadarrMetadata,
   startSyntheticRadarrMetadata,
 } from "./native-radarr-metadata-fixture.mjs";
 
-test("fictional native Radarr metadata serves only four exact TLS GET identities", async () => {
+test("fictional native Radarr metadata serves only the seven exact TLS GET identities", async () => {
   const { key, cert, ca } = await makeFixtureCertificate(metadataHost);
   const f = await startSyntheticRadarrMetadata({ key, cert, port: 0 });
   try {
@@ -50,7 +51,9 @@ test("fictional native Radarr metadata serves only four exact TLS GET identities
         req.end();
       });
     }
-    const ids = fictionalMovies.map((m) => m.tmdbId);
+    const ids = [...fictionalMovies, ...fictionalBatchMovies].map(
+      (m) => m.tmdbId,
+    );
     await assert.rejects(
       read(metadataPath(ids[0]), "GET", undefined, "not-the-fixture.invalid"),
     );

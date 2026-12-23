@@ -26,11 +26,29 @@ export const fictionalMovies = Object.freeze([
     mode: "automatic-search",
   }),
 ]);
+export const fictionalBatchMovies = Object.freeze([
+  Object.freeze({
+    tmdbId: 2000000105,
+    title: "The Lantern Archive",
+    mode: "unmonitored",
+  }),
+  Object.freeze({
+    tmdbId: 2000000106,
+    title: "The Ink Harbor",
+    mode: "monitor-only",
+  }),
+  Object.freeze({
+    tmdbId: 2000000107,
+    title: "The Painted Atlas",
+    mode: "unmonitored",
+  }),
+]);
+const allFictionalMovies = [...fictionalMovies, ...fictionalBatchMovies];
 export function metadataPath(tmdbId) {
   return "/v1/movie/" + tmdbId;
 }
 export function makeSyntheticRadarrMetadata(tmdbId) {
-  const film = fictionalMovies.find((row) => row.tmdbId === tmdbId);
+  const film = allFictionalMovies.find((row) => row.tmdbId === tmdbId);
   if (!film) throw Error("Unknown synthetic movie");
   const future = film.mode === "manual-later";
   return {
@@ -59,7 +77,7 @@ export function makeSyntheticRadarrMetadata(tmdbId) {
 /** HTTPS only, exact phantom TMDB paths, no forwarding. */
 export async function startSyntheticRadarrMetadata({ key, cert, port = 443 }) {
   const paths = new Map(
-    fictionalMovies.map((row) => [metadataPath(row.tmdbId), row.tmdbId]),
+    allFictionalMovies.map((row) => [metadataPath(row.tmdbId), row.tmdbId]),
   );
   const journal = [];
   const server = createServer(

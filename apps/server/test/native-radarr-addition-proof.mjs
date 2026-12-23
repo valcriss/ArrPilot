@@ -19,6 +19,8 @@ import {
   startSyntheticRadarrMetadata,
 } from "./native-radarr-metadata-fixture.mjs";
 
+import { qualifyNativeRadarrBatch } from "./native-radarr-batch-proof.mjs";
+
 async function requireIsolation() {
   const interfaces = (await readFile("/proc/net/dev", "utf8"))
     .split("\n")
@@ -72,9 +74,10 @@ async function eventually(fn, label, timeout = 40_000) {
   throw Error("Native proof did not converge: " + label);
 }
 async function main() {
-  const [binary, version, certFile, keyFile, caFile] = process.argv.slice(2);
+  const [binary, version, certFile, keyFile, caFile, databaseFile] =
+    process.argv.slice(2);
   assert.equal(version, "7.0.3.10918");
-  assert.ok(binary && certFile && keyFile && caFile);
+  assert.ok(binary && certFile && keyFile && caFile && databaseFile);
   await requireIsolation();
   const work = await mkdtemp(
     join(tmpdir(), "arrpilot-native-radarr-addition-"),
@@ -245,6 +248,17 @@ async function main() {
     assert.equal((await api("queue?page=1&pageSize=10")).totalRecords, 0);
     assert.equal((await api("history?page=1&pageSize=10")).totalRecords, 0);
     assert.deepEqual(await api("collection"), []);
+    await qualifyNativeRadarrBatch({
+      api,
+      apiKey,
+      databaseFile,
+      key: await readFile(keyFile),
+      cert: await readFile(certFile),
+      ca: await readFile(caFile, "utf8"),
+      profileId: profiles[0].id,
+      folderId: folder.id,
+      existing: acceptedMovies[0].film.tmdbId,
+    });
     process.stdout.write(
       "Pinned Radarr native addition proof: four exact fictional registrations, future movie, selected profile and monitoring, only explicit automatic search command, no file or transfer.\n",
     );
